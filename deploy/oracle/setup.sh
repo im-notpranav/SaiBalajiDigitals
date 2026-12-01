@@ -3,6 +3,7 @@
 #
 #   sudo bash setup.sh api.example.com     # with your own subdomain (DNS A record -> this server)
 #   sudo bash setup.sh                     # no domain yet: uses <public-ip>.sslip.io
+#   sudo bash setup.sh api.example.com oms.example.com   # also serve the website itself here
 #
 # Safe to run again: each step checks what is already there. It installs Node 22, PostgreSQL,
 # Caddy (HTTPS), rclone (backups to R2), fail2ban and automatic security updates; opens ports
@@ -32,7 +33,9 @@ if [ -z "$API_DOMAIN" ]; then
   [ -n "$PUBLIC_IP" ] || { echo "Could not find the public IP. Pass the domain: sudo bash setup.sh api.example.com"; exit 1; }
   API_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
 fi
+WEB_DOMAIN="${2:-}"
 echo "API address will be: https://${API_DOMAIN}"
+[ -z "$WEB_DOMAIN" ] || echo "Website address will be: https://${WEB_DOMAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -104,6 +107,8 @@ id "$APP_USER" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$AP
 usermod -aG systemd-journal "$APP_USER"   # lets deploy.sh show the API's log when a start fails
 install -d -o root -g "$APP_USER" -m 0750 /etc/sbd
 install -d -o root -g root -m 0700 /var/backups/sbd
+# The built website. deploy.sh (running as the app user) fills it; Caddy only reads it.
+install -d -o "$APP_USER" -g "$APP_USER" -m 0755 /srv/sbd-web
 if [ ! -f "$ENV_FILE" ]; then
   [ -n "${NEW_DB_PASS:-}" ] || { echo "The database login exists but ${ENV_FILE} is missing. Reset its password with: sudo -u postgres psql -c \"ALTER ROLE ${DB_USER} PASSWORD '<new>'\", then write ${ENV_FILE} from api.env.example."; exit 1; }
   sed -e "s#__DATABASE_URL__#postgresql://${DB_USER}:${NEW_DB_PASS}@127.0.0.1:5432/${DB_NAME}?schema=public\&connection_limit=15#" \
@@ -143,8 +148,13 @@ if ! command -v caddy >/dev/null; then
   apt-get update -y
   apt-get install -y caddy
 fi
-sed "s#__API_DOMAIN__#${API_DOMAIN}#g" "$HERE/Caddyfile" > /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+# Build the new config next to the old one and only swap it in once Caddy accepts it.
+sed "s#__API_DOMAIN__#${API_DOMAIN}#g" "$HERE/Caddyfile" > /etc/caddy/Caddyfile.new
+if [ -n "$WEB_DOMAIN" ]; then
+  { echo; sed "s#__WEB_DOMAIN__#${WEB_DOMAIN}#g" "$HERE/Caddyfile.web"; } >> /etc/caddy/Caddyfile.new
+fi
+caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile >/dev/null
+mv -f /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
 systemctl reload caddy || systemctl restart caddy
 
 say "Firewall: allow 80 and 443"
@@ -184,5 +194,6 @@ $(cat "$APP_HOME/.ssh/id_ed25519.pub")
 2. Fill in the empty values:   sudo nano ${ENV_FILE}
    (copy them from Render's Environment tab; keep each value in single quotes)
 3. Build and start the API:     sudo bash ${HERE}/deploy.sh
-4. Check it:                    curl https://${API_DOMAIN}/health
+4. Check it:                    curl https://${API_DOMAIN}/health${WEB_DOMAIN:+
+5. Website (after deploy.sh):   https://${WEB_DOMAIN}  (add https://${WEB_DOMAIN} to CLIENT_URL first)}
 EOF

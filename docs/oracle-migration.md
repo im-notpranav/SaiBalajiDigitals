@@ -178,6 +178,23 @@ sudo bash /opt/sbd/app/deploy/oracle/move-db.sh --from-file /var/backups/sbd/<fi
 - **After the move:** run the load test (`apps/api/tests/load/run.ts`) against a copy on the server,
   and read `pg_stat_statements` after a week of real use to choose any indexes.
 
+## The website on oms.saibalajidigitals.com (added 2026-12-01)
+
+The domain's DNS is at GoDaddy, and a Cloudflare Worker can only take a custom domain whose DNS
+Cloudflare runs. So the Oracle server serves the website too, on `oms.saibalajidigitals.com`:
+Caddy serves the built site from `/srv/sbd-web` and passes `/api/*` to the API on the same
+machine (`deploy/oracle/Caddyfile.web`, which repeats `apps/web/public/_headers`). The Worker
+address keeps working through the Cloudflare route.
+
+1. GoDaddy DNS: **A**, name `oms`, value `140.245.200.120`.
+2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com oms.saibalajidigitals.com`
+3. `/etc/sbd/api.env`: add `https://oms.saibalajidigitals.com` to `CLIENT_URL` (comma-separated)
+   and set `APP_URL='https://oms.saibalajidigitals.com'`.
+4. `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`, which now also builds and publishes the website.
+
+From then on `deploy.sh` updates both the API and the website. Pushing to `main` still updates the
+Worker copy on Cloudflare by itself.
+
 ## Risks to keep in mind
 
 - One machine holds the API and the database. If it dies, rebuild with Parts 2 and 3 and restore

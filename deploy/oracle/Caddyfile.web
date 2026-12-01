@@ -1,0 +1,52 @@
+# The website itself, served by this server (e.g. oms.saibalajidigitals.com). setup.sh appends
+# this to /etc/caddy/Caddyfile when it is given a second domain. deploy.sh builds the site and
+# copies it to /srv/sbd-web. It does what the Cloudflare Worker and apps/web/public/_headers do.
+__WEB_DOMAIN__ {
+	encode zstd gzip
+
+	# The API, on the same address, so the login cookie stays first-party. The browser's address
+	# goes along as X-Real-Client-IP for the login and rate limits, replacing any value the
+	# browser itself sent.
+	handle /api/* {
+		request_body {
+			max_size 50MB
+		}
+		reverse_proxy 127.0.0.1:3001 {
+			header_up X-Real-Client-IP {remote_host}
+			header_up -X-Proxy-Auth
+		}
+	}
+
+	# Cloudflare-only files from the build, not for the public.
+	handle /_headers {
+		respond 404
+	}
+	handle /_redirects {
+		respond 404
+	}
+
+	# The single-page app: a real file if there is one, otherwise index.html.
+	handle {
+		root * /srv/sbd-web
+		try_files {path} /index.html
+		file_server
+	}
+
+	# Built files carry a hash of their content in the name, so browsers keep them for a year.
+	# Everything else in the site (index.html above all) is checked again on every visit.
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@shell not path /assets/* /api/*
+	header @shell Cache-Control "no-cache"
+
+	# The same security headers as apps/web/public/_headers. Keep the two in step.
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-h0JFJaY0/VmF5hOqYCsuJbyHHtMXm1Ku+hBVTPmIkxo='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-src https://docs.google.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		-Server
+	}
+}

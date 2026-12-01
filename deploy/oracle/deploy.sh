@@ -30,6 +30,25 @@ case "$0" in /tmp/sbd-deploy.*) rm -f "$0" || true ;; esac
 
 say() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 
+WEB_ROOT=/srv/sbd-web   # exists only when setup.sh was given a website domain
+
+# Copy the built website to where Caddy serves it. Old hashed files stay for 30 days, so a page
+# someone already has open can still load its pieces; index.html goes last, so nobody gets a
+# page whose files are not there yet.
+publish_web() {
+  local dist="$APP_DIR/apps/web/dist"
+  [ -d "$WEB_ROOT" ] && [ -f "$dist/index.html" ] || return 0
+  say "Publish website"
+  mkdir -p "$WEB_ROOT/assets"
+  cp -a "$dist/assets/." "$WEB_ROOT/assets/"
+  find "$dist" -mindepth 1 -maxdepth 1 ! -name assets ! -name index.html ! -name _headers ! -name _redirects \
+    -exec cp -a {} "$WEB_ROOT/" \;
+  cp "$dist/index.html" "$WEB_ROOT/index.html.new"
+  mv -f "$WEB_ROOT/index.html.new" "$WEB_ROOT/index.html"
+  find "$WEB_ROOT/assets" -type f -mtime +30 -delete
+  echo "Website updated."
+}
+
 say "Code (${REF})"
 if [ ! -d "$APP_DIR/.git" ]; then
   git clone --branch "$BRANCH" "$REPO" "$APP_DIR"
@@ -53,12 +72,16 @@ npx prisma migrate deploy
 
 say "Build"
 npm run build
+if [ -d "$WEB_ROOT" ]; then
+  (cd "$APP_DIR" && npm run build -w @sb-oms/web)
+fi
 
 say "Restart"
 sudo /usr/bin/systemctl restart sbd-api
 for i in $(seq 1 30); do
   if curl -fsS --max-time 2 "http://127.0.0.1:${PORT:-3001}/health" >/dev/null 2>&1; then
     echo "API is up (took ${i}s)."
+    publish_web
     exit 0
   fi
   sleep 1
