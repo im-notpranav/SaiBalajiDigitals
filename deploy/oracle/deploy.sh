@@ -63,7 +63,9 @@ echo "Was ${BEFORE}, now $(git rev-parse --short HEAD): $(git log -1 --format=%s
 set -a; . "$ENV_FILE"; set +a
 
 say "Install packages"
-npm ci --no-audit --no-fund
+# Build tools (vite, its plugins) are devDependencies, and NODE_ENV=production from the
+# settings file would make npm skip them.
+npm ci --include=dev --no-audit --no-fund
 
 say "Database migrations"
 cd "$APP_DIR/apps/api"
