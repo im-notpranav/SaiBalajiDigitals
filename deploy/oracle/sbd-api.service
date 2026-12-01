@@ -1,0 +1,29 @@
+[Unit]
+Description=Sai Balaji Digitals OMS API
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=sbd
+Group=sbd
+WorkingDirectory=/opt/sbd/app/apps/api
+EnvironmentFile=/etc/sbd/api.env
+Environment=NODE_OPTIONS=--max-old-space-size=2048
+ExecStart=/usr/bin/node dist/server.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+LimitNOFILE=65535
+
+# Hardening: the API needs nothing outside its own folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

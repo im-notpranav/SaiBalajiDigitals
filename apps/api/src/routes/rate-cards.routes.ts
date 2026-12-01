@@ -13,6 +13,7 @@ import {
   updateRateCard,
 } from "../controllers/rate-cards.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
+import { cacheResponse } from "../utils/response-cache";
 import { rawUpload } from "../middlewares/raw-upload";
 
 const router = Router();
@@ -27,7 +28,7 @@ router.post("/", authorize("ADMIN", "CSM"), createRateCard);
 
 // Approving, editing and uploading are the admin's.
 router.use(authorize("ADMIN"));
-router.get("/count", rateCardCount);
+router.get("/count", cacheResponse(30_000, "role"), rateCardCount);
 router.get("/template", rateCardTemplate);
 router.post("/import", rawUpload(5 * 1024 * 1024, "5 MB"), importRateCards);
 router.patch("/:id", updateRateCard);

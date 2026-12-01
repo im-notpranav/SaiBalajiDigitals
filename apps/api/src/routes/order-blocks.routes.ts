@@ -11,6 +11,7 @@ import {
   withdrawException,
 } from "../controllers/order-blocks.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
+import { cacheResponse } from "../utils/response-cache";
 
 const router = Router();
 
@@ -19,7 +20,7 @@ router.use(authenticate);
 router.get("/check", authorize("ADMIN", "CSM", "OPERATION_MANAGER"), checkBlock);
 router.get("/exceptions", authorize("ADMIN", "CSM"), listExceptions);
 router.post("/exceptions", authorize("CSM"), requestException);
-router.get("/exceptions/count", authorize("ADMIN"), exceptionCount);
+router.get("/exceptions/count", authorize("ADMIN"), cacheResponse(30_000, "role"), exceptionCount);
 router.post("/exceptions/:id/approve", authorize("ADMIN"), approveException);
 router.post("/exceptions/:id/reject", authorize("ADMIN"), rejectException);
 router.delete("/exceptions/:id", authorize("CSM"), withdrawException);

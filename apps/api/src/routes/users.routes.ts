@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { getCsmDirectory, getUsers, createUser, deleteUser, updateMe, checkUsername, toggleUserStatus, updateUser, getProductionStaff, resetUserPassword, uploadUserPhoto, removeUserPhoto, getUserPhoto, MAX_PHOTO_BYTES } from "../controllers/users.controller";
 import { authenticate, authorize, requireSuperAdmin , denyReadOnlyMutations } from "../middlewares/auth.middleware";
+import { cacheResponse } from "../utils/response-cache";
 import { rawUpload } from "../middlewares/raw-upload";
 import { exportUsers, importUsers, userTemplate } from "../controllers/user-import.controller";
 
@@ -15,7 +16,7 @@ router.get("/me", (req, res) => res.status(200).json(req.user)); // Should be in
 router.put("/me", updateMe);
 router.get("/:id/photo", getUserPhoto);
 // Every signed-in role shows "CSM name / code" beside order numbers, so this is open to all.
-router.get("/csm-directory", getCsmDirectory);
+router.get("/csm-directory", cacheResponse(5 * 60_000, "role"), getCsmDirectory);
 
 router.use(denyReadOnlyMutations);
 

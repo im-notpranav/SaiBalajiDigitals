@@ -8,6 +8,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import { userOrIpKey } from "./utils/rate-limit";
+import { invalidateOnWrite } from "./utils/response-cache";
 
 /**
  * The Express app, without listening or background workers, so tests can drive it
@@ -15,7 +16,7 @@ import { userOrIpKey } from "./utils/rate-limit";
  */
 const app = express();
 
-// Behind Cloudflare -> Render. Required for correct req.ip and rate limiting.
+// Behind Cloudflare -> Caddy (Oracle) or Render: one proxy hop either way. Required for correct req.ip and rate limiting.
 app.set("trust proxy", 1);
 
 app.use(helmet());
@@ -50,6 +51,8 @@ import rateCardsRoutes from "./routes/rate-cards.routes";
 import { machinesRouter, productionRouter } from "./routes/machines.routes";
 import orderBlocksRoutes from "./routes/order-blocks.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
+// Any successful change clears the short-lived reply cache (utils/response-cache.ts).
+app.use("/api", invalidateOnWrite);
 app.use("/api/webhooks", webhookRouter);
 
 // Global rate limit: 300 requests per minute per signed-in person, and per address for everyone
