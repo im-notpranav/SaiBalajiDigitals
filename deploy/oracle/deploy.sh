@@ -22,9 +22,11 @@ if [ "$(id -un)" != "$APP_USER" ]; then
   # deploy it still sits in the admin's home folder, which other users cannot open.
   SELF="$(mktemp /tmp/sbd-deploy.XXXXXX)"
   cp "$0" "$SELF"; chmod 0644 "$SELF"
+  # Owned by the app user, or it could not delete the copy (/tmp only lets owners delete).
+  chown "$APP_USER" "$SELF"
   exec sudo -u "$APP_USER" -H env REPO="$REPO" BRANCH="$BRANCH" bash "$SELF" "$@"
 fi
-case "$0" in /tmp/sbd-deploy.*) rm -f "$0" ;; esac
+case "$0" in /tmp/sbd-deploy.*) rm -f "$0" || true ;; esac
 
 say() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 
