@@ -42,7 +42,20 @@ export RCLONE_CONFIG_R2_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:-$R2_ACCESS_KEY
 export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:-$R2_SECRET_ACCESS_KEY}"
 export RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
 
+export RCLONE_CONFIG=/dev/null   # everything is above; stops the "config file not found" notice
+
 REMOTE="r2:${BUCKET}/backups/db"
-rclone copyto "$FILE" "$REMOTE/$(basename "$FILE")"
+NAME="$(basename "$FILE")"
+# R2 sometimes answers a first upload with "501 Not Implemented"; rclone's retries get past it.
+rclone copyto --retries 5 "$FILE" "$REMOTE/$NAME"
+
+# Only trust the copy in R2 if it is there at full size.
+LOCAL_SIZE="$(stat -c %s "$FILE")"
+REMOTE_SIZE="$(rclone lsf --format s "$REMOTE/$NAME" 2>/dev/null | head -1)"
+if [ "$REMOTE_SIZE" != "$LOCAL_SIZE" ]; then
+  echo "R2 copy is missing or the wrong size (R2: ${REMOTE_SIZE:-none}, here: ${LOCAL_SIZE}). Old R2 backups were kept."
+  exit 1
+fi
+
 rclone delete "$REMOTE" --min-age "${BACKUP_KEEP_DAYS:-14}d" --include "${DB_NAME}-*.dump"
-echo "Uploaded to ${REMOTE}/$(basename "$FILE")"
+echo "Uploaded to ${REMOTE}/${NAME} (${LOCAL_SIZE} bytes, size checked)"
