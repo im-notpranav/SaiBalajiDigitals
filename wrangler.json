@@ -8,6 +8,6 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "API_ORIGIN": "https://saibalajidigitals.onrender.com"
+    "API_ORIGIN": "https://api.saibalajidigitals.com"
   }
 }
