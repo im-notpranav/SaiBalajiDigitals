@@ -11,7 +11,7 @@
 # See docs/oracle-migration.md.
 set -euo pipefail
 
-PG_VERSION="${PG_VERSION:-17}"   # must be >= the Neon project's Postgres version (pg_dump rule)
+PG_VERSION="${PG_VERSION:-18}"   # must be >= the Neon project's Postgres version (pg_dump rule); Neon runs 18
 NODE_MAJOR=22
 APP_USER=sbd
 APP_HOME=/opt/sbd
@@ -85,7 +85,10 @@ systemctl restart postgresql
 
 say "Database and app login"
 if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
-  DB_PASS="$(openssl rand -hex 24)"
+  # Reuse the password already in the settings file (e.g. after moving to a new Postgres
+  # version), so DATABASE_URL keeps working; otherwise make a new one.
+  DB_PASS="$(sed -nE "s#^DATABASE_URL='postgresql://${DB_USER}:([^@]+)@.*#\1#p" "$ENV_FILE" 2>/dev/null || true)"
+  [ -n "$DB_PASS" ] || DB_PASS="$(openssl rand -hex 24)"
   runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE ${DB_USER} LOGIN PASSWORD '${DB_PASS}'"
   NEW_DB_PASS="$DB_PASS"
 fi
@@ -106,7 +109,7 @@ if [ ! -f "$ENV_FILE" ]; then
   sed -e "s#__DATABASE_URL__#postgresql://${DB_USER}:${NEW_DB_PASS}@127.0.0.1:5432/${DB_NAME}?schema=public\&connection_limit=15#" \
       -e "s#__API_DOMAIN__#${API_DOMAIN}#g" "$HERE/api.env.example" > "$ENV_FILE"
   echo "Wrote ${ENV_FILE}: fill in the empty values before deploying."
-elif [ -n "${NEW_DB_PASS:-}" ]; then
+elif [ -n "${NEW_DB_PASS:-}" ] && ! grep -q ":${NEW_DB_PASS}@" "$ENV_FILE"; then
   echo "WARNING: a new database password was made but ${ENV_FILE} already exists. Update DATABASE_URL in it by hand."
 fi
 chown root:"$APP_USER" "$ENV_FILE"; chmod 0640 "$ENV_FILE"

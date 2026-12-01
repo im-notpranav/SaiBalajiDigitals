@@ -8,7 +8,7 @@ Plan written 2026-11-30. Nothing here has been run yet.
 | --- | --- |
 | Website pages | Cloudflare (no change) |
 | API | Oracle server (was Render) |
-| Database | Oracle server, PostgreSQL 17 (was Neon) |
+| Database | Oracle server, PostgreSQL 18 (was Neon) |
 | Photos and files | Cloudflare R2 (no change) |
 | Nightly database backups | Cloudflare R2, `backups/db/`, kept 14 days |
 | Email / WhatsApp | Brevo / AskEva (no change) |
@@ -24,8 +24,8 @@ Files: `deploy/oracle/` holds `setup.sh` (one-time server setup), `deploy.sh` (e
 
 - **Card.** Visa or Mastercard with international online payments on. A small hold is refunded.
   RuPay, prepaid and virtual cards are often refused.
-- **Neon's Postgres version.** Neon console, project settings. `setup.sh` installs 17; if Neon
-  shows 18, run setup with `PG_VERSION=18`.
+- **Neon's Postgres version.** Neon runs 18 (checked 2026-12-01), and `setup.sh` installs 18.
+  The server's Postgres must be the same or newer, or `pg_dump` refuses to copy.
 - **Render's settings.** Render, service, Environment. Every value goes into the new server's
   `/etc/sbd/api.env`. Copy them from the dashboard straight into the server; do not keep them in a
   file on your PC.
