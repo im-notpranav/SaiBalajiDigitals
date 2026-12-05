@@ -444,7 +444,7 @@ export function AssignOrderSection({
           aria-label={`Assign operators to ${plural(selected.size, "selected item")}`}
           // Fixed, not sticky: the page scrolls the document, and main (overflow-y-auto) would
           // otherwise be the sticky container, so the bar would sit below the last row.
-          className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-5xl flex-wrap items-center gap-2 rounded-xl border bg-popover p-2.5 shadow-lg md:left-[calc(16rem+1.5rem)] md:right-6 lg:left-[calc(18rem+2rem)] lg:right-8"
+          className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-5xl flex-wrap items-center gap-2 rounded-xl border bg-popover p-2.5 shadow-lg md:left-6 md:right-6 lg:left-[calc(18rem+2rem)] lg:right-8"
         >
           <span className="w-full px-1 text-sm font-medium sm:w-auto">
             {order.order_no}: {plural(selected.size, "item")} selected

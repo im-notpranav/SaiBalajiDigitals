@@ -156,7 +156,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
               const file = e.target.files?.[0];
               if (file) read.mutate(file);
             }}
-            className="block text-sm file:mr-3 file:rounded-lg file:border file:bg-muted file:px-3 file:py-1.5 file:text-sm"
+            className="block w-full min-w-0 text-sm sm:w-auto sm:flex-1 file:mr-3 file:rounded-lg file:border file:bg-muted file:px-3 file:py-1.5 file:text-sm"
           />
           {read.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>

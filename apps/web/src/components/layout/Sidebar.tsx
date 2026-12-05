@@ -392,14 +392,14 @@ function SidebarBody({
 /** The permanent rail, from `lg` up. Below that the same nav lives in `MobileNav`. */
 export function Sidebar({ role }: { role: UserRole }) {
   return (
-    <aside className="hidden w-64 shrink-0 flex-col border-r bg-sidebar md:flex lg:w-72">
+    <aside className="hidden w-72 shrink-0 flex-col border-r bg-sidebar lg:flex">
       <SidebarBody role={role} layoutGroup="sidebar" />
     </aside>
   );
 }
 
 /**
- * Field staff work from a phone, so below `md` their five destinations also sit in a bottom
+ * Field staff work from a phone, so below `lg` their five destinations also sit in a bottom
  * tab bar within thumb reach — no menu to open to get to leave or payments.
  */
 export function FieldTabBar() {
@@ -412,7 +412,7 @@ export function FieldTabBar() {
   return (
     <nav
       aria-label="Main"
-      className="liquid-bar fixed inset-x-0 bottom-0 z-30 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+      className="liquid-bar fixed inset-x-0 bottom-0 z-30 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-xl lg:hidden"
     >
       <ul className="grid grid-cols-5">
         {FIELD_TABS.map((item) => {
@@ -473,7 +473,7 @@ export function MobileNav({ role }: { role: UserRole }) {
         <Button
           variant="ghost"
           size="icon"
-          className="-ml-1 shrink-0 rounded-xl md:hidden"
+          className="-ml-1 shrink-0 rounded-xl lg:hidden"
           aria-label="Open navigation menu"
         >
           <Menu className="h-5 w-5" />
@@ -481,7 +481,7 @@ export function MobileNav({ role }: { role: UserRole }) {
       </SheetTrigger>
       <SheetContent
         side="left"
-        className="flex w-[19rem] max-w-[85vw] flex-col gap-0 bg-sidebar p-0"
+        className="flex w-[19rem] max-w-[85vw] flex-col gap-0 bg-sidebar p-0 pl-[env(safe-area-inset-left)]"
       >
         <SheetTitle className="sr-only">Navigation</SheetTitle>
         <SheetDescription className="sr-only">

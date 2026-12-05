@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SB OMS</string>
+    <string name="host">oms.saibalajidigitals.com</string>
+    <!-- ?source=twa tells the site it is inside the app, so it hides "Install app". -->
+    <string name="launch_url">https://oms.saibalajidigitals.com/?source=twa</string>
+    <string name="asset_statements" translatable="false">
+        [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://oms.saibalajidigitals.com\" } }]
+    </string>
+</resources>

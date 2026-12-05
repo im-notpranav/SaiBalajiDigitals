@@ -2,7 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the page reach under a notch or home indicator; the header, the
+         field tab bar and the body padding keep content clear of them with env(safe-area-inset-*). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Installed to the home screen (iPhone: Share > Add to Home Screen), it opens full screen. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="SB OMS" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="format-detection" content="telephone=no" />
     <title>SB OMS — Sai Balaji Digitals</title>
     <meta name="description" content="Enterprise Order Management System for Sai Balaji Digitals — where excellence meets precision." />
     <meta property="og:title" content="SB OMS — Sai Balaji Digitals" />

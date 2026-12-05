@@ -335,9 +335,11 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         animate={{ opacity: 1, y: 0 }}
         className="surface-panel p-4 sm:p-6"
       >
-        <div className="mb-4 flex items-center justify-between">
+        {/* Wraps on a narrow phone: the notes button and the stage badge drop under the title
+            rather than squeezing it onto two lines beside them. */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Order Details</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <OrderNotesButton orderId={order.id} orderNo={order.order_no} count={order.notes_count} size="sm" />
             <OrderStageBadge order={order} />
           </div>

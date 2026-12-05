@@ -24,6 +24,7 @@ import { roleLabel } from "@/lib/constants";
 import { isDarkTheme, setDarkTheme } from "@/lib/theme";
 import { MobileNav } from "@/components/layout/Sidebar";
 import { BrandLockup, Logo } from "@/components/brand/Logo";
+import { useInstallApp } from "@/components/layout/InstallApp";
 
 export function TopHeader() {
   const { user, logout } = useAuth();
@@ -31,6 +32,7 @@ export function TopHeader() {
   const queryClient = useQueryClient();
   const [dark, setDark] = useState(isDarkTheme);
   const openNotification = useOpenNotification();
+  const install = useInstallApp();
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
     queryFn: fetchMyNotifications,
@@ -73,13 +75,15 @@ export function TopHeader() {
   };
 
   return (
-    <header className="liquid-bar sticky top-0 z-30 flex h-16 items-center gap-2 border-b bg-card/80 px-3 backdrop-blur-xl sm:gap-3 sm:px-6">
+    <header className="liquid-bar sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-card/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:gap-3 sm:px-6">
+      {/* The top inset is 0 except where the page runs under a status bar (viewport-fit=cover). */}
       {/* Below `lg` the sidebar rail is hidden, so this is the only way to navigate. */}
       {user && <MobileNav role={user.role} />}
-      {/* The mark alone on a phone — the wordmark costs ~140px the action buttons need. */}
-      <Link to="/" className="shrink-0 md:hidden" aria-label="Home">
-        <Logo size={30} className="sm:hidden" />
-        <BrandLockup compact logoSize={30} className="hidden sm:flex" />
+      {/* The mark alone on a phone — the wordmark costs ~140px the action buttons need. From
+          `md` to `lg` (a tablet) the order search shows, so the mark alone again. */}
+      <Link to="/" className="shrink-0 lg:hidden" aria-label="Home">
+        <Logo size={30} className="sm:hidden md:block" />
+        <BrandLockup compact logoSize={30} className="hidden sm:flex md:hidden" />
       </Link>
 
       {/* Order search: only roles whose portal has an orders list to land on. */}
@@ -130,7 +134,7 @@ export function TopHeader() {
               )}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-80">
+          <DropdownMenuContent align="end" collisionPadding={8} className="w-[min(20rem,calc(100vw-1rem))]">
             <DropdownMenuLabel className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
                 Notifications
@@ -226,12 +230,14 @@ export function TopHeader() {
             >
               <User className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
+            {install.menuItem}
             <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
               <LogOut className="mr-2 h-4 w-4" /> Sign out
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {install.dialog}
     </header>
   );
 }

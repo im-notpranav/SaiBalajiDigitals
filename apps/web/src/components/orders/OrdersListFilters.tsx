@@ -159,8 +159,9 @@ export function OrdersFilterBar({
         </Tabs>
 
         {/* Takes its own line on a phone: the select plus a 200px-minimum search box is
-            wider than the content column at 375px. */}
-        <div className="flex w-full min-w-0 flex-1 items-center gap-2 sm:w-auto">
+            wider than the content column at 375px. From `sm` it sits beside the tabs only when
+            both fit (a phone on its side, a folded-out Fold): the basis is its narrowest size. */}
+        <div className="flex w-full min-w-0 flex-1 items-center gap-2 sm:w-auto sm:basis-[22rem]">
           <Select value={field} onValueChange={(v) => setField(v as SearchField)}>
             <SelectTrigger aria-label="Search in" className="w-[120px] shrink-0 sm:w-[140px]">
               <SelectValue />

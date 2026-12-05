@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.application"
+}
+
+// The release key lives outside the repository (see android/README.md). Without it the build
+// still makes a debug-signed APK, which cannot update an installed release copy.
+def keystorePropsFile = file(System.getenv("SB_OMS_KEYSTORE_PROPS") ?: "../../../SB-OMS-android-signing/keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) keystorePropsFile.withInputStream { keystoreProps.load(it) }
+
+android {
+    namespace "com.saibalajidigitals.oms"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.saibalajidigitals.oms"
+        minSdk 21
+        targetSdk 35
+        // Raise both on every APK you hand out, or phones refuse it as an update.
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreProps["storeFile"]) {
+                storeFile file(keystoreProps["storeFile"])
+                storePassword keystoreProps["storePassword"]
+                keyAlias keystoreProps["keyAlias"]
+                keyPassword keystoreProps["keyPassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystoreProps["storeFile"]) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
+}

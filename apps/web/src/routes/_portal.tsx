@@ -77,8 +77,8 @@ function PortalLayout() {
               // Room for the bottom tab bar (4rem plus the home-indicator inset).
               field &&
                 (sheet
-                  ? "pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-3 lg:pb-4"
-                  : "pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-6 lg:pb-8"),
+                  ? "pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-4"
+                  : "pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-8"),
             )}
           >
             <Outlet />
