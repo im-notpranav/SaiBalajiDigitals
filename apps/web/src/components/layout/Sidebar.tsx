@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { LogOut, Menu } from "lucide-react";
+import { ChevronDown, LogOut, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -253,6 +253,59 @@ export function PreloadNavPages({ role }: { role: UserRole }) {
   return null;
 }
 
+const isActive = (pathname: string, to: string) => pathname === to || pathname.startsWith(to + "/");
+
+/** Runs of nav items: each module's items together, and the plain items between them. */
+function sectionsOf(items: NavItem[]) {
+  const sections: { group?: NavGroup; items: NavItem[] }[] = [];
+  for (const item of items) {
+    const last = sections[sections.length - 1];
+    if (last && last.group === item.group) last.items.push(item);
+    else sections.push({ group: item.group, items: [item] });
+  }
+  return sections;
+}
+
+/**
+ * Which modules are open in the menu. The admin menu lists close to thirty pages, so each module
+ * folds away. A first visit opens only the module of the page on screen; after that the person's
+ * own choice is kept, per role, in this browser. Going to a page always opens its module.
+ */
+function useOpenGroups(role: UserRole, activeGroup: NavGroup | undefined) {
+  const key = `sbd:nav-open:${role}`;
+  const [open, setOpen] = useState<ReadonlySet<NavGroup>>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) return new Set(JSON.parse(saved) as NavGroup[]);
+    } catch {
+      /* Private mode or a damaged value: start from the page on screen. */
+    }
+    return new Set(activeGroup ? [activeGroup] : []);
+  });
+
+  useEffect(() => {
+    if (activeGroup) setOpen((s) => (s.has(activeGroup) ? s : new Set(s).add(activeGroup)));
+  }, [activeGroup]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify([...open]));
+    } catch {
+      /* Not saved: the menu still works, it just won't remember. */
+    }
+  }, [key, open]);
+
+  const toggle = (group: NavGroup) =>
+    setOpen((s) => {
+      const next = new Set(s);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
+
+  return [open, toggle] as const;
+}
+
 /**
  * The sidebar's contents, shared by the permanent desktop rail and the mobile drawer so
  * the two can never drift apart.
@@ -300,10 +353,50 @@ function SidebarBody({
     "/admin/rate-cards": rateCount?.pending ?? 0,
   };
 
+  const sections = sectionsOf(items);
+  const activeGroup = items.find((i) => isActive(location.pathname, i.to))?.group;
+  const [openGroups, toggleGroup] = useOpenGroups(role, activeGroup);
+
   const handleLogout = async () => {
     onNavigate?.();
     await logout();
     navigate({ to: "/login" });
+  };
+
+  const renderItem = (item: NavItem) => {
+    const active = isActive(location.pathname, item.to);
+    const Icon = item.icon;
+    const waiting = waitingFor[item.to] ?? 0;
+    return (
+      <Link
+        key={item.to}
+        to={item.to}
+        onClick={onNavigate}
+        className={cn(
+          // min-h-11 keeps every row at a comfortable touch target on a phone.
+          "group relative flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,opacity,transform]",
+          active
+            ? "bg-primary/10 text-primary shadow-sm dark:bg-transparent dark:text-foreground dark:shadow-none"
+            : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+        )}
+      >
+        {active && (
+          <motion.span
+            layoutId={`${layoutGroup}-active`}
+            className="nav-glide absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-primary"
+            transition={{ type: "spring", stiffness: 380, damping: 30 }}
+          />
+        )}
+        <Icon className="h-[18px] w-[18px] shrink-0" />
+        {item.was ? <WasMark kind={item.was} muted={!active} /> : <span className="truncate">{item.label}</span>}
+        {waiting > 0 && (
+          <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">
+            {waiting > 99 ? "99+" : waiting}
+            <span className="sr-only"> waiting</span>
+          </span>
+        )}
+      </Link>
+    );
   };
 
   return (
@@ -321,53 +414,59 @@ function SidebarBody({
       </div>
       {/* Scrolls on its own so a long nav (admin has four modules) stays reachable on a
           short screen without pushing the sign-out block off the bottom. */}
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
-        {items.map((item, i) => {
-          const heading = item.group && item.group !== items[i - 1]?.group ? item.group : null;
-          // Profile after the modules belongs to none of them, so it gets a rule above it.
-          const ruled = !item.group && !!items[i - 1]?.group;
-          const active =
-            location.pathname === item.to || location.pathname.startsWith(item.to + "/");
-          const Icon = item.icon;
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+        {sections.map((section, s) => {
+          // Notifications and Profile after the modules belong to none of them: a rule above.
+          const ruled = !section.group && !!sections[s - 1]?.group;
+          if (!section.group) {
+            return (
+              <div key={section.items[0]!.to} className="space-y-1">
+                {ruled && <div className="mx-3 my-2 border-t" />}
+                {section.items.map(renderItem)}
+              </div>
+            );
+          }
+          const group = section.group;
+          const isOpen = openGroups.has(group);
+          const waiting = section.items.reduce((n, i) => n + (waitingFor[i.to] ?? 0), 0);
+          const id = `${layoutGroup}-${group.replace(/\s+/g, "-").toLowerCase()}`;
           return (
-            <motion.div
-              key={item.to}
-              initial={false}
-            >
-              {ruled && <div className="mx-3 my-2 border-t" />}
-              {heading && (
-                <div className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  {heading}
-                </div>
-              )}
-              <Link
-                to={item.to}
-                onClick={onNavigate}
-                className={cn(
-                  // min-h-11 keeps every row at a comfortable touch target on a phone.
-                  "group relative flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,opacity,transform]",
-                  active
-                    ? "bg-primary/10 text-primary shadow-sm dark:bg-transparent dark:text-foreground dark:shadow-none"
-                    : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                )}
+            <div key={group} className="pt-2">
+              <button
+                type="button"
+                onClick={() => toggleGroup(group)}
+                aria-expanded={isOpen}
+                aria-controls={id}
+                className="flex min-h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
               >
-                {active && (
-                  <motion.span
-                    layoutId={`${layoutGroup}-active`}
-                    className="nav-glide absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-primary"
-                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
-                  />
-                )}
-                <Icon className="h-[18px] w-[18px] shrink-0" />
-                {item.was ? <WasMark kind={item.was} muted={!active} /> : <span className="truncate">{item.label}</span>}
-                {(waitingFor[item.to] ?? 0) > 0 && (
-                  <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">
-                    {waitingFor[item.to]! > 99 ? "99+" : waitingFor[item.to]}
+                <span className="flex-1 truncate">{group}</span>
+                {/* Folded away, a module still shows what is waiting inside it. */}
+                {!isOpen && waiting > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold normal-case tracking-normal text-white">
+                    {waiting > 99 ? "99+" : waiting}
                     <span className="sr-only"> waiting</span>
                   </span>
                 )}
-              </Link>
-            </motion.div>
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "h-4 w-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+                    !isOpen && "-rotate-90",
+                  )}
+                />
+              </button>
+              {/* 0fr to 1fr rows slide the module open and shut at its own height. */}
+              <div
+                id={id}
+                inert={!isOpen}
+                className={cn(
+                  "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+                  isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                )}
+              >
+                <div className="min-h-0 space-y-1 overflow-hidden pt-1">{section.items.map(renderItem)}</div>
+              </div>
+            </div>
           );
         })}
       </nav>
@@ -389,10 +488,14 @@ function SidebarBody({
   );
 }
 
-/** The permanent rail, from `lg` up. Below that the same nav lives in `MobileNav`. */
+/**
+ * The permanent rail, from `lg` up. Below that the same nav lives in `MobileNav`. It stays put,
+ * a screen tall, while the page scrolls past it, so the menu and Sign out are always in reach
+ * and the menu scrolls on its own.
+ */
 export function Sidebar({ role }: { role: UserRole }) {
   return (
-    <aside className="hidden w-72 shrink-0 flex-col border-r bg-sidebar lg:flex">
+    <aside className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col self-start border-r bg-sidebar lg:flex">
       <SidebarBody role={role} layoutGroup="sidebar" />
     </aside>
   );

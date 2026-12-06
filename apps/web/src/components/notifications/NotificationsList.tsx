@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { fetchMyNotifications, markAllNotificationsRead } from "@/api/notifications";
 import { useAuth } from "@/lib/auth-store";
+import { PushBanner } from "./PushAlerts";
 import { notificationHref, notificationLinkLabel, useOpenNotification } from "@/lib/use-order-nav";
 
 function iconFor(kind: string) {
@@ -61,7 +62,9 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
           </Button>
         }
       />
-      
+
+      <PushBanner placement="page" />
+
       <div className="surface-panel divide-y min-h-[50vh]">
         {isLoading ? (
           <LoadingState bare label="Loading notifications…" />

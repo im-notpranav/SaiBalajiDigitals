@@ -101,3 +101,16 @@ export const R2_ENABLED = !!(R2_ACCOUNT_ID && R2_ACCESS_KEY_ID && R2_SECRET_ACCE
 if (!R2_ENABLED && NODE_ENV !== "test") {
   console.warn("⚠️  R2 is not fully set — new file uploads will be refused or kept in the database.");
 }
+
+// ─── Push alerts (Web Push, VAPID) ───────────────────────────────────────────
+
+/** The key pair that signs push alerts. Both empty = push alerts off (in-app notifications stay). */
+export const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "").trim();
+export const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "").trim();
+/** A contact the push services can reach about this sender: a mailto: or https: address. */
+export const VAPID_SUBJECT = optional("VAPID_SUBJECT", "https://oms.saibalajidigitals.com");
+export const PUSH_ENABLED = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+
+if (!PUSH_ENABLED && NODE_ENV === "production") {
+  console.warn("⚠️  VAPID keys are not set — notifications will not reach phones as push alerts.");
+}

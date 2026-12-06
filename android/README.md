@@ -39,6 +39,18 @@ named in the `SB_OMS_KEYSTORE_PROPS` environment variable.
 A new APK is needed only when something in this folder changes (name, icon, address, colours).
 Raise `versionCode` and `versionName` in `app/build.gradle` first, or phones refuse it as an update.
 
+## Notifications
+
+From version 1.1.0 (versionCode 2) the app declares the TWA `DelegationService`, so the site's
+push alerts show as the app's own notifications (app name, bell icon `res/drawable/ic_notification.xml`
+in the status bar), and Android 13+ asks "Allow SB OMS to send notifications?" when the person
+taps "Turn on alerts" in the app. Phones on 1.0.0 still get alerts, shown as coming from Chrome;
+installing 1.1.0 over it (same key, higher versionCode) keeps the person signed in.
+
+Push alerts need the server's VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` in
+`/etc/sbd/api.env`, see `deploy/oracle/api.env.example`). Without them the "Turn on alerts" button
+stays hidden.
+
 ## Install on a phone
 
 Download `/app/sb-oms.apk` on the phone, open it, and let the browser "install unknown apps" when

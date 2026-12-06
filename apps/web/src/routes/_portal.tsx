@@ -4,6 +4,7 @@ import { FieldTabBar, PreloadNavPages, Sidebar, isFieldRole } from "@/components
 import { cn } from "@/lib/utils";
 import { TopHeader } from "@/components/layout/TopHeader";
 import { BrandLoader } from "@/components/brand/BrandLoader";
+import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
 import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal")({
@@ -65,6 +66,7 @@ function PortalLayout() {
     >
       <Sidebar role={user.role} />
       <PreloadNavPages role={user.role} />
+      <PushBridge />
       <div className={cn("flex min-w-0 flex-1 flex-col", sheet && "min-h-0")}>
         <TopHeader />
         <main className={cn("flex-1", sheet ? "min-h-0 overflow-hidden" : "overflow-y-auto")}>
@@ -81,6 +83,7 @@ function PortalLayout() {
                   : "pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-8"),
             )}
           >
+            {!sheet && <PushBanner placement="app" />}
             <Outlet />
           </div>
         </main>

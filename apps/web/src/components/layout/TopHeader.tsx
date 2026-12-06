@@ -25,6 +25,7 @@ import { isDarkTheme, setDarkTheme } from "@/lib/theme";
 import { MobileNav } from "@/components/layout/Sidebar";
 import { BrandLockup, Logo } from "@/components/brand/Logo";
 import { useInstallApp } from "@/components/layout/InstallApp";
+import { PushMenuItem } from "@/components/notifications/PushAlerts";
 
 export function TopHeader() {
   const { user, logout } = useAuth();
@@ -231,6 +232,7 @@ export function TopHeader() {
               <User className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
             {install.menuItem}
+            <PushMenuItem />
             <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
               <LogOut className="mr-2 h-4 w-4" /> Sign out
             </DropdownMenuItem>

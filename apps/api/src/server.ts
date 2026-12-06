@@ -5,6 +5,10 @@ import app from "./app";
 import { initEmailService } from "./services/email.service";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
+import { installPushHook } from "./services/push.service";
+
+// Every notification written from here on also goes out as a push alert (when VAPID keys are set).
+installPushHook();
 
 app.listen(PORT, async () => {
   console.log(`Server listening on port ${PORT}`);

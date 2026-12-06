@@ -165,6 +165,15 @@
   .grid > * {
     min-width: 0;
   }
+  /* A scroll box does not hold an absolutely placed child unless it is positioned itself. A
+     screen-reader-only label (.sr-only is position: absolute) in a wide table then sat outside
+     the box, at the table's far edge, and made the page 760px wide on a phone: the browser
+     zoomed out and the menu drawer grew taller than the screen, so its last items could not be
+     reached. Positioning the box keeps such children inside it. :where() keeps this weaker than
+     any utility (sticky, absolute) put on the same element. */
+  :where(.overflow-x-auto, .overflow-auto, .overflow-x-scroll, table) {
+    position: relative;
+  }
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);

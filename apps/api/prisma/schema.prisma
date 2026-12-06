@@ -131,6 +131,7 @@ model User {
   orders               Order[]
   changeLogs           OrderChangeLog[]
   notifications        Notification[]
+  push_subscriptions   PushSubscription[]
   remarkedItems        OrderItem[]           @relation("ItemRemarkSetter")
   confirmedItems       OrderItem[]           @relation("ItemRemarkConfirmer")
   adjustmentsRequested OrderAdjustment[]     @relation("AdjustmentRequester")
@@ -450,6 +451,24 @@ model Notification {
   created_at DateTime @default(now())
 
   @@index([user_id, created_at])
+}
+
+/// A phone or browser that gets this person's notifications as push alerts (the installed app,
+/// a home-screen icon on an iPhone, or a desktop browser). One row per device. The endpoint is
+/// the push service's address for that device; it is unique, so a phone that changes hands moves
+/// to whoever signed in last. Rows the push service reports gone are deleted.
+model PushSubscription {
+  id           Int       @id @default(autoincrement())
+  user_id      Int
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  endpoint     String    @unique
+  p256dh       String
+  auth         String
+  user_agent   String?
+  created_at   DateTime  @default(now())
+  last_sent_at DateTime?
+
+  @@index([user_id])
 }
 
 /// A CSM's "Request Change": an essential edit, a combine, a rate change or anything else,

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { authApi } from "../api/auth";
 import { queryClient } from "./query-client";
+import { forgetPushOnSignOut } from "./push";
 
 export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "PASTER" | "HELPER" | "DRIVER";
 
@@ -44,6 +45,8 @@ const login = async (username: string, password: string): Promise<AuthUser> => {
 };
 
 const logout = async () => {
+  // While still signed in: the server stops sending this person's alerts to this phone.
+  await forgetPushOnSignOut();
   await authApi.logout();
   await setSignedInUser(null);
 };

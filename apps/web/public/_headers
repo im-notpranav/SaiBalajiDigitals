@@ -3,6 +3,10 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The push-alert worker: browsers must always fetch the latest copy.
+/sw.js
+  Cache-Control: no-cache
+
 # Security headers for every response (the SPA shell gets no headers otherwise — Helmet only
 # covers the API). The first group is zero-risk and enforced. The CSP is shipped Report-Only so
 # it cannot break the app: watch the browser console for violations, then rename the header to

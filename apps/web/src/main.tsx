@@ -4,6 +4,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { getRouter } from "./router";
 import { queryClient } from "./lib/query-client";
+import { registerServiceWorker } from "./lib/push";
 import "./styles.css";
 
 const router = getRouter(queryClient);
@@ -43,6 +44,9 @@ const unsubscribe = queryClient.getQueryCache().subscribe(() => {
 setTimeout(() => {
   if (!queryClient.getQueryState(["auth", "me"])) releaseSplash();
 }, 2500);
+
+// The worker that shows push alerts (public/sw.js). It does not touch how pages load.
+registerServiceWorker();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

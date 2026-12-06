@@ -71,6 +71,8 @@ export function destinationFor(role: UserRole, link: string): string {
     if (isField) return "/field/leave";
   }
   if (kind === "library" && isManager) return "/admin/master-library?tab=requests";
+  // A push alert with nowhere more particular to go opens the person's notifications.
+  if (kind === "notifications") return notificationsPath(role);
   return roleHome[role];
 }
 
