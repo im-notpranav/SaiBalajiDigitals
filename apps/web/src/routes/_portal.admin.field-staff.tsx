@@ -42,7 +42,7 @@ import {
 } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/admin/field-staff")({
-  head: () => ({ meta: [{ title: "Field Staff — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Field Staff — SBD OMS" }] }),
   component: FieldStaffPage,
 });
 

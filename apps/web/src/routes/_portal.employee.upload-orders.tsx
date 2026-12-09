@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { BulkOrderUpload } from "@/components/orders/BulkOrderUpload";
 
 export const Route = createFileRoute("/_portal/employee/upload-orders")({
-  head: () => ({ meta: [{ title: "Bulk Upload — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Bulk Upload — SBD OMS" }] }),
   component: UploadOrders,
 });
 

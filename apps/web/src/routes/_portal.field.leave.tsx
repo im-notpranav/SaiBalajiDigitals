@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { MyLeave, MyOvertime, RequestLeaveButton } from "@/components/allocation/FieldTimeOff";
 
 export const Route = createFileRoute("/_portal/field/leave")({
-  head: () => ({ meta: [{ title: "Leave & Overtime — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Leave & Overtime — SBD OMS" }] }),
   component: FieldLeave,
 });
 

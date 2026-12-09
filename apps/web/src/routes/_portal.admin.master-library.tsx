@@ -19,7 +19,7 @@ const TABS = ["clients", "media", "locations", "requests", "duplicates"] as cons
 type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
-  head: () => ({ meta: [{ title: "Master Library — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Master Library — SBD OMS" }] }),
   validateSearch: (search: Record<string, unknown>): { tab?: Tab } => ({
     tab: TABS.includes(search.tab as Tab) ? (search.tab as Tab) : undefined,
   }),

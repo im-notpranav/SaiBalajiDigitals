@@ -24,7 +24,7 @@ import {
 } from "@/api/whatsapp";
 
 export const Route = createFileRoute("/_portal/admin/whatsapp")({
-  head: () => ({ meta: [{ title: "WhatsApp — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "WhatsApp — SBD OMS" }] }),
   component: WhatsAppPage,
 });
 

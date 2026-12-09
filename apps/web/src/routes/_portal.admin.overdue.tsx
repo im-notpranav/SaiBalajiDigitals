@@ -14,7 +14,7 @@ import { format } from "date-fns";
 import { useRowLink } from "@/hooks/useRowLink";
 
 export const Route = createFileRoute("/_portal/admin/overdue")({
-  head: () => ({ meta: [{ title: "Overdue Orders — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Overdue Orders — SBD OMS" }] }),
   validateSearch: (search: Record<string, unknown>): { days?: number } => {
     const days = Number(search.days);
     return { days: Number.isInteger(days) && days >= 0 && search.days != null ? days : undefined };

@@ -17,8 +17,8 @@ android {
         minSdk 21
         targetSdk 35
         // Raise both on every APK you hand out, or phones refuse it as an update.
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 3
+        versionName "1.2.0"
     }
 
     signingConfigs {

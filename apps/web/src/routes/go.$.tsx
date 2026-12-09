@@ -11,7 +11,7 @@ import { destinationFor } from "@/lib/use-order-nav";
  * keeps the portal from bouncing to the dashboard while sign-in is still loading.
  */
 export const Route = createFileRoute("/go/$")({
-  head: () => ({ meta: [{ title: "Opening… — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Opening… — SBD OMS" }] }),
   component: GoLink,
 });
 

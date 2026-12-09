@@ -1,5 +1,5 @@
 /*
- * SB OMS service worker: shows push alerts and opens the right page when one is tapped.
+ * SBD OMS service worker: shows push alerts and opens the right page when one is tapped.
  *
  * It has no fetch handler on purpose: pages and files load from the network exactly as without
  * it, so a deploy is never held back by an old cached copy. The server sends one alert per in-app
@@ -17,7 +17,7 @@ self.addEventListener("push", (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : "" };
   }
-  const show = self.registration.showNotification(data.title || "SB OMS", {
+  const show = self.registration.showNotification(data.title || "SBD OMS", {
     body: data.body || "",
     icon: "/icon-192.png",
     tag: data.tag,

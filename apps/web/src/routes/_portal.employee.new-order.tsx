@@ -11,7 +11,7 @@ import type { CreateOrderInput } from "@sb-oms/shared-types";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/employee/new-order")({
-  head: () => ({ meta: [{ title: "New Order — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "New Order — SBD OMS" }] }),
   component: NewOrder,
 });
 

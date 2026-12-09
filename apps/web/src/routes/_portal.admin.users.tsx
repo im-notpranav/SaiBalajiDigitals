@@ -52,7 +52,7 @@ import { ROLES, roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/admin/users")({
-  head: () => ({ meta: [{ title: "User Management — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "User Management — SBD OMS" }] }),
   component: UsersPage,
 });
 

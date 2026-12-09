@@ -26,7 +26,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/admin/order-blocks")({
-  head: () => ({ meta: [{ title: "Order Blocks — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Order Blocks — SBD OMS" }] }),
   component: OrderBlocksPage,
 });
 

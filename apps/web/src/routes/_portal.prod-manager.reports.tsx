@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ReportsPage, parseReportsSearch } from "@/components/reports/ReportsPage";
 
 export const Route = createFileRoute("/_portal/prod-manager/reports")({
-  head: () => ({ meta: [{ title: "Production Reports — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Production Reports — SBD OMS" }] }),
   validateSearch: parseReportsSearch,
   component: ProductionReports,
 });

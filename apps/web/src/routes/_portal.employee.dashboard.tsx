@@ -29,7 +29,7 @@ import {
 } from "@/components/dashboard/PipelineStages";
 
 export const Route = createFileRoute("/_portal/employee/dashboard")({
-  head: () => ({ meta: [{ title: "My Dashboard — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "My Dashboard — SBD OMS" }] }),
   component: EmployeeDashboard,
 });
 

@@ -34,7 +34,7 @@ import {
 } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/admin/masters")({
-  head: () => ({ meta: [{ title: "Allocation Masters — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Allocation Masters — SBD OMS" }] }),
   component: MastersPage,
 });
 

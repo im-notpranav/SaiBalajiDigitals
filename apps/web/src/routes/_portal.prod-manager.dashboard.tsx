@@ -28,7 +28,7 @@ import {
 } from "@/components/dashboard/DashboardBits";
 
 export const Route = createFileRoute("/_portal/prod-manager/dashboard")({
-  head: () => ({ meta: [{ title: "Production Dashboard — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Production Dashboard — SBD OMS" }] }),
   component: ProdManagerDashboard,
 });
 

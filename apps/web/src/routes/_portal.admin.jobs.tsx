@@ -40,7 +40,7 @@ import {
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 export const Route = createFileRoute("/_portal/admin/jobs")({
-  head: () => ({ meta: [{ title: "Field Jobs — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Field Jobs — SBD OMS" }] }),
   validateSearch: (search: Record<string, unknown>): { status?: WorkJobStatus; from?: string; to?: string } => ({
     status: Object.keys(JOB_STATUS_LABELS).includes(String(search.status))
       ? (search.status as WorkJobStatus)

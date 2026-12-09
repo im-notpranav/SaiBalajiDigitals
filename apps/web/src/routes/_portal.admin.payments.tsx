@@ -4,7 +4,7 @@ import { PaymentReviewQueue } from "@/components/payments/PaymentPages";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/payments")({
-  head: () => ({ meta: [{ title: "Payment Requests — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Payment Requests — SBD OMS" }] }),
   component: AdminPayments,
 });
 

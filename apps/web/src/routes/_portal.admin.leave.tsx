@@ -46,7 +46,7 @@ import {
 } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/admin/leave")({
-  head: () => ({ meta: [{ title: "Leave — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Leave — SBD OMS" }] }),
   component: LeavePage,
 });
 

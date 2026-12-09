@@ -59,7 +59,7 @@ const FLAG_CHOICES: { flag: FieldJobFlag; label: string; icon: typeof PauseCircl
 ];
 
 export const Route = createFileRoute("/_portal/field/dashboard")({
-  head: () => ({ meta: [{ title: "My Work — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "My Work — SBD OMS" }] }),
   component: FieldDashboard,
 });
 

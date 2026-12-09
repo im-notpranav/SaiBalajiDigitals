@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "SB OMS — Sai Balaji Digitals",
-  "short_name": "SB OMS",
+  "name": "SBD OMS — Sai Balaji Digitals",
+  "short_name": "SBD OMS",
   "description": "Order management for Sai Balaji Digitals: orders, production, field work and payments.",
   "lang": "en-IN",
   "start_url": "/",

@@ -62,7 +62,7 @@ export function InstallAppDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Install SB OMS on your phone</DialogTitle>
+          <DialogTitle>Install SBD OMS on your phone</DialogTitle>
           <DialogDescription>
             It opens full screen from your home screen, like any other app, and always has the
             latest version.

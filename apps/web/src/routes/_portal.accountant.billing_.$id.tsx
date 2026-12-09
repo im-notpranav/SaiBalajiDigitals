@@ -35,7 +35,7 @@ import { format, formatDistanceToNow } from "date-fns";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/accountant/billing_/$id")({
-  head: () => ({ meta: [{ title: "Order Details — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Order Details — SBD OMS" }] }),
   component: OrderDetailAccountant,
 });
 

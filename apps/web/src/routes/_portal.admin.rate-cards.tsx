@@ -3,7 +3,7 @@ import { RateCardPage } from "@/components/rates/RateCardPage";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/rate-cards")({
-  head: () => ({ meta: [{ title: "Rate Cards — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Rate Cards — SBD OMS" }] }),
   component: AdminRateCards,
 });
 

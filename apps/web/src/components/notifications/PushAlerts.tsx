@@ -42,7 +42,7 @@ export function PushBridge() {
 }
 
 const BLOCKED_HELP =
-  "Alerts are blocked here. On Android: Settings > Apps > SB OMS (or Chrome) > Notifications. In a browser: the lock icon beside the address > Notifications > Allow.";
+  "Alerts are blocked here. On Android: Settings > Apps > SBD OMS (or Chrome) > Notifications. In a browser: the lock icon beside the address > Notifications > Allow.";
 
 function useTurnOn() {
   const { enable } = usePush();
@@ -101,7 +101,7 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
 
   const text =
     state === "needs-install"
-      ? "On an iPhone, alerts work once the app is on your Home Screen: tap Share, then Add to Home Screen, then open SB OMS from there and turn alerts on."
+      ? "On an iPhone, alerts work once the app is on your Home Screen: tap Share, then Add to Home Screen, then open SBD OMS from there and turn alerts on."
       : state === "blocked"
         ? BLOCKED_HELP
         : "New work, approvals and payment updates show up on this device even when the app is closed.";

@@ -5,7 +5,7 @@ import type { Zone } from "@/api/zoneBoard";
 const ZONES: Zone[] = ["LOCAL", "NON_LOCAL", "NOT_SET"];
 
 export const Route = createFileRoute("/_portal/admin/zones")({
-  head: () => ({ meta: [{ title: "Zone Board — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Zone Board — SBD OMS" }] }),
   // Anything unexpected in the address is dropped rather than shown as an error.
   validateSearch: (s: Record<string, unknown>): ZoneSearch => ({
     date: typeof s.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,

@@ -13,7 +13,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { useAuth, isReadOnlyRole } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/orders_/$id")({
-  head: () => ({ meta: [{ title: "Order Details — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Order Details — SBD OMS" }] }),
   component: OrderDetailAdmin,
 });
 

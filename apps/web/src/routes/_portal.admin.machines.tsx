@@ -3,7 +3,7 @@ import { MachineSetupPage } from "@/components/production/MachineSetupPage";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/machines")({
-  head: () => ({ meta: [{ title: "Machines — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Machines — SBD OMS" }] }),
   component: AdminMachines,
 });
 

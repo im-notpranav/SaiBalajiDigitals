@@ -14,7 +14,7 @@ import type { Order } from "@sb-oms/shared-types";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/accountant/billing")({
-  head: () => ({ meta: [{ title: "Billing Queue — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Billing Queue — SBD OMS" }] }),
   component: BillingQueue,
 });
 

@@ -5,7 +5,7 @@ import { ShieldAlert } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/import")({
-  head: () => ({ meta: [{ title: "Bulk Import — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Bulk Import — SBD OMS" }] }),
   component: ImportPage,
 });
 

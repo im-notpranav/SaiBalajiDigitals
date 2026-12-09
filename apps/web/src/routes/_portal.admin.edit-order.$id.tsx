@@ -13,7 +13,7 @@ import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/admin/edit-order/$id")({
-  head: () => ({ meta: [{ title: "Edit Order — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Edit Order — SBD OMS" }] }),
   // ?addLine=1 comes from an "Add Line Item" shortcut: open with a blank line ready.
   validateSearch: (search: Record<string, unknown>): { addLine?: boolean } =>
     search.addLine === true || search.addLine === 1 || search.addLine === "1" || search.addLine === "true" ? { addLine: true } : {},

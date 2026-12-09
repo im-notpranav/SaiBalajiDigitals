@@ -16,7 +16,7 @@ import { photoSrc, updateMe } from "@/api/users";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/_portal/profile")({
-  head: () => ({ meta: [{ title: "My Profile — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "My Profile — SBD OMS" }] }),
   component: ProfilePage,
 });
 

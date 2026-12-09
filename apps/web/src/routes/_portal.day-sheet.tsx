@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const Route = createFileRoute("/_portal/day-sheet")({
-  head: () => ({ meta: [{ title: "Day Sheet — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Day Sheet — SBD OMS" }] }),
   validateSearch: (s: Record<string, unknown>): { day?: string; user?: number } => ({
     day: typeof s.day === "string" && DAY_RE.test(s.day) ? s.day : undefined,
     user: Number.isInteger(Number(s.user)) && Number(s.user) > 0 ? Number(s.user) : undefined,

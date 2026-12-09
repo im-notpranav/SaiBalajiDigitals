@@ -1,4 +1,4 @@
-# SB OMS Android app
+# SBD OMS Android app
 
 A Trusted Web Activity (TWA): a small APK that opens https://oms.saibalajidigitals.com full screen
 in the phone's Chrome. It holds no app code of its own, so every website deploy reaches the app at
@@ -43,13 +43,19 @@ Raise `versionCode` and `versionName` in `app/build.gradle` first, or phones ref
 
 From version 1.1.0 (versionCode 2) the app declares the TWA `DelegationService`, so the site's
 push alerts show as the app's own notifications (app name, bell icon `res/drawable/ic_notification.xml`
-in the status bar), and Android 13+ asks "Allow SB OMS to send notifications?" when the person
+in the status bar), and Android 13+ asks "Allow SBD OMS to send notifications?" when the person
 taps "Turn on alerts" in the app. Phones on 1.0.0 still get alerts, shown as coming from Chrome;
 installing 1.1.0 over it (same key, higher versionCode) keeps the person signed in.
 
 Push alerts need the server's VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` in
 `/etc/sbd/api.env`, see `deploy/oracle/api.env.example`). Without them the "Turn on alerts" button
 stays hidden.
+
+## Versions
+
+- 1.0.0 (1): first release as "SB OMS".
+- 1.1.0 (2): push alerts as the app's own notifications.
+- 1.2.0 (3): renamed to "SBD OMS". Installing it over an older copy updates the home-screen name.
 
 ## Install on a phone
 

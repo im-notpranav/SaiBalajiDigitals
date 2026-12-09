@@ -8,7 +8,7 @@ import { Globe, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_portal/accountant/orders")({
-  head: () => ({ meta: [{ title: "Company Orders — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Company Orders — SBD OMS" }] }),
   validateSearch: parseOrdersSearch,
   component: AccountantOrders,
 });

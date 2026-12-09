@@ -16,7 +16,7 @@ import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/admin/change-requests_/$source/$id")({
-  head: () => ({ meta: [{ title: "Compare Change — SB OMS" }] }),
+  head: () => ({ meta: [{ title: "Compare Change — SBD OMS" }] }),
   component: ComparePage,
 });
 
