@@ -54,7 +54,7 @@ interface DiffStore {
 const sft = (w: number, h: number, q: number) => Number(((w * h * q) / 144).toFixed(2));
 const amountOf = (w: number, h: number, q: number, r: number) => Number((sft(w, h, q) * r).toFixed(2));
 const sNoTag = (n: number | null) => (n == null ? "New" : `S${String(n).padStart(2, "0")}`);
-const LOSS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost"]);
+const LOSS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce"]);
 
 const figuresOf = (i: any): Figures => ({
   media: i.media,

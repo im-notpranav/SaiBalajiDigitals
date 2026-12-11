@@ -7,9 +7,12 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  MapPinned,
   MapPinOff,
   Route as RouteIcon,
 } from "lucide-react";
+import { toast } from "sonner";
+import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState } from "@/components/layout/PageStates";
@@ -19,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   FIELD_ROLE_LABELS,
   addDays,
+  fetchWorkJob,
   formatJobDates,
   todayIST,
   type WorkJob,
@@ -59,8 +63,8 @@ export interface ZoneSearch {
 export const NO_DISTRICT = "__none__";
 
 const ZONES: Record<Zone, { label: string; icon: LucideIcon }> = {
-  LOCAL: { label: "Hyderabad", icon: Building2 },
-  NON_LOCAL: { label: "Non-local", icon: RouteIcon },
+  LOCAL: { label: "BC", icon: Building2 },
+  NON_LOCAL: { label: "OBC", icon: RouteIcon },
   NOT_SET: { label: "Not set", icon: MapPinOff },
 };
 
@@ -96,6 +100,15 @@ export function ZoneBoardPage({
     // A new day keeps the last one on screen, dimmed, instead of dropping to a loader and back.
     placeholderData: keepPreviousData,
   });
+
+  // A job saved before BC / OBC and area were required: open its edit form straight away.
+  const setArea = async (id: number) => {
+    try {
+      setEditing(await fetchWorkJob(id));
+    } catch (err) {
+      toast.error(friendlyError(err));
+    }
+  };
 
   const setDate = (d: string) =>
     onSearch({ ...search, date: d === today ? undefined : d }, { replace: true });
@@ -290,7 +303,7 @@ export function ZoneBoardPage({
             ) : zone === "NON_LOCAL" && district === undefined ? (
               <DistrictList
                 districts={data.NON_LOCAL.districts}
-                empty={`No non-local jobs ${when}.`}
+                empty={`No OBC jobs ${when}.`}
                 onPick={(d) => go({ zone, district: districtKey(d.name) })}
               />
             ) : (
@@ -302,8 +315,9 @@ export function ZoneBoardPage({
                       ? data.LOCAL.areas
                       : data.NOT_SET.areas
                 }
-                empty={`No jobs ${zone === "NON_LOCAL" ? `in ${districtLabel}` : zone === "LOCAL" ? "in Hyderabad" : "without a locality"} ${when}.`}
+                empty={`No jobs ${zone === "NON_LOCAL" ? `in ${districtLabel}` : zone === "LOCAL" ? "in BC" : "without a locality"} ${when}.`}
                 onOpen={setDetail}
+                onSetArea={setArea}
               />
             )}
           </motion.div>
@@ -404,7 +418,7 @@ function ZoneTiles({ data, onPick }: { data: ZoneBoard; onPick: (z: Zone) => voi
       <button
         type="button"
         onClick={() => onPick("NOT_SET")}
-        aria-label={`Not set: ${counts(notSet)}. Jobs with no Hyderabad or Non-local chosen. View jobs.`}
+        aria-label={`Not set: ${counts(notSet)}. Jobs with no BC or OBC chosen. View jobs.`}
         className="surface-panel flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-muted/40"
       >
         <MapPinOff className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -418,7 +432,7 @@ function ZoneTiles({ data, onPick }: { data: ZoneBoard; onPick: (z: Zone) => voi
           {counts(notSet)}
         </span>
         <span className="hidden text-xs text-muted-foreground sm:inline">
-          No Hyderabad / Non-local chosen on the job
+          No BC / OBC chosen on the job
         </span>
         <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
@@ -471,10 +485,13 @@ function AreaList({
   areas,
   empty,
   onOpen,
+  onSetArea,
 }: {
   areas: ZoneArea[];
   empty: string;
   onOpen: (id: number) => void;
+  /** Offered on a job with no area, which only jobs from before 2026-12-11 can be. */
+  onSetArea?: (id: number) => void;
 }) {
   if (areas.length === 0) return <EmptyState icon={Building2} title={empty} />;
   return (
@@ -498,8 +515,18 @@ function AreaList({
           </div>
           <ul className="grid gap-3 p-3 md:grid-cols-2">
             {a.jobs.map((j) => (
-              <li key={j.id} className="min-w-0">
+              <li key={j.id} className="grid min-w-0 gap-1.5">
                 <ZoneJobCard job={j} onOpen={() => onOpen(j.id)} />
+                {onSetArea && (!j.area || !j.locality) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="justify-self-start"
+                    onClick={() => onSetArea(j.id)}
+                  >
+                    <MapPinned className="mr-1.5 h-4 w-4" aria-hidden /> Set area
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

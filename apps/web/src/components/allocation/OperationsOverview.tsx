@@ -24,8 +24,8 @@ import { JobDialog } from "./JobDialog";
 
 const ALL = "__all__";
 const TILES: { key: Zone; label: string }[] = [
-  { key: "LOCAL", label: "Hyderabad" },
-  { key: "NON_LOCAL", label: "Non-local" },
+  { key: "LOCAL", label: "BC" },
+  { key: "NON_LOCAL", label: "OBC" },
   { key: "NOT_SET", label: "Not set" },
 ];
 const FREE_ROLES: FieldRole[] = ["PASTER", "HELPER"];

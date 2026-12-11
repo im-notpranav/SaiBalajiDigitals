@@ -27,7 +27,7 @@ export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDI
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
   CLIENT: ["Name", "Code", "Short Name", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
   MEDIA: ["Name", "Default Machine", "Active"],
-  LOCATION: ["Name", "Hyderabad / Non-local", "District", "State", "Active"],
+  LOCATION: ["Name", "BC / OBC", "District", "State", "Active"],
 };
 
 /** Other names the company's own sheets go by (OMS Clients Data, OMS Line Items, ...). */
@@ -72,7 +72,7 @@ const COLUMNS: Record<string, string[]> = {
     "area",
   ],
   code: ["code", "client code", "sbd code", "sbd client code", "client id"],
-  locality: ["hyderabad / non-local", "hyderabad/non-local", "hyderabad / non local", "hyderabad /non local", "hyderabad/ non local", "hyderabad or non-local", "locality", "local / non-local", "local/non-local"],
+  locality: ["bc / obc", "bc/obc", "bc or obc", "hyderabad / non-local", "hyderabad/non-local", "hyderabad / non local", "hyderabad /non local", "hyderabad/ non local", "hyderabad or non-local", "locality", "local / non-local", "local/non-local"],
   district: ["district", "district / notes"],
   active: ["active", "status"],
 };
@@ -180,7 +180,7 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
     }
     if (at.locality !== -1 && cell(at.locality)) {
       const locality = parseLocality(cell(at.locality));
-      if (!locality) return fail("Write Hyderabad or Non-local.");
+      if (!locality) return fail("Write BC (Base City) or OBC (Out of Base City).");
       entry.locality = locality;
     }
     if (at.district !== -1 && cell(at.district)) {
@@ -343,7 +343,7 @@ export function planSheet(
         add.data.locality = r.locality ?? "LOCAL";
         add.data.district = r.district || null;
         add.data.needs_confirmation = !r.locality;
-        notes.push(r.locality ? LOC[r.locality] : "Needs review: Hyderabad or Non-local not given");
+        notes.push(r.locality ? LOC[r.locality] : "Needs review: BC or OBC not given");
         if (r.district) notes.push(r.district);
       }
       const extras = extrasOf(kind, r, ctx);
@@ -473,7 +473,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   // A location still waiting for review goes out with the locality blank, so re-importing the
   // export does not confirm the placeholder by accident.
   const locations = template
-    ? [["Example: Ameerpet", "Hyderabad", "Hyderabad", "Telangana", "Yes"]]
+    ? [["Example: Ameerpet", "BC", "Hyderabad", "Telangana", "Yes"]]
     : data.locations.map((l) => [l.name, l.needs_confirmation ? "" : LOC[l.locality], l.district ?? "", l.state ?? "", yes(l.is_active)]);
 
   const wb = xlsx.utils.book_new();
@@ -495,7 +495,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBD number."],
     ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet."],
     ["The company's own sheets (OMS Clients Data, OMS Line Items, Locations) are read as they are."],
-    ["Hyderabad / Non-local: write Hyderabad or Non-local. Left blank on a new location, it is marked for review."],
+    ["BC / OBC: write BC (Base City) or OBC (Out of Base City). Left blank on a new location, it is marked for review."],
     ["Active: Yes or No. No archives the name: it stays on old orders but leaves the pick-lists."],
     ["Rows starting with \"Example:\" are skipped."],
     ["You will see what changes on a preview screen before anything is saved."],

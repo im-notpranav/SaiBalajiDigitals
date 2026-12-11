@@ -149,8 +149,8 @@ export function OmPendingBoard() {
             onClick={() => setTone(tone === t ? "all" : t)}
           />
         ))}
-        <Tile label="Hyderabad" value={String(areaCount("local"))} active={area === "local"} onClick={() => setArea(area === "local" ? "all" : "local")} />
-        <Tile label="Non-local" value={String(areaCount("non_local"))} active={area === "non_local"} onClick={() => setArea(area === "non_local" ? "all" : "non_local")} />
+        <Tile label="BC" value={String(areaCount("local"))} active={area === "local"} onClick={() => setArea(area === "local" ? "all" : "local")} />
+        <Tile label="OBC" value={String(areaCount("non_local"))} active={area === "non_local"} onClick={() => setArea(area === "non_local" ? "all" : "non_local")} />
       </div>
 
       {/* Stage chips, then search and CSM. */}
@@ -250,7 +250,7 @@ export function OmPendingBoard() {
                       {r.client_name}
                     </td>
                     <td className="max-w-[9rem] truncate whitespace-nowrap px-2 py-1.5">{r.csm}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.area === "local" ? "Hyd" : "Non-local"}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.area === "local" ? "BC" : "OBC"}</td>
                     <td className="whitespace-nowrap px-2 py-1.5">
                       <span className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium", STAGE_STYLES[r.stage]?.badge)}>
                         {STAGE_STYLES[r.stage]?.label ?? r.status}

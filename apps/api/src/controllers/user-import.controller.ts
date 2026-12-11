@@ -22,10 +22,12 @@ const ROLE_LABEL: Record<string, string> = {
   COST_CONTROL_MANAGER: "Cost Control Manager",
   DRIVER: "Driver",
   HELPER: "Helper",
-  OPERATION_MANAGER: "Operation Manager",
+  // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and
+  // PRODUCTION_MANAGER as "Production Executive". The enum keys did not change.
+  OPERATION_MANAGER: "Production Manager",
   PRODUCTION: "Operator",
   PASTER: "Paster",
-  PRODUCTION_MANAGER: "Production Manager",
+  PRODUCTION_MANAGER: "Production Executive",
 };
 
 /** Role names as people write them, spelling slips included. */
@@ -50,7 +52,10 @@ const ROLE_WORDS: Record<string, string> = {
   "production team": "PRODUCTION",
   production: "PRODUCTION",
   paster: "PASTER",
-  "production manager": "PRODUCTION_MANAGER",
+  // Since the 2026-12-11 rename, "Production Manager" is the old Operation Manager.
+  "production manager": "OPERATION_MANAGER",
+  "production executive": "PRODUCTION_MANAGER",
+  "prod executive": "PRODUCTION_MANAGER",
 };
 
 const COLS: Record<string, string[]> = {

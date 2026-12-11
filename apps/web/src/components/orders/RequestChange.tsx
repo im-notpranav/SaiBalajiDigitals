@@ -8,6 +8,7 @@ import {
   FilePenLine,
   GitPullRequestArrow,
   Gift,
+  ScanSearch,
   Loader2,
   MessageSquarePlus,
   Minus,
@@ -46,6 +47,7 @@ type Choice =
   | "Reprint"
   | "Sample"
   | "FreeOfCost"
+  | "Recce"
   | "combine"
   | "other";
 
@@ -59,6 +61,7 @@ const CHOICES: { key: Choice; label: string; hint: string; icon: typeof Plus; gr
   { key: "Reprint", label: "Reprint", hint: "A line is redone, not billed", icon: Printer, group: "line" },
   { key: "Sample", label: "Sample", hint: "A line is a free sample", icon: TestTube2, group: "line" },
   { key: "FreeOfCost", label: "Free of Cost", hint: "A line is given free", icon: Gift, group: "line" },
+  { key: "Recce", label: "Recce", hint: "A survey visit, not billed", icon: ScanSearch, group: "line" },
   { key: "combine", label: "Combine orders", hint: "Merge another order of this client", icon: Combine, group: "more" },
   { key: "other", label: "Something else", hint: "Tell the admin in words", icon: MessageSquarePlus, group: "more" },
 ];
@@ -315,7 +318,7 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
   );
 }
 
-function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Reprint" | "Sample" | "FreeOfCost"; onDone: () => void }) {
+function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Reprint" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
   const lines = useMemo(() => {
     const stores: any[] = order.stores ?? [];
     return (order.items ?? [])

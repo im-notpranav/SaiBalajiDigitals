@@ -17,7 +17,7 @@ function ProductionReports() {
       onSearch={(search) => navigate({ search, replace: true })}
       title="Production Reports"
       description="Line-by-line printing for any dates, for everyone or one operator; items assigned and finished, holds and unassigned work."
-      crumbs={[{ label: "Production Manager" }, { label: "Reports" }]}
+      crumbs={[{ label: "Production Executive" }, { label: "Reports" }]}
     />
   );
 }

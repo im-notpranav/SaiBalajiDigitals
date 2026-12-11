@@ -9,6 +9,7 @@ export const remarkEnum = z.enum([
   "ExtraAmount",
   "LessAmount",
   "FreeOfCost",
+  "Recce",
   "Other",
 ]);
 
@@ -192,7 +193,7 @@ export const followUpSchema = z.object({
  * Closing (normal or forced) always needs a written remark. Revised / Extra / Less belong to
  * lines and to the order's money, not to closing, so they are refused here.
  */
-const closeRemarkEnum = z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Other"], {
+const closeRemarkEnum = z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other"], {
   errorMap: () => ({ message: "Pick a closing remark: Reprint, Sample, Under Warranty, Free of Cost or Other." }),
 });
 const closeShape = z.object({
@@ -219,7 +220,7 @@ export const itemLossRemarkSchema = z.object({
  * answer that they belong to the whole order.
  */
 export const itemAdjustmentRequestSchema = z.object({
-  type: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Other", "ExtraAmount", "LessAmount"]),
+  type: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other", "ExtraAmount", "LessAmount"]),
   amount: z.coerce.number().positive().optional().nullable(),
   reason: z.string().trim().min(1, "A reason is required.").max(500),
 });
@@ -507,7 +508,6 @@ export const workJobSchema = z
     member_ids: z.array(z.number().int().positive()).max(300).default([]),
   })
   .refine((j) => !j.end_date || j.end_date >= j.start_date, { message: "End date cannot be before start date", path: ["end_date"] })
-  .refine((j) => !j.area_name || !!j.locality, { message: "Choose Hyderabad or Non-local for this area", path: ["locality"] })
   .refine((j) => new Set(j.member_ids).size === j.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] });
 
 /** The orders on the upload review screen, one per client. An admin names the CSM for each. */

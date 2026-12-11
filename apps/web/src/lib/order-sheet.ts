@@ -34,7 +34,7 @@ export interface SheetParseResult {
   clients: string[];
 }
 
-const MAX_ROWS = 500;
+const MAX_ROWS = 1000;
 const MAX_STORES = 50;
 
 /** Tolerant column headers. Kept in step with import.controller.ts where they overlap. */

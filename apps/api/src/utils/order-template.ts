@@ -24,11 +24,11 @@ export const ORDER_TEMPLATE_HEADER = [
 export const ORDER_EXPORT_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason", "Adjustment", "Billed Amount"];
 
 const EXPORT_REMARK_LABELS: Record<string, string> = {
-  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost",
+  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce",
   Other: "Other", Revised: "Revised", ExtraAmount: "Extra Amount", LessAmount: "Less Amount",
 };
 
-const MAX_ROWS = 500;
+const MAX_ROWS = 1000;
 const MAX_STORES = 50;
 const BLANK_TEMPLATE_ROWS = 200;
 

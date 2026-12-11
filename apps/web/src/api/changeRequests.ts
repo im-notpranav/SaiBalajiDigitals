@@ -101,5 +101,5 @@ export const cancelChangeRequest = (id: number) =>
   apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/cancel`, { method: "POST" });
 
 /** CSM: ask for Reprint, Sample, Under Warranty, Free of Cost or Other on one saved line. */
-export const requestLineRemark = (orderId: number, itemId: number, data: { type: "Reprint" | "Sample" | "UnderWarranty" | "FreeOfCost" | "Other"; reason: string }) =>
+export const requestLineRemark = (orderId: number, itemId: number, data: { type: "Reprint" | "Sample" | "UnderWarranty" | "FreeOfCost" | "Recce" | "Other"; reason: string }) =>
   apiFetch<any>(`/orders/${orderId}/items/${itemId}/adjustment-request`, { method: "POST", data });

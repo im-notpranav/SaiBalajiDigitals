@@ -15,7 +15,7 @@
  */
 
 /** Remarks that take the whole line off the bill. */
-export const LOSS_REMARKS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Other"]);
+export const LOSS_REMARKS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other"]);
 /** Remarks that change what the line is billed at, without writing it off. */
 export const ADJUSTMENT_REMARKS = new Set(["Revised", "ExtraAmount", "LessAmount"]);
 

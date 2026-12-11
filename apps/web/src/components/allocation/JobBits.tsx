@@ -85,7 +85,7 @@ export function SendBackButton({ job, asCsm, size = "sm" }: { job: WorkJob; asCs
   const mutation = useMutation({
     mutationFn: () => sendBackJob(job.id, { reason: reason.trim(), date }, asCsm),
     onSuccess: (saved) => {
-      toast.success(`Team sent back${saved.order ? ` to ${saved.order.order_no}` : ""}`, { description: "The team and the Operations Manager are told." });
+      toast.success(`Team sent back${saved.order ? ` to ${saved.order.order_no}` : ""}`, { description: "The team and the Production Manager are told." });
       setOpen(false);
       setReason("");
       qc.invalidateQueries({ queryKey: ["work-jobs"] });

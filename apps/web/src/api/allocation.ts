@@ -57,8 +57,8 @@ export const FIELD_ROLE_LABELS: Record<FieldRole, string> = {
 };
 
 export const LOCALITY_LABELS: Record<AreaLocality, string> = {
-  LOCAL: "Local",
-  NON_LOCAL: "Non-local",
+  LOCAL: "BC",
+  NON_LOCAL: "OBC",
 };
 
 export const CSM_CODE_KIND_LABELS: Record<CsmCodeKind, string> = {
@@ -449,8 +449,8 @@ export function jobPlace(job: Pick<WorkJob, "area" | "locality">): string | null
 }
 
 export const PLACE_LABELS: Record<AreaLocality, string> = {
-  LOCAL: "Hyderabad",
-  NON_LOCAL: "Non-local",
+  LOCAL: "BC",
+  NON_LOCAL: "OBC",
 };
 
 /** "21 Oct" or "21 – 23 Oct" for a job's dates; the year is added outside the current year. */

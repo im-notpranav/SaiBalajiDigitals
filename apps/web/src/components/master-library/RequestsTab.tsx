@@ -151,7 +151,7 @@ function detailLine(d: Record<string, unknown> | null | undefined) {
   if (!d) return "";
   return Object.entries(d)
     .filter(([k, v]) => DETAIL_LABELS[k] && v != null && v !== "")
-    .map(([k, v]) => `${DETAIL_LABELS[k]}: ${k === "locality" ? (v === "LOCAL" ? "Hyderabad" : "Non-local") : String(v)}`)
+    .map(([k, v]) => `${DETAIL_LABELS[k]}: ${k === "locality" ? (v === "LOCAL" ? "BC" : "OBC") : String(v)}`)
     .join(" · ");
 }
 
@@ -243,12 +243,12 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
           {kind === "LOCATION" && !existing && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>Hyderabad / Non-local</Label>
+                <Label>BC / OBC</Label>
                 <Select value={locality} onValueChange={(v) => setLocality(v as Locality | "LATER")}>
-                  <SelectTrigger aria-label="Hyderabad or Non-local"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label="BC or OBC"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="LOCAL">Hyderabad</SelectItem>
-                    <SelectItem value="NON_LOCAL">Non-local</SelectItem>
+                    <SelectItem value="LOCAL">BC (Base City)</SelectItem>
+                    <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
                     <SelectItem value="LATER">Not sure yet (review later)</SelectItem>
                   </SelectContent>
                 </Select>

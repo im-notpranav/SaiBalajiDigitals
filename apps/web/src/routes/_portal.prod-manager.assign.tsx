@@ -88,7 +88,7 @@ function ProdManagerAssignPage() {
       <PageHeader
         title="Assign Work"
         description="Tick items, pick operators, assign in one go."
-        crumbs={[{ label: "Production Manager", to: "/prod-manager/dashboard" }, { label: "Assign Work" }]}
+        crumbs={[{ label: "Production Executive", to: "/prod-manager/dashboard" }, { label: "Assign Work" }]}
       />
 
       <div className="surface-panel mb-4 flex flex-wrap items-center gap-3 p-3">

@@ -295,7 +295,7 @@ export const cancelChangeRequest = async (req: Request, res: Response) => {
 /* ------------------------------------------------------------------ admin queue */
 
 function remarkLabel(r: string) {
-  return ({ UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", ExtraAmount: "Extra Amount", LessAmount: "Less Amount" } as Record<string, string>)[r] ?? r;
+  return ({ UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce", ExtraAmount: "Extra Amount", LessAmount: "Less Amount" } as Record<string, string>)[r] ?? r;
 }
 
 const sNo = (n: number) => `S${String(n).padStart(2, "0")}`;

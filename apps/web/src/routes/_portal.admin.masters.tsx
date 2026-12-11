@@ -306,7 +306,7 @@ function AreasTab() {
       </div>
       {toConfirm > 0 && (
         <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-          {toConfirm} area{toConfirm === 1 ? "" : "s"} still need{toConfirm === 1 ? "s" : ""} Local / Non-local confirmed.{" "}
+          {toConfirm} area{toConfirm === 1 ? "" : "s"} still need{toConfirm === 1 ? "s" : ""} BC / OBC confirmed.{" "}
           {isAdmin ? "Confirm them in Master Library." : "The admin confirms them in Master Library."}
         </div>
       )}
@@ -314,9 +314,9 @@ function AreasTab() {
         <Select value={locality} onValueChange={(v) => setLocality(v as typeof locality)}>
           <SelectTrigger className="sm:w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">Local + Non-local</SelectItem>
-            <SelectItem value="LOCAL">Local only</SelectItem>
-            <SelectItem value="NON_LOCAL">Non-local only</SelectItem>
+            <SelectItem value="ALL">BC + OBC</SelectItem>
+            <SelectItem value="LOCAL">BC only</SelectItem>
+            <SelectItem value="NON_LOCAL">OBC only</SelectItem>
           </SelectContent>
         </Select>
       </Toolbar>

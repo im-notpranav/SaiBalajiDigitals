@@ -285,7 +285,7 @@ function AdminDashboard() {
             />
           </div>
 
-          {/* Open orders by CSM with aging, for the Admin and the Operation Manager. */}
+          {/* Open orders by CSM with aging, for the Admin and the Production Manager. */}
           <div className="mt-6">
             <OmPendingBoard />
           </div>
@@ -301,7 +301,7 @@ function AdminDashboard() {
             </div>
           )}
 
-          {/* The Admin only; the Operation Manager has no part in payments. */}
+          {/* The Admin only; the Production Manager has no part in payments. */}
           {isAdmin && (
             <div className="mt-6">
               <PaymentOverviewCard />

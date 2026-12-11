@@ -178,7 +178,7 @@ describe("parseMasterSheet", () => {
       { row: 3, name: "Warangal", locality: "NON_LOCAL", district: "Warangal", active: false },
       { row: 5, name: "Kompally" },
     ]);
-    expect(sheet.errors).toEqual([{ row: 4, message: "Write Hyderabad or Non-local." }]);
+    expect(sheet.errors).toEqual([{ row: 4, message: "Write BC (Base City) or OBC (Out of Base City)." }]);
   });
 });
 
@@ -231,7 +231,7 @@ describe("planSheet", () => {
     ]);
     const plan = planSheet("LOCATION", sheet, areas);
     expect(plan.updates).toEqual([
-      { row: 2, id: 9, name: "Kompally", data: { locality: "LOCAL", needs_confirmation: false }, detail: "Hyderabad (confirmed)" },
+      { row: 2, id: 9, name: "Kompally", data: { locality: "LOCAL", needs_confirmation: false }, detail: "BC (confirmed)" },
     ]);
     expect(plan.adds[0]!.data).toEqual({ name: "Nizamabad", is_active: true, locality: "LOCAL", district: "Nizamabad", needs_confirmation: true });
   });

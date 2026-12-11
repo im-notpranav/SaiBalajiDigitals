@@ -41,7 +41,7 @@ export function MachineQueuePanel() {
     onSuccess: () => {
       refresh();
       setRejecting(null);
-      toast.success("Sent to the Production Manager");
+      toast.success("Sent to the Production Executive");
     },
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -50,7 +50,7 @@ export function MachineQueuePanel() {
   if (!data?.machine) {
     return (
       <section className="surface-panel mb-6 flex items-center gap-3 p-4 text-sm text-muted-foreground">
-        <Cog className="h-5 w-5" aria-hidden /> You have no machine yet. The Production Manager gives each operator a machine; lines for it then wait here.
+        <Cog className="h-5 w-5" aria-hidden /> You have no machine yet. The Production Executive gives each operator a machine; lines for it then wait here.
       </section>
     );
   }
@@ -116,7 +116,7 @@ export function MachineQueuePanel() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Reject {rejecting?.media} on {rejecting?.order.order_no}?</DialogTitle>
-            <DialogDescription>It leaves the {data.machine.name} queue and goes to the Production Manager.</DialogDescription>
+            <DialogDescription>It leaves the {data.machine.name} queue and goes to the Production Executive.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="reject-line-reason">Reason *</Label>

@@ -207,7 +207,7 @@ export const startLine = async (req: Request, res: Response) => {
       return res.status(409).json({ message: `${line.assignments.map((a) => a.user.name).join(", ")} already took this line.` });
     }
     if (!me?.machine_id || line.machine_id !== me.machine_id) return res.status(403).json({ message: "This line is not on your machine." });
-    if (line.returned_at) return res.status(409).json({ message: "This line was sent to the Production Manager." });
+    if (line.returned_at) return res.status(409).json({ message: "This line was sent to the Production Executive." });
 
     const taken = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;

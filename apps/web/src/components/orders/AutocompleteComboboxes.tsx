@@ -301,12 +301,12 @@ export function RequestNameDialog({
           {kind === "LOCATION" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>Hyderabad / Non-local</Label>
+                <Label>BC / OBC</Label>
                 <Select value={locality || "UNSURE"} onValueChange={(v) => setLocality(v === "UNSURE" ? "" : (v as "LOCAL" | "NON_LOCAL"))}>
-                  <SelectTrigger aria-label="Hyderabad or Non-local"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label="BC or OBC"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="LOCAL">Hyderabad</SelectItem>
-                    <SelectItem value="NON_LOCAL">Non-local</SelectItem>
+                    <SelectItem value="LOCAL">BC (Base City)</SelectItem>
+                    <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
                     <SelectItem value="UNSURE">Not sure</SelectItem>
                   </SelectContent>
                 </Select>

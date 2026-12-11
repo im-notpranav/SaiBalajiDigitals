@@ -24,8 +24,8 @@ export const KIND_LABELS: Record<MasterKind, string> = {
 };
 
 export const LOCALITY_LABELS: Record<Locality, string> = {
-  LOCAL: "Hyderabad",
-  NON_LOCAL: "Non-local",
+  LOCAL: "BC",
+  NON_LOCAL: "OBC",
 };
 
 export interface MasterEntry {

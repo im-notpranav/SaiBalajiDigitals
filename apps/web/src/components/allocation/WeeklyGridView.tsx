@@ -699,7 +699,7 @@ function FieldDayPanel({
         <div className="mb-3 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           You are on leave on this day.
-          {jobs.length > 0 && " Ask the Operations Manager about the job below."}
+          {jobs.length > 0 && " Ask the Production Manager about the job below."}
         </div>
       )}
 

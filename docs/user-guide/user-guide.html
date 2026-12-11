@@ -153,8 +153,8 @@
     <h1>Staff User Guide</h1>
     <div class="sub">What each role can do, how every workflow runs from order to payment, what can happen at each step, the limits of the system, and how to fix common problems.</div>
     <div class="roles">
-      <span>Administrator</span><span>Operation Manager</span><span>Client Service Manager</span>
-      <span>Production Manager</span><span>Production Team</span><span>Accountant</span>
+      <span>Administrator</span><span>Production Manager</span><span>Client Service Manager</span>
+      <span>Production Executive</span><span>Production Team</span><span>Accountant</span>
       <span>Cost Control Manager</span><span>Paster</span><span>Helper</span><span>Driver</span>
     </div>
     <div class="foot">
@@ -177,9 +177,9 @@
     </div>
     <div class="grp"><h4>Part B · Role guides</h4>
       <a href="#r1">1. Administrator</a>
-      <a href="#r2">2. Operation Manager</a>
+      <a href="#r2">2. Production Manager</a>
       <a href="#r3">3. Client Service Manager (CSM)</a>
-      <a href="#r4">4. Production Manager</a>
+      <a href="#r4">4. Production Executive</a>
       <a href="#r5">5. Production Team</a>
       <a href="#r6">6. Accountant</a>
       <a href="#r7">7. Cost Control Manager</a>
@@ -297,7 +297,7 @@
   <div class="flowbox">
     <div class="flow">
       <div class="n">CSM creates order<small>stores + line items</small></div><span class="a">›</span>
-      <div class="n">Production Manager assigns<small>items to production staff</small></div><span class="a">›</span>
+      <div class="n">Production Executive assigns<small>items to production staff</small></div><span class="a">›</span>
       <div class="n">Production completes<small>each item</small></div><span class="a">›</span>
       <div class="n">CSM marks installed<small>store by store</small></div><span class="a">›</span>
       <div class="n">Accounts raises invoice</div><span class="a">›</span>
@@ -311,7 +311,7 @@
   <p>While an order is <span class="pill p-blue">Active</span>, dashboards show where it is waiting:</p>
   <table class="plain">
     <tr><th style="width:20%">Stage</th><th>Meaning</th><th style="width:26%">Who acts next</th></tr>
-    <tr><td><b>Not assigned</b></td><td>No production work has been given out yet.</td><td>Production Manager</td></tr>
+    <tr><td><b>Not assigned</b></td><td>No production work has been given out yet.</td><td>Production Executive</td></tr>
     <tr><td><b>Production</b></td><td>Items are assigned and some are still open.</td><td>Production Team</td></tr>
     <tr><td><b>Installation</b></td><td>Production is done. Waiting for installation.</td><td>Field team, then the CSM</td></tr>
     <tr><td><b>Billing</b></td><td>Installed. Waiting for an invoice.</td><td>Accountant</td></tr>
@@ -322,7 +322,7 @@
   <h3>Workflow 2 · Field work</h3>
   <div class="flowbox">
     <div class="flow">
-      <div class="n">Admin / Operation Manager assigns a job<small>dates, CSM, team, place</small></div><span class="a">›</span>
+      <div class="n">Admin / Production Manager assigns a job<small>dates, CSM, team, place</small></div><span class="a">›</span>
       <div class="n">Team is notified<small>in-app + WhatsApp</small></div><span class="a">›</span>
       <div class="n">Field staff: Start job<small>from the start date</small></div><span class="a">›</span>
       <div class="n end">Field staff: Mark completed</div>
@@ -345,15 +345,15 @@
 
   <h3>Supporting registers</h3>
   <div class="grid2">
-    <div class="card"><h4>Leave</h4>Field staff ask for leave. The Operation Manager or Admin approves or rejects it. Approved leave blocks that person from being booked on jobs.</div>
-    <div class="card"><h4>Overtime</h4>The Operation Manager or Admin logs overtime. Only the Admin approves or rejects it. Each person sees their own overtime.</div>
+    <div class="card"><h4>Leave</h4>Field staff ask for leave. The Production Manager or Admin approves or rejects it. Approved leave blocks that person from being booked on jobs.</div>
+    <div class="card"><h4>Overtime</h4>The Production Manager or Admin logs overtime. Only the Admin approves or rejects it. Each person sees their own overtime.</div>
   </div>
 </section>
 
 <!-- ======================================================= A5 -->
 <section>
   <h2 id="a5">A5. Who can do what</h2>
-  <p><span class="yes">●</span> can do &nbsp; <span class="part">◐</span> only own records or with limits &nbsp; <span class="no">–</span> cannot. Admin = Administrator, OM = Operation Manager, PM = Production Manager, Prod = Production Team, Acc = Accountant, CCM = Cost Control Manager, Field = Paster, Helper, Driver.</p>
+  <p><span class="yes">●</span> can do &nbsp; <span class="part">◐</span> only own records or with limits &nbsp; <span class="no">–</span> cannot. Admin = Administrator, OM = Production Manager, PM = Production Executive, Prod = Production Team, Acc = Accountant, CCM = Cost Control Manager, Field = Paster, Helper, Driver.</p>
   <table class="matrix">
     <tr><th style="width:34%">Action</th><th>Admin</th><th>OM</th><th>CSM</th><th>PM</th><th>Prod</th><th>Acc</th><th>CCM</th><th>Field</th></tr>
     <tr><td>View orders</td><td class="yes">●</td><td class="yes">●</td><td class="part">◐</td><td class="yes">●</td><td class="part">◐</td><td class="yes">●</td><td class="no">–</td><td class="no">–</td></tr>
@@ -403,7 +403,7 @@
     <tr><td><b>WhatsApp</b></td><td>Log of every WhatsApp message, with resend for failed or skipped ones.</td></tr>
     <tr><td><b>Settings</b></td><td>Order number sequence, payment overdue limit, Admin review limit, reference data.</td></tr>
     <tr><td colspan="2" style="background:#fafbfd;font-weight:700;color:var(--orange)">Work Allocation</td></tr>
-    <tr><td><b>Weekly Grid · Daily Board · Field Jobs · Leave · Overtime · Field Staff · Allocation Masters</b></td><td>Same as the Operation Manager. See chapter 2. Only you approve overtime.</td></tr>
+    <tr><td><b>Weekly Grid · Daily Board · Field Jobs · Leave · Overtime · Field Staff · Allocation Masters</b></td><td>Same as the Production Manager. See chapter 2. Only you approve overtime.</td></tr>
     <tr><td colspan="2" style="background:#fafbfd;font-weight:700;color:var(--orange)">Payment Request</td></tr>
     <tr><td><b>Payment Requests</b></td><td>Your Admin review queue, with timers and an overview of where requests wait.</td></tr>
   </table>
@@ -521,7 +521,7 @@
 
 <!-- ======================================================= R2 OM -->
 <section class="chapter" id="r2">
-  <div class="band"><div class="num">2</div><div><h1>Operation Manager</h1><p>Runs the field teams: assigns jobs, records leave and overtime, keeps field staff and masters up to date. Watches orders read-only.</p></div><div class="tag">Home: Admin Dashboard<br />Portal: /admin (orders read-only)</div></div>
+  <div class="band"><div class="num">2</div><div><h1>Production Manager</h1><p>Runs the field teams: assigns jobs, records leave and overtime, keeps field staff and masters up to date. Watches orders read-only.</p></div><div class="tag">Home: Admin Dashboard<br />Portal: /admin (orders read-only)</div></div>
 
   <h3>Your menu</h3>
   <table class="plain">
@@ -745,7 +745,7 @@
 
 <!-- ======================================================= R4 PM -->
 <section class="chapter" id="r4">
-  <div class="band"><div class="num">4</div><div><h1>Production Manager</h1><p>Gives out production work: assigns each line item to one or more production staff and watches the team's load.</p></div><div class="tag">Home: Production Manager Dashboard<br />Portal: /prod-manager</div></div>
+  <div class="band"><div class="num">4</div><div><h1>Production Executive</h1><p>Gives out production work: assigns each line item to one or more production staff and watches the team's load.</p></div><div class="tag">Home: Production Executive Dashboard<br />Portal: /prod-manager</div></div>
 
   <h3>Your menu</h3>
   <table class="plain">
@@ -813,8 +813,8 @@
   <div class="call limit"><b class="t">Limits</b>You see only items given to you, on active orders. You cannot complete a flagged item or change anyone else's items.</div>
   <table class="trouble">
     <tr><th>Message you see</th><th>Why</th><th>What to do</th></tr>
-    <tr><td>You can only update items assigned to you.</td><td>The item belongs to another person.</td><td>Ask the Production Manager.</td></tr>
-    <tr><td>This item is flagged as mistaken…</td><td>The line is wrong and waits for the Admin.</td><td>Stop work on it. Tell the Production Manager.</td></tr>
+    <tr><td>You can only update items assigned to you.</td><td>The item belongs to another person.</td><td>Ask the Production Executive.</td></tr>
+    <tr><td>This item is flagged as mistaken…</td><td>The line is wrong and waits for the Admin.</td><td>Stop work on it. Tell the Production Executive.</td></tr>
   </table>
 </section>
 
@@ -957,15 +957,15 @@
       <li>When the work is done, press <b>Mark completed</b>. Add a short note if needed (for example <i>All boards fixed; one store asked for a revisit</i>).</li>
       <li>The CSM and the person who booked the job are told.</li>
     </ol>
-    <p class="muted">Need to stop or cancel a job? Call the CSM or Operation Manager. Only managers can hold, cancel or reopen jobs.</p>
+    <p class="muted">Need to stop or cancel a job? Call the CSM or Production Manager. Only managers can hold, cancel or reopen jobs.</p>
   </div>
 
   <div class="task">
     <h3>Ask for leave <span class="where">Leave</span></h3>
     <ol class="steps">
       <li>Pick the from and to dates (today or later) and give a reason.</li>
-      <li>Send. The request is <span class="pill p-orange">Pending</span> until the Operation Manager decides. You are told the result.</li>
-      <li>You can <b>Withdraw</b> it while it is pending. Approved leave can only be cancelled by the Operation Manager.</li>
+      <li>Send. The request is <span class="pill p-orange">Pending</span> until the Production Manager decides. You are told the result.</li>
+      <li>You can <b>Withdraw</b> it while it is pending. Approved leave can only be cancelled by the Production Manager.</li>
     </ol>
   </div>
 
@@ -986,7 +986,7 @@
       <li>Start a job before its start date, or complete a job that was not started.</li>
       <li>See other people's jobs, leave or requests.</li>
       <li>Ask for leave for past dates.</li>
-      <li>Change your mobile number or email. Ask the Operation Manager.</li>
+      <li>Change your mobile number or email. Ask the Production Manager.</li>
     </ul>
   </div>
 
@@ -995,8 +995,8 @@
     <tr><th>Message you see</th><th>Why</th><th>What to do</th></tr>
     <tr><td>This job starts on 2026-11-12. You can mark it started from that day.</td><td>It is too early.</td><td>Start it on the start date.</td></tr>
     <tr><td>Mark the job started first.</td><td>You pressed complete on a job not started.</td><td>Press Start job, then Mark completed.</td></tr>
-    <tr><td>You are no longer on ORD…</td><td>A manager changed the team.</td><td>Call the Operation Manager.</td></tr>
-    <tr><td>Leave can be asked for from today onwards.</td><td>A date is in the past.</td><td>Pick today or later. For past leave, tell the Operation Manager.</td></tr>
+    <tr><td>You are no longer on ORD…</td><td>A manager changed the team.</td><td>Call the Production Manager.</td></tr>
+    <tr><td>Leave can be asked for from today onwards.</td><td>A date is in the past.</td><td>Pick today or later. For past leave, tell the Production Manager.</td></tr>
     <tr><td>You already have leave asked for or approved on …</td><td>Those days are already requested.</td><td>Check the Leave tab.</td></tr>
     <tr><td>Files can be up to 5 MB.</td><td>The photo is too big.</td><td>Take a new photo at lower quality, or crop it.</td></tr>
   </table>
@@ -1161,7 +1161,7 @@
     <tr><td>No WhatsApp message received</td><td>No mobile on your account, WhatsApp switched off on your profile, or WhatsApp is in test mode.</td><td>Check the in-app Notifications page. Ask the Admin to check your mobile number.</td></tr>
     <tr><td>Open in app link asks me to sign in</td><td>You were signed out on that phone.</td><td>Sign in. You are taken straight to the item.</td></tr>
     <tr><td>The number on the dashboard looks wrong</td><td>The page may be out of date.</td><td>Reload. Click the number to see the list behind it.</td></tr>
-    <tr><td>Wrong name, mobile or email on my account</td><td>Only the Admin (or the Operation Manager, for field staff) can change them.</td><td>Ask them to update it.</td></tr>
+    <tr><td>Wrong name, mobile or email on my account</td><td>Only the Admin (or the Production Manager, for field staff) can change them.</td><td>Ask them to update it.</td></tr>
   </table>
 
   <h3>Before you contact support</h3>
@@ -1193,8 +1193,8 @@
       <div class="card"><h4>Who to ask first</h4>
         <ul style="margin:0">
           <li>Password, account, role: Administrator</li>
-          <li>Field jobs, leave, overtime: Operation Manager</li>
-          <li>Production work: Production Manager</li>
+          <li>Field jobs, leave, overtime: Production Manager</li>
+          <li>Production work: Production Executive</li>
           <li>Billing questions: Accountant</li>
           <li>Expense payouts: Cost Control Manager</li>
         </ul>

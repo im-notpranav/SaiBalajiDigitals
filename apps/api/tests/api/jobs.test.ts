@@ -32,10 +32,18 @@ beforeEach(async () => {
   day = nextDay();
 });
 
+/** New jobs must name BC / OBC and an area (2026-12-11); most tests do not care which. */
+let homeArea: { name: string };
+beforeAll(async () => {
+  homeArea = await prisma.area.create({ data: { name: uniq("Home area "), locality: "LOCAL" } });
+});
+
 const body = (over: Record<string, unknown> = {}) => ({
   start_date: day,
   csm_user_id: csm.id,
   member_ids: [paster.id, driver.id],
+  locality: "LOCAL",
+  area_name: homeArea.name,
   ...over,
 });
 const assign = (over: Record<string, unknown> = {}) => as(om).post("/api/work-jobs").send(body(over));
@@ -44,15 +52,39 @@ const makeArea = (locality: "LOCAL" | "NON_LOCAL", over: { is_active?: boolean }
   prisma.area.create({ data: { name: uniq("Area "), locality, ...over } });
 
 describe("assigning a job", () => {
-  it("needs only dates and a CSM: the team may come later", async () => {
+  it("needs dates, a CSM and where: the team may come later", async () => {
     const res = await assign({ member_ids: [] });
     expect(res.status).toBe(201);
     expect(res.body.members).toEqual([]);
     expect(res.body.order).toBeNull();
-    expect(res.body.area).toBeNull();
-    expect(res.body.locality).toBeNull();
+    expect(res.body.area.name).toBe(homeArea.name);
+    expect(res.body.locality).toBe("LOCAL");
     expect(res.body.work_details).toBeNull();
     expect(res.body.csm.id).toBe(csm.id);
+  });
+
+  it("refuses a new job with no BC / OBC or no area", async () => {
+    expect((await assign({ locality: null, area_name: null })).status).toBe(400);
+    const noArea = await assign({ area_name: null });
+    expect(noArea.status).toBe(400);
+    expect(noArea.body.message).toBe("Pick the area for this job.");
+  });
+
+  it("fills BC / OBC from the area when only the area is given", async () => {
+    const area = await makeArea("NON_LOCAL");
+    const res = await assign({ locality: null, area_name: area.name });
+    expect(res.status).toBe(201);
+    expect(res.body.locality).toBe("NON_LOCAL");
+  });
+
+  it("takes the area from the order's store location when none is picked", async () => {
+    const area = await makeArea("NON_LOCAL");
+    const { order } = await makeOrder(csm);
+    await prisma.orderStore.updateMany({ where: { order_id: order.id }, data: { location: area.name } });
+    const res = await assign({ order_id: order.id, locality: null, area_name: null });
+    expect(res.status).toBe(201);
+    expect(res.body.area.name).toBe(area.name);
+    expect(res.body.locality).toBe("NON_LOCAL");
   });
 
   it("refuses a job with no CSM", async () => {
@@ -206,6 +238,8 @@ describe("the Operation Manager's overview", () => {
 
   it("counts a job with no location, and lists it", async () => {
     const job = await assign();
+    // Only jobs from before 2026-12-11 can lack one now.
+    await prisma.workJob.update({ where: { id: job.body.id }, data: { locality: null, area_id: null } });
     const res = await as(om).get(`/api/work-jobs/overview?from=${day}&to=${day}`);
     expect(res.body.jobs.NOT_SET).toBe(1);
     const list = await as(om).get(`/api/work-jobs?from=${day}&to=${day}&locality=NOT_SET`);

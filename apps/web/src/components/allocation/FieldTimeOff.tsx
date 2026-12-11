@@ -184,7 +184,7 @@ export function MyLeave() {
           <div className="text-sm text-destructive">Could not load your leave. Try again shortly.</div>
         ) : leave.length === 0 ? (
           <div className="text-sm text-muted-foreground">
-            No leave yet. Tap “Request leave” to ask the Operations Manager.
+            No leave yet. Tap “Request leave” to ask the Production Manager.
           </div>
         ) : (
           <ul className="divide-y">
@@ -254,7 +254,7 @@ export function RequestLeaveDialog({ open, onClose }: { open: boolean; onClose: 
   const save = useMutation({
     mutationFn: () => requestMyLeave({ from_date: from, to_date: to, reason: reason.trim() }),
     onSuccess: () => {
-      toast.success("Leave requested. The Operations Manager will approve or reject it.");
+      toast.success("Leave requested. The Production Manager will approve or reject it.");
       qc.invalidateQueries({ queryKey: ["my", "leave"] });
       onClose();
     },
@@ -269,7 +269,7 @@ export function RequestLeaveDialog({ open, onClose }: { open: boolean; onClose: 
         <DialogHeader>
           <DialogTitle>Request leave</DialogTitle>
           <DialogDescription>
-            The Operations Manager is told and approves or rejects it. You will get a
+            The Production Manager is told and approves or rejects it. You will get a
             notification either way.
           </DialogDescription>
         </DialogHeader>

@@ -122,7 +122,7 @@ function ProductionQueue() {
             variant="ghost"
             className="text-orange-700 hover:bg-orange-500/10 hover:text-orange-800 dark:text-orange-300"
             disabled={completeMutation.isPending}
-            title="Not yours to do? Send it back to the Production Manager"
+            title="Not yours to do? Send it back to the Production Executive"
             aria-label={`Send back item ${item.s_no}, ${item.media}`}
             onClick={() => setReturning({ order, item })}
           >
@@ -279,7 +279,7 @@ function SendBackDialog({ target, onClose }: { target: { order: Order; item: Ord
     mutationFn: () => returnOrderItem(target!.order.id, target!.item.id!, reason.trim()),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["orders"] });
-      toast.success("Sent back to the Production Manager");
+      toast.success("Sent back to the Production Executive");
       setReason("");
       onClose();
     },
@@ -295,7 +295,7 @@ function SendBackDialog({ target, onClose }: { target: { order: Order; item: Ord
           <DialogTitle>Send this item back?</DialogTitle>
           <DialogDescription>
             {target
-              ? `${target.order.order_no}, item ${target.item.s_no}: ${target.item.media}. It leaves your queue and the Production Manager is told why.`
+              ? `${target.order.order_no}, item ${target.item.s_no}: ${target.item.media}. It leaves your queue and the Production Executive is told why.`
               : null}
           </DialogDescription>
         </DialogHeader>

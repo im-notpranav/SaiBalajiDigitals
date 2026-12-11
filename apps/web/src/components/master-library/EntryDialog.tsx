@@ -147,12 +147,12 @@ export function EntryDialog({
           {kind === "LOCATION" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>Hyderabad / Non-local</Label>
+                <Label>BC / OBC</Label>
                 <Select value={form.locality} onValueChange={(v) => set("locality", v as Locality)}>
-                  <SelectTrigger aria-label="Hyderabad or Non-local"><SelectValue placeholder="Pick one" /></SelectTrigger>
+                  <SelectTrigger aria-label="BC or OBC"><SelectValue placeholder="Pick one" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="LOCAL">Hyderabad</SelectItem>
-                    <SelectItem value="NON_LOCAL">Non-local</SelectItem>
+                    <SelectItem value="LOCAL">BC (Base City)</SelectItem>
+                    <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
                   </SelectContent>
                 </Select>
                 {entry?.needs_confirmation && <p className="text-xs text-muted-foreground">Saving marks it reviewed.</p>}

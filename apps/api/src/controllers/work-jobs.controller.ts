@@ -143,6 +143,21 @@ async function listedArea(tx: Prisma.TransactionClient, name: string, keepId?: n
   return found;
 }
 
+/** The active area named by one of the order's store locations, or null when none matches. */
+async function areaFromStores(tx: Prisma.TransactionClient, orderId: number, storeIds: number[]) {
+  const stores = await tx.orderStore.findMany({
+    where: { order_id: orderId, ...(storeIds.length ? { id: { in: storeIds } } : {}) },
+    select: { location: true },
+    orderBy: { s_no: "asc" },
+  });
+  const names = [...new Set(stores.map((s) => s.location.trim()).filter(Boolean))];
+  for (const name of names) {
+    const found = await tx.area.findFirst({ where: { name: { equals: name, mode: "insensitive" }, is_active: true } });
+    if (found) return found;
+  }
+  return null;
+}
+
 /**
  * Check a create/edit payload against the database and turn it into the values to store.
  * Throws HttpError with a message a manager can act on.
@@ -173,7 +188,19 @@ async function resolveJobInput(
     if (stores.length !== new Set(input.store_ids).size) throw new HttpError(400, "Some of the chosen stores are not on this order.");
   }
 
-  const area = input.area_name ? await listedArea(tx, input.area_name, current?.areaId) : null;
+  // No area typed: take it from the order's store location when that name is in the area list
+  // (the chosen stores first, else any store on the order). Zone Board needs it (2026-12-11).
+  const area = input.area_name
+    ? await listedArea(tx, input.area_name, current?.areaId)
+    : order
+      ? await areaFromStores(tx, order.id, input.store_ids)
+      : null;
+  if (area && !input.locality) input.locality = area.locality;
+  // New jobs must say where they are; an older job is only asked when someone edits it to add one.
+  if (!current) {
+    if (!input.locality) throw new HttpError(400, "Choose BC or OBC for this job.");
+    if (!area) throw new HttpError(400, "Pick the area for this job.");
+  }
 
   // The CSM chosen on the form, else the CSM who raised the order.
   let csmUserId = input.csm_user_id ?? null;
@@ -936,7 +963,7 @@ export const myJobStatus = async (req: Request, res: Response) => {
       const who = asked.members.find((m) => m.user_id === me)?.user.name ?? "A team member";
       const word = status === "HOLD" ? "put on hold" : status === "CANCELLED" ? "asked to cancel" : "rejected";
       const title = `Job${onOrder(asked)} ${word} by ${who}`;
-      const body = `${jobSummary(asked)}. Reason: ${note}. The Operation Manager decides what happens next.`;
+      const body = `${jobSummary(asked)}. Reason: ${note}. The Production Manager decides what happens next.`;
       await notifyRole("OPERATION_MANAGER", title, body, "warning", asked.order?.id ?? null, jobLink(asked)).catch(() => {});
       const tell = [...new Set([csmUserOf(asked), asked.created_by].filter((u): u is number => !!u && u !== me))];
       await Promise.all(tell.map((u) => notifyUser(u, title, body, "warning", asked.order?.id ?? null, jobLink(asked)).catch(() => {})));

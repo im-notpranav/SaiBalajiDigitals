@@ -110,7 +110,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       {isLocation && counts.review > 0 && !reviewOnly && (
         <div className="mb-3 flex flex-col gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {counts.review} location{counts.review === 1 ? "" : "s"} came from old orders and need{counts.review === 1 ? "s" : ""} Hyderabad or Non-local checked.
+            {counts.review} location{counts.review === 1 ? "" : "s"} came from old orders and need{counts.review === 1 ? "s" : ""} BC or OBC checked.
           </span>
           <Button size="sm" variant="outline" className="rounded-xl" onClick={() => { setShow("active"); setReviewOnly(true); }}>
             Show them
@@ -146,7 +146,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isClient && <TableHead className="hidden sm:table-cell">Code</TableHead>}
               {isClient && <TableHead className="hidden md:table-cell">Contact</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">Default machine</TableHead>}
-              {isLocation && <TableHead className="hidden sm:table-cell">Hyderabad / Non-local</TableHead>}
+              {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">District</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">State</TableHead>}
               <TableHead className="hidden sm:table-cell">Used on</TableHead>
@@ -178,7 +178,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                     </div>
                     {/* On a phone the other columns fold under the name. */}
                     <div className="mt-0.5 text-xs text-muted-foreground sm:hidden">
-                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? (e.locality === "LOCAL" ? "Hyderabad" : "Non-local") : null, usageText(kind, e)]
+                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? (e.locality === "LOCAL" ? "BC" : "OBC") : null, usageText(kind, e)]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>

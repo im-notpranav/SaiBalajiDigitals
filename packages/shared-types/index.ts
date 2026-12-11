@@ -21,6 +21,7 @@ export type RemarkType =
   | "ExtraAmount"
   | "LessAmount"
   | "FreeOfCost"
+  | "Recce"
   | "Other";
 
 

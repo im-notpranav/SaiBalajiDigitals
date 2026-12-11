@@ -21,6 +21,7 @@ export const REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "ExtraAmount", label: "Extra Amount" },
   { value: "LessAmount", label: "Less Amount" },
   { value: "FreeOfCost", label: "Free of Cost" },
+  { value: "Recce", label: "Recce" },
   { value: "Other", label: "Other" },
 ];
 
@@ -30,6 +31,7 @@ export const CLOSE_REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "Sample", label: "Sample" },
   { value: "UnderWarranty", label: "Under Warranty" },
   { value: "FreeOfCost", label: "Free of Cost" },
+  { value: "Recce", label: "Recce" },
   { value: "Other", label: "Other" },
 ];
 
@@ -39,6 +41,7 @@ export const LOSS_REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "Sample", label: "Sample" },
   { value: "UnderWarranty", label: "Under Warranty" },
   { value: "FreeOfCost", label: "Free of Cost" },
+  { value: "Recce", label: "Recce" },
   { value: "Other", label: "Other" },
 ];
 
@@ -82,10 +85,12 @@ export const ROLES: { value: string; label: string; description: string }[] = [
   { value: "COST_CONTROL_MANAGER", label: "Cost Control Manager", description: "Reviews, pays and closes payment requests" },
   { value: "DRIVER", label: "Driver", description: "Field staff: sees own jobs and vehicle trips" },
   { value: "HELPER", label: "Helper", description: "Field staff (Sub-Paster / Ast. Paster): sees own jobs" },
-  { value: "OPERATION_MANAGER", label: "Operation Manager", description: "Views the admin portal; manages field staff and allocation masters" },
   { value: "PRODUCTION", label: "Operator", description: "Runs a machine and completes the line items given to them" },
   { value: "PASTER", label: "Paster", description: "Field staff: sees own jobs" },
-  { value: "PRODUCTION_MANAGER", label: "Production Manager", description: "Assigns line items to operators" },
+  // Renamed 2026-12-11 (labels only, enum keys unchanged): PRODUCTION_MANAGER was "Production
+  // Manager", OPERATION_MANAGER was "Operation Manager".
+  { value: "PRODUCTION_MANAGER", label: "Production Executive", description: "Assigns line items to operators" },
+  { value: "OPERATION_MANAGER", label: "Production Manager", description: "Oversees orders from production to installation; runs field staff and work allocation" },
 ];
 
 export const roleLabel = (value?: string | null) =>

@@ -96,6 +96,8 @@ enum RemarkType {
   ExtraAmount
   LessAmount
   FreeOfCost
+  /// A survey visit before the job. Not billed (2026-12-11).
+  Recce
   Other
 }
 

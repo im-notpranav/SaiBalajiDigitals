@@ -44,7 +44,7 @@ export async function searchMediaNames(search: string): Promise<PickOption[]> {
 
 export async function searchLocationNames(search: string): Promise<PickOption[]> {
   const res = await apiFetch<{ locations: { name: string; locality: AreaLocality }[] }>(`/masters/locations?q=${q(search)}`);
-  return res.locations.map((l) => ({ name: l.name, hint: l.locality === "NON_LOCAL" ? "Non-local" : undefined }));
+  return res.locations.map((l) => ({ name: l.name, hint: l.locality === "NON_LOCAL" ? "OBC" : undefined }));
 }
 
 export const searchNames: Record<MasterKind, (search: string) => Promise<PickOption[]>> = {

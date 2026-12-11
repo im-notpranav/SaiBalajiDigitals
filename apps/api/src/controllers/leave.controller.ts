@@ -384,7 +384,7 @@ export const withdrawMyLeave = async (req: Request, res: Response) => {
       if (!current || current.user_id !== me.id) throw new HttpError(404, "Leave request not found");
       if (current.cancelled_at) throw new HttpError(400, "This request is already withdrawn.");
       if (current.status !== "PENDING") {
-        throw new HttpError(400, current.status === "APPROVED" ? "This leave is approved. Ask the Operations Manager to cancel it." : "This request was not approved, so there is nothing to withdraw.");
+        throw new HttpError(400, current.status === "APPROVED" ? "This leave is approved. Ask the Production Manager to cancel it." : "This request was not approved, so there is nothing to withdraw.");
       }
       return tx.leaveRecord.update({
         where: { id },

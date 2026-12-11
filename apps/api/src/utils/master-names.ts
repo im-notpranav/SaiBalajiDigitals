@@ -195,8 +195,9 @@ export function cleanCode(raw: unknown): string {
 export function parseLocality(raw: unknown): "LOCAL" | "NON_LOCAL" | null | undefined {
   const t = String(raw ?? "").trim().toLowerCase().replace(/[\s_.-]+/g, "");
   if (!t) return undefined;
-  if (["hyderabad", "hyd", "local", "hydlocal", "city", "hyderabadcity"].includes(t)) return "LOCAL";
-  if (["nonlocal", "nonhyderabad", "outside", "outsidehyderabad", "outstation", "nl"].includes(t)) return "NON_LOCAL";
+  // BC (Base City) / OBC (Out of Base City) since 2026-12-11; the old words still read.
+  if (["bc", "basecity", "bc(basecity)", "hyderabad", "hyd", "local", "hydlocal", "city", "hyderabadcity"].includes(t)) return "LOCAL";
+  if (["obc", "outofbasecity", "obc(outofbasecity)", "nonlocal", "nonhyderabad", "outside", "outsidehyderabad", "outstation", "nl"].includes(t)) return "NON_LOCAL";
   return null;
 }
 
@@ -209,4 +210,4 @@ export function parseActive(raw: unknown): boolean | null | undefined {
   return null;
 }
 
-export const LOCALITY_SHEET_LABELS = { LOCAL: "Hyderabad", NON_LOCAL: "Non-local" } as const;
+export const LOCALITY_SHEET_LABELS = { LOCAL: "BC", NON_LOCAL: "OBC" } as const;

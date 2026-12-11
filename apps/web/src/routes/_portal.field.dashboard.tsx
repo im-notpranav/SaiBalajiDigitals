@@ -93,7 +93,7 @@ function FieldDashboard() {
       <DashboardGuide title="How this page works">
         <p>
           <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you begin, and{" "}
-          <strong>Mark completed</strong> when you finish. The CSM and the Operations Manager are told straight away.
+          <strong>Mark completed</strong> when you finish. The CSM and the Production Manager are told straight away.
         </p>
         <p>
           <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
@@ -108,7 +108,7 @@ function FieldDashboard() {
         <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
           <Phone className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            Your WhatsApp number is missing, so job alerts can't reach you. Ask the Operations Manager to add it.
+            Your WhatsApp number is missing, so job alerts can't reach you. Ask the Production Manager to add it.
           </span>
         </div>
       )}
@@ -320,7 +320,7 @@ function JobActions({ job }: { job: MyJob }) {
           : v.status === "COMPLETED"
             ? `Job${on} marked completed`
             : `${FIELD_FLAG_LABEL[v.status]} sent${on}`,
-        v.status !== "STARTED" && v.status !== "COMPLETED" ? { description: "The Operations Manager decides what happens next." } : undefined,
+        v.status !== "STARTED" && v.status !== "COMPLETED" ? { description: "The Production Manager decides what happens next." } : undefined,
       );
       setCompleting(false);
       setFlagging(null);
@@ -396,10 +396,10 @@ function JobActions({ job }: { job: MyJob }) {
         <div className="text-xs text-warning-foreground">
           {job.field_flag ? (
             <>
-              <span className="font-semibold">{FIELD_FLAG_LABEL[job.field_flag]} asked:</span> {job.field_flag_reason}. Waiting for the Operations Manager.
+              <span className="font-semibold">{FIELD_FLAG_LABEL[job.field_flag]} asked:</span> {job.field_flag_reason}. Waiting for the Production Manager.
             </>
           ) : (
-            "On hold. Wait for the Operations Manager before carrying on."
+            "On hold. Wait for the Production Manager before carrying on."
           )}
         </div>
       )}
@@ -420,7 +420,7 @@ function JobActions({ job }: { job: MyJob }) {
             <DialogTitle>
               {picked?.label} the job{job.order ? ` on ${job.order.order_no}` : ""}?
             </DialogTitle>
-            <DialogDescription>{picked?.hint}. The job goes on hold and the Operations Manager decides.</DialogDescription>
+            <DialogDescription>{picked?.hint}. The job goes on hold and the Production Manager decides.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             <Label htmlFor={`flag-note-${job.id}`}>Reason *</Label>
@@ -456,7 +456,7 @@ function JobActions({ job }: { job: MyJob }) {
               Mark the job{job.order ? ` on ${job.order.order_no}` : ""} completed?
             </DialogTitle>
             <DialogDescription>
-              The CSM and the Operations Manager are told straight away.
+              The CSM and the Production Manager are told straight away.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">

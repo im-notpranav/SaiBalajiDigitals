@@ -93,7 +93,7 @@ const READ_ONLY_ROLES = ["OPERATION_MANAGER"];
 export function denyReadOnlyMutations(req: Request, res: Response, next: NextFunction) {
   if (req.user && READ_ONLY_ROLES.includes(req.user.role) && req.method !== "GET") {
     return res.status(403).json({
-      message: "Operation Manager access is view-only. You cannot create, edit, approve or close records.",
+      message: "Production Manager access is view-only. You cannot create, edit, approve or close records.",
     });
   }
   next();
