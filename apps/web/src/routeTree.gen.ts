@@ -32,6 +32,7 @@ import { Route as PortalAdminImportRouteImport } from './routes/_portal.admin.im
 import { Route as PortalAdminJobsRouteImport } from './routes/_portal.admin.jobs'
 import { Route as PortalAdminLeaveRouteImport } from './routes/_portal.admin.leave'
 import { Route as PortalAdminLossReportRouteImport } from './routes/_portal.admin.loss-report'
+import { Route as PortalAdminLumpSumRouteImport } from './routes/_portal.admin.lump-sum'
 import { Route as PortalAdminMachinesRouteImport } from './routes/_portal.admin.machines'
 import { Route as PortalAdminMasterLibraryRouteImport } from './routes/_portal.admin.master-library'
 import { Route as PortalAdminMastersRouteImport } from './routes/_portal.admin.masters'
@@ -55,6 +56,7 @@ import { Route as PortalEmployeeBoardRouteImport } from './routes/_portal.employ
 import { Route as PortalEmployeeDashboardRouteImport } from './routes/_portal.employee.dashboard'
 import { Route as PortalEmployeeGridRouteImport } from './routes/_portal.employee.grid'
 import { Route as PortalEmployeeJobsRouteImport } from './routes/_portal.employee.jobs'
+import { Route as PortalEmployeeLumpSumRouteImport } from './routes/_portal.employee.lump-sum'
 import { Route as PortalEmployeeNewOrderRouteImport } from './routes/_portal.employee.new-order'
 import { Route as PortalEmployeeNotificationsRouteImport } from './routes/_portal.employee.notifications'
 import { Route as PortalEmployeeOrdersRouteImport } from './routes/_portal.employee.orders'
@@ -201,6 +203,11 @@ const PortalAdminLossReportRoute = PortalAdminLossReportRouteImport.update({
   path: '/admin/loss-report',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAdminLumpSumRoute = PortalAdminLumpSumRouteImport.update({
+  id: '/admin/lump-sum',
+  path: '/admin/lump-sum',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminMachinesRoute = PortalAdminMachinesRouteImport.update({
   id: '/admin/machines',
   path: '/admin/machines',
@@ -319,6 +326,11 @@ const PortalEmployeeGridRoute = PortalEmployeeGridRouteImport.update({
 const PortalEmployeeJobsRoute = PortalEmployeeJobsRouteImport.update({
   id: '/employee/jobs',
   path: '/employee/jobs',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalEmployeeLumpSumRoute = PortalEmployeeLumpSumRouteImport.update({
+  id: '/employee/lump-sum',
+  path: '/employee/lump-sum',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalEmployeeNewOrderRoute = PortalEmployeeNewOrderRouteImport.update({
@@ -498,6 +510,7 @@ export interface FileRoutesByFullPath {
   '/admin/jobs': typeof PortalAdminJobsRoute
   '/admin/leave': typeof PortalAdminLeaveRoute
   '/admin/loss-report': typeof PortalAdminLossReportRoute
+  '/admin/lump-sum': typeof PortalAdminLumpSumRoute
   '/admin/machines': typeof PortalAdminMachinesRoute
   '/admin/master-library': typeof PortalAdminMasterLibraryRoute
   '/admin/masters': typeof PortalAdminMastersRoute
@@ -521,6 +534,7 @@ export interface FileRoutesByFullPath {
   '/employee/dashboard': typeof PortalEmployeeDashboardRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/employee/new-order': typeof PortalEmployeeNewOrderRoute
   '/employee/notifications': typeof PortalEmployeeNotificationsRoute
   '/employee/orders': typeof PortalEmployeeOrdersRoute
@@ -573,6 +587,7 @@ export interface FileRoutesByTo {
   '/admin/jobs': typeof PortalAdminJobsRoute
   '/admin/leave': typeof PortalAdminLeaveRoute
   '/admin/loss-report': typeof PortalAdminLossReportRoute
+  '/admin/lump-sum': typeof PortalAdminLumpSumRoute
   '/admin/machines': typeof PortalAdminMachinesRoute
   '/admin/master-library': typeof PortalAdminMasterLibraryRoute
   '/admin/masters': typeof PortalAdminMastersRoute
@@ -596,6 +611,7 @@ export interface FileRoutesByTo {
   '/employee/dashboard': typeof PortalEmployeeDashboardRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/employee/new-order': typeof PortalEmployeeNewOrderRoute
   '/employee/notifications': typeof PortalEmployeeNotificationsRoute
   '/employee/orders': typeof PortalEmployeeOrdersRoute
@@ -650,6 +666,7 @@ export interface FileRoutesById {
   '/_portal/admin/jobs': typeof PortalAdminJobsRoute
   '/_portal/admin/leave': typeof PortalAdminLeaveRoute
   '/_portal/admin/loss-report': typeof PortalAdminLossReportRoute
+  '/_portal/admin/lump-sum': typeof PortalAdminLumpSumRoute
   '/_portal/admin/machines': typeof PortalAdminMachinesRoute
   '/_portal/admin/master-library': typeof PortalAdminMasterLibraryRoute
   '/_portal/admin/masters': typeof PortalAdminMastersRoute
@@ -673,6 +690,7 @@ export interface FileRoutesById {
   '/_portal/employee/dashboard': typeof PortalEmployeeDashboardRoute
   '/_portal/employee/grid': typeof PortalEmployeeGridRoute
   '/_portal/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/_portal/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/_portal/employee/new-order': typeof PortalEmployeeNewOrderRoute
   '/_portal/employee/notifications': typeof PortalEmployeeNotificationsRoute
   '/_portal/employee/orders': typeof PortalEmployeeOrdersRoute
@@ -727,6 +745,7 @@ export interface FileRouteTypes {
     | '/admin/jobs'
     | '/admin/leave'
     | '/admin/loss-report'
+    | '/admin/lump-sum'
     | '/admin/machines'
     | '/admin/master-library'
     | '/admin/masters'
@@ -750,6 +769,7 @@ export interface FileRouteTypes {
     | '/employee/dashboard'
     | '/employee/grid'
     | '/employee/jobs'
+    | '/employee/lump-sum'
     | '/employee/new-order'
     | '/employee/notifications'
     | '/employee/orders'
@@ -802,6 +822,7 @@ export interface FileRouteTypes {
     | '/admin/jobs'
     | '/admin/leave'
     | '/admin/loss-report'
+    | '/admin/lump-sum'
     | '/admin/machines'
     | '/admin/master-library'
     | '/admin/masters'
@@ -825,6 +846,7 @@ export interface FileRouteTypes {
     | '/employee/dashboard'
     | '/employee/grid'
     | '/employee/jobs'
+    | '/employee/lump-sum'
     | '/employee/new-order'
     | '/employee/notifications'
     | '/employee/orders'
@@ -878,6 +900,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/jobs'
     | '/_portal/admin/leave'
     | '/_portal/admin/loss-report'
+    | '/_portal/admin/lump-sum'
     | '/_portal/admin/machines'
     | '/_portal/admin/master-library'
     | '/_portal/admin/masters'
@@ -901,6 +924,7 @@ export interface FileRouteTypes {
     | '/_portal/employee/dashboard'
     | '/_portal/employee/grid'
     | '/_portal/employee/jobs'
+    | '/_portal/employee/lump-sum'
     | '/_portal/employee/new-order'
     | '/_portal/employee/notifications'
     | '/_portal/employee/orders'
@@ -1101,6 +1125,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAdminLossReportRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/admin/lump-sum': {
+      id: '/_portal/admin/lump-sum'
+      path: '/admin/lump-sum'
+      fullPath: '/admin/lump-sum'
+      preLoaderRoute: typeof PortalAdminLumpSumRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/machines': {
       id: '/_portal/admin/machines'
       path: '/admin/machines'
@@ -1260,6 +1291,13 @@ declare module '@tanstack/react-router' {
       path: '/employee/jobs'
       fullPath: '/employee/jobs'
       preLoaderRoute: typeof PortalEmployeeJobsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/employee/lump-sum': {
+      id: '/_portal/employee/lump-sum'
+      path: '/employee/lump-sum'
+      fullPath: '/employee/lump-sum'
+      preLoaderRoute: typeof PortalEmployeeLumpSumRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/employee/new-order': {
@@ -1481,6 +1519,7 @@ interface PortalRouteChildren {
   PortalAdminJobsRoute: typeof PortalAdminJobsRoute
   PortalAdminLeaveRoute: typeof PortalAdminLeaveRoute
   PortalAdminLossReportRoute: typeof PortalAdminLossReportRoute
+  PortalAdminLumpSumRoute: typeof PortalAdminLumpSumRoute
   PortalAdminMachinesRoute: typeof PortalAdminMachinesRoute
   PortalAdminMasterLibraryRoute: typeof PortalAdminMasterLibraryRoute
   PortalAdminMastersRoute: typeof PortalAdminMastersRoute
@@ -1504,6 +1543,7 @@ interface PortalRouteChildren {
   PortalEmployeeDashboardRoute: typeof PortalEmployeeDashboardRoute
   PortalEmployeeGridRoute: typeof PortalEmployeeGridRoute
   PortalEmployeeJobsRoute: typeof PortalEmployeeJobsRoute
+  PortalEmployeeLumpSumRoute: typeof PortalEmployeeLumpSumRoute
   PortalEmployeeNewOrderRoute: typeof PortalEmployeeNewOrderRoute
   PortalEmployeeNotificationsRoute: typeof PortalEmployeeNotificationsRoute
   PortalEmployeeOrdersRoute: typeof PortalEmployeeOrdersRoute
@@ -1554,6 +1594,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminJobsRoute: PortalAdminJobsRoute,
   PortalAdminLeaveRoute: PortalAdminLeaveRoute,
   PortalAdminLossReportRoute: PortalAdminLossReportRoute,
+  PortalAdminLumpSumRoute: PortalAdminLumpSumRoute,
   PortalAdminMachinesRoute: PortalAdminMachinesRoute,
   PortalAdminMasterLibraryRoute: PortalAdminMasterLibraryRoute,
   PortalAdminMastersRoute: PortalAdminMastersRoute,
@@ -1577,6 +1618,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalEmployeeDashboardRoute: PortalEmployeeDashboardRoute,
   PortalEmployeeGridRoute: PortalEmployeeGridRoute,
   PortalEmployeeJobsRoute: PortalEmployeeJobsRoute,
+  PortalEmployeeLumpSumRoute: PortalEmployeeLumpSumRoute,
   PortalEmployeeNewOrderRoute: PortalEmployeeNewOrderRoute,
   PortalEmployeeNotificationsRoute: PortalEmployeeNotificationsRoute,
   PortalEmployeeOrdersRoute: PortalEmployeeOrdersRoute,

@@ -56,38 +56,45 @@ describe("rate cards", () => {
     expect(look.body.rates[0].rate).toBe(10);
   });
 
-  it("a CSM's other rate is billed at the card rate until the admin approves", async () => {
+  it("a CSM's other rate is billed as typed and files a pending card for the admin (D9)", async () => {
     const client = await freshClient();
     await as(admin).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 10 });
     const res = await as(csm).post("/api/orders").send(orderBody(client, 12));
     expect(res.status).toBe(201);
     const line = await prisma.orderItem.findFirstOrThrow({ where: { order_id: res.body.id } });
-    expect(Number(line.rate)).toBe(10);
-    expect(Number(line.rate_requested)).toBe(12);
-    expect(Number(line.amount)).toBe(1000);
+    expect(Number(line.rate)).toBe(12);
+    expect(line.rate_requested).toBeNull();
+    expect(Number(line.amount)).toBe(1200);
+    expect(await prisma.changeRequest.count({ where: { order_id: res.body.id } })).toBe(0);
 
-    const cr = await prisma.changeRequest.findFirstOrThrow({ where: { order_id: res.body.id, kind: "RATE_CHANGE" } });
-    expect(cr.summary).toMatch(/₹12 asked, card ₹10/);
-    const ok = await as(admin).post(`/api/change-requests/${cr.id}/approve`).send({});
-    expect(ok.status).toBe(200);
-    const after = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
-    expect(Number(after.rate)).toBe(12);
-    expect(after.rate_requested).toBeNull();
-    expect(Number(after.amount)).toBe(1200);
+    const pending = await prisma.rateCard.findFirstOrThrow({ where: { client: { name: client }, status: "PENDING" } });
+    expect(Number(pending.rate)).toBe(12);
+    expect(pending.note).toContain(res.body.order_no);
+    // A second order at another rate does not pile up a second pending card.
+    await as(csm).post("/api/orders").send(orderBody(client, 13));
+    expect(await prisma.rateCard.count({ where: { client: { name: client }, status: "PENDING" } })).toBe(1);
+
+    // Rejected: the card stays at 10 and the order line keeps 12.
+    expect((await as(admin).post(`/api/rate-cards/${pending.id}/reject`).send({ note: "Card stands" })).status).toBe(200);
+    const look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(client)}`);
+    expect(look.body.rates.find((r: any) => r.media === "Flex").rate).toBe(10);
+    expect(Number((await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } })).rate)).toBe(12);
   });
 
-  it("rejecting keeps the card rate; the card rate itself needs no approval", async () => {
+  it("the card rate files nothing; a line item with no card gets one at once (D10)", async () => {
     const client = await freshClient();
     await as(admin).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 10 });
-    const same = await as(csm).post("/api/orders").send(orderBody(client, 10));
-    expect(await prisma.changeRequest.count({ where: { order_id: same.body.id } })).toBe(0);
+    await as(csm).post("/api/orders").send(orderBody(client, 10));
+    expect(await prisma.rateCard.count({ where: { client: { name: client }, status: "PENDING" } })).toBe(0);
 
-    const off = await as(csm).post("/api/orders").send(orderBody(client, 9));
-    const cr = await prisma.changeRequest.findFirstOrThrow({ where: { order_id: off.body.id, kind: "RATE_CHANGE" } });
-    expect((await as(admin).post(`/api/change-requests/${cr.id}/reject`).send({ note: "Card rate stands" })).status).toBe(200);
-    const line = await prisma.orderItem.findFirstOrThrow({ where: { order_id: off.body.id } });
-    expect(Number(line.rate)).toBe(10);
-    expect(line.rate_requested).toBeNull();
+    const other = await freshClient();
+    const res = await as(csm).post("/api/orders").send(orderBody(other, 17));
+    expect(res.status).toBe(201);
+    const card = await prisma.rateCard.findFirstOrThrow({ where: { client: { name: other } } });
+    expect(card.status).toBe("ACTIVE");
+    expect(Number(card.rate)).toBe(17);
+    const look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(other)}`);
+    expect(look.body.rates.find((r: any) => r.media === "Flex").rate).toBe(17);
   });
 
   it("an admin's order keeps the typed rate", async () => {

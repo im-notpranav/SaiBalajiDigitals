@@ -187,6 +187,10 @@ export async function markStoreInstalled(orderId: number, storeId: number) {
   return { order: res };
 }
 
+/** Takes back an automatic installation (D18) while the order has no bill. */
+export const undoAutoInstall = (orderId: number, storeId: number) =>
+  apiFetch<{ status: string }>(`/orders/${orderId}/stores/${storeId}/undo-auto-install`, { method: "POST", data: {} });
+
 /* ─── Invoices ─────────────────────────────────────────────────────
    An order can carry several invoices, each covering its own set of stores. */
 

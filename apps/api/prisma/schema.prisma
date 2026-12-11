@@ -154,6 +154,12 @@ model User {
   closeRequestsMade    CloseRequest[]        @relation("CloseRequester")
   closeRequestsDecided CloseRequest[]        @relation("CloseDecider")
   ordersClosed         Order[]               @relation("OrderCloser")
+  lumpSumsAsked        LumpSumRequest[]      @relation("LumpSumRequester")
+  lumpSumsDecided      LumpSumRequest[]      @relation("LumpSumDecider")
+  lumpSumsOwned        LumpSumRequest[]      @relation("LumpSumCsm")
+  /// The admin let this person raise one more payment request past the bill block (D11).
+  /// Spent by their next request.
+  payment_bill_pass    Boolean               @default(false)
   changeRequests       ChangeRequest[]       @relation("ChangeRequester")
   changesDecided       ChangeRequest[]       @relation("ChangeDecider")
   workJobsFlagged      WorkJob[]             @relation("WorkJobFieldFlagger")
@@ -240,6 +246,10 @@ model Order {
   closed_by           Int?
   closer              User?             @relation("OrderCloser", fields: [closed_by], references: [id], onDelete: SetNull)
   write_off_amount    Decimal?          @db.Decimal(10, 2)
+  /// A lump-sum order (D17): one line, amount only, no production or installation; made
+  /// when the admin approves its LumpSumRequest.
+  is_lump_sum         Boolean           @default(false)
+  lumpSumRequest      LumpSumRequest?
   created_at          DateTime          @default(now())
   updated_at          DateTime          @updatedAt
 
@@ -316,26 +326,30 @@ model OrderItem {
 /// order_no and appear as twenty OrderStore rows, each with its own line items, its own
 /// installation date and its own PO.
 model OrderStore {
-  id           Int               @id @default(autoincrement())
-  order_id     Int
-  order        Order             @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  id                     Int               @id @default(autoincrement())
+  order_id               Int
+  order                  Order             @relation(fields: [order_id], references: [id], onDelete: Cascade)
   /// 1-based within the order. Referenced in the UI as "ORD260123 / S03 — Banjara Hills".
-  s_no         Int
-  store_name   String
-  location     String
+  s_no                   Int
+  store_name             String
+  location               String
   /// Per-store PO. The job-level PO covering the whole order lives on Order.po_number.
-  po_number    String?
-  installed_at DateTime?
-  installed_by Int?
-  installer    User?             @relation("StoreInstaller", fields: [installed_by], references: [id], onDelete: SetNull)
+  po_number              String?
+  installed_at           DateTime?
+  installed_by           Int?
+  installer              User?             @relation("StoreInstaller", fields: [installed_by], references: [id], onDelete: SetNull)
+  /// Marked installed by the system 48 hours after its field job was completed (D18).
+  installed_auto         Boolean           @default(false)
+  /// The CSM undid an auto-install; a job completed before this does not install it again.
+  auto_install_undone_at DateTime?
   /// The invoice this store was billed on. Null until accounts raises one covering it.
-  invoice_id   Int?
-  invoice      Invoice?          @relation(fields: [invoice_id], references: [id], onDelete: SetNull)
-  items        OrderItem[]
-  adjustments  OrderAdjustment[]
-  workJobs     WorkJobStore[]
-  created_at   DateTime          @default(now())
-  updated_at   DateTime          @updatedAt
+  invoice_id             Int?
+  invoice                Invoice?          @relation(fields: [invoice_id], references: [id], onDelete: SetNull)
+  items                  OrderItem[]
+  adjustments            OrderAdjustment[]
+  workJobs               WorkJobStore[]
+  created_at             DateTime          @default(now())
+  updated_at             DateTime          @updatedAt
 
   /// Redundant against the primary key, but required as the target of OrderItem's
   /// composite foreign key.
@@ -1206,4 +1220,31 @@ model CloseRequest {
 
   @@index([order_id])
   @@index([status])
+}
+
+/// A lump-sum order asked for by a CSM (D17). It gets no order number until the admin
+/// approves; approval makes the order (one store, one line, installed) straight for billing.
+model LumpSumRequest {
+  id            Int              @id @default(autoincrement())
+  client_name   String
+  csm_user_id   Int
+  csm           User             @relation("LumpSumCsm", fields: [csm_user_id], references: [id], onDelete: Restrict)
+  store_name    String
+  location      String
+  description   String
+  amount        Decimal          @db.Decimal(12, 2)
+  po_number     String?
+  status        AdjustmentStatus @default(Requested)
+  requested_by  Int?
+  requester     User?            @relation("LumpSumRequester", fields: [requested_by], references: [id], onDelete: SetNull)
+  decided_by    Int?
+  decider       User?            @relation("LumpSumDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  decision_note String?
+  order_id      Int?             @unique
+  order         Order?           @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  created_at    DateTime         @default(now())
+
+  @@index([status])
+  @@index([csm_user_id])
 }

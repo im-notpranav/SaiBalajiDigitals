@@ -6,7 +6,7 @@ import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../u
 import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../utils/order-template";
 import { bulkOrdersSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { holdRateDeviations } from "../utils/rate-card";
+import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
 import { csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
@@ -176,8 +176,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     for (const o of created) {
       const ex = spend.get(o.client_name);
       if (ex) await spendHoldPass(ex, o.id);
-      // A CSM's own sheet: rates other than the rate card wait for the admin.
-      await holdRateDeviations(o.id, user);
+      // The sheet's rates stand; the rate card learns new ones and files changes.
+      await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
       await notifyRole("PRODUCTION", `New order ${o.order_no} created`, `Client: ${o.client_name}`, "info", o.id);
       if (o.created_by !== user.id) {
         await notifyUser(o.created_by, `New order ${o.order_no} for you`, `Client: ${o.client_name}. Uploaded by ${user.username}.`, "info", o.id).catch(() => {});

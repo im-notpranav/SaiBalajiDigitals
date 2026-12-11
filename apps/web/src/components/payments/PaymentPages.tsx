@@ -39,6 +39,7 @@ import { PaymentDashboard } from "./PaymentDashboard";
 import { FilterChip } from "@/components/dashboard/DashboardBits";
 import { TimerChips, overdueText } from "./PaymentTimers";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
+import { MyBillBlockBanner, useMyBillBlock } from "./BillBlock";
 
 type Crumbs = { label: string; to?: string }[];
 
@@ -81,6 +82,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
   const all = data?.requests ?? [];
   const rows = show === "open" ? all.filter((r) => OPEN_PAYMENT_STATUSES.includes(r.status)) : all;
   const returned = all.filter((r) => r.status === "INFO_REQUESTED").length;
+  const { block, held } = useMyBillBlock();
 
   return (
     <>
@@ -89,11 +91,18 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
         description="Claim work expenses. Paid to your UPI once approved."
         crumbs={crumbs}
         actions={
-          <Button className="rounded-xl" onClick={() => setCreating(true)}>
+          <Button
+            className="rounded-xl"
+            disabled={held}
+            title={held ? "Upload the bills still waiting first" : undefined}
+            onClick={() => setCreating(true)}
+          >
             <Plus className="mr-2 h-4 w-4" /> New request
           </Button>
         }
       />
+
+      <MyBillBlockBanner block={block} onOpen={setOpenId} />
 
       {returned > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm">

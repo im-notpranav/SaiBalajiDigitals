@@ -27,7 +27,7 @@ import {
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { holdRateDeviations } from "../utils/rate-card";
+import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { csmMayOpen } from "../utils/client-owner";
 import { billingFigures, roomToBill, stampBillingComplete } from "../utils/order-billing";
@@ -527,12 +527,8 @@ export const createOrder = async (req: Request, res: Response) => {
 
     if (blockException) await spendHoldPass(blockException, order.id);
 
-    // A CSM's rate that is not the client's rate card rate waits for the admin.
-    const rateHeld = await holdRateDeviations(order.id, user);
-    if (rateHeld) {
-      const fresh = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true, stores: { orderBy: { s_no: "asc" } } } });
-      order.items = fresh.items;
-    }
+    // The typed rates stand; the rate card learns new ones and files changes for the admin.
+    await fileRateCards(order.id, user).catch((err) => console.error("fileRateCards", err));
 
     await notifyRole(
       "PRODUCTION",
@@ -616,6 +612,11 @@ export const updateOrder = async (req: Request, res: Response) => {
     });
 
     if (!existingOrder) return res.status(404).json({ message: "Order not found" });
+
+    // A lump-sum order keeps its one amount-only line (D17); the admin changes its value instead.
+    if (existingOrder.is_lump_sum) {
+      return res.status(400).json({ message: "A lump-sum order has no stores or line items to edit. The admin can set its value." });
+    }
 
     // Line items stay creator-restricted. Header fields do not — see updateOrderDetails.
     if (user.role === "CSM" && existingOrder.created_by !== user.id) {
@@ -871,12 +872,10 @@ export const updateOrder = async (req: Request, res: Response) => {
       await sendOrderEditEmail(existingOrder.order_no, user.name, changes);
     }
 
-    // New lines a CSM typed at a rate other than the rate card wait for the admin.
+    // New lines: the typed rates stand; the rate card learns new ones and files changes.
     const before = new Set(existingOrder.items.map((i) => i.id));
     const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id)).map((i) => i.id);
-    if (added.length > 0 && (await holdRateDeviations(id, user, added)) && updatedOrder) {
-      updatedOrder.items = await prisma.orderItem.findMany({ where: { order_id: id } });
-    }
+    if (added.length > 0) await fileRateCards(id, user, added).catch((err) => console.error("fileRateCards", err));
 
     // An order an admin started reaches production only now that it has something to make.
     if (existingOrder.items.length === 0 && (updatedOrder?.items.length ?? 0) > 0) {
@@ -1528,7 +1527,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await tx.orderStore.update({
         where: { id: storeId },
-        data: { installed_at: new Date(), installed_by: user.id },
+        data: { installed_at: new Date(), installed_by: user.id, installed_auto: false },
       });
       return { status: await recomputeOrderStatus(tx, orderId) };
     });
@@ -1546,6 +1545,47 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
   }
 };
 
+
+/**
+ * POST /api/orders/:orderId/stores/:storeId/undo-auto-install — the CSM (or an admin) takes
+ * back an automatic installation (D18) while the order has no bill yet. The store will not be
+ * auto-installed again unless a field job completes after this.
+ */
+export const undoAutoInstall = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const storeId = parseInt(req.params.storeId as string, 10);
+    const user = req.user!;
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true, created_by: true, stores: { where: { id: storeId }, select: { id: true, installed_auto: true, installed_at: true } }, _count: { select: { invoices: true } } },
+    });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    const store = order.stores[0];
+    if (!store) return res.status(404).json({ message: "Store not found on this order" });
+    if (user.role === "CSM" && order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's creator can undo an installation." });
+    }
+    if (!store.installed_auto || !store.installed_at) {
+      return res.status(400).json({ message: "Only an automatic installation can be undone." });
+    }
+    if (order._count.invoices > 0) {
+      return res.status(400).json({ message: "This order has a bill already, so the installation stays." });
+    }
+    const status = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      await tx.orderStore.update({
+        where: { id: storeId },
+        data: { installed_at: null, installed_by: null, installed_auto: false, auto_install_undone_at: new Date() },
+      });
+      return recomputeOrderStatus(tx, orderId);
+    });
+    return res.status(200).json({ status });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 /**
  * Second accountant checkpoint: record payment against a billed order.

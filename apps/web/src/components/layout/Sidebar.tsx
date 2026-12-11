@@ -45,6 +45,7 @@ import {
   Cog,
   Lock,
   NotebookPen,
+  IndianRupee,
 } from "lucide-react";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
@@ -81,6 +82,7 @@ const ORDER_SYSTEM: NavItem[] = (
   [
     { to: "/admin/orders", label: "Orders", icon: Boxes },
     { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
+    { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
     { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
     { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
@@ -137,6 +139,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
     { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
+    { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },

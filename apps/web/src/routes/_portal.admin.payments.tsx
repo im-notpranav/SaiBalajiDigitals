@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { PaymentReviewQueue } from "@/components/payments/PaymentPages";
+import { BlockedRequesters } from "@/components/payments/BillBlock";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/payments")({
@@ -26,6 +27,7 @@ function AdminPayments() {
       title="Payment Requests"
       description="Requests waiting for your approval."
       crumbs={[{ label: "Payment Request" }, { label: "Requests" }]}
+      guide={<BlockedRequesters />}
     />
   );
 }

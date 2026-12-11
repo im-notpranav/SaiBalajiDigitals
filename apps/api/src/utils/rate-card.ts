@@ -3,9 +3,9 @@ import { notifyRole } from "../services/notifications.service";
 import { recomputeOrderStatus } from "./order-derive";
 
 /**
- * Rate cards: the agreed rate for one client and one line item, from a date. An order line
- * takes the rate valid on the order's date. A CSM who types another rate gets the card rate
- * billed until an admin approves theirs, through a RATE_CHANGE request on the order.
+ * Rate cards: the agreed rate for one client and one line item, from a date. The order form
+ * offers the rate valid on the order's date; whatever rate is typed is billed (D9). RATE_CHANGE
+ * requests filed before 2026-12-11 still settle through approveRateChange / rejectRateChange.
  */
 
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -49,13 +49,27 @@ export interface RateChangePayload {
   items: { id: number; asked: number; card: number }[];
 }
 
+/** Today in India as YYYY-MM-DD. */
+const todayIST = () => new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+
+export interface FiledRates {
+  /** Cards made live at once: the line item had no card for this client (D10). */
+  created: { media: string; rate: number }[];
+  /** Cards filed for the admin: the typed rate differs from the card (D9). */
+  proposed: { media: string; rate: number; card: number }[];
+}
+
 /**
- * After a CSM saves new lines: any line whose rate is not the card's goes back to the card
- * rate, keeps the CSM's rate as asked, and one RATE_CHANGE request on the order lists them
- * for the admin. Admins' rates stand. Lines with no card entry keep the typed rate.
+ * After lines are saved: the typed rate always stands on the order (role review D9/D10,
+ * 2026-12-11). The rate card learns from it:
+ *  - a line item the client has no card for gets one at once, live from the order's date;
+ *  - a CSM's rate other than the card files a PENDING card from today for the admin, who
+ *    approves it for later orders or rejects it (the order line keeps the typed rate).
+ * An admin's different rate files nothing: they edit cards directly. Names not in the Master
+ * Library are skipped. Lines are never changed here.
  */
-export async function holdRateDeviations(orderId: number, user: Actor, itemIds?: number[]) {
-  if (user.role === "ADMIN") return null;
+export async function fileRateCards(orderId: number, user: Actor, itemIds?: number[]): Promise<FiledRates> {
+  const none: FiledRates = { created: [], proposed: [] };
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     select: {
@@ -63,53 +77,94 @@ export async function holdRateDeviations(orderId: number, user: Actor, itemIds?:
       order_no: true,
       client_name: true,
       date: true,
+      is_lump_sum: true,
       items: {
-        where: { rate_requested: null, ...(itemIds ? { id: { in: itemIds } } : {}) },
-        select: { id: true, s_no: true, media: true, rate: true, total_sft: true, orderStore: { select: { s_no: true } } },
+        where: itemIds ? { id: { in: itemIds } } : {},
+        select: { id: true, s_no: true, media: true, rate: true, orderStore: { select: { s_no: true } } },
+        orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }],
       },
     },
   });
-  if (!order || order.items.length === 0) return null;
-  const card = await cardRatesFor(order.client_name, order.date);
-  if (card.size === 0) return null;
-  const off = order.items
-    .map((i) => ({ i, c: card.get(i.media.toLowerCase()) }))
-    .filter((x): x is { i: (typeof order.items)[number]; c: NonNullable<typeof x.c> } => !!x.c && Number(x.i.rate) !== x.c.rate);
-  if (off.length === 0) return null;
-
-  const payload: RateChangePayload = { items: off.map(({ i, c }) => ({ id: i.id, asked: Number(i.rate), card: c.rate })) };
-  const summary = off
-    .map(({ i, c }) => `${i.orderStore ? `${sNo(i.orderStore.s_no)} ` : ""}line ${i.s_no} (${i.media}): ${money(Number(i.rate))} asked, card ${money(c.rate)}`)
-    .join("\n");
-
-  const request = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-    for (const { i, c } of off) {
-      await tx.orderItem.update({
-        where: { id: i.id },
-        data: { rate_requested: i.rate, rate: c.rate, amount: Number((Number(i.total_sft) * c.rate).toFixed(2)) },
-      });
-    }
-    await recomputeOrderStatus(tx, order.id);
-    return tx.changeRequest.create({
-      data: {
-        order_id: order.id,
-        kind: "RATE_CHANGE",
-        reason: "The rate typed is not the client's rate card rate.",
-        summary,
-        payload: payload as any,
-        requested_by: user.id,
-      },
-    });
+  if (!order || order.is_lump_sum || order.items.length === 0) return none;
+  const client = await prisma.client.findFirst({
+    where: { name: { equals: order.client_name, mode: "insensitive" }, is_active: true },
+    select: { id: true, name: true },
   });
-  await notifyRole(
-    "ADMIN",
-    `Rate change asked on ${order.order_no}`,
-    `${user.name} typed ${off.length === 1 ? "a rate" : `${off.length} rates`} other than the rate card. The card rate is billed until you approve.`,
-    "warning",
-    order.id,
-  ).catch(() => {});
-  return request;
+  if (!client) return none;
+  const card = await cardRatesFor(order.client_name, order.date);
+
+  // One rate per line item: the first line typed for it.
+  const firstByMedia = new Map<string, (typeof order.items)[number]>();
+  for (const i of order.items) {
+    const key = i.media.trim().toLowerCase();
+    if (key && Number(i.rate) > 0 && !firstByMedia.has(key)) firstByMedia.set(key, i);
+  }
+  if (firstByMedia.size === 0) return none;
+  const media = await prisma.media.findMany({
+    where: { is_active: true, name: { in: [...firstByMedia.values()].map((i) => i.media.trim()), mode: "insensitive" } },
+    select: { id: true, name: true },
+  });
+  const mediaOf = new Map(media.map((m) => [m.name.toLowerCase(), m]));
+  const isAdmin = user.role === "ADMIN";
+  const out: FiledRates = { created: [], proposed: [] };
+
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+    for (const [key, line] of firstByMedia) {
+      const m = mediaOf.get(key);
+      if (!m) continue;
+      const rate = Number(line.rate);
+      const where = `${order.order_no} ${line.orderStore ? `${sNo(line.orderStore.s_no)} ` : ""}line ${line.s_no}`;
+      const current = card.get(key);
+      if (!current) {
+        // Any card at all for this pair (one starting later, say) means it is not new.
+        const any = await tx.rateCard.findFirst({ where: { client_id: client.id, media_id: m.id, status: { in: ["ACTIVE", "PENDING"] } } });
+        if (any) continue;
+        await tx.rateCard.create({
+          data: {
+            client_id: client.id,
+            media_id: m.id,
+            rate,
+            effective_from: dayOf(order.date),
+            status: "ACTIVE",
+            note: `First rate, from ${where}`,
+            created_by: user.id,
+            decided_by: user.id,
+            decided_at: new Date(),
+          },
+        });
+        out.created.push({ media: m.name, rate });
+      } else if (!isAdmin && Math.abs(current.rate - rate) >= 0.005) {
+        const waiting = await tx.rateCard.findFirst({ where: { client_id: client.id, media_id: m.id, status: "PENDING" } });
+        if (waiting) continue;
+        await tx.rateCard.create({
+          data: {
+            client_id: client.id,
+            media_id: m.id,
+            rate,
+            effective_from: dayOf(todayIST()),
+            status: "PENDING",
+            note: `Typed on ${where}; card ${money(current.rate)}`,
+            created_by: user.id,
+          },
+        });
+        out.proposed.push({ media: m.name, rate, card: current.rate });
+      }
+    }
+  });
+
+  if (out.proposed.length > 0) {
+    const list = out.proposed.map((p) => `${p.media} ${money(p.rate)} (card ${money(p.card)})`).join(", ");
+    await notifyRole(
+      "ADMIN",
+      `Rate card change asked: ${client.name}`,
+      `${user.name} billed ${order.order_no} at new rates: ${list}. Approve to use them on later orders.`,
+      "info",
+      null,
+      "/admin/rate-cards",
+    ).catch(() => {});
+  }
+  return out;
 }
 
 /** Approving a RATE_CHANGE: each line still waiting takes the CSM's rate. */

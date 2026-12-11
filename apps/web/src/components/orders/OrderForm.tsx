@@ -819,7 +819,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                         className={`rounded-md px-1.5 py-0.5 text-[11px] ${differs && !isAdmin ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground"}`}
                       >
                         Rate card ₹{card}
-                        {differs ? (isAdmin ? " · other rate typed" : " · other rate needs admin approval") : ""}
+                        {differs ? (isAdmin ? " · other rate typed" : " · billed as typed; the admin is asked to change the card") : ""}
                       </span>
                     );
                   })()}

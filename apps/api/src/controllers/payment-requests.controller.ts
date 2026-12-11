@@ -44,6 +44,8 @@ import {
   detectFileType,
   storeFor,
 } from "../utils/payment-files";
+import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
+import { notifyUser as notifyUserNow } from "../services/notifications.service";
 
 /**
  * Payment requests: money the company pays out to a CSM or field staff member by UPI.
@@ -401,7 +403,13 @@ export const createRequest = async (req: Request, res: Response) => {
       return res.status(200).json({ request: serializeRequest(existing, actor, undefined, await overdueDays()), duplicate: true });
     }
 
+    // Too many paid requests still waiting on bills (D11): blocked unless the admin allowed one more.
+    const block = await billBlockOf(actor.id);
+    if (block.blocked && !block.pass) throw new HttpError(409, block.reason!, { bill_block: block });
+
     const created = await withAudit(actor.id, async (tx) => {
+      // The admin's one extra request is spent by this one.
+      if (block.blocked && block.pass) await tx.user.update({ where: { id: actor.id }, data: { payment_bill_pass: false } });
       const order = await tx.order.findFirst({
         where: { AND: [{ id: body.order_id }, requesterOrderWhere(actor)] },
         include: eligibilityInclude,
@@ -505,6 +513,41 @@ export const createRequest = async (req: Request, res: Response) => {
         return res.status(200).json({ request: serializeRequest(again, req.user!, undefined, await overdueDays()), duplicate: true });
       }
     }
+    return sendError(res, err);
+  }
+};
+
+/* ------------------------------------------------------------ bill block */
+
+/** GET /bill-block — the signed-in requester's own block, for the request form. */
+export const myBillBlock = async (req: Request, res: Response) => {
+  try {
+    return res.json(await billBlockOf(req.user!.id));
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
+/** GET /bill-block/users — the Admin's list of blocked requesters. */
+export const blockedUsers = async (_req: Request, res: Response) => {
+  try {
+    return res.json({ users: await blockedRequesters() });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
+/** POST /bill-block/:userId/allow — the Admin lets one blocked requester raise one more. */
+export const allowOneMore = async (req: Request, res: Response) => {
+  try {
+    const userId = parseId(req.params.userId);
+    const block = await billBlockOf(userId);
+    if (!block.blocked) throw new HttpError(400, "This person is not blocked.");
+    if (block.pass) throw new HttpError(409, "They can already raise one more request.");
+    await withAudit(req.user!.id, (tx) => tx.user.update({ where: { id: userId }, data: { payment_bill_pass: true } }));
+    await notifyUserNow(userId, "You can raise one more payment request", "The admin allowed one more request. Upload the bills still waiting soon.", "info", null, "/payments").catch(() => {});
+    return res.json({ ok: true });
+  } catch (err) {
     return sendError(res, err);
   }
 };

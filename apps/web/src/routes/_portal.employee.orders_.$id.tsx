@@ -190,18 +190,20 @@ function OrderDetailEmployee() {
           !needsStores && EDITABLE.includes(order.status) && !order.merged_into_no ? (
             <div className="flex flex-wrap gap-2">
               {order.created_by === user?.id && <RequestChangeButton order={order} />}
-              {LINES_EDITABLE.includes(order.status) && order.created_by === user?.id && (
+              {LINES_EDITABLE.includes(order.status) && order.created_by === user?.id && !(order as any).is_lump_sum && (
                 <Button asChild variant="outline">
                   <Link to="/employee/edit-order/$id" params={{ id: String(order.id) }} search={{ addLine: true }}>
                     <Plus className="mr-2 h-4 w-4" aria-hidden /> Add Line Item
                   </Link>
                 </Button>
               )}
+              {!(order as any).is_lump_sum && (
               <Button asChild variant="outline">
                 <Link to="/employee/edit-order/$id" params={{ id: String(order.id) }}>
                   <Pencil className="mr-2 h-4 w-4" aria-hidden /> Edit order
                 </Link>
               </Button>
+              )}
             </div>
           ) : undefined
         }

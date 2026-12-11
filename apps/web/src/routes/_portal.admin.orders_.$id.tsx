@@ -114,7 +114,8 @@ function OrderDetailAdmin() {
         description="Full order details."
         crumbs={[{ label: "Automated System" }, { label: "Orders", to: "/admin/orders" }, { label: "Details" }]}
         actions={
-          !isReadOnlyRole(user?.role) && data.order.status !== "Completed" ? (
+          // A lump-sum order (D17) keeps its one amount-only line: nothing to edit there.
+          !isReadOnlyRole(user?.role) && data.order.status !== "Completed" && !(data.order as any).is_lump_sum ? (
             <div className="flex flex-wrap gap-2">
               <Link
                 to="/admin/edit-order/$id"

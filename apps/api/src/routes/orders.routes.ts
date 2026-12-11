@@ -32,6 +32,7 @@ import {
   returnOrderItem,
   remindInvoiceDetails,
   markStoreInstalled,
+  undoAutoInstall,
   getFollowUps,
   createFollowUp,
   emailExport,
@@ -92,6 +93,8 @@ router.delete("/:orderId/stores/:storeId", authorize("CSM", "ADMIN"), deleteStor
 // admin; anything else is closed instead (GAP-F01).
 router.delete("/:id", authorize("ADMIN"), requireSuperAdmin, deleteOrder);
 router.put("/:orderId/stores/:storeId/install", authorize("CSM", "ADMIN"), markStoreInstalled);
+// The CSM takes back an automatic installation until the first bill (D18).
+router.post("/:orderId/stores/:storeId/undo-auto-install", authorize("CSM", "ADMIN"), undoAutoInstall);
 // An order can carry several invoices, each covering its own set of stores.
 router.post("/:id/invoices", authorize("ACCOUNTS", "ADMIN"), createInvoice);
 router.put("/:orderId/invoices/:invoiceId/payment", authorize("ACCOUNTS", "ADMIN"), recordInvoicePayment);

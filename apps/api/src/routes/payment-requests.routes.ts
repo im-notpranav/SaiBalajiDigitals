@@ -1,6 +1,9 @@
 import { Router } from "express";
 import {
+  allowOneMore,
+  blockedUsers,
   createRequest,
+  myBillBlock,
   dashboard,
   downloadAttachment,
   getRequest,
@@ -29,6 +32,10 @@ router.use(authorize(...PAYMENT_ROLES));
 router.get("/order-options", authorize(...REQUESTER_ROLES), orderOptions);
 router.get("/dashboard", authorize(...REVIEWER_ROLES), dashboard);
 
+// Bill block (D11): a requester's own state, and the Admin's list and one-more allowance.
+router.get("/bill-block", authorize(...REQUESTER_ROLES), myBillBlock);
+router.get("/bill-block/users", authorize("ADMIN"), blockedUsers);
+router.post("/bill-block/:userId/allow", authorize("ADMIN"), allowOneMore);
 router.get("/", listRequests);
 router.post("/", authorize(...REQUESTER_ROLES), createRequest);
 router.get("/:id", getRequest);

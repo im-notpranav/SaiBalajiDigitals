@@ -15,7 +15,7 @@ import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
 import type { Order, OrderItem, RemarkType } from "@sb-oms/shared-types";
-import { flagOrderItem, setItemLossRemark, markStoreInstalled, updateStore, updateOrderDetails, type ItemRemarkPayload } from "@/api/orders";
+import { flagOrderItem, setItemLossRemark, markStoreInstalled, undoAutoInstall, updateStore, updateOrderDetails, type ItemRemarkPayload } from "@/api/orders";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
@@ -44,6 +44,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const isCreator = currentUserId != null && order.created_by === currentUserId;
   /** Installation is the creator's hand-off to billing (or an admin's). */
   const canInstall = order.status === "Active" && (isAdmin || (userRole === "CSM" && isCreator));
+  // An automatic installation (D18) can be taken back until the order's first bill.
+  const canUndoAuto = (isAdmin || (userRole === "CSM" && isCreator)) && (order.invoices ?? []).length === 0;
   /** Header fields stay editable until the order is settled — a PO usually arrives late. */
   const canEditHeader =
     (isAdmin || userRole === "CSM") &&
@@ -58,6 +60,20 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     } catch (err: any) {
       toast.error("Couldn't mark installed", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUndoAutoInstall = async (storeId: number, storeName: string) => {
+    setIsSubmitting(true);
+    try {
+      await undoAutoInstall(order.id, storeId);
+      toast.success(`${storeName} is not installed any more`);
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    } catch (err: any) {
+      toast.error("Couldn't undo the installation", { description: friendlyError(err) });
     } finally {
       setIsSubmitting(false);
     }
@@ -460,6 +476,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         {store.installed_at
                           ? `Installed ${format(new Date(store.installed_at), "MMM d, yyyy")}`
                           : "Not yet installed"}
+                        {store.installed_at && store.installed_auto && (
+                          <span
+                            className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300"
+                            title="Marked installed by the system 48 hours after the field job was completed"
+                          >
+                            Auto
+                          </span>
+                        )}
                       </span>
                       {invoice && <span>Invoice {invoice.invoice_no}</span>}
                     </div>
@@ -470,6 +494,17 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Store total</div>
                         <div className="font-semibold">{inr(store.total_amount)}</div>
                       </div>
+                    )}
+                    {canUndoAuto && store.installed_at && store.installed_auto && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="rounded-lg"
+                        disabled={isSubmitting}
+                        onClick={() => handleUndoAutoInstall(store.id, store.store_name)}
+                      >
+                        Undo install
+                      </Button>
                     )}
                     {canInstall && !store.installed_at && (
                       <Button
