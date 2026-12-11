@@ -1,9 +1,17 @@
 import axios from "axios";
 import { friendlyError } from "@/lib/friendly-error";
+import { fyHeader } from "@/lib/fy";
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
   withCredentials: true, // Crucial for httpOnly cookies
+});
+
+// The financial year picked in the top bar goes with every request (change list 2026-12-12 B).
+apiClient.interceptors.request.use((config) => {
+  const fy = fyHeader();
+  if (fy) config.headers.set("X-FY", fy);
+  return config;
 });
 
 // Optionally add interceptors here

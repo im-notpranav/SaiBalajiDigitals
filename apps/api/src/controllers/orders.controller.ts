@@ -4,6 +4,7 @@ import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATU
 import { Request, Response } from "express";
 import { EXPORT_EMAIL_ALLOWED_DOMAINS } from "../utils/config";
 import { prisma } from "../utils/prisma";
+import { fyOrderWhere } from "../utils/fy";
 import { holdsRole, withRole } from "../utils/roles";
 import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
@@ -141,6 +142,8 @@ export const getOrders = async (req: Request, res: Response) => {
         ],
       });
     }
+    // The financial year picked in the top bar (change list 2026-12-12 B).
+    if (req.fy) andClauses.push(fyOrderWhere(req.fy));
     if (andClauses.length > 0) where.AND = andClauses;
 
     if (user.role === "PRODUCTION") {

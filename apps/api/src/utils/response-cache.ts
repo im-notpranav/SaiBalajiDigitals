@@ -38,7 +38,8 @@ export function cacheResponse(ttlMs: number, scope: CacheScope) {
     if (req.method !== "GET" || !req.user || !enabled()) return next();
 
     const who = scope === "user" ? `u:${req.user.id}` : `r:${req.user.role}:${req.user.is_super_admin ? 1 : 0}`;
-    const key = `${version}|${who}|${req.originalUrl}`;
+    // The financial year changes most replies, and it travels in a header, not the URL.
+    const key = `${version}|${who}|fy:${req.fy?.start_year ?? ""}|${req.originalUrl}`;
     const now = Date.now();
     const hit = store.get(key);
     if (hit && hit.until > now) {

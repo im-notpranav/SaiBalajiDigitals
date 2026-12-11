@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { inFy, type Fy } from "../utils/fy";
 import { billingFigures, stampBillingComplete } from "../utils/order-billing";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
@@ -314,10 +315,17 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
   return out.sort((a, b) => b.days_overdue - a.days_overdue || b.outstanding - a.outstanding);
 }
 
+/**
+ * Overdue bills for the financial year picked in the top bar: those billed in it, or in the
+ * current FY every unpaid one, as an unpaid bill carries forward (change list 2026-12-12 B).
+ */
+export const overdueInFy = (bills: OverdueBill[], fy: Fy | null | undefined): OverdueBill[] =>
+  !fy || fy.current ? bills : bills.filter((b) => inFy(b.billing_date, fy));
+
 /** GET /api/billing/overdue — the bills, their total, and a per-client summary. */
-export const getOverdueBills = async (_req: Request, res: Response) => {
+export const getOverdueBills = async (req: Request, res: Response) => {
   try {
-    const bills = await overdueBills();
+    const bills = overdueInFy(await overdueBills(), req.fy);
     const byClient = new Map<string, { client_name: string; bills: number; outstanding: number; oldest_days: number }>();
     for (const b of bills) {
       const c = byClient.get(b.client_name) ?? { client_name: b.client_name, bills: 0, outstanding: 0, oldest_days: 0 };

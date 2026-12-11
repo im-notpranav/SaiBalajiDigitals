@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/table";
 import { JobDialog } from "@/components/allocation/JobDialog";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
+import { useFy } from "@/lib/fy";
 import { JobStatusMenu, LocalityTag, teamLine } from "@/components/allocation/JobBits";
 import {
   JOB_EDITABLE,
@@ -58,8 +59,10 @@ const ALL = "__all__";
 function JobsPage() {
   const today = todayIST();
   const linked = Route.useSearch();
-  const [from, setFrom] = useState(linked.from ?? addDays(today, -7));
-  const [to, setTo] = useState(linked.to ?? addDays(today, 14));
+  // In an earlier financial year (top bar), the whole of that year; else around today.
+  const fy = useFy();
+  const [from, setFrom] = useState(linked.from ?? (fy.isCurrent ? addDays(today, -7) : fy.from));
+  const [to, setTo] = useState(linked.to ?? (fy.isCurrent ? addDays(today, 14) : fy.to));
   const [status, setStatus] = useState<string>(linked.status ?? OPEN);
   const [locality, setLocality] = useState(ALL);
   const [q, setQ] = useState("");

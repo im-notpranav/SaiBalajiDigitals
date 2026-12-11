@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { fyRangeQuery } from "../utils/fy";
 import { serializeDecimals } from "../utils/serialize";
 import {
   ADJUSTMENT_REMARKS,
@@ -1674,7 +1675,8 @@ async function run(req: Request, res: Response): Promise<(Built & { range: Repor
   }
   let range: ReportRange;
   try {
-    range = parseRange(req.query);
+    // No dates named: the financial year picked in the top bar (change list 2026-12-12 B).
+    range = parseRange(fyRangeQuery(req.query, req.fy));
   } catch (e) {
     if (e instanceof RangeError400) {
       res.status(400).json({ message: e.message });

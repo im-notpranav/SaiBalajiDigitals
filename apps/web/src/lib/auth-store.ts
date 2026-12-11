@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authApi } from "../api/auth";
 import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
+import { forgetPickedFy } from "./fy";
 
 export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "PASTER" | "HELPER" | "DRIVER";
 
@@ -45,6 +46,8 @@ async function setSignedInUser(user: AuthUser | null) {
 
 const login = async (username: string, password: string): Promise<AuthUser> => {
   const user: AuthUser = await authApi.login(username, password);
+  // Everyone starts in the current financial year (B1).
+  forgetPickedFy();
   await setSignedInUser(user);
   return user;
 };
@@ -53,6 +56,7 @@ const logout = async () => {
   // While still signed in: the server stops sending this person's alerts to this phone.
   await forgetPushOnSignOut();
   await authApi.logout();
+  forgetPickedFy();
   await setSignedInUser(null);
 };
 

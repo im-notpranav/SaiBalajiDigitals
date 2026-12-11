@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useFy } from "@/lib/fy";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -168,7 +169,9 @@ interface ReportsPageProps {
 
 export function ReportsPage({ tabs, search, onSearch, title, description, crumbs, orderLink }: ReportsPageProps) {
   const ranges = useMemo(presets, []);
-  const fy = ranges.find((p) => p.key === "fy")!;
+  // With no dates named, the financial year picked in the top bar (change list 2026-12-12 B).
+  const picked = useFy();
+  const fy = { from: picked.from, to: picked.lastDay };
   const tab = search.tab && tabs.includes(search.tab) ? search.tab : tabs[0]!;
   const info = TAB_INFO[tab];
   const from = search.from ?? fy.from;

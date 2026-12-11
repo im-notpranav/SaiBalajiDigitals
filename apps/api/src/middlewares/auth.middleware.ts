@@ -21,6 +21,8 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthUser;
+      /** The financial year picked in the top bar (X-FY), or null for none. See utils/fy.ts. */
+      fy?: import("../utils/fy").Fy | null;
     }
   }
 }

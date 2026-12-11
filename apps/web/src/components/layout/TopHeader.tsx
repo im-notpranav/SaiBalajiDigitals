@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, CalendarRange, Repeat } from "lucide-react";
+import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { roleHome, useAuth, type UserRole } from "@/lib/auth-store";
+import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { fetchMyNotifications, markAllNotificationsRead } from "@/api/notifications";
 import { photoSrc } from "@/api/users";
@@ -28,6 +28,7 @@ import { MobileNav } from "@/components/layout/Sidebar";
 import { BrandLockup, Logo } from "@/components/brand/Logo";
 import { useInstallApp } from "@/components/layout/InstallApp";
 import { PushMenuItem } from "@/components/notifications/PushAlerts";
+import { FyPicker } from "@/components/layout/FyPicker";
 
 export function TopHeader() {
   const { user, logout, switchRole } = useAuth();
@@ -115,9 +116,8 @@ export function TopHeader() {
       )}
       <div className="flex-1 md:hidden" />
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
-        <Badge variant="outline" className="hidden gap-1.5 rounded-full border-primary/30 bg-primary/5 px-3 py-1 text-primary sm:inline-flex">
-          <CalendarRange className="h-3.5 w-3.5" /> FY 2026-27
-        </Badge>
+        {/* Field staff work in today only, so they get no year picker (B6). */}
+        {user && !FIELD_ROLES.includes(user.role) && <FyPicker />}
 
         <Button
           variant="ghost"

@@ -5,7 +5,8 @@ import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order
 import { averageCycleDays, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures } from "../utils/order-billing";
-import { overdueBills, todaysCollections } from "./billing.controller";
+import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
+import { fyOrderWhere, withFy } from "../utils/fy";
 
 /** What the cycle-time figures need to know about a closed order. */
 const CLOSED_ORDER_DATES = {
@@ -31,6 +32,8 @@ export const getDashboard = async (req: Request, res: Response) => {
     if (user.role === "CSM") {
       baseWhere.created_by = user.id;
     }
+    // The financial year picked in the top bar (change list 2026-12-12 B).
+    if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
 
     const total_orders = await prisma.order.count({ where: baseWhere });
     const active_orders = await prisma.order.count({ where: { ...baseWhere, status: "Active" } });
@@ -115,11 +118,13 @@ export const getDashboard = async (req: Request, res: Response) => {
 
 export const getAdminDashboard = async (req: Request, res: Response) => {
   try {
+    // Every figure counts the financial year picked in the top bar (change list 2026-12-12 B).
+    const scoped = (where: Parameters<typeof withFy>[0]) => withFy(where, req.fy);
     // 1. Pending Amount (₹)
     // The billable value of Pending orders: confirmed losses out, Extra / Less / Revised and
     // approved order adjustments in — the same sum the invoices are checked against.
     const pendingOrders = await prisma.order.findMany({
-      where: { status: "Pending" },
+      where: scoped({ status: "Pending" }),
       select: { items: true, adjustments: { where: { status: "Approved" } } },
     });
     const pendingAmount = pendingOrders.reduce((sum, o) => sum + computeTotals(o.items, o.adjustments).total_amount, 0);
@@ -128,7 +133,7 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
     const recentOrders = await prisma.order.findMany({
-      where: { status: { in: REVENUE_STATUSES }, date: { gte: sevenDaysAgo } },
+      where: scoped({ status: { in: REVENUE_STATUSES }, date: { gte: sevenDaysAgo } }),
       select: { date: true, invoices: { select: { bill_amount: true } } },
     });
     
@@ -149,9 +154,9 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
     const revenueTrend = Array.from(trendMap.entries()).map(([date, revenue]) => ({ date, revenue }));
 
     // 3. Status Breakdown
-    const active_orders = await prisma.order.count({ where: { status: "Active" } });
-    const pending_orders = await prisma.order.count({ where: { status: "Pending" } });
-    const completed_orders = await prisma.order.count({ where: { status: { in: CLOSED_STATUSES } } });
+    const active_orders = await prisma.order.count({ where: scoped({ status: "Active" }) });
+    const pending_orders = await prisma.order.count({ where: scoped({ status: "Pending" }) });
+    const completed_orders = await prisma.order.count({ where: scoped({ status: { in: CLOSED_STATUSES } }) });
     const statusBreakdown = [
       { name: "Active", count: active_orders },
       { name: "Pending", count: pending_orders },
@@ -161,7 +166,7 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
     // 4. Performance Leaderboard. Grouped in memory: the revenue lives on each order's
     // invoices, and Prisma cannot group by a column on one model while summing another's.
     const closedForBoard = await prisma.order.findMany({
-      where: { status: { in: CLOSED_STATUSES } },
+      where: scoped({ status: { in: CLOSED_STATUSES } }),
       select: { creator_name: true, invoices: { select: { bill_amount: true } } },
     });
     const board = new Map<string, { ordersCompleted: number; revenueGenerated: number }>();
@@ -178,7 +183,7 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
 
     // 5. Cycle time (average working days), the same figure as Admin Reports
     const completedOrdersList = await prisma.order.findMany({
-      where: { status: { in: CLOSED_STATUSES } },
+      where: scoped({ status: { in: CLOSED_STATUSES } }),
       select: CLOSED_ORDER_DATES,
     });
 
@@ -211,6 +216,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     const baseWhere: any = {};
     if (user.role === "CSM") baseWhere.created_by = user.id;
     if (Object.keys(dateFilter).length) baseWhere.date = dateFilter;
+    if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
 
     const orderInclude = {
       items: {
@@ -389,7 +395,7 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
 
     // All active orders with items and assignments
     const orders = await prisma.order.findMany({
-      where: { status: "Active" },
+      where: withFy({ status: "Active" }, req.fy),
       include: {
         items: {
           include: {
@@ -543,6 +549,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     }
     const baseWhere: any = {};
     if (Object.keys(dateFilter).length) baseWhere.date = dateFilter;
+    if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
 
     const include = {
       items: { include: { assignments: { select: { id: true } } } },
@@ -555,7 +562,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       // Active orders with no production work can be billed straight away.
       prisma.order.findMany({ where: { ...baseWhere, status: "Active", items: { none: { assignments: { some: {} } } } }, include }),
       prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
-      overdueBills(now),
+      overdueBills(now).then((bills) => overdueInFy(bills, req.fy)),
       todaysCollections(now),
     ]);
 

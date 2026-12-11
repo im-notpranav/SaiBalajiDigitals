@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { FieldTabBar, PreloadNavPages, Sidebar, isFieldRole } from "@/components/layout/Sidebar";
 import { cn } from "@/lib/utils";
 import { TopHeader } from "@/components/layout/TopHeader";
+import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
 import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
@@ -113,6 +114,7 @@ function PortalLayout() {
             )}
           >
             {!sheet && <PushBanner placement="app" />}
+            {!field && <OldFyBanner />}
             <Outlet />
           </div>
         </main>

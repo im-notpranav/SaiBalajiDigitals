@@ -20,6 +20,7 @@ import { storeLabel, storeSubLabel } from "@/lib/stores";
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from "@/components/layout/PageStates";
 import { useRowLink, type RowLinkTarget } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
+import { carriedFyTag } from "@/lib/fy";
 
 interface OrdersTableProps {
   orders: Order[];
@@ -53,6 +54,20 @@ const isWaitingForCsm = (o: Pick<Order, "store_count" | "stores" | "items">) =>
   (o.store_count ?? o.stores?.length ?? 0) === 0 && (o.items?.length ?? 0) === 0;
 
 /** A green notes marker beside the order number when the order's notes thread has entries. */
+/** "FY 25-26" on an open order carried in from an earlier financial year (change list 2026-12-12, B4). */
+function FyTag({ orderNo }: { orderNo: string }) {
+  const tag = carriedFyTag(orderNo);
+  if (!tag) return null;
+  return (
+    <span
+      className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-px align-middle font-sans text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+      title={`Carried over from ${tag}`}
+    >
+      {tag}
+    </span>
+  );
+}
+
 function NotesDot({ count }: { count?: number }) {
   if (!count) return null;
   return (
@@ -155,7 +170,7 @@ export function OrdersTable({
                 <div className="flex items-start justify-between gap-2">
                   {selection && <div className="w-5 shrink-0 pt-0.5">{tickBox(o)}</div>}
                   <div className="min-w-0 flex-1">
-                    <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /></div>
+                    <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></div>
                     {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     <div className="truncate font-medium">{o.client_name}</div>
                   </div>
@@ -257,7 +272,7 @@ export function OrdersTable({
                   >
                     {selection && <TableCell>{tickBox(o)}</TableCell>}
                     <TableCell className="whitespace-nowrap">
-                      <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /></span>
+                      <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></span>
                       {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     </TableCell>
                     <TableCell className="font-medium">{o.client_name}</TableCell>

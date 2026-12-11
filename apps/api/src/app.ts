@@ -9,6 +9,7 @@ import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import { userOrIpKey } from "./utils/rate-limit";
 import { invalidateOnWrite } from "./utils/response-cache";
+import { fyContext } from "./utils/fy";
 
 /**
  * The Express app, without listening or background workers, so tests can drive it
@@ -56,6 +57,8 @@ import productionTrackerRoutes from "./routes/production-tracker.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
+// The financial year picked in the top bar, read once for every route (change list 2026-12-12 B).
+app.use("/api", fyContext);
 app.use("/api/webhooks", webhookRouter);
 
 // Global rate limit: 300 requests per minute per signed-in person, and per address for everyone

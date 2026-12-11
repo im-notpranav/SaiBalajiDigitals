@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
+import { withFy } from "../utils/fy";
 import { STAGE_LABELS, TRACKER_STAGES, orderStage, storeStage, type TrackerStage } from "../utils/tracker-stage";
 
 const DAY_MS = 86_400_000;
@@ -10,10 +11,11 @@ const OPEN_JOB_STATUSES: string[] = ["ASSIGNED", "STARTED", "HOLD"];
  * at its least advanced store, with how long it has been there and who holds it (role review
  * D2, 2026-12-11). No money figures: the Production Manager oversees work, not billing.
  */
-export const productionTracker = async (_req: Request, res: Response) => {
+export const productionTracker = async (req: Request, res: Response) => {
   try {
     const orders = await prisma.order.findMany({
-      where: { status: "Active", is_lump_sum: false },
+      // The financial year picked in the top bar (change list 2026-12-12 B).
+      where: withFy({ status: "Active", is_lump_sum: false }, req.fy),
       select: {
         id: true,
         order_no: true,

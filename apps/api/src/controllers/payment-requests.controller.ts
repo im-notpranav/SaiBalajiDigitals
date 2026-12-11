@@ -575,7 +575,16 @@ export const listRequests = async (req: Request, res: Response) => {
   try {
     const actor = req.user!;
     const reviewer = isReviewerRole(actor.role);
-    const base: Prisma.PaymentRequestWhereInput = reviewer ? {} : { requested_by: actor.id };
+    const own: Prisma.PaymentRequestWhereInput = reviewer ? {} : { requested_by: actor.id };
+    // The financial year picked in the top bar (change list 2026-12-12 B): requests raised in it,
+    // and in the current FY also every one still open, which carries forward.
+    const fy = req.fy;
+    const inYear: Prisma.PaymentRequestWhereInput | null = fy
+      ? fy.current
+        ? { OR: [{ created_at: { gte: fy.start, lt: fy.end } }, { status: { in: OPEN_PAYMENT_STATUSES } }] }
+        : { created_at: { gte: fy.start, lt: fy.end } }
+      : null;
+    const base: Prisma.PaymentRequestWhereInput = inYear ? { AND: [own, inYear] } : own;
     const and: Prisma.PaymentRequestWhereInput[] = [base];
 
     const ccmMissing = await noActiveCcm(prisma);
