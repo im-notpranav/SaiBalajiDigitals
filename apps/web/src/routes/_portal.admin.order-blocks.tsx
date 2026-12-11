@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { format, formatDistanceToNowStrict } from "date-fns";
-import { Check, CircleDollarSign, Clock, Loader2, Lock, Search, X } from "lucide-react";
+import { Check, CircleDollarSign, Clock, LockOpen, Loader2, Lock, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -15,6 +15,9 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   approveBlockException,
   blockReasonText,
+  clearHoldRelease,
+  releaseText,
+  setHoldRelease,
   fetchBlockExceptions,
   fetchClientBlockSettings,
   rejectBlockException,
@@ -245,7 +248,7 @@ function ClientSettings() {
         </div>
       </div>
       <p className="border-b bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground">
-        Days of 0 switch that block off. Each change saves as you leave the box.
+        Days of 0 switch that block off. Each change saves as you leave the box. Release lets every CSM of the client open orders while it is on hold.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -255,6 +258,7 @@ function ClientSettings() {
               <th className="px-3 py-2">Block on</th>
               <th className="px-3 py-2" title="An order still open this many days after its order date holds the client">Open order, days</th>
               <th className="px-3 py-2" title="An invoice still unpaid this many days after its invoice date holds the client">Unpaid bill, days</th>
+              <th className="min-w-[15rem] px-3 py-2" title="Let new orders through the hold for a number of orders, until a date, or both">Release</th>
               <th className="w-16 px-3 py-2"><span className="sr-only">Saved</span></th>
             </tr>
           </thead>
@@ -290,6 +294,19 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
       toast.error(friendlyError(err, "Could not save"));
     },
   });
+  const [releasing, setReleasing] = useState(false);
+  const put = (c: ClientBlockSettings) =>
+    qc.setQueryData<{ clients: ClientBlockSettings[] }>(["order-blocks", "clients"], (old) =>
+      old ? { clients: old.clients.map((x) => (x.id === c.id ? c : x)) } : old,
+    );
+  const end = useMutation({
+    mutationFn: () => clearHoldRelease(client.id),
+    onSuccess: (res) => {
+      put(res.client);
+      toast.success(`Release ended for ${client.name}`);
+    },
+    onError: (err) => toast.error(friendlyError(err, "Could not end the release")),
+  });
   const commit = (field: "pending_block_days" | "payment_block_days", text: string) => {
     const n = Number(text);
     if (!Number.isInteger(n) || n < 0 || n > 3650) {
@@ -304,7 +321,11 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
     <tr className={cn("border-t", !client.block_orders && "text-muted-foreground")}>
       <td className="px-3 py-1.5">
         <div className="font-medium">{client.name}</div>
-        {client.code && <div className="font-mono text-xs text-muted-foreground">{client.code}</div>}
+        <div className="text-xs text-muted-foreground">
+          {client.code && <span className="font-mono">{client.code}</span>}
+          {client.code && " · "}
+          {client.csmUser ? client.csmUser.name : "Any CSM"}
+        </div>
       </td>
       <td className="px-3 py-1.5">
         <Switch checked={client.block_orders} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ block_orders: v })} aria-label={`Block orders for ${client.name}`} />
@@ -333,6 +354,22 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
           aria-label={`Unpaid-bill days for ${client.name}`}
         />
       </td>
+      <td className="whitespace-nowrap px-3 py-1.5 text-xs">
+        {client.release ? (
+          <div className="flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 font-medium text-success" title={client.release.note ?? undefined}>
+              <LockOpen className="h-3 w-3" aria-hidden /> {releaseText(client.release)}
+            </span>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setReleasing(true)}>Change</Button>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive" disabled={end.isPending} onClick={() => end.mutate()}>End</Button>
+          </div>
+        ) : (
+          <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!client.block_orders} onClick={() => setReleasing(true)} title={client.block_orders ? undefined : "Blocking is off for this client"}>
+            <LockOpen className="mr-1 h-3 w-3" aria-hidden /> Release
+          </Button>
+        )}
+        {releasing && <ReleaseDialog client={client} onClose={() => setReleasing(false)} onSaved={put} />}
+      </td>
       <td className="px-3 py-1.5 text-xs" aria-live="polite">
         {save.isPending ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Saving" />
@@ -343,5 +380,61 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
         ) : null}
       </td>
     </tr>
+  );
+}
+
+/** Today in India as YYYY-MM-DD, the first day a release may run to. */
+const todayIST = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+function ReleaseDialog({ client, onClose, onSaved }: { client: ClientBlockSettings; onClose: () => void; onSaved: (c: ClientBlockSettings) => void }) {
+  const r = client.release;
+  const [orders, setOrders] = useState(r?.orders_left != null ? String(r.orders_left) : "");
+  const [until, setUntil] = useState(r?.until ? new Date(new Date(r.until).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "");
+  const [note, setNote] = useState(r?.note ?? "");
+  const n = orders.trim() === "" ? null : Number(orders);
+  const badCount = n !== null && (!Number.isInteger(n) || n < 1 || n > 1000);
+  const empty = n === null && !until;
+  const save = useMutation({
+    mutationFn: () => setHoldRelease(client.id, { orders: n, until: until || null, note: note.trim() || null }),
+    onSuccess: (res) => {
+      onSaved(res.client);
+      toast.success(`Hold released for ${client.name}`, { description: res.client.csmUser ? `${res.client.csmUser.name} has been told.` : undefined });
+      onClose();
+    },
+    onError: (err) => toast.error(friendlyError(err, "Could not release the hold")),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Release the hold on {client.name}</DialogTitle>
+          <DialogDescription>
+            Every CSM of this client may open new orders while it is on hold: for a number of orders, until a date, or both (whichever runs out first).
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-2">
+            <Label htmlFor="rel-orders">Number of orders</Label>
+            <Input id="rel-orders" type="number" min={1} max={1000} value={orders} onChange={(e) => setOrders(e.target.value)} placeholder="No limit" aria-invalid={badCount} />
+            {badCount && <p className="text-xs text-destructive">A whole number from 1 to 1000.</p>}
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="rel-until">Last day</Label>
+            <Input id="rel-until" type="date" min={todayIST()} value={until} onChange={(e) => setUntil(e.target.value)} />
+          </div>
+          <div className="grid gap-2 sm:col-span-2">
+            <Label htmlFor="rel-note">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Textarea id="rel-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} placeholder="e.g. Payment promised by Friday" />
+          </div>
+        </div>
+        {empty && <p className="text-xs text-muted-foreground">Give a number of orders, a last day, or both.</p>}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => save.mutate()} disabled={empty || badCount || save.isPending}>
+            {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />} Release
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

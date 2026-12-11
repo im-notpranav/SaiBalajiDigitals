@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { apiErrorMessage, fetchCsmOptions } from "@/api/allocation";
 import { fetchNextOrderNumber, startOrder } from "@/api/orders";
+import { fetchClientOwners } from "@/api/nameRequests";
 import { checkOrderNo, currentYearCode } from "@/lib/order-number";
 import { ClientCombobox } from "./AutocompleteComboboxes";
 
@@ -52,6 +53,23 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
     () => [...(csmData?.csms ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" })),
     [csmData],
   );
+
+  // The client's own CSM and backup (D8): only they may hold its orders, so the list narrows to them.
+  const pickedClient = client.trim();
+  const { data: owners } = useQuery({
+    queryKey: ["clients", "owners", pickedClient.toLowerCase()],
+    queryFn: () => fetchClientOwners(pickedClient),
+    enabled: open && pickedClient.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const ownerIds = owners?.csm ? [owners.csm.id, ...(owners.backup ? [owners.backup.id] : [])] : null;
+  const csmChoices = ownerIds ? csms.filter((c) => ownerIds.includes(c.id)) : csms;
+  useEffect(() => {
+    if (!owners?.csm) return;
+    const ids = [owners.csm.id, owners.backup?.id];
+    setCsmId((cur) => (cur && ids.includes(cur) ? cur : owners.csm!.id));
+  }, [owners]);
 
   const suggested = series?.next ?? undefined;
   // The server's year code, so a computer with the wrong date can't move the year.
@@ -156,13 +174,21 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
                 <SelectValue placeholder="Pick the CSM" />
               </SelectTrigger>
               <SelectContent>
-                {csms.map((c) => (
+                {csmChoices.map((c) => (
                   <SelectItem key={c.id} value={String(c.id)}>
                     {c.name}
+                    {owners?.backup?.id === c.id ? " (backup)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {owners?.csm ? (
+              <p className="text-xs text-muted-foreground">
+                {owners.name} is {owners.csm.name}&rsquo;s client{owners.backup ? `, with ${owners.backup.name} as backup` : ""}.
+              </p>
+            ) : owners ? (
+              <p className="text-xs text-muted-foreground">An open client: any CSM.</p>
+            ) : null}
           </div>
         </div>
         <DialogFooter>

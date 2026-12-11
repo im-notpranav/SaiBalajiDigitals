@@ -32,17 +32,57 @@ export interface BlockState {
   exception: { id: number; decided_at: string | null; expires_at: string | null } | null;
   /** The user's request waiting for the admin, if any. */
   pending_request: { id: number; created_at: string } | null;
+  /** The admin released the hold for every CSM of this client: orders left and/or until when. */
+  release: HoldRelease | null;
 }
+
+export interface HoldRelease {
+  /** Null: no count, the date alone limits it. */
+  orders_left: number | null;
+  /** Null: no date, the count alone limits it. */
+  until: string | null;
+  note: string | null;
+}
+
+/** A way past the hold for one order: the user's own exception, or the admin's release on the client. */
+export type HoldPass = { kind: "exception"; id: number } | { kind: "release"; clientId: number; ordersLeft: number | null };
 
 const ageDays = (from: Date, now: number) => Math.floor((now - from.getTime()) / DAY_MS);
 
+/** The admin's release, if one is set and not used up or past its date. */
+export function activeRelease(
+  c: { hold_release_orders: number | null; hold_release_until: Date | null; hold_release_note: string | null },
+  now = Date.now(),
+): HoldRelease | null {
+  const { hold_release_orders: orders, hold_release_until: until } = c;
+  if (orders == null && until == null) return null;
+  if (orders != null && orders <= 0) return null;
+  if (until != null && until.getTime() < now) return null;
+  return { orders_left: orders, until: until?.toISOString() ?? null, note: c.hold_release_note };
+}
+
 /** What blocks this client now, at most 20 reasons of each kind. */
-export async function blockReasons(clientName: string): Promise<{ reasons: BlockReason[]; settings: BlockState["settings"] }> {
-  const client = await prisma.client.findFirst({
+export async function blockReasons(
+  clientName: string,
+): Promise<{ reasons: BlockReason[]; settings: BlockState["settings"]; release: HoldRelease | null; clientId: number | null }> {
+  const found = await prisma.client.findFirst({
     where: { name: { equals: clientName, mode: "insensitive" } },
-    select: { block_orders: true, pending_block_days: true, payment_block_days: true },
+    select: {
+      id: true,
+      block_orders: true,
+      pending_block_days: true,
+      payment_block_days: true,
+      hold_release_orders: true,
+      hold_release_until: true,
+      hold_release_note: true,
+    },
   });
-  if (!client || !client.block_orders) return { reasons: [], settings: client ?? null };
+  const release = found ? activeRelease(found) : null;
+  const clientId = found?.id ?? null;
+  const client = found
+    ? { block_orders: found.block_orders, pending_block_days: found.pending_block_days, payment_block_days: found.payment_block_days }
+    : null;
+  if (!client || !client.block_orders) return { reasons: [], settings: client, release, clientId };
   const now = Date.now();
   const reasons: BlockReason[] = [];
   if (client.pending_block_days > 0) {
@@ -84,7 +124,7 @@ export async function blockReasons(clientName: string): Promise<{ reasons: Block
         limit: client.payment_block_days,
       });
   }
-  return { reasons, settings: client };
+  return { reasons, settings: client, release, clientId };
 }
 
 /** An approved exception of this user for this client, not used and not expired. */
@@ -102,7 +142,7 @@ export async function usableException(userId: number, clientName: string) {
 }
 
 export async function blockStateFor(user: { id: number; role: string }, clientName: string): Promise<BlockState> {
-  const [{ reasons, settings }, exception, pending] = await Promise.all([
+  const [{ reasons, settings, release }, exception, pending] = await Promise.all([
     blockReasons(clientName),
     usableException(user.id, clientName),
     prisma.orderBlockException.findFirst({
@@ -112,7 +152,7 @@ export async function blockStateFor(user: { id: number; role: string }, clientNa
   ]);
   return {
     client_name: clientName,
-    blocked: user.role !== "ADMIN" && reasons.length > 0,
+    blocked: user.role !== "ADMIN" && reasons.length > 0 && !release,
     reasons,
     settings,
     exception: exception
@@ -123,6 +163,7 @@ export async function blockStateFor(user: { id: number; role: string }, clientNa
         }
       : null,
     pending_request: pending ? { id: pending.id, created_at: pending.created_at.toISOString() } : null,
+    release,
   };
 }
 
@@ -146,14 +187,17 @@ const describeReason = (r: BlockReason) =>
 
 /**
  * Before a non-admin opens an order: throws OrderBlockedError when the client is blocked and
- * the user holds no usable exception. Returns the exception to spend, if one is needed.
+ * neither the user's own exception nor the admin's release on the client lets it through.
+ * Returns the pass to spend once the order exists, if one is needed. The user's exception is
+ * used first, so a counted release is kept for the other CSMs.
  */
-export async function assertNotBlocked(user: { id: number; role: string }, clientName: string) {
+export async function assertNotBlocked(user: { id: number; role: string }, clientName: string): Promise<HoldPass | null> {
   if (user.role === "ADMIN") return null;
-  const { reasons } = await blockReasons(clientName);
+  const { reasons, release, clientId } = await blockReasons(clientName);
   if (reasons.length === 0) return null;
   const exception = await usableException(user.id, clientName);
-  if (exception) return exception;
+  if (exception) return { kind: "exception", id: exception.id };
+  if (release && clientId) return { kind: "release", clientId, ordersLeft: release.orders_left };
   throw new OrderBlockedError({
     message: `New orders for ${clientName} are on hold: ${describeReason(reasons[0]!)}${reasons.length > 1 ? ` (and ${reasons.length - 1} more)` : ""}. Ask the admin for an exception.`,
     blocked: true,
@@ -165,5 +209,16 @@ export async function assertNotBlocked(user: { id: number; role: string }, clien
 /** Marks an exception as spent on an order. False when it was already used. */
 export async function spendException(id: number, orderId: number) {
   const r = await prisma.orderBlockException.updateMany({ where: { id, used_at: null }, data: { used_at: new Date(), used_order_id: orderId } });
+  return r.count === 1;
+}
+
+/** Spend a pass on the order just opened: the exception is used up, a counted release loses one. */
+export async function spendHoldPass(pass: HoldPass, orderId: number) {
+  if (pass.kind === "exception") return spendException(pass.id, orderId);
+  if (pass.ordersLeft == null) return true; // a date-only release is not counted
+  const r = await prisma.client.updateMany({
+    where: { id: pass.clientId, hold_release_orders: { gt: 0 } },
+    data: { hold_release_orders: { decrement: 1 } },
+  });
   return r.count === 1;
 }

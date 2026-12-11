@@ -217,7 +217,9 @@ to the new name.
 - D17 Lump-sum order: admin approves before the order number is given; skips production and
   install; goes straight to billing.
 - D18 Auto-install after 48 hours; CSM can undo until the first bill.
-- D19 Plan a day: one date, one team, several orders, visit order kept.
+- D19 "Route Plan" (was "Plan a day"): one date, one team, several orders, visit order kept.
+  Picking the first order suggests other open orders in the same area / district (owner's
+  idea for OBC trips).
 - D20 Template: suggestions on Client (own + backup clients), Line item, Location, Remarks. Values
   not in the list warn, upload still allowed, new names go to approval. 1,000 rows.
 - D21 Zone Board: owner reports it is not working. Investigate as a bug first.

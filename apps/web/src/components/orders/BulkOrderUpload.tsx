@@ -85,7 +85,11 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
       setCsmFor({});
       setAsked(new Set());
     },
-    onSuccess: setPreview,
+    onSuccess: (p) => {
+      setPreview(p);
+      // Each client's own CSM is picked for the admin by default.
+      setCsmFor(Object.fromEntries(p.orders.filter((o) => o.client_csm).map((o) => [o.client_name, o.client_csm!.id])));
+    },
     onError: (err) => toast.error("Could not read the file", { description: apiErrorMessage(err, "Please try again.") }),
   });
 
@@ -115,7 +119,16 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   const orders = preview?.orders ?? [];
   const hasErrors = (preview?.error_count ?? 0) > 0;
   const everyCsmPicked = !pickCsm || orders.every((o) => csmFor[o.client_name]);
-  const canSave = orders.length > 0 && !hasErrors && everyCsmPicked && !save.isPending;
+  /** A client this person may not order for (D8), or a CSM picked who does not own it. */
+  const ownerIssue = (o: (typeof orders)[number]) => {
+    if (o.owner_problem) return o.owner_problem;
+    const picked = csmFor[o.client_name];
+    if (!pickCsm || !picked || !o.client_csm) return null;
+    if (picked === o.client_csm.id || picked === o.client_backup_csm?.id) return null;
+    return `${o.client_name} is ${o.client_csm.name}'s client${o.client_backup_csm ? ` (backup ${o.client_backup_csm.name})` : ""}. Pick them.`;
+  };
+  const anyOwnerIssue = orders.some((o) => ownerIssue(o));
+  const canSave = orders.length > 0 && !hasErrors && everyCsmPicked && !anyOwnerIssue && !save.isPending;
   // Rows naming something not in Master Library are left out; the rest can still be created.
   const missingNames = preview?.missing_names ?? [];
   const rejectedRows = preview?.rejected_rows ?? [];
@@ -311,6 +324,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                     <div className="mt-1 text-sm">
                       {totals.sft.toFixed(2)} SFT · <span className="font-medium">{inr(totals.amount)}</span>
                     </div>
+                    {ownerIssue(o) && <div className="mt-1 text-xs text-destructive">{ownerIssue(o)}</div>}
                     {o.has_other_dates && (
                       <div className="mt-1 text-xs text-warning">
                         This client's rows have more than one date. The order keeps {dayLabel(o.date)} only.

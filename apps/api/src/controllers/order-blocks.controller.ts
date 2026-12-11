@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser } from "../services/notifications.service";
-import { blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
+import { activeRelease, blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
 
 /**
  * Order-number blocks: what blocks a client for the signed-in user, the CSM's request for an
@@ -154,6 +154,26 @@ export const withdrawException = async (req: Request, res: Response) => {
   return res.json({ ok: true });
 };
 
+/** The block settings and release of a client, as the admin's Order Blocks page shows them. */
+const SETTINGS_SELECT = {
+  id: true,
+  name: true,
+  code: true,
+  block_orders: true,
+  pending_block_days: true,
+  payment_block_days: true,
+  hold_release_orders: true,
+  hold_release_until: true,
+  hold_release_note: true,
+  csmUser: { select: { id: true, name: true } },
+} as const;
+
+/** Swap the raw release columns for the release in force, if any. */
+function withRelease<T extends { hold_release_orders: number | null; hold_release_until: Date | null; hold_release_note: string | null }>(c: T) {
+  const { hold_release_orders: _o, hold_release_until: _u, hold_release_note: _n, ...rest } = c;
+  return { ...rest, release: activeRelease(c) };
+}
+
 const settingsSchema = z.object({
   block_orders: z.boolean().optional(),
   pending_block_days: z.number().int().min(0).max(3650).optional(),
@@ -165,9 +185,9 @@ export const listBlockSettings = async (_req: Request, res: Response) => {
   const clients = await prisma.client.findMany({
     where: { is_active: true },
     orderBy: { name: "asc" },
-    select: { id: true, name: true, code: true, block_orders: true, pending_block_days: true, payment_block_days: true },
+    select: SETTINGS_SELECT,
   });
-  return res.json({ clients });
+  return res.json({ clients: clients.map(withRelease) });
 };
 
 /** PUT /api/order-blocks/clients/:id — switch the block on or off, or change its days (admin). */
@@ -182,13 +202,85 @@ export const updateBlockSettings = async (req: Request, res: Response) => {
       return tx.client.update({
         where: { id },
         data: parsed.data,
-        select: { id: true, name: true, code: true, block_orders: true, pending_block_days: true, payment_block_days: true },
+        select: SETTINGS_SELECT,
       });
     });
-    return res.json({ client });
+    return res.json({ client: withRelease(client) });
   } catch (err: any) {
     if (err?.code === "P2025") return res.status(404).json({ message: "Client not found" });
     console.error("updateBlockSettings", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+const releaseSchema = z
+  .object({
+    /** How many new orders may be opened while on hold. Null or left out: no count. */
+    orders: z.number().int().min(1).max(1000).nullable().optional(),
+    /** Last day the release holds (YYYY-MM-DD, end of that day IST). Null or left out: no date. */
+    until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine((r) => r.orders != null || r.until != null, { message: "Give a number of orders, a last date, or both." });
+
+/** End of the given day in India (23:59:59.999 IST). */
+const endOfDayIST = (day: string) => new Date(`${day}T23:59:59.999+05:30`);
+
+/** PUT /api/order-blocks/clients/:id/release — the admin lets new orders through the hold. */
+export const setHoldRelease = async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+  const parsed = releaseSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
+  const { orders, until, note } = parsed.data;
+  const untilAt = until ? endOfDayIST(until) : null;
+  if (untilAt && untilAt.getTime() < Date.now()) return res.status(400).json({ message: "The last date has already passed." });
+  try {
+    const client = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${req.user!.id.toString()}, true)`;
+      return tx.client.update({
+        where: { id },
+        data: {
+          hold_release_orders: orders ?? null,
+          hold_release_until: untilAt,
+          hold_release_note: note || null,
+          hold_release_by: req.user!.id,
+          hold_release_at: new Date(),
+        },
+        select: { ...SETTINGS_SELECT, csm_user_id: true, backup_csm_user_id: true },
+      });
+    });
+    const what = [orders ? `${orders} new order${orders === 1 ? "" : "s"}` : "new orders", until ? `until ${until}` : null].filter(Boolean).join(" ");
+    for (const csmId of [client.csm_user_id, client.backup_csm_user_id]) {
+      if (csmId)
+        await notifyUser(csmId, `Hold released for ${client.name}`, `The admin allowed ${what}.${note ? ` Note: ${note}` : ""}`, "success", null, "/employee/new-order").catch(() => {});
+    }
+    const { csm_user_id: _c, backup_csm_user_id: _b, ...rest } = client;
+    return res.json({ client: withRelease(rest) });
+  } catch (err: any) {
+    if (err?.code === "P2025") return res.status(404).json({ message: "Client not found" });
+    console.error("setHoldRelease", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** DELETE /api/order-blocks/clients/:id/release — end the release now. */
+export const clearHoldRelease = async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+  try {
+    const client = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${req.user!.id.toString()}, true)`;
+      return tx.client.update({
+        where: { id },
+        data: { hold_release_orders: null, hold_release_until: null, hold_release_note: null, hold_release_by: req.user!.id, hold_release_at: new Date() },
+        select: SETTINGS_SELECT,
+      });
+    });
+    return res.json({ client: withRelease(client) });
+  } catch (err: any) {
+    if (err?.code === "P2025") return res.status(404).json({ message: "Client not found" });
+    console.error("clearHoldRelease", err);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

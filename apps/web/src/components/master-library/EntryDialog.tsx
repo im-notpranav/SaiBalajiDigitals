@@ -70,7 +70,7 @@ export function EntryDialog({
 
   const save = useMutation({
     mutationFn: () => {
-      const body: MasterEntryInput = { name, ...detailsBody(kind, form.details, "default_machine_id") };
+      const body: MasterEntryInput = { name, ...detailsBody(kind, form.details, "default_machine_id", true) };
       if (kind === "CLIENT") body.code = form.code.trim() || null;
       if (kind === "LOCATION") {
         body.locality = form.locality as Locality;
@@ -164,7 +164,7 @@ export function EntryDialog({
             </div>
           )}
 
-          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" />
+          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners />
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

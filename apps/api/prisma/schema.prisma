@@ -149,6 +149,8 @@ model User {
   machine              Machine?              @relation("OperatorMachine", fields: [machine_id], references: [id], onDelete: SetNull)
   rateCardsCreated     RateCard[]            @relation("RateCardCreator")
   rateCardsDecided     RateCard[]            @relation("RateCardDecider")
+  clientsOwned         Client[]              @relation("ClientCsm")
+  clientsBackedUp      Client[]              @relation("ClientBackupCsm")
   changeRequests       ChangeRequest[]       @relation("ChangeRequester")
   changesDecided       ChangeRequest[]       @relation("ChangeDecider")
   workJobsFlagged      WorkJob[]             @relation("WorkJobFieldFlagger")
@@ -545,27 +547,44 @@ model EmailRecipient {
 
 /// Master Library: only the admin adds names. CSMs pick from the active ones.
 model Client {
-  id                 Int        @id @default(autoincrement())
-  name               String     @unique
+  id                  Int        @id @default(autoincrement())
+  name                String     @unique
   /// Tracking code, not used anywhere else. Optional until the business hands them out.
-  code               String?    @unique
+  code                String?    @unique
   /// Archived names stay on old orders but leave the pick-lists.
-  is_active          Boolean    @default(true)
-  created_at         DateTime   @default(now())
-  updated_at         DateTime   @default(now()) @updatedAt
-  rateCards          RateCard[]
-  short_name         String?
-  contact_person     String?
-  contact_number     String?
-  email              String?
+  is_active           Boolean    @default(true)
+  created_at          DateTime   @default(now())
+  updated_at          DateTime   @default(now()) @updatedAt
+  rateCards           RateCard[]
+  short_name          String?
+  contact_person      String?
+  contact_number      String?
+  email               String?
   /// The CSM the client sheet names. Information only: an order's CSM is whoever raised it.
-  csm_name           String?
+  csm_name            String?
   /// New order numbers stop for this client while an order is open too long or a bill is unpaid too long.
-  block_orders       Boolean    @default(true)
+  block_orders        Boolean    @default(true)
   /// An order not closed this many days after its order date blocks new ones.
-  pending_block_days Int        @default(90)
+  pending_block_days  Int        @default(90)
   /// An invoice unpaid this many days after its billing date blocks new orders.
-  payment_block_days Int        @default(120)
+  payment_block_days  Int        @default(120)
+  /// The CSM who owns the client: only they, the backup CSM and admins open its orders.
+  /// Empty means any CSM may (house clients such as "Sai Balaji Digitals"). Set 2026-12-11.
+  csm_user_id         Int?
+  csmUser             User?      @relation("ClientCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
+  /// Optional second CSM who may also open orders for the client.
+  backup_csm_user_id  Int?
+  backupCsm           User?      @relation("ClientBackupCsm", fields: [backup_csm_user_id], references: [id], onDelete: SetNull)
+  /// Admin release of the hold: new orders allowed while on hold, for this many orders and/or
+  /// until this date. Both empty means no release. Each order opened under it takes one.
+  hold_release_orders Int?
+  hold_release_until  DateTime?
+  hold_release_note   String?
+  hold_release_by     Int?
+  hold_release_at     DateTime?
+
+  @@index([csm_user_id])
+  @@index([backup_csm_user_id])
 }
 
 /// Media / line-item names. Master Library: admin-owned, like Client.

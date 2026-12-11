@@ -22,6 +22,16 @@ export interface BlockState {
   settings: { block_orders: boolean; pending_block_days: number; payment_block_days: number } | null;
   exception: { id: number; decided_at: string | null; expires_at: string | null } | null;
   pending_request: { id: number; created_at: string } | null;
+  /** The admin released the hold for every CSM of this client. */
+  release: HoldRelease | null;
+}
+
+export interface HoldRelease {
+  /** Null: no count, only the date limits it. */
+  orders_left: number | null;
+  /** Null: no date, only the count limits it. */
+  until: string | null;
+  note: string | null;
 }
 
 export type ExceptionStatus = "PENDING" | "APPROVED" | "REJECTED";
@@ -50,6 +60,8 @@ export interface ClientBlockSettings {
   block_orders: boolean;
   pending_block_days: number;
   payment_block_days: number;
+  csmUser: { id: number; name: string } | null;
+  release: HoldRelease | null;
 }
 
 const BASE = "/order-blocks";
@@ -76,6 +88,21 @@ export const fetchClientBlockSettings = () => apiFetch<{ clients: ClientBlockSet
 
 export const updateClientBlockSettings = (id: number, data: Partial<Pick<ClientBlockSettings, "block_orders" | "pending_block_days" | "payment_block_days">>) =>
   apiFetch<{ client: ClientBlockSettings }>(`${BASE}/clients/${id}`, { method: "PUT", data });
+
+/** Let new orders through the hold: for N orders, until a day (YYYY-MM-DD), or both. */
+export const setHoldRelease = (id: number, data: { orders: number | null; until: string | null; note: string | null }) =>
+  apiFetch<{ client: ClientBlockSettings }>(`${BASE}/clients/${id}/release`, { method: "PUT", data });
+
+export const clearHoldRelease = (id: number) => apiFetch<{ client: ClientBlockSettings }>(`${BASE}/clients/${id}/release`, { method: "DELETE" });
+
+/** "3 orders left · until 20 Dec" */
+export const releaseText = (r: HoldRelease) =>
+  [
+    r.orders_left != null ? `${r.orders_left} order${r.orders_left === 1 ? "" : "s"} left` : null,
+    r.until ? `until ${new Date(r.until).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 export const blockReasonText = (r: BlockReason) =>
   r.kind === "PENDING_ORDER"

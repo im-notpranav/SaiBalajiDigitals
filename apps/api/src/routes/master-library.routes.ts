@@ -3,6 +3,7 @@ import {
   applyMasterImport,
   approveNameRequest,
   createMasterEntry,
+  linkClientCsms,
   createNameRequest,
   listDuplicates,
   listEntries,
@@ -38,6 +39,8 @@ router.get("/duplicates", listDuplicates);
 router.post("/duplicates/not-same", requireSuperAdmin, markNotSame);
 router.post("/merge", requireSuperAdmin, mergeEntries);
 
+// Link every client still without a CSM to one, by the CSM name from the client sheet.
+router.post("/clients/link-csms", requireSuperAdmin, linkClientCsms);
 router.get("/template", masterTemplate);
 router.get("/export", masterExport);
 // The .xlsx arrives as the raw request body; the same file is sent to preview, then to apply.

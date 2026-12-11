@@ -38,6 +38,9 @@ export const clientEntrySchema = z.object({
   code: code.optional(),
   is_active: z.boolean().optional(),
   ...clientDetails,
+  /** The CSM who owns the client, and an optional backup (D8). Null clears it. */
+  csm_user_id: z.number().int().positive().nullable().optional(),
+  backup_csm_user_id: z.number().int().positive().nullable().optional(),
   block_orders: z.boolean().optional(),
   pending_block_days: z.number().int().min(0).max(3650).optional(),
   payment_block_days: z.number().int().min(0).max(3650).optional(),

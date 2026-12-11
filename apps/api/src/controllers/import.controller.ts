@@ -7,7 +7,8 @@ import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../util
 import { bulkOrdersSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { holdRateDeviations } from "../utils/rate-card";
-import { assertNotBlocked, OrderBlockedError, spendException } from "../utils/order-blocks";
+import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
+import { csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /** GET /api/orders/template — the company's order sheet, ready to fill in. */
 export const orderTemplate = async (_req: Request, res: Response) => {
@@ -38,8 +39,17 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     const { orders, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma));
     if (fileError) return res.status(400).json({ message: fileError });
     const numbers = await previewOrderNumbers(orders.length);
+    // Each client's CSM: an admin's screen picks them by default; a CSM sees a client that is not theirs.
+    const user = req.user!;
+    const owned = await Promise.all(orders.map((o) => ownersOf(prisma, o.client_name)));
     return res.status(200).json({
-      orders: orders.map((o, i) => ({ ...o, expected_order_no: numbers[i] ?? null })),
+      orders: orders.map((o, i) => ({
+        ...o,
+        expected_order_no: numbers[i] ?? null,
+        client_csm: owned[i]?.csm ?? null,
+        client_backup_csm: owned[i]?.backup ?? null,
+        owner_problem: user.role === "ADMIN" ? null : ownerProblem(owned[i] ?? null, user.id),
+      })),
       errors: errors.slice(0, 200),
       error_count: errors.length,
       rejected_rows: rejected,
@@ -83,16 +93,25 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     parsed.data.orders.forEach((o) => spellOrder(o, names.spell));
 
-    // A CSM's sheet: a client on hold stops the upload. An allowed exception covers one order.
-    const spend = new Map<string, number>();
+    // Each order's CSM must own the client, back it up, or the client must be open to all (D8).
+    for (const o of parsed.data.orders) {
+      const ownerId = isAdmin ? o.csm_user_id! : user.id;
+      const notTheirs = await csmMayOpen(prisma, o.client_name, ownerId, isAdmin ? owners.get(ownerId) : "you");
+      if (notTheirs) return res.status(isAdmin ? 400 : 403).json({ message: notTheirs });
+    }
+
+    // A CSM's sheet: a client on hold stops the upload. An allowed exception covers one order;
+    // the admin's release covers as many orders as it has left (any number when date-only).
+    const spend = new Map<string, HoldPass>();
     if (!isAdmin) {
       const perClient = new Map<string, number>();
       for (const o of parsed.data.orders) perClient.set(o.client_name, (perClient.get(o.client_name) ?? 0) + 1);
       for (const [client, count] of perClient) {
-        const ex = await assertNotBlocked(user, client);
-        if (ex && count > 1)
-          return res.status(403).json({ blocked: true, client_name: client, reasons: [], message: `${client} is on hold. The admin allowed one order, but the sheet has ${count}.` });
-        if (ex) spend.set(client, ex.id);
+        const pass = await assertNotBlocked(user, client);
+        const room = !pass ? Infinity : pass.kind === "exception" ? 1 : (pass.ordersLeft ?? Infinity);
+        if (count > room)
+          return res.status(403).json({ blocked: true, client_name: client, reasons: [], message: `${client} is on hold. The admin allowed ${room} order${room === 1 ? "" : "s"}, but the sheet has ${count}.` });
+        if (pass) spend.set(client, pass);
       }
     }
 
@@ -156,7 +175,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
 
     for (const o of created) {
       const ex = spend.get(o.client_name);
-      if (ex) await spendException(ex, o.id);
+      if (ex) await spendHoldPass(ex, o.id);
       // A CSM's own sheet: rates other than the rate card wait for the admin.
       await holdRateDeviations(o.id, user);
       await notifyRole("PRODUCTION", `New order ${o.order_no} created`, `Client: ${o.client_name}`, "info", o.id);

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { matchCsm } from "../utils/client-owner";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
 import { sendClientWelcomeEmail } from "../services/email.service";
 import {
@@ -126,6 +127,10 @@ const CLIENT_SELECT = {
   contact_number: true,
   email: true,
   csm_name: true,
+  csm_user_id: true,
+  backup_csm_user_id: true,
+  csmUser: { select: { id: true, name: true } },
+  backupCsm: { select: { id: true, name: true } },
   block_orders: true,
   pending_block_days: true,
   payment_block_days: true,
@@ -155,6 +160,79 @@ const CLIENT_EXTRA = ["short_name", "contact_person", "contact_number", "email",
 /** The client columns a body carries (undefined when not given, so an edit leaves the rest). */
 const clientExtras = (d: Record<string, unknown>) =>
   Object.fromEntries(CLIENT_EXTRA.filter((k) => d[k] !== undefined).map((k) => [k, (d[k] as string | null) ?? null]));
+
+/**
+ * The client's CSM and backup CSM from an entry body (D8). A picked CSM wins and its name is
+ * written to csm_name; a typed csm_name alone (the client sheet) is matched to a CSM user.
+ * Fields left out stay as they are.
+ */
+async function resolveCsmIds(
+  db: Db,
+  d: { csm_user_id?: number | null; backup_csm_user_id?: number | null; csm_name?: string | null },
+  current?: { csm_user_id: number | null; backup_csm_user_id: number | null },
+) {
+  const out: { csm_user_id?: number | null; backup_csm_user_id?: number | null; csm_name?: string | null } = {};
+  const activeCsm = async (id: number, what: string) => {
+    const u = await db.user.findUnique({ where: { id }, select: { id: true, name: true, role: true, is_active: true } });
+    if (!u || u.role !== "CSM" || !u.is_active) throw new HttpError(400, `Pick an active CSM as the ${what}.`);
+    return u;
+  };
+  if (d.csm_user_id !== undefined) {
+    if (d.csm_user_id === null) out.csm_user_id = null;
+    else {
+      const u = await activeCsm(d.csm_user_id, "client's CSM");
+      out.csm_user_id = u.id;
+      out.csm_name = u.name;
+    }
+  } else if (d.csm_name !== undefined) {
+    const csms = await db.user.findMany({ where: { role: "CSM", is_active: true }, select: { id: true, name: true, username: true } });
+    out.csm_user_id = matchCsm(d.csm_name, csms) ?? null;
+  }
+  if (d.backup_csm_user_id !== undefined) {
+    out.backup_csm_user_id = d.backup_csm_user_id === null ? null : (await activeCsm(d.backup_csm_user_id, "backup CSM")).id;
+  }
+  const main = out.csm_user_id !== undefined ? out.csm_user_id : (current?.csm_user_id ?? null);
+  const backup = out.backup_csm_user_id !== undefined ? out.backup_csm_user_id : (current?.backup_csm_user_id ?? null);
+  if (main !== null && main === backup) throw new HttpError(400, "The backup CSM must be someone other than the client's CSM.");
+  if (main === null && backup !== null) throw new HttpError(400, "Pick the client's CSM before a backup CSM.");
+  return out;
+}
+
+/**
+ * Link clients' CSM names (from the client sheet) to CSM users. "Sai Balaji Digitals", "Others"
+ * and blanks leave the client open to every CSM; names matching no one are listed back.
+ */
+async function linkCsmNames(db: Db, where: Prisma.ClientWhereInput) {
+  const [clients, csms] = await Promise.all([
+    db.client.findMany({ where: { ...where, csm_name: { not: null } }, select: { id: true, csm_name: true, csm_user_id: true } }),
+    db.user.findMany({ where: { role: "CSM", is_active: true }, select: { id: true, name: true, username: true } }),
+  ]);
+  let linked = 0;
+  let open = 0;
+  const unmatched = new Map<string, number>();
+  for (const c of clients) {
+    const m = matchCsm(c.csm_name, csms);
+    if (m === undefined) {
+      const key = c.csm_name!.trim();
+      unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+      continue;
+    }
+    if (m === null) open++;
+    else linked++;
+    if (c.csm_user_id !== m) await db.client.update({ where: { id: c.id }, data: { csm_user_id: m } });
+  }
+  return { linked, open, unmatched: [...unmatched].map(([name, count]) => ({ name, clients: count })).sort((a, b) => b.clients - a.clients) };
+}
+
+/** POST /api/master-library/clients/link-csms — link every client still without a CSM by its CSM name. */
+export const linkClientCsms = async (req: Request, res: Response) => {
+  try {
+    const result = await withAudit(req.user!.id, (tx) => linkCsmNames(tx, { csm_user_id: null }));
+    return res.status(200).json(result);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
 
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true }) || a.name.localeCompare(b.name);
@@ -306,14 +384,17 @@ type EntryInput = {
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
+  csm_user_id?: number | null;
+  backup_csm_user_id?: number | null;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
   const is_active = d.is_active ?? true;
   if (kind === "CLIENT") {
     const code = d.code || (await nextClientCodes(tx, 1))[0]!;
+    const owners = await resolveCsmIds(tx, d);
     return tx.client.create({
-      data: { name: d.name, code, is_active, ...clientExtras(d) },
+      data: { name: d.name, code, is_active, ...clientExtras(d), ...owners },
       select: CLIENT_SELECT,
     });
   }
@@ -381,6 +462,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
       let updated: Entry;
       if (kind === "CLIENT") {
         if (d.code !== undefined && d.code !== current.code) await assertCodeFree(tx, d.code, id);
+        const owners = await resolveCsmIds(tx, d, current as unknown as { csm_user_id: number | null; backup_csm_user_id: number | null });
         updated = await tx.client.update({
           where: { id },
           data: {
@@ -388,6 +470,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             code: d.code,
             is_active: d.is_active,
             ...clientExtras(d),
+            ...owners,
             block_orders: d.block_orders,
             pending_block_days: d.pending_block_days,
             payment_block_days: d.payment_block_days,
@@ -667,6 +750,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
   try {
     const file = uploadedFile(req);
     const user = req.user!;
+    let csmLink: Awaited<ReturnType<typeof linkCsmNames>> | null = null;
     const plan = await withAudit(user.id, async (tx) => {
       const plan = await planImport(tx, file);
       for (const kind of MASTER_KINDS) {
@@ -699,6 +783,8 @@ export const applyMasterImport = async (req: Request, res: Response) => {
           else if (kind === "MEDIA") await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, default_machine_id: u.data.default_machine_id } });
           else await tx.area.update({ where: { id: u.id }, data: u.data });
         }
+        // Client sheet: link each client's CSM name to a CSM user (D8).
+        if (kind === "CLIENT") csmLink = await linkCsmNames(tx, { name: { in: [...p.adds.map((a) => a.name), ...p.updates.map((u) => u.name)] } });
         await audit(tx, user, kind, 0, "IMPORT", null, {
           added: p.adds.slice(0, 200).map((a) => a.name),
           updated: p.updates.slice(0, 200).map((u) => ({ name: u.name, change: u.detail })),
@@ -707,7 +793,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
       }
       return plan;
     });
-    return res.status(200).json({ applied: true, sheets: importSummary(plan) });
+    return res.status(200).json({ applied: true, sheets: importSummary(plan), csm_link: csmLink });
   } catch (err) {
     return fail(res, err);
   }

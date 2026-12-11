@@ -22,6 +22,11 @@ export interface BulkOrder {
   has_other_dates: boolean;
   first_row: number;
   expected_order_no: string | null;
+  /** The client's CSM and backup from Master Library; null: open to every CSM. */
+  client_csm?: { id: number; name: string } | null;
+  client_backup_csm?: { id: number; name: string } | null;
+  /** For a CSM: why this client is not theirs to order for, or null. */
+  owner_problem?: string | null;
   stores: BulkStore[];
 }
 export interface BulkPreview {

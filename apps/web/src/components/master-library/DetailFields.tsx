@@ -3,6 +3,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchMachines } from "@/api/machines";
+import { fetchCsmOptions } from "@/api/allocation";
+import { isNamedCsm } from "@/lib/client-owner";
 import type { MasterKind } from "@/api/masterLibrary";
 
 /**
@@ -17,12 +19,15 @@ export interface Details {
   contact_number: string;
   email: string;
   csm_name: string;
+  /** Clients, admin dialog only: the owning CSM and backup CSM ids as text, "" for none. */
+  csm_user_id: string;
+  backup_csm_user_id: string;
   /** Line items: the machine id as text, "" for none. */
   machine_id: string;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", contact_person: "", contact_number: "", email: "", csm_name: "", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", machine_id: "", state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -34,14 +39,26 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     contact_number: s("contact_number"),
     email: s("email"),
     csm_name: s("csm_name"),
+    csm_user_id: typeof src?.csm_user_id === "number" ? String(src.csm_user_id) : "",
+    backup_csm_user_id: typeof src?.backup_csm_user_id === "number" ? String(src.backup_csm_user_id) : "",
     machine_id: typeof machine === "number" ? String(machine) : "",
     state: s("state"),
   };
 }
 
 /** The fields the API takes for this kind; blanks become null so a cleared field is cleared. */
-export function detailsBody(kind: MasterKind, d: Details, machineKey: "machine_id" | "default_machine_id" = "machine_id"): Record<string, unknown> {
+export function detailsBody(
+  kind: MasterKind,
+  d: Details,
+  machineKey: "machine_id" | "default_machine_id" = "machine_id",
+  owners = false,
+): Record<string, unknown> {
   const v = (x: string) => x.trim() || null;
+  const id = (x: string) => (x ? Number(x) : null);
+  if (kind === "CLIENT" && owners)
+    // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
+    // as it is, unless the admin chose "Any CSM", which cleared it.
+    return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
@@ -57,14 +74,19 @@ export function DetailFields({
   value,
   onChange,
   idPrefix,
+  owners = false,
 }: {
   kind: MasterKind;
   value: Details;
   onChange: (d: Details) => void;
   idPrefix: string;
+  /** The admin's dialog: pick the CSM and backup CSM who own the client, not a typed name. */
+  owners?: boolean;
 }) {
   const set = <K extends keyof Details>(k: K, v: Details[K]) => onChange({ ...value, [k]: v });
   const { data: machines } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
+  const { data: csmData } = useQuery({ queryKey: ["work-jobs", "csm-options"], queryFn: fetchCsmOptions, enabled: kind === "CLIENT" && owners, staleTime: 60_000 });
+  const csms = [...(csmData?.csms ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
 
   if (kind === "CLIENT")
     return (
@@ -73,10 +95,56 @@ export function DetailFields({
           <Label htmlFor={`${idPrefix}-short`}>Short name {opt}</Label>
           <Input id={`${idPrefix}-short`} value={value.short_name} onChange={(e) => set("short_name", e.target.value)} maxLength={100} />
         </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-csm`}>CSM name {opt}</Label>
-          <Input id={`${idPrefix}-csm`} value={value.csm_name} onChange={(e) => set("csm_name", e.target.value)} maxLength={100} />
-        </div>
+        {owners ? (
+          <div className="grid gap-2">
+            <Label>CSM {opt}</Label>
+            <Select
+              value={value.csm_user_id || "OPEN"}
+              onValueChange={(v) =>
+                onChange({
+                  ...value,
+                  csm_user_id: v === "OPEN" ? "" : v,
+                  backup_csm_user_id: v === "OPEN" || v === value.backup_csm_user_id ? "" : value.backup_csm_user_id,
+                  // Choosing "Any CSM" drops the old name too, so the client shows as open.
+                  csm_name: v === "OPEN" ? "" : value.csm_name,
+                })
+              }
+            >
+              <SelectTrigger aria-label="CSM"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="OPEN">Any CSM (open client)</SelectItem>
+                {csms.map((c) => (
+                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!value.csm_user_id && isNamedCsm(value.csm_name) && (
+              <p className="text-xs text-warning">The sheet says &ldquo;{value.csm_name}&rdquo;, which matches no active CSM.</p>
+            )}
+          </div>
+        ) : (
+          <div className="grid gap-2">
+            <Label htmlFor={`${idPrefix}-csm`}>CSM name {opt}</Label>
+            <Input id={`${idPrefix}-csm`} value={value.csm_name} onChange={(e) => set("csm_name", e.target.value)} maxLength={100} />
+          </div>
+        )}
+        {owners && (
+          <div className="grid gap-2 sm:col-span-2">
+            <Label>Backup CSM {opt}</Label>
+            <Select value={value.backup_csm_user_id || "NONE"} onValueChange={(v) => set("backup_csm_user_id", v === "NONE" ? "" : v)} disabled={!value.csm_user_id}>
+              <SelectTrigger aria-label="Backup CSM"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="NONE">No backup</SelectItem>
+                {csms.filter((c) => String(c.id) !== value.csm_user_id).map((c) => (
+                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {value.csm_user_id ? "Only the CSM, the backup and admins can open orders for this client." : "Any CSM can open orders for an open client."}
+            </p>
+          </div>
+        )}
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-person`}>Contact person {opt}</Label>
           <Input id={`${idPrefix}-person`} value={value.contact_person} onChange={(e) => set("contact_person", e.target.value)} maxLength={100} />

@@ -134,3 +134,7 @@ export interface CheckedBulkPreview extends BulkPreview {
   rejected_count?: number;
   missing_names?: MissingNameGroup[];
 }
+
+/** The client's CSM and backup CSM; nulls for a client open to every CSM. */
+export const fetchClientOwners = (name: string) =>
+  apiFetch<{ name: string; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null }>(`/clients/owners?name=${encodeURIComponent(name)}`);

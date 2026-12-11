@@ -40,6 +40,11 @@ export interface MasterEntry {
   contact_number?: string | null;
   email?: string | null;
   csm_name?: string | null;
+  /** The CSM who owns the client and the backup CSM; null: open to every CSM. */
+  csm_user_id?: number | null;
+  backup_csm_user_id?: number | null;
+  csmUser?: { id: number; name: string } | null;
+  backupCsm?: { id: number; name: string } | null;
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
@@ -66,6 +71,8 @@ export interface MasterEntryInput {
   contact_number?: string | null;
   email?: string | null;
   csm_name?: string | null;
+  csm_user_id?: number | null;
+  backup_csm_user_id?: number | null;
   default_machine_id?: number | null;
   state?: string | null;
 }
@@ -122,6 +129,10 @@ export const createMasterEntry = (kind: MasterKind, data: MasterEntryInput) =>
 /** A rename also rewrites the name on every order that carries it; `moved` says how many rows. */
 export const updateMasterEntry = (kind: MasterKind, id: number, data: MasterEntryInput) =>
   apiFetch<{ entry: MasterEntry; moved: number }>(`${BASE}/${KIND_PATH[kind]}/${id}`, { method: "PATCH", data });
+
+/** Link every client still without a CSM to one, by the CSM name the client sheet gave. */
+export const linkClientCsms = () =>
+  apiFetch<{ linked: number; open: number; unmatched: { name: string; clients: number }[] }>(`${BASE}/clients/link-csms`, { method: "POST" });
 
 // --- Duplicates ------------------------------------------------------------
 

@@ -28,7 +28,8 @@ import {
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { holdRateDeviations } from "../utils/rate-card";
-import { assertNotBlocked, OrderBlockedError, spendException } from "../utils/order-blocks";
+import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
+import { csmMayOpen } from "../utils/client-owner";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -362,6 +363,9 @@ export const startOrder = async (req: Request, res: Response) => {
 
     const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, is_active: true } });
     if (csm?.role !== "CSM" || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
+    // Only the client's CSM or backup CSM may hold its orders (D8).
+    const notTheirs = await csmMayOpen(prisma, client_name, csm.id, csm.name);
+    if (notTheirs) return res.status(400).json({ message: notTheirs });
 
     const order_no = typedNo ?? (await generateOrderId());
     const order = await prisma.$transaction(async (tx) => {
@@ -419,6 +423,11 @@ export const createOrder = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, namesOfOrder(parseResult.data));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const clientName = spellOrder(parseResult.data, names.spell).client_name;
+    // A CSM opens orders only for their own clients, those they back up, and open clients (D8).
+    if (user.role === "CSM") {
+      const notTheirs = await csmMayOpen(prisma, clientName, user.id);
+      if (notTheirs) return res.status(403).json({ message: notTheirs });
+    }
     // A client with an order open too long or a bill unpaid too long takes no new order from a
     // CSM, unless the admin allowed one.
     const blockException = await assertNotBlocked(user, clientName);
@@ -508,7 +517,7 @@ export const createOrder = async (req: Request, res: Response) => {
       });
     });
 
-    if (blockException) await spendException(blockException.id, order.id);
+    if (blockException) await spendHoldPass(blockException, order.id);
 
     // A CSM's rate that is not the client's rate card rate waits for the admin.
     const rateHeld = await holdRateDeviations(order.id, user);
@@ -965,6 +974,11 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       const names = await checkMasterNames(prisma, [{ kind: "CLIENT", name: client_name }]);
       if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
       clientName = names.spell("CLIENT", client_name);
+      // Moving an order to another client: only to one this CSM may open orders for (D8).
+      if (user.role === "CSM") {
+        const notTheirs = await csmMayOpen(prisma, clientName, user.id);
+        if (notTheirs) return res.status(403).json({ message: notTheirs });
+      }
     }
 
     const { changes, log } = collectChanges();

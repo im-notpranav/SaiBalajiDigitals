@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Pencil, Plus, SearchX } from "lucide-react";
+import { Archive, ArchiveRestore, Link2, Pencil, Plus, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import {
   KIND_LABELS,
   fetchMasterEntries,
+  linkClientCsms,
   masterKeys,
   updateMasterEntry,
   type MasterEntry,
@@ -19,6 +20,7 @@ import { usageText } from "./names";
 import { ArchivedBadge, FilterPill, LocalityBadge, ReviewBadge, SearchBox, SkeletonRows } from "./shared";
 import { useAuth } from "@/lib/auth-store";
 import { fetchMachines } from "@/api/machines";
+import { isNamedCsm } from "@/lib/client-owner";
 
 export const entriesQuery = (kind: MasterKind) => ({
   queryKey: masterKeys.entries(kind),
@@ -62,6 +64,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       active: all.filter((e) => e.is_active).length,
       archived: all.filter((e) => !e.is_active).length,
       review: all.filter((e) => e.is_active && e.needs_confirmation).length,
+      unlinked: all.filter((e) => e.is_active && !e.csm_user_id && isNamedCsm(e.csm_name)).length,
     }),
     [all],
   );
@@ -71,10 +74,24 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
         (e) =>
           (show === "active" ? e.is_active : !e.is_active) &&
           (!reviewOnly || e.needs_confirmation) &&
-          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""}`.toLowerCase().includes(search)),
+          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)),
       ),
     [all, show, reviewOnly, search],
   );
+
+  const link = useMutation({
+    mutationFn: linkClientCsms,
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: masterKeys.entries(kind) });
+      const missed = r.unmatched.reduce((n, u) => n + u.clients, 0);
+      toast.success(`${r.linked} client${r.linked === 1 ? "" : "s"} linked to their CSM`, {
+        description: missed
+          ? `${missed} still match no active CSM: ${r.unmatched.slice(0, 5).map((u) => `"${u.name}"`).join(", ")}${r.unmatched.length > 5 ? " and more" : ""}. Pick their CSM by hand.`
+          : undefined,
+      });
+    },
+    onError: (err) => toast.error(errorText(err)),
+  });
 
   // Archive and restore show at once; the list goes back if the server says no.
   const toggle = useMutation({
@@ -103,7 +120,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const isLocation = kind === "LOCATION";
   const isClient = kind === "CLIENT";
   const isMedia = kind === "MEDIA";
-  const cols = isClient ? 5 : isLocation ? 6 : 4;
+  const cols = isClient ? 6 : isLocation ? 6 : 4;
 
   return (
     <>
@@ -131,8 +148,13 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             </FilterPill>
           )}
         </div>
+        {canEdit && isClient && counts.unlinked > 0 && (
+          <Button variant="outline" className="rounded-xl sm:ml-auto" onClick={() => link.mutate()} disabled={link.isPending} title="Match the CSM names from the client sheet to CSM users">
+            <Link2 className="mr-1.5 h-4 w-4" /> Link {counts.unlinked} CSM name{counts.unlinked === 1 ? "" : "s"}
+          </Button>
+        )}
         {canEdit && (
-          <Button className="rounded-xl sm:ml-auto" onClick={() => setAdding(true)} disabled={isPending}>
+          <Button className={cn("rounded-xl", !(isClient && counts.unlinked > 0) && "sm:ml-auto")} onClick={() => setAdding(true)} disabled={isPending}>
             <Plus className="mr-1.5 h-4 w-4" /> Add {KIND_LABELS[kind].toLowerCase()}
           </Button>
         )}
@@ -144,6 +166,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead>Name</TableHead>
               {isClient && <TableHead className="hidden sm:table-cell">Code</TableHead>}
+              {isClient && <TableHead className="hidden md:table-cell">CSM</TableHead>}
               {isClient && <TableHead className="hidden md:table-cell">Contact</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">Default machine</TableHead>}
               {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC</TableHead>}
@@ -185,6 +208,20 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   </TableCell>
                   {isClient && (
                     <TableCell className="hidden font-mono text-xs sm:table-cell">{e.code || <span className="text-muted-foreground">—</span>}</TableCell>
+                  )}
+                  {isClient && (
+                    <TableCell className="hidden text-xs md:table-cell">
+                      {e.csmUser ? (
+                        <>
+                          <div>{e.csmUser.name}</div>
+                          {e.backupCsm && <div className="text-muted-foreground">Backup: {e.backupCsm.name}</div>}
+                        </>
+                      ) : isNamedCsm(e.csm_name) ? (
+                        <span className="text-warning" title="This name from the client sheet matches no active CSM, so any CSM can open orders.">{e.csm_name}?</span>
+                      ) : (
+                        <span className="text-muted-foreground">Any CSM</span>
+                      )}
+                    </TableCell>
                   )}
                   {isClient && (
                     <TableCell className="hidden text-xs md:table-cell">
