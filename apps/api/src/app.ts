@@ -52,6 +52,7 @@ import { machinesRouter, productionRouter } from "./routes/machines.routes";
 import orderBlocksRoutes from "./routes/order-blocks.routes";
 import billingRoutes from "./routes/billing.routes";
 import lumpSumRoutes from "./routes/lump-sum.routes";
+import productionTrackerRoutes from "./routes/production-tracker.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
@@ -120,6 +121,7 @@ app.use("/api/production", productionRouter);
 app.use("/api/order-blocks", orderBlocksRoutes);
 app.use("/api/billing", billingRoutes);
 app.use("/api/lump-sum", lumpSumRoutes);
+app.use("/api/production-tracker", productionTrackerRoutes);
 app.use("/api/day-sheets", daySheetsRoutes);
 
 export default app;

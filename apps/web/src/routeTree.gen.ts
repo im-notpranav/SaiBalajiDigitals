@@ -40,12 +40,15 @@ import { Route as PortalAdminNotificationsRouteImport } from './routes/_portal.a
 import { Route as PortalAdminOrderBlocksRouteImport } from './routes/_portal.admin.order-blocks'
 import { Route as PortalAdminOrdersRouteImport } from './routes/_portal.admin.orders'
 import { Route as PortalAdminOverdueRouteImport } from './routes/_portal.admin.overdue'
+import { Route as PortalAdminOverdueBillsRouteImport } from './routes/_portal.admin.overdue-bills'
 import { Route as PortalAdminOvertimeRouteImport } from './routes/_portal.admin.overtime'
 import { Route as PortalAdminPaymentsRouteImport } from './routes/_portal.admin.payments'
 import { Route as PortalAdminRateCardsRouteImport } from './routes/_portal.admin.rate-cards'
 import { Route as PortalAdminReportsRouteImport } from './routes/_portal.admin.reports'
+import { Route as PortalAdminRoutePlanRouteImport } from './routes/_portal.admin.route-plan'
 import { Route as PortalAdminSettingsRouteImport } from './routes/_portal.admin.settings'
 import { Route as PortalAdminSheetRouteImport } from './routes/_portal.admin.sheet'
+import { Route as PortalAdminTrackerRouteImport } from './routes/_portal.admin.tracker'
 import { Route as PortalAdminUsersRouteImport } from './routes/_portal.admin.users'
 import { Route as PortalAdminWhatsappRouteImport } from './routes/_portal.admin.whatsapp'
 import { Route as PortalAdminZonesRouteImport } from './routes/_portal.admin.zones'
@@ -245,6 +248,11 @@ const PortalAdminOverdueRoute = PortalAdminOverdueRouteImport.update({
   path: '/admin/overdue',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAdminOverdueBillsRoute = PortalAdminOverdueBillsRouteImport.update({
+  id: '/admin/overdue-bills',
+  path: '/admin/overdue-bills',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminOvertimeRoute = PortalAdminOvertimeRouteImport.update({
   id: '/admin/overtime',
   path: '/admin/overtime',
@@ -265,6 +273,11 @@ const PortalAdminReportsRoute = PortalAdminReportsRouteImport.update({
   path: '/admin/reports',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAdminRoutePlanRoute = PortalAdminRoutePlanRouteImport.update({
+  id: '/admin/route-plan',
+  path: '/admin/route-plan',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminSettingsRoute = PortalAdminSettingsRouteImport.update({
   id: '/admin/settings',
   path: '/admin/settings',
@@ -273,6 +286,11 @@ const PortalAdminSettingsRoute = PortalAdminSettingsRouteImport.update({
 const PortalAdminSheetRoute = PortalAdminSheetRouteImport.update({
   id: '/admin/sheet',
   path: '/admin/sheet',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminTrackerRoute = PortalAdminTrackerRouteImport.update({
+  id: '/admin/tracker',
+  path: '/admin/tracker',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminUsersRoute = PortalAdminUsersRouteImport.update({
@@ -518,12 +536,15 @@ export interface FileRoutesByFullPath {
   '/admin/order-blocks': typeof PortalAdminOrderBlocksRoute
   '/admin/orders': typeof PortalAdminOrdersRoute
   '/admin/overdue': typeof PortalAdminOverdueRoute
+  '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
   '/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/admin/reports': typeof PortalAdminReportsRoute
+  '/admin/route-plan': typeof PortalAdminRoutePlanRoute
   '/admin/settings': typeof PortalAdminSettingsRoute
   '/admin/sheet': typeof PortalAdminSheetRoute
+  '/admin/tracker': typeof PortalAdminTrackerRoute
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
@@ -595,12 +616,15 @@ export interface FileRoutesByTo {
   '/admin/order-blocks': typeof PortalAdminOrderBlocksRoute
   '/admin/orders': typeof PortalAdminOrdersRoute
   '/admin/overdue': typeof PortalAdminOverdueRoute
+  '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
   '/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/admin/reports': typeof PortalAdminReportsRoute
+  '/admin/route-plan': typeof PortalAdminRoutePlanRoute
   '/admin/settings': typeof PortalAdminSettingsRoute
   '/admin/sheet': typeof PortalAdminSheetRoute
+  '/admin/tracker': typeof PortalAdminTrackerRoute
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
@@ -674,12 +698,15 @@ export interface FileRoutesById {
   '/_portal/admin/order-blocks': typeof PortalAdminOrderBlocksRoute
   '/_portal/admin/orders': typeof PortalAdminOrdersRoute
   '/_portal/admin/overdue': typeof PortalAdminOverdueRoute
+  '/_portal/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/_portal/admin/overtime': typeof PortalAdminOvertimeRoute
   '/_portal/admin/payments': typeof PortalAdminPaymentsRoute
   '/_portal/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/_portal/admin/reports': typeof PortalAdminReportsRoute
+  '/_portal/admin/route-plan': typeof PortalAdminRoutePlanRoute
   '/_portal/admin/settings': typeof PortalAdminSettingsRoute
   '/_portal/admin/sheet': typeof PortalAdminSheetRoute
+  '/_portal/admin/tracker': typeof PortalAdminTrackerRoute
   '/_portal/admin/users': typeof PortalAdminUsersRoute
   '/_portal/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/_portal/admin/zones': typeof PortalAdminZonesRoute
@@ -753,12 +780,15 @@ export interface FileRouteTypes {
     | '/admin/order-blocks'
     | '/admin/orders'
     | '/admin/overdue'
+    | '/admin/overdue-bills'
     | '/admin/overtime'
     | '/admin/payments'
     | '/admin/rate-cards'
     | '/admin/reports'
+    | '/admin/route-plan'
     | '/admin/settings'
     | '/admin/sheet'
+    | '/admin/tracker'
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
@@ -830,12 +860,15 @@ export interface FileRouteTypes {
     | '/admin/order-blocks'
     | '/admin/orders'
     | '/admin/overdue'
+    | '/admin/overdue-bills'
     | '/admin/overtime'
     | '/admin/payments'
     | '/admin/rate-cards'
     | '/admin/reports'
+    | '/admin/route-plan'
     | '/admin/settings'
     | '/admin/sheet'
+    | '/admin/tracker'
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
@@ -908,12 +941,15 @@ export interface FileRouteTypes {
     | '/_portal/admin/order-blocks'
     | '/_portal/admin/orders'
     | '/_portal/admin/overdue'
+    | '/_portal/admin/overdue-bills'
     | '/_portal/admin/overtime'
     | '/_portal/admin/payments'
     | '/_portal/admin/rate-cards'
     | '/_portal/admin/reports'
+    | '/_portal/admin/route-plan'
     | '/_portal/admin/settings'
     | '/_portal/admin/sheet'
+    | '/_portal/admin/tracker'
     | '/_portal/admin/users'
     | '/_portal/admin/whatsapp'
     | '/_portal/admin/zones'
@@ -1181,6 +1217,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAdminOverdueRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/admin/overdue-bills': {
+      id: '/_portal/admin/overdue-bills'
+      path: '/admin/overdue-bills'
+      fullPath: '/admin/overdue-bills'
+      preLoaderRoute: typeof PortalAdminOverdueBillsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/overtime': {
       id: '/_portal/admin/overtime'
       path: '/admin/overtime'
@@ -1209,6 +1252,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAdminReportsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/admin/route-plan': {
+      id: '/_portal/admin/route-plan'
+      path: '/admin/route-plan'
+      fullPath: '/admin/route-plan'
+      preLoaderRoute: typeof PortalAdminRoutePlanRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/settings': {
       id: '/_portal/admin/settings'
       path: '/admin/settings'
@@ -1221,6 +1271,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/sheet'
       fullPath: '/admin/sheet'
       preLoaderRoute: typeof PortalAdminSheetRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/tracker': {
+      id: '/_portal/admin/tracker'
+      path: '/admin/tracker'
+      fullPath: '/admin/tracker'
+      preLoaderRoute: typeof PortalAdminTrackerRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/users': {
@@ -1527,12 +1584,15 @@ interface PortalRouteChildren {
   PortalAdminOrderBlocksRoute: typeof PortalAdminOrderBlocksRoute
   PortalAdminOrdersRoute: typeof PortalAdminOrdersRoute
   PortalAdminOverdueRoute: typeof PortalAdminOverdueRoute
+  PortalAdminOverdueBillsRoute: typeof PortalAdminOverdueBillsRoute
   PortalAdminOvertimeRoute: typeof PortalAdminOvertimeRoute
   PortalAdminPaymentsRoute: typeof PortalAdminPaymentsRoute
   PortalAdminRateCardsRoute: typeof PortalAdminRateCardsRoute
   PortalAdminReportsRoute: typeof PortalAdminReportsRoute
+  PortalAdminRoutePlanRoute: typeof PortalAdminRoutePlanRoute
   PortalAdminSettingsRoute: typeof PortalAdminSettingsRoute
   PortalAdminSheetRoute: typeof PortalAdminSheetRoute
+  PortalAdminTrackerRoute: typeof PortalAdminTrackerRoute
   PortalAdminUsersRoute: typeof PortalAdminUsersRoute
   PortalAdminWhatsappRoute: typeof PortalAdminWhatsappRoute
   PortalAdminZonesRoute: typeof PortalAdminZonesRoute
@@ -1602,12 +1662,15 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminOrderBlocksRoute: PortalAdminOrderBlocksRoute,
   PortalAdminOrdersRoute: PortalAdminOrdersRoute,
   PortalAdminOverdueRoute: PortalAdminOverdueRoute,
+  PortalAdminOverdueBillsRoute: PortalAdminOverdueBillsRoute,
   PortalAdminOvertimeRoute: PortalAdminOvertimeRoute,
   PortalAdminPaymentsRoute: PortalAdminPaymentsRoute,
   PortalAdminRateCardsRoute: PortalAdminRateCardsRoute,
   PortalAdminReportsRoute: PortalAdminReportsRoute,
+  PortalAdminRoutePlanRoute: PortalAdminRoutePlanRoute,
   PortalAdminSettingsRoute: PortalAdminSettingsRoute,
   PortalAdminSheetRoute: PortalAdminSheetRoute,
+  PortalAdminTrackerRoute: PortalAdminTrackerRoute,
   PortalAdminUsersRoute: PortalAdminUsersRoute,
   PortalAdminWhatsappRoute: PortalAdminWhatsappRoute,
   PortalAdminZonesRoute: PortalAdminZonesRoute,

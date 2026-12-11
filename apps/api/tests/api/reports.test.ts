@@ -19,9 +19,10 @@ beforeAll(async () => {
 });
 
 describe("GET /api/reports/:tab", () => {
-  it("answers every tab for the admin and the OM", async () => {
+  it("answers every tab for the admin, and the Production Manager all but the money tabs (D2)", async () => {
+    for (const tab of ["money", "payments", "turnover"]) expect((await as(om).get(`/api/reports/${tab}`)).status, tab).toBe(403);
     for (const u of [admin, om]) {
-      for (const tab of TABS) {
+      for (const tab of TABS.filter((t) => u === admin || !["money", "payments", "turnover"].includes(t))) {
         const res = await as(u).get(`/api/reports/${tab}?from=2026-04-01&to=2026-11-30`);
         expect(res.status, `${u.role} ${tab}`).toBe(200);
         expect(res.body.range).toEqual({ from: "2026-04-01", to: "2026-11-30" });

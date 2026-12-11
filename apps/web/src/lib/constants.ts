@@ -2,7 +2,7 @@ import type { UserRole, RemarkType } from "@sb-oms/shared-types";
 
 export const roleHome: Record<UserRole, string> = {
   ADMIN: "/admin/dashboard",
-  OPERATION_MANAGER: "/admin/dashboard",
+  OPERATION_MANAGER: "/admin/tracker",
   CSM: "/employee/dashboard",
   PRODUCTION: "/production/dashboard",
   PRODUCTION_MANAGER: "/prod-manager/dashboard",

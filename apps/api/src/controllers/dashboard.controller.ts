@@ -621,3 +621,55 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+
+const IST_OFFSET_MS = 5.5 * 3_600_000;
+/** The first instant of this month in India, as a UTC Date. */
+function istMonthStart(now = new Date()) {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_OFFSET_MS);
+}
+
+/**
+ * GET /api/dashboard/admin-waiting — the top of the Admin's dashboard (role review D4,
+ * 2026-12-11): every approval waiting on the Admin, then the money. Not cached, so a decision
+ * taken elsewhere shows at once.
+ */
+export const getAdminWaiting = async (_req: Request, res: Response) => {
+  try {
+    const monthStart = istMonthStart();
+    const [changes, adjustments, lossRemarks, rateCards, blocks, lumpSums, payments, closeShort, billed, collected, overdue] = await Promise.all([
+      prisma.changeRequest.count({ where: { status: "PENDING" } }),
+      prisma.orderAdjustment.count({ where: { status: "Requested" } }),
+      prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
+      prisma.rateCard.count({ where: { status: "PENDING" } }),
+      prisma.orderBlockException.count({ where: { status: "PENDING" } }),
+      prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
+      prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
+      prisma.closeRequest.count({ where: { status: "Requested" } }),
+      prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
+      prisma.invoice.aggregate({ where: { payment_received_at: { gte: monthStart } }, _sum: { amount_received: true } }),
+      overdueBills(),
+    ]);
+    const round = (n: number) => Math.round(n * 100) / 100;
+    return res.json({
+      waiting: [
+        { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
+        { key: "rate_cards", label: "Rate card changes", count: rateCards, to: "/admin/rate-cards" },
+        { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
+        { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
+        { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
+        { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
+      ],
+      money: {
+        billed_month: round(Number(billed._sum.bill_amount ?? 0)),
+        collected_month: round(Number(collected._sum.amount_received ?? 0)),
+        overdue_count: overdue.length,
+        overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),
+        overdue_clients: new Set(overdue.map((b) => b.client_name)).size,
+      },
+    });
+  } catch (err) {
+    console.error("getAdminWaiting", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};

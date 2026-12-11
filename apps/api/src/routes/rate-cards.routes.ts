@@ -21,9 +21,10 @@ const router = Router();
 router.use(authenticate);
 
 // CSMs see the rate cards, price their order lines from them and ask for new ones.
-router.get("/", authorize("ADMIN", "CSM", "OPERATION_MANAGER"), listRateCards);
+// No Production Manager: rates are money (D2).
+router.get("/", authorize("ADMIN", "CSM"), listRateCards);
 router.get("/lookup", authorize("ADMIN", "CSM"), lookupRates);
-router.get("/export", authorize("ADMIN", "CSM", "OPERATION_MANAGER"), exportRateCards);
+router.get("/export", authorize("ADMIN", "CSM"), exportRateCards);
 router.post("/", authorize("ADMIN", "CSM"), createRateCard);
 
 // Approving, editing and uploading are the admin's.

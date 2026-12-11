@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import type { Prisma, WorkJobStatus } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { csmJobSchema, workJobSchema, workJobStatusSchema, myJobStatusSchema, sendBackJobSchema, dayQuery } from "../utils/validators";
+import { csmJobSchema, routePlanSchema, workJobSchema, workJobStatusSchema, myJobStatusSchema, sendBackJobSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { FIELD_ROLES, isFieldRole } from "../utils/roles";
 import { notifyRole, notifyUser } from "../services/notifications.service";
@@ -73,6 +73,9 @@ export function serializeJob(job: JobRow) {
     extra_tag: job.extra_tag,
     instructions: job.instructions,
     allow_double_booking: job.allow_double_booking,
+    /** Route Plan (D19): the plan and this stop's place in the visit order. */
+    route_plan_id: job.route_plan_id,
+    route_seq: job.route_seq,
     label: gridLabel(job),
     order: job.order ? (({ _count, ...o }) => ({ ...o, notes_count: _count.notes }))(job.order) : null,
     area: job.area,
@@ -375,6 +378,173 @@ export const getJob = async (req: Request, res: Response) => {
 // Create / edit
 // ---------------------------------------------------------------------------
 
+/** Tells the team and the CSM about a new job. */
+async function announceNewJob(job: JobRow, title = `New job${onOrder(job)}`) {
+  await notifyPeople(job.members.map((m) => m.user_id), title, jobSummary(job), "info", jobLink(job));
+  await queueWhatsAppAfter("JOB_ASSIGNED", job.members.map((m) => m.user_id), jobVars(job), jobRef(job));
+  const csm = csmUserOf(job);
+  if (csm) {
+    const team = job.members.map((m) => m.user.name).join(", ");
+    await notifyUser(csm, `Team assigned${job.order ? ` for ${job.order.order_no}` : ""}`, `${jobSummary(job)} — ${team}`, "info", job.order?.id ?? null).catch(() => {});
+    await queueWhatsAppAfter(
+      "JOB_UPDATE",
+      [csm],
+      [orderVar(job), workVar(job), "assigned", `${placeVar(job)}, ${jobWhen(job)}. Team: ${team || "none yet"}`],
+      jobRef(job),
+    );
+  }
+}
+
+/**
+ * When the stop holding a route plan's calendar is cancelled, the next live stop takes the hold,
+ * so the team's day still blocks other work. Skipped if that would clash with something.
+ */
+async function passRouteHold(tx: Prisma.TransactionClient, planId: number, cancelledId: number) {
+  const next = await tx.workJob.findFirst({
+    where: { route_plan_id: planId, id: { not: cancelledId }, status: { not: "CANCELLED" } },
+    orderBy: { route_seq: "asc" },
+    include: { members: { select: { user_id: true } } },
+  });
+  if (!next || !next.allow_double_booking) return;
+  const conflicts = await findConflicts(tx, {
+    userIds: next.members.map((m) => m.user_id),
+    start: dayKey(next.start_date),
+    end: dayKey(next.end_date),
+    excludeJobId: next.id,
+  });
+  if (conflicts.length) return;
+  await tx.workJob.update({ where: { id: next.id }, data: { allow_double_booking: false } });
+  await tx.workJobMember.updateMany({
+    where: { job_id: next.id },
+    data: { blocks_calendar: blocksCalendar({ status: next.status, allow_double_booking: false }) },
+  });
+}
+
+/**
+ * POST /api/work-jobs/route-plan — one team, one date, several orders in visit order (D19).
+ * Each stop is saved as an ordinary job. The first stop is checked against the team's other
+ * work and holds their calendar; the later stops share the day, so they do not clash with it.
+ */
+export const createRoutePlan = async (req: Request, res: Response) => {
+  try {
+    const parsed = routePlanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    }
+    const plan = parsed.data;
+    const { planId, jobs } = await withAudit(req.user!.id, async (tx) => {
+      const made = await tx.routePlan.create({ data: { day: parseDay(plan.date), created_by: req.user!.id } });
+      const jobs: JobRow[] = [];
+      for (const [i, stop] of plan.stops.entries()) {
+        let r;
+        try {
+          r = await resolveJobInput(tx, {
+            ...stop,
+            start_date: plan.date,
+            end_date: plan.date,
+            member_ids: plan.member_ids,
+            allow_double_booking: i === 0 ? plan.allow_double_booking : true,
+          });
+        } catch (err) {
+          // Say which stop the problem is on.
+          if (err instanceof HttpError) throw new HttpError(err.status, `Stop ${i + 1}: ${err.message}`, err.body);
+          throw err;
+        }
+        const blocks = blocksCalendar({ status: "ASSIGNED", allow_double_booking: r.data.allow_double_booking });
+        jobs.push(
+          await tx.workJob.create({
+            data: {
+              ...r.data,
+              route_plan_id: made.id,
+              route_seq: i + 1,
+              created_by: req.user!.id,
+              members: {
+                create: r.people.map((p) => ({
+                  user_id: p.id,
+                  slot_role: p.role,
+                  start_date: r.data.start_date,
+                  end_date: r.data.end_date,
+                  blocks_calendar: blocks,
+                })),
+              },
+              stores: { create: r.store_ids.map((order_store_id) => ({ order_store_id })) },
+            },
+            include: jobInclude,
+          }),
+        );
+      }
+      return { planId: made.id, jobs };
+    });
+
+    for (const job of jobs) await announceNewJob(job, `Route stop ${job.route_seq} of ${jobs.length}${onOrder(job)}`);
+    return res.status(201).json({ route_plan_id: planId, jobs: jobs.map(serializeJob) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
+/**
+ * GET /api/work-jobs/route-suggestions?order_id=&date=&exclude=1,2 — other open orders in the
+ * same area as the first stop, then the same district (the owner's idea for OBC trips). An
+ * order counts when one of its uninstalled stores sits at a listed area. Ready orders (all
+ * production done) come first.
+ */
+export const routeSuggestions = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseId(req.query.order_id);
+    const exclude = String(req.query.exclude ?? "")
+      .split(",")
+      .map((x) => parseInt(x, 10))
+      .filter((x) => Number.isInteger(x));
+    const first = await prisma.orderStore.findMany({ where: { order_id: orderId }, select: { location: true } });
+    const firstNames = [...new Set(first.map((s) => s.location.trim().toLowerCase()).filter(Boolean))];
+    const areas = await prisma.area.findMany({ where: { is_active: true }, select: { id: true, name: true, district: true, locality: true } });
+    const byName = new Map(areas.map((a) => [a.name.trim().toLowerCase(), a]));
+    const home = firstNames.map((n) => byName.get(n)).filter((a): a is (typeof areas)[number] => !!a);
+    if (home.length === 0) return res.json({ area: null, district: null, orders: [] });
+    const homeNames = new Set(home.map((a) => a.name.toLowerCase()));
+    const districts = new Set(home.map((a) => a.district?.trim().toLowerCase()).filter((d): d is string => !!d));
+    const nearNames = areas.filter((a) => a.district && districts.has(a.district.trim().toLowerCase())).map((a) => a.name);
+
+    const candidates = await prisma.order.findMany({
+      where: {
+        id: { notIn: [orderId, ...exclude] },
+        status: "Active",
+        is_lump_sum: false,
+        stores: { some: { installed_at: null, location: { in: [...homeNames, ...nearNames], mode: "insensitive" } } },
+      },
+      select: {
+        id: true,
+        order_no: true,
+        client_name: true,
+        creator_name: true,
+        stores: { where: { installed_at: null }, select: { id: true, s_no: true, store_name: true, location: true }, orderBy: { s_no: "asc" } },
+        items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+      },
+      take: 60,
+    });
+    const orders = candidates
+      .map((o) => {
+        const here = o.stores.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
+        const assigned = o.items.filter((i) => i.assignments.length > 0);
+        return {
+          id: o.id,
+          order_no: o.order_no,
+          client_name: o.client_name,
+          csm_name: o.creator_name,
+          match: here.length > 0 ? ("area" as const) : ("district" as const),
+          ready: assigned.length > 0 && assigned.every((i) => i.production_completed),
+          stores: o.stores,
+        };
+      })
+      .sort((a, b) => (a.match === b.match ? 0 : a.match === "area" ? -1 : 1) || Number(b.ready) - Number(a.ready))
+      .slice(0, 30);
+    return res.json({ area: home[0]!.name, district: home[0]!.district ?? null, orders });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
 export const createJob = async (req: Request, res: Response) => {
   try {
     const job = await withAudit(req.user!.id, async (tx) => {
@@ -399,19 +569,7 @@ export const createJob = async (req: Request, res: Response) => {
       });
     });
 
-    await notifyPeople(job.members.map((m) => m.user_id), `New job${onOrder(job)}`, jobSummary(job), "info", jobLink(job));
-    await queueWhatsAppAfter("JOB_ASSIGNED", job.members.map((m) => m.user_id), jobVars(job), jobRef(job));
-    const csm = csmUserOf(job);
-    if (csm) {
-      const team = job.members.map((m) => m.user.name).join(", ");
-      await notifyUser(csm, `Team assigned${job.order ? ` for ${job.order.order_no}` : ""}`, `${jobSummary(job)} — ${team}`, "info", job.order?.id ?? null).catch(() => {});
-      await queueWhatsAppAfter(
-        "JOB_UPDATE",
-        [csm],
-        [orderVar(job), workVar(job), "assigned", `${placeVar(job)}, ${jobWhen(job)}. Team: ${team || "none yet"}`],
-        jobRef(job),
-      );
-    }
+    await announceNewJob(job);
     return res.status(201).json(serializeJob(job));
   } catch (err) {
     return sendError(res, err);
@@ -528,6 +686,7 @@ export const setJobStatus = async (req: Request, res: Response) => {
       }
       await tx.workJobMember.updateMany({ where: { job_id: id }, data: { blocks_calendar: blocks } });
       const job = await tx.workJob.update({ where: { id }, data, include: jobInclude });
+      if (status === "CANCELLED" && current.route_plan_id && !current.allow_double_booking) await passRouteHold(tx, current.route_plan_id, id);
       return { job, from: current.status };
     });
 
@@ -715,7 +874,7 @@ async function boardFor(viewer: Exclude<Viewer, { role: "field" }>, rawDate: unk
     prisma.workJob.findMany({
       where: { status: { not: "CANCELLED" }, start_date: { lte: day }, end_date: { gte: day } },
       include: jobInclude,
-      orderBy: { id: "asc" },
+      orderBy: [{ route_plan_id: { sort: "asc", nulls: "last" } }, { route_seq: "asc" }, { id: "asc" }],
     }),
     prisma.leaveRecord.findMany({ where: { cancelled_at: null, status: "APPROVED", from_date: { lte: day }, to_date: { gte: day } } }),
   ]);
@@ -897,7 +1056,8 @@ export const myJobs = async (req: Request, res: Response) => {
     const jobs = await prisma.workJob.findMany({
       where: { members: { some: { user_id: req.user!.id } }, status: { not: "CANCELLED" }, end_date: { gte: since } },
       include: jobInclude,
-      orderBy: [{ start_date: "asc" }, { id: "asc" }],
+      // Route Plan stops (D19) in visit order within the day.
+      orderBy: [{ start_date: "asc" }, { route_seq: { sort: "asc", nulls: "last" } }, { id: "asc" }],
     });
     // Field staff see who to call and where to go, never order amounts.
     const csmIds = [...new Set(jobs.map((j) => csmUserOf(j)).filter(Boolean) as number[])];

@@ -1620,16 +1620,17 @@ type Builder = (r: ReportRange, f: Filters, viewer: Viewer) => Promise<Built>;
 /** Each tab, who may read it, and how it is built. */
 export const REPORT_TABS: Record<string, { roles: Role[]; build: Builder }> = {
   orders: { roles: ["ADMIN", "OPERATION_MANAGER"], build: ordersReport },
-  money: { roles: ["ADMIN", "OPERATION_MANAGER", "ACCOUNTS"], build: moneyReport },
+  // Money, payments and turnover are not for the Production Manager (D2).
+  money: { roles: ["ADMIN", "ACCOUNTS"], build: moneyReport },
   csm: { roles: ["ADMIN", "OPERATION_MANAGER"], build: csmReport },
   production: { roles: ["ADMIN", "OPERATION_MANAGER", "PRODUCTION_MANAGER"], build: (r) => productionReport(r) },
   allocation: { roles: ["ADMIN", "OPERATION_MANAGER"], build: (r) => allocationReport(r) },
   // Accounts reads the payout register, read-only (decision D-08).
-  payments: { roles: ["ADMIN", "OPERATION_MANAGER", "COST_CONTROL_MANAGER", "ACCOUNTS"], build: paymentsReport },
+  payments: { roles: ["ADMIN", "COST_CONTROL_MANAGER", "ACCOUNTS"], build: paymentsReport },
   masters: { roles: ["ADMIN", "OPERATION_MANAGER"], build: (r) => mastersReport(r) },
   system: { roles: ["ADMIN", "OPERATION_MANAGER"], build: (r) => systemReport(r) },
   printing: { roles: ["ADMIN", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION"], build: printingReport },
-  turnover: { roles: ["ADMIN", "OPERATION_MANAGER", "ACCOUNTS"], build: turnoverReport },
+  turnover: { roles: ["ADMIN", "ACCOUNTS"], build: turnoverReport },
   delay: { roles: ["ADMIN", "OPERATION_MANAGER"], build: delayReport },
 };
 

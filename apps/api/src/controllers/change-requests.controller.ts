@@ -6,6 +6,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { serializeDecimals } from "../utils/serialize";
+import { hidesMoney } from "../utils/money-visibility";
 import { invokeHandler } from "../utils/invoke-handler";
 import { approveRateChange, rejectRateChange as rejectRateCardChange } from "../utils/rate-card";
 import { addStore, updateOrder, updateOrderDetails, updateStore } from "./orders.controller";
@@ -251,6 +252,8 @@ function checkCombinable(target: OrderForRequest, other: OrderForRequest) {
 export const listOrderChangeRequests = async (req: Request, res: Response) => {
   try {
     const orderId = Number(req.params.id);
+    // Requests carry proposed rates and amounts: none for the Production Manager (D2).
+    if (hidesMoney(req.user?.role)) return res.json({ requests: [] });
     const requests = await prisma.changeRequest.findMany({ where: { order_id: orderId }, include: requestInclude, orderBy: { created_at: "desc" } });
     return res.json({ requests: serializeDecimals(requests) });
   } catch (err) {

@@ -112,7 +112,13 @@ function OrderDetailAdmin() {
       <PageHeader
         title={`Order ${data.order.order_no}`}
         description="Full order details."
-        crumbs={[{ label: "Automated System" }, { label: "Orders", to: "/admin/orders" }, { label: "Details" }]}
+        crumbs={[
+          user?.role === "OPERATION_MANAGER"
+            ? { label: "Production Tracker", to: "/admin/tracker" }
+            : { label: "Automated System" },
+          { label: "Orders", to: "/admin/orders" },
+          { label: "Details" },
+        ]}
         actions={
           // A lump-sum order (D17) keeps its one amount-only line: nothing to edit there.
           !isReadOnlyRole(user?.role) && data.order.status !== "Completed" && !(data.order as any).is_lump_sum ? (
@@ -137,7 +143,9 @@ function OrderDetailAdmin() {
         actions={actions}
         userRole={user?.role}
         currentUserId={user?.id}
-        // Field jobs and payment requests go by this same order number.
+        // Field jobs and payment requests go by this same order number. Payment requests are the
+        // Admin's only: the Production Manager keeps the field work but sees no money (D2). The
+        // rest of the page drops its money figures by itself, as the API sends none for that role.
         related={
           <OrderLinkedWork
             orderId={data.order.id}

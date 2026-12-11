@@ -70,7 +70,8 @@ export function destinationFor(role: UserRole, link: string): string {
     if (isManager) return "/admin/overtime";
     if (isField) return "/field/leave";
   }
-  if (kind === "library" && isManager) return "/admin/master-library?tab=requests";
+  // The Master Library is the Admin's alone; the Production Manager does not open it (D2).
+  if (kind === "library" && role === "ADMIN") return "/admin/master-library?tab=requests";
   // A push alert with nowhere more particular to go opens the person's notifications.
   if (kind === "notifications") return notificationsPath(role);
   return roleHome[role];

@@ -56,8 +56,8 @@ export const roleHome: Record<UserRole, string> = {
   PRODUCTION: "/production/dashboard",
   ACCOUNTS: "/accountant/dashboard",
   ADMIN: "/admin/dashboard",
-  // Operation Manager shares the admin portal, read-only.
-  OPERATION_MANAGER: "/admin/dashboard",
+  // The Production Manager shares the admin portal and starts on the Production Tracker (D2).
+  OPERATION_MANAGER: "/admin/tracker",
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
   PASTER: "/field/dashboard",

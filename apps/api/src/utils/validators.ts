@@ -561,6 +561,34 @@ export const workJobStatusSchema = z
 
 export const dayQuery = dayString;
 
+/**
+ * Route Plan (D19): one date, one team, several orders in visit order. Each stop becomes a job;
+ * the team and date are shared, the rest is per stop.
+ */
+export const routePlanSchema = z
+  .object({
+    date: dayString,
+    member_ids: z.array(z.number().int().positive()).min(1, "Pick the team.").max(50),
+    stops: z
+      .array(
+        z.object({
+          order_id: z.number().int().positive(),
+          store_ids: z.array(z.number().int().positive()).max(50).default([]),
+          area_name: z.string().trim().max(100).optional().nullable(),
+          locality: z.enum(["LOCAL", "NON_LOCAL"]).optional().nullable(),
+          work_details: z.string().trim().max(500).optional().nullable(),
+          instructions: z.string().trim().max(1000).optional().nullable(),
+          csm_user_id: optionalId,
+        }),
+      )
+      .min(2, "A route plan has at least two orders. Use a single job for one.")
+      .max(15),
+    /** Book the team even if they already have other work that day. */
+    allow_double_booking: z.boolean().default(false),
+  })
+  .refine((p) => new Set(p.member_ids).size === p.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] })
+  .refine((p) => new Set(p.stops.map((s) => s.order_id)).size === p.stops.length, { message: "The same order is listed twice", path: ["stops"] });
+
 /** Leave runs over whole days; to_date may be left out for one day. */
 export const leaveSchema = z
   .object({

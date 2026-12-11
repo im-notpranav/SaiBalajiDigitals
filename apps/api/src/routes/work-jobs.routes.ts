@@ -12,6 +12,8 @@ import {
   csmOptions,
   overview,
   jobDetails,
+  createRoutePlan,
+  routeSuggestions,
 } from "../controllers/work-jobs.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { ALLOCATION_MANAGER_ROLES } from "../utils/roles";
@@ -24,6 +26,9 @@ router.use(authorize(...ALLOCATION_MANAGER_ROLES));
 
 // Fixed paths first, so they are not taken for a job id.
 router.get("/order-options", orderOptions);
+// Route Plan (D19): several orders for one team on one day.
+router.get("/route-suggestions", routeSuggestions);
+router.post("/route-plan", createRoutePlan);
 router.get("/board", dailyBoard);
 router.get("/grid", weeklyGrid);
 router.get("/csm-options", csmOptions);

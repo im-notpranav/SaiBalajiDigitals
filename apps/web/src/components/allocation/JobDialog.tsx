@@ -229,8 +229,12 @@ export function JobDialog({
   });
   const busy = useMemo(() => {
     const map = new Map<number, string[]>();
+    // The other stops of the same Route Plan share this day on purpose (D19): they are not a clash,
+    // and counting them would make saving stop 1 give up the plan's hold on the team's day.
+    const plan = (job as { route_plan_id?: number | null } | undefined)?.route_plan_id ?? null;
     for (const j of overlapData?.jobs ?? []) {
       if (j.id === job?.id || j.status === "CANCELLED") continue;
+      if (plan != null && (j as { route_plan_id?: number | null }).route_plan_id === plan) continue;
       for (const m of j.members)
         map.set(m.user_id, [
           ...(map.get(m.user_id) ?? []),
@@ -238,7 +242,7 @@ export function JobDialog({
         ]);
     }
     return map;
-  }, [overlapData, job?.id]);
+  }, [overlapData, job]);
 
   // Who is on approved leave over these dates. Leave is a hard stop, so they cannot be picked.
   const { data: leaveData, isPending: leavePending } = useQuery({
@@ -733,7 +737,7 @@ export function JobDialog({
 // Pickers
 // ---------------------------------------------------------------------------
 
-function OrderPicker({
+export function OrderPicker({
   value,
   onChange,
 }: {
@@ -840,7 +844,7 @@ function OrderPicker({
  * Pick an area from the active list. New names are not typed here: the admin adds them in the
  * Master Library (Q25), and the API refuses a name it does not know.
  */
-function AreaNamePicker({
+export function AreaNamePicker({
   names,
   value,
   onChange,

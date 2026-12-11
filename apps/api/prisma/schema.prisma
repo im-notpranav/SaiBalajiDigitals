@@ -156,6 +156,7 @@ model User {
   ordersClosed         Order[]               @relation("OrderCloser")
   lumpSumsAsked        LumpSumRequest[]      @relation("LumpSumRequester")
   lumpSumsDecided      LumpSumRequest[]      @relation("LumpSumDecider")
+  routePlansMade       RoutePlan[]           @relation("RoutePlanCreator")
   lumpSumsOwned        LumpSumRequest[]      @relation("LumpSumCsm")
   /// The admin let this person raise one more payment request past the bill block (D11).
   /// Spent by their next request.
@@ -823,6 +824,10 @@ model WorkJob {
   sent_back_count      Int              @default(0)
   created_by           Int?
   creator              User?            @relation("WorkJobCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  /// Route Plan (D19): one date, one team, several orders. route_seq is the visit order.
+  route_plan_id        Int?
+  routePlan            RoutePlan?       @relation(fields: [route_plan_id], references: [id], onDelete: SetNull)
+  route_seq            Int?
   members              WorkJobMember[]
   stores               WorkJobStore[]
   overtime             OvertimeEntry[]
@@ -834,6 +839,21 @@ model WorkJob {
   @@index([csm_user_id])
   @@index([start_date, end_date])
   @@index([status])
+  @@index([route_plan_id])
+}
+
+/// A Route Plan (role review D19, 2026-12-11): one team visits several orders on one day, in
+/// order. Each stop is an ordinary job; only the first holds the team's calendar, so the stops
+/// do not clash with each other while other work on that day still does.
+model RoutePlan {
+  id         Int       @id @default(autoincrement())
+  day        DateTime  @db.Date
+  created_by Int?
+  creator    User?     @relation("RoutePlanCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  jobs       WorkJob[]
+  created_at DateTime  @default(now())
+
+  @@index([day])
 }
 
 /// A person on a job. The job's dates are copied here so the database itself can refuse

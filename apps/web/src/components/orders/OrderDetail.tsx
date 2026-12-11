@@ -561,7 +561,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
       {related}
 
-      {(userRole === "ADMIN" || userRole === "CSM" || userRole === "OPERATION_MANAGER") && (
+      {/* Not for the Production Manager: requests carry rates and amounts (D2). */}
+      {(userRole === "ADMIN" || userRole === "CSM") && (
         <ChangeRequestsPanel orderId={order.id} currentUserId={currentUserId} />
       )}
 

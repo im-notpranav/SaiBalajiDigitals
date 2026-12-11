@@ -27,6 +27,7 @@ import {
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { hidesMoney, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { csmMayOpen } from "../utils/client-owner";
@@ -239,7 +240,9 @@ export const getOrders = async (req: Request, res: Response) => {
         adjustment_amount,
       };
     });
-    return res.status(200).json(serializeDecimals({ data: ordersWithTotal, total, page: Number(page) }));
+    // The Production Manager sees no money (D2).
+    const listOut = hidesMoney(user.role) ? ordersWithTotal.map(withoutMoney) : ordersWithTotal;
+    return res.status(200).json(serializeDecimals({ data: listOut, total, page: Number(page) }));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -341,7 +344,9 @@ export const getOrder = async (req: Request, res: Response) => {
     }));
     const { _count, ...orderOut } = order;
     const billing = billingFigures({ items: order.items, adjustments: order.adjustments.filter((a: any) => a.status === "Approved"), invoices: order.invoices });
-    return res.status(200).json(serializeDecimals({ ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing }));
+    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing };
+    // The Production Manager sees no money (D2).
+    return res.status(200).json(serializeDecimals(hidesMoney(req.user!.role) ? withoutMoney(detail) : detail));
   } catch (err) {
     return res.status(500).json({ message: "Internal server error" });
   }

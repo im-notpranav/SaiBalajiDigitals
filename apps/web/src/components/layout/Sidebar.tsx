@@ -46,6 +46,8 @@ import {
   Lock,
   NotebookPen,
   IndianRupee,
+  Factory,
+  Route as RouteIcon,
 } from "lucide-react";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
@@ -81,6 +83,7 @@ const DASHBOARD: NavItem[] = [
 const ORDER_SYSTEM: NavItem[] = (
   [
     { to: "/admin/orders", label: "Orders", icon: Boxes },
+    { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
     { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
     { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
@@ -97,6 +100,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/zones", label: "Zone Board", icon: MapIcon },
     { to: "/admin/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
     { to: "/admin/jobs", label: "Field Jobs", icon: Truck },
+    { to: "/admin/route-plan", label: "Route Plan", icon: RouteIcon },
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
@@ -184,13 +188,14 @@ const NAV: Record<UserRole, NavItem[]> = {
   PASTER: FIELD_NAV,
   HELPER: FIELD_NAV,
   DRIVER: FIELD_NAV,
-  // Operation Manager shares the admin portal read-only for orders and billing (no Users /
-  // Settings / Bulk Import), but runs field staff and the allocation masters.
+  // The Production Manager (role key OPERATION_MANAGER) follows orders from production start to
+  // installation and runs all of Work Allocation. No money pages: no rate cards, overdue, loss
+  // report, reports or audit (role review D2, 2026-12-11). The orders list and order page come
+  // without money figures for this role.
   OPERATION_MANAGER: [
-    ...DASHBOARD,
-    ...ORDER_SYSTEM,
+    { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
+    { to: "/admin/orders", label: "Orders", icon: Boxes },
     ...WORK_ALLOCATION,
-    { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],

@@ -1,17 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { OmPendingBoard, OmsWasToday } from "@/components/dashboard/OmPendingBoard";
+import { OmPendingBoard } from "@/components/dashboard/OmPendingBoard";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarIcon,
-  CheckCircle2,
   Clock,
   Factory,
   Hash,
   IndianRupee,
   TrendingUp,
-  Users,
 } from "lucide-react";
 import {
   Bar,
@@ -31,13 +29,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchAdminDashboard, fetchCsmDashboard, fetchOverdueReport } from "@/api/dashboard";
-import { fetchUsers } from "@/api/users";
 import { fetchWaitingOrderCount } from "@/api/orders";
 import { inr } from "@/lib/format";
 import { useAuth } from "@/lib/auth-store";
 import { PaymentOverviewCard } from "@/components/payments/PaymentDashboard";
 import { AllocationOverviewCard } from "@/components/allocation/AllocationOverview";
-import { OperationsOverview } from "@/components/allocation/OperationsOverview";
+import { AdminWaitingStrip } from "@/components/dashboard/AdminWaiting";
 import {
   AgingLegend,
   AttentionList,
@@ -74,10 +71,27 @@ function rupeeTick(v: number) {
 
 const dayLabel = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM");
 
+/**
+ * The Admin's home (role review D4, 2026-12-11): what waits on the Admin first, then the money,
+ * then where every order stands. Active users and per-CSM performance live in Reports now.
+ */
 function AdminDashboard() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "ADMIN";
-  const isOperations = user?.role === "OPERATION_MANAGER";
+  // The admin section is shared with the Production Manager, whose home is the tracker. This
+  // page's figures are the Admin's alone, and the API refuses them to anyone else.
+  if (user && user.role !== "ADMIN") {
+    return (
+      <PageHeader
+        title="Dashboard"
+        description="This page is for the Admin. Use the menu for your own pages."
+        crumbs={[{ label: "Dashboard" }]}
+      />
+    );
+  }
+  return <AdminDashboardBody />;
+}
+
+function AdminDashboardBody() {
   const { range, setRange, from, to, widen } = useDateRange();
   const [viewMode, setViewMode] = useState<ViewMode>("amount");
   const [expanded, setExpanded] = useState<StageKey | null>(null);
@@ -89,12 +103,6 @@ function AdminDashboard() {
   const { data: adminDash } = useQuery({
     queryKey: ["adminDashboard"],
     queryFn: fetchAdminDashboard,
-  });
-  // The Users page is the Admin's, so only the Admin gets a number that leads to it.
-  const { data: usersData } = useQuery({
-    queryKey: ["users"],
-    queryFn: fetchUsers,
-    enabled: isAdmin,
   });
 
   const routes: OrderRoutes = { order: "/admin/orders/$id", list: "/admin/orders", from, to };
@@ -120,12 +128,6 @@ function AdminDashboard() {
     queryKey: ["orders", "waiting-count"],
     queryFn: fetchWaitingOrderCount,
   });
-
-  const activeUsers =
-    usersData?.users?.filter((u: { last_login_at?: string | null }) => {
-      if (!u.last_login_at) return false;
-      return Date.now() - new Date(u.last_login_at).getTime() < 30 * 24 * 60 * 60 * 1000;
-    }).length ?? 0;
 
   const openStage = (key: StageKey) => {
     setExpanded(key);
@@ -168,44 +170,44 @@ function AdminDashboard() {
 
   const trend = adminDash?.revenueTrend ?? [];
   const trendTotal = trend.reduce((sum, p) => sum + p.revenue, 0);
-  const board = adminDash?.performanceLeaderboard ?? [];
 
   return (
     <>
       <PageHeader
-        title={isOperations ? "Operations Dashboard" : "Administrator Dashboard"}
-        description={
-          isOperations
-            ? "Field work first, then where every order stands."
-            : "What needs you today, where every order stands, and how the business is doing."
-        }
+        title="Administrator Dashboard"
+        description="What waits on you, the money, then where every order stands."
         crumbs={[{ label: "Dashboard" }]}
       />
 
       <DashboardGuide>
-        {isOperations && (
-          <p>
-            <strong>Field work overview:</strong> pick dates to see who is free and how many jobs run where. Click a
-            location tile to list its jobs. Orders and billing are view-only for you.
-          </p>
-        )}
         <p>
-          <strong>Numbers at the top:</strong> each card says what it counts and what clicking does. They cover orders
-          dated in the range you choose under “Orders dated”.
+          <strong>Waiting on you:</strong> every approval that needs your decision, with the money below it. Click a
+          number to act on it.
         </p>
         <p>
-          <strong>Where orders are:</strong> every order sits in one of six stages. “Not assigned” means nobody has been given
-          any of its production work yet; Accounts can bill those straight away. Click a stage to see its orders,
-          with the longest wait first, then click an order number to open it.
+          <strong>Orders and pipeline:</strong> the numbers here cover orders dated in the range you choose under
+          “Orders dated”. Every order sits in one of six stages. “Not assigned” means nobody has been given any of its
+          production work yet; Accounts can bill those straight away. Click a stage to see its orders, longest wait
+          first, then click an order number to open it.
         </p>
         <p>
           <strong>Amount / Quantity:</strong> switches the figures between rupees and pieces. It changes no data.
         </p>
+        <p>
+          <strong>Active users and CSM performance</strong> are in Reports.
+        </p>
         <AgingLegend />
       </DashboardGuide>
 
-      {isOperations && <OperationsOverview />}
+      {/* D4: what waits on the Admin first, then the money. */}
+      <div className="mb-8">
+        <AdminWaitingStrip />
+      </div>
 
+      <SectionHeading
+        title="Orders and pipeline"
+        description="Orders dated in the range below, and where each one stands."
+      />
       <div className="flex flex-wrap items-center gap-3">
         <DateRangeControl range={range} onChange={setRange} />
         <div className="hidden h-6 w-px bg-border sm:block" />
@@ -229,7 +231,7 @@ function AdminDashboard() {
         <>
           <AttentionList items={attention} className="mt-6" />
 
-          <div className={`mt-6 grid grid-cols-2 gap-3 sm:gap-4 ${isAdmin ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <KpiCard
               label="Total Orders"
               value={dash.summary.total_orders}
@@ -259,17 +261,6 @@ function AdminDashboard() {
               to="/admin/orders"
               search={{ section: "active", from, to }}
             />
-            {isAdmin && (
-              <KpiCard
-                label="Active Users"
-                value={activeUsers}
-                icon={Users}
-                accent="info"
-                hint="Signed in during the last 30 days"
-                cta="Manage users"
-                to="/admin/users"
-              />
-            )}
             <KpiCard
               label="Avg cycle time"
               value={
@@ -285,28 +276,17 @@ function AdminDashboard() {
             />
           </div>
 
-          {/* Open orders by CSM with aging, for the Admin and the Production Manager. */}
+          {/* Open orders by CSM with aging. */}
           <div className="mt-6">
             <OmPendingBoard />
           </div>
-          {isOperations && (
-            <div className="mt-6">
-              <OmsWasToday />
-            </div>
-          )}
 
-          {!isOperations && (
-            <div className="mt-6">
-              <AllocationOverviewCard />
-            </div>
-          )}
-
-          {/* The Admin only; the Production Manager has no part in payments. */}
-          {isAdmin && (
-            <div className="mt-6">
-              <PaymentOverviewCard />
-            </div>
-          )}
+          <div className="mt-6">
+            <AllocationOverviewCard />
+          </div>
+          <div className="mt-6">
+            <PaymentOverviewCard />
+          </div>
 
           <div className="mt-8">
             {dash.summary.total_orders === 0 ? (
@@ -358,96 +338,60 @@ function AdminDashboard() {
             </section>
           )}
 
-          <div className="mt-8 grid gap-6 lg:grid-cols-3">
-            <section className="surface-panel p-6 lg:col-span-2" aria-labelledby="trend-heading">
-              <SectionHeading
-                id="trend-heading"
-                title="Invoiced in the last 7 days"
-                description={`Invoice value of orders by order date. Total ${inr(trendTotal)}.`}
-                action={
-                  <Link to="/admin/reports" className="flex items-center gap-1 py-1 text-xs font-medium text-primary hover:underline">
-                    Open reports <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-                  </Link>
-                }
-              />
-              {trendTotal === 0 ? (
-                <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-                  Nothing has been invoiced on orders dated in the last 7 days.
-                </p>
-              ) : (
-                <>
-                  <div className="h-56" aria-hidden>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={trend}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                        <XAxis dataKey="date" stroke="var(--color-muted-foreground)" fontSize={11} tickFormatter={dayLabel} />
-                        <YAxis stroke="var(--color-muted-foreground)" fontSize={11} tickFormatter={rupeeTick} width={52} />
-                        <Tooltip
-                          cursor={{ fill: "var(--color-muted)", opacity: 0.5 }}
-                          contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 12, fontSize: 12 }}
-                          formatter={(v: number) => [inr(v), "Invoiced"]}
-                          labelFormatter={(d: string) => dayLabel(d)}
-                        />
-                        <Bar isAnimationActive={false} dataKey="revenue" fill="var(--color-primary)" radius={[4, 4, 0, 0]} maxBarSize={32} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                  {/* The chart's numbers for anyone who can't see the chart. */}
-                  <table className="sr-only">
-                    <caption>Invoiced value by order date, last 7 days</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Date</th>
-                        <th scope="col">Invoiced</th>
+          <section className="surface-panel mt-8 p-6" aria-labelledby="trend-heading">
+            <SectionHeading
+              id="trend-heading"
+              title="Invoiced in the last 7 days"
+              description={`Invoice value of orders by order date. Total ${inr(trendTotal)}.`}
+              action={
+                <Link to="/admin/reports" className="flex items-center gap-1 py-1 text-xs font-medium text-primary hover:underline">
+                  Open reports <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              }
+            />
+            {trendTotal === 0 ? (
+              <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+                Nothing has been invoiced on orders dated in the last 7 days.
+              </p>
+            ) : (
+              <>
+                <div className="h-56" aria-hidden>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={trend}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                      <XAxis dataKey="date" stroke="var(--color-muted-foreground)" fontSize={11} tickFormatter={dayLabel} />
+                      <YAxis stroke="var(--color-muted-foreground)" fontSize={11} tickFormatter={rupeeTick} width={52} />
+                      <Tooltip
+                        cursor={{ fill: "var(--color-muted)", opacity: 0.5 }}
+                        contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 12, fontSize: 12 }}
+                        formatter={(v: number) => [inr(v), "Invoiced"]}
+                        labelFormatter={(d: string) => dayLabel(d)}
+                      />
+                      <Bar isAnimationActive={false} dataKey="revenue" fill="var(--color-primary)" radius={[4, 4, 0, 0]} maxBarSize={48} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                {/* The chart's numbers for anyone who can't see the chart. */}
+                <table className="sr-only">
+                  <caption>Invoiced value by order date, last 7 days</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Date</th>
+                      <th scope="col">Invoiced</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trend.map((p) => (
+                      <tr key={p.date}>
+                        <td>{dayLabel(p.date)}</td>
+                        <td>{inr(p.revenue)}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {trend.map((p) => (
-                        <tr key={p.date}>
-                          <td>{dayLabel(p.date)}</td>
-                          <td>{inr(p.revenue)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </>
-              )}
-            </section>
-
-            <section className="surface-panel p-6" aria-labelledby="leaderboard-heading">
-              <SectionHeading
-                id="leaderboard-heading"
-                title="Top performers"
-                description="Most completed orders. Click a name to see them."
-              />
-              {board.length === 0 ? (
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <CheckCircle2 className="h-4 w-4" aria-hidden /> No order has been completed yet.
-                </p>
-              ) : (
-                <ul className="space-y-2 text-sm">
-                  {board.map((l) => (
-                    <li key={l.name}>
-                      <Link
-                        to="/admin/orders"
-                        search={{ section: "completed", creator: l.name }}
-                        aria-label={`See completed orders by ${l.name}`}
-                        className="flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate font-semibold">{l.name}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {l.ordersCompleted} {l.ordersCompleted === 1 ? "order" : "orders"} completed
-                          </span>
-                        </span>
-                        <span className="whitespace-nowrap font-bold text-success">{inr(l.revenueGenerated)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </section>
         </>
       )}
     </>
