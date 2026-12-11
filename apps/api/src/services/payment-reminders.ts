@@ -5,6 +5,7 @@
  * bills, and the Admin about everything. Safe to run often: it checks for today's note first.
  */
 import { prisma } from "../utils/prisma";
+import { holdsRole, withAnyRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { OPEN_PAYMENT_STATUSES, formatRupees } from "../utils/payment-workflow";
 import { paymentTimers, type PaymentTimer } from "../utils/payment-timers";
@@ -44,14 +45,14 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
   if (!overdue.length) return 0;
 
   const reviewers = await prisma.user.findMany({
-    where: { role: { in: ["ADMIN", "COST_CONTROL_MANAGER"] }, is_active: true },
-    select: { id: true, role: true },
+    where: { ...withAnyRole(["ADMIN", "COST_CONTROL_MANAGER"]), is_active: true },
+    select: { id: true, role: true, extra_roles: true },
   });
   const lines = new Map<number, typeof overdue>();
   const add = (userId: number, o: (typeof overdue)[number]) => lines.set(userId, [...(lines.get(userId) ?? []), o]);
   for (const o of overdue) {
     for (const u of reviewers) {
-      if (u.role === "ADMIN" || o.timer.owner === "COST_CONTROL_MANAGER") add(u.id, o);
+      if (holdsRole(u, "ADMIN") || o.timer.owner === "COST_CONTROL_MANAGER") add(u.id, o);
     }
     if (o.timer.owner === "REQUESTER") add(o.requested_by, o);
   }

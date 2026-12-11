@@ -28,6 +28,18 @@ const EXPORT_REMARK_LABELS: Record<string, string> = {
   Other: "Other", Revised: "Revised", ExtraAmount: "Extra Amount", LessAmount: "Less Amount",
 };
 
+/**
+ * Line remarks a sheet may carry (D20): the losses, Recce and Other. Revised, Extra Amount and
+ * Less Amount need the admin's figures, so a sheet cannot set them; an export that carries them
+ * still imports, without the remark.
+ */
+const UPLOAD_REMARKS: Record<string, string> = {
+  reprint: "Reprint", sample: "Sample", "under warranty": "UnderWarranty", underwarranty: "UnderWarranty",
+  "free of cost": "FreeOfCost", freeofcost: "FreeOfCost", recce: "Recce", other: "Other",
+};
+const UPLOAD_REMARK_LABELS = ["Reprint", "Sample", "Under Warranty", "Free of Cost", "Recce", "Other"];
+const EXPORT_ONLY_REMARKS = new Set(["revised", "extra amount", "extraamount", "less amount", "lessamount"]);
+
 const MAX_ROWS = 1000;
 const MAX_STORES = 50;
 const BLANK_TEMPLATE_ROWS = 200;
@@ -45,6 +57,12 @@ const COLUMNS: Record<string, string[]> = {
   rate: ["rate", "rate (per sq.ft.)"],
 };
 
+/** Columns a sheet may leave out: older sheets have no remark. */
+const OPTIONAL_COLUMNS: Record<string, string[]> = {
+  remark: ["remark", "remarks", "line remark"],
+  reason: ["reason", "remark reason"],
+};
+
 /** Mirrors createOrder: SFT to two decimals, and Amount from that rounded SFT. */
 export const sftOf = (w: number, h: number, q: number) => Number((((w * h) / 144) * q).toFixed(2));
 export const amountOf = (sft: number, rate: number) => Number((sft * rate).toFixed(2));
@@ -57,6 +75,10 @@ export interface TemplateItem {
   rate: number;
   total_sft: number;
   amount: number;
+  /** A line remark from the sheet's Remark column (D20), as stored: Reprint, Recce, Other ... */
+  remarks?: string;
+  /** The Reason column, kept for Other. */
+  remarks_other_text?: string | null;
 }
 export interface TemplateStore {
   store_name: string;
@@ -153,6 +175,7 @@ export function parseOrderTemplate(
   if (missing.length) {
     return { orders: [], errors: [], rejected: [], fileError: `This is not the order template: it has no ${missing.join(", ")} column. Download the template and use that.` };
   }
+  for (const [key, names] of Object.entries(OPTIONAL_COLUMNS)) at[key] = headings.findIndex((h) => names.includes(h));
 
   const errors: TemplateError[] = [];
   const rejected: RejectedRow[] = [];
@@ -205,6 +228,21 @@ export function parseOrderTemplate(
     if (!(q > 0) || !Number.isInteger(q)) return fail("Qty must be a whole number above 0.");
     if (!(rate > 0)) return fail("Rate must be a number above 0.");
 
+    // The optional Remark column (D20). Other needs its Reason.
+    let remark: { remarks: string; remarks_other_text: string | null } | null = null;
+    const rawRemark = at.remark! >= 0 ? text("remark") : "";
+    if (rawRemark) {
+      const said = rawRemark.toLowerCase().replace(/s+/g, " ");
+      const key = UPLOAD_REMARKS[said];
+      if (key) {
+        const reason = at.reason! >= 0 ? text("reason").slice(0, 500) : "";
+        if (key === "Other" && !reason) return fail('Write the Reason for the "Other" remark.');
+        remark = { remarks: key, remarks_other_text: key === "Other" ? reason : null };
+      } else if (!EXPORT_ONLY_REMARKS.has(said)) {
+        return fail(`Remark "${rawRemark}" is not one we know. Use ${UPLOAD_REMARK_LABELS.join(", ")}, or leave it empty.`);
+      }
+    }
+
     if (masters) {
       const unknown = missingFrom(masters, [
         { kind: "CLIENT", name: client },
@@ -234,7 +272,7 @@ export function parseOrderTemplate(
       order.stores.push(store);
     }
     const total_sft = sftOf(w, h, q);
-    store.items.push({ media: mediaName, width_inches: w, height_inches: h, qty: q, rate, total_sft, amount: amountOf(total_sft, rate) });
+    store.items.push({ media: mediaName, width_inches: w, height_inches: h, qty: q, rate, total_sft, amount: amountOf(total_sft, rate), ...(remark ?? {}) });
   });
 
   const orders = [...clients.values()];
@@ -246,16 +284,68 @@ export function parseOrderTemplate(
   return { orders, errors: errors.sort((a, b) => a.row - b.row), rejected };
 }
 
-/** The blank template: the headings, with S.No, Total SFT and Amount working as the sheet is typed in. */
-export function buildOrderTemplate(): Buffer {
-  const sheet = xlsx.utils.aoa_to_sheet([ORDER_TEMPLATE_HEADER]);
+/** The pick-lists the downloaded template carries (D20). Built at each download, so new names appear. */
+export interface TemplateLists {
+  /** For a CSM: their own clients, the ones they back up, and the open ones. For the admin: all. */
+  clients: string[];
+  locations: string[];
+  media: string[];
+}
+
+const TEMPLATE_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason"];
+
+const xmlText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+interface ListCheck {
+  /** Cells the drop-down covers, e.g. C2:C1001. */
+  sqref: string;
+  /** The list, e.g. Lists!$A$2:$A$40. */
+  source: string;
+  what: string;
+}
+
+/**
+ * SheetJS cannot write data validation, so the drop-downs are added to the saved sheet's XML.
+ * Each is a list with the "warning" style: Excel suggests names as one types, and a name not in
+ * the list asks "continue?" instead of refusing it (D20: warn, still allow).
+ */
+function withListChecks(book: Buffer, sheetPath: string, checks: ListCheck[]): Buffer {
+  if (!checks.length) return book;
+  const zip = xlsx.CFB.read(book, { type: "buffer" });
+  const at = zip.FullPaths.findIndex((p: string) => p.endsWith(`/${sheetPath}`));
+  const entry = at >= 0 ? zip.FileIndex[at] : undefined;
+  if (!entry?.content) return book;
+  const xml = Buffer.from(entry.content as Uint8Array).toString("utf8");
+  const rules = checks
+    .map(
+      (c) =>
+        `<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1"` +
+        ` errorTitle="${xmlText(`Not in the ${c.what} list`)}"` +
+        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload will list it so you can ask the admin to add it.`)}"` +
+        ` sqref="${c.sqref}"><formula1>${c.source}</formula1></dataValidation>`,
+    )
+    .join("");
+  const block = `<dataValidations count="${checks.length}">${rules}</dataValidations>`;
+  // The schema fixes where the block goes: after the cells and before these, whichever comes first.
+  const after = ["<hyperlinks", "<printOptions", "<pageMargins", "<pageSetup", "<headerFooter", "<rowBreaks", "<colBreaks", "<ignoredErrors", "<drawing", "<legacyDrawing", "<tableParts", "<extLst", "</worksheet>"];
+  const cut = Math.min(...after.map((t) => xml.indexOf(t)).filter((i) => i >= 0));
+  entry.content = Buffer.from(xml.slice(0, cut) + block + xml.slice(cut), "utf8");
+  return Buffer.from(xlsx.CFB.write(zip, { fileType: "zip", type: "buffer" }) as Uint8Array);
+}
+
+/**
+ * The blank template: the headings, with S.No, Total SFT and Amount working as the sheet is typed
+ * in. With `lists`, Client Name, Location, Media and Remark get drop-downs from a hidden Lists sheet.
+ */
+export function buildOrderTemplate(lists?: TemplateLists): Buffer {
+  const sheet = xlsx.utils.aoa_to_sheet([TEMPLATE_HEADER]);
   for (let r = 2; r <= BLANK_TEMPLATE_ROWS + 1; r++) {
     sheet[`A${r}`] = { t: "str", v: "", f: `IF(B${r}="","",ROW()-1)` };
     sheet[`K${r}`] = { t: "str", v: "", f: `IF(B${r}="","",H${r}*I${r}*J${r}/144)` };
     sheet[`M${r}`] = { t: "str", v: "", f: `IF(B${r}="","",K${r}*L${r})` };
   }
-  sheet["!ref"] = `A1:M${BLANK_TEMPLATE_ROWS + 1}`;
-  sheet["!cols"] = ORDER_TEMPLATE_HEADER.map((h) => ({ wch: Math.max(10, h.length + 3) }));
+  sheet["!ref"] = `A1:O${BLANK_TEMPLATE_ROWS + 1}`;
+  sheet["!cols"] = TEMPLATE_HEADER.map((h) => ({ wch: Math.max(10, h.length + 3) }));
 
   const guide = xlsx.utils.aoa_to_sheet([
     ["How this sheet is read"],
@@ -264,7 +354,9 @@ export function buildOrderTemplate(): Buffer {
     ["Leave S.No, Order No, Total SFT and Amount. The system ignores them, gives the order number, and works out SFT and Amount."],
     ["Total SFT = Width x Height x Qty / 144. Amount = Total SFT x Rate."],
     ["Each Client Name becomes one order. The first date on that client's rows is the order date."],
-    ["Client Name, Location and Media must be names in the Master Library. A row with any other name is left out; ask the admin to add it."],
+    ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
+    ["A name not in the list shows a warning, and you may keep it. The upload leaves that row out and lists the name, so you can ask the admin to add it."],
+    ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Other needs a Reason. A CSM's remark goes to the admin to confirm."],
     ["Rows with the same Store Name and Location are one store."],
     [`Limits: ${MAX_ROWS} rows per file, ${MAX_STORES} stores per order.`],
     ["You will see every order on a review screen before anything is saved."],
@@ -274,7 +366,30 @@ export function buildOrderTemplate(): Buffer {
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, sheet, "Orders");
   xlsx.utils.book_append_sheet(wb, guide, "How to fill");
-  return xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
+
+  const columns: { title: string; names: string[]; cell: string; what: string }[] = lists
+    ? [
+        { title: "Clients", names: lists.clients, cell: "C", what: "client" },
+        { title: "Locations", names: lists.locations, cell: "D", what: "location" },
+        { title: "Media", names: lists.media, cell: "G", what: "media" },
+        { title: "Remarks", names: UPLOAD_REMARK_LABELS, cell: "N", what: "remark" },
+      ]
+    : [];
+  const checks: ListCheck[] = [];
+  if (columns.length) {
+    const longest = Math.max(...columns.map((c) => c.names.length));
+    const grid: string[][] = [columns.map((c) => c.title)];
+    for (let i = 0; i < longest; i++) grid.push(columns.map((c) => c.names[i] ?? ""));
+    xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet(grid), "Lists");
+    // Hidden, so nobody types orders into it; the drop-downs still read it.
+    wb.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 0 }, { Hidden: 1 }] };
+    columns.forEach((c, i) => {
+      if (!c.names.length) return;
+      const col = String.fromCharCode(65 + i);
+      checks.push({ sqref: `${c.cell}2:${c.cell}${MAX_ROWS + 1}`, source: `Lists!$${col}$2:$${col}$${c.names.length + 1}`, what: c.what });
+    });
+  }
+  return withListChecks(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }), "xl/worksheets/sheet1.xml", checks);
 }
 
 /** An export of the matching orders, in the template's columns and nothing else. */

@@ -2,7 +2,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, CalendarRange } from "lucide-react";
+import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, CalendarRange, Repeat } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -14,7 +15,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { useAuth } from "@/lib/auth-store";
+import { roleHome, useAuth, type UserRole } from "@/lib/auth-store";
+import { friendlyError } from "@/lib/friendly-error";
 import { fetchMyNotifications, markAllNotificationsRead } from "@/api/notifications";
 import { photoSrc } from "@/api/users";
 import { notificationHref, notificationLinkLabel, notificationsPath, useOpenNotification } from "@/lib/use-order-nav";
@@ -28,7 +30,18 @@ import { useInstallApp } from "@/components/layout/InstallApp";
 import { PushMenuItem } from "@/components/notifications/PushAlerts";
 
 export function TopHeader() {
-  const { user, logout } = useAuth();
+  const { user, logout, switchRole } = useAuth();
+  // Combined roles (D16): the other portals this person may open.
+  const otherRoles = (user?.roles ?? []).filter((r) => r !== user?.role);
+  const handleSwitch = async (role: UserRole) => {
+    try {
+      await switchRole(role);
+      navigate({ to: roleHome[role] });
+      toast.success(`Now working as ${roleLabel(role)}`);
+    } catch (err) {
+      toast.error(friendlyError(err, "Could not switch role."));
+    }
+  };
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [dark, setDark] = useState(isDarkTheme);
@@ -226,6 +239,17 @@ export function TopHeader() {
               <div className="text-xs font-normal text-muted-foreground">@{user?.username}</div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            {otherRoles.length > 0 && (
+              <>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Switch role</DropdownMenuLabel>
+                {otherRoles.map((r) => (
+                  <DropdownMenuItem key={r} onClick={() => handleSwitch(r)}>
+                    <Repeat className="mr-2 h-4 w-4" /> {roleLabel(r)}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem
               onClick={() => navigate({ to: "/profile" })}
             >

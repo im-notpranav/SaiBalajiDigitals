@@ -9,6 +9,9 @@ export interface BulkItem {
   rate: number;
   total_sft: number;
   amount: number;
+  /** A line remark from the sheet's Remark column (D20). */
+  remarks?: string;
+  remarks_other_text?: string | null;
 }
 export interface BulkStore {
   store_name: string;
@@ -57,7 +60,10 @@ export async function createBulkOrders(orders: (BulkOrder & { csm_user_id?: numb
         stores: o.stores.map((s) => ({
           store_name: s.store_name,
           location: s.location,
-          items: s.items.map(({ media, width_inches, height_inches, qty, rate }) => ({ media, width_inches, height_inches, qty, rate })),
+          items: s.items.map(({ media, width_inches, height_inches, qty, rate, remarks, remarks_other_text }) => ({
+            media, width_inches, height_inches, qty, rate,
+            ...(remarks ? { remarks, remarks_other_text: remarks_other_text ?? null } : {}),
+          })),
         })),
       })),
     },

@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
+import { withRole } from "../utils/roles";
 import { checkMasterNames, groupMissingNames, loadAllMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../utils/order-sequence";
@@ -8,14 +9,25 @@ import { bulkOrdersSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
-import { csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
+import { clientsOpenTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
-/** GET /api/orders/template — the company's order sheet, ready to fill in. */
-export const orderTemplate = async (_req: Request, res: Response) => {
+/**
+ * GET /api/orders/template — the company's order sheet, ready to fill in. It carries pick-lists
+ * from the Master Library (D20): a CSM gets their own clients, the ones they back up and the open
+ * ones; the admin gets every client.
+ */
+export const orderTemplate = async (req: Request, res: Response) => {
   try {
+    const user = req.user!;
+    const masters = await loadAllMasterNames(prisma);
+    const clients =
+      user.role === "CSM"
+        ? (await prisma.client.findMany({ where: { is_active: true, ...clientsOpenTo(user.id) }, select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
+        : [...masters.CLIENT.values()];
+    const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()] };
     res.setHeader("Content-Disposition", "attachment; filename=Bulk_Order_Request.xlsx");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    return res.send(buildOrderTemplate());
+    return res.send(buildOrderTemplate(lists));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -80,7 +92,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       const missing = parsed.data.orders.find((o) => !o.csm_user_id);
       if (missing) return res.status(400).json({ message: `Pick a CSM for ${missing.client_name}.` });
       const ids = [...new Set(parsed.data.orders.map((o) => o.csm_user_id!))];
-      const csms = await prisma.user.findMany({ where: { id: { in: ids }, role: "CSM", is_active: true }, select: { id: true, name: true } });
+      const csms = await prisma.user.findMany({ where: { id: { in: ids }, ...withRole("CSM"), is_active: true }, select: { id: true, name: true } });
       csms.forEach((c) => owners.set(c.id, c.name));
       if (csms.length !== ids.length) return res.status(400).json({ message: "Pick an active CSM for every order." });
     } else {
@@ -121,7 +133,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
 
     const created = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const saved: { id: number; order_no: string; client_name: string; created_by: number }[] = [];
+      const saved: { id: number; order_no: string; client_name: string; created_by: number; remarks: number }[] = [];
       for (const [i, o] of parsed.data.orders.entries()) {
         const ownerId = isAdmin ? o.csm_user_id! : user.id;
         const date = new Date(`${o.date}T00:00:00.000Z`);
@@ -153,6 +165,18 @@ export const createBulkOrders = async (req: Request, res: Response) => {
                 rate: it.rate,
                 total_sft,
                 amount: amountOf(total_sft, it.rate),
+                // A remark from the sheet (D20): the admin's stands; a CSM's waits for the admin.
+                ...(it.remarks
+                  ? {
+                      remarks: it.remarks,
+                      remarks_other_text: it.remarks === "Other" ? it.remarks_other_text ?? null : null,
+                      remarks_set_at: new Date(),
+                      remarks_set_by: user.id,
+                      remarks_confirmed: isAdmin,
+                      remarks_confirmed_at: isAdmin ? new Date() : null,
+                      remarks_confirmed_by: isAdmin ? user.id : null,
+                    }
+                  : {}),
               };
             }),
           ),
@@ -168,7 +192,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
             new_data: { order_no: order.order_no, client_name: o.client_name, source: "bulk upload", csm_user_id: ownerId },
           },
         });
-        saved.push({ id: order.id, order_no: order.order_no, client_name: o.client_name, created_by: ownerId });
+        saved.push({ id: order.id, order_no: order.order_no, client_name: o.client_name, created_by: ownerId, remarks: o.stores.flatMap((s) => s.items).filter((i) => i.remarks).length });
       }
       return saved;
     }, { timeout: 120000 });
@@ -179,6 +203,9 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       // The sheet's rates stand; the rate card learns new ones and files changes.
       await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
       await notifyRole("PRODUCTION", `New order ${o.order_no} created`, `Client: ${o.client_name}`, "info", o.id);
+      if (!isAdmin && o.remarks > 0) {
+        await notifyRole("ADMIN", `Loss remark proposed on ${o.order_no}`, `${user.name} marked ${o.remarks} line${o.remarks === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${o.remarks === 1 ? "it" : "them"} off.`, "warning", o.id);
+      }
       if (o.created_by !== user.id) {
         await notifyUser(o.created_by, `New order ${o.order_no} for you`, `Client: ${o.client_name}. Uploaded by ${user.username}.`, "info", o.id).catch(() => {});
       }

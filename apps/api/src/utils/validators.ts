@@ -431,12 +431,14 @@ export const createUserSchema = z
     username,
     password: z.string().min(8),
     role: roleEnum,
+    /** More roles the person holds (D16); the admin may tick any combination. */
+    extra_roles: z.array(roleEnum).max(9).optional(),
     phone: indianMobile,
     email: userEmail,
     csm_code: csmCodeValue.optional().nullable(),
   })
   .superRefine((v, ctx) => {
-    if (v.role === "CSM" && !v.csm_code) {
+    if ((v.role === "CSM" || v.extra_roles?.includes("CSM")) && !v.csm_code) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["csm_code"], message: "Enter the CSM code" });
     }
   });
@@ -449,6 +451,8 @@ export const updateUserSchema = z.object({
   name: z.string().min(1).max(100),
   username,
   role: roleEnum,
+  /** More roles the person holds (D16). Left out keeps them; an empty list removes them. */
+  extra_roles: z.array(roleEnum).max(9).optional(),
   phone: indianMobile,
   email: userEmail,
   whatsapp_opt_out: z.boolean().optional(),
@@ -532,7 +536,11 @@ export const bulkOrdersSchema = z.object({
                       height_inches: z.number().positive(),
                       qty: z.number().int().positive(),
                       rate: z.number().positive(),
-                    }),
+                      /** A line remark from the sheet (D20): the losses, Recce or Other. */
+                      remarks: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other"]).optional().nullable(),
+                      remarks_other_text: z.string().trim().max(500).optional().nullable(),
+                    })
+                    .refine((i) => i.remarks !== "Other" || !!i.remarks_other_text, { message: "Write the reason for the Other remark.", path: ["remarks_other_text"] }),
                   )
                   .min(1),
               }),

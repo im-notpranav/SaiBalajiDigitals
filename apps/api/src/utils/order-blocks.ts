@@ -222,3 +222,38 @@ export async function spendHoldPass(pass: HoldPass, orderId: number) {
   });
   return r.count === 1;
 }
+
+/**
+ * Every client on hold right now, by id, worked out in three queries for the Master Library's
+ * "On hold" filter. Same rule as blockReasons: blocking switched on, no admin release in force,
+ * and an open order or an unpaid bill older than the client's limit.
+ */
+export async function clientsOnHold(now = Date.now()): Promise<Set<number>> {
+  const [clients, open, unpaid] = await Promise.all([
+    prisma.client.findMany({
+      where: { block_orders: true },
+      select: { id: true, name: true, pending_block_days: true, payment_block_days: true, hold_release_orders: true, hold_release_until: true, hold_release_note: true },
+    }),
+    prisma.order.groupBy({ by: ["client_name"], where: { status: { notIn: [...DONE_STATUSES] }, merged_into_id: null }, _min: { date: true } }),
+    prisma.$queryRaw<{ k: string; d: Date }[]>`
+      SELECT lower(o."client_name") AS k, min(i."billing_date") AS d
+      FROM "Invoice" i JOIN "Order" o ON o."id" = i."order_id"
+      WHERE i."billing_date" IS NOT NULL AND i."payment_received_at" IS NULL AND o."status" <> 'Completed'
+      GROUP BY 1`,
+  ]);
+  const oldestOpen = new Map<string, number>();
+  for (const g of open) {
+    const k = g.client_name.toLowerCase();
+    const t = g._min.date?.getTime();
+    if (t != null) oldestOpen.set(k, Math.min(t, oldestOpen.get(k) ?? Infinity));
+  }
+  const oldestUnpaid = new Map(unpaid.map((u) => [u.k, new Date(u.d).getTime()]));
+  const held = new Set<number>();
+  for (const c of clients) {
+    if (activeRelease(c, now)) continue;
+    const k = c.name.toLowerCase();
+    const late = (since: number | undefined, days: number) => days > 0 && since != null && since < now - days * DAY_MS;
+    if (late(oldestOpen.get(k), c.pending_block_days) || late(oldestUnpaid.get(k), c.payment_block_days)) held.add(c.id);
+  }
+  return held;
+}

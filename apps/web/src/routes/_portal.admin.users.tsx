@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { NewPasswordFields, passwordsReady } from "@/components/ui/password-input";
 import {
   DeletePermanentlyDialog,
@@ -64,8 +65,37 @@ const blankUser = {
   password: "",
   confirm: "",
   role: "HELPER" as any,
+  extra_roles: [] as string[],
   csm_code: "",
 };
+
+/**
+ * Combined roles (D16): the person's other roles, ticked in any combination. The main role is
+ * where they land at sign-in; the header menu switches to the others.
+ */
+function ExtraRolesPicker({ main, value, onChange }: { main: string; value: string[]; onChange: (v: string[]) => void }) {
+  const others = ROLES.filter((r) => r.value !== main);
+  return (
+    <div className="grid gap-2">
+      <Label>Also works as</Label>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-md border p-2.5">
+        {others.map((r) => (
+          <label key={r.value} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={value.includes(r.value)}
+              onCheckedChange={(on) => onChange(on ? [...value, r.value] : value.filter((v) => v !== r.value))}
+            />
+            {r.label}
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">Optional. They switch between roles from the menu under their name.</p>
+    </div>
+  );
+}
+
+/** True when the main role or an extra one is CSM, so the CSM code box shows. */
+const isCsmUser = (u: { role: string; extra_roles?: string[] }) => u.role === "CSM" || !!u.extra_roles?.includes("CSM");
 
 /** The edit form: the row, plus the CSM code box and the code it started with. */
 type EditDraft = UserRow & { csm_code: string; original_csm_code: string };
@@ -106,12 +136,13 @@ function UsersPage() {
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const isCsm = newUser.role === "CSM";
+      const isCsm = isCsmUser(newUser);
       const { user } = await createUser({
         name: newUser.name.trim(),
         username: newUser.username.trim().toUpperCase(),
         password: newUser.password,
         role: newUser.role,
+        extra_roles: newUser.extra_roles.filter((r) => r !== newUser.role),
         phone: newUser.phone.trim(),
         email: newUser.email.trim(),
         csm_code: isCsm ? newUser.csm_code.trim().toUpperCase() : null,
@@ -133,13 +164,14 @@ function UsersPage() {
   const updateMutation = useMutation({
     mutationFn: async (data: EditDraft) => {
       const code = data.csm_code.trim().toUpperCase();
-      const codeChanged = data.role === "CSM" && !!code && code !== data.original_csm_code;
+      const codeChanged = isCsmUser(data) && !!code && code !== data.original_csm_code;
       // The box emptied on a CSM who had a code: remove that code.
-      const codeRemoved = data.role === "CSM" && !code && !!data.original_csm_code;
+      const codeRemoved = isCsmUser(data) && !code && !!data.original_csm_code;
       await updateUser(data.id, {
         name: data.name,
         username: data.username.trim().toUpperCase(),
         role: data.role,
+        extra_roles: (data.extra_roles ?? []).filter((r) => r !== data.role),
         phone: (data.phone ?? "").trim(),
         email: (data.email ?? "").trim(),
         whatsapp_opt_out: !!data.whatsapp_opt_out,
@@ -207,7 +239,7 @@ function UsersPage() {
   const filtered = users
     .filter(
       (u: UserRow) =>
-        (roleFilter === "ALL" || u.role === roleFilter) &&
+        (roleFilter === "ALL" || u.role === roleFilter || !!u.extra_roles?.includes(roleFilter)) &&
         (!onlyMissing || missingDetails(u)) &&
         (!needle ||
           `${u.name} ${u.username} ${roleLabel(u.role)} ${u.phone ?? ""} ${u.email ?? ""} ${(u.csmCodes ?? []).map((c) => c.code).join(" ")}`
@@ -221,7 +253,7 @@ function UsersPage() {
     );
   const filtering = !!needle || roleFilter !== "ALL" || onlyMissing;
 
-  const newIsCsm = newUser.role === "CSM";
+  const newIsCsm = isCsmUser(newUser);
   const canCreate =
     !!newUser.name.trim() &&
     usernameOk(newUser.username) &&
@@ -231,7 +263,7 @@ function UsersPage() {
     (!newIsCsm || csmCodeOk(newUser.csm_code));
 
   const editCodes = editUser?.csmCodes ?? [];
-  const editCodeOk = !editUser || editUser.role !== "CSM" || !editUser.csm_code.trim() || csmCodeOk(editUser.csm_code);
+  const editCodeOk = !editUser || !isCsmUser(editUser) || !editUser.csm_code.trim() || csmCodeOk(editUser.csm_code);
 
   return (
     <>
@@ -271,6 +303,11 @@ function UsersPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                <ExtraRolesPicker
+                  main={newUser.role}
+                  value={newUser.extra_roles ?? []}
+                  onChange={(extra_roles) => setNewUser({ ...newUser, extra_roles })}
+                />
                 {newIsCsm && (
                   <div className="grid gap-2">
                     <Label htmlFor="nu-csm-code">CSM code</Label>
@@ -369,7 +406,12 @@ function UsersPage() {
                   </SelectContent>
                 </Select>
               </div>
-              {editUser.role === "CSM" && (
+                <ExtraRolesPicker
+                  main={editUser.role}
+                  value={editUser.extra_roles ?? []}
+                  onChange={(extra_roles) => setEditUser({ ...editUser, extra_roles })}
+                />
+              {isCsmUser(editUser) && (
                 <div className="grid gap-2">
                   <Label htmlFor="eu-csm-code">CSM code</Label>
                   <Input
@@ -544,6 +586,9 @@ function UsersPage() {
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <Badge variant="outline">{roleLabel(u.role)}</Badge>
+                      {(u.extra_roles ?? []).map((r) => (
+                        <Badge key={r} variant="outline" className="border-dashed text-muted-foreground" title="Also works as">+ {roleLabel(r)}</Badge>
+                      ))}
                       {u.is_super_admin && (
                         <Badge className="bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 capitalize border-rose-500/20">
                           Super Admin

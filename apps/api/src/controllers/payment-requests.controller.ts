@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma, type PaymentAttachmentKind, type PaymentRequestStatus, type Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { withRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { ownerFor, paymentTimers } from "../utils/payment-timers";
 import { queueWhatsApp, queueWhatsAppRole } from "../services/whatsapp/outbox";
@@ -128,7 +129,7 @@ const overdueDays = () => getSetting("payment_overdue_days");
 
 /** True while nobody holds the Cost Control role: the Admin then acts for Cost Control (D-05). */
 const noActiveCcm = async (db: Db) =>
-  (await db.user.count({ where: { role: "COST_CONTROL_MANAGER", is_active: true } })) === 0;
+  (await db.user.count({ where: { ...withRole("COST_CONTROL_MANAGER"), is_active: true } })) === 0;
 
 /** Who decides at this stage now: Cost Control, or the Admin standing in for it. */
 async function reviewerRoleFor(db: Db, status: PaymentRequestStatus | null | undefined): Promise<Role | undefined> {

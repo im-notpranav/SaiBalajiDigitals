@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { login, logout, getMe } from "../controllers/auth.controller";
+import { login, logout, getMe, switchRole } from "../controllers/auth.controller";
 import { authenticate } from "../middlewares/auth.middleware";
 import rateLimit from "express-rate-limit";
 import { clientIpKey, loginKey } from "../utils/rate-limit";
@@ -30,5 +30,8 @@ router.post("/logout", logout);
 // session cookie at all the honest answer is "nobody", not an error — a 401 here
 // shows up red in the console of every visitor who simply hasn't signed in yet.
 router.get("/me", (req, res, next) => (req.cookies?.token ? next() : res.json({ user: null })), authenticate, getMe);
+
+// Combined roles (D16): switch the session to another role the person holds.
+router.post("/switch-role", authenticate, switchRole);
 
 export default router;

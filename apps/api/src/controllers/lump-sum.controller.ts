@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { holdsRole } from "../utils/roles";
 import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { csmMayOpen } from "../utils/client-owner";
@@ -127,8 +128,8 @@ export const askLumpSum = async (req: Request, res: Response) => {
 
     const csmId = isAdmin ? d.csm_user_id : user.id;
     if (!csmId) return res.status(400).json({ message: "Pick the CSM this order is for." });
-    const csm = await prisma.user.findUnique({ where: { id: csmId }, select: { id: true, name: true, role: true, is_active: true } });
-    if (csm?.role !== "CSM" || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
+    const csm = await prisma.user.findUnique({ where: { id: csmId }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
+    if (!csm || !holdsRole(csm, "CSM") || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
     const notTheirs = await csmMayOpen(prisma, client_name, csm.id, csm.name);
     if (notTheirs) return res.status(400).json({ message: notTheirs });
 

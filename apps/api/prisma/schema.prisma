@@ -108,6 +108,9 @@ model User {
   username             String                @unique
   password             String
   role                 Role
+  /// More roles the person holds (D16). `role` is the main one, where they land at sign-in;
+  /// the header switcher opens each extra role's portal as it is for that role.
+  extra_roles          Role[]                @default([])
   email                String?
   phone                String?
   /// Path of the uploaded picture under the API, with a version so browsers can keep it.

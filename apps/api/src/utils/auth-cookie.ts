@@ -30,12 +30,14 @@ export interface TokenUser {
   username: string;
   name: string;
   role: string;
+  /** The role picked in the header switcher (D16); left out means the main role. */
+  active_role?: string | null;
 }
 
 /** Sign a session token for `user` and set it as the auth cookie. Returns the token. */
 export function issueAuthCookie(res: Response, user: TokenUser): string {
   const token = jwt.sign(
-    { id: user.id, username: user.username, name: user.name, role: user.role },
+    { id: user.id, username: user.username, name: user.name, role: user.role, ...(user.active_role ? { active_role: user.active_role } : {}) },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN as any },
   );

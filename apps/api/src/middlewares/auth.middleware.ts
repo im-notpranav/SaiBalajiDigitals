@@ -2,12 +2,18 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "../utils/prisma";
 import { JWT_SECRET, NODE_ENV } from "../utils/config";
+import { rolesOf } from "../utils/roles";
 
 export interface AuthUser {
   id: number;
   username: string;
   name: string;
+  /** The role this request acts in: the main role, or an extra one picked in the switcher (D16). */
   role: string;
+  /** The person's main role, where they land at sign-in. */
+  main_role: string;
+  /** Every role the person holds, main role first. */
+  roles: string[];
   is_super_admin: boolean;
 }
 
@@ -26,7 +32,7 @@ declare global {
  */
 const USER_CACHE_MS = NODE_ENV === "test" ? 0 : 15_000;
 const recentUsers = new Map<number, {
-  user: { id: number; username: string; name: string; role: string; is_active: boolean; is_super_admin: boolean; password_changed_at: Date | null };
+  user: { id: number; username: string; name: string; role: string; extra_roles: string[]; is_active: boolean; is_super_admin: boolean; password_changed_at: Date | null };
   until: number;
 }>();
 
@@ -37,7 +43,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
   }
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as AuthUser & { iat?: number };
+    const payload = jwt.verify(token, JWT_SECRET) as { id: number; active_role?: string; iat?: number };
 
     // Re-validate against the database: ensure user is still active and role hasn't changed
     const recent = recentUsers.get(payload.id);
@@ -45,7 +51,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     if (!dbUser) {
       dbUser = await prisma.user.findUnique({
         where: { id: payload.id },
-        select: { id: true, username: true, name: true, role: true, is_active: true, is_super_admin: true, password_changed_at: true },
+        select: { id: true, username: true, name: true, role: true, extra_roles: true, is_active: true, is_super_admin: true, password_changed_at: true },
       });
       if (dbUser && USER_CACHE_MS > 0) recentUsers.set(payload.id, { user: dbUser, until: Date.now() + USER_CACHE_MS });
     }
@@ -63,8 +69,11 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       return res.status(401).json({ message: "Session expired. Please log in again." });
     }
 
-    // Use live DB role, not the (possibly stale) JWT role
-    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role: dbUser.role, is_super_admin: dbUser.is_super_admin };
+    // Use the live DB roles, not the (possibly stale) JWT. The token only says which of the
+    // person's roles they switched to (D16); a role since taken away falls back to the main one.
+    const roles = rolesOf(dbUser);
+    const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
+    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: dbUser.is_super_admin };
     next();
   } catch (err) {
     return res.status(401).json({ message: "Session expired. Please log in again." });

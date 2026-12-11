@@ -4,6 +4,7 @@ import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATU
 import { Request, Response } from "express";
 import { EXPORT_EMAIL_ALLOWED_DOMAINS } from "../utils/config";
 import { prisma } from "../utils/prisma";
+import { holdsRole, withRole } from "../utils/roles";
 import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
@@ -374,8 +375,8 @@ export const startOrder = async (req: Request, res: Response) => {
     const { client_name, csm_user_id, order_no: typedNo } = parseResult.data;
     const user = req.user!;
 
-    const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, is_active: true } });
-    if (csm?.role !== "CSM" || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
+    const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
+    if (!csm || !holdsRole(csm, "CSM") || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
     // Only the client's CSM or backup CSM may hold its orders (D8).
     const notTheirs = await csmMayOpen(prisma, client_name, csm.id, csm.name);
     if (notTheirs) return res.status(400).json({ message: notTheirs });
@@ -2159,7 +2160,7 @@ export const assignOrderItem = async (req: Request, res: Response) => {
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Line item not found" });
 
     if (assigned_to.length > 0) {
-      const staff = await prisma.user.findMany({ where: { id: { in: assigned_to }, role: "PRODUCTION", is_active: true } });
+      const staff = await prisma.user.findMany({ where: { id: { in: assigned_to }, ...withRole("PRODUCTION"), is_active: true } });
       if (staff.length !== assigned_to.length) {
         return res.status(400).json({ message: "Items can only be assigned to active production users." });
       }
@@ -2241,7 +2242,7 @@ export const bulkAssignOrderItems = async (req: Request, res: Response) => {
 
     const userIds = Array.from(new Set(assignments.flatMap((a) => a.user_ids)));
     if (userIds.length > 0) {
-      const staff = await prisma.user.findMany({ where: { id: { in: userIds }, role: "PRODUCTION", is_active: true } });
+      const staff = await prisma.user.findMany({ where: { id: { in: userIds }, ...withRole("PRODUCTION"), is_active: true } });
       if (staff.length !== userIds.length) {
         return res.status(400).json({ message: "Items can only be assigned to active production users." });
       }

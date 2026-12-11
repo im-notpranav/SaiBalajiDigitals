@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Link2, Pencil, Plus, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TableStateRow, errorText } from "@/components/layout/PageStates";
 import { cn } from "@/lib/utils";
@@ -32,6 +35,36 @@ const PAGE = 200;
 
 const PLURAL: Record<MasterKind, string> = { CLIENT: "clients", MEDIA: "media names", LOCATION: "locations" };
 
+type SortKey = "az" | "za" | "new" | "old";
+const SORTS: { value: SortKey; label: string }[] = [
+  { value: "az", label: "Name A to Z" },
+  { value: "za", label: "Name Z to A" },
+  { value: "new", label: "Newest first" },
+  { value: "old", label: "Oldest first" },
+];
+
+/** A small labelled drop-down for the filter bar. */
+function LibrarySelect({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
+  return (
+    <div className="grid gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label={label} className="h-9 w-48"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/** The day an entry was added, as YYYY-MM-DD in India, to compare with the date boxes. */
+const addedDay = (e: MasterEntry) =>
+  e.created_at ? new Date(new Date(e.created_at).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "";
+const addedTime = (e: MasterEntry) => (e.created_at ? new Date(e.created_at).getTime() : 0);
+
 /**
  * One list of the Master Library. The whole list is loaded once and filtered on screen, so
  * search and the Active / Archived switch answer at once.
@@ -41,6 +74,20 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"active" | "archived">("active");
   const [reviewOnly, setReviewOnly] = useState(false);
+  const [sort, setSort] = useState<SortKey>("az");
+  const [csmFilter, setCsmFilter] = useState("all");
+  const [machineFilter, setMachineFilter] = useState("all");
+  const [rateFilter, setRateFilter] = useState("all");
+  const [onHoldOnly, setOnHoldOnly] = useState(false);
+  const [noContactOnly, setNoContactOnly] = useState(false);
+  const [noCodeOnly, setNoCodeOnly] = useState(false);
+  const [addedFrom, setAddedFrom] = useState("");
+  const [addedTo, setAddedTo] = useState("");
+  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || noCodeOnly || !!addedFrom || !!addedTo;
+  const clearFilters = () => {
+    setSort("az"); setCsmFilter("all"); setMachineFilter("all"); setRateFilter("all");
+    setOnHoldOnly(false); setNoContactOnly(false); setNoCodeOnly(false); setAddedFrom(""); setAddedTo("");
+  };
   const [editing, setEditing] = useState<MasterEntry | null>(null);
   const [adding, setAdding] = useState(false);
   const { data, isPending, error, refetch } = useQuery(entriesQuery(kind));
@@ -52,7 +99,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   // Long lists draw in pages, so typing in the search box stays quick on a phone.
   const [limit, setLimit] = useState(PAGE);
   const [filterKey, setFilterKey] = useState("");
-  const key = `${search}|${show}|${reviewOnly}`;
+  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${noCodeOnly}|${addedFrom}|${addedTo}`;
   if (key !== filterKey) {
     setFilterKey(key);
     setLimit(PAGE);
@@ -65,18 +112,39 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       archived: all.filter((e) => !e.is_active).length,
       review: all.filter((e) => e.is_active && e.needs_confirmation).length,
       unlinked: all.filter((e) => e.is_active && !e.csm_user_id && isNamedCsm(e.csm_name)).length,
+      onHold: all.filter((e) => e.is_active && e.on_hold).length,
+      noContact: all.filter((e) => e.is_active && !e.contact_person && !e.contact_number && !e.email).length,
+      noCode: all.filter((e) => e.is_active && !e.code).length,
     }),
     [all],
   );
+  // The CSMs and machines that appear in this list, for the drop-downs.
+  const csmChoices = useMemo(() => {
+    const seen = new Map<number, string>();
+    for (const e of all) for (const c of [e.csmUser, e.backupCsm]) if (c) seen.set(c.id, c.name);
+    return [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ value: String(id), label: name }));
+  }, [all]);
+  const machineChoices = useMemo(() => [...machineName].map(([id, name]) => ({ value: String(id), label: name })), [machineName]);
   const rows = useMemo(
     () =>
       all.filter(
         (e) =>
           (show === "active" ? e.is_active : !e.is_active) &&
           (!reviewOnly || e.needs_confirmation) &&
-          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)),
+          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)) &&
+          // The client's CSM: owner or backup; "open" means no owner at all.
+          (csmFilter === "all" || (csmFilter === "open" ? !e.csm_user_id : e.csm_user_id === Number(csmFilter) || e.backup_csm_user_id === Number(csmFilter))) &&
+          (!onHoldOnly || !!e.on_hold) &&
+          (!noContactOnly || (!e.contact_person && !e.contact_number && !e.email)) &&
+          (!noCodeOnly || !e.code) &&
+          (machineFilter === "all" || (machineFilter === "none" ? !e.default_machine_id : e.default_machine_id === Number(machineFilter))) &&
+          (rateFilter === "all" || (rateFilter === "yes" ? (e.rate_cards ?? 0) > 0 : (e.rate_cards ?? 0) === 0)) &&
+          (!addedFrom || addedDay(e) >= addedFrom) &&
+          (!addedTo || addedDay(e) <= addedTo),
+      ).sort((a, b) =>
+        sort === "za" ? b.name.localeCompare(a.name) : sort === "new" ? addedTime(b) - addedTime(a) : sort === "old" ? addedTime(a) - addedTime(b) : a.name.localeCompare(b.name),
       ),
-    [all, show, reviewOnly, search],
+    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, noCodeOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
   );
 
   const link = useMutation({
@@ -160,6 +228,59 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
         )}
       </div>
 
+
+      {/* More ways to narrow the list (3.3): sort, owner, hold, gaps, machine, rate card, date added. */}
+      <div className="surface-panel mb-3 flex flex-wrap items-end gap-2 p-3">
+        <LibrarySelect label="Sort" value={sort} onChange={(v) => setSort(v as SortKey)} options={SORTS} />
+        {isClient && (
+          <LibrarySelect
+            label="CSM"
+            value={csmFilter}
+            onChange={setCsmFilter}
+            options={[{ value: "all", label: "Every CSM" }, { value: "open", label: "Open to all CSMs" }, ...csmChoices]}
+          />
+        )}
+        {isMedia && (
+          <LibrarySelect
+            label="Machine"
+            value={machineFilter}
+            onChange={setMachineFilter}
+            options={[{ value: "all", label: "Every machine" }, { value: "none", label: "No default machine" }, ...machineChoices]}
+          />
+        )}
+        {isMedia && (
+          <LibrarySelect
+            label="Rate card"
+            value={rateFilter}
+            onChange={setRateFilter}
+            options={[{ value: "all", label: "Any" }, { value: "yes", label: "Has a rate card" }, { value: "no", label: "No rate card" }]}
+          />
+        )}
+        <div className="grid gap-1">
+          <Label htmlFor={`${kind}-from`} className="text-xs text-muted-foreground">Added from</Label>
+          <Input id={`${kind}-from`} type="date" value={addedFrom} max={addedTo || undefined} onChange={(e) => setAddedFrom(e.target.value)} className="h-9 w-40" />
+        </div>
+        <div className="grid gap-1">
+          <Label htmlFor={`${kind}-to`} className="text-xs text-muted-foreground">Added to</Label>
+          <Input id={`${kind}-to`} type="date" value={addedTo} min={addedFrom || undefined} onChange={(e) => setAddedTo(e.target.value)} className="h-9 w-40" />
+        </div>
+        {isClient && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+            <FilterPill tone="warning" active={onHoldOnly} onClick={() => setOnHoldOnly((v) => !v)} count={data ? counts.onHold : undefined}>On hold</FilterPill>
+            <FilterPill active={noContactOnly} onClick={() => setNoContactOnly((v) => !v)} count={data ? counts.noContact : undefined}>No contact</FilterPill>
+            <FilterPill active={noCodeOnly} onClick={() => setNoCodeOnly((v) => !v)} count={data ? counts.noCode : undefined}>No code</FilterPill>
+          </div>
+        )}
+        {moreFilters && (
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        )}
+        <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto" aria-live="polite">
+          {data ? `${rows.length} shown` : ""}
+        </span>
+      </div>
+
       <div className="surface-panel overflow-hidden">
         <Table>
           <TableHeader>
@@ -198,6 +319,11 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       <span className="font-medium text-foreground">{e.name}</span>
                       {isLocation && e.needs_confirmation && e.is_active && <ReviewBadge />}
                       {!e.is_active && <ArchivedBadge />}
+                      {isClient && e.is_active && e.on_hold && (
+                        <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning" title="New orders are stopped: an open order or an unpaid bill is past its limit.">
+                          On hold
+                        </span>
+                      )}
                     </div>
                     {/* On a phone the other columns fold under the name. */}
                     <div className="mt-0.5 text-xs text-muted-foreground sm:hidden">

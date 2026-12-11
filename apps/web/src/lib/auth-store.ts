@@ -16,7 +16,12 @@ export interface AuthUser {
   id: number;
   name: string;
   username: string;
+  /** The role the session acts in now: the main role, or one picked in the switcher (D16). */
   role: UserRole;
+  /** Where the person lands at sign-in. */
+  main_role?: UserRole;
+  /** Every role the person holds, main role first. More than one shows the role switcher. */
+  roles?: UserRole[];
   email?: string | null;
   phone?: string | null;
   /** Turned off WhatsApp messages (in-app notifications still arrive). */
@@ -51,6 +56,13 @@ const logout = async () => {
   await setSignedInUser(null);
 };
 
+/** Moves the session to another of the person's roles. Everything cached goes, as on a new sign-in. */
+const switchRole = async (role: UserRole): Promise<AuthUser> => {
+  const user: AuthUser = await authApi.switchRole(role);
+  await setSignedInUser(user);
+  return user;
+};
+
 export const roleHome: Record<UserRole, string> = {
   CSM: "/employee/dashboard",
   PRODUCTION: "/production/dashboard",
@@ -74,7 +86,7 @@ export const useAuth = () => {
     staleTime: 5 * 60_000,
   });
 
-  return { user: data ?? null, login, logout, isLoading };
+  return { user: data ?? null, login, logout, switchRole, isLoading };
 };
 
 /** Where to send a user after sign-in: the page they were sent away from, if it is a

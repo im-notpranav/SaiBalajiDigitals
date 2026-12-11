@@ -7,7 +7,12 @@ export const photoSrc = (url?: string | null) =>
   url ? (url.startsWith("/") ? `${apiClient.defaults.baseURL}${url}` : url) : undefined;
 
 /** A row on the Users page: the account plus the CSM codes linked to it, in code order. */
-export type UserRow = AppUser & { csmCodes?: Array<{ id: number; code: string; is_active: boolean }>; emp_code?: string | null };
+export type UserRow = AppUser & {
+  csmCodes?: Array<{ id: number; code: string; is_active: boolean }>;
+  emp_code?: string | null;
+  /** More roles the person holds besides the main one (D16). */
+  extra_roles?: string[];
+};
 
 /** Every account except permanently deleted ones. */
 export async function fetchUsers() {
@@ -27,6 +32,8 @@ export async function createUser(data: {
   username: string;
   password: string;
   role: UserRole;
+  /** More roles the person holds (D16). */
+  extra_roles?: string[];
   phone: string;
   email: string;
   /** Required when the role is CSM; separate from the employee code. */
@@ -91,6 +98,8 @@ export async function updateUser(
     name: string;
     username: string;
     role: string;
+    /** More roles the person holds (D16). An empty list removes them. */
+    extra_roles?: string[];
     phone: string;
     email: string;
     whatsapp_opt_out?: boolean;

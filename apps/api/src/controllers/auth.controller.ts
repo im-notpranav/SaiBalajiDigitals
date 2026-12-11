@@ -6,6 +6,7 @@ import { issueAuthCookie, clearAuthCookie } from "../utils/auth-cookie";
 
 import { loginSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { rolesOf, sessionUserOf } from "../utils/roles";
 
 /**
  * A throwaway hash compared against when the username is unknown, so a missing account costs the
@@ -55,18 +56,20 @@ export const login = async (req: Request, res: Response) => {
 
     issueAuthCookie(res, user);
 
+    // Sign-in always starts in the main role; the switcher moves to the others (D16).
     return res.status(200).json({
-      user: {
+      user: sessionUserOf({
         id: user.id,
         name: user.name,
         username: user.username,
         role: user.role,
+        extra_roles: user.extra_roles,
         email: user.email,
         phone: user.phone,
         whatsapp_opt_out: user.whatsapp_opt_out,
         photo_url: user.photo_url,
         is_super_admin: user.is_super_admin,
-      }
+      }),
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -88,6 +91,7 @@ export const getMe = async (req: Request, res: Response) => {
         name: true,
         username: true,
         role: true,
+        extra_roles: true,
         email: true,
         phone: true,
         whatsapp_opt_out: true,
@@ -96,8 +100,30 @@ export const getMe = async (req: Request, res: Response) => {
       }
     });
     if (!user) return res.status(404).json({ message: "User not found" });
-    return res.status(200).json({ user });
+    return res.status(200).json({ user: sessionUserOf(user, req.user!.role) });
   } catch (error) {
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * POST /api/auth/switch-role — moves the session to another of the person's roles (D16). The
+ * cookie is issued again with the picked role; every request after it acts in that role, so each
+ * portal works exactly as it does for someone who holds only that role.
+ */
+export const switchRole = async (req: Request, res: Response) => {
+  try {
+    const wanted = typeof req.body?.role === "string" ? req.body.role : "";
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true },
+    });
+    if (!user) return res.status(404).json({ message: "User not found" });
+    if (!rolesOf(user).includes(wanted)) return res.status(403).json({ message: "You do not hold that role." });
+    issueAuthCookie(res, { ...user, active_role: wanted === user.role ? null : wanted });
+    return res.status(200).json({ user: sessionUserOf(user, wanted) });
+  } catch (error) {
+    console.error("Switch role error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

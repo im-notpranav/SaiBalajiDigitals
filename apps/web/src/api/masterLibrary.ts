@@ -52,6 +52,11 @@ export interface MasterEntry {
   credit_days?: number;
   /** Media only: the machine new lines of it queue on. */
   default_machine_id?: number | null;
+  /** Media only: active rate cards for it. */
+  rate_cards?: number;
+  /** Clients only: new orders are stopped right now (open order or unpaid bill too old). */
+  on_hold?: boolean;
+  created_at?: string;
   /** Locations only. */
   state?: string | null;
   locality?: Locality;

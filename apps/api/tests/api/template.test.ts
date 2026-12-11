@@ -76,7 +76,8 @@ describe("reading the order sheet", () => {
     const wb = xlsx.read(buildOrderTemplate(), { type: "buffer" });
     expect(wb.SheetNames[0]).toBe("Orders");
     const sheet = wb.Sheets.Orders!;
-    expect(xlsx.utils.sheet_to_json<string[]>(sheet, { header: 1 })[0]).toEqual(ORDER_TEMPLATE_HEADER);
+    // The template adds the optional Remark and Reason columns after the company's headings (D20).
+    expect(xlsx.utils.sheet_to_json<string[]>(sheet, { header: 1 })[0]).toEqual([...ORDER_TEMPLATE_HEADER, "Remark", "Reason"]);
     expect(sheet.K2.f).toContain("H2*I2*J2/144");
     expect(parseOrderTemplate(buildOrderTemplate()).fileError).toContain("no order rows");
   });

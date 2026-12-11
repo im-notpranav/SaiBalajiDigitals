@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { holdsRole, withRole } from "../utils/roles";
 import { notifyRole } from "../services/notifications.service";
 import { serializeDecimals } from "../utils/serialize";
 
@@ -94,7 +95,7 @@ export const machineSetup = async (_req: Request, res: Response) => {
       prisma.machine.findMany({ orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
       prisma.media.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, is_active: true, default_machine_id: true } }),
       prisma.user.findMany({
-        where: { role: "PRODUCTION", deleted_at: null },
+        where: { ...withRole("PRODUCTION"), deleted_at: null },
         orderBy: { name: "asc" },
         select: { id: true, name: true, username: true, is_active: true, machine_id: true },
       }),
@@ -128,7 +129,7 @@ export const setOperatorMachine = async (req: Request, res: Response) => {
     const parsed = machineIdSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Pick a machine." });
     const op = await prisma.user.findUnique({ where: { id } });
-    if (!op || op.role !== "PRODUCTION") return res.status(404).json({ message: "Operator not found." });
+    if (!op || !holdsRole(op, "PRODUCTION")) return res.status(404).json({ message: "Operator not found." });
     if (parsed.data.machine_id && !(await prisma.machine.findUnique({ where: { id: parsed.data.machine_id } }))) {
       return res.status(400).json({ message: "Machine not found." });
     }
@@ -312,7 +313,7 @@ export const machineBoard = async (_req: Request, res: Response) => {
     const [machines, operators, lines] = await Promise.all([
       prisma.machine.findMany({ where: { is_active: true }, orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
       prisma.user.findMany({
-        where: { role: "PRODUCTION", is_active: true, deleted_at: null },
+        where: { ...withRole("PRODUCTION"), is_active: true, deleted_at: null },
         orderBy: { name: "asc" },
         select: { id: true, name: true, machine_id: true },
       }),

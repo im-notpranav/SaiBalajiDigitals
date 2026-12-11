@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { holdsRole, withRole } from "../utils/roles";
+import { clientsOnHold } from "../utils/order-blocks";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { matchCsm } from "../utils/client-owner";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
@@ -135,9 +137,10 @@ const CLIENT_SELECT = {
   pending_block_days: true,
   payment_block_days: true,
   credit_days: true,
+  created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, default_machine_id: true } as const;
-const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, default_machine_id: true } as const;
+const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBD001, SBD002, ...: the next free ones after the highest in use. */
 async function nextClientCodes(db: Db, count: number, taken: Iterable<string> = []): Promise<string[]> {
@@ -174,8 +177,8 @@ async function resolveCsmIds(
 ) {
   const out: { csm_user_id?: number | null; backup_csm_user_id?: number | null; csm_name?: string | null } = {};
   const activeCsm = async (id: number, what: string) => {
-    const u = await db.user.findUnique({ where: { id }, select: { id: true, name: true, role: true, is_active: true } });
-    if (!u || u.role !== "CSM" || !u.is_active) throw new HttpError(400, `Pick an active CSM as the ${what}.`);
+    const u = await db.user.findUnique({ where: { id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
+    if (!u || !holdsRole(u, "CSM") || !u.is_active) throw new HttpError(400, `Pick an active CSM as the ${what}.`);
     return u;
   };
   if (d.csm_user_id !== undefined) {
@@ -186,7 +189,7 @@ async function resolveCsmIds(
       out.csm_name = u.name;
     }
   } else if (d.csm_name !== undefined) {
-    const csms = await db.user.findMany({ where: { role: "CSM", is_active: true }, select: { id: true, name: true, username: true } });
+    const csms = await db.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true, username: true } });
     out.csm_user_id = matchCsm(d.csm_name, csms) ?? null;
   }
   if (d.backup_csm_user_id !== undefined) {
@@ -206,7 +209,7 @@ async function resolveCsmIds(
 async function linkCsmNames(db: Db, where: Prisma.ClientWhereInput) {
   const [clients, csms] = await Promise.all([
     db.client.findMany({ where: { ...where, csm_name: { not: null } }, select: { id: true, csm_name: true, csm_user_id: true } }),
-    db.user.findMany({ where: { role: "CSM", is_active: true }, select: { id: true, name: true, username: true } }),
+    db.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true, username: true } }),
   ]);
   let linked = 0;
   let open = 0;
@@ -352,6 +355,9 @@ async function assertCodeFree(tx: Db, code: string | null | undefined, exceptId?
 /**
  * GET /api/master-library/:kind (clients | media | locations)
  * ?q= search · ?status=active|archived|all (default all) · ?review=true (locations needing review)
+ *
+ * For the screen's filters, clients also carry `on_hold` (new orders stopped now) and media carry
+ * `rate_cards` (active rate cards for it).
  */
 export const listEntries = async (req: Request, res: Response) => {
   try {
@@ -365,6 +371,15 @@ export const listEntries = async (req: Request, res: Response) => {
         (!review || e.needs_confirmation) &&
         (!q || `${e.name} ${e.code ?? ""} ${e.district ?? ""}`.toLowerCase().includes(q)),
     );
+    if (kind === "CLIENT") {
+      const held = await clientsOnHold();
+      return res.status(200).json({ entries: entries.map((e) => ({ ...e, on_hold: held.has(e.id) })) });
+    }
+    if (kind === "MEDIA") {
+      const cards = await prisma.rateCard.groupBy({ by: ["media_id"], where: { status: "ACTIVE" }, _count: { _all: true } });
+      const count = new Map(cards.map((c) => [c.media_id, c._count._all]));
+      return res.status(200).json({ entries: entries.map((e) => ({ ...e, rate_cards: count.get(e.id) ?? 0 })) });
+    }
     return res.status(200).json({ entries });
   } catch (err) {
     return fail(res, err);

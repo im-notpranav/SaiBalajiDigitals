@@ -28,6 +28,7 @@ import {
 } from "@/api/nameRequests";
 import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
+import { remarkLabel } from "@/lib/constants";
 import { RequestNameDialog } from "./AutocompleteComboboxes";
 
 const dayLabel = (d: string) => {
@@ -364,6 +365,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                           <TableHead className="text-right">SFT</TableHead>
                           <TableHead className="text-right">Rate</TableHead>
                           <TableHead className="text-right">Amount</TableHead>
+                          <TableHead>Remark</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -379,6 +381,9 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                               <TableCell className="text-right">{it.total_sft.toFixed(2)}</TableCell>
                               <TableCell className="text-right">{it.rate}</TableCell>
                               <TableCell className="text-right">{inr(it.amount)}</TableCell>
+                              <TableCell className="text-muted-foreground">
+                                {it.remarks ? `${remarkLabel(it.remarks as Parameters<typeof remarkLabel>[0])}${it.remarks_other_text ? `: ${it.remarks_other_text}` : ""}` : "—"}
+                              </TableCell>
                             </TableRow>
                           )),
                         )}

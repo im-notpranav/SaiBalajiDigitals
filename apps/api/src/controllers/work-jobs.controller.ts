@@ -3,7 +3,7 @@ import type { Prisma, WorkJobStatus } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { csmJobSchema, routePlanSchema, workJobSchema, workJobStatusSchema, myJobStatusSchema, sendBackJobSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { FIELD_ROLES, isFieldRole } from "../utils/roles";
+import { FIELD_ROLES, holdsRole, isFieldRole, withRole } from "../utils/roles";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { queueWhatsAppAfter } from "../services/whatsapp/outbox";
 import {
@@ -208,12 +208,12 @@ async function resolveJobInput(
   // The CSM chosen on the form, else the CSM who raised the order.
   let csmUserId = input.csm_user_id ?? null;
   if (!csmUserId && order?.created_by) {
-    const creator = await tx.user.findUnique({ where: { id: order.created_by }, select: { role: true } });
-    if (creator?.role === "CSM") csmUserId = order.created_by;
+    const creator = await tx.user.findUnique({ where: { id: order.created_by }, select: { role: true, extra_roles: true } });
+    if (creator && holdsRole(creator, "CSM")) csmUserId = order.created_by;
   }
   if (!csmUserId) throw new HttpError(400, "Pick the CSM for this job.");
-  const csm = await tx.user.findUnique({ where: { id: csmUserId }, select: { role: true, is_active: true } });
-  if (csm?.role !== "CSM" || !csm.is_active) throw new HttpError(400, "Pick an active CSM.");
+  const csm = await tx.user.findUnique({ where: { id: csmUserId }, select: { role: true, extra_roles: true, is_active: true } });
+  if (!csm || !holdsRole(csm, "CSM") || !csm.is_active) throw new HttpError(400, "Pick an active CSM.");
   const ownCode = await tx.csmCode.findFirst({ where: { user_id: csmUserId, kind: "CSM", is_active: true }, orderBy: { code: "asc" } });
 
   if (input.csm2_code_id) {
@@ -758,7 +758,7 @@ const staffSelect = { id: true, name: true, role: true, phone: true, emp_code: t
 /** Active CSMs, for the job form's dropdown. */
 export const csmOptions = async (_req: Request, res: Response) => {
   try {
-    const csms = await prisma.user.findMany({ where: { role: "CSM", is_active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+    const csms = await prisma.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
     return res.status(200).json({ csms });
   } catch (err) {
     return sendError(res, err);

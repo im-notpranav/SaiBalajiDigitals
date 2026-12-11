@@ -12,6 +12,7 @@ import { OPEN_STATUSES } from "../utils/order-status";
 
 import { createUserSchema, updateMeSchema, updateUserSchema, resetPasswordSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { holdsRole, sessionUserOf, withAnyRole, withRole } from "../utils/roles";
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -33,7 +34,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const users = await prisma.user.findMany({
       where: { deleted_at: null },
       select: {
-        id: true, name: true, username: true, role: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
+        id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
         is_super_admin: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,
         // Only live codes: a removed code that jobs still carry stays linked but switched off.
         csmCodes: { where: { is_active: true }, select: { id: true, code: true, is_active: true }, orderBy: { code: "asc" } },
@@ -52,7 +53,7 @@ export const getUsers = async (req: Request, res: Response) => {
 export const getProductionStaff = async (_req: Request, res: Response) => {
   try {
     const users = await prisma.user.findMany({
-      where: { role: "PRODUCTION", is_active: true, deleted_at: null },
+      where: { ...withRole("PRODUCTION"), is_active: true, deleted_at: null },
       select: { id: true, name: true, username: true },
       orderBy: { name: "asc" },
     });
@@ -135,6 +136,7 @@ export const createUser = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
     const { name, username, password, role, phone, email, csm_code } = parseResult.data;
+    const extra_roles = [...new Set(parseResult.data.extra_roles ?? [])].filter((r) => r !== role);
 
     const clash = await prisma.user.findFirst({
       where: { username: { equals: username, mode: "insensitive" } },
@@ -153,12 +155,13 @@ export const createUser = async (req: Request, res: Response) => {
           username,
           password: hashedPassword,
           role: role as any,
+          extra_roles: extra_roles as any,
           phone,
           email,
         },
-        select: { id: true, name: true, username: true, role: true, phone: true, email: true },
+        select: { id: true, name: true, username: true, role: true, extra_roles: true, phone: true, email: true },
       });
-      if (role === "CSM" && csm_code) await linkCsmCode(tx, created.id, csm_code);
+      if (holdsRole(created, "CSM") && csm_code) await linkCsmCode(tx, created.id, csm_code);
       return created;
     });
 
@@ -185,7 +188,7 @@ const ESSENTIAL_ROLES: Record<string, string> = {
 async function lastHolderBlock(userId: number): Promise<string | null> {
   const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, is_active: true } });
   if (!target || !target.is_active || !ESSENTIAL_ROLES[target.role]) return null;
-  const others = await prisma.user.count({ where: { role: target.role, is_active: true, id: { not: userId } } });
+  const others = await prisma.user.count({ where: { ...withRole(target.role), is_active: true, id: { not: userId } } });
   if (others > 0) return null;
   const label = ESSENTIAL_ROLES[target.role];
   return `This is the only active ${label}. Add or activate another ${label} first.`;
@@ -337,14 +340,14 @@ export const updateMe = async (req: Request, res: Response) => {
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: updateData,
-      select: { id: true, name: true, username: true, role: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true },
+      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true },
     });
 
     // Re-issue the cookie so a self password change (which bumps password_changed_at) keeps
-    // this session alive while revoking the person's other tokens.
-    issueAuthCookie(res, updatedUser);
+    // this session alive while revoking the person's other tokens. It keeps the role they act in.
+    issueAuthCookie(res, { ...updatedUser, active_role: req.user!.role });
 
-    return res.status(200).json(updatedUser);
+    return res.status(200).json(sessionUserOf(updatedUser, req.user!.role));
   } catch (err) {
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -523,6 +526,7 @@ export const updateUser = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     }
     const { name, username, role, phone, email, whatsapp_opt_out, csm_code, replace_csm_code, emp_code } = parsed.data;
+    const extra_roles = parsed.data.extra_roles === undefined ? undefined : [...new Set(parsed.data.extra_roles)].filter((r) => r !== role);
 
     // Only super admin can change usernames
     const targetUser = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, deleted_at: true } });
@@ -558,16 +562,17 @@ export const updateUser = async (req: Request, res: Response) => {
           name,
           ...(username ? { username } : {}),
           role: role as any,
+          ...(extra_roles !== undefined ? { extra_roles: extra_roles as any } : {}),
           phone,
           email,
           ...(whatsapp_opt_out !== undefined ? { whatsapp_opt_out } : {}),
           // Sent as null to clear it; left out to keep it.
           ...(emp_code !== undefined ? { emp_code: emp_code || null } : {}),
         },
-        select: { id: true, name: true, username: true, role: true, is_active: true, phone: true, email: true, whatsapp_opt_out: true, emp_code: true },
+        select: { id: true, name: true, username: true, role: true, extra_roles: true, is_active: true, phone: true, email: true, whatsapp_opt_out: true, emp_code: true },
       });
       // Optional on edit: CSMs made before codes were asked for still save without one.
-      if (role === "CSM" && csm_code) {
+      if (holdsRole(saved, "CSM") && csm_code) {
         await linkCsmCode(tx, id, csm_code);
         // A change, not an addition: the old code is let go (see releaseCsmCode).
         if (replace_csm_code && replace_csm_code !== csm_code) await releaseCsmCode(tx, id, replace_csm_code);
@@ -599,7 +604,7 @@ export const updateUser = async (req: Request, res: Response) => {
 export const getCsmDirectory = async (_req: Request, res: Response) => {
   try {
     const users = await prisma.user.findMany({
-      where: { role: { in: ["CSM", "ADMIN"] } },
+      where: withAnyRole(["CSM", "ADMIN"]),
       select: {
         id: true,
         name: true,
