@@ -316,6 +316,8 @@ export function RoutePlanForm() {
       const n = saved.jobs.length;
       toast.success(`Route plan saved: ${n} ${n === 1 ? "stop" : "stops"} on ${formatJobDates(date, date)}. The team has been told.`);
       qc.invalidateQueries({ queryKey: ["work-jobs"] });
+      // The tracker and its "Ready, no team yet" list count the order's open jobs.
+      qc.invalidateQueries({ queryKey: ["production-tracker"] });
       reset();
     },
     onError: (err: unknown) => {

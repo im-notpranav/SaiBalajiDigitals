@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { JobDialog } from "./JobDialog";
+import { ReadyToAssign } from "./ReadyToAssign";
 import { usePrefetchJobLookups } from "./jobLookups";
 import { JobDetailDialog } from "./JobDetailDialog";
 import { CsmJobEditDialog } from "./CsmJobEditDialog";
@@ -63,7 +64,12 @@ const ROLE_FILTERS: [RoleFilter, string][] = [
   ["HELPER", "Helpers"],
   ["DRIVER", "Drivers"],
 ];
-type DialogState = { job: WorkJob | null; date?: string; members?: number[] } | null;
+type DialogState = {
+  job: WorkJob | null;
+  date?: string;
+  members?: number[];
+  orderNo?: string;
+} | null;
 
 /** The grid's query for each mode. Keys sit under the prefix each mode's saves invalidate. */
 const gridQuery = (mode: AllocationMode, from: string, days: number) =>
@@ -241,6 +247,10 @@ export function WeeklyGridView({ mode }: { mode: AllocationMode }) {
         </div>
       </div>
 
+      {manage && (
+        <ReadyToAssign onAssign={(orderNo) => setDialog({ job: null, date: selected, orderNo })} />
+      )}
+
       {isLoading ? (
         <LoadingState label={field ? "Loading your week…" : "Loading the grid…"} />
       ) : !data ? (
@@ -304,6 +314,7 @@ export function WeeklyGridView({ mode }: { mode: AllocationMode }) {
             job={dialog?.job}
             defaultDate={dialog?.date}
             defaultMemberIds={dialog?.members}
+            defaultOrderNo={dialog?.orderNo}
             onClose={() => setDialog(null)}
           />
         </>

@@ -266,6 +266,8 @@ export interface OrderOption {
   creator_name: string | null;
   stores: JobStore[];
   csm_code: { id: number; code: string } | null;
+  /** The listed area one of its store locations names, or null when none matches. */
+  area?: { name: string; locality: AreaLocality; district: string | null } | null;
 }
 
 export interface StaffBrief {

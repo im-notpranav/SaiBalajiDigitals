@@ -1,0 +1,45 @@
+# Change list — 2026-12-12
+
+Status: decided with the owner, nothing built yet. Labels follow the 2026-12-11 role review:
+enum `OPERATION_MANAGER` is shown as **Production Manager**, `PRODUCTION_MANAGER` as
+**Production Executive**.
+
+## A. Production Manager: assign shortcuts and order location
+
+- A1 Quick "Assign team" button on each order row. It opens the job form with the order, its
+  stores and the area already filled in. Pages: Production Tracker (`/admin/tracker`), Daily
+  Board, Weekly Grid.
+- A2 No new grouping feature. The existing Route Plan stays as is.
+- A3 The order dropdown (`OrderPicker` in `components/allocation/JobDialog.tsx`, used by Route
+  Plan and the job form) shows area + district + BC/OBC on each row, e.g. `Kothrud, Pune · BC`.
+  Today the second line shows only `N stores · status · creator`. This helps most for OBC jobs.
+  Area comes from the same store-location rule Route Plan already uses (`areaOf`); the API
+  `/work-jobs/order-options` should return it so the list does not need the area table.
+
+## B. Financial year switch
+
+- B1 The top bar badge (`TopHeader.tsx`, hardcoded `FY 2026-27` today) becomes a picker. It
+  defaults to the current FY (1 April to 31 March).
+- B2 Switching changes everything: orders, dashboards, reports, bills, payments, field jobs.
+- B3 An order belongs to the FY of its order number: ORD25xxxx is FY 2025-26, ORD26xxxx is
+  FY 2026-27. Bills, payments and jobs go by their own date.
+- B4 Open orders from an old FY also show in the current FY lists, tagged e.g. `FY 25-26`,
+  until they are closed. They still show in their own year.
+- B5 Old years follow normal permissions. Staff can keep working on old orders. New orders
+  always get the current year's number.
+- B6 All office roles see the picker. Field staff (PASTER, HELPER, DRIVER) do not.
+
+## C. New role: Operations Head (overseer)
+
+- C1 New enum key (not `OPERATION_MANAGER`, which is the Production Manager). Label
+  "Operations Head". Needs a DB migration for the enum value.
+- C2 View only. No approve, reject, assign, edit or delete anywhere. Enforce on the API, not
+  only by hiding buttons.
+- C3 Sees all money, as Admin does.
+- C4 Own overview dashboard with: order pipeline by stage plus stuck/late orders; money
+  (billed vs collected, overdue, pending payment requests and payouts); field work today
+  (teams out, jobs started/done/on hold, leave, overtime); approvals waiting with Admin, CCM and
+  Accounts, with age. Each tile links into a read-only page.
+- C5 May also: export and download (reports, Excel, bills, photos); add remarks on orders and
+  jobs (no status change); receive copies of key alerts; view Audit Logs.
+- C6 Setup pages: sees the user list and roles only. Settings, Masters and WhatsApp stay hidden.

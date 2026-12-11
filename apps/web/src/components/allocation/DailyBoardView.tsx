@@ -20,6 +20,7 @@ import { KpiCard } from "@/components/kpi/KpiCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { JobDialog } from "./JobDialog";
+import { ReadyToAssign } from "./ReadyToAssign";
 import { usePrefetchJobLookups } from "./jobLookups";
 import { JobDetailDialog } from "./JobDetailDialog";
 import { CsmJobEditDialog } from "./CsmJobEditDialog";
@@ -62,7 +63,7 @@ export function DailyBoardView({
   const manage = mode === "manage";
   const today = todayIST();
   const [date, setDate] = useState(initialDate ?? today);
-  const [dialog, setDialog] = useState<{ job: WorkJob | null } | null>(null);
+  const [dialog, setDialog] = useState<{ job: WorkJob | null; orderNo?: string } | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   const [csmEditing, setCsmEditing] = useState<WorkJob | null>(null);
   usePrefetchJobLookups(manage);
@@ -130,6 +131,8 @@ export function DailyBoardView({
           </Button>
         )}
       </div>
+
+      {manage && <ReadyToAssign onAssign={(orderNo) => setDialog({ job: null, orderNo })} />}
 
       <div
         aria-busy={isPlaceholderData}
@@ -358,6 +361,7 @@ export function DailyBoardView({
           open={!!dialog}
           job={dialog?.job}
           defaultDate={date}
+          defaultOrderNo={dialog?.orderNo}
           onClose={() => setDialog(null)}
         />
       ) : (

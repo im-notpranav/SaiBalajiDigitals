@@ -208,12 +208,15 @@ export function JobDialog({
           ? f.order.id === preset.id
             ? { ...f, csm_user_id: f.csm_user_id ?? csmOfOrder(preset.created_by, null) }
             : f
-          : {
-              ...f,
-              order: preset,
-              store_ids: preset.stores.length === 1 ? [preset.stores[0].id] : [],
-              csm_user_id: csmOfOrder(preset.created_by, f.csm_user_id),
-            },
+          : withOrderArea(
+              {
+                ...f,
+                order: preset,
+                store_ids: preset.stores.length === 1 ? [preset.stores[0].id] : [],
+                csm_user_id: csmOfOrder(preset.created_by, f.csm_user_id),
+              },
+              preset,
+            ),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- csmOfOrder only reads csmData
   }, [editOrder, job, open, defaultOrderNo, csmData]);
@@ -308,6 +311,8 @@ export function JobDialog({
             : `Job${on} saved. No team yet.`,
       );
       qc.invalidateQueries({ queryKey: ["work-jobs"] });
+      // The tracker and its "Ready, no team yet" list count the order's open jobs.
+      qc.invalidateQueries({ queryKey: ["production-tracker"] });
       onClose();
     },
     onError: (err: unknown) => {
@@ -390,12 +395,17 @@ export function JobDialog({
     );
 
   const changeOrder = (o: OrderOption | null) =>
-    setForm((f) => ({
-      ...f,
-      order: o,
-      store_ids: o?.stores.length === 1 ? [o.stores[0].id] : [],
-      csm_user_id: o ? csmOfOrder(o.created_by, f.csm_user_id) : f.csm_user_id,
-    }));
+    setForm((f) =>
+      withOrderArea(
+        {
+          ...f,
+          order: o,
+          store_ids: o?.stores.length === 1 ? [o.stores[0].id] : [],
+          csm_user_id: o ? csmOfOrder(o.created_by, f.csm_user_id) : f.csm_user_id,
+        },
+        o,
+      ),
+    );
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -737,6 +747,26 @@ export function JobDialog({
 // Pickers
 // ---------------------------------------------------------------------------
 
+/**
+ * Where an order is, short enough for one line of the picker: "Kothrud, Pune · BC" from its
+ * listed area, else the first store location as typed, else "No location".
+ */
+function orderPlace(o: Pick<OrderOption, "area" | "stores">): string {
+  if (o.area) {
+    const { name, district, locality } = o.area;
+    const where =
+      district && district.trim().toLowerCase() !== name.trim().toLowerCase() ? `${name}, ${district}` : name;
+    return `${where} · ${PLACE_LABELS[locality]}`;
+  }
+  return o.stores.map((s) => s.location?.trim()).find(Boolean) ?? "No location";
+}
+
+/** The order's BC / OBC and area for the job form, unless one is already picked by hand. */
+const withOrderArea = <F extends { locality: AreaLocality | null; area_name: string }>(
+  f: F,
+  o: OrderOption | null,
+): F => (o?.area && !f.locality ? { ...f, locality: o.area.locality, area_name: o.area.name } : f);
+
 export function OrderPicker({
   value,
   onChange,
@@ -813,6 +843,8 @@ export function OrderPicker({
                         {o.client_name}
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/80">{orderPlace(o)}</span>
+                        {" · "}
                         {o.stores.length} store{o.stores.length === 1 ? "" : "s"} · {o.status}
                         {o.creator_name ? ` · ${o.creator_name}` : ""}
                       </div>

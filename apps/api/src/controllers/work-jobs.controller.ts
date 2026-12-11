@@ -745,8 +745,29 @@ export const orderOptions = async (req: Request, res: Response) => {
     const codes = await prisma.csmCode.findMany({ where: { user_id: { in: creatorIds }, kind: "CSM", is_active: true }, orderBy: { code: "asc" } });
     const codeFor = new Map<number, { id: number; code: string }>();
     for (const c of codes) if (c.user_id && !codeFor.has(c.user_id)) codeFor.set(c.user_id, { id: c.id, code: c.code });
+    // Each order's area, read from its store locations by the same rule as areaFromStores, so
+    // the picker can say where the order is (BC / OBC, area, district). One query for all.
+    const names = [...new Set(orders.flatMap((o) => o.stores.map((s) => s.location.trim())).filter(Boolean))];
+    const areas = names.length
+      ? await prisma.area.findMany({
+          where: { is_active: true, OR: names.map((n) => ({ name: { equals: n, mode: "insensitive" as const } })) },
+          select: { name: true, locality: true, district: true },
+        })
+      : [];
+    const areaByName = new Map(areas.map((a) => [a.name.trim().toLowerCase(), a]));
+    const areaOf = (stores: { location: string }[]) => {
+      for (const s of stores) {
+        const found = areaByName.get(s.location.trim().toLowerCase());
+        if (found) return found;
+      }
+      return null;
+    };
     return res.status(200).json({
-      orders: orders.map((o) => ({ ...o, csm_code: o.created_by ? (codeFor.get(o.created_by) ?? null) : null })),
+      orders: orders.map((o) => ({
+        ...o,
+        csm_code: o.created_by ? (codeFor.get(o.created_by) ?? null) : null,
+        area: areaOf(o.stores),
+      })),
     });
   } catch (err) {
     return sendError(res, err);

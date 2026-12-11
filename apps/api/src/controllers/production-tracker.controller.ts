@@ -3,6 +3,7 @@ import { prisma } from "../utils/prisma";
 import { STAGE_LABELS, TRACKER_STAGES, orderStage, storeStage, type TrackerStage } from "../utils/tracker-stage";
 
 const DAY_MS = 86_400_000;
+const OPEN_JOB_STATUSES: string[] = ["ASSIGNED", "STARTED", "HOLD"];
 
 /**
  * GET /api/production-tracker — every active order between production start and installation,
@@ -73,6 +74,8 @@ export const productionTracker = async (_req: Request, res: Response) => {
           stores_total: o.stores.length,
           stores_installed: o.stores.length - open.length,
           locations: [...new Set(open.map((s) => s.location))].join(", "),
+          /** Field jobs still to run (assigned, started or on hold), so the page knows who has a team. */
+          open_jobs: o.workJobs.filter((j) => OPEN_JOB_STATUSES.includes(j.status)).length,
         },
       ];
     });
