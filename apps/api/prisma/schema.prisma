@@ -16,6 +16,9 @@ enum Role {
   PRODUCTION_MANAGER
   /// Reviews, pays and closes payment requests.
   COST_CONTROL_MANAGER
+  /// View-only overseer (change list 2026-12-12 C): sees every page and all the money, changes
+  /// and approves nothing. Not the Production Manager, whose key is OPERATION_MANAGER.
+  OPERATIONS_HEAD
   /// Field staff. They log in to see their own jobs and raise payment requests.
   /// "Sub-Paster" / "Ast. Paster" in the old sheets is a HELPER.
   PASTER

@@ -1,5 +1,5 @@
 import { prisma } from "../utils/prisma";
-import { withRole } from "../utils/roles";
+import { withAnyRole, withRole } from "../utils/roles";
 
 /**
  * Where a notification leads, in the same form as the WhatsApp "Open in app" links (/go/...):
@@ -21,9 +21,13 @@ export const notifyUser = async (userId: number, title: string, body: string, ki
   });
 };
 
-/** Everyone active who holds `role`, as their main role or an extra one (D16). */
+/**
+ * Everyone active who holds `role`, as their main role or an extra one (D16). The Operations Head
+ * oversees what the Admin oversees, so every Admin alert reaches them too (change list 2026-12-12 C5).
+ */
 export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "OPERATION_MANAGER" | "COST_CONTROL_MANAGER", title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null) => {
-  const users = await prisma.user.findMany({ where: { ...withRole(role), is_active: true }, select: { id: true } });
+  const who = role === "ADMIN" ? withAnyRole(["ADMIN", "OPERATIONS_HEAD"]) : withRole(role);
+  const users = await prisma.user.findMany({ where: { ...who, is_active: true }, select: { id: true } });
 
   if (users.length === 0) return;
 

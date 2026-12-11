@@ -19,6 +19,19 @@ export async function fetchAdminDashboard() {
   return apiFetch<AdminDashboardData>("/dashboard/admin");
 }
 
+/** The Operations Head's overview (change list 2026-12-12 C4). */
+export interface OpsHeadOverview {
+  pipeline: { status: string; label: string; count: number }[];
+  field_today: { date: string; jobs: { status: string; count: number }[]; people_out: number; on_leave: number };
+  /** What waits on each team, with the oldest item's date (ISO), or null when nothing waits. */
+  queues: { who: string; items: { key: string; label: string; count: number; to: string; oldest: string | null }[] }[];
+  money: { billed_month: number; collected_month: number; overdue_count: number; overdue_total: number; overdue_clients: number };
+}
+
+export async function fetchOpsHeadOverview() {
+  return apiFetch<OpsHeadOverview>("/dashboard/ops-head");
+}
+
 export async function fetchAuditLog(page = 1, limit = 50) {
   return apiFetch<{
     logs: AuditLogEntry[];

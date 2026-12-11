@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_portal/day-sheet")({
 
 const ACTIVITIES = ["Follow-up", "Visit", "Call", "Meeting", "Note", "Other"] as const;
 const FIELD = new Set(["PASTER", "HELPER", "DRIVER"]);
-const VIEW_ALL = new Set(["ADMIN", "OPERATION_MANAGER"]);
+const VIEW_ALL = new Set(["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"]);
 
 interface Entry {
   id: number;

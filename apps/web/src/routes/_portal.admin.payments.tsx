@@ -13,7 +13,8 @@ export const Route = createFileRoute("/_portal/admin/payments")({
 function AdminPayments() {
   const { user } = useAuth();
   // The admin section is shared with the Operation Manager, who has no part in payments.
-  if (user?.role !== "ADMIN") {
+  // The Operations Head sees the Admin's queue; the API offers them no actions on it.
+  if (user?.role !== "ADMIN" && user?.role !== "OPERATIONS_HEAD") {
     return (
       <PageHeader
         title="Payment Requests"

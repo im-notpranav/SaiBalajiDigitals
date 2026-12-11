@@ -79,7 +79,7 @@ function AdminDashboard() {
   const { user } = useAuth();
   // The admin section is shared with the Production Manager, whose home is the tracker. This
   // page's figures are the Admin's alone, and the API refuses them to anyone else.
-  if (user && user.role !== "ADMIN") {
+  if (user && user.role !== "ADMIN" && user.role !== "OPERATIONS_HEAD") {
     return (
       <PageHeader
         title="Dashboard"

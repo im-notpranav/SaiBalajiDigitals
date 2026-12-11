@@ -42,6 +42,7 @@ import { Route as PortalAdminOrdersRouteImport } from './routes/_portal.admin.or
 import { Route as PortalAdminOverdueRouteImport } from './routes/_portal.admin.overdue'
 import { Route as PortalAdminOverdueBillsRouteImport } from './routes/_portal.admin.overdue-bills'
 import { Route as PortalAdminOvertimeRouteImport } from './routes/_portal.admin.overtime'
+import { Route as PortalAdminOverviewRouteImport } from './routes/_portal.admin.overview'
 import { Route as PortalAdminPaymentsRouteImport } from './routes/_portal.admin.payments'
 import { Route as PortalAdminRateCardsRouteImport } from './routes/_portal.admin.rate-cards'
 import { Route as PortalAdminReportsRouteImport } from './routes/_portal.admin.reports'
@@ -256,6 +257,11 @@ const PortalAdminOverdueBillsRoute = PortalAdminOverdueBillsRouteImport.update({
 const PortalAdminOvertimeRoute = PortalAdminOvertimeRouteImport.update({
   id: '/admin/overtime',
   path: '/admin/overtime',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminOverviewRoute = PortalAdminOverviewRouteImport.update({
+  id: '/admin/overview',
+  path: '/admin/overview',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminPaymentsRoute = PortalAdminPaymentsRouteImport.update({
@@ -538,6 +544,7 @@ export interface FileRoutesByFullPath {
   '/admin/overdue': typeof PortalAdminOverdueRoute
   '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
+  '/admin/overview': typeof PortalAdminOverviewRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
   '/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/admin/reports': typeof PortalAdminReportsRoute
@@ -618,6 +625,7 @@ export interface FileRoutesByTo {
   '/admin/overdue': typeof PortalAdminOverdueRoute
   '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
+  '/admin/overview': typeof PortalAdminOverviewRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
   '/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/admin/reports': typeof PortalAdminReportsRoute
@@ -700,6 +708,7 @@ export interface FileRoutesById {
   '/_portal/admin/overdue': typeof PortalAdminOverdueRoute
   '/_portal/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
   '/_portal/admin/overtime': typeof PortalAdminOvertimeRoute
+  '/_portal/admin/overview': typeof PortalAdminOverviewRoute
   '/_portal/admin/payments': typeof PortalAdminPaymentsRoute
   '/_portal/admin/rate-cards': typeof PortalAdminRateCardsRoute
   '/_portal/admin/reports': typeof PortalAdminReportsRoute
@@ -782,6 +791,7 @@ export interface FileRouteTypes {
     | '/admin/overdue'
     | '/admin/overdue-bills'
     | '/admin/overtime'
+    | '/admin/overview'
     | '/admin/payments'
     | '/admin/rate-cards'
     | '/admin/reports'
@@ -862,6 +872,7 @@ export interface FileRouteTypes {
     | '/admin/overdue'
     | '/admin/overdue-bills'
     | '/admin/overtime'
+    | '/admin/overview'
     | '/admin/payments'
     | '/admin/rate-cards'
     | '/admin/reports'
@@ -943,6 +954,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/overdue'
     | '/_portal/admin/overdue-bills'
     | '/_portal/admin/overtime'
+    | '/_portal/admin/overview'
     | '/_portal/admin/payments'
     | '/_portal/admin/rate-cards'
     | '/_portal/admin/reports'
@@ -1229,6 +1241,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/overtime'
       fullPath: '/admin/overtime'
       preLoaderRoute: typeof PortalAdminOvertimeRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/overview': {
+      id: '/_portal/admin/overview'
+      path: '/admin/overview'
+      fullPath: '/admin/overview'
+      preLoaderRoute: typeof PortalAdminOverviewRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/payments': {
@@ -1586,6 +1605,7 @@ interface PortalRouteChildren {
   PortalAdminOverdueRoute: typeof PortalAdminOverdueRoute
   PortalAdminOverdueBillsRoute: typeof PortalAdminOverdueBillsRoute
   PortalAdminOvertimeRoute: typeof PortalAdminOvertimeRoute
+  PortalAdminOverviewRoute: typeof PortalAdminOverviewRoute
   PortalAdminPaymentsRoute: typeof PortalAdminPaymentsRoute
   PortalAdminRateCardsRoute: typeof PortalAdminRateCardsRoute
   PortalAdminReportsRoute: typeof PortalAdminReportsRoute
@@ -1664,6 +1684,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminOverdueRoute: PortalAdminOverdueRoute,
   PortalAdminOverdueBillsRoute: PortalAdminOverdueBillsRoute,
   PortalAdminOvertimeRoute: PortalAdminOvertimeRoute,
+  PortalAdminOverviewRoute: PortalAdminOverviewRoute,
   PortalAdminPaymentsRoute: PortalAdminPaymentsRoute,
   PortalAdminRateCardsRoute: PortalAdminRateCardsRoute,
   PortalAdminReportsRoute: PortalAdminReportsRoute,

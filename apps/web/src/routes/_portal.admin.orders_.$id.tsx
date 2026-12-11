@@ -150,7 +150,7 @@ function OrderDetailAdmin() {
           <OrderLinkedWork
             orderId={data.order.id}
             orderNo={data.order.order_no}
-            showPayments={user?.role === "ADMIN"}
+            showPayments={user?.role === "ADMIN" || user?.role === "OPERATIONS_HEAD"}
           />
         }
       />

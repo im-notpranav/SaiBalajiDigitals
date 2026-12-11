@@ -92,7 +92,8 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 }
 
 type Db = Prisma.TransactionClient | typeof prisma;
-type Actor = { id: number; role: string; name?: string };
+/** `view_only` is the Operations Head, who reads as the Admin but is offered no actions. */
+type Actor = { id: number; role: string; name?: string; view_only?: boolean };
 
 /* ------------------------------------------------------------------ shapes */
 
@@ -172,9 +173,9 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
     closer: r.closer,
     created_at: r.created_at,
     is_mine: r.requested_by === actor.id,
-    actions: availableActions(r, actor, ctx),
+    actions: actor.view_only ? [] : availableActions(r, actor, ctx),
     /** Actions the viewer may take but that wait on something, with the reason. */
-    blocked_actions: blockedActions(r, actor, ctx),
+    blocked_actions: actor.view_only ? [] : blockedActions(r, actor, ctx),
     attachment_counts: files,
     /** Still open, raised with bill details, and no bill attached yet: it cannot close like this. */
     bill_missing: r.bill_details_required && files.BILL === 0 && OPEN_PAYMENT_STATUSES.includes(r.status),
@@ -842,7 +843,7 @@ function serializeFile(
     uploaded_at: f.uploaded_at,
     /** Relative to the API base. */
     url: `/payment-requests/${r.id}/attachments/${f.id}`,
-    can_remove: canRemoveFile(r, f, actor, { approvedOnce }),
+    can_remove: !actor.view_only && canRemoveFile(r, f, actor, { approvedOnce }),
     /** Removing someone else's file needs a note, kept in the history. */
     remove_needs_note: f.uploaded_by !== actor.id,
   };

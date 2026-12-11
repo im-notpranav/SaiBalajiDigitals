@@ -4,14 +4,23 @@ import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
 import { forgetPickedFy } from "./fy";
 
-export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "PASTER" | "HELPER" | "DRIVER";
+export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER";
 
 /** Pasters, Helpers and Drivers share one mobile-first portal. */
 export const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
 
 /** Operation Manager sees everything an admin sees but may not change orders or billing.
  *  The work-allocation pages (field staff, masters) are the exception: they write there. */
-export const isReadOnlyRole = (role?: UserRole | string) => role === "OPERATION_MANAGER";
+export const isReadOnlyRole = (role?: UserRole | string) => role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
+
+/**
+ * The Operations Head (change list 2026-12-12 C): sees every admin page and all the money, but
+ * changes and approves nothing. The API refuses their writes; the pages hide the buttons.
+ */
+export const isViewOnly = (role?: UserRole | string) => role === "OPERATIONS_HEAD";
+
+/** Sees what the Admin sees: the Admin, and the Operations Head (view only). */
+export const seesAsAdmin = (role?: UserRole | string) => role === "ADMIN" || role === "OPERATIONS_HEAD";
 
 export interface AuthUser {
   id: number;
@@ -76,6 +85,8 @@ export const roleHome: Record<UserRole, string> = {
   OPERATION_MANAGER: "/admin/tracker",
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
+  // View only (change list 2026-12-12 C): starts on their own overview.
+  OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
   DRIVER: "/field/dashboard",

@@ -7,6 +7,7 @@ import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures } from "../utils/order-billing";
 import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
+import { todayIST } from "../utils/work-allocation";
 
 /** What the cycle-time figures need to know about a closed order. */
 const CLOSED_ORDER_DATES = {
@@ -643,40 +644,157 @@ function istMonthStart(now = new Date()) {
  */
 export const getAdminWaiting = async (_req: Request, res: Response) => {
   try {
-    const monthStart = istMonthStart();
-    const [changes, adjustments, lossRemarks, rateCards, blocks, lumpSums, payments, closeShort, billed, collected, overdue] = await Promise.all([
-      prisma.changeRequest.count({ where: { status: "PENDING" } }),
-      prisma.orderAdjustment.count({ where: { status: "Requested" } }),
-      prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
-      prisma.rateCard.count({ where: { status: "PENDING" } }),
-      prisma.orderBlockException.count({ where: { status: "PENDING" } }),
-      prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
-      prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
-      prisma.closeRequest.count({ where: { status: "Requested" } }),
-      prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
-      prisma.invoice.aggregate({ where: { payment_received_at: { gte: monthStart } }, _sum: { amount_received: true } }),
-      overdueBills(),
-    ]);
-    const round = (n: number) => Math.round(n * 100) / 100;
-    return res.json({
-      waiting: [
-        { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
-        { key: "rate_cards", label: "Rate card changes", count: rateCards, to: "/admin/rate-cards" },
-        { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
-        { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
-        { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
-        { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
-      ],
-      money: {
-        billed_month: round(Number(billed._sum.bill_amount ?? 0)),
-        collected_month: round(Number(collected._sum.amount_received ?? 0)),
-        overdue_count: overdue.length,
-        overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),
-        overdue_clients: new Set(overdue.map((b) => b.client_name)).size,
-      },
-    });
+    return res.json(await adminWaitingData());
   } catch (err) {
     console.error("getAdminWaiting", err);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+
+/** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
+async function adminWaitingData() {
+  const monthStart = istMonthStart();
+  const [changes, adjustments, lossRemarks, rateCards, blocks, lumpSums, payments, closeShort, billed, collected, overdue] = await Promise.all([
+    prisma.changeRequest.count({ where: { status: "PENDING" } }),
+    prisma.orderAdjustment.count({ where: { status: "Requested" } }),
+    prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
+    prisma.rateCard.count({ where: { status: "PENDING" } }),
+    prisma.orderBlockException.count({ where: { status: "PENDING" } }),
+    prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
+    prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
+    prisma.closeRequest.count({ where: { status: "Requested" } }),
+    prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
+    prisma.invoice.aggregate({ where: { payment_received_at: { gte: monthStart } }, _sum: { amount_received: true } }),
+    overdueBills(),
+  ]);
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return {
+    waiting: [
+      { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
+      { key: "rate_cards", label: "Rate card changes", count: rateCards, to: "/admin/rate-cards" },
+      { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
+      { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
+      { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
+      { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
+    ],
+    money: {
+      billed_month: round(Number(billed._sum.bill_amount ?? 0)),
+      collected_month: round(Number(collected._sum.amount_received ?? 0)),
+      overdue_count: overdue.length,
+      overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),
+      overdue_clients: new Set(overdue.map((b) => b.client_name)).size,
+    },
+  };
+}
+
+/** Field-job statuses, in the order the overview lists them. */
+const JOB_STATUS_ORDER = ["ASSIGNED", "STARTED", "HOLD", "COMPLETED", "CANCELLED"] as const;
+
+/**
+ * GET /api/dashboard/ops-head — the Operations Head's overview (change list 2026-12-12 C4): the
+ * order pipeline of the picked year, the money, today's field work, and what waits on the Admin.
+ * View only: every count links to the page that holds the detail.
+ */
+export const getOpsHeadOverview = async (req: Request, res: Response) => {
+  try {
+    const today = new Date(`${todayIST()}T00:00:00.000Z`);
+    const onToday = { start_date: { lte: today }, end_date: { gte: today } };
+    /** The date of the oldest item in a queue, so the overview can show how long it has waited. */
+    const oldest = (r: { _min: object }, field = "created_at") =>
+      (r._min as Record<string, Date | null>)[field]?.toISOString() ?? null;
+    const prq = (status: "ADMIN_REVIEW" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID") =>
+      prisma.paymentRequest.aggregate({ where: { status }, _count: { _all: true }, _min: { status_changed_at: true } });
+    const [ages, ccm, accounts, allocation, onLeave] = await Promise.all([
+      Promise.all([
+        prisma.changeRequest.aggregate({ where: { status: "PENDING" }, _min: { created_at: true } }),
+        prisma.rateCard.aggregate({ where: { status: "PENDING" }, _min: { created_at: true } }),
+        prisma.orderBlockException.aggregate({ where: { status: "PENDING" }, _min: { created_at: true } }),
+        prisma.lumpSumRequest.aggregate({ where: { status: "Requested" }, _min: { created_at: true } }),
+        prq("ADMIN_REVIEW"),
+        prisma.closeRequest.aggregate({ where: { status: "Requested" }, _min: { created_at: true } }),
+      ]),
+      Promise.all([prq("CCM_REVIEW"), prq("PAYMENT_PENDING"), prq("PAID")]),
+      prisma.order.aggregate({ where: { status: "Installed" }, _count: { _all: true }, _min: { updated_at: true } }),
+      Promise.all([
+        prisma.leaveRecord.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _min: { created_at: true } }),
+        prisma.overtimeEntry.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _min: { created_at: true } }),
+      ]),
+      prisma.leaveRecord.findMany({
+        where: { status: "APPROVED", from_date: { lte: today }, to_date: { gte: today } },
+        distinct: ["user_id"],
+        select: { user_id: true },
+      }),
+    ]);
+    // Line-level asks (amount changes, loss remarks) keep no date of their own, so the change
+    // requests' age is that of the oldest whole request.
+    const adminAge: Record<string, string | null> = {
+      change_requests: oldest(ages[0]),
+      rate_cards: oldest(ages[1]),
+      order_blocks: oldest(ages[2]),
+      lump_sums: oldest(ages[3]),
+      payments: oldest(ages[4], "status_changed_at"),
+      close_short: oldest(ages[5]),
+    };
+    const [admin, byStatus, jobs, people] = await Promise.all([
+      adminWaitingData(),
+      prisma.order.groupBy({ by: ["status"], where: fyOrderWhere(req.fy), _count: { _all: true } }),
+      prisma.workJob.groupBy({ by: ["status"], where: onToday, _count: { _all: true } }),
+      prisma.workJobMember.findMany({
+        where: { ...onToday, job: { ...onToday, status: { in: ["ASSIGNED", "STARTED", "HOLD"] } } },
+        distinct: ["user_id"],
+        select: { user_id: true },
+      }),
+    ]);
+    const countOf = (rows: { status: string; _count: { _all: number } }[], status: string) =>
+      rows.find((r) => r.status === status)?._count._all ?? 0;
+    return res.json({
+      pipeline: ORDER_PIPELINE.map((p) => ({ ...p, count: countOf(byStatus, p.status) })),
+      field_today: {
+        date: todayIST(),
+        jobs: JOB_STATUS_ORDER.map((status) => ({ status, count: countOf(jobs, status) })),
+        people_out: people.length,
+        on_leave: onLeave.length,
+      },
+      // What waits on whom, with the oldest item's date so the age shows (C4).
+      queues: [
+        {
+          who: "Admin",
+          items: admin.waiting.map((w) => ({ ...w, oldest: adminAge[w.key] ?? null })),
+        },
+        {
+          who: "Cost Control",
+          items: [
+            { key: "ccm_review", label: "Payment requests to review", count: ccm[0]._count._all, oldest: oldest(ccm[0], "status_changed_at"), to: "/admin/reports" },
+            { key: "payouts", label: "Approved, waiting to be paid", count: ccm[1]._count._all, oldest: oldest(ccm[1], "status_changed_at"), to: "/admin/reports" },
+            { key: "to_close", label: "Paid, waiting to be closed", count: ccm[2]._count._all, oldest: oldest(ccm[2], "status_changed_at"), to: "/admin/reports" },
+          ],
+        },
+        {
+          who: "Accounts",
+          items: [{ key: "ready_to_bill", label: "Installed, ready to bill", count: accounts._count._all, oldest: oldest(accounts, "updated_at"), to: "/admin/orders" }],
+        },
+        {
+          who: "Production Manager",
+          items: [
+            { key: "leave", label: "Leave requests", count: allocation[0]._count._all, oldest: oldest(allocation[0]), to: "/admin/leave" },
+            { key: "overtime", label: "Overtime entries", count: allocation[1]._count._all, oldest: oldest(allocation[1]), to: "/admin/overtime" },
+          ],
+        },
+      ],
+      money: admin.money,
+    });
+  } catch (err) {
+    console.error("getOpsHeadOverview", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** The order statuses in pipeline order, as the overview names them. */
+const ORDER_PIPELINE = [
+  { status: "Active", label: "In production and installation" },
+  { status: "Installed", label: "Installed, ready to bill" },
+  { status: "Pending", label: "Billed short or part paid" },
+  { status: "BillingCompleted", label: "Billed, awaiting payment" },
+  { status: "PaymentReceived", label: "Paid" },
+  { status: "Completed", label: "Closed" },
+] as const;

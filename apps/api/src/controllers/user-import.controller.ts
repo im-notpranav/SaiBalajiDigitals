@@ -25,6 +25,7 @@ const ROLE_LABEL: Record<string, string> = {
   // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and
   // PRODUCTION_MANAGER as "Production Executive". The enum keys did not change.
   OPERATION_MANAGER: "Production Manager",
+  OPERATIONS_HEAD: "Operations Head",
   PRODUCTION: "Operator",
   PASTER: "Paster",
   PRODUCTION_MANAGER: "Production Executive",
@@ -48,6 +49,9 @@ const ROLE_WORDS: Record<string, string> = {
   "operations manager": "OPERATION_MANAGER",
   "oparation manager": "OPERATION_MANAGER",
   "operational manager": "OPERATION_MANAGER",
+  "operations head": "OPERATIONS_HEAD",
+  "operation head": "OPERATIONS_HEAD",
+  "ops head": "OPERATIONS_HEAD",
   operator: "PRODUCTION",
   "production team": "PRODUCTION",
   production: "PRODUCTION",

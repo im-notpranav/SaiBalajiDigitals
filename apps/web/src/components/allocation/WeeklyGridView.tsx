@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,6 +101,8 @@ const dayOfJob = (date: string, job: { start_date: string; end_date: string; day
  */
 export function WeeklyGridView({ mode }: { mode: AllocationMode }) {
   const manage = mode === "manage";
+  // The Operations Head opens the managers' grid but books nothing (change list 2026-12-12 C).
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const field = mode === "field";
   const today = todayIST();
   const [from, setFrom] = useState(() => mondayOf(today));
@@ -247,7 +250,7 @@ export function WeeklyGridView({ mode }: { mode: AllocationMode }) {
         </div>
       </div>
 
-      {manage && (
+      {manage && !viewOnly && (
         <ReadyToAssign onAssign={(orderNo) => setDialog({ job: null, date: selected, orderNo })} />
       )}
 
@@ -529,6 +532,7 @@ function DayPanel({
   onOpenJob: (id: number) => void;
 }) {
   const manage = mode === "manage";
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const { data, isLoading, isPlaceholderData } = useQuery<{ jobs: WorkJob[] }>({
     ...dayQuery(mode, date),
     // Picking another day keeps the last day's cards, dimmed, so the panel does not collapse
@@ -566,7 +570,7 @@ function DayPanel({
             <p className="mt-0.5 h-5" aria-hidden />
           )}
         </div>
-        {manage && (
+        {manage && !viewOnly && (
           <Button className="rounded-xl" onClick={onAssign}>
             <Plus className="mr-2 h-4 w-4" /> Assign workers
           </Button>

@@ -43,3 +43,24 @@ enum `OPERATION_MANAGER` is shown as **Production Manager**, `PRODUCTION_MANAGER
 - C5 May also: export and download (reports, Excel, bills, photos); add remarks on orders and
   jobs (no status change); receive copies of key alerts; view Audit Logs.
 - C6 Setup pages: sees the user list and roles only. Settings, Masters and WhatsApp stay hidden.
+
+### C as built
+
+- Role key `OPERATIONS_HEAD`, migration `20261216000000_operations_head` (apply by hand on prod).
+  Home page `/admin/overview`; shares the admin portal.
+- API: `authenticate` sends every Operations Head request through `opsHeadGate`
+  (auth.middleware.ts). Reads act as the Admin, so every list, dashboard and money figure opens
+  as the Admin's. Writes are refused with "Operations Head access is view-only", except sign-out
+  and role switch, their profile, notifications and phone alerts, order notes, and emailing an
+  export. Super-admin pages stay refused. Payment requests come with no actions for them.
+- Alerts: every `notifyRole("ADMIN", …)` also reaches Operations Heads.
+- Overview (`GET /api/dashboard/ops-head`): order pipeline by status for the picked FY; billed,
+  collected and overdue; field jobs today by status, people out and on leave; queues waiting on
+  Admin, Cost Control, Accounts and Production Manager, each with its oldest item's age.
+- Pages blocked for them (C6): Settings, Bulk Import, Master Library, Machines, WhatsApp,
+  Allocation Masters, and the order editor.
+- Buttons hidden: order actions, Assign team / Ready to assign / New job / Assign workers,
+  job status menus, lump-sum approve and new. On other pages a button may still show; the API
+  refuses it with the view-only message.
+- Not built: remarks on field jobs (no job-notes feature exists); "stuck/late orders" on the
+  overview (the Overdue Orders page holds them).

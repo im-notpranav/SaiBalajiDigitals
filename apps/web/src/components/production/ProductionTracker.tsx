@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export type TrackerStage = "WAITING" | "IN_PRODUCTION" | "READY" | "OUT_FOR_INSTALL" | "AWAITING_CSM";
 
@@ -83,7 +84,9 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
   const [q, setQ] = useState("");
   /** The order a new field job is being booked for, from a row's Assign team button. */
   const [assignFor, setAssignFor] = useState<string | null>(null);
-  usePrefetchJobLookups(true);
+  // The Operations Head sees who is booked but books nobody (change list 2026-12-12 C).
+  const canAssign = !isViewOnly(useAuth().user?.role);
+  usePrefetchJobLookups(canAssign);
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -253,16 +256,20 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                           </td>
                           <td className="px-4 py-2.5 text-xs">{o.holder}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                            <Button
-                              size="sm"
-                              variant={o.open_jobs ? "ghost" : "outline"}
-                              className="h-8 rounded-lg"
-                              aria-label={`Assign a team to ${o.order_no}`}
-                              onClick={() => setAssignFor(o.order_no)}
-                            >
-                              <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                              {o.open_jobs ? "Add team" : "Assign team"}
-                            </Button>
+                            {canAssign ? (
+                              <Button
+                                size="sm"
+                                variant={o.open_jobs ? "ghost" : "outline"}
+                                className="h-8 rounded-lg"
+                                aria-label={`Assign a team to ${o.order_no}`}
+                                onClick={() => setAssignFor(o.order_no)}
+                              >
+                                <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                                {o.open_jobs ? "Add team" : "Assign team"}
+                              </Button>
+                            ) : (
+                              !o.open_jobs && <span className="text-xs text-muted-foreground">No team yet</span>
+                            )}
                             {o.open_jobs > 0 && (
                               <span className="block text-[11px] text-muted-foreground">
                                 {o.open_jobs} job{o.open_jobs === 1 ? "" : "s"} booked

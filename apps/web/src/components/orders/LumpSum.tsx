@@ -77,7 +77,7 @@ const STATUS_LABEL: Record<Status, string> = {
   Rejected: "Refused",
 };
 
-export function LumpSumPage({ admin }: { admin: boolean }) {
+export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewOnly?: boolean }) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   const [refusing, setRefusing] = useState<LumpSumRequest | null>(null);
@@ -134,7 +134,7 @@ export function LumpSumPage({ admin }: { admin: boolean }) {
       {r.status === "Rejected" && r.decision_note && (
         <div className="text-xs text-destructive">Admin: {r.decision_note}</div>
       )}
-      {admin && r.status === "Requested" && (
+      {admin && !viewOnly && r.status === "Requested" && (
         <div className="mt-2 flex gap-2">
           <Button
             size="sm"
@@ -163,9 +163,11 @@ export function LumpSumPage({ admin }: { admin: boolean }) {
         }
         crumbs={[{ label: "Orders" }, { label: "Lump sum" }]}
         actions={
-          <Button className="rounded-xl" onClick={() => setAsking(true)}>
-            <Plus className="mr-2 h-4 w-4" /> {admin ? "New lump-sum order" : "Ask for one"}
-          </Button>
+          viewOnly ? undefined : (
+            <Button className="rounded-xl" onClick={() => setAsking(true)}>
+              <Plus className="mr-2 h-4 w-4" /> {admin ? "New lump-sum order" : "Ask for one"}
+            </Button>
+          )
         }
       />
       {isLoading ? (

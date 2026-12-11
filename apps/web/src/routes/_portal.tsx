@@ -34,6 +34,9 @@ const PRODUCTION_MANAGER_BLOCKED = new Set([
   "edit-order",
 ]);
 
+/** Admin set-up pages the Operations Head is sent away from (C6), and the order editor. */
+const OPS_HEAD_BLOCKED = new Set(["settings", "import", "master-library", "machines", "whatsapp", "masters", "edit-order"]);
+
 function PortalLayout() {
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
@@ -60,7 +63,7 @@ function PortalLayout() {
       employee: ["CSM"],
       production: ["PRODUCTION"],
       accountant: ["ACCOUNTS"],
-      admin: ["ADMIN", "OPERATION_MANAGER"],
+      admin: ["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"],
       "prod-manager": ["PRODUCTION_MANAGER"],
       "cost-control": ["COST_CONTROL_MANAGER"],
       field: ["PASTER", "HELPER", "DRIVER"],
@@ -76,6 +79,11 @@ function PortalLayout() {
     if (seg === "admin" && user.role === "OPERATION_MANAGER") {
       const page = location.pathname.split("/")[2] ?? "";
       if (!page || PRODUCTION_MANAGER_BLOCKED.has(page)) navigate({ to: roleHome[user.role], replace: true });
+    }
+    // The Operations Head sees every admin page except set-up, where only the users list is theirs (C6).
+    if (seg === "admin" && user.role === "OPERATIONS_HEAD") {
+      const page = location.pathname.split("/")[2] ?? "";
+      if (!page || OPS_HEAD_BLOCKED.has(page)) navigate({ to: roleHome[user.role], replace: true });
     }
   }, [user, isLoading, location.pathname, location.href, navigate]);
 

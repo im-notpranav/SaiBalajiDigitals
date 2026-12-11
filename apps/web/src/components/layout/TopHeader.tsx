@@ -79,7 +79,7 @@ export function TopHeader() {
   const handleSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       const q = e.currentTarget.value;
-      if (user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER") {
+      if (user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER" || user?.role === "OPERATIONS_HEAD") {
         navigate({ to: "/admin/orders", search: { q } as any });
       } else if (user?.role === "ACCOUNTS") {
         navigate({ to: "/accountant/orders", search: { q } as any });
@@ -102,7 +102,7 @@ export function TopHeader() {
       </Link>
 
       {/* Order search: only roles whose portal has an orders list to land on. */}
-      {(user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER" || user?.role === "ACCOUNTS" || user?.role === "CSM") && (
+      {(user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER" || user?.role === "OPERATIONS_HEAD" || user?.role === "ACCOUNTS" || user?.role === "CSM") && (
         <div className="relative hidden max-w-md flex-1 md:block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input

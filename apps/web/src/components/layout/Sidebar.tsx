@@ -27,6 +27,7 @@ import {
   FileBarChart2,
   Users,
   ShieldCheck,
+  Eye,
   Settings,
   Boxes,
   Upload,
@@ -52,7 +53,7 @@ import {
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
 import { fetchBlockExceptionCount } from "@/api/orderBlocks";
-import { type UserRole, useAuth } from "@/lib/auth-store";
+import { type UserRole, seesAsAdmin, useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
@@ -199,6 +200,21 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
+  // The Operations Head (change list 2026-12-12 C) sees every admin page, money included, except
+  // set-up, where only the users list is theirs (C6). Nothing on these pages can be changed by them.
+  OPERATIONS_HEAD: [
+    { to: "/admin/overview", label: "Overview", icon: Eye },
+    { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
+    ...ORDER_SYSTEM,
+    { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
+    { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
+    { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
+    { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
+    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
+    { to: "/admin/payments", label: "Payment Requests", icon: Wallet, group: "Payment Request" },
+    { to: "/admin/notifications", label: "Notifications", icon: Bell },
+    { to: "/profile", label: "Profile", icon: UserCircle },
+  ],
   ADMIN: [
     ...DASHBOARD,
     ...ORDER_SYSTEM,
@@ -224,6 +240,7 @@ const roleLabels: Record<UserRole, string> = {
   ACCOUNTS: "Accountant Portal",
   ADMIN: "Administrator Portal",
   OPERATION_MANAGER: "Production Manager",
+  OPERATIONS_HEAD: "Operations Head · View only",
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
   PASTER: "Field Staff · Paster",
@@ -339,19 +356,19 @@ function SidebarBody({
   const { data: changeCount } = useQuery({
     queryKey: ["change-requests", "count"],
     queryFn: fetchChangeQueueCount,
-    enabled: role === "ADMIN",
+    enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
   const { data: rateCount } = useQuery({
     queryKey: ["rate-card-count"],
     queryFn: fetchRateCardCount,
-    enabled: role === "ADMIN",
+    enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
   const { data: blockCount } = useQuery({
     queryKey: ["order-blocks", "count"],
     queryFn: fetchBlockExceptionCount,
-    enabled: role === "ADMIN",
+    enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
   const waitingFor: Record<string, number> = {

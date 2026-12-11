@@ -14,6 +14,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { KpiCard } from "@/components/kpi/KpiCard";
@@ -61,6 +62,9 @@ export function DailyBoardView({
   crumbs: { label: string }[];
 }) {
   const manage = mode === "manage";
+  // The Operations Head opens the managers' board but books and moves nothing (change list 2026-12-12 C).
+  const viewOnly = isViewOnly(useAuth().user?.role);
+  const canEdit = manage && !viewOnly;
   const today = todayIST();
   const [date, setDate] = useState(initialDate ?? today);
   const [dialog, setDialog] = useState<{ job: WorkJob | null; orderNo?: string } | null>(null);
@@ -93,7 +97,7 @@ export function DailyBoardView({
         description={date === today ? `Today · ${label}` : label}
         crumbs={crumbs}
         actions={
-          manage ? (
+          canEdit ? (
             <Button className="rounded-xl" onClick={() => setDialog({ job: null })}>
               <Plus className="mr-2 h-4 w-4" /> New job
             </Button>
@@ -132,7 +136,7 @@ export function DailyBoardView({
         )}
       </div>
 
-      {manage && <ReadyToAssign onAssign={(orderNo) => setDialog({ job: null, orderNo })} />}
+      {canEdit && <ReadyToAssign onAssign={(orderNo) => setDialog({ job: null, orderNo })} />}
 
       <div
         aria-busy={isPlaceholderData}
@@ -245,7 +249,7 @@ export function DailyBoardView({
                     </button>
                     <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                       {j.mine && <MineTag />}
-                      {manage ? <JobStatusMenu job={j} /> : <JobStatusBadge status={j.status} flag={j.field_flag} flagReason={j.field_flag_reason} />}
+                      {canEdit ? <JobStatusMenu job={j} /> : <JobStatusBadge status={j.status} flag={j.field_flag} flagReason={j.field_flag_reason} />}
                     </div>
                   </div>
                   <p className="line-clamp-2 text-sm">{j.work_details}</p>

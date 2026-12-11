@@ -10,7 +10,7 @@ export const notificationsPath = (role: UserRole) => roleHome[role].replace(/\/[
 /** The order page each role can open, if any. */
 function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "CSM") return `/employee/orders/${orderId}`;
-  if (role === "ADMIN" || role === "OPERATION_MANAGER") return `/admin/orders/${orderId}`;
+  if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD") return `/admin/orders/${orderId}`;
   if (role === "PRODUCTION") return `/production/orders/${orderId}`;
   if (role === "ACCOUNTS") return `/accountant/billing/${orderId}`;
   if (role === "PRODUCTION_MANAGER") return `/prod-manager/assign?order=${orderId}`;
@@ -21,7 +21,7 @@ function orderPage(role: UserRole, orderId: string): string | null {
 function paymentsPage(role: UserRole): string | null {
   if (role === "CSM") return "/employee/payments";
   if (FIELD_ROLES.includes(role)) return "/field/payments";
-  if (role === "ADMIN") return "/admin/payments";
+  if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/payments";
   if (role === "COST_CONTROL_MANAGER") return "/cost-control/dashboard";
   return null;
 }
@@ -36,7 +36,7 @@ export function destinationFor(role: UserRole, link: string): string {
   const [kind, a, b] = link.split("/");
   const id = (s?: string) => (s && /^\d+$/.test(s) ? s : null);
   const isField = FIELD_ROLES.includes(role);
-  const isManager = role === "ADMIN" || role === "OPERATION_MANAGER";
+  const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
 
   if (kind === "pr" && id(a)) {
     const page = paymentsPage(role);

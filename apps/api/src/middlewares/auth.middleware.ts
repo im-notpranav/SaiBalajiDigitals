@@ -15,6 +15,9 @@ export interface AuthUser {
   /** Every role the person holds, main role first. */
   roles: string[];
   is_super_admin: boolean;
+  /** Set for the Operations Head: `role` reads as "ADMIN" so every list and page opens as the
+   *  Admin's, but nothing may be changed. See opsHeadGate below. */
+  view_only?: boolean;
 }
 
 declare global {
@@ -76,10 +79,48 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     const roles = rolesOf(dbUser);
     const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
     req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: dbUser.is_super_admin };
+    if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, next);
     next();
   } catch (err) {
     return res.status(401).json({ message: "Session expired. Please log in again." });
   }
+}
+
+/**
+ * The Operations Head (change list 2026-12-12 C) sees everything and changes nothing.
+ *
+ * Reads act as the Admin: `req.user.role` becomes "ADMIN" for the request, so every page, list,
+ * dashboard and money figure opens exactly as the Admin's, with no role list to keep in step.
+ * Their own account (sign-in, profile, notifications) keeps the real role.
+ *
+ * Writes are refused here, before any route runs, except the few that change nothing in the
+ * business (C5): reading notifications, phone alerts, the profile, order notes and emailing an
+ * export. So approving, editing, assigning and closing are all refused at the API (C2).
+ */
+export const OPERATIONS_HEAD = "OPERATIONS_HEAD";
+
+const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
+  ["POST", /^\/api\/auth\/(logout|switch-role)$/],
+  ["PUT", /^\/api\/users\/me$/],
+  ["PUT", /^\/api\/notifications\/(read-all|[^/]+\/read)$/],
+  ["POST", /^\/api\/notifications\/push\/(subscribe|unsubscribe)$/],
+  ["POST", /^\/api\/orders\/\d+\/notes$/],
+  ["POST", /^\/api\/orders\/export\/email$/],
+];
+
+/** Routes about the person themself, answered in their real role. */
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications)(\/|$)/;
+
+export const OPS_HEAD_DENIED = "Operations Head access is view-only. You cannot create, edit, assign, approve or close anything.";
+
+function opsHeadGate(req: Request, res: Response, next: NextFunction) {
+  const path = req.originalUrl.split("?")[0];
+  const read = req.method === "GET" || req.method === "HEAD";
+  if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
+    return res.status(403).json({ message: OPS_HEAD_DENIED });
+  }
+  if (!OWN_ACCOUNT.test(path)) req.user = { ...req.user!, role: "ADMIN", view_only: true };
+  next();
 }
 
 export function authorize(...roles: string[]) {

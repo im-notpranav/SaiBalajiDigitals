@@ -8,6 +8,7 @@ export const roleHome: Record<UserRole, string> = {
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   ACCOUNTS: "/accountant/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
+  OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
   DRIVER: "/field/dashboard",
@@ -86,6 +87,7 @@ export const ROLES: { value: string; label: string; description: string }[] = [
   { value: "DRIVER", label: "Driver", description: "Field staff: sees own jobs and vehicle trips" },
   { value: "HELPER", label: "Helper", description: "Field staff (Sub-Paster / Ast. Paster): sees own jobs" },
   { value: "PRODUCTION", label: "Operator", description: "Runs a machine and completes the line items given to them" },
+  { value: "OPERATIONS_HEAD", label: "Operations Head", description: "Sees every page and all the money; changes and approves nothing" },
   { value: "PASTER", label: "Paster", description: "Field staff: sees own jobs" },
   // Renamed 2026-12-11 (labels only, enum keys unchanged): PRODUCTION_MANAGER was "Production
   // Manager", OPERATION_MANAGER was "Operation Manager".

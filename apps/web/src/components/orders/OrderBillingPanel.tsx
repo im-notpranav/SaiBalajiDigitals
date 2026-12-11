@@ -35,7 +35,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
   const [settingValue, setSettingValue] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
 
-  if (!billing || !(userRole === "ADMIN" || userRole === "ACCOUNTS")) return null;
+  if (!billing || !(userRole === "ADMIN" || userRole === "ACCOUNTS" || userRole === "OPERATIONS_HEAD")) return null;
   const isAdmin = userRole === "ADMIN";
   const closed = order.status === "Completed" || order.status === "PaymentReceived";
   const waiting = requests.find((r) => r.status === "Requested");

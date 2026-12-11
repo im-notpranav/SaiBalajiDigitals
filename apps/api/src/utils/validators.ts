@@ -319,6 +319,7 @@ export const roleEnum = z.enum([
   "PRODUCTION",
   "PRODUCTION_MANAGER",
   "COST_CONTROL_MANAGER",
+  "OPERATIONS_HEAD",
   "PASTER",
   "HELPER",
   "DRIVER",
