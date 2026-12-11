@@ -3,13 +3,12 @@ import { LinkRow } from "@/components/orders/LinkRow";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { useState } from "react";
 import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
+  AlarmClock,
   ChevronDown,
   ChevronUp,
   IndianRupee,
   Receipt,
+  Scale,
   Store,
   Wallet,
 } from "lucide-react";
@@ -22,10 +21,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   fetchAccountantDashboard,
-  type AcctBillingItem,
-  type AcctCompletedItem,
-  type AcctPaymentItem,
+  type AcctCollection,
+  type AcctReadyItem,
+  type AcctShortItem,
 } from "@/api/dashboard";
+import type { OverdueBill } from "@/api/billing";
 import { cn } from "@/lib/utils";
 import {
   AgingBadge,
@@ -46,10 +46,10 @@ export const Route = createFileRoute("/_portal/accountant/dashboard")({
 });
 
 const BILLING_AGING: AgingThresholds = { warn: 4, severe: 7 };
-const PAYMENT_AGING: AgingThresholds = { warn: 15, severe: 30 };
-const OVERDUE_AGING: AgingThresholds = { warn: 30, severe: 45 };
+const PAST_DUE: AgingThresholds = { warn: 7, severe: 30 };
 
-type SectionKey = "billing" | "payment" | "overdue" | "completed";
+/** The four things Accounts works from (role review D5, 2026-12-11). */
+type SectionKey = "ready" | "short" | "overdue" | "today";
 
 const SECTIONS: {
   key: SectionKey;
@@ -61,38 +61,38 @@ const SECTIONS: {
   border: string;
 }[] = [
   {
-    key: "billing",
-    label: "Billing Queue",
-    means: "Ready for you to raise an invoice: installed, or with no production work assigned",
-    empty: "Nothing is waiting for an invoice on these dates.",
+    key: "ready",
+    label: "Ready to Bill",
+    means: "Installed, or with no production work, and nothing billed yet",
+    empty: "Nothing is waiting for a first bill on these dates.",
     icon: Receipt,
     accent: "bg-blue-500/10 text-blue-500",
     border: "border-blue-500/20",
   },
   {
-    key: "payment",
-    label: "Awaiting Payment",
-    means: "Invoiced, and the client still has time to pay",
-    empty: "No invoices are waiting for payment on these dates.",
-    icon: IndianRupee,
+    key: "short",
+    label: "Short-Billed",
+    means: "Billed, but the bills do not yet add up to the order value",
+    empty: "Every billed order on these dates is billed in full.",
+    icon: Scale,
     accent: "bg-amber-500/10 text-amber-500",
     border: "border-amber-500/20",
   },
   {
     key: "overdue",
-    label: "Payment Overdue",
-    means: "Invoiced over 30 working days ago and still not paid",
-    empty: "No payment is overdue on these dates.",
-    icon: AlertTriangle,
+    label: "Overdue",
+    means: "Bills unpaid past the client's credit days",
+    empty: "No bill is past its due date.",
+    icon: AlarmClock,
     accent: "bg-red-500/10 text-red-600 dark:text-red-400",
     border: "border-red-500/30",
   },
   {
-    key: "completed",
-    label: "Collected",
-    means: "Paid in full or closed",
-    empty: "Nothing has been collected on these dates.",
-    icon: CheckCircle2,
+    key: "today",
+    label: "Today's Collections",
+    means: "Payments recorded with today's date",
+    empty: "No payment has come in today yet.",
+    icon: Wallet,
     accent: "bg-emerald-500/10 text-emerald-600",
     border: "border-emerald-500/20",
   },
@@ -111,10 +111,10 @@ function AccountantDashboard() {
   });
 
   const lists = {
-    billing: dash?.billing_queue ?? [],
-    payment: (dash?.payment_queue ?? []).filter((p) => !p.is_overdue),
-    overdue: (dash?.payment_queue ?? []).filter((p) => p.is_overdue),
-    completed: dash?.completed ?? [],
+    ready: dash?.ready_to_bill ?? [],
+    short: dash?.short_billed ?? [],
+    overdue: dash?.overdue ?? [],
+    today: dash?.today ?? [],
   };
   const countOf = (key: SectionKey) => lists[key].length;
   const firstWithItems = SECTIONS.find((s) => countOf(s.key) > 0)?.key ?? null;
@@ -129,32 +129,38 @@ function AccountantDashboard() {
     <>
       <PageHeader
         title="Accountant Dashboard"
-        description="What to invoice, what clients still owe, and what has come in."
+        description="What to bill, what is short or overdue, and what came in today."
         crumbs={[{ label: "Dashboard" }]}
         actions={
-          <Button asChild className="rounded-xl">
-            <Link to="/accountant/billing">
-              <Receipt className="mr-2 h-4 w-4" aria-hidden /> Open Billing Queue
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="rounded-xl">
+              <Link to="/accountant/overdue">
+                <AlarmClock className="mr-2 h-4 w-4" aria-hidden /> Overdue Bills
+              </Link>
+            </Button>
+            <Button asChild className="rounded-xl">
+              <Link to="/accountant/billing">
+                <Receipt className="mr-2 h-4 w-4" aria-hidden /> Open Billing Queue
+              </Link>
+            </Button>
+          </div>
         }
       />
 
       <DashboardGuide>
         <p>
-          <strong>The four cards:</strong> an order moves from Billing Queue to Awaiting Payment to Collected. If the
-          client takes more than 30 working days it shows under Overdue. Click a card to see its orders below.
+          <strong>The four cards:</strong> an order is Ready to Bill until its first bill. If the bills do not yet add up
+          to the order value it is Short-Billed. A bill unpaid past the client&rsquo;s credit days is Overdue. Click a card
+          to see its list below.
         </p>
         <p>
-          <strong>Dates:</strong> “Orders dated” decides which orders are counted, by their order date. An older order
-          still waiting is outside the count until you widen the dates.
+          <strong>Dates:</strong> &ldquo;Orders dated&rdquo; narrows Ready to Bill and Short-Billed by order date. Overdue
+          and Today&rsquo;s Collections always show everything as it stands now.
         </p>
         <p>
-          <strong>In each list:</strong> click an order number or “Invoice” to raise an invoice, or “Record payment” to
-          enter money received. “Needs stores” means the CSM hasn’t added the order’s stores and items yet, so there
-          is nothing to invoice until they do.
+          <strong>Closing short:</strong> if an order will never be paid in full, open it and press &ldquo;Ask to close
+          short&rdquo;. The admin approves or rejects.
         </p>
-        <AgingLegend thresholds={PAYMENT_AGING} />
       </DashboardGuide>
 
       <DateRangeControl range={range} onChange={setRange} className="mb-6" />
@@ -173,8 +179,8 @@ function AccountantDashboard() {
                     {
                       key: "overdue",
                       tone: "danger",
-                      title: `${dash.summary.overdue_count} ${dash.summary.overdue_count === 1 ? "invoice is" : "invoices are"} overdue, ${formatCurrency(dash.summary.overdue_amount)} in all`,
-                      detail: "Invoiced over 30 working days ago and still not paid.",
+                      title: `${dash.summary.overdue_count} ${dash.summary.overdue_count === 1 ? "bill is" : "bills are"} overdue, ${formatCurrency(dash.summary.overdue_amount)} outstanding`,
+                      detail: "Unpaid past the client's credit days.",
                       cta: "See which",
                       onClick: () => openSection("overdue"),
                     },
@@ -185,44 +191,44 @@ function AccountantDashboard() {
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <KpiCard
-              label="Billing Queue"
-              value={dash.summary.billing_queue_count}
+              label="Ready to Bill"
+              value={dash.summary.ready_count}
               icon={Receipt}
               accent="primary"
-              hint={`${formatCurrency(dash.summary.billing_queue_amount)} to invoice`}
+              hint={`${formatCurrency(dash.summary.ready_amount)} to bill`}
               cta="See orders"
-              onClick={() => openSection("billing")}
+              onClick={() => openSection("ready")}
             />
             <KpiCard
-              label="Awaiting Payment"
-              value={dash.summary.payment_pending_count}
-              icon={IndianRupee}
+              label="Short-Billed"
+              value={dash.summary.short_count}
+              icon={Scale}
               accent="warning"
-              hint={`${formatCurrency(dash.summary.payment_pending_amount)} invoiced, overdue included`}
+              hint={`${formatCurrency(dash.summary.short_left)} left to bill`}
               cta="See orders"
-              onClick={() => openSection("payment")}
+              onClick={() => openSection("short")}
             />
             <KpiCard
               label="Overdue"
               value={dash.summary.overdue_count}
-              icon={AlertTriangle}
+              icon={AlarmClock}
               accent="warning"
               hint={
                 dash.summary.overdue_amount > 0
-                  ? `${formatCurrency(dash.summary.overdue_amount)} over 30 working days`
-                  : "Nothing over 30 working days"
+                  ? `${formatCurrency(dash.summary.overdue_amount)} past due`
+                  : "Nothing past due"
               }
-              cta="See orders"
+              cta="See bills"
               onClick={() => openSection("overdue")}
             />
             <KpiCard
-              label="Collected"
-              value={dash.summary.collected_count}
+              label="Today's Collections"
+              value={formatCurrency(dash.summary.today_amount)}
               icon={Wallet}
               accent="success"
-              hint={`${formatCurrency(dash.summary.collected_amount)} received`}
-              cta="See orders"
-              onClick={() => openSection("completed")}
+              hint={`${dash.summary.today_count} payment${dash.summary.today_count === 1 ? "" : "s"} today`}
+              cta="See payments"
+              onClick={() => openSection("today")}
             />
           </div>
 
@@ -270,14 +276,14 @@ function AccountantDashboard() {
                     <div id={panel}>
                       {count === 0 ? (
                         <p className="p-6 text-center text-sm text-muted-foreground">{section.empty}</p>
-                      ) : section.key === "billing" ? (
-                        <BillingTable items={lists.billing} />
-                      ) : section.key === "payment" ? (
-                        <PaymentTable label={section.label} items={lists.payment} />
+                      ) : section.key === "ready" ? (
+                        <ReadyTable items={lists.ready} />
+                      ) : section.key === "short" ? (
+                        <ShortTable items={lists.short} />
                       ) : section.key === "overdue" ? (
-                        <PaymentTable label={section.label} items={lists.overdue} isOverdue />
+                        <OverdueTable items={lists.overdue} />
                       ) : (
-                        <CompletedTable items={lists.completed} />
+                        <TodayTable items={lists.today} />
                       )}
                     </div>
                   )}
@@ -301,17 +307,17 @@ function OrderCell({ id, orderNo, csmId, csmName }: { id: number; orderNo: strin
       >
         {orderNo}
       </Link>
-      <CsmTag id={csmId} name={csmName} compact className="block" />
+      {(csmId != null || csmName) && <CsmTag id={csmId} name={csmName} compact className="block" />}
     </td>
   );
 }
 
-/** In place of "Invoice" for an order with no stores: there is nothing to bill until the CSM adds them. */
+/** In place of "Bill" for an order with no stores: there is nothing to bill until the CSM adds them. */
 function NeedsStoresCell() {
   return (
     <td className="whitespace-nowrap px-4 py-2.5 text-right">
       <span
-        title="The CSM has to add this order's stores and items before it can be invoiced."
+        title="The CSM has to add this order's stores and items before it can be billed."
         className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400"
       >
         <Store className="h-3 w-3" aria-hidden /> Needs stores
@@ -336,17 +342,18 @@ function ActionCell({ id, label, orderNo, icon: Icon }: { id: number; label: str
 }
 
 const TH = "px-4 py-2.5 font-medium text-muted-foreground";
+const NUM = "px-4 py-2.5 text-right text-xs font-medium tabular-nums";
 
-function BillingTable({ items }: { items: AcctBillingItem[] }) {
+function ReadyTable({ items }: { items: AcctReadyItem[] }) {
   return (
-    <ScrollTable label="Billing queue">
+    <ScrollTable label="Ready to bill">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
             <th scope="col" className={cn(TH, "text-left")}>Order</th>
             <th scope="col" className={cn(TH, "text-left")}>Client</th>
             <th scope="col" className={cn(TH, "text-left")}>Store</th>
-            <th scope="col" className={cn(TH, "text-right")}>Amount</th>
+            <th scope="col" className={cn(TH, "text-right")}>Order value</th>
             <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
             <th scope="col" className={TH}><span className="sr-only">Action</span></th>
           </tr>
@@ -357,17 +364,11 @@ function BillingTable({ items }: { items: AcctBillingItem[] }) {
               <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
               <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.store_name}</td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums">
-                {formatCurrency(item.total_amount)}
-              </td>
+              <td className={NUM}>{formatCurrency(item.total_amount)}</td>
               <td className="px-4 py-2.5 text-right">
                 <AgingBadge days={item.days_waiting} thresholds={BILLING_AGING} />
               </td>
-              {item.store_count === 0 ? (
-                <NeedsStoresCell />
-              ) : (
-                <ActionCell id={item.id} orderNo={item.order_no} label="Invoice" icon={Receipt} />
-              )}
+              {item.store_count === 0 ? <NeedsStoresCell /> : <ActionCell id={item.id} orderNo={item.order_no} label="Bill" icon={Receipt} />}
             </LinkRow>
           ))}
         </tbody>
@@ -377,74 +378,18 @@ function BillingTable({ items }: { items: AcctBillingItem[] }) {
   );
 }
 
-function PaymentTable({
-  label,
-  items,
-  isOverdue = false,
-}: {
-  label: string;
-  items: AcctPaymentItem[];
-  isOverdue?: boolean;
-}) {
-  const thresholds = isOverdue ? OVERDUE_AGING : PAYMENT_AGING;
+function ShortTable({ items }: { items: AcctShortItem[] }) {
   return (
-    <ScrollTable label={label}>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className={cn("border-b", isOverdue ? "bg-red-500/5" : "bg-muted/30")}>
-            <th scope="col" className={cn(TH, "text-left")}>Order</th>
-            <th scope="col" className={cn(TH, "text-left")}>Client</th>
-            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
-            <th scope="col" className={cn(TH, "text-right")}>Billed</th>
-            <th scope="col" className={cn(TH, "text-left")}>CSM</th>
-            <th scope="col" className={cn(TH, "text-right")}>Since invoice</th>
-            <th scope="col" className={TH}><span className="sr-only">Action</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <LinkRow
-              to="/accountant/billing/$id"
-              params={{ id: String(item.id) }}
-              key={item.id}
-              className={cn(
-                "border-b transition-colors last:border-0",
-                isOverdue ? "hover:bg-red-500/5" : "hover:bg-muted/20",
-              )}
-            >
-              <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
-              <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
-              <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.invoice_no || "—"}</td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums">
-                {formatCurrency(item.bill_amount)}
-              </td>
-              <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.creator_name}</td>
-              <td className="px-4 py-2.5 text-right">
-                <AgingBadge days={item.days_since_billed} thresholds={thresholds} />
-              </td>
-              <ActionCell id={item.id} orderNo={item.order_no} label="Record payment" icon={IndianRupee} />
-            </LinkRow>
-          ))}
-        </tbody>
-      </table>
-      <AgingLegend thresholds={thresholds} className="border-t px-4 py-2" />
-    </ScrollTable>
-  );
-}
-
-function CompletedTable({ items }: { items: AcctCompletedItem[] }) {
-  return (
-    <ScrollTable label="Collected">
+    <ScrollTable label="Short-billed">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
             <th scope="col" className={cn(TH, "text-left")}>Order</th>
             <th scope="col" className={cn(TH, "text-left")}>Client</th>
-            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
+            <th scope="col" className={cn(TH, "text-right")}>Order value</th>
             <th scope="col" className={cn(TH, "text-right")}>Billed</th>
-            <th scope="col" className={cn(TH, "text-right")}>Received</th>
-            <th scope="col" className={cn(TH, "text-right")}>Days to pay</th>
-            <th scope="col" className={cn(TH, "text-right")}>Paid on</th>
+            <th scope="col" className={cn(TH, "text-right")}>Left to bill</th>
+            <th scope="col" className={cn(TH, "text-right")}>Last bill</th>
             <th scope="col" className={TH}><span className="sr-only">Action</span></th>
           </tr>
         </thead>
@@ -453,33 +398,80 @@ function CompletedTable({ items }: { items: AcctCompletedItem[] }) {
             <LinkRow to="/accountant/billing/$id" params={{ id: String(item.id) }} key={item.id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
               <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
               <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
-              <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.invoice_no || "—"}</td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums">
-                {formatCurrency(item.bill_amount)}
-              </td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums">
-                <span
-                  className={
-                    item.amount_received < item.bill_amount
-                      ? "text-amber-700 dark:text-amber-400"
-                      : "text-emerald-700 dark:text-emerald-400"
-                  }
-                >
-                  {formatCurrency(item.amount_received)}
-                </span>
-                {item.amount_received < item.bill_amount && <span className="sr-only"> less than billed</span>}
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                {item.payment_tat != null ? (
-                  <AgingBadge days={item.payment_tat} thresholds={PAYMENT_AGING} />
-                ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
-                )}
-              </td>
+              <td className={NUM}>{formatCurrency(item.total_amount)}</td>
+              <td className={NUM}>{formatCurrency(item.billed)}</td>
+              <td className={cn(NUM, "text-amber-700 dark:text-amber-400")}>{formatCurrency(item.left_to_bill)}</td>
               <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">
-                {format(new Date(item.paid_at), "dd MMM yyyy")}
+                {item.last_billed_at ? format(new Date(item.last_billed_at), "dd MMM yyyy") : "—"}
               </td>
-              <ActionCell id={item.id} orderNo={item.order_no} label="Open" icon={ArrowRight} />
+              <ActionCell id={item.id} orderNo={item.order_no} label="Bill the rest" icon={Receipt} />
+            </LinkRow>
+          ))}
+        </tbody>
+      </table>
+    </ScrollTable>
+  );
+}
+
+function OverdueTable({ items }: { items: OverdueBill[] }) {
+  return (
+    <ScrollTable label="Overdue">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b bg-red-500/5">
+            <th scope="col" className={cn(TH, "text-left")}>Order</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client</th>
+            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
+            <th scope="col" className={cn(TH, "text-right")}>Due</th>
+            <th scope="col" className={cn(TH, "text-right")}>Outstanding</th>
+            <th scope="col" className={cn(TH, "text-right")}>Past due</th>
+            <th scope="col" className={TH}><span className="sr-only">Action</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((b) => (
+            <LinkRow to="/accountant/billing/$id" params={{ id: String(b.order_id) }} key={b.invoice_id} className="border-b transition-colors last:border-0 hover:bg-red-500/5">
+              <OrderCell id={b.order_id} orderNo={b.order_no} csmName={b.csm_name} />
+              <td className="px-4 py-2.5 text-xs">{b.client_name}</td>
+              <td className="px-4 py-2.5 text-xs text-muted-foreground">{b.invoice_no}</td>
+              <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">
+                {format(new Date(b.due_date), "dd MMM yyyy")}
+              </td>
+              <td className={NUM}>{formatCurrency(b.outstanding)}</td>
+              <td className="px-4 py-2.5 text-right">
+                <AgingBadge days={b.days_overdue} thresholds={PAST_DUE} />
+              </td>
+              <ActionCell id={b.order_id} orderNo={b.order_no} label="Record payment" icon={IndianRupee} />
+            </LinkRow>
+          ))}
+        </tbody>
+      </table>
+      <AgingLegend thresholds={PAST_DUE} className="border-t px-4 py-2" />
+    </ScrollTable>
+  );
+}
+
+function TodayTable({ items }: { items: AcctCollection[] }) {
+  return (
+    <ScrollTable label="Today's collections">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b bg-muted/30">
+            <th scope="col" className={cn(TH, "text-left")}>Order</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client</th>
+            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
+            <th scope="col" className={cn(TH, "text-right")}>Received</th>
+            <th scope="col" className={cn(TH, "text-left")}>Recorded by</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((t) => (
+            <LinkRow to="/accountant/billing/$id" params={{ id: String(t.order_id) }} key={t.invoice_id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
+              <OrderCell id={t.order_id} orderNo={t.order_no} />
+              <td className="px-4 py-2.5 text-xs">{t.client_name}</td>
+              <td className="px-4 py-2.5 text-xs text-muted-foreground">{t.invoice_no}</td>
+              <td className={cn(NUM, "text-emerald-700 dark:text-emerald-400")}>{formatCurrency(t.amount)}</td>
+              <td className="px-4 py-2.5 text-xs text-muted-foreground">{t.recorded_by ?? "—"}</td>
             </LinkRow>
           ))}
         </tbody>

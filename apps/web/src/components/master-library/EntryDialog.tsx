@@ -19,7 +19,7 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
-import { DetailFields, detailsBody, detailsOf, emailBad, type Details } from "./DetailFields";
+import { DetailFields, detailsBody, detailsOf, emailBad, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
 
@@ -96,7 +96,7 @@ export function EntryDialog({
   });
 
   const canSave =
-    !!name && !clash && !codeBad && !emailBad(form.details) && (kind !== "LOCATION" || !!form.locality) && !save.isPending;
+    !!name && !clash && !codeBad && !emailBad(form.details) && !creditDaysBad(form.details) && (kind !== "LOCATION" || !!form.locality) && !save.isPending;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>

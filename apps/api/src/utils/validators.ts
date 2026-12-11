@@ -168,16 +168,16 @@ export const invoiceSchema = z.object({
   invoice_no: z.string().min(1).max(50),
   bill_amount: z.coerce.number().min(0),
   billing_date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Billing date cannot be in the future"),
-  /** The stores this invoice covers. Its expected value is their combined billable total. */
-  store_ids: z.array(z.number().int().positive()).min(1),
+  /** The stores this bill covers, if any. Bills belong to the order: none need be named (D13). */
+  store_ids: z.array(z.number().int().positive()).default([]),
 });
 
 export const editBillingSchema = z.object({
   invoice_no: z.string().min(1).max(50).optional(),
   bill_amount: z.coerce.number().min(0).optional(),
   billing_date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Billing date cannot be in the future").optional(),
-  /** Re-scoping which stores an invoice covers. Only while it is unpaid. */
-  store_ids: z.array(z.number().int().positive()).min(1).optional(),
+  /** Re-scoping which stores an invoice covers (none is fine). Only while it is unpaid. */
+  store_ids: z.array(z.number().int().positive()).optional(),
 });
 
 export const editPaymentSchema = z.object({

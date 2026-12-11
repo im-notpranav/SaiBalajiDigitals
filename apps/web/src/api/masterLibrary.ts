@@ -48,6 +48,8 @@ export interface MasterEntry {
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
+  /** Days after billing a bill falls due (D15). */
+  credit_days?: number;
   /** Media only: the machine new lines of it queue on. */
   default_machine_id?: number | null;
   /** Locations only. */
@@ -73,6 +75,7 @@ export interface MasterEntryInput {
   csm_name?: string | null;
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
+  credit_days?: number;
   default_machine_id?: number | null;
   state?: string | null;
 }

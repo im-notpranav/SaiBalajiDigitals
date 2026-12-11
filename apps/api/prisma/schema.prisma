@@ -151,6 +151,9 @@ model User {
   rateCardsDecided     RateCard[]            @relation("RateCardDecider")
   clientsOwned         Client[]              @relation("ClientCsm")
   clientsBackedUp      Client[]              @relation("ClientBackupCsm")
+  closeRequestsMade    CloseRequest[]        @relation("CloseRequester")
+  closeRequestsDecided CloseRequest[]        @relation("CloseDecider")
+  ordersClosed         Order[]               @relation("OrderCloser")
   changeRequests       ChangeRequest[]       @relation("ChangeRequester")
   changesDecided       ChangeRequest[]       @relation("ChangeDecider")
   workJobsFlagged      WorkJob[]             @relation("WorkJobFieldFlagger")
@@ -229,6 +232,14 @@ model Order {
   workJobs            WorkJob[]
   paymentRequests     PaymentRequest[]
   adjustments         OrderAdjustment[]
+  /// Accounts' requests to close the order short (D14, 2026-12-11).
+  closeRequests       CloseRequest[]
+  /// Set when the order is closed by hand (close, force close, approved close-short): who,
+  /// when, and the billable value left unbilled or unpaid, written off.
+  closed_at           DateTime?
+  closed_by           Int?
+  closer              User?             @relation("OrderCloser", fields: [closed_by], references: [id], onDelete: SetNull)
+  write_off_amount    Decimal?          @db.Decimal(10, 2)
   created_at          DateTime          @default(now())
   updated_at          DateTime          @updatedAt
 
@@ -582,6 +593,8 @@ model Client {
   hold_release_note   String?
   hold_release_by     Int?
   hold_release_at     DateTime?
+  /// Days after the billing date a bill falls due; past that, unpaid, it is overdue (D15).
+  credit_days         Int        @default(30)
 
   @@index([csm_user_id])
   @@index([backup_csm_user_id])
@@ -1170,4 +1183,27 @@ model OrderBlockException {
 
   @@index([status])
   @@index([requested_by])
+}
+
+/// Accounts asks the admin to close an order billed or paid short (D14, 2026-12-11). On
+/// approval the order closes and the short amount is written off.
+model CloseRequest {
+  id            Int              @id @default(autoincrement())
+  order_id      Int
+  order         Order            @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  reason        String
+  /// Billable value not yet received when it was asked: what closing would write off.
+  short_amount  Decimal          @db.Decimal(10, 2)
+  status        AdjustmentStatus @default(Requested)
+  requested_by  Int?
+  requester     User?            @relation("CloseRequester", fields: [requested_by], references: [id], onDelete: SetNull)
+  decided_by    Int?
+  decider       User?            @relation("CloseDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  /// The admin's note, required when rejecting.
+  decision_note String?
+  created_at    DateTime         @default(now())
+
+  @@index([order_id])
+  @@index([status])
 }

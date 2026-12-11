@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import type { OverdueBill } from "./billing";
 import type { DashboardData, AuditLogEntry } from "@sb-oms/shared-types";
 
 export async function fetchDashboard() {
@@ -138,7 +139,8 @@ export async function fetchProdManagerDashboard() {
 
 /* ─── Accountant Dashboard ─────────────────────────────────────── */
 
-export interface AcctBillingItem {
+/** An order on the accountant dashboard, with where its bills stand against its value. */
+export interface AcctOrderRow {
   id: number;
   order_no: string;
   csm_id?: number | null;
@@ -147,58 +149,52 @@ export interface AcctBillingItem {
   store_name: string;
   store_count?: number;
   status: string;
+  /** The order's billable value. */
   total_amount: number;
+  billed: number;
+  received: number;
+  left_to_bill: number;
+}
+
+/** Ready to bill: nothing billed yet. */
+export interface AcctReadyItem extends AcctOrderRow {
   days_waiting: number;
   stage_since: string;
 }
 
-export interface AcctPaymentItem {
-  id: number;
-  order_no: string;
-  csm_id?: number | null;
-  csm_name?: string;
-  client_name: string;
-  store_name: string;
-  store_count?: number;
-  invoice_no: string | null;
-  bill_amount: number;
-  total_amount: number;
+/** Short-billed: billed, but less than the order is worth. */
+export interface AcctShortItem extends AcctOrderRow {
+  last_billed_at: string | null;
   days_since_billed: number;
-  billed_at: string;
-  is_overdue: boolean;
-  creator_name: string;
 }
 
-export interface AcctCompletedItem {
-  id: number;
+export interface AcctCollection {
+  invoice_id: number;
+  invoice_no: string;
+  order_id: number;
   order_no: string;
-  csm_id?: number | null;
-  csm_name?: string;
   client_name: string;
-  store_name: string;
-  store_count?: number;
-  invoice_no: string | null;
-  bill_amount: number;
-  amount_received: number;
-  total_amount: number;
-  payment_tat: number | null;
-  paid_at: string;
+  amount: number;
+  received_at: string;
+  recorded_by: string | null;
 }
 
+/** The four things Accounts works from (role review D5, 2026-12-11). */
 export interface AccountantDashboardData {
   summary: {
-    billing_queue_count: number;
-    billing_queue_amount: number;
-    payment_pending_count: number;
-    payment_pending_amount: number;
+    ready_count: number;
+    ready_amount: number;
+    short_count: number;
+    short_left: number;
     overdue_count: number;
     overdue_amount: number;
-    collected_count: number;
-    collected_amount: number;
+    today_count: number;
+    today_amount: number;
   };
-  billing_queue: AcctBillingItem[];
-  payment_queue: AcctPaymentItem[];
-  completed: AcctCompletedItem[];
+  ready_to_bill: AcctReadyItem[];
+  short_billed: AcctShortItem[];
+  overdue: OverdueBill[];
+  today: AcctCollection[];
 }
 
 export async function fetchAccountantDashboard(from?: string, to?: string) {

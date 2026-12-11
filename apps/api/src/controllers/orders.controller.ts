@@ -30,6 +30,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { holdRateDeviations } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { csmMayOpen } from "../utils/client-owner";
+import { billingFigures, roomToBill, stampBillingComplete } from "../utils/order-billing";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -271,6 +272,12 @@ export const getOrder = async (req: Request, res: Response) => {
           },
           orderBy: { created_at: "asc" },
         },
+        closeRequests: {
+          include: { requester: { select: { id: true, name: true } }, decider: { select: { id: true, name: true } } },
+          orderBy: { created_at: "desc" },
+          take: 10,
+        },
+        closer: { select: { id: true, name: true } },
         _count: { select: { notes: true } },
       },
     });
@@ -333,7 +340,8 @@ export const getOrder = async (req: Request, res: Response) => {
       ...computeTotals(s.items, order.adjustments.filter((a: any) => a.order_store_id === s.id)),
     }));
     const { _count, ...orderOut } = order;
-    return res.status(200).json(serializeDecimals({ ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count }));
+    const billing = billingFigures({ items: order.items, adjustments: order.adjustments.filter((a: any) => a.status === "Approved"), invoices: order.invoices });
+    return res.status(200).json(serializeDecimals({ ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing }));
   } catch (err) {
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1302,20 +1310,21 @@ const storeBillingBlocker = (store: any): string | null => {
 const invoiceCreatedNotices = async (
   order: any,
   invoice: { invoice_no: string; bill_amount: number },
-  coveredTotal: number,
+  value: number,
+  leftToBill: number,
   isMatch: boolean,
   user: { name: string }
 ) => {
   if (!isMatch) {
-    await sendPendingInvoiceEmail(order.order_no, order.client_name, coveredTotal, invoice.bill_amount);
+    await sendPendingInvoiceEmail(order.order_no, order.client_name, value, value - leftToBill);
   }
   if (!order.created_by) return;
   await notifyUser(
     order.created_by,
     `Invoice ${invoice.invoice_no} raised on ${order.order_no}`,
     isMatch
-      ? `Covers ₹${invoice.bill_amount} in full — awaiting payment`
-      : `Billed ₹${invoice.bill_amount} against ₹${coveredTotal} of covered work`,
+      ? `Bills now cover the order's ₹${value} in full — awaiting payment`
+      : `Billed ₹${invoice.bill_amount}; ₹${leftToBill} of the order's ₹${value} is still to bill`,
     isMatch ? "success" : "warning",
     order.id
   );
@@ -1333,7 +1342,7 @@ const invoiceCreatedNotices = async (
       order.client_name,
       "Billing Completed",
       `Invoice ${invoice.invoice_no} submitted. Bill amount: ₹${invoice.bill_amount}. ${
-        isMatch ? "Matches the covered stores' total." : `Short of the ₹${coveredTotal} covered — invoice is pending review.`
+        isMatch ? "The order is now billed in full." : `₹${leftToBill} of the order's ₹${value} is still to bill.`
       }`,
       user.name
     );
@@ -1341,7 +1350,8 @@ const invoiceCreatedNotices = async (
 };
 
 /**
- * POST /api/orders/:id/invoices — raise an invoice over a set of this order's stores.
+ * POST /api/orders/:id/invoices — raise a bill on the order. It may name the stores it covers
+ * or none; all bills together may not pass the order's billable value (D13, 2026-12-11).
  */
 export const createInvoice = async (req: Request, res: Response) => {
   try {
@@ -1358,6 +1368,8 @@ export const createInvoice = async (req: Request, res: Response) => {
       include: {
         stores: { include: { items: { include: { assignments: true } } }, orderBy: { s_no: "asc" } },
         adjustments: { where: { status: "Approved" } },
+        items: true,
+        invoices: true,
       },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
@@ -1380,35 +1392,34 @@ export const createInvoice = async (req: Request, res: Response) => {
       covered.push(store);
     }
 
-    if (await prisma.invoice.findFirst({ where: { order_id: id, invoice_no } })) {
+    // A bill naming no store still waits for the work: every store must be on a bill already
+    // or ready to bill (produced and installed).
+    if (covered.length === 0) {
+      const waiting = order.stores.find((s) => s.invoice_id === null && storeBillingBlocker(s));
+      if (waiting) return res.status(400).json({ message: storeBillingBlocker(waiting) });
+    }
+
+    if (order.invoices.some((i) => i.invoice_no === invoice_no)) {
       return res.status(409).json({ message: `Invoice ${invoice_no} already exists on this order.` });
     }
 
-    // The value this invoice is measured against: only the covered stores' items and
-    // approved order adjustments, confirmed losses excluded.
-    const coveredIds = new Set(covered.map((s) => s.id));
-    const coveredTotal = computeTotals(
-      covered.flatMap((s) => s.items),
-      order.adjustments.filter((a) => coveredIds.has(a.order_store_id)),
-    ).total_amount;
-    if (Number(bill_amount) > coveredTotal) {
+    // All bills together may not pass the order's billable value.
+    const figures = billingFigures(order);
+    const room = roomToBill(order);
+    if (Number(bill_amount) > room + 0.005) {
       return res.status(400).json({
-        message: `Bill amount cannot exceed the ₹${coveredTotal.toFixed(2)} billable across the selected store(s).`,
+        message:
+          room <= 0
+            ? `The order's ₹${figures.value.toFixed(2)} is already billed in full.`
+            : `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order (₹${figures.billed.toFixed(2)} of ₹${figures.value.toFixed(2)} billed).`,
       });
     }
-    const isMatch = Number(bill_amount).toFixed(2) === coveredTotal.toFixed(2);
+    const leftAfter = Math.max(0, Math.round((room - Number(bill_amount)) * 100) / 100);
+    const isMatch = leftAfter < 0.005;
 
     const invoice = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const inv = await tx.invoice.create({
-        data: {
-          order_id: id,
-          invoice_no,
-          bill_amount,
-          billing_date,
-          billing_completed_at: isMatch ? new Date() : null,
-        },
-      });
+      const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, billing_date } });
       // The stores were checked before the transaction; claim them only if they are still
       // free, so two invoices raised at once cannot cover the same store (GAP-F02).
       const { count } = await tx.orderStore.updateMany({
@@ -1416,13 +1427,19 @@ export const createInvoice = async (req: Request, res: Response) => {
         data: { invoice_id: inv.id },
       });
       if (count !== covered.length) throw new InvoiceConflict("One of these stores was just put on another invoice. Reload and try again.");
+      // Two bills raised at once must not pass the order's value together.
+      const now = await tx.invoice.aggregate({ where: { order_id: id }, _sum: { bill_amount: true } });
+      if (Number(now._sum.bill_amount ?? 0) > figures.value + 0.005) {
+        throw new InvoiceConflict("Another bill was just raised on this order. Reload and try again.");
+      }
+      await stampBillingComplete(tx, id);
       await recomputeOrderStatus(tx, id);
-      return inv;
+      return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
     });
 
-    await invoiceCreatedNotices(order, { invoice_no, bill_amount }, coveredTotal, isMatch, user);
+    await invoiceCreatedNotices(order, { invoice_no, bill_amount }, figures.value, leftAfter, isMatch, user);
 
-    return res.status(201).json(serializeDecimals({ ...invoice, covered_total: coveredTotal }));
+    return res.status(201).json(serializeDecimals({ ...invoice, order_value: figures.value, left_to_bill: leftAfter }));
   } catch (err: any) {
     if (err instanceof InvoiceConflict) return res.status(409).json({ message: err.message });
     if (err?.code === "P2002") return res.status(409).json({ message: "That invoice number already exists on this order." });
@@ -1632,6 +1649,14 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
 
 
 
+/** What a hand close needs to work out the write-off. */
+const CLOSE_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true };
+
+/** Who closed the order by hand, when, and the value written off: billable but not received. */
+export function closeStamp(order: Parameters<typeof billingFigures>[0], userId: number) {
+  return { closed_at: new Date(), closed_by: userId, write_off_amount: billingFigures(order).short };
+}
+
 export const closeOrder = async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id as string, 10);
@@ -1641,7 +1666,7 @@ export const closeOrder = async (req: Request, res: Response) => {
     }
     const { remarks, remarks_other_text } = parseResult.data;
 
-    const order = await prisma.order.findUnique({ where: { id } });
+    const order = await prisma.order.findUnique({ where: { id }, include: CLOSE_INCLUDE });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
     if (order.status !== "Pending") {
@@ -1657,6 +1682,7 @@ export const closeOrder = async (req: Request, res: Response) => {
           status: "Completed",
           remarks,
           remarks_other_text: remarks_other_text || null,
+          ...closeStamp(order, req.user!.id),
         },
       });
       return count ? tx.order.findUnique({ where: { id } }) : null;
@@ -1714,7 +1740,7 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
     
     const { remarks, remarks_other_text } = parseResult.data;
     
-    const order = await prisma.order.findUnique({ where: { id } });
+    const order = await prisma.order.findUnique({ where: { id }, include: CLOSE_INCLUDE });
     
     if (!order) return res.status(404).json({ message: "Order not found" });
     // A closed or fully paid order keeps its outcome: force-closing it again would overwrite
@@ -1732,6 +1758,8 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
           status: "Completed",
           remarks,
           remarks_other_text,
+          // The value not received is written off (D14 a).
+          ...closeStamp(order, req.user!.id),
         },
       });
       return count ? tx.order.findUnique({ where: { id } }) : null;
@@ -1796,16 +1824,11 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
       covered = next;
     }
 
-    const coveredIds = new Set(covered.map((s) => s.id));
-    const coveredTotal = computeTotals(
-      covered.flatMap((s) => s.items),
-      order.adjustments.filter((a) => coveredIds.has(a.order_store_id)),
-    ).total_amount;
+    // All bills together may not pass the order's billable value (D13).
+    const room = roomToBill({ items: order.stores.flatMap((s) => s.items), adjustments: order.adjustments, invoices: order.invoices }, invoiceId);
     const effectiveAmount = bill_amount !== undefined ? Number(bill_amount) : Number(invoice.bill_amount ?? 0);
-    if (effectiveAmount > coveredTotal) {
-      return res.status(400).json({
-        message: `Bill amount cannot exceed the ₹${coveredTotal.toFixed(2)} billable across the selected store(s).`,
-      });
+    if (effectiveAmount > room + 0.005) {
+      return res.status(400).json({ message: `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order besides its other bills.` });
     }
 
     const changes: FieldChange[] = [];
@@ -1862,12 +1885,12 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
           ...(invoice_no !== undefined ? { invoice_no } : {}),
           ...(bill_amount !== undefined ? { bill_amount } : {}),
           ...(billing_date !== undefined ? { billing_date } : {}),
-          // Whether the invoice fully covers its stores can change with either edit.
-          billing_completed_at: effectiveAmount.toFixed(2) === coveredTotal.toFixed(2) ? (invoice.billing_completed_at ?? new Date()) : null,
         },
       });
+      // Whether the bills add up to the order can change with the amount.
+      await stampBillingComplete(tx, orderId);
       await recomputeOrderStatus(tx, orderId);
-      return inv;
+      return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
     });
 
     sendBillingEditEmail(order.order_no, user.name, user.role, changes);

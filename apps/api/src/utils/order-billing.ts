@@ -1,0 +1,82 @@
+import { computeTotals } from "./order-totals";
+
+/**
+ * Bills belong to the order (role review D13, 2026-12-11). Any number of bills may be raised
+ * against an order, each naming the stores it covers or none at all; together they may not
+ * exceed the order's billable value. The order is fully billed when they add up to it, and
+ * closes by itself (PaymentReceived) once every bill is paid in full.
+ */
+
+/** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
+export const EPSILON = 0.005;
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+export interface BillingFigures {
+  /** The billable value: lines and approved adjustments, confirmed losses left out. */
+  value: number;
+  /** All bills raised so far. */
+  billed: number;
+  /** All payments recorded so far. */
+  received: number;
+  /** Value not yet on a bill (never below 0). */
+  left_to_bill: number;
+  /** Billed but not yet received. */
+  outstanding: number;
+  /** Value not yet received: what closing the order now would write off. */
+  short: number;
+  /** Bills add up to the value (to the paisa). */
+  fully_billed: boolean;
+  /** Billed above the value, after the value was lowered: a bill needs editing down. */
+  over_billed: number;
+}
+
+export function billingFigures(order: {
+  items?: any[] | null;
+  /** Approved whole-order adjustments only (unapproved rows are ignored anyway). */
+  adjustments?: any[] | null;
+  invoices?: { bill_amount: any; amount_received?: any }[] | null;
+}): BillingFigures {
+  const value = computeTotals(order.items, order.adjustments).total_amount;
+  const invoices = order.invoices ?? [];
+  const billed = round2(invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0), 0));
+  const received = round2(invoices.reduce((s, i) => s + Number(i.amount_received ?? 0), 0));
+  return {
+    value,
+    billed,
+    received,
+    left_to_bill: round2(Math.max(0, value - billed)),
+    outstanding: round2(Math.max(0, billed - received)),
+    short: round2(Math.max(0, value - received)),
+    fully_billed: invoices.length > 0 && Math.abs(billed - value) < EPSILON,
+    over_billed: round2(Math.max(0, billed - value)),
+  };
+}
+
+/** What may still go on a bill, given the bills other than `exceptInvoiceId`. */
+export function roomToBill(
+  order: { items?: any[] | null; adjustments?: any[] | null; invoices?: { id?: number; bill_amount: any }[] | null },
+  exceptInvoiceId?: number,
+) {
+  const others = (order.invoices ?? []).filter((i) => i.id !== exceptInvoiceId);
+  const f = billingFigures({ ...order, invoices: others });
+  return round2(Math.max(0, f.value - f.billed));
+}
+
+/**
+ * Keep each bill's billing_completed_at in step with the order: stamped on every bill once
+ * the bills add up to the order value, cleared while they fall short. Call inside the
+ * transaction, after the bill write.
+ */
+export async function stampBillingComplete(tx: any, orderId: number) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    include: { items: true, adjustments: { where: { status: "Approved" } }, invoices: true },
+  });
+  if (!order) return;
+  const { fully_billed } = billingFigures(order);
+  if (fully_billed) {
+    await tx.invoice.updateMany({ where: { order_id: orderId, billing_completed_at: null }, data: { billing_completed_at: new Date() } });
+  } else {
+    await tx.invoice.updateMany({ where: { order_id: orderId, billing_completed_at: { not: null } }, data: { billing_completed_at: null } });
+  }
+}

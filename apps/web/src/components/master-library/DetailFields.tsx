@@ -22,12 +22,14 @@ export interface Details {
   /** Clients, admin dialog only: the owning CSM and backup CSM ids as text, "" for none. */
   csm_user_id: string;
   backup_csm_user_id: string;
+  /** Clients, admin dialog only: days after the billing date a bill falls due (D15), as text. */
+  credit_days: string;
   /** Line items: the machine id as text, "" for none. */
   machine_id: string;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -41,6 +43,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     csm_name: s("csm_name"),
     csm_user_id: typeof src?.csm_user_id === "number" ? String(src.csm_user_id) : "",
     backup_csm_user_id: typeof src?.backup_csm_user_id === "number" ? String(src.backup_csm_user_id) : "",
+    credit_days: typeof src?.credit_days === "number" ? String(src.credit_days) : "30",
     machine_id: typeof machine === "number" ? String(machine) : "",
     state: s("state"),
   };
@@ -58,12 +61,18 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }) };
+    return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
   return { state: v(d.state) };
 }
+
+/** Credit days must be a whole number from 0 to 365; blank keeps what is saved. */
+export const creditDaysBad = (d: Details) => {
+  const t = d.credit_days.trim();
+  return t !== "" && (!/^d{1,3}$/.test(t) || Number(t) > 365);
+};
 
 export const emailBad = (d: Details) => !!d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim());
 
@@ -142,6 +151,15 @@ export function DetailFields({
             </Select>
             <p className="text-xs text-muted-foreground">
               {value.csm_user_id ? "Only the CSM, the backup and admins can open orders for this client." : "Any CSM can open orders for an open client."}
+            </p>
+          </div>
+        )}
+        {owners && (
+          <div className="grid gap-2 sm:col-span-2">
+            <Label htmlFor={`${idPrefix}-credit`}>Credit days</Label>
+            <Input id={`${idPrefix}-credit`} value={value.credit_days} onChange={(e) => set("credit_days", e.target.value)} inputMode="numeric" className="max-w-[8rem]" />
+            <p className={creditDaysBad(value) ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+              {creditDaysBad(value) ? "Enter whole days from 0 to 365." : "A bill falls due this many days after its billing date, then shows as overdue."}
             </p>
           </div>
         )}

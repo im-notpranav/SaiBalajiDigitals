@@ -37,6 +37,7 @@ import {
   emailExport,
   getRecentRecipients,
 } from "../controllers/orders.controller";
+import { requestCloseShort, setOrderValue } from "../controllers/billing.controller";
 import { orderTemplate, previewBulkOrders, createBulkOrders } from "../controllers/import.controller";
 import { getOrderNotes, addOrderNote } from "../controllers/order-notes.controller";
 import { combineOptions, createChangeRequest, listOrderChangeRequests } from "../controllers/change-requests.controller";
@@ -101,6 +102,10 @@ router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceD
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
 router.put("/:id/close", authorize("ADMIN"), closeOrder);
 router.put("/:id/force-close", authorize("ADMIN"), forceCloseOrder);
+// Accounts asks to close a billed order short; the admin decides under /api/billing (D14 b).
+router.post("/:id/close-requests", authorize("ACCOUNTS", "ADMIN"), requestCloseShort);
+// The admin sets what the order is worth (D14 c).
+router.post("/:id/value", authorize("ADMIN"), setOrderValue);
 router.patch("/:orderId/items/:itemId/flag", authorize("CSM", "ADMIN"), flagOrderItem);
 router.put("/:orderId/items/:itemId/remark", authorize("ADMIN"), setItemLossRemark);
 // Extra / Less Amount: the order's CSM requests, an admin decides. Whole-order ones sit on a store.

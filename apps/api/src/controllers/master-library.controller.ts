@@ -134,6 +134,7 @@ const CLIENT_SELECT = {
   block_orders: true,
   pending_block_days: true,
   payment_block_days: true,
+  credit_days: true,
 } as const;
 const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, default_machine_id: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true } as const;
@@ -384,6 +385,7 @@ type EntryInput = {
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
+  credit_days?: number;
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
@@ -394,7 +396,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
     const code = d.code || (await nextClientCodes(tx, 1))[0]!;
     const owners = await resolveCsmIds(tx, d);
     return tx.client.create({
-      data: { name: d.name, code, is_active, ...clientExtras(d), ...owners },
+      data: { name: d.name, code, is_active, ...clientExtras(d), ...owners, ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}) },
       select: CLIENT_SELECT,
     });
   }
@@ -474,6 +476,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             block_orders: d.block_orders,
             pending_block_days: d.pending_block_days,
             payment_block_days: d.payment_block_days,
+            credit_days: d.credit_days,
           },
           select: CLIENT_SELECT,
         });

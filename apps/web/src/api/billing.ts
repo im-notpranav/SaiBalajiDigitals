@@ -1,0 +1,84 @@
+import { apiFetch } from "./client";
+
+/**
+ * Accounts after the bills (role review phase 3, 2026-12-11): close-short requests (D14 b),
+ * the admin's order value (D14 c) and bills overdue past the client's credit days (D15).
+ */
+
+/** What an order is worth and where its bills stand, as GET /orders/:id returns it. */
+export interface BillingFigures {
+  value: number;
+  billed: number;
+  received: number;
+  left_to_bill: number;
+  outstanding: number;
+  short: number;
+  fully_billed: boolean;
+  /** Billed above the value: a bill needs editing down. */
+  over_billed: number;
+}
+
+export type CloseRequestStatus = "Requested" | "Approved" | "Rejected";
+
+export interface CloseRequest {
+  id: number;
+  order_id: number;
+  reason: string;
+  short_amount: number;
+  status: CloseRequestStatus;
+  created_at: string;
+  decided_at: string | null;
+  decision_note: string | null;
+  requested_by: number | null;
+  requester: { id: number; name: string } | null;
+  decider: { id: number; name: string } | null;
+  order?: { id: number; order_no: string; client_name: string; creator_name: string; status: string };
+}
+
+export async function requestCloseShort(orderId: number, reason: string) {
+  return apiFetch<{ request: CloseRequest }>(`/orders/${orderId}/close-requests`, { method: "POST", data: { reason } });
+}
+
+export async function listCloseRequests(status: CloseRequestStatus = "Requested") {
+  const res = await apiFetch<{ requests: CloseRequest[] }>(`/billing/close-requests?status=${status}`);
+  return res.requests;
+}
+
+export async function approveCloseRequest(id: number, note?: string) {
+  return apiFetch<{ request: CloseRequest }>(`/billing/close-requests/${id}/approve`, { method: "POST", data: { note: note || null } });
+}
+
+export async function rejectCloseRequest(id: number, note: string) {
+  return apiFetch<{ request: CloseRequest }>(`/billing/close-requests/${id}/reject`, { method: "POST", data: { note } });
+}
+
+export async function setOrderValue(orderId: number, value: number, reason: string) {
+  return apiFetch<{ status: string; billing: BillingFigures }>(`/orders/${orderId}/value`, { method: "POST", data: { value, reason } });
+}
+
+export interface OverdueBill {
+  invoice_id: number;
+  invoice_no: string;
+  order_id: number;
+  order_no: string;
+  client_name: string;
+  csm_name: string;
+  billing_date: string;
+  due_date: string;
+  credit_days: number;
+  bill_amount: number;
+  amount_received: number;
+  outstanding: number;
+  days_overdue: number;
+}
+
+export interface OverdueReport {
+  count: number;
+  outstanding: number;
+  clients: { client_name: string; bills: number; outstanding: number; oldest_days: number }[];
+  bills: OverdueBill[];
+}
+
+export async function fetchOverdueBills() {
+  return apiFetch<OverdueReport>("/billing/overdue");
+}

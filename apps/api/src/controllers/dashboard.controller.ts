@@ -4,6 +4,8 @@ import { prisma } from "../utils/prisma";
 import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
+import { billingFigures } from "../utils/order-billing";
+import { overdueBills, todaysCollections } from "./billing.controller";
 
 /** What the cycle-time figures need to know about a closed order. */
 const CLOSED_ORDER_DATES = {
@@ -518,6 +520,15 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
 };
 
 /* ─── Accountant Dashboard ─────────────────────────────────────── */
+/**
+ * GET /api/dashboard/accountant — the four things Accounts works from (role review D5,
+ * 2026-12-11):
+ *  - Ready to bill: produced and installed (or with no production), no bill yet;
+ *  - Short-billed: open orders whose bills do not yet add up to the order value;
+ *  - Overdue: bills unpaid past the client's credit days;
+ *  - Today's collections: payments dated today.
+ * The order-date range narrows the first two; overdue and today are as they stand now.
+ */
 export const getAccountantDashboard = async (req: Request, res: Response) => {
   try {
     const { from, to } = req.query as { from?: string; to?: string };
@@ -530,59 +541,26 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       toDate.setHours(23, 59, 59, 999);
       dateFilter.lte = toDate;
     }
-
     const baseWhere: any = {};
     if (Object.keys(dateFilter).length) baseWhere.date = dateFilter;
 
-    // Fetch orders at key stages
-    const [awaitingBilling, awaitingPayment, recentlyPaid] = await Promise.all([
-      // Orders ready to be billed (Installed status)
-      prisma.order.findMany({
-        where: { ...baseWhere, status: "Installed" },
-        include: { items: { select: { amount: true } }, stores: { select: { store_name: true, installed_at: true, installed_by: true } , orderBy: { s_no: "asc" as const } }, invoices: true },
-      }),
-      // Orders billed, awaiting payment (BillingCompleted or Pending)
-      prisma.order.findMany({
-        where: { ...baseWhere, status: { in: ["BillingCompleted", "Pending"] } },
-        include: { items: { select: { amount: true } }, stores: { select: { store_name: true, installed_at: true, installed_by: true } , orderBy: { s_no: "asc" as const } }, invoices: true },
-      }),
-      // Recently completed (paid)
-      prisma.order.findMany({
-        where: { ...baseWhere, status: { in: CLOSED_STATUSES } },
-        include: { items: { select: { amount: true } }, stores: { select: { store_name: true, installed_at: true, installed_by: true } , orderBy: { s_no: "asc" as const } }, invoices: true },
-      }),
+    const include = {
+      items: { include: { assignments: { select: { id: true } } } },
+      adjustments: { where: { status: "Approved" as const } },
+      stores: { select: { store_name: true, installed_at: true, installed_by: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
+      invoices: true,
+    };
+    const [installed, activeOnes, billedOpen, overdue, today] = await Promise.all([
+      prisma.order.findMany({ where: { ...baseWhere, status: "Installed" }, include }),
+      // Active orders with no production work can be billed straight away.
+      prisma.order.findMany({ where: { ...baseWhere, status: "Active", items: { none: { assignments: { some: {} } } } }, include }),
+      prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
+      overdueBills(now),
+      todaysCollections(now),
     ]);
 
-    // Also get Active orders that have no production assignments (billable without production)
-    const activeNoProd = await prisma.order.findMany({
-      where: { ...baseWhere, status: "Active" },
-      include: { items: { select: { amount: true, assignments: { select: { id: true } } } }, stores: { select: { store_name: true, installed_at: true, installed_by: true }, orderBy: { s_no: "asc" as const } }, invoices: true },
-    });
-    const activeReady = activeNoProd.filter(
-      (o) => !(o.items ?? []).some((i: any) => (i.assignments?.length ?? 0) > 0)
-    );
-
-    const calcAmount = (orders: any[]) =>
-      orders.reduce(
-        (s: number, o: any) =>
-          s + (o.items ?? []).reduce((is: number, i: any) => is + Number(i.amount), 0),
-        0
-      );
-
-    // Overdue: billed >30 days ago without payment
-    const OVERDUE_DAYS = 30;
-    const overdueOrders = awaitingPayment.filter((o) => {
-      const billedAt = rollupOrder(o).billing_completed_at ?? o.updated_at;
-      const daysSinceBilled = businessDaysBetween(new Date(billedAt), now);
-      return daysSinceBilled > OVERDUE_DAYS;
-    });
-
-    // Build stage lists with TAT
-    const billingQueue = [...activeReady, ...awaitingBilling].map((o) => {
-      const items = o.items ?? [];
-      const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
-      const installedAt = rollupOrder(o).installed_at;
-      const stageSince = installedAt ?? o.created_at;
+    const row = (o: (typeof installed)[number]) => {
+      const f = billingFigures(o);
       return {
         id: o.id,
         order_no: o.order_no,
@@ -590,90 +568,53 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
         csm_name: o.creator_name,
         client_name: o.client_name,
         store_name: storeLabelOf(o),
-        store_count: o.stores?.length ?? 1,
+        store_count: o.stores?.length ?? 0,
         status: o.status,
-        total_amount: totalAmount,
-        days_waiting: businessDaysBetween(stageSince, now),
-        stage_since: stageSince.toISOString(),
+        total_amount: f.value,
+        billed: f.billed,
+        received: f.received,
+        left_to_bill: f.left_to_bill,
       };
-    }).sort((a, b) => b.days_waiting - a.days_waiting);
+    };
 
-    const paymentQueue = awaitingPayment.map((o) => {
-      const items = o.items ?? [];
-      const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
-      const billedAt = rollupOrder(o).billing_completed_at ?? o.updated_at;
-      const daysSinceBilled = businessDaysBetween(new Date(billedAt), now);
-      return {
-        id: o.id,
-        order_no: o.order_no,
-        csm_id: o.created_by,
-        csm_name: o.creator_name,
-        client_name: o.client_name,
-        store_name: storeLabelOf(o),
-        store_count: o.stores?.length ?? 1,
-        invoice_no: rollupOrder(o).invoice_no,
-        bill_amount: billedTotal(o) || 0,
-        total_amount: totalAmount,
-        days_since_billed: daysSinceBilled,
-        billed_at: new Date(billedAt).toISOString(),
-        is_overdue: daysSinceBilled > OVERDUE_DAYS,
-        creator_name: o.creator_name,
-      };
-    }).sort((a, b) => b.days_since_billed - a.days_since_billed);
+    // Ready to bill: nothing billed yet.
+    const ready = [...activeOnes, ...installed]
+      .filter((o) => o.invoices.length === 0)
+      .map((o) => {
+        const installedAt = rollupOrder(o).installed_at;
+        const since = installedAt ?? o.created_at;
+        return { ...row(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
+      })
+      .sort((a, b) => b.days_waiting - a.days_waiting);
 
-    const completedList = recentlyPaid.map((o) => {
-      const items = o.items ?? [];
-      const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
-      const billedAt = rollupOrder(o).billing_completed_at;
-      const paidAt = rollupOrder(o).payment_received_at ?? o.updated_at;
-      const paymentTat = billedAt
-        ? businessDaysBetween(new Date(billedAt), new Date(paidAt))
-        : null;
-      return {
-        id: o.id,
-        order_no: o.order_no,
-        csm_id: o.created_by,
-        csm_name: o.creator_name,
-        client_name: o.client_name,
-        store_name: storeLabelOf(o),
-        store_count: o.stores?.length ?? 1,
-        invoice_no: rollupOrder(o).invoice_no,
-        bill_amount: billedTotal(o) || 0,
-        amount_received: Number(rollupOrder(o).amount_received) || 0,
-        total_amount: totalAmount,
-        payment_tat: paymentTat,
-        paid_at: new Date(paidAt).toISOString(),
-      };
-    }).sort((a, b) => new Date(b.paid_at).getTime() - new Date(a.paid_at).getTime());
+    // Short-billed: some bills, but less than the order is worth.
+    const short = billedOpen
+      .map((o) => {
+        const lastBill = o.invoices.reduce<Date | null>((m, i) => {
+          const d = i.billing_date ?? i.created_at;
+          return !m || d > m ? d : m;
+        }, null);
+        return { ...row(o), last_billed_at: lastBill?.toISOString() ?? null, days_since_billed: lastBill ? businessDaysBetween(lastBill, now) : 0 };
+      })
+      .filter((r) => r.left_to_bill >= 0.005)
+      .sort((a, b) => b.left_to_bill - a.left_to_bill);
 
-    // Summary KPIs
-    const totalBilled = awaitingPayment.reduce(
-      (s, o) => s + (billedTotal(o) || 0),
-      0
-    );
-    const totalCollected = recentlyPaid.reduce(
-      (s, o) => s + (Number(rollupOrder(o).amount_received) || 0),
-      0
-    );
-    const overdueAmount = overdueOrders.reduce(
-      (s, o) => s + (billedTotal(o) || 0),
-      0
-    );
-
+    const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
     return res.status(200).json({
       summary: {
-        billing_queue_count: billingQueue.length,
-        billing_queue_amount: calcAmount([...activeReady, ...awaitingBilling]),
-        payment_pending_count: awaitingPayment.length,
-        payment_pending_amount: totalBilled,
-        overdue_count: overdueOrders.length,
-        overdue_amount: overdueAmount,
-        collected_count: recentlyPaid.length,
-        collected_amount: totalCollected,
+        ready_count: ready.length,
+        ready_amount: sum(ready.map((r) => r.total_amount)),
+        short_count: short.length,
+        short_left: sum(short.map((r) => r.left_to_bill)),
+        overdue_count: overdue.length,
+        overdue_amount: sum(overdue.map((b) => b.outstanding)),
+        today_count: today.length,
+        today_amount: sum(today.map((t) => t.amount)),
       },
-      billing_queue: billingQueue,
-      payment_queue: paymentQueue,
-      completed: completedList,
+      ready_to_bill: ready,
+      short_billed: short,
+      overdue,
+      today,
     });
   } catch (err) {
     console.error(err);

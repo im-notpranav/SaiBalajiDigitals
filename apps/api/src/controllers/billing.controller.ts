@@ -1,0 +1,366 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import { prisma } from "../utils/prisma";
+import { billingFigures, stampBillingComplete } from "../utils/order-billing";
+import { recomputeOrderStatus } from "../utils/order-derive";
+import { isClosed } from "../utils/order-status";
+import { serializeDecimals } from "../utils/serialize";
+import { notifyRole, notifyUser } from "../services/notifications.service";
+
+/**
+ * Accounts after the bills (role review phase 3, 2026-12-11):
+ *  - close short (D14 b): Accounts asks, the admin approves or rejects;
+ *  - order value (D14 c): the admin sets what the order is worth;
+ *  - overdue (D15): unpaid bills past the client's credit days.
+ * Force close with write-off (D14 a) is forceCloseOrder in orders.controller.
+ */
+
+const DAY_MS = 86_400_000;
+const IST_MS = 5.5 * 3_600_000;
+/** Days since the epoch on India's calendar, so "today" turns at midnight IST. */
+const istDay = (d: Date | number) => Math.floor((new Date(d).getTime() + IST_MS) / DAY_MS);
+/** Midnight IST that starts the given IST day, as a Date. */
+const istMidnight = (day: number) => new Date(day * DAY_MS - IST_MS);
+
+const BILLING_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true };
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const fail = (res: Response, err: unknown, what: string) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+  console.error(what, err);
+  return res.status(500).json({ message: "Internal server error" });
+};
+const setActor = (tx: any, userId: number) => tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+// ---------------------------------------------------------------------------
+// Close short (D14 b)
+// ---------------------------------------------------------------------------
+
+const closeRequestSchema = z.object({ reason: z.string().trim().min(5, "Say why the order should close short.").max(500) });
+const decideSchema = z.object({ note: z.string().trim().max(500).optional().nullable() });
+
+const requestInclude = {
+  order: { select: { id: true, order_no: true, client_name: true, creator_name: true, status: true } },
+  requester: { select: { id: true, name: true } },
+  decider: { select: { id: true, name: true } },
+} as const;
+
+/** POST /api/orders/:id/close-requests — Accounts asks the admin to close a billed order short. */
+export const requestCloseShort = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = closeRequestSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
+    const user = req.user!;
+    const order = await prisma.order.findUnique({ where: { id }, include: BILLING_INCLUDE });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (isClosed(order.status)) return res.status(400).json({ message: "This order is already closed." });
+    if (order.invoices.length === 0) return res.status(400).json({ message: "Raise a bill first. An order with no bill is closed by the admin." });
+    const f = billingFigures(order);
+    if (f.short < 0.005) return res.status(400).json({ message: "Nothing is short: the order is billed and paid in full." });
+
+    const request = await prisma.$transaction(async (tx) => {
+      await setActor(tx, user.id);
+      if (await tx.closeRequest.findFirst({ where: { order_id: id, status: "Requested" } })) {
+        throw new HttpError(409, "A close-short request is already waiting for the admin on this order.");
+      }
+      return tx.closeRequest.create({
+        data: { order_id: id, reason: parsed.data.reason, short_amount: f.short, requested_by: user.id },
+        include: requestInclude,
+      });
+    });
+    await notifyRole(
+      "ADMIN",
+      `Close short asked: ${order.order_no}`,
+      `${user.name} asks to close ${order.order_no} (${order.client_name}) with ${inr(f.short)} not received. Reason: ${parsed.data.reason}`,
+      "warning",
+      order.id,
+    ).catch(() => {});
+    return res.status(201).json(serializeDecimals({ request }));
+  } catch (err) {
+    return fail(res, err, "requestCloseShort");
+  }
+};
+
+/** GET /api/billing/close-requests?status=Requested|Approved|Rejected */
+export const listCloseRequests = async (req: Request, res: Response) => {
+  try {
+    const status = String(req.query.status || "Requested");
+    if (!["Requested", "Approved", "Rejected"].includes(status)) return res.status(400).json({ message: "Unknown status" });
+    const requests = await prisma.closeRequest.findMany({
+      where: { status: status as any },
+      include: requestInclude,
+      orderBy: { created_at: status === "Requested" ? "asc" : "desc" },
+      take: 200,
+    });
+    return res.json(serializeDecimals({ requests }));
+  } catch (err) {
+    return fail(res, err, "listCloseRequests");
+  }
+};
+
+/** POST /api/billing/close-requests/:id/approve — the order closes; what is not received is written off. */
+export const approveCloseRequest = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = decideSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ message: "Invalid input" });
+    const user = req.user!;
+    const { decided, order, short } = await prisma.$transaction(async (tx) => {
+      await setActor(tx, user.id);
+      const request = await tx.closeRequest.findUnique({ where: { id } });
+      if (!request) throw new HttpError(404, "Request not found");
+      if (request.status !== "Requested") throw new HttpError(409, "This request has already been decided.");
+      const order = await tx.order.findUnique({ where: { id: request.order_id }, include: BILLING_INCLUDE });
+      if (!order) throw new HttpError(404, "Order not found");
+      if (isClosed(order.status)) throw new HttpError(409, "This order is already closed.");
+      const f = billingFigures(order);
+      const { count } = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data: {
+          status: "Completed",
+          remarks: "Other",
+          remarks_other_text: `Closed short: ${request.reason}`.slice(0, 500),
+          closed_at: new Date(),
+          closed_by: user.id,
+          write_off_amount: f.short,
+        },
+      });
+      if (count === 0) throw new HttpError(409, "This order has just changed. Refresh and try again.");
+      const decided = await tx.closeRequest.update({
+        where: { id },
+        data: { status: "Approved", decided_by: user.id, decided_at: new Date(), decision_note: parsed.data.note || null },
+        include: requestInclude,
+      });
+      return { decided, order, short: f.short };
+    });
+    const told = new Set([decided.requested_by, order.created_by].filter((x): x is number => !!x));
+    for (const uid of told)
+      await notifyUser(uid, `${order.order_no} closed short`, `The admin closed it; ${inr(short)} written off.`, "info", order.id).catch(() => {});
+    return res.json(serializeDecimals({ request: decided }));
+  } catch (err) {
+    return fail(res, err, "approveCloseRequest");
+  }
+};
+
+/** POST /api/billing/close-requests/:id/reject — needs a note for Accounts. */
+export const rejectCloseRequest = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = decideSchema.safeParse(req.body ?? {});
+    const note = parsed.success ? parsed.data.note?.trim() : "";
+    if (!note) return res.status(400).json({ message: "Say why, for Accounts." });
+    const user = req.user!;
+    const decided = await prisma.$transaction(async (tx) => {
+      await setActor(tx, user.id);
+      const { count } = await tx.closeRequest.updateMany({
+        where: { id, status: "Requested" },
+        data: { status: "Rejected", decided_by: user.id, decided_at: new Date(), decision_note: note },
+      });
+      if (count === 0) throw new HttpError(409, "This request is gone or already decided.");
+      return tx.closeRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
+    });
+    if (decided.requested_by)
+      await notifyUser(decided.requested_by, `Close short refused: ${decided.order.order_no}`, `The admin said: ${note}`, "warning", decided.order_id).catch(() => {});
+    return res.json(serializeDecimals({ request: decided }));
+  } catch (err) {
+    return fail(res, err, "rejectCloseRequest");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Order value (D14 c)
+// ---------------------------------------------------------------------------
+
+const valueSchema = z.object({
+  value: z.coerce.number().min(0).max(100_000_000),
+  reason: z.string().trim().min(3, "Say why the value changes.").max(400),
+});
+
+/**
+ * POST /api/orders/:id/value — the admin sets what the order is worth. The difference is kept
+ * as an approved whole-order Extra / Less Amount, so reports and the audit trail show it. The
+ * order then re-derives: billed and paid in full, it closes by itself.
+ */
+export const setOrderValue = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const parsed = valueSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
+    const { value, reason } = parsed.data;
+    const user = req.user!;
+    const result = await prisma.$transaction(async (tx) => {
+      await setActor(tx, user.id);
+      const order = await tx.order.findUnique({
+        where: { id },
+        include: { ...BILLING_INCLUDE, stores: { select: { id: true }, orderBy: { s_no: "asc" }, take: 1 } },
+      });
+      if (!order) throw new HttpError(404, "Order not found");
+      if (isClosed(order.status)) throw new HttpError(400, "This order is already closed.");
+      if (order.stores.length === 0) throw new HttpError(400, "This order has no stores yet.");
+      const f = billingFigures(order);
+      const diff = Math.round((value - f.value) * 100) / 100;
+      if (Math.abs(diff) < 0.005) throw new HttpError(400, `The order is already worth ${inr(f.value)}.`);
+      if (value < f.billed - 0.005) throw new HttpError(400, `${inr(f.billed)} is already billed. Edit a bill before setting a lower value.`);
+      await tx.orderAdjustment.create({
+        data: {
+          order_id: id,
+          order_store_id: order.stores[0]!.id,
+          type: diff > 0 ? "ExtraAmount" : "LessAmount",
+          amount: Math.abs(diff),
+          requested_amount: Math.abs(diff),
+          reason: `Order value set to ${inr(value)}: ${reason}`.slice(0, 500),
+          status: "Approved",
+          requested_by: user.id,
+          decided_by: user.id,
+          decided_at: new Date(),
+        },
+      });
+      await tx.orderChangeLog.create({
+        data: { order_id: id, changed_by: user.id, field_changed: "Order Value", old_value: inr(f.value), new_value: `${inr(value)} (${reason})` },
+      });
+      await stampBillingComplete(tx, id);
+      const status = await recomputeOrderStatus(tx, id);
+      const fresh = await tx.order.findUniqueOrThrow({ where: { id }, include: BILLING_INCLUDE });
+      return { order, status, billing: billingFigures(fresh) };
+    });
+    if (result.order.created_by)
+      await notifyUser(
+        result.order.created_by,
+        `${result.order.order_no} value changed`,
+        `The admin set the order value to ${inr(value)}. ${reason}`,
+        "info",
+        id,
+      ).catch(() => {});
+    return res.json(serializeDecimals({ status: result.status, billing: result.billing }));
+  } catch (err) {
+    return fail(res, err, "setOrderValue");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Overdue (D15)
+// ---------------------------------------------------------------------------
+
+export interface OverdueBill {
+  invoice_id: number;
+  invoice_no: string;
+  order_id: number;
+  order_no: string;
+  client_name: string;
+  csm_name: string;
+  billing_date: string;
+  due_date: string;
+  credit_days: number;
+  bill_amount: number;
+  amount_received: number;
+  outstanding: number;
+  days_overdue: number;
+}
+
+/**
+ * Every bill not paid in full whose due date (billing date + the client's credit days) has
+ * passed, most overdue first. Bills on orders closed by hand are written off, so left out.
+ */
+export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
+  const invoices = await prisma.invoice.findMany({
+    where: { billing_date: { not: null }, order: { status: { not: "Completed" } } },
+    select: {
+      id: true,
+      invoice_no: true,
+      bill_amount: true,
+      amount_received: true,
+      billing_date: true,
+      order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
+    },
+  });
+  const clients = await prisma.client.findMany({ select: { name: true, credit_days: true } });
+  const creditOf = new Map(clients.map((c) => [c.name.toLowerCase(), c.credit_days]));
+  const today = istDay(now);
+  const out: OverdueBill[] = [];
+  for (const i of invoices) {
+    const bill = Number(i.bill_amount ?? 0);
+    const received = Number(i.amount_received ?? 0);
+    const outstanding = Math.round((bill - received) * 100) / 100;
+    if (outstanding < 0.005) continue;
+    const credit = creditOf.get(i.order.client_name.toLowerCase()) ?? 30;
+    const dueDay = istDay(i.billing_date!) + credit;
+    const days = today - dueDay;
+    if (days <= 0) continue;
+    out.push({
+      invoice_id: i.id,
+      invoice_no: i.invoice_no,
+      order_id: i.order.id,
+      order_no: i.order.order_no,
+      client_name: i.order.client_name,
+      csm_name: i.order.creator_name,
+      billing_date: i.billing_date!.toISOString(),
+      due_date: istMidnight(dueDay).toISOString(),
+      credit_days: credit,
+      bill_amount: bill,
+      amount_received: received,
+      outstanding,
+      days_overdue: days,
+    });
+  }
+  return out.sort((a, b) => b.days_overdue - a.days_overdue || b.outstanding - a.outstanding);
+}
+
+/** GET /api/billing/overdue — the bills, their total, and a per-client summary. */
+export const getOverdueBills = async (_req: Request, res: Response) => {
+  try {
+    const bills = await overdueBills();
+    const byClient = new Map<string, { client_name: string; bills: number; outstanding: number; oldest_days: number }>();
+    for (const b of bills) {
+      const c = byClient.get(b.client_name) ?? { client_name: b.client_name, bills: 0, outstanding: 0, oldest_days: 0 };
+      c.bills++;
+      c.outstanding = Math.round((c.outstanding + b.outstanding) * 100) / 100;
+      c.oldest_days = Math.max(c.oldest_days, b.days_overdue);
+      byClient.set(b.client_name, c);
+    }
+    return res.json({
+      count: bills.length,
+      outstanding: Math.round(bills.reduce((s, b) => s + b.outstanding, 0) * 100) / 100,
+      clients: [...byClient.values()].sort((a, b) => b.outstanding - a.outstanding),
+      bills,
+    });
+  } catch (err) {
+    return fail(res, err, "getOverdueBills");
+  }
+};
+
+/** Payments dated today (IST): the accountant dashboard's "Today's collections". */
+export async function todaysCollections(now = new Date()) {
+  const start = istMidnight(istDay(now));
+  const end = new Date(start.getTime() + DAY_MS);
+  const rows = await prisma.invoice.findMany({
+    where: { payment_received_at: { gte: start, lt: end }, amount_received: { not: null } },
+    select: {
+      id: true,
+      invoice_no: true,
+      amount_received: true,
+      payment_received_at: true,
+      order: { select: { id: true, order_no: true, client_name: true } },
+      paymentReceiver: { select: { name: true } },
+    },
+    orderBy: { payment_received_at: "desc" },
+  });
+  return rows.map((r) => ({
+    invoice_id: r.id,
+    invoice_no: r.invoice_no,
+    order_id: r.order.id,
+    order_no: r.order.order_no,
+    client_name: r.order.client_name,
+    amount: Number(r.amount_received ?? 0),
+    received_at: r.payment_received_at!.toISOString(),
+    recorded_by: r.paymentReceiver?.name ?? null,
+  }));
+}

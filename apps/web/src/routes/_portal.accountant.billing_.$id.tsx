@@ -165,7 +165,10 @@ function OrderDetailAccountant() {
   const billable = unbilled.filter(storeReady);
   const notReady = unbilled.filter((s) => !storeReady(s));
   const orderClosed = order.status === "Completed" || order.status === "PaymentReceived";
-  const canInvoice = billable.length > 0 && !orderClosed;
+  // Bills belong to the order (D13): all of them together may not pass its value. A bill may
+  // name the ready stores it covers, or none once every store is billed or ready.
+  const leftToBill: number = order.billing?.left_to_bill ?? 0;
+  const canInvoice = !orderClosed && stores.length > 0 && leftToBill >= 0.005 && (billable.length > 0 || notReady.length === 0);
 
   const coveredTotal = billable
     .filter((s) => selectedStores.includes(s.id))
@@ -178,8 +181,8 @@ function OrderDetailAccountant() {
 
   const handleInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedStores.length === 0) {
-      toast.error("Select at least one store for this invoice.");
+    if (selectedStores.length === 0 && notReady.length > 0) {
+      toast.error("Pick the stores this bill covers: some stores are not ready to bill yet.");
       return;
     }
     if (!invoiceNo || !billAmount) {
@@ -187,8 +190,8 @@ function OrderDetailAccountant() {
       return;
     }
     const amt = Number(billAmount);
-    if (amt > coveredTotal) {
-      toast.error(`Bill amount cannot exceed ${inr(coveredTotal)} across the selected store(s).`);
+    if (amt > leftToBill + 0.005) {
+      toast.error(`Bill amount cannot exceed the ${inr(leftToBill)} left to bill on this order.`);
       return;
     }
     setSubmitting(true);
@@ -281,22 +284,17 @@ function OrderDetailAccountant() {
               </span>
             </div>
 
-            {/* Running totals across every invoice on the order */}
-            {invoices.length > 0 && (
-              <div className="mb-6 grid gap-3 rounded-xl border bg-muted/20 p-4 text-sm sm:grid-cols-3">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Order billable</div>
-                  <div className="font-semibold">{inr(order.total_amount ?? 0)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Billed across {invoices.length} invoice{invoices.length === 1 ? "" : "s"}</div>
-                  <div className="font-semibold">{inr(totalBilled)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Received</div>
-                  <div className="font-semibold">{inr(totalPaid)}</div>
-                </div>
-              </div>
+            {/* Billed so far against the order value (the full figures are in the billing panel above) */}
+            {invoices.length > 0 && !orderClosed && (
+              <p className="mb-6 rounded-xl border bg-muted/20 px-4 py-3 text-sm">
+                Billed <span className="font-semibold">{inr(totalBilled)}</span> of{" "}
+                <span className="font-semibold">{inr(order.billing?.value ?? order.total_amount ?? 0)}</span>
+                {leftToBill >= 0.005 ? (
+                  <> — <span className="font-semibold text-amber-700 dark:text-amber-400">{inr(leftToBill)} left to bill</span></>
+                ) : (
+                  <> — billed in full</>
+                )}
+              </p>
             )}
 
             {/* Stores that cannot be billed yet */}
@@ -315,8 +313,8 @@ function OrderDetailAccountant() {
                   <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
                 </h3>
                 <p className="mb-4 text-xs text-muted-foreground">
-                  Pick the stores this invoice covers. Its expected value is the billable total of
-                  just those stores.
+                  A bill may name the stores it covers, or none. All bills on the order together
+                  may not pass its value: {inr(leftToBill)} is left to bill.
                   {order.loss_amount ? ` Confirmed losses of ${inr(order.loss_amount)} are excluded.` : ""}
                   {order.adjustment_amount
                     ? ` Approved amount changes (Revised, Extra, Less) of ${order.adjustment_amount > 0 ? "+" : "−"}${inr(Math.abs(order.adjustment_amount))} are included; see the line items and the whole-order changes above.`
@@ -324,6 +322,9 @@ function OrderDetailAccountant() {
                 </p>
 
                 <div className="mb-4 space-y-2">
+                  {billable.length === 0 && (
+                    <p className="text-xs text-muted-foreground">Every store is already on a bill. This bill covers the rest of the order.</p>
+                  )}
                   {billable.map((s) => (
                     <label
                       key={s.id}
@@ -348,7 +349,9 @@ function OrderDetailAccountant() {
                   <span className="text-muted-foreground">
                     {selectedStores.length} store{selectedStores.length === 1 ? "" : "s"} selected
                   </span>
-                  <span className="font-semibold">Covered total {inr(coveredTotal)}</span>
+                  <span className="font-semibold">
+                    {selectedStores.length > 0 ? `Stores ${inr(coveredTotal)} · ` : ""}Left to bill {inr(leftToBill)}
+                  </span>
                 </div>
 
                 <form onSubmit={handleInvoice} className="flex flex-col gap-4 sm:flex-row sm:items-end">
@@ -359,8 +362,8 @@ function OrderDetailAccountant() {
                   <div className="w-full flex-1 space-y-2">
                     <label className="text-sm font-medium">Bill Amount (₹)</label>
                     <Input aria-label="Bill Amount (₹)"
-                      type="number" step="0.01" min="0" max={coveredTotal || undefined}
-                      placeholder={String(coveredTotal || "")}
+                      type="number" step="0.01" min="0" max={leftToBill || undefined}
+                      placeholder={String(selectedStores.length > 0 ? Math.min(coveredTotal, leftToBill) : leftToBill)}
                       value={billAmount} onChange={(e) => setBillAmount(e.target.value)} required
                     />
                   </div>
@@ -371,7 +374,7 @@ function OrderDetailAccountant() {
                       onChange={(e) => setBillingDate(e.target.value)} required
                     />
                   </div>
-                  <Button type="submit" disabled={submitting || selectedStores.length === 0} className="h-10 w-full sm:w-auto">
+                  <Button type="submit" disabled={submitting} className="h-10 w-full sm:w-auto">
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Submit Invoice"}
                   </Button>
                 </form>
@@ -396,7 +399,7 @@ function OrderDetailAccountant() {
                         )}
                       </h3>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Covers {covered.length > 0 ? covered.map((s) => s.store_name).join(", ") : "—"}
+                        {covered.length > 0 ? `Covers ${covered.map((s) => s.store_name).join(", ")}` : "Billed on the order, no store named"}
                       </p>
                     </div>
                     {order.status !== "Completed" && (

@@ -37,23 +37,28 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
 
   if (order.stores.length === 0) return "Active";
 
-  // The installation clauses only govern an order accounts has not finished covering.
+  const billable = computeTotals(order.items, order.adjustments).total_amount;
+  const billed = order.invoices.reduce((sum, i) => sum + Number(i.bill_amount ?? 0), 0);
+  // Bills belong to the order (D13, 2026-12-11): it is fully billed once they add up to its
+  // value, whichever stores they name. Bills above a value lowered after billing do not match
+  // either: the order goes to Pending so Accounts edits a bill down.
+  const fullyBilled = order.invoices.length > 0 && Math.abs(billed - billable) < EPSILON;
+  const underBilled = order.invoices.length === 0 || billed < billable - EPSILON;
+
+  // The installation clauses only govern an order accounts has not finished billing.
   //
   // Installation became a required checkpoint after this system had already billed orders,
   // so migrated rows can be fully invoiced with no installation date ever recorded. Reading
   // the table literally would derive "Active" for them and walk a billed order backwards.
   // An order every store of which is on an invoice is past installation by definition.
-  const allBilled = order.stores.every((s) => s.invoice_id != null);
-  if (!allBilled) {
+  const allCovered = order.stores.every((s) => s.invoice_id != null);
+  if (underBilled && !allCovered) {
     // Still in flight while any store is uninstalled.
     if (order.stores.some((s) => s.installed_at == null)) return "Active";
-    // Installed everywhere, but accounts has not covered every store yet.
-    return "Installed";
+    // Installed everywhere and nothing billed yet: ready to bill. Once a bill is on the
+    // order but short of its value, it falls through to Pending below.
+    if (order.invoices.length === 0) return "Installed";
   }
-
-  const billable = computeTotals(order.items, order.adjustments).total_amount;
-  const billed = order.invoices.reduce((sum, i) => sum + Number(i.bill_amount ?? 0), 0);
-  const fullyBilled = eq(billed, billable);
 
   // Every invoice settled in full, against the order's full billable value.
   const allPaid = order.invoices.length > 0 &&

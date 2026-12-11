@@ -50,6 +50,7 @@ import changeRequestsRoutes from "./routes/change-requests.routes";
 import rateCardsRoutes from "./routes/rate-cards.routes";
 import { machinesRouter, productionRouter } from "./routes/machines.routes";
 import orderBlocksRoutes from "./routes/order-blocks.routes";
+import billingRoutes from "./routes/billing.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
@@ -116,6 +117,7 @@ app.use("/api/rate-cards", rateCardsRoutes);
 app.use("/api/machines", machinesRouter);
 app.use("/api/production", productionRouter);
 app.use("/api/order-blocks", orderBlocksRoutes);
+app.use("/api/billing", billingRoutes);
 app.use("/api/day-sheets", daySheetsRoutes);
 
 export default app;

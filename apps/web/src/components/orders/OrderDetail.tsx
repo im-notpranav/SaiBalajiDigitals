@@ -19,6 +19,7 @@ import { flagOrderItem, setItemLossRemark, markStoreInstalled, updateStore, upda
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
+import { OrderBillingPanel } from "./OrderBillingPanel";
 import { Link } from "@tanstack/react-router";
 import { storeRef } from "@/lib/stores";
 import { useQueryClient } from "@tanstack/react-query";
@@ -520,6 +521,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           </div>
         )}
       </motion.section>
+
+      {hasFinancials && <OrderBillingPanel order={order} userRole={userRole} />}
 
       {related}
 

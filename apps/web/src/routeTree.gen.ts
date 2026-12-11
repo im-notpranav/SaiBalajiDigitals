@@ -20,6 +20,7 @@ import { Route as PortalAccountantBillingRouteImport } from './routes/_portal.ac
 import { Route as PortalAccountantDashboardRouteImport } from './routes/_portal.accountant.dashboard'
 import { Route as PortalAccountantNotificationsRouteImport } from './routes/_portal.accountant.notifications'
 import { Route as PortalAccountantOrdersRouteImport } from './routes/_portal.accountant.orders'
+import { Route as PortalAccountantOverdueRouteImport } from './routes/_portal.accountant.overdue'
 import { Route as PortalAccountantReportsRouteImport } from './routes/_portal.accountant.reports'
 import { Route as PortalAdminAuditRouteImport } from './routes/_portal.admin.audit'
 import { Route as PortalAdminBoardRouteImport } from './routes/_portal.admin.board'
@@ -137,6 +138,11 @@ const PortalAccountantNotificationsRoute =
 const PortalAccountantOrdersRoute = PortalAccountantOrdersRouteImport.update({
   id: '/accountant/orders',
   path: '/accountant/orders',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAccountantOverdueRoute = PortalAccountantOverdueRouteImport.update({
+  id: '/accountant/overdue',
+  path: '/accountant/overdue',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAccountantReportsRoute = PortalAccountantReportsRouteImport.update({
@@ -480,6 +486,7 @@ export interface FileRoutesByFullPath {
   '/accountant/dashboard': typeof PortalAccountantDashboardRoute
   '/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/accountant/orders': typeof PortalAccountantOrdersRoute
+  '/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
@@ -554,6 +561,7 @@ export interface FileRoutesByTo {
   '/accountant/dashboard': typeof PortalAccountantDashboardRoute
   '/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/accountant/orders': typeof PortalAccountantOrdersRoute
+  '/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
@@ -630,6 +638,7 @@ export interface FileRoutesById {
   '/_portal/accountant/dashboard': typeof PortalAccountantDashboardRoute
   '/_portal/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/_portal/accountant/orders': typeof PortalAccountantOrdersRoute
+  '/_portal/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/_portal/accountant/reports': typeof PortalAccountantReportsRoute
   '/_portal/admin/audit': typeof PortalAdminAuditRoute
   '/_portal/admin/board': typeof PortalAdminBoardRoute
@@ -706,6 +715,7 @@ export interface FileRouteTypes {
     | '/accountant/dashboard'
     | '/accountant/notifications'
     | '/accountant/orders'
+    | '/accountant/overdue'
     | '/accountant/reports'
     | '/admin/audit'
     | '/admin/board'
@@ -780,6 +790,7 @@ export interface FileRouteTypes {
     | '/accountant/dashboard'
     | '/accountant/notifications'
     | '/accountant/orders'
+    | '/accountant/overdue'
     | '/accountant/reports'
     | '/admin/audit'
     | '/admin/board'
@@ -855,6 +866,7 @@ export interface FileRouteTypes {
     | '/_portal/accountant/dashboard'
     | '/_portal/accountant/notifications'
     | '/_portal/accountant/orders'
+    | '/_portal/accountant/overdue'
     | '/_portal/accountant/reports'
     | '/_portal/admin/audit'
     | '/_portal/admin/board'
@@ -1003,6 +1015,13 @@ declare module '@tanstack/react-router' {
       path: '/accountant/orders'
       fullPath: '/accountant/orders'
       preLoaderRoute: typeof PortalAccountantOrdersRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/accountant/overdue': {
+      id: '/_portal/accountant/overdue'
+      path: '/accountant/overdue'
+      fullPath: '/accountant/overdue'
+      preLoaderRoute: typeof PortalAccountantOverdueRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/accountant/reports': {
@@ -1450,6 +1469,7 @@ interface PortalRouteChildren {
   PortalAccountantDashboardRoute: typeof PortalAccountantDashboardRoute
   PortalAccountantNotificationsRoute: typeof PortalAccountantNotificationsRoute
   PortalAccountantOrdersRoute: typeof PortalAccountantOrdersRoute
+  PortalAccountantOverdueRoute: typeof PortalAccountantOverdueRoute
   PortalAccountantReportsRoute: typeof PortalAccountantReportsRoute
   PortalAdminAuditRoute: typeof PortalAdminAuditRoute
   PortalAdminBoardRoute: typeof PortalAdminBoardRoute
@@ -1522,6 +1542,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAccountantDashboardRoute: PortalAccountantDashboardRoute,
   PortalAccountantNotificationsRoute: PortalAccountantNotificationsRoute,
   PortalAccountantOrdersRoute: PortalAccountantOrdersRoute,
+  PortalAccountantOverdueRoute: PortalAccountantOverdueRoute,
   PortalAccountantReportsRoute: PortalAccountantReportsRoute,
   PortalAdminAuditRoute: PortalAdminAuditRoute,
   PortalAdminBoardRoute: PortalAdminBoardRoute,

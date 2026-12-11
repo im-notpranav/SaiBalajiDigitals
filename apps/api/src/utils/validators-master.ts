@@ -44,6 +44,8 @@ export const clientEntrySchema = z.object({
   block_orders: z.boolean().optional(),
   pending_block_days: z.number().int().min(0).max(3650).optional(),
   payment_block_days: z.number().int().min(0).max(3650).optional(),
+  /** Days after the billing date a bill falls due (D15). */
+  credit_days: z.number().int().min(0).max(365).optional(),
 });
 
 export const mediaEntrySchema = z.object({
