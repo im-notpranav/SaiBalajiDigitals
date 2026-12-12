@@ -34,7 +34,7 @@ In the PPT the frame sits on the slide layouts, so the CSM can edit a slide with
 |---|---|
 | 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, works) with an "Open in Google Maps" link, and the outside photo. |
 | 2. Inside the store | Inside 1 and Inside 2 side by side. |
-| 3 onward. One page per work | "Work NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, the media details: media, placement / remark, size in inches and feet, qty, SFT. In the PPT the After box is a picture box: click its icon to add the photo. |
+| 3 onward. One page per work | "Work NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, across the page, the media details in this order: media, height, width (each in inches and feet), SFT (with "(2 pcs)" when there is more than one piece), and the remark last. In the PPT the After box is a picture box: click its icon to add the photo. |
 | All works | Table of every work (#, media, placement, W x H, qty, SFT), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
 | Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM. Under them, "Follow us" and round linked icons for Instagram, X, LinkedIn, YouTube and Facebook (links set in Settings, defaults from saibalajidigitals.com; an empty link hides its icon; clicking an icon opens the page in the PDF and the PPT). |
 

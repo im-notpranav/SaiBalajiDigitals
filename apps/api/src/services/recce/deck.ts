@@ -292,7 +292,8 @@ function table(
   const fitted = rows.map((row) => {
     let lines = 1;
     const cells = row.map((c, i) => {
-      const room = colW[i] - 2 * CELL_PAD.x - 0.02;
+      // A little short of the cell, so the PDF and PowerPoint never break a measured line again.
+      const room = colW[i] - 2 * CELL_PAD.x - 0.08;
       if (wrapCols.includes(i)) {
         const ls = wrap(c.text, room, size, c.bold, maxLines);
         lines = Math.max(lines, ls.length);
@@ -430,9 +431,13 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       valign: "middle",
       pdfOnly: true,
     });
-    const head = ["Media", "Placement / remark", "Size (in)", "Size (ft)", "Qty", "SFT"];
-    const colW = [2.75, 4.3, 1.55, 1.85, 0.75, 1.133];
-    const right = (j: number) => (j >= 2 ? "right" : "left") as Align;
+    // Media, Height, Width, SFT, then the remark last (owner, 2026-12-12). The quantity rides in
+    // the SFT cell when there is more than one piece, since the SFT counts every piece.
+    // Across the whole page, under both boxes (owner chose this over "under Before only").
+    const colW = [2.6, 1.75, 1.75, 1.5, CW - 7.6];
+    const head = ["Media", "Height", "Width", "SFT", "Remark"];
+    const right = (j: number) => (j >= 1 && j <= 3 ? "right" : "left") as Align;
+    const size = (inches: number) => `${num(inches)} in · ${feetText(inches)}`;
     const t = table(
       LM,
       BEFORE_BOX.y + BEFORE_BOX.h + 0.22,
@@ -441,15 +446,14 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         head.map((h, j) => ({ text: h, bold: true, color: C.blueDark, fill: C.head, align: right(j) })),
         [
           { text: w.media, bold: true, color: C.ink },
+          { text: size(w.h), color: C.ink, align: "right" },
+          { text: size(w.w), color: C.ink, align: "right" },
+          { text: w.qty > 1 ? `${w.sft.toFixed(2)} (${w.qty} pcs)` : w.sft.toFixed(2), bold: true, color: C.blue, align: "right" },
           { text: w.placement || "–", color: C.ink },
-          { text: `${num(w.w)} x ${num(w.h)}`, color: C.ink, align: "right" },
-          { text: `${feetText(w.w)} x ${feetText(w.h)}`, color: C.ink, align: "right" },
-          { text: String(w.qty), color: C.ink, align: "right" },
-          { text: w.sft.toFixed(2), bold: true, color: C.blue, align: "right" },
         ].map((c): Cell => c as Cell),
       ],
       13,
-      [0, 1],
+      [0, 4],
       2,
     );
     items.push(t);
