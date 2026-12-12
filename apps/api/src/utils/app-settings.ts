@@ -34,6 +34,37 @@ export const SETTINGS = {
     default: "" as string,
     valid: (v: unknown) => typeof v === "string" && (v === "" || (v.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))),
   },
+  /**
+   * The company's contact details on the last page of every recce PDF and PPT (owner,
+   * 2026-12-12: "keep in the admin settings: he can add the contact details"). Empty lines
+   * are left out of the page.
+   */
+  recce_contacts: {
+    default: {
+      company: "Sai Balaji Digitals Pvt Ltd",
+      phone: "",
+      email: "saibalajidigitals@gmail.com",
+      website: "www.saibalajidigitals.com",
+      address: "",
+    } as { company: string; phone: string; email: string; website: string; address: string },
+    valid: (v: unknown) =>
+      !!v &&
+      typeof v === "object" &&
+      typeof (v as any).company === "string" &&
+      (v as any).company.trim().length >= 2 &&
+      (["company", "phone", "email", "website", "address"] as const).every(
+        (k) => typeof (v as any)[k] === "string" && (v as any)[k].length <= (k === "address" ? 300 : 120),
+      ) &&
+      ((v as any).email === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v as any).email)),
+  },
+  /**
+   * The last month ("2026-11") whose recces went to the hidden copy address (owner,
+   * 2026-12-12). Kept by the server so the monthly email is sent once; not shown anywhere.
+   */
+  recce_monthly_sent: {
+    default: "" as string,
+    valid: (v: unknown) => typeof v === "string" && (v === "" || /^\d{4}-\d{2}$/.test(v)),
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -52,8 +83,8 @@ export async function getSetting<K extends SettingKey>(key: K): Promise<SettingV
   return value;
 }
 
-/** Saves a setting; returns false when the value is not allowed. */
-export async function setSetting<K extends SettingKey>(key: K, value: unknown, userId: number): Promise<boolean> {
+/** Saves a setting; returns false when the value is not allowed. `userId` null = the server. */
+export async function setSetting<K extends SettingKey>(key: K, value: unknown, userId: number | null): Promise<boolean> {
   if (!SETTINGS[key].valid(value)) return false;
   await prisma.appSetting.upsert({
     where: { key },

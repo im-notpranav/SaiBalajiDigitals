@@ -4,7 +4,7 @@
  * - shrunk to at most 1600 px on the long side;
  * - the paster's board markings drawn in;
  * - the location tag burned in at the bottom (store, address, coordinates, time, who, which photo).
- * The server keeps the result only until midnight (India time) of the same day.
+ * The server keeps the result for 60 days after the recce is submitted.
  */
 
 export const MAX_SIDE = 1600;
@@ -254,9 +254,14 @@ export const GOOD_ACCURACY_M = 15;
  * off). The first reading usually comes from Wi-Fi or the mobile network and can be 50-500 m
  * out; the GPS sharpens it over the next seconds. So this watches the readings for up to
  * `maxMs`, keeps the best one, reports each improvement, and stops early once it is within
- * GOOD_ACCURACY_M.
+ * GOOD_ACCURACY_M. `signal` stops it early (the form closed): it then rejects with an
+ * AbortError, which callers ignore.
  */
-export function takeLocation(onProgress?: (best: Fix) => void, maxMs = 25_000): Promise<Fix> {
+export function takeLocation(
+  onProgress?: (best: Fix) => void,
+  maxMs = 25_000,
+  signal?: AbortSignal,
+): Promise<Fix> {
   return new Promise((resolve, reject) => {
     if (!("geolocation" in navigator))
       return reject(new Error("This phone cannot share its location."));
@@ -267,7 +272,9 @@ export function takeLocation(onProgress?: (best: Fix) => void, maxMs = 25_000): 
       done = true;
       navigator.geolocation.clearWatch(watch);
       clearTimeout(timer);
-      if (best) resolve(best);
+      signal?.removeEventListener("abort", stop);
+      if (signal?.aborted) reject(new DOMException("Location stopped.", "AbortError"));
+      else if (best) resolve(best);
       else
         reject(
           err ??
@@ -299,5 +306,8 @@ export function takeLocation(onProgress?: (best: Fix) => void, maxMs = 25_000): 
       { enableHighAccuracy: true, timeout: maxMs, maximumAge: 0 },
     );
     const timer = setTimeout(() => finish(), maxMs);
+    const stop = () => finish();
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop);
   });
 }

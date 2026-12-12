@@ -9,7 +9,8 @@ import { fetchRecceFile, type ReportKind } from "@/api/recces";
 /**
  * The PDF and PPT of one recce, without leaving the page (owner, 2026-12-12, round 2): tap Make,
  * then Download or Share (the phone's share sheet: WhatsApp, Gmail, Drive ...). The file is made
- * on the server on the first tap of the day and kept there until midnight.
+ * on the server on the first tap of the day and kept there until midnight; the photos stay 60
+ * days after submit, so it can be made again until then.
  */
 
 /** Saves a file through the browser, staying on this page. */
@@ -61,6 +62,7 @@ export function RecceFiles({
     store_name: string;
     can_make: boolean;
     purged_at: string | null;
+    clears_at: string | null;
   };
   className?: string;
 }) {
@@ -77,7 +79,7 @@ export function RecceFiles({
       >
         <Clock className="mt-0.5 h-4 w-4 shrink-0" />
         {recce.purged_at
-          ? "The photos of this recce were cleared at midnight, so its PDF and PPT can no longer be made. Its details are still here and in Excel."
+          ? "The photos of this recce were cleared 60 days after it was submitted, so its PDF and PPT can no longer be made. Its details are still here and in Excel."
           : "The PDF and PPT can be made once the recce is submitted."}
       </div>
     );
@@ -168,8 +170,10 @@ export function RecceFiles({
         );
       })}
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Clock className="h-3.5 w-3.5" /> Photos and files are deleted from the server at midnight.
-        Download or share before then.
+        <Clock className="h-3.5 w-3.5" />
+        {recce.clears_at
+          ? `Photos are deleted from the server on ${new Date(recce.clears_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}. Download or share before then.`
+          : "Photos are deleted from the server 60 days after submit."}
       </p>
     </div>
   );

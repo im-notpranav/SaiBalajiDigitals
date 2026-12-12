@@ -12,7 +12,7 @@ import { ReportUnavailable, reportFile } from "./job";
 
 /**
  * The picked recces' PDFs merged in the order given, each made now if it was not made today.
- * Recces cleared at midnight (no photos left) are skipped and named in `skipped`.
+ * Recces cleared after 60 days (no photos left) are skipped and named in `skipped`.
  */
 export async function mergedPdf(ids: number[]): Promise<{ data: Buffer; included: number; skipped: string[] }> {
   const nos = new Map((await prisma.recce.findMany({ where: { id: { in: ids } }, select: { id: true, recce_no: true } })).map((r) => [r.id, r.recce_no]));

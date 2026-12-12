@@ -54,14 +54,16 @@ import {
   fetchRecceSettings,
   fetchRecces,
   linkRecceOrder,
+  saveRecceContacts,
   saveRecceSettings,
+  type RecceContacts,
   type RecceRow,
 } from "@/api/recces";
 
 /**
  * Recces for the office (owner, 2026-12-12): the Admin sees all, a CSM the recces of their
- * clients. Open one to make its PDF or PPT (until midnight), download or share it, or link it to
- * the order made from it. Tick several for one merged PDF (today's only) or one Excel file.
+ * clients. Open one to make its PDF or PPT (for 60 days after submit), download or share it, or
+ * link it to the order made from it. Tick several for one merged PDF or one Excel file.
  */
 
 const MAX_EXPORT = 100;
@@ -78,8 +80,15 @@ export const recceDate = (s: string | null) =>
       })
     : "–";
 
-/** Not submitted, files can be made today, or photos cleared at midnight. */
-export function RecceStatusBadge({ row }: { row: Pick<RecceRow, "status" | "can_make"> }) {
+const shortDate = (s: string) =>
+  new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+/** Not submitted, PDF/PPT can be made (until the photos go), or photos cleared after 60 days. */
+export function RecceStatusBadge({
+  row,
+}: {
+  row: Pick<RecceRow, "status" | "can_make" | "clears_at">;
+}) {
   if (row.status === "DRAFT") {
     return (
       <Badge variant="outline" className="whitespace-nowrap text-muted-foreground">
@@ -92,7 +101,7 @@ export function RecceStatusBadge({ row }: { row: Pick<RecceRow, "status" | "can_
       variant="outline"
       className="whitespace-nowrap border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
     >
-      Files until midnight
+      {row.clears_at ? `PDF/PPT until ${shortDate(row.clears_at)}` : "PDF/PPT ready to make"}
     </Badge>
   ) : (
     <Badge variant="outline" className="whitespace-nowrap text-muted-foreground">
@@ -141,7 +150,7 @@ function ExportReady({ file, onClose }: { file: File; onClose: () => void }) {
 export function RecceOffice() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [files, setFiles] = useState<"all" | "today" | "cleared">("all");
+  const [files, setFiles] = useState<"all" | "available" | "cleared">("all");
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<number | null>(null);
@@ -206,7 +215,7 @@ export function RecceOffice() {
       const out = await exportReccesPdf(ids);
       if (out.skipped) {
         toast.info(
-          `${out.skipped} picked recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared at midnight.`,
+          `${out.skipped} picked recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared after 60 days.`,
         );
       }
       setReady(out.file);
@@ -251,7 +260,7 @@ export function RecceOffice() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All recces</SelectItem>
-            <SelectItem value="today">Today: PDF/PPT can be made</SelectItem>
+            <SelectItem value="available">PDF/PPT can be made</SelectItem>
             <SelectItem value="cleared">Photos cleared (details only)</SelectItem>
           </SelectContent>
         </Select>
@@ -638,9 +647,10 @@ export function RecceCopyEmailCard() {
     <div className="surface-panel p-6">
       <h3 className="mb-1 text-sm font-semibold">Recce copy email</h3>
       <p className="mb-4 text-xs text-muted-foreground">
-        The PDF of every submitted recce is also emailed here. Pasters and CSMs are not told. This
-        email is the lasting copy: the server deletes recce photos and files at midnight. Leave it
-        empty to send nothing.
+        The PDF of every submitted recce is also emailed here, and on the 1st of each month the
+        month before as Excel plus a summary PDF. Pasters and CSMs are not told. This email is the
+        lasting copy: the server deletes recce photos 60 days after submit. Leave it empty to send
+        nothing.
       </p>
       <form
         className="flex flex-wrap items-end gap-3"
@@ -675,6 +685,98 @@ export function RecceCopyEmailCard() {
           Enter a valid email address, or leave it empty.
         </div>
       )}
+    </div>
+  );
+}
+
+const CONTACT_FIELDS: {
+  key: keyof RecceContacts;
+  label: string;
+  placeholder: string;
+  max: number;
+}[] = [
+  { key: "company", label: "Company name", placeholder: "Sai Balaji Digitals Pvt Ltd", max: 120 },
+  { key: "phone", label: "Phone", placeholder: "+91 …", max: 120 },
+  { key: "email", label: "Email", placeholder: "name@example.com", max: 120 },
+  { key: "website", label: "Website", placeholder: "www.example.com", max: 120 },
+  { key: "address", label: "Address", placeholder: "Office address", max: 300 },
+];
+
+/**
+ * Admin set-up: the contact details on the "Thank you" page at the end of every recce PDF and
+ * PPT (owner, 2026-12-12). Empty fields are left off the page.
+ */
+export function RecceContactsCard() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["recce-settings"], queryFn: fetchRecceSettings });
+  const [draft, setDraft] = useState<RecceContacts | null>(null);
+  const saved = data?.contacts;
+  const shown: RecceContacts = draft ??
+    saved ?? { company: "", phone: "", email: "", website: "", address: "" };
+  const emailOk =
+    shown.email.trim() === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shown.email.trim());
+  const companyOk = shown.company.trim().length >= 2;
+  const changed =
+    !!draft && !!saved && CONTACT_FIELDS.some((f) => draft[f.key].trim() !== saved[f.key]);
+  const save = useMutation({
+    mutationFn: () =>
+      saveRecceContacts({
+        company: shown.company.trim(),
+        phone: shown.phone.trim(),
+        email: shown.email.trim(),
+        website: shown.website.trim(),
+        address: shown.address.trim(),
+      }),
+    onSuccess: () => {
+      toast.success("Contact details saved. New PDFs and PPTs will show them.");
+      setDraft(null);
+      qc.invalidateQueries({ queryKey: ["recce-settings"] });
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  return (
+    <div className="surface-panel p-6">
+      <h3 className="mb-1 text-sm font-semibold">Recce report contact details</h3>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Shown on the &ldquo;Thank you&rdquo; page at the end of every recce PDF and PPT. Empty
+        fields are left off the page. The client&rsquo;s CSM is added by itself.
+      </p>
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed && emailOk && companyOk) save.mutate();
+        }}
+      >
+        {CONTACT_FIELDS.map((f) => (
+          <div key={f.key} className="grid gap-1.5">
+            <Label htmlFor={`recce-contact-${f.key}`}>{f.label}</Label>
+            <Input
+              id={`recce-contact-${f.key}`}
+              type={f.key === "email" ? "email" : "text"}
+              placeholder={f.placeholder}
+              value={shown[f.key]}
+              maxLength={f.max}
+              onChange={(e) => setDraft({ ...shown, [f.key]: e.target.value })}
+            />
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="submit"
+            className="rounded-xl"
+            disabled={!changed || !emailOk || !companyOk || save.isPending}
+          >
+            Save
+          </Button>
+          {!companyOk && <span className="text-xs text-destructive">Enter the company name.</span>}
+          {!emailOk && (
+            <span className="text-xs text-destructive">
+              Enter a valid email, or leave it empty.
+            </span>
+          )}
+        </div>
+      </form>
     </div>
   );
 }

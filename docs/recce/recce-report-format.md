@@ -1,40 +1,48 @@
-# Recce report format (for approval)
+# Recce report format
 
-Status: built into the app on 12-12-2026 (round 2). The PDF and PPT are now the plain format in
-"PDF (A4 portrait)" and "PPT (16:9)" below. The version 3 samples are kept only for comparison.
+Status: built into the app on 12-12-2026 (round 3). The PPT is the reference layout and the PDF
+matches it page for page (both 16:9). Earlier versions are kept in `samples/v1/` and `samples/v2/`
+only for comparison.
 
 Samples (dummy data, real layout):
 
-- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`: A4 portrait, 7 pages (2 + one per work + 1)
-- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pptx`: 16:9, 9 slides (4 + one per work + 1)
+- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pptx`: 16:9, 8 slides (2 + one per work + all works + contact page)
+- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`: the same 8 pages as a PDF
 - `samples/v1/`, `samples/v2/`: earlier versions, kept for comparison.
   - v1 review: pages looked forced (text placed on top of the theme pictures).
   - v2 review: the navy cover and closing pages were too dark, "what happens next" on the last page was not needed, and there were too many pages.
+  - Round 2 (plain A4 PDF + separate PPT) was replaced on 12-12-2026: the owner asked for the PDF to be the PPT converted, with a bigger logo, brand lines and a watermark.
 
-Decided on 12-12-2026: PDF is A4 portrait, PPT is 16:9. One work per page or slide. Sizes and SFT are shown, rates and amounts are not.
+Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per page with a Before and an After box. Sizes and SFT are shown, rates and amounts are not.
 
-## Brand system
+## Brand frame (every page)
 
-The theme slides are not used as backgrounds. Every page is drawn from these elements:
+Both files are drawn from one page plan (`apps/api/src/services/recce/deck.ts`), so they cannot drift apart.
 
-- Every page is white or light. Navy `#1E2357` is used for text and small highlights only (total SFT tile, table header, name badges). Blue `#0A8BD6` supports. Orange `#F5A01A` is the accent (work numbers, client CSM).
-- The logo's two arcs (blue outside, orange inside) are the visual motif. They are drawn around the store front photo on the cover and around the logo on the last page.
-- Every page has the logo top-left, the recce number top-right, the footer with client, store, area and date, the page number, and the faint SB logo bleeding off the bottom-right corner.
-- Photos sit in rounded frames. Icons sit in round discs. Contact people get round initials badges.
-- No accent stripes, title underlines or full-width bars.
-- Font: Calibri (on the Linux server: Carlito, which has the same widths).
+- The round SB logo, large and faint (11 %), in the middle of the page: about 75 % of the page height.
+- The page title in blue at the top left, a grey line under it, and the small round logo at the top right.
+- Two brand lines (blue, then orange) under the title, broken by the small logo, and two more (orange, then blue) above the footer, as on the company letterhead.
+- Footer: client, store, area and date at the left; a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the right; the page number.
+- Boxes and table rows are see-through, so the big logo stays visible behind them.
+- Font: Calibri (on the Linux server the PDF uses Carlito, which has the same widths).
+
+In the PPT the frame sits on the slide layouts, so the CSM can edit a slide without moving it.
+
+## Pages
+
+| Page | Content |
+|---|---|
+| 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, works) with an "Open in Google Maps" link, and the outside photo. |
+| 2. Inside the store | Inside 1 and Inside 2 side by side. |
+| 3 onward. One page per work | "Work NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, the media details: media, placement / remark, size in inches and feet, qty, SFT. In the PPT the After box is a picture box: click its icon to add the photo. |
+| All works | Table of every work (#, media, placement, W x H, qty, SFT), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
+| Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM. |
+
+Photos are never cropped or rotated; they keep their own shape inside their box.
 
 ## Photo orientation
 
-Every photo is shown whole, the way it was taken: a landscape photo stays landscape, a portrait photo stays portrait. Nothing is cropped or rotated to fit a fixed slot. The layout follows the photo:
-
-- Cover, landscape store photo: the photo runs across the page under the store name (PDF), or fills the right panel (PPT).
-- Cover, portrait store photo: the store name is on the left and the photo stands on the right.
-- Inside 1 and Inside 2: placed side by side at the same height, each in its own shape. If both are wide and would get too small, they go one above the other (PDF).
-- Work page, landscape photo: the photo is wider, the size sketch gets more room, and qty and SFT stack on the right.
-- Work page, portrait photo: the photo is taller; qty and SFT sit next to the sketch.
-
-The orientation is read from the photo after the phone's EXIF rotation is applied, at upload.
+Every photo is shown whole, the way it was taken: a landscape photo stays landscape, a portrait photo stays portrait, centred in its box. The orientation is read from the photo after the phone's EXIF rotation is applied, at upload.
 
 ## File names
 
@@ -54,30 +62,9 @@ Rules:
 - Admin bulk export of several recces:
   - `Recce-Export_<N>-recces_<DD-MM-YYYY>.pdf` (all selected recces in one PDF, each one starting on a new page)
   - `Recce-Export_<N>-recces_<DD-MM-YYYY>.xlsx`
+- Monthly email: `Recces_<Mon>-<YYYY>.xlsx` and `Recces_<Mon>-<YYYY>_summary.pdf`.
 
-## PDF (A4 portrait)
-
-Plain pages, so everybody can read them (owner, 12-12-2026, round 2). No charts, QR codes or art.
-Every page has the logo and "RECCE REPORT" with the recce number at the top, "Page n of N" at the
-bottom, and the badge logo large, faint (5 %) and centred behind the content.
-
-| Page | Content |
-|---|---|
-| 1. Details | "Store Recce Report", store and area. A details table: recce number, date, client, store, area, address, location (with an "Open in Google Maps" link), store manager, client CSM, recce person, works. Then the outside photo. |
-| 2. Inside the store | Inside 1 and Inside 2: side by side when both are portrait, one above the other otherwise. |
-| 3 onward. One page per work | "Work NN of NN", the marked photo, and a small table: media, size (inches and feet), qty, SFT (highlighted), placement. |
-| Last. All works | Table of every work (#, media, placement, W x H, qty, SFT) with a totals row, continuing on the next page when long. Site notes. Sign lines for the recce person, client CSM and store manager. |
-
-Photos are never cropped; they keep their own shape.
-
-## PPT (16:9)
-
-The same plain content as the PDF, slide by slide: details + outside photo, inside photos, one
-slide per work (photo + facts table), and the all-works table (10 rows per slide, then a totals
-row and the notes). The badge logo sits large, faint and centred on the slide layout. Tables
-are native PowerPoint tables, so they can be edited.
-
-## How it works in the app (round 2, 12-12-2026)
+## How it works in the app (rounds 2 and 3, 12-12-2026)
 
 - **Who:** pasters make recces. Shortcut: the "Start a recce" card on My Work, and Recce in the
   phone's bottom tab bar (in place of Leave, which stays in the menu).
@@ -87,21 +74,29 @@ are native PowerPoint tables, so they can be edited.
 - **Marking tool:** full screen. Box, circle, line, arrow, pen and text, in yellow, red, white or
   blue. Move lets the paster drag a mark or pull its blue dot to resize it. The bottom band where
   the location tag goes is shaded, so marks are put above it.
-- **Location and address:** Take location watches the GPS for up to 25 seconds, keeps the
-  best reading and stops once it is within 15 m, showing the accuracy as it sharpens. The
-  address (and the area, if empty) then fills in from Google Maps on the server
-  (`GOOGLE_MAPS_API_KEY`, Geocoding API only). The paster can correct it; typed text is never
-  overwritten. Without the key the address is typed by hand.
+- **Location and address:** the GPS starts as soon as the Store step opens and sharpens while the
+  paster fills in the form: up to 25 seconds, stopping once it is within 15 m, showing the
+  accuracy as it goes. "Take again" starts over. The address (and the area, if empty) then fills
+  in from Google Maps on the server (`GOOGLE_MAPS_API_KEY`, Geocoding API only, within the free
+  monthly allowance). The location itself comes from the phone's GPS through the browser and
+  costs nothing. The paster can correct the address; typed text is never overwritten. Without the
+  key the address is typed by hand.
 - **New area:** an area not in the Locations list is allowed and shown as "New area". Linking the
   recce to an order sends the area to the Admin for approval in the Master Library first.
 - **Files made on tap:** after submit, the paster, the Admin and the client's CSM tap Make PDF or
   Make PPT. The file is made on the server in a few seconds, then Download or Share (the phone's
-  share sheet) without leaving the app.
-- **Midnight clean-up:** at midnight (India time) every recce photo and file of the day is deleted
-  from the server, drafts' photos too. The recce details stay, so older recces show
-  "Photos cleared" and can still go into Excel. The merged PDF takes only same-day recces, up to 30.
+  share sheet) without leaving the app. A made file is kept until midnight; after that the next
+  tap makes it again from the photos.
+- **60 days:** the photos are kept for 60 days after the recce is submitted (drafts: 60 days after
+  the photo was taken), checked every midnight India time. Until then the PDF and PPT can be made
+  at any time. After that the recce shows "Photos cleared"; its details stay and still go into
+  Excel.
 - **Hidden copy:** when the Admin sets the recce copy email in Settings, the PDF of every
-  submitted recce is emailed there at submit. That email is the lasting copy.
+  submitted recce is emailed there at submit.
+- **Monthly email:** on the 1st of each month, the same hidden address gets the month before: the
+  Excel of every recce submitted that month and a summary PDF in the same brand frame (totals per
+  client, every recce, every work; no photos, so it fits in one email). The server remembers the
+  month it sent, so a restart never sends it twice and a server that was down on the 1st catches up.
 
 ## Location tag on every photo
 
@@ -130,5 +125,8 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
 
 - Only pasters make recces.
 - A recce stands alone and can be linked to an order later (Admin or CSM).
-- The hidden copy email is set by the Admin in Settings; nothing is sent while it is empty.
+- The hidden copy email and the report contact details are set by the Admin in Settings; nothing is emailed while the address is empty.
 - The paster edits on the review screen; after submit the recce is locked.
+- The PDF is drawn to match the PPT (not converted with LibreOffice): fast, nothing extra on the server.
+- Photos are kept 60 days after submit; made files are not kept past midnight.
+- Monthly email: Excel + summary PDF without photos (full photo PDFs would need hundreds of emails a month).

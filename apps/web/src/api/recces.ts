@@ -2,7 +2,8 @@ import { apiClient, apiFetch } from "./client";
 
 /**
  * Recces (store surveys), owner 2026-12-12. Pasters fill them in and submit; the PDF or PPT is
- * made on the server when someone taps for it, and every photo and file goes at midnight.
+ * made on the server when someone taps for it. Photos stay 60 days after submit, then only the
+ * details (and Excel) are left.
  */
 
 export type RecceStatus = "DRAFT" | "SUBMITTED";
@@ -54,9 +55,11 @@ export interface Recce {
   creator: { id: number; name: string };
   created_at: string;
   submitted_at: string | null;
-  /** When the midnight clean-up deleted the photos and files. */
+  /** When the clean-up deleted the photos (60 days after submit). */
   purged_at: string | null;
-  /** The PDF/PPT can still be made (submitted today). */
+  /** When the photos will be deleted; null before submit and once cleared. */
+  clears_at: string | null;
+  /** The PDF/PPT can still be made (submitted, photos not cleared yet). */
   can_make: boolean;
   /** The area is not in the Locations list yet; linking an order needs the Admin's approval. */
   area_is_new: boolean;
@@ -87,6 +90,7 @@ export interface RecceRow {
   total_sft: number;
   can_make: boolean;
   purged_at: string | null;
+  clears_at: string | null;
   area_is_new: boolean;
   file_name: string;
 }
@@ -127,7 +131,7 @@ export interface WorkInput {
 
 export interface RecceFilters {
   status?: RecceStatus | "";
-  files?: "today" | "cleared" | "";
+  files?: "available" | "cleared" | "";
   q?: string;
   from?: string;
   to?: string;
@@ -173,7 +177,7 @@ export const uploadReccePhoto = (
     })
     .then((r) => r.data);
 
-/** Where a photo can be shown while it still exists (until midnight of the day it was taken). */
+/** Where a photo can be shown while it still exists (60 days after submit). */
 export const reccePhotoUrl = (id: number, photoId: number) =>
   `${apiClient.defaults.baseURL ?? "/api"}/recces/${id}/photos/${photoId}`;
 
@@ -202,7 +206,8 @@ const MIME: Record<string, string> = {
 
 /**
  * The recce's PDF or PPT as a file, made on the server on the first tap of the day (a few
- * seconds), then kept until midnight. A File, so it can go to the phone's share sheet.
+ * seconds), then kept until midnight; after that it is made again from the photos (60 days).
+ * A File, so it can go to the phone's share sheet.
  */
 export async function fetchRecceFile(id: number, kind: ReportKind): Promise<File> {
   const res = await apiClient.get<Blob>(`/recces/${id}/files/${kind}`, {
@@ -214,7 +219,7 @@ export async function fetchRecceFile(id: number, kind: ReportKind): Promise<File
   });
 }
 
-/** The picked recces as one PDF; `skipped` = recces whose photos were cleared at midnight. */
+/** The picked recces as one PDF; `skipped` = recces whose photos were cleared after 60 days. */
 export async function exportReccesPdf(ids: number[]): Promise<{ file: File; skipped: number }> {
   const res = await apiClient.post<Blob>(
     "/recces/export/pdf",
@@ -236,6 +241,20 @@ export async function exportReccesXlsx(ids: number[]): Promise<File> {
   });
 }
 
-export const fetchRecceSettings = () => apiFetch<{ copy_email: string }>("/recces/settings");
+/** The company's contact details on the last page of every recce PDF and PPT. */
+export interface RecceContacts {
+  company: string;
+  phone: string;
+  email: string;
+  website: string;
+  address: string;
+}
+export interface RecceSettings {
+  copy_email: string;
+  contacts: RecceContacts;
+}
+export const fetchRecceSettings = () => apiFetch<RecceSettings>("/recces/settings");
 export const saveRecceSettings = (copy_email: string) =>
-  apiFetch<{ copy_email: string }>("/recces/settings", { method: "PUT", data: { copy_email } });
+  apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { copy_email } });
+export const saveRecceContacts = (contacts: RecceContacts) =>
+  apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { contacts } });

@@ -26,7 +26,7 @@ import {
   reportBaseName,
   sftOf,
 } from "../utils/recce";
-import { ReportUnavailable, afterSubmit, reportFile } from "../services/recce/job";
+import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey } from "../utils/master-names";
 import { notifyNameRequested } from "../services/notifications.service";
 import { mergedPdf, recceWorkbook } from "../services/recce/export";
@@ -115,7 +115,9 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     created_at: r.created_at,
     submitted_at: r.submitted_at,
     purged_at: r.purged_at,
-    /** The PDF/PPT can be made: submitted today, photos still on the server. */
+    /** When the photos go (60 days after submit); after that only details and Excel. */
+    clears_at: r.submitted_at && !r.purged_at ? clearsAt(r.submitted_at) : null,
+    /** The PDF/PPT can be made: submitted, photos still on the server. */
     can_make: r.status === "SUBMITTED" && !r.purged_at,
     area_is_new: areaNew,
     photos: { outside: shot("OUTSIDE"), inside1: shot("INSIDE1"), inside2: shot("INSIDE2") },
@@ -199,8 +201,8 @@ export async function recceAddress(req: Request, res: Response) {
 
 const listQuery = z.object({
   status: z.enum(["DRAFT", "SUBMITTED"]).optional(),
-  /** "today": files can still be made; "cleared": photos and files gone at midnight. */
-  files: z.enum(["today", "cleared"]).optional(),
+  /** "available": the PDF and PPT can still be made; "cleared": photos gone after 60 days. */
+  files: z.enum(["available", "cleared"]).optional(),
   q: z.string().trim().max(100).optional(),
   client_id: z.coerce.number().int().positive().optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -219,7 +221,7 @@ export async function listRecces(req: Request, res: Response) {
     const and: Prisma.RecceWhereInput[] = [recceScope(a)];
     if (q.status) and.push({ status: q.status });
     if (q.client_id) and.push({ client_id: q.client_id });
-    if (q.files === "today") and.push({ status: "SUBMITTED", purged_at: null });
+    if (q.files === "available") and.push({ status: "SUBMITTED", purged_at: null });
     if (q.files === "cleared") and.push({ purged_at: { not: null } });
     if (q.q) {
       and.push({
@@ -277,6 +279,7 @@ export async function listRecces(req: Request, res: Response) {
         total_sft: Math.round(r.works.reduce((s, w) => s + sftOf(Number(w.width_in), Number(w.height_in), w.qty), 0) * 100) / 100,
         can_make: r.status === "SUBMITTED" && !r.purged_at,
         purged_at: r.purged_at,
+        clears_at: r.submitted_at && !r.purged_at ? clearsAt(r.submitted_at) : null,
         area_is_new: isNewArea(keys, r.area_name),
         file_name: reportBaseName(r, r.client?.short_name),
       })),
@@ -549,7 +552,7 @@ export async function removeRecce(req: Request, res: Response) {
 
 /**
  * The PDF or PPT of a submitted recce, made on this tap if it was not made earlier today
- * (owner, 2026-12-12). After midnight the photos are gone and it can no longer be made.
+ * (owner, 2026-12-12). 60 days after submit the photos are gone and it can no longer be made.
  */
 export async function downloadFile(req: Request, res: Response) {
   const id = idOf(req.params.id);
@@ -637,7 +640,7 @@ export async function exportPdf(req: Request, res: Response) {
     const ids = await visibleIds(req, parsed.data.ids);
     if (!ids.length) return fail(res, 404, "None of the picked recces can be exported.");
     const out = await mergedPdf(ids);
-    if (!out.included) return fail(res, 410, "The photos of the picked recces were cleared at midnight, so no PDF can be made. Use Excel instead.");
+    if (!out.included) return fail(res, 410, "The photos of the picked recces were cleared after 60 days, so no PDF can be made. Use Excel instead.");
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="${exportName(out.included, "pdf")}"`);
     res.setHeader("X-Recce-Skipped", String(out.skipped.length));
@@ -667,18 +670,37 @@ export async function exportXlsx(req: Request, res: Response) {
 
 export async function getRecceSettings(_req: Request, res: Response) {
   try {
-    res.json({ copy_email: await getSetting("recce_copy_email") });
+    res.json({ copy_email: await getSetting("recce_copy_email"), contacts: await getSetting("recce_contacts") });
   } catch (err) {
     serverError(res, "settings", err);
   }
 }
 
+const contactsBody = z.object({
+  company: z.string().trim().min(2, "Enter the company name.").max(120),
+  phone: z.string().trim().max(120),
+  email: z.union([z.literal(""), z.string().trim().email("Enter a valid contact email, or leave it empty.").max(120)]),
+  website: z.string().trim().max(120),
+  address: z.string().trim().max(300),
+});
+
+/** Saves the hidden copy address, the contact details on the reports' last page, or both. */
 export async function updateRecceSettings(req: Request, res: Response) {
-  const value = typeof req.body?.copy_email === "string" ? req.body.copy_email.trim() : null;
-  if (value === null) return fail(res, 400, "Enter an email address, or leave it empty.");
+  const body = req.body ?? {};
+  if (body.copy_email === undefined && body.contacts === undefined) return fail(res, 400, "Nothing to save.");
   try {
-    if (!(await setSetting("recce_copy_email", value, req.user!.id))) return fail(res, 400, "Enter a valid email address, or leave it empty.");
-    res.json({ copy_email: value });
+    if (body.copy_email !== undefined) {
+      const value = typeof body.copy_email === "string" ? body.copy_email.trim() : null;
+      if (value === null || !(await setSetting("recce_copy_email", value, req.user!.id))) {
+        return fail(res, 400, "Enter a valid email address, or leave it empty.");
+      }
+    }
+    if (body.contacts !== undefined) {
+      const parsed = contactsBody.safeParse(body.contacts);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the contact details.");
+      if (!(await setSetting("recce_contacts", parsed.data, req.user!.id))) return fail(res, 400, "Check the contact details.");
+    }
+    res.json({ copy_email: await getSetting("recce_copy_email"), contacts: await getSetting("recce_contacts") });
   } catch (err) {
     serverError(res, "settings", err);
   }

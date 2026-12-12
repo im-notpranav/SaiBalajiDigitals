@@ -27,7 +27,7 @@ export const Route = createFileRoute("/_portal/field/recce")({
 
 /**
  * A paster's recces: unfinished ones to carry on with, submitted ones to open for the PDF and
- * PPT (made on tap, until midnight).
+ * PPT (made on tap, for 60 days after submit).
  */
 function FieldRecces() {
   const qc = useQueryClient();
@@ -52,7 +52,7 @@ function FieldRecces() {
     <>
       <PageHeader
         title="Recce"
-        description="Survey a store: details, photos and the boards to put up. Photos and files are kept until midnight."
+        description="Survey a store: details, photos and the boards to put up. Photos are kept for 60 days after submit."
         crumbs={[{ label: "My Work", to: "/field/dashboard" }, { label: "Recce" }]}
         actions={
           <Link

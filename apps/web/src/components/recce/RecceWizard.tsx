@@ -261,11 +261,20 @@ function StoreStep({
     }
   };
 
+  /** The location being taken now; stopped when the form closes or "Take again" starts over. */
+  const locating$ = useRef<AbortController | null>(null);
   const locate = async () => {
+    locating$.current?.abort();
+    const ctl = new AbortController();
+    locating$.current = ctl;
     setLocating(true);
     setLiveAccuracy(null);
     try {
-      const p = await takeLocation((fix) => setLiveAccuracy(Math.round(fix.accuracy)));
+      const p = await takeLocation(
+        (fix) => setLiveAccuracy(Math.round(fix.accuracy)),
+        25_000,
+        ctl.signal,
+      );
       setF((prev) => ({ ...prev, lat: p.lat, lng: p.lng, accuracy_m: Math.round(p.accuracy) }));
       void fillAddress(p.lat, p.lng);
       if (p.accuracy > 50)
@@ -273,11 +282,23 @@ function StoreStep({
           `Location is only accurate to ${Math.round(p.accuracy)} m. Step outside and take it again if you can.`,
         );
     } catch (e) {
-      toast.error((e as Error).message);
+      if ((e as Error).name !== "AbortError") toast.error((e as Error).message);
     } finally {
-      setLocating(false);
+      if (locating$.current === ctl) {
+        locating$.current = null;
+        setLocating(false);
+      }
     }
   };
+
+  // Faster location (owner, 2026-12-12, round 3): the GPS starts as soon as the form opens and
+  // sharpens while the paster fills in the client and store, so it is usually ready by the end.
+  useEffect(() => {
+    if (recce?.lat == null) void locate();
+    return () => locating$.current?.abort();
+    // Once, when the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <Card>
@@ -382,7 +403,9 @@ function StoreStep({
                 </div>
               ) : (
                 <div className="text-muted-foreground">
-                  Stand at the store and take its location. It is stamped on every photo.
+                  {locating
+                    ? "Finding the store's location while you fill in the details."
+                    : "Stand at the store and take its location. It is stamped on every photo."}
                 </div>
               )}
             </div>
@@ -409,7 +432,7 @@ function StoreStep({
           </div>
           {locating && (
             <p className="mt-2 text-xs text-muted-foreground">
-              Keep the phone still, outside the store if you can. This takes up to 25 seconds and
+              Keep filling in the form. The location sharpens by itself for up to 25 seconds and
               stops as soon as it is within 15 m.
             </p>
           )}
@@ -604,7 +627,7 @@ function PhotosStep({
           <h2 className="text-lg font-semibold">Store photos</h2>
           <p className="text-sm text-muted-foreground">
             Hold the phone the way the shot looks best. Landscape stays landscape in the report.
-            Photos are kept only until midnight, so submit the recce the same day.
+            Photos are kept for 60 days after you submit.
           </p>
         </div>
         {/* As many cards per row as fit (3 on a wide screen, 1 on a phone), never squeezed. */}

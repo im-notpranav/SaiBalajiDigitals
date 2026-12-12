@@ -1,11 +1,14 @@
 /**
- * Recce reports and the nightly clean-up (owner, 2026-12-12, round 2).
+ * Recce reports and the nightly clean-up (owner, 2026-12-12, rounds 2 and 3).
  *
  * - Nothing is made at submit except, when the hidden copy address is set, the PDF for that email.
  * - The PDF or PPT is made when someone taps for it (the paster, the Admin or the client's CSM),
- *   then kept until midnight so the next tap gets it at once.
- * - At midnight India time every photo and every file of that day goes (storage). The recce's
- *   details stay, so older recces are details and Excel only.
+ *   then kept until midnight so the next tap that day gets it at once.
+ * - Photos are kept for 60 days after the recce is submitted (owner, round 3: "after every
+ *   2 months, the recce should be deleted, but the Excel data must be there"), so the PDF and
+ *   PPT can be made again until then. Every midnight India time the clean-up deletes the files
+ *   made before that midnight and the photos of recces past their 60 days. The recce's details
+ *   stay, so older recces are details and Excel only.
  */
 import { prisma } from "../../utils/prisma";
 import { getSetting } from "../../utils/app-settings";
@@ -13,11 +16,17 @@ import { deleteShots, readReportFile, reportBaseName, saveReportFile } from "../
 import { objectStore } from "../../utils/object-store";
 import { sendRecceCopyEmail } from "../email.service";
 import { notifyUser } from "../notifications.service";
+import { buildDeck } from "./deck";
 import { makePdf } from "./pdf";
 import { makePptx } from "./pptx";
+import { sendMonthlyRecces } from "./monthly";
 import { loadReportData } from "./report-data";
 
 export type ReportKind = "PDF" | "PPTX";
+
+/** Days a submitted recce keeps its photos. Drafts lose photos this long after taking them. */
+export const KEEP_DAYS = 60;
+const DAY_MS = 86_400_000;
 
 /** Brevo takes up to about 10 MB per email once base64 is counted; stay well under. */
 const MAX_ATTACH_BYTES = 6 * 1024 * 1024;
@@ -31,7 +40,7 @@ const making = new Map<string, Promise<{ name: string; data: Buffer }>>();
 
 /**
  * The recce's PDF or PPT: the one made earlier today, or a new one made from the photos now.
- * Throws ReportUnavailable once the photos are gone (after midnight) or before submit.
+ * Throws ReportUnavailable once the photos are gone (after 60 days) or before submit.
  */
 export function reportFile(id: number, kind: ReportKind): Promise<{ name: string; data: Buffer }> {
   const key = `${id}:${kind}`;
@@ -54,13 +63,15 @@ async function makeOrReuse(id: number, kind: ReportKind) {
   if (old) return { name, data: old };
   if (r.purged_at) {
     throw new ReportUnavailable(
-      "The photos of this recce were cleared at midnight, so its PDF and PPT can no longer be made. Excel still has its details.",
+      `The photos of this recce were cleared ${KEEP_DAYS} days after it was submitted, so its PDF and PPT can no longer be made. Excel still has its details.`,
     );
   }
   let data: Buffer;
   try {
     const d = await loadReportData(id);
-    data = kind === "PDF" ? await makePdf(d) : await makePptx(d);
+    const deck = buildDeck(d, await getSetting("recce_contacts"));
+    const title = `Recce ${d.recce_no} ${d.store}`;
+    data = kind === "PDF" ? await makePdf(deck, title) : await makePptx(deck, title);
   } catch (err: any) {
     if (/photo/i.test(String(err?.message))) throw new ReportUnavailable("Some photos of this recce are missing, so the report cannot be made.");
     throw err;
@@ -94,7 +105,7 @@ async function sendAfterSubmit(id: number) {
   if (!r) return;
   const what = `${r.recce_no} · ${r.store_name}, ${r.area_name}`;
   if (r.client?.csm_user_id && r.client.csm_user_id !== r.created_by) {
-    await notifyUser(r.client.csm_user_id, "New recce", `${what}: the PDF and PPT can be downloaded until midnight.`, "info", null, "recces").catch(
+    await notifyUser(r.client.csm_user_id, "New recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
       () => {},
     );
   }
@@ -133,18 +144,28 @@ export function lastIstMidnight(now = new Date()): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_MS);
 }
 
+/** When a recce submitted at `at` loses its photos. */
+export const clearsAt = (at: Date) => new Date(at.getTime() + KEEP_DAYS * DAY_MS);
+
 /**
- * Deletes every recce photo and file made before `before` (default: the last midnight in India),
- * drafts' photos included, and marks the submitted recces as cleared.
+ * The nightly clean-up: deletes the PDFs and PPTs made before the last midnight in India, and
+ * the photos of recces submitted more than 60 days ago (drafts: photos taken that long ago).
+ * Those recces are marked as cleared.
  */
-export async function purgeRecceMedia(before = lastIstMidnight()): Promise<{ photos: number; files: number }> {
-  const photos = await deleteShots({ uploaded_at: { lt: before } });
-  const files = await prisma.recceFile.findMany({ where: { created_at: { lt: before } }, select: { id: true, storage: true, storage_key: true } });
+export async function purgeRecceMedia(now = new Date()): Promise<{ photos: number; files: number }> {
+  const cutoff = new Date(now.getTime() - KEEP_DAYS * DAY_MS);
+  const photos = await deleteShots({
+    OR: [{ recce: { status: "SUBMITTED", submitted_at: { lt: cutoff } } }, { recce: { status: "DRAFT" }, uploaded_at: { lt: cutoff } }],
+  });
+  const files = await prisma.recceFile.findMany({
+    where: { created_at: { lt: lastIstMidnight(now) } },
+    select: { id: true, storage: true, storage_key: true },
+  });
   if (files.length) await prisma.recceFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } });
   for (const f of files) {
     if (f.storage === "r2" && f.storage_key && objectStore) await objectStore.remove(f.storage_key).catch(() => {});
   }
-  await prisma.recce.updateMany({ where: { status: "SUBMITTED", purged_at: null, submitted_at: { lt: before } }, data: { purged_at: new Date() } });
+  await prisma.recce.updateMany({ where: { status: "SUBMITTED", purged_at: null, submitted_at: { lt: cutoff } }, data: { purged_at: now } });
   return { photos, files: files.length };
 }
 
@@ -153,13 +174,18 @@ let timer: NodeJS.Timeout | null = null;
 async function runPurge() {
   try {
     const out = await purgeRecceMedia();
-    if (out.photos || out.files) console.log(`[recce] midnight clean-up: ${out.photos} photo(s), ${out.files} file(s) deleted`);
+    if (out.photos || out.files) console.log(`[recce] nightly clean-up: ${out.photos} photo(s), ${out.files} file(s) deleted`);
   } catch (err) {
-    console.error("[recce] midnight clean-up failed:", err);
+    console.error("[recce] nightly clean-up failed:", err);
+  }
+  try {
+    if ((await sendMonthlyRecces()) === "sent") console.log("[recce] last month's recces emailed to the hidden copy address");
+  } catch (err) {
+    console.error("[recce] monthly email failed:", err);
   }
 }
 
-/** On start-up: clears anything left from before today, then again at every midnight in India. */
+/** On start-up: runs the clean-up once, then again at every midnight in India. */
 export async function startRecceWorker(): Promise<void> {
   await runPurge();
   const schedule = () => {

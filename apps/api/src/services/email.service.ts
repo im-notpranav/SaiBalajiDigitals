@@ -468,6 +468,33 @@ export async function sendRecceCopyEmail(
   );
 }
 
+/**
+ * The month's recces for the hidden copy address (owner, 2026-12-12, round 3): sent on the 1st
+ * for the month before, with the Excel of every recce and a summary PDF (no photos).
+ */
+export async function sendRecceMonthlyEmail(
+  to: string,
+  m: { month: string; recces: number; works: number; total_sft: number },
+  files: { name: string; data: Buffer }[],
+) {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const body = `
+    ${table(
+      infoRow("Month", esc(m.month)) +
+        infoRow("Recces", String(m.recces)) +
+        infoRow("Works", String(m.works)) +
+        infoRow("Total SFT", m.total_sft.toFixed(2)) +
+        infoRow("Attachments", files.map((f) => `📎 ${esc(f.name)}`).join("<br>")),
+    )}
+  `;
+  await brevoSend(
+    to,
+    `Recces — ${m.month}`,
+    wrap(`Recces of ${esc(m.month)}`, body),
+    files.map((f) => ({ name: f.name, content: f.data.toString("base64") })),
+  );
+}
+
 export { adminEmail };
 
 /** A client newly added to the Master Library (from a CSM's request) is welcomed by email. */

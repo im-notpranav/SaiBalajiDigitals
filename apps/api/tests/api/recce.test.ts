@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
-import { purgeRecceMedia, recceQueueIdle } from "../../src/services/recce/job";
+import { KEEP_DAYS, purgeRecceMedia, recceQueueIdle } from "../../src/services/recce/job";
+import { monthReport, previousIstMonth, sendMonthlyRecces } from "../../src/services/recce/monthly";
+import * as email from "../../src/services/email.service";
 import { jpegSize, missingForSubmit, reportBaseName, sftOf } from "../../src/utils/recce";
 
 /**
@@ -132,13 +134,15 @@ describe("paster draft, review and submit", () => {
     expect(del.body.missing).toEqual(["Add the photo for work 1."]);
   });
 
-  it("submits and locks; the PDF and PPT are made on tap and kept until midnight", async () => {
+  it("submits and locks; the PDF and PPT are made on tap and kept 60 days", async () => {
     const id = await readyDraft();
     const sub = await as(paster).post(`/api/recces/${id}/submit`);
     expect(sub.status, JSON.stringify(sub.body)).toBe(200);
     expect(sub.body.recce_no).toMatch(/^RCE\d{6}$/);
     expect(sub.body.can_edit).toBe(false);
     expect(sub.body.can_make).toBe(true);
+    const keep = new Date(sub.body.clears_at).getTime() - new Date(sub.body.submitted_at).getTime();
+    expect(keep).toBe(KEEP_DAYS * 86_400_000);
     await recceQueueIdle();
     // Nothing is made at submit (no hidden address set).
     expect(await prisma.recceFile.count({ where: { recce_id: id } })).toBe(0);
@@ -152,7 +156,7 @@ describe("paster draft, review and submit", () => {
     expect(ppt.status).toBe(200);
     expect((ppt.body as Buffer).subarray(0, 2).toString()).toBe("PK");
     expect((await prisma.recceFile.findMany({ where: { recce_id: id } })).map((f) => f.kind).sort()).toEqual(["PDF", "PPTX"]);
-    // The photos stay for the rest of the day, so the files can be made again.
+    // The photos stay for 60 days, so the files can be made again.
     expect(await prisma.recceShot.count({ where: { recce_id: id } })).toBe(4);
 
     expect((await as(paster).put(`/api/recces/${id}`).send({ store_name: "Changed" })).status).toBe(409);
@@ -161,12 +165,19 @@ describe("paster draft, review and submit", () => {
     expect((await as(paster).delete(`/api/recces/${id}`)).status).toBe(409);
   });
 
-  it("midnight clears every photo and file; the details stay, the files can no longer be made", async () => {
+  it("midnight clears the made files; the photos stay until 60 days after submit", async () => {
     const id = await readyDraft();
     await as(paster).post(`/api/recces/${id}/submit`);
     await as(paster).get(`/api/recces/${id}/files/pdf`);
     const draft = await readyDraft();
-    const out = await purgeRecceMedia(new Date(Date.now() + 1000));
+    // The next night: the made PDF goes, the photos stay and it can be made again.
+    await purgeRecceMedia(new Date(Date.now() + 86_400_000));
+    expect(await prisma.recceFile.count({ where: { recce_id: id } })).toBe(0);
+    expect(await prisma.recceShot.count({ where: { recce_id: { in: [id, draft] } } })).toBe(8);
+    expect((await as(paster).get(`/api/recces/${id}`)).body.can_make).toBe(true);
+    await as(paster).get(`/api/recces/${id}/files/pdf`);
+    // 61 days on: the photos are gone too.
+    const out = await purgeRecceMedia(new Date(Date.now() + 61 * 86_400_000));
     expect(out.photos).toBeGreaterThanOrEqual(8);
     expect(await prisma.recceShot.count({ where: { recce_id: { in: [id, draft] } } })).toBe(0);
     expect(await prisma.recceFile.count({ where: { recce_id: id } })).toBe(0);
@@ -176,7 +187,7 @@ describe("paster draft, review and submit", () => {
     expect(r.body.works).toHaveLength(1);
     const gone = await as(paster).get(`/api/recces/${id}/files/pdf`);
     expect(gone.status).toBe(410);
-    expect(gone.body.message).toMatch(/cleared at midnight/);
+    expect(gone.body.message).toMatch(/cleared 60 days after/);
     // The unfinished draft keeps its details but needs its photos again.
     const d = await as(paster).get(`/api/recces/${draft}`);
     expect(d.body.missing).toContain("Add the outside photo.");
@@ -258,6 +269,24 @@ describe("office: who sees, link, export, settings", () => {
     await as(admin).put("/api/recces/settings").send({ copy_email: "" });
   });
 
+  it("lets the admin set the contact details on the reports' last page", async () => {
+    const start = (await as(admin).get("/api/recces/settings")).body;
+    expect(start.contacts.company).toBeTruthy();
+    const contacts = { company: "Sai Balaji Digitals Pvt Ltd", phone: "+91 90000 00000", email: "hello@example.com", website: "example.com", address: "Hanumakonda" };
+    expect((await as(csm).put("/api/recces/settings").send({ contacts })).status).toBe(403);
+    expect((await as(admin).put("/api/recces/settings").send({ contacts: { ...contacts, email: "bad" } })).status).toBe(400);
+    expect((await as(admin).put("/api/recces/settings").send({ contacts: { ...contacts, company: "" } })).status).toBe(400);
+    const ok = await as(admin).put("/api/recces/settings").send({ contacts });
+    expect(ok.status).toBe(200);
+    expect(ok.body.contacts).toEqual(contacts);
+    // The copy address is left as it was.
+    expect(ok.body.copy_email).toBe(start.copy_email);
+    // The PPT is made with them.
+    const ppt = await as(admin).get(`/api/recces/${id}/files/pptx`).buffer(true).parse(binary);
+    expect(ppt.status).toBe(200);
+    await as(admin).put("/api/recces/settings").send({ contacts: start.contacts });
+  });
+
   it("the Operations Head changes nothing", async () => {
     expect((await as(head).put(`/api/recces/${id}/order`).send({ order_no: null })).status).toBe(403);
     expect((await as(head).delete(`/api/recces/${id}`)).status).toBe(403);
@@ -325,5 +354,45 @@ describe("recce address from location", () => {
     );
     const res = await as(paster).get("/api/recces/address?lat=18.5&lng=79.1");
     expect(res.status).toBe(502);
+  });
+});
+
+describe("monthly email to the hidden copy address", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("finds last month in India time", () => {
+    // 1 Jan 2027, 00:30 IST is still 31 Dec in UTC.
+    const m = previousIstMonth(new Date("2026-12-31T19:00:00Z"));
+    expect(m).toMatchObject({ key: "2026-12", name: "December 2026" });
+    expect(m.from.toISOString()).toBe("2026-11-30T18:30:00.000Z");
+    expect(m.to.toISOString()).toBe("2026-12-31T18:30:00.000Z");
+    expect(previousIstMonth(new Date("2026-03-15T06:00:00Z")).key).toBe("2026-02");
+  });
+
+  it("sends the month's Excel and summary PDF once, only when the address is set", async () => {
+    const id = await readyDraft();
+    await as(paster).post(`/api/recces/${id}/submit`);
+    await recceQueueIdle();
+    const nextMonth = new Date(Date.now() + 32 * 86_400_000);
+    const month = previousIstMonth(nextMonth);
+    await prisma.recce.update({ where: { id }, data: { submitted_at: new Date(month.from.getTime() + 3_600_000) } });
+    const report = await monthReport(month);
+    expect(report!.recces).toBeGreaterThanOrEqual(1);
+    expect(report!.pdf.data.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(report!.xlsx.data.subarray(0, 2).toString()).toBe("PK");
+
+    const send = vi.spyOn(email, "sendRecceMonthlyEmail").mockResolvedValue();
+    await prisma.appSetting.deleteMany({ where: { key: "recce_monthly_sent" } });
+    await as(admin).put("/api/recces/settings").send({ copy_email: "" });
+    expect(await sendMonthlyRecces(nextMonth)).toBe("off");
+    await as(admin).put("/api/recces/settings").send({ copy_email: "copy@example.com" });
+    expect(await sendMonthlyRecces(nextMonth)).toBe("sent");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toBe("copy@example.com");
+    expect(send.mock.calls[0][2].map((f) => f.name)).toEqual([`Recces_${month.tag}.xlsx`, `Recces_${month.tag}_summary.pdf`]);
+    expect(await sendMonthlyRecces(nextMonth)).toBe("done");
+    expect(send).toHaveBeenCalledTimes(1);
+    await as(admin).put("/api/recces/settings").send({ copy_email: "" });
+    await prisma.appSetting.deleteMany({ where: { key: "recce_monthly_sent" } });
   });
 });
