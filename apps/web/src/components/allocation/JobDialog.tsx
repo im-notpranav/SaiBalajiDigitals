@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ChevronDown, ChevronsUpDown, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -146,6 +147,7 @@ export function JobDialog({
   defaultMemberIds?: number[];
 }) {
   const qc = useQueryClient();
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const [form, setForm] = useState<Form>(() =>
     job ? formFromJob(job) : blankForm(defaultDate ?? todayIST(), defaultMemberIds),
   );
@@ -412,15 +414,21 @@ export function JobDialog({
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-words">
-            {job ? `Edit the job${job.order ? ` on ${job.order.order_no}` : ""}` : "New field job"}
+            {job
+              ? `${viewOnly ? "Job" : "Edit the job"}${job.order ? ` on ${job.order.order_no}` : ""}`
+              : "New field job"}
           </DialogTitle>
           <DialogDescription>
-            {job
+            {viewOnly
+              ? "View only. You can see the job but not change it."
+              : job
               ? "Changes are recorded in the audit log, and anyone added or removed is told."
               : "The team is notified as soon as the job is saved."}
           </DialogDescription>
         </DialogHeader>
 
+        {/* The Operations Head sees every field, but none of them can be changed. */}
+        <fieldset disabled={viewOnly} className="contents">
         <div className="grid gap-5 py-1">
           {/* Order and CSM */}
           <section className="grid gap-3">
@@ -723,20 +731,23 @@ export function JobDialog({
             </div>
           )}
         </div>
+        </fieldset>
 
         <DialogFooter className="items-center gap-2 sm:gap-2">
-          {!canSave && (
+          {!canSave && !viewOnly && (
             <p className="mr-auto text-xs text-muted-foreground" aria-live="polite">
               {missing}
             </p>
           )}
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {viewOnly ? "Close" : "Cancel"}
           </Button>
-          <Button onClick={() => save.mutate(undefined)} disabled={!canSave || save.isPending}>
-            {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {job ? "Save changes" : "Assign job"}
-          </Button>
+          {!viewOnly && (
+            <Button onClick={() => save.mutate(undefined)} disabled={!canSave || save.isPending}>
+              {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {job ? "Save changes" : "Assign job"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

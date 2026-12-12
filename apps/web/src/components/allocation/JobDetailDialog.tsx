@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import {
   Dialog,
   DialogContent,
@@ -54,6 +55,7 @@ export function JobDetailDialog({
   mode?: "manage" | "csm";
 }) {
   const csm = mode === "csm";
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: csm ? ["csm-jobs", "details", jobId] : ["work-jobs", "details", jobId],
     queryFn: () => (csm ? fetchCsmJobDetails(jobId!) : fetchJobDetails(jobId!)),
@@ -189,7 +191,7 @@ export function JobDetailDialog({
           <Button variant="outline" onClick={onClose}>
             Close
           </Button>
-          {job && editable && onEdit && (
+          {job && editable && onEdit && !viewOnly && (
             <Button onClick={() => onEdit(job)}>
               <Pencil className="mr-2 h-4 w-4" />
               {csm ? "Update job" : "Edit team and work details"}

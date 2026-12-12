@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Moon, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/lib/auth-store";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TableStateRow } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -98,6 +98,7 @@ const fmtDay = (d: string) =>
 function OvertimePage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
+  const viewOnly = isViewOnly(user?.role);
   const qc = useQueryClient();
   const today = todayIST();
   const [from, setFrom] = useState(addDays(today, -30));
@@ -163,15 +164,19 @@ function OvertimePage() {
       <PageHeader
         title="Overtime"
         description={
-          isAdmin
+          viewOnly
+            ? "Overtime logged for field staff. View only."
+            : isAdmin
             ? "Log overtime and approve or reject it."
             : "Log overtime. An Admin approves or rejects each entry."
         }
         crumbs={[{ label: "Work Allocation" }, { label: "Overtime" }]}
         actions={
-          <Button className="rounded-xl" onClick={() => setEditing({ entry: null })}>
-            <Plus className="mr-2 h-4 w-4" /> Log overtime
-          </Button>
+          !viewOnly && (
+            <Button className="rounded-xl" onClick={() => setEditing({ entry: null })}>
+              <Plus className="mr-2 h-4 w-4" /> Log overtime
+            </Button>
+          )
         }
       />
 
@@ -346,7 +351,7 @@ function OvertimePage() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
-                    {e.status === "PENDING" && (
+                    {!viewOnly && e.status === "PENDING" && (
                       <>
                         {isAdmin && (
                           <Button

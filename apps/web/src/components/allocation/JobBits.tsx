@@ -4,6 +4,7 @@ import { ChevronDown, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -160,6 +161,14 @@ const actionLabels: Record<WorkJobStatus, string> = {
  * reason first; reopening a completed job is labelled as such.
  */
 export function JobStatusMenu({ job }: { job: WorkJob }) {
+  // The Operations Head sees the status but cannot move it.
+  if (isViewOnly(useAuth().user?.role)) {
+    return <JobStatusBadge status={job.status} flag={job.field_flag} flagReason={job.field_flag_reason} />;
+  }
+  return <JobStatusChanger job={job} />;
+}
+
+function JobStatusChanger({ job }: { job: WorkJob }) {
   const qc = useQueryClient();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");

@@ -26,6 +26,7 @@ import { JobDialog } from "@/components/allocation/JobDialog";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { useFy } from "@/lib/fy";
 import { JobStatusMenu, LocalityTag, teamLine } from "@/components/allocation/JobBits";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import {
   JOB_EDITABLE,
   JOB_STATUS_LABELS,
@@ -57,6 +58,7 @@ const ALL = "__all__";
 
 /** Every field job in a date window: the Operation Manager's replacement for the Task Log sheet. */
 function JobsPage() {
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const today = todayIST();
   const linked = Route.useSearch();
   // In an earlier financial year (top bar), the whole of that year; else around today.
@@ -98,9 +100,11 @@ function JobsPage() {
         description="Assign installation work to field teams."
         crumbs={[{ label: "Work Allocation" }, { label: "Field Jobs" }]}
         actions={
-          <Button className="rounded-xl" onClick={() => setDialog({ job: null })}>
-            <Plus className="mr-2 h-4 w-4" /> New job
-          </Button>
+          !viewOnly && (
+            <Button className="rounded-xl" onClick={() => setDialog({ job: null })}>
+              <Plus className="mr-2 h-4 w-4" /> New job
+            </Button>
+          )
         }
       />
 
@@ -187,7 +191,7 @@ function JobsPage() {
                 loading={isLoading}
                 error={error && !data ? error : undefined}
                 onRetry={() => refetch()}
-                empty={{ title: "No jobs in this window. Use “New job” to assign one." }}
+                empty={{ title: viewOnly ? "No jobs in this window." : "No jobs in this window. Use “New job” to assign one." }}
               />
             ) : (
               jobs.map((j) => (
@@ -268,15 +272,17 @@ function JobsPage() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Edit the job${j.order ? ` on ${j.order.order_no}` : ""}`}
-                      disabled={!JOB_EDITABLE.includes(j.status)}
-                      onClick={() => setDialog({ job: j })}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
+                    {!viewOnly && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit the job${j.order ? ` on ${j.order.order_no}` : ""}`}
+                        disabled={!JOB_EDITABLE.includes(j.status)}
+                        onClick={() => setDialog({ job: j })}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

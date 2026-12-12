@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/api/client";
-import { useAuth } from "@/lib/auth-store";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -126,7 +126,7 @@ function DaySheetPage() {
       ) : error || !data ? (
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
-        <SheetBody sheet={data} orderBase={user?.role === "CSM" ? "/employee/orders/$id" : "/admin/orders/$id"} />
+        <SheetBody sheet={isViewOnly(user?.role) ? { ...data, can_edit: false } : data} orderBase={user?.role === "CSM" ? "/employee/orders/$id" : "/admin/orders/$id"} />
       )}
     </>
   );

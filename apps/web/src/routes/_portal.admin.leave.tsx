@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Ban, Check, Inbox, Loader2, Pencil, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TableStateRow } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -86,6 +87,7 @@ function LeavePage() {
     jobs: LeaveJobClash[];
   } | null>(null);
   const qc = useQueryClient();
+  const viewOnly = isViewOnly(useAuth().user?.role);
 
   const { data: pendingData } = useQuery({
     queryKey: ["leave", "pending"],
@@ -130,12 +132,14 @@ function LeavePage() {
     <>
       <PageHeader
         title="Leave"
-        description="Approve or reject field staff leave."
+        description={viewOnly ? "Field staff leave. View only." : "Approve or reject field staff leave."}
         crumbs={[{ label: "Work Allocation" }, { label: "Leave" }]}
         actions={
-          <Button className="rounded-xl" onClick={() => setEditing({ leave: null })}>
-            <Plus className="mr-2 h-4 w-4" /> Record leave
-          </Button>
+          !viewOnly && (
+            <Button className="rounded-xl" onClick={() => setEditing({ leave: null })}>
+              <Plus className="mr-2 h-4 w-4" /> Record leave
+            </Button>
+          )
         }
       />
 
@@ -172,6 +176,7 @@ function LeavePage() {
                   </div>
                   {l.reason && <div className="text-xs text-muted-foreground">“{l.reason}”</div>}
                 </div>
+                {!viewOnly && (
                 <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
                   <Button
                     size="sm"
@@ -184,6 +189,7 @@ function LeavePage() {
                     <X className="mr-1.5 h-4 w-4" /> Reject
                   </Button>
                 </div>
+                )}
               </li>
             ))}
           </ul>
@@ -297,7 +303,7 @@ function LeavePage() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
-                    {l.state === "PENDING" && (
+                    {!viewOnly && l.state === "PENDING" && (
                       <>
                         <Button
                           variant="ghost"
@@ -318,7 +324,7 @@ function LeavePage() {
                         </Button>
                       </>
                     )}
-                    {l.state !== "CANCELLED" && l.state !== "REJECTED" && l.state !== "PENDING" && (
+                    {!viewOnly && l.state !== "CANCELLED" && l.state !== "REJECTED" && l.state !== "PENDING" && (
                       <>
                         <Button
                           variant="ghost"

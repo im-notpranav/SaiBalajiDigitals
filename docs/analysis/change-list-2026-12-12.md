@@ -60,7 +60,13 @@ enum `OPERATION_MANAGER` is shown as **Production Manager**, `PRODUCTION_MANAGER
 - Pages blocked for them (C6): Settings, Bulk Import, Master Library, Machines, WhatsApp,
   Allocation Masters, and the order editor.
 - Buttons hidden: order actions, Assign team / Ready to assign / New job / Assign workers,
-  job status menus, lump-sum approve and new. On other pages a button may still show; the API
-  refuses it with the view-only message.
+  job status menus, lump-sum approve and new.
+- Follow-up (same day): also hidden on Leave (record, approve, reject, edit, cancel), Overtime
+  (log, edit, delete), Order Blocks (allow/refuse, release, client settings locked), Field Jobs
+  (new, edit), Zone Board (set area), the Day Sheet add form, and the job detail Edit button.
+  The job form opens read-only ("Job on ...", Close only). Route Plan shows a note pointing to
+  the Daily Board and Weekly Grid instead of the form. Users, Field Staff, Rate Cards and
+  Change Requests already hid their actions for anyone but the Admin or super admin. The API
+  still refuses any write that slips through.
 - Not built: remarks on field jobs (no job-notes feature exists); "stuck/late orders" on the
   overview (the Overdue Orders page holds them).

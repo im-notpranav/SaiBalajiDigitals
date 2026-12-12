@@ -42,6 +42,7 @@ import { JobDetailDialog } from "./JobDetailDialog";
 import { JobDialog } from "./JobDialog";
 import { JobStatusBadge } from "./JobBits";
 import { usePrefetchJobLookups } from "./jobLookups";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 /**
  * Where the team is working, area-wise. The first view is two big tiles, Hyderabad and
@@ -84,6 +85,7 @@ export function ZoneBoardPage({
   /** `replace` for a date change, so stepping through days does not fill the back history. */
   onSearch: (next: ZoneSearch, opts?: { replace?: boolean }) => void;
 }) {
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const today = todayIST();
   const date = search.date ?? today;
   const span: ZoneSpan = search.span ?? "day";
@@ -317,7 +319,7 @@ export function ZoneBoardPage({
                 }
                 empty={`No jobs ${zone === "NON_LOCAL" ? `in ${districtLabel}` : zone === "LOCAL" ? "in BC" : "without a locality"} ${when}.`}
                 onOpen={setDetail}
-                onSetArea={setArea}
+                onSetArea={viewOnly ? undefined : setArea}
               />
             )}
           </motion.div>

@@ -27,6 +27,7 @@ import {
 } from "@/api/orderBlocks";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
+import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/order-blocks")({
   head: () => ({ meta: [{ title: "Order Blocks — SBD OMS" }] }),
@@ -91,6 +92,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 function Exceptions({ decided }: { decided: boolean }) {
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const [deciding, setDeciding] = useState<{ row: BlockException; approve: boolean } | null>(null);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["order-blocks", "exceptions", decided ? "decided" : "pending"],
@@ -141,7 +143,7 @@ function Exceptions({ decided }: { decided: boolean }) {
                 {r.decided_at && ` · decided by ${r.decider?.name ?? "the admin"} ${format(new Date(r.decided_at), "d MMM")}`}
               </p>
             </div>
-            {r.status === "PENDING" && (
+            {!viewOnly && r.status === "PENDING" && (
               <div className="flex shrink-0 gap-2">
                 <Button size="sm" variant="outline" onClick={() => setDeciding({ row: r, approve: false })}>
                   <X className="mr-1.5 h-4 w-4" /> Refuse
@@ -276,6 +278,7 @@ function ClientSettings() {
 
 function ClientRow({ client }: { client: ClientBlockSettings }) {
   const qc = useQueryClient();
+  const viewOnly = isViewOnly(useAuth().user?.role);
   const [pending, setPending] = useState(String(client.pending_block_days));
   const [payment, setPayment] = useState(String(client.payment_block_days));
   const [savedAt, setSavedAt] = useState(0);
@@ -328,7 +331,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
         </div>
       </td>
       <td className="px-3 py-1.5">
-        <Switch checked={client.block_orders} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ block_orders: v })} aria-label={`Block orders for ${client.name}`} />
+        <Switch checked={client.block_orders} disabled={viewOnly || save.isPending} onCheckedChange={(v) => save.mutate({ block_orders: v })} aria-label={`Block orders for ${client.name}`} />
       </td>
       <td className="px-3 py-1.5">
         <Input
@@ -336,7 +339,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
           min={0}
           className="h-8 w-24"
           value={pending}
-          disabled={!client.block_orders}
+          disabled={viewOnly || !client.block_orders}
           onChange={(e) => setPending(e.target.value)}
           onBlur={() => commit("pending_block_days", pending)}
           aria-label={`Open-order days for ${client.name}`}
@@ -348,7 +351,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
           min={0}
           className="h-8 w-24"
           value={payment}
-          disabled={!client.block_orders}
+          disabled={viewOnly || !client.block_orders}
           onChange={(e) => setPayment(e.target.value)}
           onBlur={() => commit("payment_block_days", payment)}
           aria-label={`Unpaid-bill days for ${client.name}`}
@@ -360,9 +363,15 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
             <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 font-medium text-success" title={client.release.note ?? undefined}>
               <LockOpen className="h-3 w-3" aria-hidden /> {releaseText(client.release)}
             </span>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setReleasing(true)}>Change</Button>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive" disabled={end.isPending} onClick={() => end.mutate()}>End</Button>
+            {!viewOnly && (
+              <>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setReleasing(true)}>Change</Button>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive" disabled={end.isPending} onClick={() => end.mutate()}>End</Button>
+              </>
+            )}
           </div>
+        ) : viewOnly ? (
+          <span className="text-muted-foreground">None</span>
         ) : (
           <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!client.block_orders} onClick={() => setReleasing(true)} title={client.block_orders ? undefined : "Blocking is off for this client"}>
             <LockOpen className="mr-1 h-3 w-3" aria-hidden /> Release
