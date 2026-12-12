@@ -393,6 +393,50 @@ export async function sendExcelEmail(
   ]);
 }
 
+/**
+ * The yearly archive (owner, 2026-12-12): every record of a financial year that left the
+ * software's window, as one Excel file. The super admin removes the year in Settings after this.
+ */
+export async function sendFyArchiveEmail(
+  to: string,
+  fyLabel: string,
+  xlsxBuffer: Buffer,
+  filename: string,
+  counts: Record<string, number>,
+  sentBy: string,
+) {
+  const label: Record<string, string> = {
+    orders: "Orders",
+    orders_kept: "Orders still open (kept)",
+    stores: "Stores",
+    line_items: "Line items",
+    invoices: "Bills",
+    field_jobs: "Field jobs",
+    payment_requests: "Payment requests",
+    leave: "Leave",
+    overtime: "Overtime",
+    day_sheets: "Day sheet rows",
+  };
+  const body = `
+    <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
+      The software keeps the current financial year and the one before it. Attached is every
+      record of <strong>${fyLabel}</strong>. Keep this file safe: once the super admin removes
+      ${fyLabel} in Settings, this file is the copy. Orders still open stay in the software.
+    </p>
+    ${table(
+      Object.entries(label)
+        .filter(([k]) => counts[k] != null)
+        .map(([k, l]) => infoRow(l, String(counts[k])))
+        .join("") +
+        infoRow("Sent by", sentBy) +
+        infoRow("Attachment", `📎 ${filename}`),
+    )}
+  `;
+  await brevoSend(to, `${fyLabel} archive — Sai Balaji OMS`, wrap(`${fyLabel} archive`, body), [
+    { name: filename, content: xlsxBuffer.toString("base64") },
+  ]);
+}
+
 export { adminEmail };
 
 /** A client newly added to the Master Library (from a CSM's request) is welcomed by email. */

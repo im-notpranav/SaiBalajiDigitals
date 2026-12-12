@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { CalendarRange, Check, ChevronDown, History } from "lucide-react";
+import { fetchPurgedYears } from "@/api/fyArchive";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,8 +23,11 @@ const FIRST_FY = 2024;
 export function FyPicker() {
   const fy = useFy();
   const current = currentFyStartYear();
+  // Years removed by the yearly archive are not offered (owner, 2026-12-12).
+  const { data: purged } = useQuery({ queryKey: ["fy-purged"], queryFn: fetchPurgedYears, staleTime: 3_600_000 });
+  const gone = new Set(purged?.purged ?? []);
   const years: number[] = [];
-  for (let y = current; y >= FIRST_FY; y--) years.push(y);
+  for (let y = current; y >= FIRST_FY; y--) if (!gone.has(y) || y === fy.startYear) years.push(y);
 
   return (
     <DropdownMenu>

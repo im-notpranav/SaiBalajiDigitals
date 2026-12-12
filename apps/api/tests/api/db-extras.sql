@@ -11,6 +11,10 @@ CREATE OR REPLACE FUNCTION fn_audit_row() RETURNS TRIGGER AS $$
 DECLARE v_user_id INTEGER;
 DECLARE v_user_name TEXT;
 BEGIN
+  -- The FY archive removal logs one summary row instead (migration 20261217000000).
+  IF current_setting('app.skip_audit', true) = 'on' THEN
+    RETURN COALESCE(NEW, OLD);
+  END IF;
   v_user_id := NULLIF(current_setting('app.current_user_id', true), '')::INTEGER;
   IF v_user_id IS NOT NULL THEN
     SELECT name INTO v_user_name FROM "User" WHERE id = v_user_id;

@@ -6,6 +6,7 @@ import { initEmailService } from "./services/email.service";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
 import { startAutoInstall } from "./services/auto-install";
+import { startFyArchive } from "./services/fy-archive";
 import { installPushHook } from "./services/push.service";
 
 // Every notification written from here on also goes out as a push alert (when VAPID keys are set).
@@ -17,4 +18,5 @@ app.listen(PORT, async () => {
   startWhatsAppSender();
   startPaymentReminders();
   startAutoInstall();
+  startFyArchive();
 });

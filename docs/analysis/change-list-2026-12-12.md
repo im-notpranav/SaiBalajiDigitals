@@ -70,3 +70,48 @@ enum `OPERATION_MANAGER` is shown as **Production Manager**, `PRODUCTION_MANAGER
   still refuses any write that slips through.
 - Not built: remarks on field jobs (no job-notes feature exists); "stuck/late orders" on the
   overview (the Overdue Orders page holds them).
+
+## Follow-up D (same day): PM shortcuts, no team before printing, FY archive
+
+Owner's answers: Ready stage only; the current tracker plus a shortcut bar and ready list;
+old FY data deleted after the mail; mail goes by itself on 1 April, the super admin confirms
+the delete.
+
+### D1 Production Tracker shortcuts (commit 547fd30)
+
+- Top of the PM's home page: Assign work (opens the job form), Bulk assign (Route Plan),
+  Daily board, Weekly grid. Then "Ready, no team yet" with Assign team buttons. The table is
+  headed "Order tracking" and offers Assign/Add team only from Ready for install onwards;
+  before that the row says "After printing". The Operations Head sees none of these.
+
+### D2 No field team before printing is done (commit 547fd30)
+
+- A job may cover only printed stores: at least one line given to an operator and every line
+  given out finished (the tracker's own test, `isProduced`). No stores picked means the whole
+  order, so every store still to install must be printed. Lump-sum orders pass.
+- Checked on new jobs, every route plan stop, an edit that moves a job to other stores or
+  another order, and a CSM linking a job to an order. Older jobs keep their stores.
+- The order picker marks stores Printing / Installed and part-printed orders; unprinted stores
+  cannot be ticked; a part-printed order starts with its printed stores. Route suggestions list
+  only printed stores.
+
+### D3 Financial-year archive
+
+- The software keeps the current FY and the previous one. Every older FY (from FY 2024-25) is
+  built into one Excel workbook: Summary, Orders, Line items, Stores, Bills, Field jobs, Payment
+  requests, Leave, Overtime, Day sheets.
+- In April (India time) the server mails each such year to `ADMIN_EMAIL` through Brevo, checking
+  every six hours until it goes. The first mails go on 1 April 2027: FY 2024-25 and FY 2025-26.
+  A file over 9 MB is not mailed; the card says to download it.
+- Settings → Financial year archive (super admin only): each year's mail state, Download Excel,
+  Mail now, and Remove from software. Remove needs the file mailed or downloaded first and the
+  year's name typed ("FY 2025-26").
+- Remove deletes, in one transaction: the year's closed orders (Payment received / Completed)
+  with no payment request still moving, with their stores, lines, bills, adjustments, notes,
+  change/close requests, field jobs and payment requests; field jobs with no order, leave,
+  overtime and day sheets up to 31 March; notifications and sent WhatsApp messages before
+  1 April after it. Open orders stay. The audit log keeps one "FinancialYear ARCHIVE_REMOVE"
+  row; migration `20261217000000_fy_archive_audit_skip` lets the trigger skip the row copies.
+- The FY picker stops offering a removed year. State lives in AppSetting `fy_archive`.
+- Before removing on prod, run `sudo systemctl start sbd-backup`: the Excel file and that
+  backup are the only copies.
