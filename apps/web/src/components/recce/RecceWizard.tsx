@@ -329,19 +329,17 @@ function StoreStep({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="rc-area">Area</Label>
-            <Input
+            {/* A picker, not a typed list: Android phones ignore <datalist>, so no list opened.
+                Search, tap an area, or type a new one and tap "Use ...". */}
+            <Combobox
               id="rc-area"
-              className="h-11"
-              list="rc-areas"
               value={f.area_name}
-              onChange={(e) => set("area_name", e.target.value)}
-              maxLength={80}
+              onChange={(v) => set("area_name", v.slice(0, 80))}
+              options={options?.areas ?? []}
+              placeholder="Pick or type the area"
+              emptyText="No areas yet. Type the area's name."
+              className="h-11 w-full"
             />
-            <datalist id="rc-areas">
-              {options?.areas.map((a) => (
-                <option key={a} value={a} />
-              ))}
-            </datalist>
             {f.area_name.trim() &&
               options &&
               !options.areas.some((a) => a.toLowerCase() === f.area_name.trim().toLowerCase()) && (

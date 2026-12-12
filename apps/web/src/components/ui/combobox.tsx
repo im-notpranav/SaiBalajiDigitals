@@ -1,4 +1,5 @@
 import * as React from "react";
+import { defaultFilter } from "cmdk";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,11 +11,17 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+
+/** The "Use what you typed" row's value: kept apart from the real options' values. */
+const TYPED = "__typed__:";
+
+/**
+ * cmdk's own matching, except the "Use ..." row always ranks last, so a real option that matches
+ * stays first (and is what Enter picks) instead of the typed text winning as the exact match.
+ */
+const filter = (value: string, search: string, keywords?: string[]) =>
+  value.startsWith(TYPED) ? 0.000001 : defaultFilter(value, search, keywords);
 
 interface ComboboxProps {
   value: string;
@@ -53,14 +60,15 @@ export function Combobox({
     setOpen(false);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && search) {
-      handleSelect(search);
-    }
-  };
-
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        // Each opening starts with an empty search, not the text typed last time.
+        if (next) setSearch("");
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           id={id}
@@ -73,35 +81,25 @@ export function Combobox({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-full min-w-[200px] p-0" align="start">
-        <Command shouldFilter={!onSearch}>
-          <CommandInput 
-            placeholder="Search..." 
-            value={search}
-            onValueChange={setSearch}
-            onKeyDown={handleKeyDown}
-          />
+      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-[200px] p-0" align="start">
+        <Command shouldFilter={!onSearch} filter={filter}>
+          <CommandInput placeholder="Search..." value={search} onValueChange={setSearch} />
           <CommandList>
             {isLoading && <CommandEmpty>Loading...</CommandEmpty>}
-            {!isLoading && <CommandEmpty>{search ? `Press enter to use "${search}"` : emptyText}</CommandEmpty>}
+            {!isLoading && (
+              <CommandEmpty>{search ? `Press enter to use "${search}"` : emptyText}</CommandEmpty>
+            )}
             <CommandGroup>
               {options.map((option) => (
-                <CommandItem
-                  key={option}
-                  value={option}
-                  onSelect={handleSelect}
-                >
+                <CommandItem key={option} value={option} onSelect={handleSelect}>
                   <Check
-                    className={cn(
-                      "mr-2 h-4 w-4",
-                      value === option ? "opacity-100" : "opacity-0"
-                    )}
+                    className={cn("mr-2 h-4 w-4", value === option ? "opacity-100" : "opacity-0")}
                   />
                   {option}
                 </CommandItem>
               ))}
               {search && !options.includes(search) && (
-                <CommandItem value={search} onSelect={handleSelect}>
+                <CommandItem value={TYPED + search} onSelect={() => handleSelect(search)}>
                   <Check className="mr-2 h-4 w-4 opacity-0" />
                   Use "{search}"
                 </CommandItem>

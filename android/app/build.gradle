@@ -17,8 +17,8 @@ android {
         minSdk 21
         targetSdk 35
         // Raise both on every APK you hand out, or phones refuse it as an update.
-        versionCode 3
-        versionName "1.2.0"
+        versionCode 4
+        versionName "1.3.0"
     }
 
     signingConfigs {
@@ -47,4 +47,6 @@ android {
 
 dependencies {
     implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
+    // Lets the site use the phone's location inside the app (the recce form), see DelegationService.
+    implementation "com.google.androidbrowserhelper:locationdelegation:1.1.2"
 }

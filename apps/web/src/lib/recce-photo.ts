@@ -257,6 +257,26 @@ export const GOOD_ACCURACY_M = 15;
  * GOOD_ACCURACY_M. `signal` stops it early (the form closed): it then rejects with an
  * AbortError, which callers ignore.
  */
+/**
+ * What to do when the phone refuses the location. The Android app before 1.3.0 always refused it
+ * (its delegation service had no location handler), and no phone setting changes that.
+ */
+function blockedLocationMessage(): string {
+  let inApp = false;
+  try {
+    inApp =
+      /Android/.test(navigator.userAgent) &&
+      (sessionStorage.getItem("sb-twa") === "1" ||
+        document.referrer.startsWith("android-app://") ||
+        !!window.matchMedia?.("(display-mode: standalone)").matches);
+  } catch {
+    /* ignore */
+  }
+  return inApp
+    ? "Location is blocked. Install the new SBD OMS app (account menu > Install app), or open oms.saibalajidigitals.com in Chrome for now. If it still asks, tap Allow."
+    : "Location is blocked. Tap the icon left of the web address > Permissions > Location > Allow, then try again.";
+}
+
 export function takeLocation(
   onProgress?: (best: Fix) => void,
   maxMs = 25_000,
@@ -296,12 +316,7 @@ export function takeLocation(
       },
       (e) => {
         // Permission refused ends it at once; a timeout or a lost signal waits for the next reading.
-        if (e.code === e.PERMISSION_DENIED)
-          finish(
-            new Error(
-              "Location is blocked. Allow location for this app in the phone's settings, then try again.",
-            ),
-          );
+        if (e.code === e.PERMISSION_DENIED) finish(new Error(blockedLocationMessage()));
       },
       { enableHighAccuracy: true, timeout: maxMs, maximumAge: 0 },
     );

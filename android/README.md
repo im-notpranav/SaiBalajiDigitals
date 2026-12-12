@@ -56,6 +56,10 @@ stays hidden.
 - 1.0.0 (1): first release as "SB OMS".
 - 1.1.0 (2): push alerts as the app's own notifications.
 - 1.2.0 (3): renamed to "SBD OMS". Installing it over an older copy updates the home-screen name.
+- 1.3.0 (4): location for the recce form. Since 1.1.0 the app's delegation service made Chrome ask
+  the app about location, and the app always said no ("Location is blocked"). Now
+  `app/src/main/java/.../DelegationService.java` adds the location handler, and Android asks
+  "Allow SBD OMS to access this device's location?" the first time.
 
 ## Install on a phone
 
