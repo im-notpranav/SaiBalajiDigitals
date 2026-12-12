@@ -57,6 +57,7 @@ import {
   saveRecceContacts,
   saveRecceSettings,
   type RecceContacts,
+  type RecceSocial,
   type RecceRow,
 } from "@/api/recces";
 
@@ -706,10 +707,25 @@ const CONTACT_FIELDS: {
  * Admin set-up: the contact details on the "Thank you" page at the end of every recce PDF and
  * PPT (owner, 2026-12-12). Empty fields are left off the page.
  */
+const SOCIAL_FIELDS: { key: keyof RecceSocial; label: string; placeholder: string }[] = [
+  { key: "instagram", label: "Instagram", placeholder: "https://www.instagram.com/…" },
+  { key: "x", label: "X (Twitter)", placeholder: "https://x.com/…" },
+  { key: "linkedin", label: "LinkedIn", placeholder: "https://www.linkedin.com/company/…" },
+  { key: "youtube", label: "YouTube", placeholder: "https://www.youtube.com/@…" },
+  { key: "facebook", label: "Facebook", placeholder: "https://www.facebook.com/…" },
+];
+const NO_SOCIAL: RecceSocial = { instagram: "", x: "", linkedin: "", youtube: "", facebook: "" };
+/** Empty, or a link the server will accept ("instagram.com/x" gets https:// added there). */
+const socialOk = (v: string) => v.trim() === "" || /^(https?:\/\/)?[^\s.]+\.\S+$/i.test(v.trim());
+
 export function RecceContactsCard() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["recce-settings"], queryFn: fetchRecceSettings });
   const [draft, setDraft] = useState<RecceContacts | null>(null);
+  const [socialDraft, setSocialDraft] = useState<RecceSocial | null>(null);
+  const savedSocial = data?.social;
+  const shownSocial: RecceSocial = socialDraft ?? savedSocial ?? NO_SOCIAL;
+  const linksOk = SOCIAL_FIELDS.every((f) => socialOk(shownSocial[f.key]));
   const saved = data?.contacts;
   const shown: RecceContacts = draft ??
     saved ?? { company: "", phone: "", email: "", website: "", address: "" };
@@ -717,19 +733,32 @@ export function RecceContactsCard() {
     shown.email.trim() === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shown.email.trim());
   const companyOk = shown.company.trim().length >= 2;
   const changed =
-    !!draft && !!saved && CONTACT_FIELDS.some((f) => draft[f.key].trim() !== saved[f.key]);
+    (!!draft && !!saved && CONTACT_FIELDS.some((f) => draft[f.key].trim() !== saved[f.key])) ||
+    (!!socialDraft &&
+      !!savedSocial &&
+      SOCIAL_FIELDS.some((f) => socialDraft[f.key].trim() !== savedSocial[f.key]));
   const save = useMutation({
     mutationFn: () =>
-      saveRecceContacts({
-        company: shown.company.trim(),
-        phone: shown.phone.trim(),
-        email: shown.email.trim(),
-        website: shown.website.trim(),
-        address: shown.address.trim(),
-      }),
+      saveRecceContacts(
+        {
+          company: shown.company.trim(),
+          phone: shown.phone.trim(),
+          email: shown.email.trim(),
+          website: shown.website.trim(),
+          address: shown.address.trim(),
+        },
+        {
+          instagram: shownSocial.instagram.trim(),
+          x: shownSocial.x.trim(),
+          linkedin: shownSocial.linkedin.trim(),
+          youtube: shownSocial.youtube.trim(),
+          facebook: shownSocial.facebook.trim(),
+        },
+      ),
     onSuccess: () => {
       toast.success("Contact details saved. New PDFs and PPTs will show them.");
       setDraft(null);
+      setSocialDraft(null);
       qc.invalidateQueries({ queryKey: ["recce-settings"] });
     },
     onError: (e) => toast.error(friendlyError(e)),
@@ -745,7 +774,7 @@ export function RecceContactsCard() {
         className="grid gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (changed && emailOk && companyOk) save.mutate();
+          if (changed && emailOk && companyOk && linksOk) save.mutate();
         }}
       >
         {CONTACT_FIELDS.map((f) => (
@@ -761,11 +790,33 @@ export function RecceContactsCard() {
             />
           </div>
         ))}
+        <div className="mt-2">
+          <p className="text-sm font-medium">Social pages</p>
+          <p className="text-xs text-muted-foreground">
+            Shown as clickable icons under &ldquo;Follow us&rdquo;. Leave one empty to hide its
+            icon.
+          </p>
+        </div>
+        {SOCIAL_FIELDS.map((f) => (
+          <div key={f.key} className="grid gap-1.5">
+            <Label htmlFor={`recce-social-${f.key}`}>{f.label}</Label>
+            <Input
+              id={`recce-social-${f.key}`}
+              type="text"
+              inputMode="url"
+              placeholder={f.placeholder}
+              value={shownSocial[f.key]}
+              maxLength={200}
+              aria-invalid={!socialOk(shownSocial[f.key])}
+              onChange={(e) => setSocialDraft({ ...shownSocial, [f.key]: e.target.value })}
+            />
+          </div>
+        ))}
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="submit"
             className="rounded-xl"
-            disabled={!changed || !emailOk || !companyOk || save.isPending}
+            disabled={!changed || !emailOk || !companyOk || !linksOk || save.isPending}
           >
             Save
           </Button>
@@ -773,6 +824,11 @@ export function RecceContactsCard() {
           {!emailOk && (
             <span className="text-xs text-destructive">
               Enter a valid email, or leave it empty.
+            </span>
+          )}
+          {!linksOk && (
+            <span className="text-xs text-destructive">
+              Enter full social links, like https://instagram.com/yourpage, or leave them empty.
             </span>
           )}
         </div>

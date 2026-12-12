@@ -19,7 +19,7 @@ Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per
 
 Both files are drawn from one page plan (`apps/api/src/services/recce/deck.ts`), so they cannot drift apart.
 
-- The round SB logo, large and faint (11 %), in the middle of the page: about 75 % of the page height.
+- The round SB logo, large and faint (5 %), in the middle of the page: 6.8 in on the 7.5 in page, its centre 3.95 in from the top. Measured from the owner's reference slide (12-12-2026).
 - The page title in blue at the top left, a grey line under it, and the small round logo at the top right.
 - Two brand lines (blue, then orange) straight across the page under the title (the small logo sits above them, never touching), and two more (orange, then blue) above the footer, as on the company letterhead.
 - Footer: client, store, area and date at the left; a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the right; the page number.
@@ -36,7 +36,7 @@ In the PPT the frame sits on the slide layouts, so the CSM can edit a slide with
 | 2. Inside the store | Inside 1 and Inside 2 side by side. |
 | 3 onward. One page per work | "Work NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, the media details: media, placement / remark, size in inches and feet, qty, SFT. In the PPT the After box is a picture box: click its icon to add the photo. |
 | All works | Table of every work (#, media, placement, W x H, qty, SFT), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
-| Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM. |
+| Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM. Under them, "Follow us" and round linked icons for Instagram, X, LinkedIn, YouTube and Facebook (links set in Settings, defaults from saibalajidigitals.com; an empty link hides its icon; clicking an icon opens the page in the PDF and the PPT). |
 
 Photos are never cropped or rotated; they keep their own shape inside their box.
 
@@ -125,7 +125,7 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
 
 - Only pasters make recces.
 - A recce stands alone and can be linked to an order later (Admin or CSM).
-- The hidden copy email and the report contact details are set by the Admin in Settings; nothing is emailed while the address is empty.
+- The hidden copy email, the report contact details and the social links are set by the Admin in Settings (saving the details or links clears the files already made that day, so the next tap shows the change); nothing is emailed while the address is empty.
 - The paster edits on the review screen; after submit the recce is locked.
 - The PDF is drawn to match the PPT (not converted with LibreOffice): fast, nothing extra on the server.
 - Photos are kept 60 days after submit; made files are not kept past midnight.

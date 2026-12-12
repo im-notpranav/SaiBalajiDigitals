@@ -670,11 +670,32 @@ export async function exportXlsx(req: Request, res: Response) {
 
 export async function getRecceSettings(_req: Request, res: Response) {
   try {
-    res.json({ copy_email: await getSetting("recce_copy_email"), contacts: await getSetting("recce_contacts") });
+    res.json(await recceSettings());
   } catch (err) {
     serverError(res, "settings", err);
   }
 }
+
+const recceSettings = async () => ({
+  copy_email: await getSetting("recce_copy_email"),
+  contacts: await getSetting("recce_contacts"),
+  social: await getSetting("recce_social"),
+});
+
+/** A social page link: empty, or a full https:// address ("instagram.com/x" gets https:// added). */
+const socialLink = z
+  .string()
+  .trim()
+  .max(200)
+  .transform((v) => (v && !/^https?:\/\//i.test(v) ? `https://${v}` : v.replace(/^http:\/\//i, "https://")))
+  .refine((v) => v === "" || /^https:\/\/[^\s.]+\.\S+$/.test(v), "Enter a full link, like https://instagram.com/yourpage, or leave it empty.");
+const socialBody = z.object({
+  instagram: socialLink,
+  x: socialLink,
+  linkedin: socialLink,
+  youtube: socialLink,
+  facebook: socialLink,
+});
 
 const contactsBody = z.object({
   company: z.string().trim().min(2, "Enter the company name.").max(120),
@@ -684,10 +705,11 @@ const contactsBody = z.object({
   address: z.string().trim().max(300),
 });
 
-/** Saves the hidden copy address, the contact details on the reports' last page, or both. */
+/** Saves the hidden copy address, and/or the contact details and social links on the reports' last page. */
 export async function updateRecceSettings(req: Request, res: Response) {
   const body = req.body ?? {};
-  if (body.copy_email === undefined && body.contacts === undefined) return fail(res, 400, "Nothing to save.");
+  if (body.copy_email === undefined && body.contacts === undefined && body.social === undefined)
+    return fail(res, 400, "Nothing to save.");
   try {
     if (body.copy_email !== undefined) {
       const value = typeof body.copy_email === "string" ? body.copy_email.trim() : null;
@@ -700,7 +722,14 @@ export async function updateRecceSettings(req: Request, res: Response) {
       if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the contact details.");
       if (!(await setSetting("recce_contacts", parsed.data, req.user!.id))) return fail(res, 400, "Check the contact details.");
     }
-    res.json({ copy_email: await getSetting("recce_copy_email"), contacts: await getSetting("recce_contacts") });
+    if (body.social !== undefined) {
+      const parsed = socialBody.safeParse(body.social);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the social links.");
+      if (!(await setSetting("recce_social", parsed.data, req.user!.id))) return fail(res, 400, "Check the social links.");
+    }
+    // Files already made today still carry the old last page: drop them, the next tap remakes them.
+    if (body.contacts !== undefined || body.social !== undefined) await prisma.recceFile.deleteMany({});
+    res.json(await recceSettings());
   } catch (err) {
     serverError(res, "settings", err);
   }

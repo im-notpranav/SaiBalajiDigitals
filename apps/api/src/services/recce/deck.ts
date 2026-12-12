@@ -41,9 +41,13 @@ export const C = {
 };
 export const FONT = "Calibri";
 
-/** The round SB logo: big and faint in the middle, small at the top right. */
-export const BG_LOGO = { size: 5.6, alpha: 0.11 };
-export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: (SH - BG_LOGO.size) / 2 + 0.05, w: BG_LOGO.size, h: BG_LOGO.size };
+/**
+ * The round SB logo: big and faint in the middle, small at the top right. The big one copies
+ * the owner's reference slide (2026-12-12), measured from it: the picture is 6.8 in on the
+ * 7.5 in page, its centre 3.95 in from the top, at 5% strength.
+ */
+export const BG_LOGO = { size: 6.8, alpha: 0.05, centreY: 3.95 };
+export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: BG_LOGO.centreY - BG_LOGO.size / 2, w: BG_LOGO.size, h: BG_LOGO.size };
 /** Small logo at the top right; its bottom (with the shadow) stays above the brand lines at 1.17 in. */
 export const TOP_LOGO = { x: SW - LM - 0.9, y: 0.06, w: 0.9, h: 0.9 };
 export const LOGO_PATH = asset("logo_badge.png");
@@ -108,6 +112,8 @@ export interface ImageItem {
   photo?: Photo;
   path?: string;
   alpha?: number;
+  /** Opens this address when the picture is clicked (PDF and PPT). */
+  link?: string;
 }
 export interface Cell {
   text: string;
@@ -311,9 +317,32 @@ export interface Contacts {
   address: string;
 }
 
+/** The company's social pages (Admin Settings); an empty link leaves its icon out. */
+export interface Social {
+  instagram: string;
+  x: string;
+  linkedin: string;
+  youtube: string;
+  facebook: string;
+}
+const SOCIAL_ORDER = ["instagram", "x", "linkedin", "youtube", "facebook"] as const;
+const NO_SOCIAL: Social = { instagram: "", x: "", linkedin: "", youtube: "", facebook: "" };
+
+/** Round linked icons in a row at `y`: centred on the page, or ending at `right`. */
+function socialRow(items: Item[], social: Social, y: number, size: number, right?: number): void {
+  const links = SOCIAL_ORDER.filter((k) => social[k].trim());
+  if (!links.length) return;
+  const gap = size * 0.55;
+  const rowW = links.length * size + (links.length - 1) * gap;
+  const x0 = right != null ? right - rowW : (SW - rowW) / 2;
+  links.forEach((k, i) => {
+    items.push({ k: "image", x: x0 + i * (size + gap), y, w: size, h: size, path: asset(`social_${k}.png`), link: social[k].trim() });
+  });
+}
+
 const TABLE_ROWS = 10;
 
-export function buildDeck(d: ReportData, contacts: Contacts): Deck {
+export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO_SOCIAL): Deck {
   const N = d.works.length;
   const pages: Page[] = [];
   const sub = `${d.recce_no}  ·  ${d.store}, ${d.area}`;
@@ -491,11 +520,11 @@ export function buildDeck(d: ReportData, contacts: Contacts): Deck {
   /* 5. thank you + contacts (set by the Admin in Settings) */
   {
     const items: Item[] = [];
-    items.push({ k: "text", x: LM, y: 1.75, w: CW, h: 1.0, text: "Thank you", size: 60, bold: true, color: C.blue, align: "center", valign: "middle" });
+    items.push({ k: "text", x: LM, y: 1.45, w: CW, h: 1.0, text: "Thank you", size: 60, bold: true, color: C.blue, align: "center", valign: "middle" });
     items.push({
       k: "text",
       x: LM,
-      y: 2.75,
+      y: 2.4,
       w: CW,
       h: 0.45,
       text: `for choosing ${contacts.company}`,
@@ -516,7 +545,7 @@ export function buildDeck(d: ReportData, contacts: Contacts): Deck {
     const lw = 1.6;
     const vw = 6.4;
     const x0 = (SW - lw - vw) / 2;
-    let y = 3.55;
+    let y = 3.1;
     for (const [k, v] of lines) {
       const vs = wrap(v, vw, 16, false, 2);
       const h = Math.max(0.42, (vs.length * 16 * LINE_GAP) / 72 + 0.1);
@@ -535,6 +564,16 @@ export function buildDeck(d: ReportData, contacts: Contacts): Deck {
       });
       y += h + 0.08;
     }
+    // Social icons under the contact lines with "Follow us"; without the words when a long
+    // address leaves less room; in the title band, left of the small logo, when none is left.
+    const ICON = 0.46;
+    const followY = y + 0.12;
+    if (followY + 0.34 + ICON <= BOTTOM - 0.05) {
+      if (SOCIAL_ORDER.some((k) => social[k].trim()))
+        items.push({ k: "text", x: LM, y: followY, w: CW, h: 0.3, text: "Follow us", size: 12, bold: true, color: C.muted, align: "center", valign: "middle" });
+      socialRow(items, social, followY + 0.34, ICON);
+    } else if (y + 0.08 + ICON <= BOTTOM - 0.05) socialRow(items, social, y + 0.08, ICON);
+    else socialRow(items, social, 0.62, 0.36, TOP_LOGO.x - 0.3);
     pages.push({ layout: "plain", title: "Contact us", sub: `${contacts.company}  ·  ${d.recce_no}`, items });
   }
 

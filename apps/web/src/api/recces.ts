@@ -249,12 +249,21 @@ export interface RecceContacts {
   website: string;
   address: string;
 }
+/** The company's social pages: linked icons on the reports' last page; empty leaves one out. */
+export interface RecceSocial {
+  instagram: string;
+  x: string;
+  linkedin: string;
+  youtube: string;
+  facebook: string;
+}
 export interface RecceSettings {
   copy_email: string;
   contacts: RecceContacts;
+  social: RecceSocial;
 }
 export const fetchRecceSettings = () => apiFetch<RecceSettings>("/recces/settings");
 export const saveRecceSettings = (copy_email: string) =>
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { copy_email } });
-export const saveRecceContacts = (contacts: RecceContacts) =>
-  apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { contacts } });
+export const saveRecceContacts = (contacts: RecceContacts, social: RecceSocial) =>
+  apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { contacts, social } });

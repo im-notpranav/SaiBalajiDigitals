@@ -287,6 +287,25 @@ describe("office: who sees, link, export, settings", () => {
     await as(admin).put("/api/recces/settings").send({ contacts: start.contacts });
   });
 
+  it("lets the admin set the social links shown as icons on the last page", async () => {
+    const start = (await as(admin).get("/api/recces/settings")).body;
+    // Defaults are the company website's own links.
+    expect(start.social.instagram).toMatch(/^https:\/\/www\.instagram\.com\//);
+    const social = { instagram: "instagram.com/sbd", x: "", linkedin: "http://linkedin.com/company/sbd", youtube: "https://youtube.com/@sbd", facebook: "" };
+    expect((await as(csm).put("/api/recces/settings").send({ social })).status).toBe(403);
+    expect((await as(admin).put("/api/recces/settings").send({ social: { ...social, x: "not a link" } })).status).toBe(400);
+    expect((await as(admin).put("/api/recces/settings").send({ social: { ...social, x: "javascript:alert(1)" } })).status).toBe(400);
+    const ok = await as(admin).put("/api/recces/settings").send({ social });
+    expect(ok.status).toBe(200);
+    // Bare and http:// links are saved as https://; empty ones stay empty (no icon).
+    expect(ok.body.social).toEqual({ instagram: "https://instagram.com/sbd", x: "", linkedin: "https://linkedin.com/company/sbd", youtube: "https://youtube.com/@sbd", facebook: "" });
+    expect(ok.body.contacts).toEqual(start.contacts);
+    const pdf = await as(admin).get(`/api/recces/${id}/files/pdf`).buffer(true).parse(binary);
+    expect(pdf.status).toBe(200);
+    expect(pdf.body.toString("latin1")).toContain("https://instagram.com/sbd");
+    await as(admin).put("/api/recces/settings").send({ social: start.social });
+  });
+
   it("the Operations Head changes nothing", async () => {
     expect((await as(head).put(`/api/recces/${id}/order`).send({ order_no: null })).status).toBe(403);
     expect((await as(head).delete(`/api/recces/${id}`)).status).toBe(403);

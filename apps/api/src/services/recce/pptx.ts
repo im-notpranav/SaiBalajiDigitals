@@ -72,7 +72,16 @@ function draw(s: Slide, it: Item) {
       return;
     case "image":
       if (it.photo) s.addImage({ data: jpeg(it.photo.data), x: it.x, y: it.y, w: it.w, h: it.h });
-      else if (it.path) s.addImage({ path: it.path, x: it.x, y: it.y, w: it.w, h: it.h, transparency: transparency(it.alpha) } as pptxgen.ImageProps);
+      else if (it.path)
+        s.addImage({
+          path: it.path,
+          x: it.x,
+          y: it.y,
+          w: it.w,
+          h: it.h,
+          transparency: transparency(it.alpha),
+          ...(it.link ? { hyperlink: { url: it.link, tooltip: it.link } } : {}),
+        } as pptxgen.ImageProps);
       return;
     case "table":
       s.addTable(

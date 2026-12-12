@@ -69,7 +69,7 @@ async function makeOrReuse(id: number, kind: ReportKind) {
   let data: Buffer;
   try {
     const d = await loadReportData(id);
-    const deck = buildDeck(d, await getSetting("recce_contacts"));
+    const deck = buildDeck(d, await getSetting("recce_contacts"), await getSetting("recce_social"));
     const title = `Recce ${d.recce_no} ${d.store}`;
     data = kind === "PDF" ? await makePdf(deck, title) : await makePptx(deck, title);
   } catch (err: any) {

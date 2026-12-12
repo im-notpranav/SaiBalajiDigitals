@@ -104,6 +104,7 @@ export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
         if (it.alpha != null) doc.opacity(it.alpha);
         doc.image(img, it.x * PT, it.y * PT, { width: it.w * PT, height: it.h * PT });
         doc.restore();
+        if (it.link) doc.link(it.x * PT, it.y * PT, it.w * PT, it.h * PT, it.link);
         return;
       }
       case "table": {

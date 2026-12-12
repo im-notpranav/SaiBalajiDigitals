@@ -58,6 +58,28 @@ export const SETTINGS = {
       ((v as any).email === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v as any).email)),
   },
   /**
+   * The company's social pages, shown as linked icons on the last page of every recce PDF and
+   * PPT (owner, 2026-12-12). Defaults are the links on saibalajidigitals.com; an empty link
+   * leaves that icon out.
+   */
+  recce_social: {
+    default: {
+      instagram: "https://www.instagram.com/sai_balaji_digitals",
+      x: "https://x.com/sbdigitals",
+      linkedin: "https://www.linkedin.com/company/sbdigitals",
+      youtube: "https://www.youtube.com/@Sai_Balaji_Digitals",
+      facebook: "https://www.facebook.com/saibalajidigitalss",
+    } as { instagram: string; x: string; linkedin: string; youtube: string; facebook: string },
+    valid: (v: unknown) =>
+      !!v &&
+      typeof v === "object" &&
+      (["instagram", "x", "linkedin", "youtube", "facebook"] as const).every(
+        (k) =>
+          typeof (v as any)[k] === "string" &&
+          ((v as any)[k] === "" || ((v as any)[k].length <= 220 && /^https:\/\/\S+$/.test((v as any)[k]))),
+      ),
+  },
+  /**
    * The last month ("2026-11") whose recces went to the hidden copy address (owner,
    * 2026-12-12). Kept by the server so the monthly email is sent once; not shown anywhere.
    */
