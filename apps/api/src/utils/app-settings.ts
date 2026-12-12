@@ -26,6 +26,14 @@ export const SETTINGS = {
       typeof v === "object" &&
       ["production", "installation", "invoice", "payment"].every((k) => Number.isInteger((v as any)[k]) && (v as any)[k] >= 1 && (v as any)[k] <= 365),
   },
+  /**
+   * Where a hidden copy of every recce report goes (owner, 2026-12-12). Empty sends nothing.
+   * Admin only; pasters never see it.
+   */
+  recce_copy_email: {
+    default: "" as string,
+    valid: (v: unknown) => typeof v === "string" && (v === "" || (v.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))),
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

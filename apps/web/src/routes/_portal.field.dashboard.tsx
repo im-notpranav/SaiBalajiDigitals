@@ -1,6 +1,6 @@
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -17,6 +17,8 @@ import {
   XCircle,
   Ban,
   RotateCcw,
+  ScanSearch,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -111,6 +113,25 @@ function FieldDashboard() {
             Your WhatsApp number is missing, so job alerts can't reach you. Ask the Production Manager to add it.
           </span>
         </div>
+      )}
+
+      {user?.role === "PASTER" && (
+        // The recce shortcut for pasters (owner, 2026-12-12, round 2).
+        <Link
+          to="/field/recce/new"
+          className="mb-4 flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition hover:bg-primary/10"
+        >
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+            <ScanSearch className="h-6 w-6" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">Start a recce</span>
+            <span className="block text-sm text-muted-foreground">
+              Store details, photos and the boards to put up.
+            </span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </Link>
       )}
 
       {/* Leave sits above the job list: with dozens of upcoming jobs a section after them

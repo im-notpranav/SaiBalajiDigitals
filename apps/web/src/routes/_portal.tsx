@@ -32,6 +32,7 @@ const PRODUCTION_MANAGER_BLOCKED = new Set([
   "order-blocks",
   "change-requests",
   "edit-order",
+  "recces",
 ]);
 
 /** Admin set-up pages the Operations Head is sent away from (C6), and the order editor. */

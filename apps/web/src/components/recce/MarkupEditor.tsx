@@ -1,0 +1,449 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowUpRight,
+  Check,
+  Circle,
+  Eraser,
+  Hand,
+  Minus,
+  Pencil,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import {
+  MARK_COLORS,
+  TEXT_SIZE,
+  drawMarks,
+  markBounds,
+  markWidth,
+  tagShare,
+  type Mark,
+  type MarkKind,
+} from "@/lib/recce-photo";
+
+/**
+ * Marking the board on a work photo (owner, 2026-12-12, round 2): full screen, so there is room
+ * to draw; box, circle, line, arrow, free pen and text; four colours; and a Move tool to drag a
+ * drawn shape or pull its corner to resize it. The marks are drawn into the photo when saved.
+ */
+
+type Tool = MarkKind | "move";
+
+const TOOLS: { tool: Tool; label: string; icon: typeof Square }[] = [
+  { tool: "box", label: "Box", icon: Square },
+  { tool: "circle", label: "Circle", icon: Circle },
+  { tool: "line", label: "Line", icon: Minus },
+  { tool: "arrow", label: "Arrow", icon: ArrowUpRight },
+  { tool: "pen", label: "Pen", icon: Pencil },
+  { tool: "text", label: "Text", icon: Type },
+  { tool: "move", label: "Move", icon: Hand },
+];
+const COLOR_NAMES: Record<string, string> = {
+  "#FFD400": "Yellow",
+  "#FF3B30": "Red",
+  "#FFFFFF": "White",
+  "#0A84FF": "Blue",
+};
+
+type Pt = [number, number];
+const clamp = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Radius of the resize dot, in screen pixels. */
+const HANDLE_R = 11;
+
+/**
+ * Where the resize dot of a mark sits (photo-relative): just past its bottom-right corner, but
+ * always on the photo, so a mark pushed to the edge can still be resized.
+ */
+function handleAt(m: Mark, w: number, h: number): Pt {
+  const b = markBounds(m, w, h);
+  const pad = markWidth(w, h) * 2;
+  const rx = (HANDLE_R + 2) / Math.max(w, 1);
+  const ry = (HANDLE_R + 2) / Math.max(h, 1);
+  return [
+    Math.min(1 - rx, Math.max(rx, b.x2 + pad / Math.max(w, 1))),
+    Math.min(1 - ry, Math.max(ry, b.y2 + pad / Math.max(h, 1))),
+  ];
+}
+
+/** How a drag in Move mode changes the picked mark. */
+type Drag = { kind: "move" | "resize"; index: number; start: Pt; orig: Mark };
+
+export function MarkupEditor({
+  bitmap,
+  onDone,
+  onCancel,
+}: {
+  bitmap: ImageBitmap;
+  onDone: (marks: Mark[]) => void;
+  onCancel: () => void;
+}) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [tool, setTool] = useState<Tool>("box");
+  const [color, setColor] = useState<string>(MARK_COLORS[0]);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [textAt, setTextAt] = useState<Pt | null>(null);
+  const [textValue, setTextValue] = useState("");
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const drawing = useRef<Mark | null>(null);
+  const drag = useRef<Drag | null>(null);
+
+  // Fit the photo to the space between the toolbars, keeping its shape.
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const fitNow = () => {
+      const r = el.getBoundingClientRect();
+      const s = Math.min(r.width / bitmap.width, r.height / bitmap.height);
+      setSize({ w: Math.floor(bitmap.width * s), h: Math.floor(bitmap.height * s) });
+    };
+    fitNow();
+    const ro = new ResizeObserver(fitNow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [bitmap]);
+
+  // No page scrolling underneath while drawing.
+  useEffect(() => {
+    const old = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = old;
+    };
+  }, []);
+
+  const paint = (extra?: Mark | null) => {
+    const c = canvas.current;
+    const ctx = c?.getContext("2d");
+    if (!c || !ctx || !size.w) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(size.w * dpr);
+    const H = Math.round(size.h * dpr);
+    if (c.width !== W) c.width = W;
+    if (c.height !== H) c.height = H;
+    ctx.drawImage(bitmap, 0, 0, W, H);
+    // The location tag is drawn over the bottom of the saved photo: shade it, so marks go above.
+    const tagH = Math.round(tagShare(bitmap.width, bitmap.height) * H);
+    ctx.save();
+    ctx.fillStyle = "rgba(20, 24, 62, 0.55)";
+    ctx.fillRect(0, H - tagH, W, tagH);
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.fillText("Location tag goes here", 8 * dpr, H - tagH / 2);
+    ctx.restore();
+    // Widths and text sizes are shares of the photo's size, so the screen shows what is saved.
+    drawMarks(ctx, extra ? [...marks, extra] : marks, W, H);
+    if (picked !== null && marks[picked] && tool === "move") {
+      const b = markBounds(marks[picked], W, H);
+      const pad = markWidth(W, H) * 2;
+      ctx.save();
+      ctx.setLineDash([8 * dpr, 6 * dpr]);
+      ctx.lineWidth = 2 * dpr;
+      ctx.strokeStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = 3 * dpr;
+      ctx.strokeRect(
+        b.x1 * W - pad,
+        b.y1 * H - pad,
+        (b.x2 - b.x1) * W + pad * 2,
+        (b.y2 - b.y1) * H + pad * 2,
+      );
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#0A84FF";
+      ctx.beginPath();
+      const [hx, hy] = handleAt(marks[picked], size.w, size.h);
+      ctx.arc(hx * W, hy * H, HANDLE_R * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => paint(), [marks, size, picked, tool]);
+
+  const at = (e: ReactPointerEvent<HTMLCanvasElement>): Pt => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+  };
+
+  /** The topmost mark under the point, with some slack for thin lines. */
+  const hit = (p: Pt): number | null => {
+    const slack = 24 / Math.max(size.w, size.h, 1);
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const b = markBounds(marks[i], size.w, size.h);
+      if (
+        p[0] >= b.x1 - slack &&
+        p[0] <= b.x2 + slack &&
+        p[1] >= b.y1 - slack &&
+        p[1] <= b.y2 + slack
+      )
+        return i;
+    }
+    return null;
+  };
+  const onHandle = (p: Pt, i: number) => {
+    const [hx, hy] = handleAt(marks[i], size.w, size.h);
+    return Math.hypot((p[0] - hx) * size.w, (p[1] - hy) * size.h) < 26;
+  };
+
+  const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const p = at(e);
+    if (tool === "text") {
+      setTextAt(p);
+      setTextValue("");
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (tool === "move") {
+      if (picked !== null && marks[picked] && onHandle(p, picked)) {
+        drag.current = { kind: "resize", index: picked, start: p, orig: marks[picked] };
+        return;
+      }
+      const i = hit(p);
+      setPicked(i);
+      if (i !== null) drag.current = { kind: "move", index: i, start: p, orig: marks[i] };
+      return;
+    }
+    drawing.current = { kind: tool, points: [p], color };
+  };
+
+  const move = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const p = at(e);
+    const d = drag.current;
+    if (d) {
+      const o = d.orig;
+      let next: Mark;
+      if (d.kind === "move") {
+        // The whole mark moves and stops at the photo's edge, keeping its shape.
+        const b = markBounds(o, size.w, size.h);
+        const dx = Math.min(1 - b.x2, Math.max(-b.x1, p[0] - d.start[0]));
+        const dy = Math.min(1 - b.y2, Math.max(-b.y1, p[1] - d.start[1]));
+        next = { ...o, points: o.points.map(([x, y]) => [x + dx, y + dy] as Pt) };
+      } else {
+        // Stretch from the top-left corner of the mark's box.
+        const b = markBounds(o, size.w, size.h);
+        const sx = Math.max(0.1, (p[0] - b.x1) / Math.max(0.01, d.start[0] - b.x1));
+        const sy = Math.max(0.1, (p[1] - b.y1) / Math.max(0.01, d.start[1] - b.y1));
+        next =
+          o.kind === "text"
+            ? { ...o, size: Math.min(0.25, Math.max(0.02, (o.size ?? TEXT_SIZE) * sy)) }
+            : {
+                ...o,
+                points: o.points.map(
+                  ([x, y]) => [clamp(b.x1 + (x - b.x1) * sx), clamp(b.y1 + (y - b.y1) * sy)] as Pt,
+                ),
+              };
+      }
+      setMarks((ms) => ms.map((m, i) => (i === d.index ? next : m)));
+      return;
+    }
+    const m = drawing.current;
+    if (!m) return;
+    if (m.kind === "pen") m.points.push(p);
+    else m.points = [m.points[0], p];
+    paint(m);
+  };
+
+  const up = () => {
+    drag.current = null;
+    const m = drawing.current;
+    drawing.current = null;
+    if (!m || m.points.length < 2) return paint();
+    const b = markBounds(m);
+    if (b.x2 - b.x1 < 0.01 && b.y2 - b.y1 < 0.01) return paint();
+    setMarks((p) => [...p, m]);
+  };
+
+  const addText = () => {
+    const t = textValue.trim();
+    if (textAt && t)
+      setMarks((p) => [
+        ...p,
+        { kind: "text", points: [textAt], text: t.slice(0, 40), color, size: TEXT_SIZE },
+      ]);
+    setTextAt(null);
+    setTextValue("");
+  };
+  const removePicked = () => {
+    if (picked === null) return;
+    setMarks((p) => p.filter((_, i) => i !== picked));
+    setPicked(null);
+  };
+  // Changing colour while a mark is picked recolours it.
+  const pickColor = (c: string) => {
+    setColor(c);
+    if (tool === "move" && picked !== null)
+      setMarks((ms) => ms.map((m, i) => (i === picked ? { ...m, color: c } : m)));
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] flex flex-col bg-neutral-950 text-white"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mark the board"
+    >
+      <div className="flex items-center justify-between gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-10 text-white hover:bg-white/10 hover:text-white"
+          onClick={onCancel}
+        >
+          <X className="mr-1 h-5 w-5" /> Cancel
+        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-10 w-10 text-white hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              setMarks((p) => p.slice(0, -1));
+              setPicked(null);
+            }}
+            disabled={!marks.length}
+            aria-label="Undo"
+          >
+            <Undo2 className="h-5 w-5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-10 w-10 text-white hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              setMarks([]);
+              setPicked(null);
+            }}
+            disabled={!marks.length}
+            aria-label="Clear all"
+          >
+            <Eraser className="h-5 w-5" />
+          </Button>
+        </div>
+        <Button type="button" size="sm" className="h-10" onClick={() => onDone(marks)}>
+          <Check className="mr-1 h-5 w-5" /> {marks.length ? "Done" : "No marks"}
+        </Button>
+      </div>
+
+      <div ref={wrap} className="relative flex min-h-0 flex-1 items-center justify-center px-2">
+        <canvas
+          ref={canvas}
+          style={{ width: size.w, height: size.h }}
+          className={cn(
+            "touch-none rounded-sm",
+            tool === "move" ? "cursor-move" : "cursor-crosshair",
+          )}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+        />
+        {textAt && (
+          <form
+            className="absolute inset-x-3 top-3 flex gap-2 rounded-lg bg-neutral-900/95 p-2 shadow-lg"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addText();
+            }}
+          >
+            <Input
+              autoFocus
+              value={textValue}
+              maxLength={40}
+              placeholder="e.g. Board here, 10 ft"
+              onChange={(e) => setTextValue(e.target.value)}
+              className="h-11 border-white/20 bg-neutral-800 text-white placeholder:text-white/50"
+            />
+            <Button type="submit" className="h-11">
+              Add
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 text-white hover:bg-white/10 hover:text-white"
+              onClick={() => setTextAt(null)}
+            >
+              <X className="h-5 w-5" />
+            </Button>
+          </form>
+        )}
+      </div>
+
+      <div className="space-y-2 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-center gap-3">
+          {MARK_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => pickColor(c)}
+              className={cn(
+                "h-9 w-9 rounded-full border-2",
+                color === c ? "border-white ring-2 ring-white/60" : "border-white/30",
+              )}
+              style={{ backgroundColor: c }}
+              aria-label={COLOR_NAMES[c]}
+              aria-pressed={color === c}
+            />
+          ))}
+          {tool === "move" && picked !== null && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-9 text-red-300 hover:bg-white/10 hover:text-red-200"
+              onClick={removePicked}
+            >
+              <Trash2 className="mr-1 h-4 w-4" /> Delete
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-7 gap-1">
+          {TOOLS.map(({ tool: t, label, icon: Icon }) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTool(t);
+                if (t !== "move") setPicked(null);
+              }}
+              className={cn(
+                "flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium",
+                tool === t ? "bg-white text-neutral-900" : "text-white/80 hover:bg-white/10",
+              )}
+              aria-pressed={tool === t}
+            >
+              <Icon className="h-5 w-5" />
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="text-center text-[11px] text-white/60">
+          {tool === "move"
+            ? "Tap a mark to pick it, drag to move, pull the blue dot to resize."
+            : tool === "text"
+              ? "Tap where the text should go."
+              : "Drag on the photo to draw."}
+        </p>
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -49,6 +49,7 @@ import {
   IndianRupee,
   Factory,
   Route as RouteIcon,
+  ScanSearch,
 } from "lucide-react";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
@@ -120,12 +121,20 @@ const FIELD_NAV: NavItem[] = [
   { to: "/profile", label: "Profile", icon: UserCircle },
 ];
 
+/** Only pasters do recces (owner, 2026-12-12). */
+const PASTER_NAV: NavItem[] = [
+  FIELD_NAV[0],
+  { to: "/field/recce", label: "Recce", icon: ScanSearch },
+  ...FIELD_NAV.slice(1),
+];
+
 /**
  * The phone tab bar's five items, with shorter labels to share one row. The Weekly Grid is not
  * one of them: it is in the menu, and the OMS-WAS shortcut at its top.
  */
 const FIELD_TAB_LABELS: Record<string, string> = {
   "/field/dashboard": "Work",
+  "/field/recce": "Recce",
   "/field/leave": "Leave",
   "/field/payments": "Payments",
   "/field/notifications": "Alerts",
@@ -133,6 +142,8 @@ const FIELD_TAB_LABELS: Record<string, string> = {
 };
 
 const FIELD_TABS = FIELD_NAV.filter((i) => i.to in FIELD_TAB_LABELS);
+/** A paster's bar has Recce in place of Leave, which stays in the menu (owner, 2026-12-12). */
+const PASTER_TABS = PASTER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
 
 const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
 export const isFieldRole = (role: UserRole) => FIELD_ROLES.includes(role);
@@ -145,6 +156,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
+    { to: "/employee/recces", label: "Recces", icon: ScanSearch },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
@@ -186,7 +198,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
-  PASTER: FIELD_NAV,
+  PASTER: PASTER_NAV,
   HELPER: FIELD_NAV,
   DRIVER: FIELD_NAV,
   // The Production Manager (role key OPERATION_MANAGER) follows orders from production start to
@@ -207,6 +219,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     ...ORDER_SYSTEM,
     { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
+    { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
@@ -219,6 +232,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...DASHBOARD,
     ...ORDER_SYSTEM,
     { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
+    { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/import", label: "Bulk Import", icon: Upload, group: "Automated System" },
@@ -531,6 +545,8 @@ export function Sidebar({ role }: { role: UserRole }) {
  */
 export function FieldTabBar() {
   const location = useLocation();
+  const { user } = useAuth();
+  const tabs = user?.role === "PASTER" ? PASTER_TABS : FIELD_TABS;
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
     queryFn: fetchMyNotifications,
@@ -542,7 +558,7 @@ export function FieldTabBar() {
       className="liquid-bar fixed inset-x-0 bottom-0 z-30 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-xl lg:hidden"
     >
       <ul className="grid grid-cols-5">
-        {FIELD_TABS.map((item) => {
+        {tabs.map((item) => {
           const active =
             location.pathname === item.to || location.pathname.startsWith(item.to + "/");
           const Icon = item.icon;

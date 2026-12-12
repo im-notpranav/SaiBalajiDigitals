@@ -198,6 +198,8 @@ model User {
   settingsChanged      AppSetting[]
   nameRequests         MasterNameRequest[]   @relation("MasterRequester")
   nameRequestsDecided  MasterNameRequest[]   @relation("MasterDecider")
+  reccesMade           Recce[]               @relation("RecceCreator")
+  reccesLinked         Recce[]               @relation("RecceLinker")
 }
 
 model OrderSequence {
@@ -244,6 +246,7 @@ model Order {
   followUps           PaymentFollowUp[]
   workJobs            WorkJob[]
   paymentRequests     PaymentRequest[]
+  recces              Recce[]
   adjustments         OrderAdjustment[]
   /// Accounts' requests to close the order short (D14, 2026-12-11).
   closeRequests       CloseRequest[]
@@ -616,6 +619,7 @@ model Client {
   hold_release_at     DateTime?
   /// Days after the billing date a bill falls due; past that, unpaid, it is overdue (D15).
   credit_days         Int        @default(30)
+  recces              Recce[]
 
   @@index([csm_user_id])
   @@index([backup_csm_user_id])
@@ -623,15 +627,16 @@ model Client {
 
 /// Media / line-item names. Master Library: admin-owned, like Client.
 model Media {
-  id                 Int        @id @default(autoincrement())
-  name               String     @unique
-  is_active          Boolean    @default(true)
-  created_at         DateTime   @default(now())
-  updated_at         DateTime   @default(now()) @updatedAt
+  id                 Int         @id @default(autoincrement())
+  name               String      @unique
+  is_active          Boolean     @default(true)
+  created_at         DateTime    @default(now())
+  updated_at         DateTime    @default(now()) @updatedAt
   rateCards          RateCard[]
   /// Where this line item is made. New order lines take it, and queue for its operators.
   default_machine_id Int?
-  defaultMachine     Machine?   @relation("MediaDefaultMachine", fields: [default_machine_id], references: [id], onDelete: SetNull)
+  defaultMachine     Machine?    @relation("MediaDefaultMachine", fields: [default_machine_id], references: [id], onDelete: SetNull)
+  recceWorks         RecceWork[]
 }
 
 /// A production machine (CNC, Epson, Solvent, UV Machine, Outward, Order Sheet). Each operator
@@ -1273,4 +1278,144 @@ model LumpSumRequest {
 
   @@index([status])
   @@index([csm_user_id])
+}
+
+/// Where a recce (store survey) stands. A paster fills it in as a DRAFT, checks it on the review
+/// screen and submits it; the server then makes the PDF and PPT in the background and deletes
+/// the photos (owner, 2026-12-12: no photos are kept once the report exists).
+enum RecceStatus {
+  DRAFT
+  /// Submitted and locked. The PDF or PPT is made when someone taps for it, until midnight.
+  SUBMITTED
+}
+
+enum RecceShotKind {
+  OUTSIDE
+  INSIDE1
+  INSIDE2
+  /// The marked board photo of one work.
+  WORK
+}
+
+/// Recce numbers: RCE + financial-year code + four digits (RCE260042), one series per year.
+model RecceSequence {
+  year_code   String @id
+  last_number Int    @default(0)
+}
+
+/// A store survey before a job. Standalone; the CSM or admin may link it to an order later.
+model Recce {
+  id            Int         @id @default(autoincrement())
+  /// Given at submit, so abandoned drafts use no numbers.
+  recce_no      String?     @unique
+  status        RecceStatus @default(DRAFT)
+  created_by    Int
+  creator       User        @relation("RecceCreator", fields: [created_by], references: [id], onDelete: Restrict)
+  client_id     Int?
+  client        Client?     @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  /// Copied from the client at the time, so the report keeps its name if the master changes.
+  client_name   String      @default("")
+  store_name    String      @default("")
+  area_name     String      @default("")
+  address       String?
+  manager_name  String?
+  manager_phone String?
+  /// Where the paster stood when the location was taken (step 1).
+  lat           Float?
+  lng           Float?
+  accuracy_m    Float?
+  located_at    DateTime?
+  notes         String?
+  order_id      Int?
+  order         Order?      @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  linked_by     Int?
+  linker        User?       @relation("RecceLinker", fields: [linked_by], references: [id], onDelete: SetNull)
+  linked_at     DateTime?
+  submitted_at  DateTime?
+  /// When the midnight clean-up deleted this recce's photos and files (storage, owner
+  /// 2026-12-12). After that only the details and Excel are left.
+  purged_at     DateTime?
+  /// When the hidden copy went out (AppSetting recce_copy_email).
+  emailed_at    DateTime?
+  created_at    DateTime    @default(now())
+  updated_at    DateTime    @updatedAt
+  works         RecceWork[]
+  shots         RecceShot[]
+  files         RecceFile[]
+
+  @@index([created_by])
+  @@index([status])
+  @@index([client_id])
+  @@index([order_id])
+  @@index([submitted_at])
+}
+
+/// One thing to make for the store: a board, a sticker, a panel.
+model RecceWork {
+  id         Int        @id @default(autoincrement())
+  recce_id   Int
+  recce      Recce      @relation(fields: [recce_id], references: [id], onDelete: Cascade)
+  /// Order on the report (1, 2, 3 ...).
+  seq        Int
+  media_id   Int?
+  media      Media?     @relation(fields: [media_id], references: [id], onDelete: SetNull)
+  media_name String
+  /// "Placement / remark" on the report.
+  placement  String     @default("")
+  width_in   Decimal    @db.Decimal(10, 2)
+  height_in  Decimal    @db.Decimal(10, 2)
+  qty        Int        @default(1)
+  created_at DateTime   @default(now())
+  shot       RecceShot?
+
+  @@index([recce_id])
+}
+
+/// A photo of a recce, kept only until midnight (India time) of the day it was taken. The location tag is already drawn
+/// into it by the phone, which also applied the camera's rotation.
+model RecceShot {
+  id          Int            @id @default(autoincrement())
+  recce_id    Int
+  recce       Recce          @relation(fields: [recce_id], references: [id], onDelete: Cascade)
+  kind        RecceShotKind
+  work_id     Int?           @unique
+  work        RecceWork?     @relation(fields: [work_id], references: [id], onDelete: Cascade)
+  width       Int
+  height      Int
+  size_bytes  Int
+  /// "db" (RecceShotBlob) or "r2".
+  storage     String         @default("db")
+  storage_key String?
+  uploaded_at DateTime       @default(now())
+  blob        RecceShotBlob?
+
+  @@index([recce_id])
+}
+
+model RecceShotBlob {
+  shot_id Int       @id
+  shot    RecceShot @relation(fields: [shot_id], references: [id], onDelete: Cascade)
+  data    Bytes
+}
+
+/// A report made on tap: at most one PDF and one PPT per recce, deleted at midnight.
+model RecceFile {
+  id          Int            @id @default(autoincrement())
+  recce_id    Int
+  recce       Recce          @relation(fields: [recce_id], references: [id], onDelete: Cascade)
+  /// "PDF" or "PPTX".
+  kind        String
+  size_bytes  Int
+  storage     String         @default("db")
+  storage_key String?
+  created_at  DateTime       @default(now())
+  blob        RecceFileBlob?
+
+  @@unique([recce_id, kind])
+}
+
+model RecceFileBlob {
+  file_id Int       @id
+  file    RecceFile @relation(fields: [file_id], references: [id], onDelete: Cascade)
+  data    Bytes
 }

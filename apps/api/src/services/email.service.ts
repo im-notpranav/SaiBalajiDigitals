@@ -437,6 +437,37 @@ export async function sendFyArchiveEmail(
   ]);
 }
 
+/**
+ * The hidden copy of every recce report (owner, 2026-12-12): sent to the address in the admin
+ * setting recce_copy_email. Pasters are not told about it. The PDF is attached unless it is
+ * too big for one email; the summary is in the body either way.
+ */
+export async function sendRecceCopyEmail(
+  to: string,
+  r: { recce_no: string; client: string; store: string; area: string; date: string; recce_by: string; works: number; total_sft: number },
+  pdf: { name: string; data: Buffer } | null,
+) {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const body = `
+    ${table(
+      infoRow("Recce No.", esc(r.recce_no)) +
+        infoRow("Client", esc(r.client)) +
+        infoRow("Store", `${esc(r.store)}, ${esc(r.area)}`) +
+        infoRow("Date", esc(r.date)) +
+        infoRow("Recce by", esc(r.recce_by)) +
+        infoRow("Works", String(r.works)) +
+        infoRow("Total SFT", r.total_sft.toFixed(2)) +
+        infoRow("Attachment", pdf ? `📎 ${esc(pdf.name)}` : "Too large to attach. Download it from the Recces page."),
+    )}
+  `;
+  await brevoSend(
+    to,
+    `Recce ${r.recce_no} — ${r.store}, ${r.area}`,
+    wrap("Recce report", body),
+    pdf ? [{ name: pdf.name, content: pdf.data.toString("base64") }] : undefined,
+  );
+}
+
 export { adminEmail };
 
 /** A client newly added to the Master Library (from a CSM's request) is welcomed by email. */

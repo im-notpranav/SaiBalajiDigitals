@@ -72,6 +72,12 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   // The Master Library is the Admin's alone; the Production Manager does not open it (D2).
   if (kind === "library" && role === "ADMIN") return "/admin/master-library?tab=requests";
+  // Recces (owner, 2026-12-12): the paster's own list, or the office list.
+  if (kind === "recces") {
+    if (role === "PASTER") return "/field/recce";
+    if (role === "CSM") return "/employee/recces";
+    if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/recces";
+  }
   // A push alert with nowhere more particular to go opens the person's notifications.
   if (kind === "notifications") return notificationsPath(role);
   return roleHome[role];

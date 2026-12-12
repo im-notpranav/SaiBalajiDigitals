@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth-store";
 import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
+import { RecceCopyEmailCard } from "@/components/recce/RecceOffice";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -28,7 +29,8 @@ export const Route = createFileRoute("/_portal/admin/settings")({
 function SettingsPage() {
   const queryClient = useQueryClient();
   // The yearly archive is the super admin's alone (owner, 2026-12-12).
-  const isSuper = !!useAuth().user?.is_super_admin;
+  const { user } = useAuth();
+  const isSuper = !!user?.is_super_admin;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newOrderNo, setNewOrderNo] = useState("");
 
@@ -163,6 +165,7 @@ function SettingsPage() {
         <PaymentThresholdCard />
         <DelayLimitsCard />
         <SheetLinkCard />
+        {user?.role === "ADMIN" && <RecceCopyEmailCard />}
         {isSuper && <FyArchiveCard />}
       </div>
     </>

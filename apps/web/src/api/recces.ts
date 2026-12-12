@@ -1,0 +1,241 @@
+import { apiClient, apiFetch } from "./client";
+
+/**
+ * Recces (store surveys), owner 2026-12-12. Pasters fill them in and submit; the PDF or PPT is
+ * made on the server when someone taps for it, and every photo and file goes at midnight.
+ */
+
+export type RecceStatus = "DRAFT" | "SUBMITTED";
+export type ReportKind = "pdf" | "pptx";
+export type PhotoSlot = "outside" | "inside1" | "inside2" | `work-${number}`;
+
+export const RECCE_STATUS_LABELS: Record<RecceStatus, string> = {
+  DRAFT: "Not submitted",
+  SUBMITTED: "Submitted",
+};
+
+export interface PhotoRef {
+  id: number;
+  width: number;
+  height: number;
+}
+
+export interface RecceWork {
+  id: number;
+  seq: number;
+  media_id: number | null;
+  media_name: string;
+  placement: string;
+  width_in: number;
+  height_in: number;
+  qty: number;
+  sft: number;
+  photo: PhotoRef | null;
+}
+
+export interface Recce {
+  id: number;
+  recce_no: string | null;
+  status: RecceStatus;
+  client_id: number | null;
+  client_name: string;
+  client_csm: { id: number; name: string } | null;
+  store_name: string;
+  area_name: string;
+  address: string | null;
+  manager_name: string | null;
+  manager_phone: string | null;
+  lat: number | null;
+  lng: number | null;
+  accuracy_m: number | null;
+  located_at: string | null;
+  notes: string | null;
+  order: { id: number; order_no: string } | null;
+  creator: { id: number; name: string };
+  created_at: string;
+  submitted_at: string | null;
+  /** When the midnight clean-up deleted the photos and files. */
+  purged_at: string | null;
+  /** The PDF/PPT can still be made (submitted today). */
+  can_make: boolean;
+  /** The area is not in the Locations list yet; linking an order needs the Admin's approval. */
+  area_is_new: boolean;
+  photos: { outside: PhotoRef | null; inside1: PhotoRef | null; inside2: PhotoRef | null };
+  works: RecceWork[];
+  total_sft: number;
+  total_qty: number;
+  /** Sizes of files already made today; null = not made yet (made on the first tap). */
+  files: { pdf: number | null; pptx: number | null };
+  file_name: string;
+  can_edit: boolean;
+  missing: string[];
+}
+
+export interface RecceRow {
+  id: number;
+  recce_no: string | null;
+  status: RecceStatus;
+  client_name: string;
+  store_name: string;
+  area_name: string;
+  creator: { id: number; name: string };
+  order: { id: number; order_no: string } | null;
+  created_at: string;
+  updated_at: string;
+  submitted_at: string | null;
+  works: number;
+  total_sft: number;
+  can_make: boolean;
+  purged_at: string | null;
+  area_is_new: boolean;
+  file_name: string;
+}
+
+export interface RecceList {
+  total: number;
+  page: number;
+  page_size: number;
+  recces: RecceRow[];
+}
+
+export interface RecceOptions {
+  clients: { id: number; name: string; short_name: string | null }[];
+  media: { id: number; name: string }[];
+  areas: string[];
+}
+
+export interface RecceHeader {
+  client_id?: number | null;
+  store_name?: string;
+  area_name?: string;
+  address?: string | null;
+  manager_name?: string | null;
+  manager_phone?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  accuracy_m?: number | null;
+  notes?: string | null;
+}
+
+export interface WorkInput {
+  media_id: number;
+  placement: string;
+  width_in: number;
+  height_in: number;
+  qty: number;
+}
+
+export interface RecceFilters {
+  status?: RecceStatus | "";
+  files?: "today" | "cleared" | "";
+  q?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+const clean = (f: RecceFilters) =>
+  Object.fromEntries(Object.entries(f).filter(([, v]) => v !== "" && v != null));
+
+export const fetchRecces = (f: RecceFilters = {}) =>
+  apiFetch<RecceList>("/recces", { params: clean(f) });
+export const fetchRecce = (id: number) => apiFetch<Recce>(`/recces/${id}`);
+export const fetchRecceOptions = () => apiFetch<RecceOptions>("/recces/options");
+
+export const createRecce = (body: RecceHeader) =>
+  apiFetch<Recce>("/recces", { method: "POST", data: body });
+export const updateRecce = (id: number, body: RecceHeader) =>
+  apiFetch<Recce>(`/recces/${id}`, { method: "PUT", data: body });
+export const deleteRecce = (id: number) =>
+  apiFetch<{ ok: true }>(`/recces/${id}`, { method: "DELETE" });
+
+export const addWork = (id: number, body: WorkInput) =>
+  apiFetch<{ work_id: number; recce: Recce }>(`/recces/${id}/works`, {
+    method: "POST",
+    data: body,
+  });
+export const updateWork = (id: number, workId: number, body: Partial<WorkInput>) =>
+  apiFetch<Recce>(`/recces/${id}/works/${workId}`, { method: "PUT", data: body });
+export const removeWork = (id: number, workId: number) =>
+  apiFetch<Recce>(`/recces/${id}/works/${workId}`, { method: "DELETE" });
+
+export const uploadReccePhoto = (
+  id: number,
+  slot: PhotoSlot,
+  jpeg: Blob,
+  onProgress?: (pct: number) => void,
+) =>
+  apiClient
+    .put<Recce>(`/recces/${id}/photos/${slot}`, jpeg, {
+      headers: { "Content-Type": "image/jpeg" },
+      onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
+    })
+    .then((r) => r.data);
+
+/** Where a photo can be shown while it still exists (until midnight of the day it was taken). */
+export const reccePhotoUrl = (id: number, photoId: number) =>
+  `${apiClient.defaults.baseURL ?? "/api"}/recces/${id}/photos/${photoId}`;
+
+/**
+ * The street address for a location, from Google Maps on the server. Null when nothing is
+ * found; throws when the lookup is not set up (503) or fails (502).
+ */
+export const findRecceAddress = (lat: number, lng: number) =>
+  apiFetch<{ address: string | null; area: string | null }>("/recces/address", {
+    params: { lat, lng },
+  });
+
+export const submitRecce = (id: number) =>
+  apiFetch<Recce>(`/recces/${id}/submit`, { method: "POST" });
+export const linkRecceOrder = (id: number, order_no: string | null) =>
+  apiFetch<Recce>(`/recces/${id}/order`, { method: "PUT", data: { order_no } });
+
+const fileName = (cd: unknown, fallback: string) =>
+  /filename="?([^";]+)"?/.exec(String(cd ?? ""))?.[1] ?? fallback;
+
+const MIME: Record<string, string> = {
+  pdf: "application/pdf",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+
+/**
+ * The recce's PDF or PPT as a file, made on the server on the first tap of the day (a few
+ * seconds), then kept until midnight. A File, so it can go to the phone's share sheet.
+ */
+export async function fetchRecceFile(id: number, kind: ReportKind): Promise<File> {
+  const res = await apiClient.get<Blob>(`/recces/${id}/files/${kind}`, {
+    responseType: "blob",
+    timeout: 120_000,
+  });
+  return new File([res.data], fileName(res.headers["content-disposition"], `recce-${id}.${kind}`), {
+    type: MIME[kind],
+  });
+}
+
+/** The picked recces as one PDF; `skipped` = recces whose photos were cleared at midnight. */
+export async function exportReccesPdf(ids: number[]): Promise<{ file: File; skipped: number }> {
+  const res = await apiClient.post<Blob>(
+    "/recces/export/pdf",
+    { ids },
+    { responseType: "blob", timeout: 300_000 },
+  );
+  return {
+    file: new File([res.data], fileName(res.headers["content-disposition"], "recce-export.pdf"), {
+      type: MIME.pdf,
+    }),
+    skipped: Number(res.headers["x-recce-skipped"] ?? 0),
+  };
+}
+
+export async function exportReccesXlsx(ids: number[]): Promise<File> {
+  const res = await apiClient.post<Blob>("/recces/export/xlsx", { ids }, { responseType: "blob" });
+  return new File([res.data], fileName(res.headers["content-disposition"], "recce-export.xlsx"), {
+    type: MIME.xlsx,
+  });
+}
+
+export const fetchRecceSettings = () => apiFetch<{ copy_email: string }>("/recces/settings");
+export const saveRecceSettings = (copy_email: string) =>
+  apiFetch<{ copy_email: string }>("/recces/settings", { method: "PUT", data: { copy_email } });

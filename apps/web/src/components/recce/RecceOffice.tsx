@@ -1,0 +1,680 @@
+import { useEffect, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  ChevronRight,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Link2,
+  Loader2,
+  MapPin,
+  Search,
+  Share2,
+  Trash2,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { friendlyError } from "@/lib/friendly-error";
+import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
+import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
+import {
+  deleteRecce,
+  exportReccesPdf,
+  exportReccesXlsx,
+  fetchRecce,
+  fetchRecceSettings,
+  fetchRecces,
+  linkRecceOrder,
+  saveRecceSettings,
+  type RecceRow,
+} from "@/api/recces";
+
+/**
+ * Recces for the office (owner, 2026-12-12): the Admin sees all, a CSM the recces of their
+ * clients. Open one to make its PDF or PPT (until midnight), download or share it, or link it to
+ * the order made from it. Tick several for one merged PDF (today's only) or one Excel file.
+ */
+
+const MAX_EXPORT = 100;
+const MAX_EXPORT_PDF = 30;
+
+export const recceDate = (s: string | null) =>
+  s
+    ? new Date(s).toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "–";
+
+/** Not submitted, files can be made today, or photos cleared at midnight. */
+export function RecceStatusBadge({ row }: { row: Pick<RecceRow, "status" | "can_make"> }) {
+  if (row.status === "DRAFT") {
+    return (
+      <Badge variant="outline" className="whitespace-nowrap text-muted-foreground">
+        Not submitted
+      </Badge>
+    );
+  }
+  return row.can_make ? (
+    <Badge
+      variant="outline"
+      className="whitespace-nowrap border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+    >
+      Files until midnight
+    </Badge>
+  ) : (
+    <Badge variant="outline" className="whitespace-nowrap text-muted-foreground">
+      <Clock className="mr-1 h-3 w-3" /> Photos cleared
+    </Badge>
+  );
+}
+
+export function NewAreaBadge() {
+  return (
+    <Badge
+      variant="outline"
+      className="whitespace-nowrap border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+      title="This area is not in the Locations list yet. The Admin approves it before an order is linked."
+    >
+      New area
+    </Badge>
+  );
+}
+
+/** A made export, kept on screen with Download and Share so the page is never left. */
+function ExportReady({ file, onClose }: { file: File; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Export ready</DialogTitle>
+          <DialogDescription className="break-all">{file.name}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" className="h-11" onClick={() => saveFile(file)}>
+            <Download className="mr-1.5 h-4 w-4" /> Download
+          </Button>
+          <Button
+            className="h-11"
+            onClick={() => shareFile(file, file.name).catch((e) => toast.error(friendlyError(e)))}
+          >
+            <Share2 className="mr-1.5 h-4 w-4" /> Share
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function RecceOffice() {
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [files, setFiles] = useState<"all" | "today" | "cleared">("all");
+  const [page, setPage] = useState(1);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState<number | null>(null);
+  const [busy, setBusy] = useState<"pdf" | "xlsx" | null>(null);
+  const [ready, setReady] = useState<File | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(q.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const list = useQuery({
+    queryKey: ["recces", "office", { search, files, page }],
+    queryFn: () =>
+      fetchRecces({
+        q: search,
+        status: "SUBMITTED",
+        files: files === "all" ? "" : files,
+        page,
+        page_size: 50,
+      }),
+    placeholderData: keepPreviousData,
+  });
+  const rows = list.data?.recces ?? [];
+  const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
+  const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.id));
+  const pickedRows = rows.filter((r) => picked.has(r.id));
+  const pdfable = pickedRows.filter((r) => r.can_make).length;
+
+  const toggle = (id: number) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else if (n.size < MAX_EXPORT) n.add(id);
+      else toast.error(`Up to ${MAX_EXPORT} recces at a time.`);
+      return n;
+    });
+  const toggleAll = () =>
+    setPicked((s) => {
+      const n = new Set(s);
+      if (allPicked) rows.forEach((r) => n.delete(r.id));
+      else rows.slice(0, Math.max(0, MAX_EXPORT - n.size)).forEach((r) => n.add(r.id));
+      return n;
+    });
+  // In the order the rows are shown, so the merged PDF reads top to bottom like the list.
+  const pickedIds = () => [
+    ...pickedRows.map((r) => r.id),
+    ...[...picked].filter((id) => !rows.some((r) => r.id === id)),
+  ];
+
+  const exportPdf = async () => {
+    const ids = pickedIds();
+    if (ids.length > MAX_EXPORT_PDF) {
+      toast.error(`One PDF can hold up to ${MAX_EXPORT_PDF} recces. Use Excel for more.`);
+      return;
+    }
+    setBusy("pdf");
+    try {
+      const out = await exportReccesPdf(ids);
+      if (out.skipped) {
+        toast.info(
+          `${out.skipped} picked recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared at midnight.`,
+        );
+      }
+      setReady(out.file);
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const exportXlsx = async () => {
+    setBusy("xlsx");
+    try {
+      setReady(await exportReccesXlsx(pickedIds()));
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="h-10 pl-9"
+            placeholder="Search recce no, store, area, client or paster"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <Select
+          value={files}
+          onValueChange={(v) => {
+            setFiles(v as typeof files);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="h-10 sm:w-64">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All recces</SelectItem>
+            <SelectItem value="today">Today: PDF/PPT can be made</SelectItem>
+            <SelectItem value="cleared">Photos cleared (details only)</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {picked.size > 0 && (
+        <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5 shadow-sm">
+          <span className="px-1 text-sm font-medium">{picked.size} picked</span>
+          <Button
+            size="sm"
+            onClick={exportPdf}
+            disabled={!!busy || pdfable === 0}
+            title="Only recces submitted today still have photos"
+          >
+            {busy === "pdf" ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+            ) : (
+              <FileText className="mr-1.5 h-4 w-4" />
+            )}
+            {busy === "pdf"
+              ? "Making PDF…"
+              : `One PDF${pdfable < pickedRows.length ? ` (${pdfable} from today)` : ""}`}
+          </Button>
+          <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!!busy}>
+            {busy === "xlsx" ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+            )}
+            Excel
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
+            Clear
+          </Button>
+        </div>
+      )}
+
+      {list.isLoading ? (
+        <LoadingState label="Loading recces…" />
+      ) : list.error ? (
+        <ErrorState error={list.error} onRetry={() => list.refetch()} />
+      ) : rows.length === 0 ? (
+        <div className="surface-panel p-10 text-center text-sm text-muted-foreground">
+          No recces here yet. Pasters submit them from their phones.
+        </div>
+      ) : (
+        <div className="surface-panel overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={allPicked}
+                    onCheckedChange={toggleAll}
+                    aria-label="Pick all recces on this page"
+                  />
+                </TableHead>
+                <TableHead>Recce</TableHead>
+                <TableHead>Store</TableHead>
+                <TableHead className="hidden lg:table-cell">Client</TableHead>
+                <TableHead className="hidden md:table-cell">Paster</TableHead>
+                <TableHead className="text-right">Works · SFT</TableHead>
+                <TableHead className="hidden md:table-cell">Order</TableHead>
+                <TableHead className="w-8" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow
+                  key={r.id}
+                  data-state={picked.has(r.id) ? "selected" : undefined}
+                  className="cursor-pointer"
+                  onClick={() => setOpen(r.id)}
+                >
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <Checkbox
+                      checked={picked.has(r.id)}
+                      onCheckedChange={() => toggle(r.id)}
+                      aria-label={`Pick ${r.recce_no}`}
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-mono text-sm font-semibold">{r.recce_no ?? "–"}</div>
+                    <div className="mt-1">
+                      <RecceStatusBadge row={r} />
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-medium">{r.store_name}</div>
+                    <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                      {r.area_name} {r.area_is_new && <NewAreaBadge />}
+                    </div>
+                    <div className="text-xs text-muted-foreground lg:hidden">{r.client_name}</div>
+                  </TableCell>
+                  <TableCell className="hidden lg:table-cell">{r.client_name}</TableCell>
+                  <TableCell className="hidden md:table-cell">
+                    <div>{r.creator.name}</div>
+                    <div className="text-xs text-muted-foreground">{recceDate(r.submitted_at)}</div>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div>{r.works}</div>
+                    <div className="text-xs font-semibold">{r.total_sft.toFixed(2)}</div>
+                  </TableCell>
+                  <TableCell className="hidden md:table-cell">
+                    {r.order ? (
+                      <span className="font-mono text-sm">{r.order.order_no}</span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Not linked</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {pages > 1 && (
+        <div className="flex items-center justify-end gap-2 text-sm">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => p - 1)}
+          >
+            Previous
+          </Button>
+          <span className="text-muted-foreground">
+            Page {page} of {pages}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={page >= pages}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+
+      {open !== null && (
+        <RecceDialog
+          id={open}
+          onClose={() => setOpen(null)}
+          onDeleted={() => {
+            setPicked((s) => {
+              const n = new Set(s);
+              n.delete(open);
+              return n;
+            });
+            setOpen(null);
+          }}
+        />
+      )}
+      {ready && <ExportReady file={ready} onClose={() => setReady(null)} />}
+    </div>
+  );
+}
+
+/** One recce in the office: details, the PDF/PPT with Download and Share, order link, delete. */
+function RecceDialog({
+  id,
+  onClose,
+  onDeleted,
+}: {
+  id: number;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const admin = user?.role === "ADMIN";
+  const readOnly = isReadOnlyRole(user?.role);
+  const recce = useQuery({ queryKey: ["recce", id], queryFn: () => fetchRecce(id) });
+  const r = recce.data;
+  const [orderNo, setOrderNo] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const link = useMutation({
+    mutationFn: (value: string | null) => linkRecceOrder(id, value),
+    onSuccess: (out) => {
+      toast.success(out.order ? `Linked to ${out.order.order_no}.` : "Unlinked.");
+      qc.setQueryData(["recce", id], out);
+      qc.invalidateQueries({ queryKey: ["recces"] });
+      setOrderNo(null);
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  const del = useMutation({
+    mutationFn: () => deleteRecce(id),
+    onSuccess: () => {
+      toast.success("Recce deleted.");
+      qc.invalidateQueries({ queryKey: ["recces"] });
+      onDeleted();
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  const shown = orderNo ?? r?.order?.order_no ?? "";
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
+        {!r ? (
+          recce.error ? (
+            <ErrorState error={recce.error} onRetry={() => recce.refetch()} bare />
+          ) : (
+            <LoadingState bare />
+          )
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex flex-wrap items-center gap-2">
+                <span className="font-mono">{r.recce_no}</span>
+                <RecceStatusBadge row={r} />
+                {r.area_is_new && <NewAreaBadge />}
+              </DialogTitle>
+              <DialogDescription>
+                {r.store_name}, {r.area_name} · {r.client_name} · by {r.creator.name},{" "}
+                {recceDate(r.submitted_at)}
+              </DialogDescription>
+            </DialogHeader>
+
+            <RecceFiles recce={r} />
+
+            <div className="grid gap-x-4 gap-y-1.5 rounded-lg border p-3 text-sm sm:grid-cols-[8rem_1fr]">
+              <span className="text-muted-foreground">Address</span>
+              <span>{r.address || "–"}</span>
+              <span className="text-muted-foreground">Location</span>
+              <span>
+                {r.lat != null && r.lng != null ? (
+                  <a
+                    className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
+                    href={`https://www.google.com/maps?q=${r.lat},${r.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <MapPin className="h-3.5 w-3.5" /> {r.lat.toFixed(6)}, {r.lng.toFixed(6)}
+                  </a>
+                ) : (
+                  "–"
+                )}
+              </span>
+              <span className="text-muted-foreground">Manager</span>
+              <span>{[r.manager_name, r.manager_phone].filter(Boolean).join(" · ") || "–"}</span>
+              <span className="text-muted-foreground">Works</span>
+              <span>
+                {r.works.length} works · {r.total_qty} pieces · <b>{r.total_sft.toFixed(2)} SFT</b>
+              </span>
+              {r.notes && (
+                <>
+                  <span className="text-muted-foreground">Notes</span>
+                  <span className="whitespace-pre-wrap">{r.notes}</span>
+                </>
+              )}
+            </div>
+
+            <ul className="divide-y rounded-lg border text-sm">
+              {r.works.map((w) => (
+                <li key={w.id} className="flex items-center gap-3 px-3 py-2">
+                  <span className="w-6 font-mono text-xs text-muted-foreground">
+                    {String(w.seq).padStart(2, "0")}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{w.media_name}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {w.placement || "No placement noted"}
+                    </div>
+                  </div>
+                  <div className="text-right text-xs">
+                    <div>
+                      {w.width_in} × {w.height_in} in × {w.qty}
+                    </div>
+                    <div className="font-semibold">{w.sft.toFixed(2)} SFT</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {!readOnly && (
+              <form
+                className="space-y-1.5 rounded-lg border p-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (shown.trim()) link.mutate(shown.trim());
+                }}
+              >
+                <Label htmlFor="rc-order" className="flex items-center gap-1.5">
+                  <Link2 className="h-4 w-4" /> Order made from this recce
+                </Label>
+                {r.area_is_new && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    The area "{r.area_name}" is new. Linking an order sends it to the Admin for
+                    approval in the Master Library first.
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <Input
+                    id="rc-order"
+                    className="font-mono uppercase"
+                    placeholder="ORD260001"
+                    value={shown}
+                    maxLength={30}
+                    onChange={(e) => setOrderNo(e.target.value)}
+                  />
+                  <Button type="submit" disabled={!shown.trim() || link.isPending}>
+                    {link.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    Link
+                  </Button>
+                  {r.order && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="text-destructive"
+                      onClick={() => link.mutate(null)}
+                      disabled={link.isPending}
+                    >
+                      Unlink
+                    </Button>
+                  )}
+                </div>
+              </form>
+            )}
+
+            {admin && (
+              <div className="flex justify-end">
+                {confirmDelete ? (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span>Delete this recce for good?</span>
+                    <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>
+                      Keep
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => del.mutate()}
+                      disabled={del.isPending}
+                    >
+                      {del.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                      Delete
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 className="mr-1.5 h-4 w-4" /> Delete recce
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Admin set-up: the hidden copy address every submitted recce's PDF goes to (owner, 2026-12-12). */
+export function RecceCopyEmailCard() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["recce-settings"], queryFn: fetchRecceSettings });
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? data?.copy_email ?? "";
+  const valid = shown.trim() === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shown.trim());
+  const save = useMutation({
+    mutationFn: () => saveRecceSettings(shown.trim()),
+    onSuccess: (r) => {
+      toast.success(
+        r.copy_email ? "Recce copies will go to this address." : "Recce copies turned off.",
+      );
+      setDraft(null);
+      qc.invalidateQueries({ queryKey: ["recce-settings"] });
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  return (
+    <div className="surface-panel p-6">
+      <h3 className="mb-1 text-sm font-semibold">Recce copy email</h3>
+      <p className="mb-4 text-xs text-muted-foreground">
+        The PDF of every submitted recce is also emailed here. Pasters and CSMs are not told. This
+        email is the lasting copy: the server deletes recce photos and files at midnight. Leave it
+        empty to send nothing.
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && draft !== null) save.mutate();
+        }}
+      >
+        <div className="grid min-w-64 flex-1 gap-1.5">
+          <Label htmlFor="recce-copy">Email address</Label>
+          <Input
+            id="recce-copy"
+            type="email"
+            placeholder="Not set"
+            value={shown}
+            maxLength={200}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        </div>
+        <Button
+          type="submit"
+          className="rounded-xl"
+          disabled={
+            !valid || draft === null || draft.trim() === (data?.copy_email ?? "") || save.isPending
+          }
+        >
+          Save
+        </Button>
+      </form>
+      {!valid && (
+        <div className="mt-2 text-xs text-destructive">
+          Enter a valid email address, or leave it empty.
+        </div>
+      )}
+    </div>
+  );
+}

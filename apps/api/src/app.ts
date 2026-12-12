@@ -37,7 +37,7 @@ app.use(
   cors({
     origin: allowedOrigins,
     credentials: true,
-    exposedHeaders: ["Content-Disposition"],
+    exposedHeaders: ["Content-Disposition", "X-Recce-Skipped"],
   })
 );
 app.use(express.json({ limit: "1mb" }));
@@ -96,6 +96,7 @@ import masterLibraryRoutes from "./routes/master-library.routes";
 import allocationSheetRoutes from "./routes/allocation-sheet.routes";
 import zoneBoardRoutes from "./routes/zone-board.routes";
 import fyArchiveRoutes from "./routes/fy-archive.routes";
+import recceRoutes from "./routes/recce.routes";
 
 app.use("/api/auth", authRoutes);
 app.use("/api/orders", ordersRoutes);
@@ -128,5 +129,6 @@ app.use("/api/billing", billingRoutes);
 app.use("/api/lump-sum", lumpSumRoutes);
 app.use("/api/production-tracker", productionTrackerRoutes);
 app.use("/api/day-sheets", daySheetsRoutes);
+app.use("/api/recces", recceRoutes);
 
 export default app;
