@@ -461,10 +461,11 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
   });
 
   /* 4. all works, 10 rows a page, totals on the last */
-  const head = ["#", "Media", "Placement / remark", "W x H (in)", "Qty", "SFT"].map(
-    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 3 ? "right" : "left" }),
+  // Same order as the work pages, remark last (owner, 2026-12-12); Qty stays for the totals.
+  const head = ["#", "Media", "Height (in)", "Width (in)", "Qty", "SFT", "Remark"].map(
+    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 5 ? "right" : "left" }),
   );
-  const colW = [0.55, 3.35, 4.75, 1.65, 0.9, 1.133];
+  const colW = [0.55, 4.0, 1.2, 1.2, 0.75, 1.05, CW - 8.75];
   const tablePages = Math.max(1, Math.ceil(N / TABLE_ROWS));
   let notesDone = !d.notes.trim();
   for (let pg = 0; pg < tablePages; pg++) {
@@ -474,10 +475,11 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       rows.push([
         { text: pad2(pg * TABLE_ROWS + j + 1), fill, color: C.ink },
         { text: w.media, fill, color: C.ink },
-        { text: w.placement || "–", fill, color: C.ink },
-        { text: `${num(w.w)} x ${num(w.h)}`, fill, color: C.ink, align: "right" },
+        { text: num(w.h), fill, color: C.ink, align: "right" },
+        { text: num(w.w), fill, color: C.ink, align: "right" },
         { text: String(w.qty), fill, color: C.ink, align: "right" },
         { text: w.sft.toFixed(2), fill, color: C.ink, align: "right" },
+        { text: w.placement || "–", fill, color: C.ink },
       ]);
     });
     const last = pg === tablePages - 1;
@@ -490,6 +492,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         { text: "", ...tot },
         { text: num(d.total_qty), ...tot, align: "right" },
         { text: d.total_sft.toFixed(2), ...tot, align: "right" },
+        { text: "", ...tot },
       ]);
     }
     const t = table(LM, TOP + 0.1, colW, rows, 12);
@@ -610,8 +613,9 @@ function pagedTable(title: string, sub: string, head: Cell[], colW: number[], ro
   return pages;
 }
 
-const headCells = (labels: string[], rightFrom: number): Cell[] =>
-  labels.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom ? "right" : "left" }));
+/** Header cells; columns rightFrom..rightTo-1 are right-aligned (numbers). */
+const headCells = (labels: string[], rightFrom: number, rightTo = Infinity): Cell[] =>
+  labels.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "right" : "left" }));
 
 /**
  * The month's recces for the hidden copy address (owner, 2026-12-12, round 3): totals per
@@ -622,8 +626,8 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
   const allWorks = recces.flatMap((r) => r.works.map((w) => ({ ...w, r })));
   const sub = `${recces.length} recces  ·  ${allWorks.length} works  ·  ${sftOfAll(allWorks).toFixed(2)} SFT`;
   const ink = (text: string, align?: Align): Cell => ({ text, color: C.ink, align });
-  const totalRow = (cells: string[], rightFrom: number): Cell[] =>
-    cells.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom ? "right" : "left" }));
+  const totalRow = (cells: string[], rightFrom: number, rightTo = Infinity): Cell[] =>
+    cells.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "right" : "left" }));
 
   const byClient = new Map<string, { recces: number; works: number; qty: number; sft: number }>();
   for (const r of recces) {
@@ -664,18 +668,20 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
     ...pagedTable(
       "All works",
       sub,
-      headCells(["Recce No", "Store", "Media", "Placement / remark", "W x H (in)", "Qty", "SFT"], 4),
-      [1.35, 2.2, 2.8, 3.333, 1.3, 0.6, 0.75],
+      // Same order as the work pages, remark last (owner, 2026-12-12).
+      headCells(["Recce No", "Store", "Media", "Height (in)", "Width (in)", "Qty", "SFT", "Remark"], 3, 7),
+      [1.35, 2.0, 2.6, 1.05, 1.05, 0.6, 0.8, CW - 9.45],
       allWorks.map((w) => [
         ink(w.r.recce_no),
         ink(w.r.store),
         ink(w.media),
-        ink(w.placement || "–"),
-        ink(`${num(w.w)} x ${num(w.h)}`, "right"),
+        ink(num(w.h), "right"),
+        ink(num(w.w), "right"),
         ink(String(w.qty), "right"),
         ink(w.sft.toFixed(2), "right"),
+        ink(w.placement || "–"),
       ]),
-      totalRow(["Total", "", "", "", "", num(qtyAll), sftOfAll(allWorks).toFixed(2)], 4),
+      totalRow(["Total", "", "", "", "", num(qtyAll), sftOfAll(allWorks).toFixed(2), ""], 3, 7),
     ),
   ];
   return { footer: `Recce summary  ·  ${month}`, pages };
