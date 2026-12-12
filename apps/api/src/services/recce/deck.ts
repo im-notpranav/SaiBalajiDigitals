@@ -44,7 +44,8 @@ export const FONT = "Calibri";
 /** The round SB logo: big and faint in the middle, small at the top right. */
 export const BG_LOGO = { size: 5.6, alpha: 0.11 };
 export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: (SH - BG_LOGO.size) / 2 + 0.05, w: BG_LOGO.size, h: BG_LOGO.size };
-export const TOP_LOGO = { x: SW - LM - 0.95, y: 0.14, w: 0.95, h: 0.95 };
+/** Small logo at the top right; its bottom (with the shadow) stays above the brand lines at 1.17 in. */
+export const TOP_LOGO = { x: SW - LM - 0.9, y: 0.06, w: 0.9, h: 0.9 };
 export const LOGO_PATH = asset("logo_badge.png");
 
 /** The After box on a work page; the PPT puts a picture box here on its work layout. */
