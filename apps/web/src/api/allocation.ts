@@ -167,6 +167,41 @@ export interface JobStore {
   s_no: number;
   store_name: string;
   location: string | null;
+  /** From the order picker: printing is done, so a team can go (owner, 2026-12-12). */
+  ready?: boolean;
+  installed?: boolean;
+}
+
+/** The stores of an order a team can go to now: printed and not installed yet. */
+export const printedStoreIds = (order: { stores: JobStore[] }) =>
+  order.stores.filter((s) => s.ready !== false && !s.installed).map((s) => s.id);
+
+/**
+ * The stores a new job on this order starts with: the only store, or, when not every store is
+ * printed, the printed ones (a team can go nowhere else yet). Otherwise none: the whole order.
+ */
+export function firstStores(o: { ready?: boolean; stores: JobStore[] }): number[] {
+  if (o.stores.length === 1) return [o.stores[0].id];
+  return o.ready === false ? printedStoreIds(o) : [];
+}
+
+/**
+ * Why a job cannot go to these stores yet, or null when it can. A team is booked only once
+ * printing is done (owner, 2026-12-12); the API refuses the same. No stores picked means the
+ * whole order, so every store still to install must be printed.
+ */
+export function printingBlock(order: { ready?: boolean; stores: JobStore[] } | null, storeIds: number[]): string | null {
+  if (!order) return null;
+  if (storeIds.length) {
+    const waiting = order.stores.filter((s) => storeIds.includes(s.id) && s.ready === false);
+    return waiting.length
+      ? `Printing is not finished at ${waiting.map((s) => s.store_name).join(", ")}.`
+      : null;
+  }
+  if (order.ready !== false) return null;
+  return printedStoreIds(order).length
+    ? "Printing is not finished on every store. Tick the printed stores, or wait."
+    : "Printing is not finished on this order yet. Book the team once it is ready for install.";
 }
 interface CodeRef {
   id: number;
@@ -265,6 +300,8 @@ export interface OrderOption {
   created_by: number | null;
   creator_name: string | null;
   stores: JobStore[];
+  /** Every store still to install is printed, so a job may cover the whole order. */
+  ready?: boolean;
   csm_code: { id: number; code: string } | null;
   /** The listed area one of its store locations names, or null when none matches. */
   area?: { name: string; locality: AreaLocality; district: string | null } | null;

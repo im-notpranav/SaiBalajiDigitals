@@ -79,7 +79,7 @@ describe("assigning a job", () => {
 
   it("takes the area from the order's store location when none is picked", async () => {
     const area = await makeArea("NON_LOCAL");
-    const { order } = await makeOrder(csm);
+    const { order } = await makeOrder(csm, { produced: true });
     await prisma.orderStore.updateMany({ where: { order_id: order.id }, data: { location: area.name } });
     const res = await assign({ order_id: order.id, locality: null, area_name: null });
     expect(res.status).toBe(201);
@@ -107,7 +107,7 @@ describe("assigning a job", () => {
   });
 
   it("takes the CSM from an order they raised when none is picked", async () => {
-    const { order } = await makeOrder(otherCsm);
+    const { order } = await makeOrder(otherCsm, { produced: true });
     const res = await assign({ csm_user_id: null, order_id: order.id });
     expect(res.status).toBe(201);
     expect(res.body.csm.id).toBe(otherCsm.id);
@@ -170,7 +170,7 @@ describe("assigning a job", () => {
 
   it("lets the Operation Manager link an order later", async () => {
     const job = await assign();
-    const { order, store } = await makeOrder(csm);
+    const { order, store } = await makeOrder(csm, { produced: true });
     const res = await as(om).put(`/api/work-jobs/${job.body.id}`).send(body({ order_id: order.id, store_ids: [store.id] }));
     expect(res.status).toBe(200);
     expect(res.body.order.order_no).toBe(order.order_no);
@@ -178,7 +178,7 @@ describe("assigning a job", () => {
   });
 
   it("keeps a job with payment requests on its order", async () => {
-    const { order } = await makeOrder(csm);
+    const { order } = await makeOrder(csm, { produced: true });
     const { body: job } = await assign({ order_id: order.id });
     const raised = await as(csm).post("/api/payment-requests").send({
       upi_method: "UPI_ID",
@@ -192,7 +192,7 @@ describe("assigning a job", () => {
     });
     expect(raised.status, JSON.stringify(raised.body)).toBe(201);
 
-    const { order: next } = await makeOrder(csm);
+    const { order: next } = await makeOrder(csm, { produced: true });
     const moved = await as(om).put(`/api/work-jobs/${job.id}`).send(body({ order_id: next.id }));
     expect(moved.status).toBe(400);
     expect(moved.body.message).toMatch(/payment requests/);
@@ -201,7 +201,7 @@ describe("assigning a job", () => {
   });
 
   it("refuses stores on a job with no order", async () => {
-    const { store } = await makeOrder(csm);
+    const { store } = await makeOrder(csm, { produced: true });
     expect((await assign({ store_ids: [store.id] })).status).toBe(400);
   });
 });
@@ -274,7 +274,7 @@ describe("the grid", () => {
   });
 
   it("opens a job's order details without rates or amounts", async () => {
-    const { order } = await makeOrder(csm);
+    const { order } = await makeOrder(csm, { produced: true });
     const job = await assign({ order_id: order.id });
     const res = await as(om).get(`/api/work-jobs/${job.body.id}/details`);
     expect(res.status).toBe(200);
@@ -302,13 +302,13 @@ describe("the CSM's own jobs", () => {
   });
 
   it("links only the CSM's own order, and drops stores from the old one", async () => {
-    const { order: first, store } = await makeOrder(csm);
+    const { order: first, store } = await makeOrder(csm, { produced: true });
     const { body: job } = await assign({ order_id: first.id, store_ids: [store.id] });
 
-    const { order: theirs } = await makeOrder(otherCsm);
+    const { order: theirs } = await makeOrder(otherCsm, { produced: true });
     expect((await as(csm).patch(`/api/csm-jobs/${job.id}`).send({ order_id: theirs.id })).status).toBe(400);
 
-    const { order: own } = await makeOrder(csm);
+    const { order: own } = await makeOrder(csm, { produced: true });
     const res = await as(csm).patch(`/api/csm-jobs/${job.id}`).send({ order_id: own.id });
     expect(res.status).toBe(200);
     expect(res.body.order.order_no).toBe(own.order_no);
@@ -316,8 +316,8 @@ describe("the CSM's own jobs", () => {
   });
 
   it("offers only the CSM's own orders", async () => {
-    const { order: own } = await makeOrder(csm);
-    const { order: theirs } = await makeOrder(otherCsm);
+    const { order: own } = await makeOrder(csm, { produced: true });
+    const { order: theirs } = await makeOrder(otherCsm, { produced: true });
     const ids = (await as(csm).get("/api/csm-jobs/order-options")).body.orders.map(idOf);
     expect(ids).toContain(own.id);
     expect(ids).not.toContain(theirs.id);

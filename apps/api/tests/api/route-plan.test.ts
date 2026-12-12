@@ -32,9 +32,9 @@ beforeEach(async () => {
   day = nextDay();
 });
 
-/** An order raised by the CSM whose one store sits at `location`. */
-async function orderAt(location: string) {
-  const { order } = await makeOrder(csm);
+/** An order raised by the CSM whose one store sits at `location`, printed unless told otherwise. */
+async function orderAt(location: string, produced = true) {
+  const { order } = await makeOrder(csm, { produced });
   await prisma.orderStore.updateMany({ where: { order_id: order.id }, data: { location } });
   return order;
 }
@@ -147,10 +147,8 @@ describe("nearby open orders", () => {
     const sameDistrict = await orderAt(near.name);
     const sameArea = await orderAt(home.name.toLowerCase());
     const elsewhere = await orderAt(far.name);
-    // Production is done on the same-area order, so it is Ready.
-    const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: sameArea.id } });
-    await prisma.orderItem.update({ where: { id: item.id }, data: { production_completed: true } });
-    await prisma.orderItemAssignment.create({ data: { order_item_id: item.id, user_id: csm.id } });
+    // Still printing, so no team can go yet: left out (owner, 2026-12-12).
+    const printing = await orderAt(home.name, false);
 
     const res = await as(om).get(`/api/work-jobs/route-suggestions?order_id=${first.id}`);
     expect(res.status).toBe(200);
@@ -160,12 +158,13 @@ describe("nearby open orders", () => {
     const ids = found.map((o) => o.id);
     expect(ids).not.toContain(first.id);
     expect(ids).not.toContain(elsewhere.id);
+    expect(ids).not.toContain(printing.id);
     expect(ids).toContain(sameArea.id);
     expect(ids).toContain(sameDistrict.id);
     expect(ids.indexOf(sameArea.id)).toBeLessThan(ids.indexOf(sameDistrict.id));
     const byId = new Map(found.map((o) => [o.id, o]));
     expect(byId.get(sameArea.id)).toMatchObject({ match: "area", ready: true });
-    expect(byId.get(sameDistrict.id)).toMatchObject({ match: "district", ready: false });
+    expect(byId.get(sameDistrict.id)).toMatchObject({ match: "district", ready: true });
     expect(byId.get(sameArea.id)!.stores).toHaveLength(1);
 
     // Orders already on the plan are left out too.

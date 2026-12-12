@@ -47,8 +47,11 @@ export function as(u: U) {
   };
 }
 
-/** An order raised by `csm` with one store holding one ₹1,000 item. */
-export async function makeOrder(csm: U, opts: { installed?: boolean } = {}) {
+/**
+ * An order raised by `csm` with one store holding one ₹1,000 item. `produced` gives the item to
+ * an operator and marks it printed, so a field team may be booked on it (owner, 2026-12-12).
+ */
+export async function makeOrder(csm: U, opts: { installed?: boolean; produced?: boolean } = {}) {
   const order = await prisma.order.create({
     data: {
       order_no: uniq("T"),
@@ -72,6 +75,8 @@ export async function makeOrder(csm: U, opts: { installed?: boolean } = {}) {
       total_sft: 100,
       rate: 10,
       amount: 1000,
+      production_completed: !!opts.produced,
+      ...(opts.produced ? { assignments: { create: { user_id: csm.id, completed: true } } } : {}),
     },
   });
   return { order, store };

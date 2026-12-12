@@ -73,6 +73,16 @@ export function storeStage(items: StageItem[], jobs: StageJob[], csmName: string
   return { stage: "READY", since: latest(assigned.map((i) => i.production_completed_at)), holder: "Needs a field team", on_hold: false };
 }
 
+/**
+ * Whether a store's printing is done: the same test that moves it past "In production" above.
+ * At least one line has been given to an operator, and every line given out is finished.
+ * A field team may only be booked on stores that pass (owner, 2026-12-12).
+ */
+export function isProduced(items: { production_completed: boolean; assignments: readonly unknown[] }[]): boolean {
+  const assigned = items.filter((i) => i.assignments.length > 0);
+  return assigned.length > 0 && assigned.every((i) => i.production_completed);
+}
+
 /** The least advanced of an order's stores. */
 export function orderStage(stores: StoreStage[]): StoreStage | null {
   if (stores.length === 0) return null;

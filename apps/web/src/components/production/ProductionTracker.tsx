@@ -4,10 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import type { LucideIcon } from "lucide-react";
 import {
+  CalendarDays,
+  ClipboardList,
   Factory,
   Hourglass,
   PackageCheck,
   PauseCircle,
+  Route as RouteIcon,
   Search,
   Truck,
   UserCheck,
@@ -19,6 +22,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { LinkRow } from "@/components/orders/LinkRow";
 import { AgingBadge, FilterChip, ScrollTable, STAGE_AGING } from "@/components/dashboard/DashboardBits";
 import { JobDialog } from "@/components/allocation/JobDialog";
+import { ReadyToAssign } from "@/components/allocation/ReadyToAssign";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,6 +74,65 @@ const STAGE_LOOK: Record<TrackerStage, { icon: LucideIcon; tone: string }> = {
 const TH = "px-4 py-2.5 font-medium text-muted-foreground";
 
 /**
+ * Stages where every store still to install is printed, so a team can be booked (owner,
+ * 2026-12-12: no field job before production is done). An order sits at its least advanced
+ * store, so from Ready on, all of its open stores are printed.
+ */
+const ASSIGNABLE: TrackerStage[] = ["READY", "OUT_FOR_INSTALL", "AWAITING_CSM"];
+
+/**
+ * The Production Manager's way into Work Allocation from his home page (owner, 2026-12-12):
+ * book one team, plan a day of several orders, or open the board and grid.
+ */
+function AllocationShortcuts({ readyCount, onAssign }: { readyCount: number; onAssign: () => void }) {
+  const tile =
+    "flex items-center gap-3 rounded-2xl border bg-card p-3 text-left shadow-soft transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:p-4";
+  const icon = "shrink-0 rounded-xl border p-2";
+  return (
+    <section aria-label="Work allocation shortcuts" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <button type="button" onClick={onAssign} className={cn(tile, "border-primary/40 bg-primary/5")}>
+        <span className={cn(icon, "border-primary/30 bg-primary/10 text-primary")}>
+          <UserPlus className="h-5 w-5" aria-hidden />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">Assign work</span>
+          <span className="block text-xs text-muted-foreground">
+            {readyCount ? `${readyCount} printed order${readyCount === 1 ? "" : "s"} need a team` : "Book a team for one order"}
+          </span>
+        </span>
+      </button>
+      <Link to="/admin/route-plan" className={tile}>
+        <span className={cn(icon, "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300")}>
+          <RouteIcon className="h-5 w-5" aria-hidden />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">Bulk assign</span>
+          <span className="block text-xs text-muted-foreground">Route plan: several orders, one team</span>
+        </span>
+      </Link>
+      <Link to="/admin/board" className={tile}>
+        <span className={cn(icon, "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400")}>
+          <ClipboardList className="h-5 w-5" aria-hidden />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">Daily board</span>
+          <span className="block text-xs text-muted-foreground">Who works where today</span>
+        </span>
+      </Link>
+      <Link to="/admin/grid" className={tile}>
+        <span className={cn(icon, "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400")}>
+          <CalendarDays className="h-5 w-5" aria-hidden />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">Weekly grid</span>
+          <span className="block text-xs text-muted-foreground">The team's week at a glance</span>
+        </span>
+      </Link>
+    </section>
+  );
+}
+
+/**
  * The Production Tracker (role review D2, 2026-12-11): every active order between production start
  * and installation, at its least advanced store, with how long it has sat there and who it waits
  * on. It is the Production Manager's home page, and the Admin may open it too. No money figures.
@@ -82,8 +145,8 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
   });
   const [stage, setStage] = useState<TrackerStage | null>(null);
   const [q, setQ] = useState("");
-  /** The order a new field job is being booked for, from a row's Assign team button. */
-  const [assignFor, setAssignFor] = useState<string | null>(null);
+  /** A new field job being booked: for an order (a row's or the ready list's button), or blank. */
+  const [assign, setAssign] = useState<{ orderNo?: string } | null>(null);
   // The Operations Head sees who is booked but books nobody (change list 2026-12-12 C).
   const canAssign = !isViewOnly(useAuth().user?.role);
   usePrefetchJobLookups(canAssign);
@@ -109,6 +172,12 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
         description="Every active order from production start to installation: where it stands, for how long, and who it waits on."
         crumbs={crumbs}
       />
+      {canAssign && (
+        <AllocationShortcuts
+          readyCount={(data?.orders ?? []).filter((o) => o.stage === "READY" && o.open_jobs === 0 && !o.on_hold).length}
+          onAssign={() => setAssign({})}
+        />
+      )}
       {isLoading ? (
         <LoadingState label="Loading the tracker…" />
       ) : !data ? (
@@ -156,7 +225,19 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
             })}
           </div>
 
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+          {canAssign && (
+            <div className="mt-6">
+              <ReadyToAssign onAssign={(orderNo) => setAssign({ orderNo })} />
+            </div>
+          )}
+
+          <div className="mt-8">
+            <h2 className="text-sm font-semibold">Order tracking</h2>
+            <p className="text-xs text-muted-foreground">
+              Where each order stands. A team can be booked once its printing is done (Ready for install onwards).
+            </p>
+          </div>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -256,13 +337,15 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                           </td>
                           <td className="px-4 py-2.5 text-xs">{o.holder}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                            {canAssign ? (
+                            {canAssign && !ASSIGNABLE.includes(o.stage) ? (
+                              <span className="text-xs text-muted-foreground">After printing</span>
+                            ) : canAssign ? (
                               <Button
                                 size="sm"
                                 variant={o.open_jobs ? "ghost" : "outline"}
                                 className="h-8 rounded-lg"
                                 aria-label={`Assign a team to ${o.order_no}`}
-                                onClick={() => setAssignFor(o.order_no)}
+                                onClick={() => setAssign({ orderNo: o.order_no })}
                               >
                                 <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
                                 {o.open_jobs ? "Add team" : "Assign team"}
@@ -287,9 +370,9 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
         </>
       )}
       <JobDialog
-        open={!!assignFor}
-        defaultOrderNo={assignFor ?? undefined}
-        onClose={() => setAssignFor(null)}
+        open={!!assign}
+        defaultOrderNo={assign?.orderNo}
+        onClose={() => setAssign(null)}
       />
     </>
   );

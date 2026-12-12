@@ -40,7 +40,10 @@ import {
   fetchOrderOptions,
   fetchLeave,
   fetchWorkJobs,
+  firstStores,
   formatJobDates,
+  printedStoreIds,
+  printingBlock,
   todayIST,
   updateWorkJob,
   type AreaLocality,
@@ -214,7 +217,7 @@ export function JobDialog({
               {
                 ...f,
                 order: preset,
-                store_ids: preset.stores.length === 1 ? [preset.stores[0].id] : [],
+                store_ids: firstStores(preset),
                 csm_user_id: csmOfOrder(preset.created_by, f.csm_user_id),
               },
               preset,
@@ -329,8 +332,19 @@ export function JobDialog({
     },
   });
 
+  // A team goes only to printed stores (owner, 2026-12-12). An older job keeps its order and
+  // stores without this check, as the API does.
+  const keepsStores =
+    !!job &&
+    job.order?.id === form.order?.id &&
+    job.stores.length === form.store_ids.length &&
+    job.stores.every((s) => form.store_ids.includes(s.id));
+  const printing = keepsStores ? null : printingBlock(form.order, form.store_ids);
+
   // What is still missing, said next to the save button rather than left to guess.
-  const missing = !form.csm_user_id
+  const missing = printing
+    ? printing
+    : !form.csm_user_id
     ? "Pick the CSM."
     : !datesValid
       ? "Fix the dates."
@@ -402,7 +416,7 @@ export function JobDialog({
         {
           ...f,
           order: o,
-          store_ids: o?.stores.length === 1 ? [o.stores[0].id] : [],
+          store_ids: o ? firstStores(o) : [],
           csm_user_id: o ? csmOfOrder(o.created_by, f.csm_user_id) : f.csm_user_id,
         },
         o,
@@ -468,10 +482,14 @@ export function JobDialog({
                   {form.order.stores.map((s) => (
                     <label
                       key={s.id}
-                      className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/50"
+                      className={cn(
+                        "flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/50",
+                        s.ready === false && !form.store_ids.includes(s.id) && "cursor-not-allowed opacity-60",
+                      )}
                     >
                       <Checkbox
                         className="mt-0.5"
+                        disabled={s.ready === false && !form.store_ids.includes(s.id)}
                         checked={form.store_ids.includes(s.id)}
                         onCheckedChange={(c) =>
                           set(
@@ -486,6 +504,7 @@ export function JobDialog({
                         <span className="font-medium">
                           {s.s_no}. {s.store_name}
                         </span>
+                        <StoreTag store={s} />
                         {s.location && (
                           <span className="block truncate text-xs text-muted-foreground">
                             {s.location}
@@ -772,6 +791,19 @@ function orderPlace(o: Pick<OrderOption, "area" | "stores">): string {
   return o.stores.map((s) => s.location?.trim()).find(Boolean) ?? "No location";
 }
 
+/** "Printing" or "Installed" beside a store name, so the PM sees why a store cannot be ticked. */
+export function StoreTag({ store }: { store: { ready?: boolean; installed?: boolean } }) {
+  if (store.installed)
+    return <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Installed</span>;
+  if (store.ready === false)
+    return (
+      <span className="ml-1.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">
+        Printing
+      </span>
+    );
+  return null;
+}
+
 /** The order's BC / OBC and area for the job form, unless one is already picked by hand. */
 const withOrderArea = <F extends { locality: AreaLocality | null; area_name: string }>(
   f: F,
@@ -859,6 +891,13 @@ export function OrderPicker({
                         {o.stores.length} store{o.stores.length === 1 ? "" : "s"} · {o.status}
                         {o.creator_name ? ` · ${o.creator_name}` : ""}
                       </div>
+                      {o.ready === false && (
+                        <div className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                          {printedStoreIds(o).length
+                            ? `Part printed: ${printedStoreIds(o).length} of ${o.stores.filter((s) => !s.installed).length} stores ready`
+                            : "Printing not finished: no team yet"}
+                        </div>
+                      )}
                     </div>
                   </CommandItem>
                 ))}

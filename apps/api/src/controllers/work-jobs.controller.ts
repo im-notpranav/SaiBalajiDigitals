@@ -26,6 +26,7 @@ import {
   parseDay,
   todayIST,
 } from "../utils/work-allocation";
+import { isProduced } from "../utils/tracker-stage";
 
 /**
  * Field work jobs: the Operation Manager's replacement for the old Task Log sheet.
@@ -134,6 +135,38 @@ async function assertOrderCanChange(tx: Prisma.TransactionClient, jobId: number,
 }
 
 /**
+ * A field team is booked only once printing is done (owner, 2026-12-12): every store the job
+ * covers, the chosen ones or else every store not yet installed, must be "Ready for install"
+ * as the Production Tracker shows it. Lump-sum orders have no production lines and pass.
+ */
+async function assertProduced(tx: Prisma.TransactionClient, orderId: number, storeIds: number[]) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: {
+      order_no: true,
+      is_lump_sum: true,
+      stores: {
+        where: storeIds.length ? { id: { in: storeIds } } : { installed_at: null },
+        select: {
+          store_name: true,
+          items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+        },
+        orderBy: { s_no: "asc" },
+      },
+    },
+  });
+  if (!order || order.is_lump_sum) return;
+  const waiting = order.stores.filter((s) => !isProduced(s.items));
+  if (waiting.length === 0) return;
+  const named = waiting.slice(0, 3).map((s) => s.store_name).join(", ") + (waiting.length > 3 ? ` and ${waiting.length - 3} more` : "");
+  throw new HttpError(
+    400,
+    `Production is not finished on ${order.order_no} (${named}). Book a team once it is ready for install${storeIds.length ? "" : ", or pick only the stores that are ready"}.`,
+    { code: "NOT_PRODUCED" },
+  );
+}
+
+/**
  * The active area with this name, whatever its case. The admin owns area names in the Master
  * Library (Q25), so a job may only pick from that list: an unknown or archived name is refused,
  * never added. A job already in an area that was archived since may keep it.
@@ -168,7 +201,7 @@ async function areaFromStores(tx: Prisma.TransactionClient, orderId: number, sto
 async function resolveJobInput(
   tx: Prisma.TransactionClient,
   body: unknown,
-  current?: { id: number; start: string; end: string; memberIds: number[]; areaId: number | null },
+  current?: { id: number; start: string; end: string; memberIds: number[]; areaId: number | null; orderId: number | null; storeIds: number[] },
 ) {
   const excludeJobId = current?.id;
   const parsed = workJobSchema.safeParse(body);
@@ -189,6 +222,14 @@ async function resolveJobInput(
     if (!order) throw new HttpError(400, "Pick the order before choosing its stores.");
     const stores = await tx.orderStore.findMany({ where: { id: { in: input.store_ids }, order_id: order.id }, select: { id: true } });
     if (stores.length !== new Set(input.store_ids).size) throw new HttpError(400, "Some of the chosen stores are not on this order.");
+  }
+  // Checked when the job is new or moves to other stores, so an older job can still be edited.
+  if (order) {
+    const sameStores =
+      current?.orderId === order.id &&
+      current.storeIds.length === new Set(input.store_ids).size &&
+      input.store_ids.every((s) => current.storeIds.includes(s));
+    if (!sameStores) await assertProduced(tx, order.id, input.store_ids);
   }
 
   // No area typed: take it from the order's store location when that name is in the area list
@@ -518,24 +559,40 @@ export const routeSuggestions = async (req: Request, res: Response) => {
         order_no: true,
         client_name: true,
         creator_name: true,
-        stores: { where: { installed_at: null }, select: { id: true, s_no: true, store_name: true, location: true }, orderBy: { s_no: "asc" } },
-        items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+        stores: {
+          where: { installed_at: null },
+          select: {
+            id: true,
+            s_no: true,
+            store_name: true,
+            location: true,
+            items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+          },
+          orderBy: { s_no: "asc" },
+        },
       },
       take: 60,
     });
+    // Only stores whose printing is done can take a team (owner, 2026-12-12), so an order
+    // shows with those stores alone, and an order with none of them is left out.
     const orders = candidates
-      .map((o) => {
-        const here = o.stores.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
-        const assigned = o.items.filter((i) => i.assignments.length > 0);
-        return {
-          id: o.id,
-          order_no: o.order_no,
-          client_name: o.client_name,
-          csm_name: o.creator_name,
-          match: here.length > 0 ? ("area" as const) : ("district" as const),
-          ready: assigned.length > 0 && assigned.every((i) => i.production_completed),
-          stores: o.stores,
-        };
+      .flatMap((o) => {
+        const done = o.stores.filter((s) => isProduced(s.items)).map(({ items: _items, ...s }) => s);
+        if (done.length === 0) return [];
+        const here = done.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
+        if (here.length === 0 && !done.some((s) => nearNames.some((n) => n.toLowerCase() === s.location.trim().toLowerCase()))) return [];
+        return [
+          {
+            id: o.id,
+            order_no: o.order_no,
+            client_name: o.client_name,
+            csm_name: o.creator_name,
+            match: here.length > 0 ? ("area" as const) : ("district" as const),
+            /** Every store still to install is printed, so the whole order can go. */
+            ready: done.length === o.stores.length,
+            stores: done,
+          },
+        ];
       })
       .sort((a, b) => (a.match === b.match ? 0 : a.match === "area" ? -1 : 1) || Number(b.ready) - Number(a.ready))
       .slice(0, 30);
@@ -581,7 +638,7 @@ export const updateJob = async (req: Request, res: Response) => {
     const id = parseId(req.params.id);
     const { job, added, removed } = await withAudit(req.user!.id, async (tx) => {
       await lockRows(tx, "WorkJob", [id]);
-      const current = await tx.workJob.findUnique({ where: { id }, include: { members: true } });
+      const current = await tx.workJob.findUnique({ where: { id }, include: { members: true, stores: { select: { order_store_id: true } } } });
       if (!current) throw new HttpError(404, "Job not found");
       if (!EDITABLE_STATUSES.includes(current.status)) {
         throw new HttpError(400, `A ${current.status.toLowerCase()} job cannot be edited.${current.status === "COMPLETED" ? " Reopen it first." : ""}`);
@@ -592,6 +649,8 @@ export const updateJob = async (req: Request, res: Response) => {
         end: dayKey(current.end_date),
         memberIds: current.members.map((m) => m.user_id),
         areaId: current.area_id,
+        orderId: current.order_id,
+        storeIds: current.stores.map((s) => s.order_store_id),
       });
       const blocks = blocksCalendar({ status: current.status, allow_double_booking: r.data.allow_double_booking });
       const before = new Set(current.members.map((m) => m.user_id));
@@ -735,7 +794,18 @@ export const orderOptions = async (req: Request, res: Response) => {
         status: true,
         created_by: true,
         creator_name: true,
-        stores: { select: { id: true, s_no: true, store_name: true, location: true }, orderBy: { s_no: "asc" } },
+        is_lump_sum: true,
+        stores: {
+          select: {
+            id: true,
+            s_no: true,
+            store_name: true,
+            location: true,
+            installed_at: true,
+            items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+          },
+          orderBy: { s_no: "asc" },
+        },
       },
       orderBy: { id: "desc" },
       take: 20,
@@ -763,11 +833,23 @@ export const orderOptions = async (req: Request, res: Response) => {
       return null;
     };
     return res.status(200).json({
-      orders: orders.map((o) => ({
-        ...o,
-        csm_code: o.created_by ? (codeFor.get(o.created_by) ?? null) : null,
-        area: areaOf(o.stores),
-      })),
+      orders: orders.map(({ is_lump_sum, stores, ...o }) => {
+        // A team can go only to printed stores (owner, 2026-12-12); lump-sum orders have no lines.
+        const shown = stores.map(({ items, installed_at, ...s }) => ({
+          ...s,
+          installed: !!installed_at,
+          ready: is_lump_sum || isProduced(items),
+        }));
+        const open = shown.filter((s) => !s.installed);
+        return {
+          ...o,
+          stores: shown,
+          /** Every store still to install is printed, so a job may cover the whole order. */
+          ready: open.every((s) => s.ready),
+          csm_code: o.created_by ? (codeFor.get(o.created_by) ?? null) : null,
+          area: areaOf(stores),
+        };
+      }),
     });
   } catch (err) {
     return sendError(res, err);
@@ -1287,6 +1369,7 @@ export const updateCsmJob = async (req: Request, res: Response) => {
         const order = await tx.order.findFirst({ where: { id: order_id, created_by: me }, select: { id: true } });
         if (!order) throw new HttpError(400, "Pick one of your own orders.");
         await assertOrderCanChange(tx, id, current.order_id, order.id);
+        await assertProduced(tx, order.id, []);
         data.order_id = order.id;
         // The stores covered belonged to the old order.
         await tx.workJobStore.deleteMany({ where: { job_id: id } });

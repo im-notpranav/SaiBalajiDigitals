@@ -22,6 +22,8 @@ import {
   fetchLeave,
   fetchWorkJobs,
   formatJobDates,
+  firstStores,
+  printingBlock,
   todayIST,
   type Area,
   type AreaLocality,
@@ -37,7 +39,7 @@ import {
   type RoutePlanInput,
   type RouteSuggestion,
 } from "@/api/routePlan";
-import { AreaNamePicker, OrderPicker } from "./JobDialog";
+import { AreaNamePicker, OrderPicker, StoreTag } from "./JobDialog";
 import { TeamPicker, teamShortfall } from "./TeamPicker";
 import { areasQuery, csmOptionsQuery, fieldStaffQuery, usePrefetchJobLookups } from "./jobLookups";
 
@@ -47,7 +49,8 @@ const MAX_STOPS = 15;
 interface Stop {
   /** Stays with the stop while it moves up and down, so React keeps its inputs. */
   key: number;
-  order: { id: number; order_no: string; client_name: string; stores: JobStore[] };
+  /** `ready` false: not every store still to install is printed, so the stops must be ticked. */
+  order: { id: number; order_no: string; client_name: string; stores: JobStore[]; ready?: boolean };
   store_ids: number[];
   locality: AreaLocality | null;
   area_name: string;
@@ -219,7 +222,7 @@ export function RoutePlanForm() {
   const addOrder = (o: OrderOption | null) => {
     if (!o) return;
     const csm = csms.some((c) => c.id === o.created_by) ? o.created_by : null;
-    addStop(o, o.stores.length === 1 ? [o.stores[0].id] : [], csm);
+    addStop(o, firstStores(o), csm);
   };
 
   const updateStop = (key: number, change: (s: Stop) => Stop) =>
@@ -272,15 +275,17 @@ export function RoutePlanForm() {
         .map((a) => norm(a.name)),
     );
     const nearStores = o.stores.filter((s) => near.has(norm(s.location))).map((s) => s.id);
+    // A suggestion lists only printed stores (owner, 2026-12-12). When some other store of the
+    // order is still printing, the whole order cannot go, so the stores are named.
     const storeIds =
       nearStores.length > 0 && nearStores.length < o.stores.length
         ? nearStores
-        : o.stores.length === 1
-          ? [o.stores[0].id]
+        : o.stores.length === 1 || !o.ready
+          ? o.stores.map((s) => s.id)
           : [];
     // The suggestion names the order's CSM; null lets the API take the order's creator.
     const csm = csms.find((c) => c.name === o.csm_name)?.id ?? null;
-    addStop({ id: o.id, order_no: o.order_no, client_name: o.client_name, stores: o.stores }, storeIds, csm);
+    addStop({ id: o.id, order_no: o.order_no, client_name: o.client_name, stores: o.stores, ready: o.ready }, storeIds, csm);
   };
 
   // --- Save ----------------------------------------------------------------
@@ -335,6 +340,10 @@ export function RoutePlanForm() {
     const short = teamShortfall(roleCount, requiredOf);
     if (short) return short;
     if (stops.length < 2) return stops.length ? "Add at least one more order." : "Add at least two orders.";
+    for (const [i, s] of stops.entries()) {
+      const why = printingBlock(s.order, s.store_ids);
+      if (why) return `Stop ${i + 1}: ${why}`;
+    }
     const noArea = stops.findIndex((s) => !s.locality || !s.area_name);
     if (noArea >= 0) return `Stop ${noArea + 1}: choose BC or OBC and the area.`;
     if (chosenOnLeave.length) return "Someone on the team is on leave that day.";
@@ -689,10 +698,14 @@ function StopCard({
             {order.stores.map((s) => (
               <label
                 key={s.id}
-                className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/50"
+                className={cn(
+                  "flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/50",
+                  s.ready === false && !stop.store_ids.includes(s.id) && "cursor-not-allowed opacity-60",
+                )}
               >
                 <Checkbox
                   className="mt-0.5"
+                  disabled={s.ready === false && !stop.store_ids.includes(s.id)}
                   checked={stop.store_ids.includes(s.id)}
                   onCheckedChange={(c) => toggleStore(s.id, !!c)}
                 />
@@ -700,6 +713,7 @@ function StopCard({
                   <span className="font-medium">
                     {s.s_no}. {s.store_name}
                   </span>
+                  <StoreTag store={s} />
                   {s.location && <span className="block truncate text-xs text-muted-foreground">{s.location}</span>}
                 </span>
               </label>
