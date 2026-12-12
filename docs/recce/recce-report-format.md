@@ -21,7 +21,7 @@ Both files are drawn from one page plan (`apps/api/src/services/recce/deck.ts`),
 
 - The round SB logo, large and faint (11 %), in the middle of the page: about 75 % of the page height.
 - The page title in blue at the top left, a grey line under it, and the small round logo at the top right.
-- Two brand lines (blue, then orange) under the title, broken by the small logo, and two more (orange, then blue) above the footer, as on the company letterhead.
+- Two brand lines (blue, then orange) straight across the page under the title (the small logo sits above them, never touching), and two more (orange, then blue) above the footer, as on the company letterhead.
 - Footer: client, store, area and date at the left; a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the right; the page number.
 - Boxes and table rows are see-through, so the big logo stays visible behind them.
 - Font: Calibri (on the Linux server the PDF uses Carlito, which has the same widths).

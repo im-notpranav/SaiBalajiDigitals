@@ -152,17 +152,13 @@ export const LINE_GAP = 1.2;
 
 /** The parts every page shares. The PPT puts them on its slide layouts; the PDF draws them. */
 export function frameItems(footer: string): Item[] {
-  const gap = 0.12;
-  const lineEnd = TOP_LOGO.x - gap;
-  const after = TOP_LOGO.x + TOP_LOGO.w + gap;
   return [
     { k: "image", ...BG_LOGO_BOX, path: LOGO_PATH, alpha: BG_LOGO.alpha },
     { k: "image", ...TOP_LOGO, path: LOGO_PATH },
-    // Brand lines under the title, broken by the round logo (as on the company letterhead).
-    { k: "line", x: 0, y: 1.17, w: lineEnd, color: C.blue, pt: 4.5 },
-    { k: "line", x: 0, y: 1.26, w: lineEnd, color: C.orange, pt: 3 },
-    { k: "line", x: after, y: 1.17, w: SW - after, color: C.blue, pt: 4.5 },
-    { k: "line", x: after, y: 1.26, w: SW - after, color: C.orange, pt: 3 },
+    // Brand lines under the title, straight across the page; the small logo sits fully above
+    // them with white space between (owner, 2026-12-12: the logo must not touch the lines).
+    { k: "line", x: 0, y: 1.17, w: SW, color: C.blue, pt: 4.5 },
+    { k: "line", x: 0, y: 1.26, w: SW, color: C.orange, pt: 3 },
     // And above the footer.
     { k: "line", x: 0, y: 6.9, w: SW, color: C.orange, pt: 3 },
     { k: "line", x: 0, y: 6.99, w: SW, color: C.blue, pt: 4.5 },
