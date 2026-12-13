@@ -57,13 +57,13 @@ async function makeOrReuse(id: number, kind: ReportKind) {
     where: { id },
     include: { client: { select: { short_name: true } }, files: { where: { kind } } },
   });
-  if (!r || r.status !== "SUBMITTED") throw new ReportUnavailable("This recce is not submitted yet.");
+  if (!r || r.status !== "SUBMITTED") throw new ReportUnavailable("This Recce is not submitted yet.");
   const name = `${reportBaseName(r, r.client?.short_name)}.${kind.toLowerCase()}`;
   const old = r.files[0] ? await readReportFile(r.files[0]) : null;
   if (old) return { name, data: old };
   if (r.purged_at) {
     throw new ReportUnavailable(
-      `The photos of this recce were cleared ${KEEP_DAYS} days after it was submitted, so its PDF and PPT can no longer be made. Excel still has its details.`,
+      `The photos of this Recce were cleared ${KEEP_DAYS} days after it was submitted, so its PDF and PPT can no longer be made. Excel still has its details.`,
     );
   }
   let data: Buffer;
@@ -73,7 +73,7 @@ async function makeOrReuse(id: number, kind: ReportKind) {
     const title = `Recce ${d.recce_no} ${d.store}`;
     data = kind === "PDF" ? await makePdf(deck, title) : await makePptx(deck, title);
   } catch (err: any) {
-    if (/photo/i.test(String(err?.message))) throw new ReportUnavailable("Some photos of this recce are missing, so the report cannot be made.");
+    if (/photo/i.test(String(err?.message))) throw new ReportUnavailable("Some photos of this Recce are missing, so the report cannot be made.");
     throw err;
   }
   await saveReportFile(id, kind, data);
@@ -107,7 +107,7 @@ async function sendAfterSubmit(id: number) {
   // The client's CSM, or for a client with none (CSM "Sai Balaji Digitals") the Admin picked in Settings.
   const owner = r.client?.csm_user_id ?? (await houseAdmin())?.id ?? null;
   if (owner && owner !== r.created_by) {
-    await notifyUser(owner, "New recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
+    await notifyUser(owner, "New Recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
       () => {},
     );
   }

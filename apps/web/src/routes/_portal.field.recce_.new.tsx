@@ -11,7 +11,7 @@ function NewRecce() {
   return (
     <>
       <PageHeader
-        title="New recce"
+        title="New Recce"
         crumbs={[{ label: "Recce", to: "/field/recce" }, { label: "New" }]}
       />
       <RecceWizard recce={null} />

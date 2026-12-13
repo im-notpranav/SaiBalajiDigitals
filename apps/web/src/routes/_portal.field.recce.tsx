@@ -59,7 +59,7 @@ function FieldRecces() {
             to="/field/recce/new"
             className={buttonVariants({ className: "h-11 w-full sm:h-10 sm:w-auto" })}
           >
-            <Plus className="mr-2 h-4 w-4" /> New recce
+            <Plus className="mr-2 h-4 w-4" /> New Recce
           </Link>
         }
       />
@@ -116,7 +116,7 @@ function FieldRecces() {
             </h2>
             {done.length === 0 && (
               <div className="surface-panel p-8 text-center text-sm text-muted-foreground">
-                No recces submitted yet.
+                No Recces submitted yet.
               </div>
             )}
             {done.map((r) => (
@@ -148,9 +148,9 @@ function FieldRecces() {
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this unfinished recce?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this unfinished Recce?</AlertDialogTitle>
             <AlertDialogDescription>
-              {removing?.store_name || "This recce"} and its photos are deleted for good.
+              {removing?.store_name || "This Recce"} and its photos are deleted for good.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Presentation,
   Link2,
   Loader2,
   MapPin,
@@ -49,6 +50,9 @@ import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
 import {
   deleteRecce,
   exportReccesPdf,
+  exportReccesPptx,
+  fetchRecceFile,
+  type ReportKind,
   exportReccesXlsx,
   fetchRecce,
   fetchRecceSettings,
@@ -156,7 +160,7 @@ export function RecceOffice() {
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"pdf" | "xlsx" | null>(null);
+  const [busy, setBusy] = useState<"pdf" | "pptx" | "xlsx" | null>(null);
   const [ready, setReady] = useState<File | null>(null);
 
   useEffect(() => {
@@ -190,7 +194,7 @@ export function RecceOffice() {
       const n = new Set(s);
       if (n.has(id)) n.delete(id);
       else if (n.size < MAX_EXPORT) n.add(id);
-      else toast.error(`Up to ${MAX_EXPORT} recces at a time.`);
+      else toast.error(`Up to ${MAX_EXPORT} Recces at a time.`);
       return n;
     });
   const toggleAll = () =>
@@ -209,7 +213,7 @@ export function RecceOffice() {
   const exportPdf = async () => {
     const ids = pickedIds();
     if (ids.length > MAX_EXPORT_PDF) {
-      toast.error(`One PDF can hold up to ${MAX_EXPORT_PDF} recces. Use Excel for more.`);
+      toast.error(`One PDF can hold up to ${MAX_EXPORT_PDF} Recces. Use Excel for more.`);
       return;
     }
     setBusy("pdf");
@@ -217,7 +221,7 @@ export function RecceOffice() {
       const out = await exportReccesPdf(ids);
       if (out.skipped) {
         toast.info(
-          `${out.skipped} picked recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared after 60 days.`,
+          `${out.skipped} picked Recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared after 60 days.`,
         );
       }
       setReady(out.file);
@@ -225,6 +229,39 @@ export function RecceOffice() {
       toast.error(friendlyError(e));
     } finally {
       setBusy(null);
+    }
+  };
+  const exportPptx = async () => {
+    const ids = pickedIds();
+    if (ids.length > MAX_EXPORT_PDF) {
+      toast.error(`One PPT can hold up to ${MAX_EXPORT_PDF} Recces. Use Excel for more.`);
+      return;
+    }
+    setBusy("pptx");
+    try {
+      const out = await exportReccesPptx(ids);
+      if (out.skipped) {
+        toast.info(
+          `${out.skipped} picked Recce${out.skipped === 1 ? " was" : "s were"} left out: their photos were cleared after 60 days.`,
+        );
+      }
+      setReady(out.file);
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** One Recce's PDF or PPT straight from its row (owner, 2026-12-13), for the Admin and CSMs. */
+  const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const rowFile = async (id: number, kind: ReportKind) => {
+    setRowBusy(`${id}-${kind}`);
+    try {
+      saveFile(await fetchRecceFile(id, kind));
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setRowBusy(null);
     }
   };
   const exportXlsx = async () => {
@@ -245,7 +282,7 @@ export function RecceOffice() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="h-10 pl-9"
-            placeholder="Search recce no, store, area, client or paster"
+            placeholder="Search Recce no, store, area, client or paster"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -261,7 +298,7 @@ export function RecceOffice() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All recces</SelectItem>
+            <SelectItem value="all">All Recces</SelectItem>
             <SelectItem value="available">PDF/PPT can be made</SelectItem>
             <SelectItem value="cleared">Photos cleared (details only)</SelectItem>
           </SelectContent>
@@ -275,7 +312,7 @@ export function RecceOffice() {
             size="sm"
             onClick={exportPdf}
             disabled={!!busy || pdfable === 0}
-            title="Only recces submitted today still have photos"
+            title="Only Recces submitted today still have photos"
           >
             {busy === "pdf" ? (
               <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -285,6 +322,20 @@ export function RecceOffice() {
             {busy === "pdf"
               ? "Making PDF…"
               : `One PDF${pdfable < pickedRows.length ? ` (${pdfable} from today)` : ""}`}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={exportPptx}
+            disabled={!!busy || pdfable === 0}
+            title="Only Recces that still have photos"
+          >
+            {busy === "pptx" ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+            ) : (
+              <Presentation className="mr-1.5 h-4 w-4" />
+            )}
+            {busy === "pptx" ? "Making PPT…" : "One PPT"}
           </Button>
           <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!!busy}>
             {busy === "xlsx" ? (
@@ -301,7 +352,7 @@ export function RecceOffice() {
       )}
 
       {list.isLoading ? (
-        <LoadingState label="Loading recces…" />
+        <LoadingState label="Loading Recces…" />
       ) : list.error ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : rows.length === 0 ? (
@@ -317,15 +368,16 @@ export function RecceOffice() {
                   <Checkbox
                     checked={allPicked}
                     onCheckedChange={toggleAll}
-                    aria-label="Pick all recces on this page"
+                    aria-label="Pick all Recces on this page"
                   />
                 </TableHead>
                 <TableHead>Recce</TableHead>
                 <TableHead>Store</TableHead>
                 <TableHead className="hidden lg:table-cell">Client</TableHead>
                 <TableHead className="hidden md:table-cell">Paster</TableHead>
-                <TableHead className="text-right">Works · SFT</TableHead>
+                <TableHead className="text-right">Measurements · SFT</TableHead>
                 <TableHead className="hidden md:table-cell">Order</TableHead>
+                <TableHead>Files</TableHead>
                 <TableHead className="w-8" />
               </TableRow>
             </TableHeader>
@@ -371,6 +423,37 @@ export function RecceOffice() {
                       <span className="font-mono text-sm">{r.order.order_no}</span>
                     ) : (
                       <span className="text-xs text-muted-foreground">Not linked</span>
+                    )}
+                  </TableCell>
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    {r.can_make ? (
+                      <div className="flex gap-1">
+                        {(
+                          [
+                            ["pdf", "PDF", FileText],
+                            ["pptx", "PPT", Presentation],
+                          ] as const
+                        ).map(([kind, text, Icon]) => (
+                          <Button
+                            key={kind}
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2"
+                            disabled={!!rowBusy}
+                            onClick={() => void rowFile(r.id, kind)}
+                            aria-label={`Download the ${text} of ${r.recce_no}`}
+                          >
+                            {rowBusy === `${r.id}-${kind}` ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Icon className="h-3.5 w-3.5" />
+                            )}
+                            <span className="ml-1 text-xs">{text}</span>
+                          </Button>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Details only</span>
                     )}
                   </TableCell>
                   <TableCell>
@@ -594,7 +677,7 @@ function RecceDialog({
               <div className="flex justify-end">
                 {confirmDelete ? (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span>Delete this recce for good?</span>
+                    <span>Delete this Recce for good?</span>
                     <Button variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>
                       Keep
                     </Button>
@@ -615,7 +698,7 @@ function RecceDialog({
                     className="text-destructive"
                     onClick={() => setConfirmDelete(true)}
                   >
-                    <Trash2 className="mr-1.5 h-4 w-4" /> Delete recce
+                    <Trash2 className="mr-1.5 h-4 w-4" /> Delete Recce
                   </Button>
                 )}
               </div>
@@ -649,9 +732,9 @@ export function RecceCopyEmailCard() {
     <div className="surface-panel p-6">
       <h3 className="mb-1 text-sm font-semibold">Recce copy email</h3>
       <p className="mb-4 text-xs text-muted-foreground">
-        The PDF of every submitted recce is also emailed here, and on the 1st of each month the
+        The PDF of every submitted Recce is also emailed here, and on the 1st of each month the
         month before as Excel plus a summary PDF. Pasters and CSMs are not told. This email is the
-        lasting copy: the server deletes recce photos 60 days after submit. Leave it empty to send
+        lasting copy: the server deletes Recce photos 60 days after submit. Leave it empty to send
         nothing.
       </p>
       <form
@@ -729,7 +812,7 @@ export function RecceHouseAdminCard() {
   const save = useMutation({
     mutationFn: (id: number) => saveRecceHouseAdmin(id),
     onSuccess: () => {
-      toast.success("Saved. New recce PDFs and PPTs will show this person.");
+      toast.success("Saved. New Recce PDFs and PPTs will show this person.");
       qc.invalidateQueries({ queryKey: ["recce-settings"] });
     },
     onError: (e) => toast.error(friendlyError(e)),
@@ -741,7 +824,7 @@ export function RecceHouseAdminCard() {
       <h3 className="mb-1 text-sm font-semibold">Recce contact for clients without a CSM</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         For clients whose CSM is &ldquo;Sai Balaji Digitals&rdquo; (no CSM of their own), this Admin
-        is shown as the client&rsquo;s CSM in the recce PDF and PPT, and is told when a recce is
+        is shown as the client&rsquo;s CSM in the Recce PDF and PPT, and is told when a Recce is
         submitted.
       </p>
       <Label htmlFor="recce-house-admin" className="mb-1.5 block">
@@ -825,7 +908,7 @@ export function RecceContactsCard() {
     <div className="surface-panel p-6">
       <h3 className="mb-1 text-sm font-semibold">Recce report contact details</h3>
       <p className="mb-4 text-xs text-muted-foreground">
-        Shown on the &ldquo;Thank you&rdquo; page at the end of every recce PDF and PPT. Empty
+        Shown on the &ldquo;Thank you&rdquo; page at the end of every Recce PDF and PPT. Empty
         fields are left off the page. The client&rsquo;s CSM (or, for clients without one, the Admin
         picked below) is added by itself.
       </p>

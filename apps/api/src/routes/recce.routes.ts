@@ -4,6 +4,7 @@ import {
   createRecce,
   downloadFile,
   exportPdf,
+  exportPptx,
   exportXlsx,
   getPhoto,
   getRecce,
@@ -11,6 +12,8 @@ import {
   linkOrder,
   listRecces,
   recceAddress,
+  recceAddressPick,
+  recceAddressSearch,
   recceOptions,
   removeRecce,
   removeWork,
@@ -39,10 +42,13 @@ router.use(authorize(PASTER, "ADMIN", "CSM"));
 // Fixed paths first, so they are not taken for a recce id.
 router.get("/options", authorize(PASTER), recceOptions);
 router.get("/address", authorize(PASTER), recceAddress);
+router.get("/places", authorize(PASTER), recceAddressSearch);
+router.get("/places/:placeId", authorize(PASTER), recceAddressPick);
 router.get("/settings", authorize("ADMIN"), getRecceSettings);
 router.put("/settings", authorize("ADMIN"), updateRecceSettings);
 // Up to 100 ids; the default 1 MB JSON limit is plenty.
 router.post("/export/pdf", authorize("ADMIN", "CSM"), express.json(), exportPdf);
+router.post("/export/pptx", authorize("ADMIN", "CSM"), express.json(), exportPptx);
 router.post("/export/xlsx", authorize("ADMIN", "CSM"), express.json(), exportXlsx);
 
 router.get("/", listRecces);

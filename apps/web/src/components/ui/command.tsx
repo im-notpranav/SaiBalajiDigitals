@@ -60,7 +60,11 @@ const CommandList = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.List
     ref={ref}
-    className={cn("max-h-[300px] overflow-y-auto overflow-x-hidden", className)}
+    className={cn(
+      // Shorter on a phone with the keyboard up; the page does not scroll along.
+      "max-h-[min(300px,45dvh)] overflow-y-auto overflow-x-hidden overscroll-contain",
+      className,
+    )}
     {...props}
   />
 ));

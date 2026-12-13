@@ -29,8 +29,9 @@ import {
 import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey } from "../utils/master-names";
 import { notifyNameRequested } from "../services/notifications.service";
-import { mergedPdf, recceWorkbook } from "../services/recce/export";
-import { AddressLookupOff, findAddress } from "../services/recce/geocode";
+import { mergedPdf, mergedPptx, recceWorkbook } from "../services/recce/export";
+import { AddressLookupOff, findAddress, placeDetails, searchPlaces } from "../services/recce/geocode";
+import { contentDisposition } from "../utils/payment-files";
 
 /** Drafts one paster may have open at a time. */
 const MAX_DRAFTS = 10;
@@ -146,7 +147,7 @@ async function ownDraft(req: Request, res: Response): Promise<Detail | null> {
   if (!id) return void fail(res, 400, "Invalid recce."), null;
   const r = await prisma.recce.findUnique({ where: { id }, include: DETAIL });
   if (!r || r.created_by !== req.user!.id) return void fail(res, 404, "Recce not found."), null;
-  if (r.status !== "DRAFT") return void fail(res, 409, "This recce is already submitted and can no longer be changed."), null;
+  if (r.status !== "DRAFT") return void fail(res, 409, "This Recce is already submitted and can no longer be changed."), null;
   return r;
 }
 
@@ -194,6 +195,44 @@ export async function recceAddress(req: Request, res: Response) {
     }
     console.error("[recce] address lookup:", err);
     res.status(502).json({ error: "Could not find the address. Type it in." });
+  }
+}
+
+const placesQuery = z.object({
+  q: z.string().trim().min(3).max(100),
+  session: z.string().trim().min(8).max(64),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+const placeQuery = z.object({ session: z.string().trim().min(8).max(64) });
+
+/** GET /api/recces/places?q=&session= : Google's address suggestions for what the paster typed. */
+export async function recceAddressSearch(req: Request, res: Response) {
+  const q = placesQuery.safeParse(req.query);
+  if (!q.success) return res.status(400).json({ error: "Type at least 3 letters of the address." });
+  try {
+    const near = q.data.lat != null && q.data.lng != null ? { lat: q.data.lat, lng: q.data.lng } : undefined;
+    res.json({ places: await searchPlaces(q.data.q, q.data.session, near) });
+  } catch (err) {
+    if (err instanceof AddressLookupOff) return res.status(503).json({ error: "Address search is not set up yet. Use your location." });
+    console.error("[recce] address search:", err);
+    res.status(502).json({ error: "Address search is not working right now. Use your location." });
+  }
+}
+
+/** GET /api/recces/places/:placeId?session= : the picked suggestion's full address and map point. */
+export async function recceAddressPick(req: Request, res: Response) {
+  const q = placeQuery.safeParse(req.query);
+  const id = String(req.params.placeId ?? "");
+  if (!q.success || !/^[\w-]{10,300}$/.test(id)) return res.status(400).json({ error: "Pick the address again." });
+  try {
+    const found = await placeDetails(id, q.data.session);
+    if (!found) return res.status(404).json({ error: "That address has no map point. Pick another or use your location." });
+    res.json(found);
+  } catch (err) {
+    if (err instanceof AddressLookupOff) return res.status(503).json({ error: "Address search is not set up yet. Use your location." });
+    console.error("[recce] address pick:", err);
+    res.status(502).json({ error: "Could not get that address. Try again or use your location." });
   }
 }
 
@@ -349,7 +388,7 @@ async function applyHeader(body: unknown, res: Response): Promise<Prisma.RecceUn
 export async function createRecce(req: Request, res: Response) {
   try {
     const drafts = await prisma.recce.count({ where: { created_by: req.user!.id, status: "DRAFT" } });
-    if (drafts >= MAX_DRAFTS) return fail(res, 409, `You already have ${drafts} unfinished recces. Submit or delete one first.`);
+    if (drafts >= MAX_DRAFTS) return fail(res, 409, `You already have ${drafts} unfinished Recces. Submit or delete one first.`);
     const data = await applyHeader(req.body, res);
     if (!data) return;
     const created = await prisma.recce.create({ data: { ...(data as Prisma.RecceUncheckedCreateInput), created_by: req.user!.id } });
@@ -374,11 +413,14 @@ export async function updateRecce(req: Request, res: Response) {
 
 /* ------------------------------------------------------------------ draft: works */
 
+/** At most two decimal places (owner, 2026-12-13). */
+const twoPlaces = (v: number) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+
 const workBody = z.object({
   media_id: z.number().int().positive(),
   placement: z.string().trim().max(200).default(""),
-  width_in: z.number().positive("Width must be more than 0.").max(10_000, "Width is too large."),
-  height_in: z.number().positive("Height must be more than 0.").max(10_000, "Height is too large."),
+  width_in: z.number().positive("Width must be more than 0.").max(10_000, "Width is too large.").refine(twoPlaces, "Width can have at most 2 decimal places."),
+  height_in: z.number().positive("Height must be more than 0.").max(10_000, "Height is too large.").refine(twoPlaces, "Height can have at most 2 decimal places."),
   qty: z.number().int().min(1, "Qty must be at least 1.").max(10_000),
 });
 
@@ -390,7 +432,7 @@ export async function addWork(req: Request, res: Response) {
   try {
     const r = await ownDraft(req, res);
     if (!r) return;
-    if (r.works.length >= MAX_WORKS) return fail(res, 409, `A recce can have up to ${MAX_WORKS} works.`);
+    if (r.works.length >= MAX_WORKS) return fail(res, 409, `A Recce can have up to ${MAX_WORKS} works.`);
     const parsed = workBody.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Invalid work.");
     const name = await mediaName(parsed.data.media_id);
@@ -527,7 +569,7 @@ export async function submitRecce(req: Request, res: Response) {
     afterSubmit(r.id);
     res.json(await present(await reload(r.id), req));
   } catch (err: any) {
-    if (err?.message === "not a draft") return fail(res, 409, "This recce is already submitted.");
+    if (err?.message === "not a draft") return fail(res, 409, "This Recce is already submitted.");
     serverError(res, "submit", err);
   }
 }
@@ -540,7 +582,7 @@ export async function removeRecce(req: Request, res: Response) {
     const r = await prisma.recce.findUnique({ where: { id }, select: { created_by: true, status: true } });
     const admin = req.user!.role === "ADMIN";
     if (!r || (!admin && r.created_by !== req.user!.id)) return fail(res, 404, "Recce not found.");
-    if (!admin && r.status !== "DRAFT") return fail(res, 409, "A submitted recce can only be deleted by the admin.");
+    if (!admin && r.status !== "DRAFT") return fail(res, 409, "A submitted Recce can only be deleted by the admin.");
     await deleteRecce(id);
     res.json({ ok: true });
   } catch (err) {
@@ -563,7 +605,7 @@ export async function downloadFile(req: Request, res: Response) {
     if (!r) return fail(res, 404, "Recce not found.");
     const file = await reportFile(id, kind);
     res.setHeader("Content-Type", FILE_MIME[kind]);
-    res.setHeader("Content-Disposition", `${req.query.inline === "1" && kind === "PDF" ? "inline" : "attachment"}; filename="${file.name}"`);
+    res.setHeader("Content-Disposition", contentDisposition(file.name, !(req.query.inline === "1" && kind === "PDF")));
     res.setHeader("Cache-Control", "private, no-store");
     res.send(file.data);
   } catch (err) {
@@ -634,13 +676,13 @@ const exportName = (n: number, ext: string) => `Recce-Export_${n}-recce${n === 1
 /** The picked recces' reports as one PDF, each recce starting on a new page. */
 export async function exportPdf(req: Request, res: Response) {
   const parsed = exportBody.safeParse(req.body);
-  if (!parsed.success) return fail(res, 400, `Pick between 1 and ${MAX_EXPORT} recces.`);
-  if (parsed.data.ids.length > MAX_EXPORT_PDF) return fail(res, 400, `One PDF can hold up to ${MAX_EXPORT_PDF} recces. Use Excel for more.`);
+  if (!parsed.success) return fail(res, 400, `Pick between 1 and ${MAX_EXPORT} Recces.`);
+  if (parsed.data.ids.length > MAX_EXPORT_PDF) return fail(res, 400, `One PDF can hold up to ${MAX_EXPORT_PDF} Recces. Use Excel for more.`);
   try {
     const ids = await visibleIds(req, parsed.data.ids);
-    if (!ids.length) return fail(res, 404, "None of the picked recces can be exported.");
+    if (!ids.length) return fail(res, 404, "None of the picked Recces can be exported.");
     const out = await mergedPdf(ids);
-    if (!out.included) return fail(res, 410, "The photos of the picked recces were cleared after 60 days, so no PDF can be made. Use Excel instead.");
+    if (!out.included) return fail(res, 410, "The photos of the picked Recces were cleared after 60 days, so no PDF can be made. Use Excel instead.");
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="${exportName(out.included, "pdf")}"`);
     res.setHeader("X-Recce-Skipped", String(out.skipped.length));
@@ -650,13 +692,32 @@ export async function exportPdf(req: Request, res: Response) {
   }
 }
 
+/** The picked Recces' reports as one PPT (owner, 2026-12-13), same limits as the PDF. */
+export async function exportPptx(req: Request, res: Response) {
+  const parsed = exportBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, `Pick between 1 and ${MAX_EXPORT} Recces.`);
+  if (parsed.data.ids.length > MAX_EXPORT_PDF) return fail(res, 400, `One PPT can hold up to ${MAX_EXPORT_PDF} Recces. Use Excel for more.`);
+  try {
+    const ids = await visibleIds(req, parsed.data.ids);
+    if (!ids.length) return fail(res, 404, "None of the picked Recces can be exported.");
+    const out = await mergedPptx(ids);
+    if (!out.data) return fail(res, 410, "The photos of the picked Recces were cleared after 60 days, so no PPT can be made. Use Excel instead.");
+    res.setHeader("Content-Type", FILE_MIME.PPTX);
+    res.setHeader("Content-Disposition", `attachment; filename="${exportName(out.included, "pptx")}"`);
+    res.setHeader("X-Recce-Skipped", String(out.skipped.length));
+    res.send(out.data);
+  } catch (err) {
+    serverError(res, "export pptx", err);
+  }
+}
+
 /** The picked recces as Excel: a sheet of recces and a sheet of works. */
 export async function exportXlsx(req: Request, res: Response) {
   const parsed = exportBody.safeParse(req.body);
-  if (!parsed.success) return fail(res, 400, `Pick between 1 and ${MAX_EXPORT} recces.`);
+  if (!parsed.success) return fail(res, 400, `Pick between 1 and ${MAX_EXPORT} Recces.`);
   try {
     const ids = await visibleIds(req, parsed.data.ids);
-    if (!ids.length) return fail(res, 404, "None of the picked recces can be exported.");
+    if (!ids.length) return fail(res, 404, "None of the picked Recces can be exported.");
     const data = await recceWorkbook(ids);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="${exportName(ids.length, "xlsx")}"`);

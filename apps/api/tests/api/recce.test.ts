@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import * as xlsx from "xlsx";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
@@ -75,9 +76,9 @@ describe("recce rules", () => {
     expect(sftOf(60, 36, 2)).toBe(30);
     expect(
       reportBaseName({ recce_no: "RCE260042", client_name: "Oppo Mobiles India", store_name: "Celekt Mobiles", area_name: "Hanumakonda", submitted_at: new Date("2026-12-12T06:12:00Z") }, "OPPO"),
-    ).toBe("RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026");
+    ).toBe("RCE260042 Celekt Mobiles Hanumakonda");
     expect(reportBaseName({ recce_no: "RCE260001", client_name: "big bazaar", store_name: "A/B: C", area_name: "X", submitted_at: new Date("2026-12-12T06:12:00Z") })).toBe(
-      "RCE260001_BIG_AB-C_X_12-12-2026",
+      "RCE260001 AB C X",
     );
   });
 
@@ -133,6 +134,11 @@ describe("paster draft, review and submit", () => {
     expect(del.body.works[0].seq).toBe(1);
     // the work just left has no photo, so submit says so
     expect(del.body.missing).toEqual(["Add the photo for work 1."]);
+    // Sizes take at most two decimal places (owner, 2026-12-13).
+    const three = await as(paster).post(`/api/recces/${id}/works`).send({ media_id: mediaId, width_in: 12.345, height_in: 10, qty: 1 });
+    expect(three.status).toBe(400);
+    const two = await as(paster).post(`/api/recces/${id}/works`).send({ media_id: mediaId, width_in: 12.35, height_in: 10.1, qty: 1 });
+    expect(two.status, JSON.stringify(two.body)).toBe(201);
   });
 
   it("submits and locks; the PDF and PPT are made on tap and kept 60 days", async () => {
@@ -151,7 +157,7 @@ describe("paster draft, review and submit", () => {
     const pdf = await as(paster).get(`/api/recces/${id}/files/pdf`).buffer(true).parse(binary);
     expect(pdf.status).toBe(200);
     expect(pdf.headers["content-type"]).toContain("application/pdf");
-    expect(pdf.headers["content-disposition"]).toContain(`${sub.body.recce_no}_OPPO_Celekt-Mobiles_Hanumakonda_`);
+    expect(pdf.headers["content-disposition"]).toContain(`${sub.body.recce_no} Celekt Mobiles Hanumakonda`);
     expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
     const ppt = await as(csm).get(`/api/recces/${id}/files/pptx`).buffer(true).parse(binary);
     expect(ppt.status).toBe(200);
@@ -257,6 +263,22 @@ describe("office: who sees, link, export, settings", () => {
     const xl = await as(csm).post("/api/recces/export/xlsx").send({ ids: [id] });
     expect(xl.status).toBe(200);
     expect(xl.headers["content-type"]).toContain("spreadsheetml");
+    // The order upload template's 13 columns first, one row per measurement (owner, 2026-12-13).
+    const book = await as(csm).post("/api/recces/export/xlsx").send({ ids: [id] }).buffer(true).parse(binary);
+    const sheet = xlsx.read(book.body as Buffer, { type: "buffer" });
+    const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet.Sheets[sheet.SheetNames[0]], { header: 1 });
+    expect((rows[0] as string[]).slice(0, 14)).toEqual([
+      "S.No", "Date", "Client Name", "Location", "Store Name", "Order No", "Media",
+      "Size (W) Inches", "Size (H) Inches", "Qty", "Total SFT", "Rate", "Amount", "Placement / Remark",
+    ]);
+    expect(rows[1]).toEqual(expect.arrayContaining([1, "Celekt Mobiles"]));
+    expect(String((rows[1] as unknown[])[1])).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+    // One combined PPT, like the PDF.
+    const ppt = await as(admin).post("/api/recces/export/pptx").send({ ids: [id] }).buffer(true).parse(binary);
+    expect(ppt.status).toBe(200);
+    expect(ppt.headers["content-disposition"]).toMatch(/Recce-Export_1-recce_\d{2}-\d{2}-\d{4}\.pptx/);
+    expect((ppt.body as Buffer).subarray(0, 2).toString()).toBe("PK");
+    expect((await as(paster).post("/api/recces/export/pptx").send({ ids: [id] })).status).toBe(403);
     expect((await as(otherCsm).post("/api/recces/export/pdf").send({ ids: [id] })).status).toBe(404);
     expect((await as(admin).post("/api/recces/export/pdf").send({ ids: [] })).status).toBe(400);
   });
@@ -400,6 +422,53 @@ describe("recce address from location", () => {
     );
     const res = await as(paster).get("/api/recces/address?lat=18.5&lng=79.1");
     expect(res.status).toBe(502);
+  });
+});
+
+describe("recce address typed with Google's suggestions", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.GOOGLE_MAPS_API_KEY;
+  });
+  const session = "test-session-1234";
+
+  it("is off without a Google key, only for pasters, and needs 3 letters", async () => {
+    expect((await as(paster).get(`/api/recces/places?q=Hanuma&session=${session}`)).status).toBe(503);
+    expect((await as(admin).get(`/api/recces/places?q=Hanuma&session=${session}`)).status).toBe(403);
+    expect((await as(paster).get(`/api/recces/places?q=Ha&session=${session}`)).status).toBe(400);
+  });
+
+  it("suggests addresses and gives the picked one's address, area and map point", async () => {
+    process.env.GOOGLE_MAPS_API_KEY = "test-key";
+    const google = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith("places:autocomplete")) {
+        const body = JSON.parse(String(init?.body));
+        expect(body).toMatchObject({ input: "Celekt", sessionToken: session, includedRegionCodes: ["in"] });
+        return new Response(JSON.stringify({
+          suggestions: [{ placePrediction: { placeId: "ChIJabc123xyz", structuredFormat: { mainText: { text: "Celekt Mobiles" }, secondaryText: { text: "Hanumakonda, Telangana" } } } }],
+        }));
+      }
+      expect(u).toContain("/places/ChIJabc123xyz?sessionToken=test-session-1234");
+      expect((init?.headers as Record<string, string>)["X-Goog-FieldMask"]).toBe("formattedAddress,location,addressComponents");
+      return new Response(JSON.stringify({
+        formattedAddress: "Main Rd, Nakkalagutta, Hanumakonda, Telangana 506001, India",
+        location: { latitude: 18.0113, longitude: 79.5582 },
+        addressComponents: [{ longText: "Nakkalagutta", types: ["sublocality_level_1", "sublocality"] }],
+      }));
+    });
+    vi.stubGlobal("fetch", google);
+    const found = await as(paster).get(`/api/recces/places?q=Celekt&session=${session}`);
+    expect(found.status, JSON.stringify(found.body)).toBe(200);
+    expect(found.body.places).toEqual([{ id: "ChIJabc123xyz", main: "Celekt Mobiles", secondary: "Hanumakonda, Telangana" }]);
+    const picked = await as(paster).get(`/api/recces/places/ChIJabc123xyz?session=${session}`);
+    expect(picked.body).toEqual({ address: "Main Rd, Nakkalagutta, Hanumakonda, Telangana 506001, India", area: "Nakkalagutta", lat: 18.0113, lng: 79.5582 });
+  });
+
+  it("answers 502 when Google refuses (Places API not switched on)", async () => {
+    process.env.GOOGLE_MAPS_API_KEY = "test-key";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", message: "Places API (New) has not been used" } }), { status: 403 })));
+    expect((await as(paster).get(`/api/recces/places?q=Celekt&session=${session}`)).status).toBe(502);
   });
 });
 

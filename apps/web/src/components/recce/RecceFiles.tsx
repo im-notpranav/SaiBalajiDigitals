@@ -25,21 +25,26 @@ export function saveFile(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-/** Opens the phone's share sheet with the file; downloads it where file sharing is not offered. */
-export async function shareFile(file: File, title: string) {
+/**
+ * Opens the phone's share sheet with the file; downloads it where file sharing is not offered.
+ * False when the paster closed the share sheet without sharing.
+ */
+export async function shareFile(file: File, title: string): Promise<boolean> {
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav.share && nav.canShare?.({ files: [file] })) {
     try {
       await nav.share({ files: [file], title });
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") throw err;
+      return false;
     }
-    return;
+    return true;
   }
   saveFile(file);
   toast.info(
     "This device cannot share files from the browser, so the file was downloaded. Share it from your downloads.",
   );
+  return true;
 }
 
 const KINDS: { kind: ReportKind; label: string; icon: typeof FileText }[] = [
@@ -55,7 +60,13 @@ const sizeText = (n: number) =>
 export function RecceFiles({
   recce,
   className,
+  onShared,
+  onFailed,
 }: {
+  /** Called once a file is shared or downloaded. */
+  onShared?: (kind: ReportKind) => void;
+  /** Called when a file could not be made. */
+  onFailed?: () => void;
   recce: {
     id: number;
     recce_no: string | null;
@@ -79,8 +90,8 @@ export function RecceFiles({
       >
         <Clock className="mt-0.5 h-4 w-4 shrink-0" />
         {recce.purged_at
-          ? "The photos of this recce were cleared 60 days after it was submitted, so its PDF and PPT can no longer be made. Its details are still here and in Excel."
-          : "The PDF and PPT can be made once the recce is submitted."}
+          ? "The photos of this Recce were cleared 60 days after it was submitted, so its PDF and PPT can no longer be made. Its details are still here and in Excel."
+          : "The PDF and PPT can be made once the Recce is submitted."}
       </div>
     );
   }
@@ -94,6 +105,7 @@ export function RecceFiles({
       return f;
     } catch (e) {
       toast.error(friendlyError(e));
+      onFailed?.();
       return null;
     } finally {
       setBusy(null);
@@ -139,14 +151,21 @@ export function RecceFiles({
                   type="button"
                   variant="outline"
                   className="h-10 flex-1 sm:flex-none"
-                  onClick={() => saveFile(f)}
+                  onClick={() => {
+                    saveFile(f);
+                    onShared?.(kind);
+                  }}
                 >
                   <Download className="mr-1.5 h-4 w-4" /> Download
                 </Button>
                 <Button
                   type="button"
                   className="h-10 flex-1 sm:flex-none"
-                  onClick={() => shareFile(f, title).catch((e) => toast.error(friendlyError(e)))}
+                  onClick={() =>
+                    shareFile(f, title)
+                      .then((ok) => ok && onShared?.(kind))
+                      .catch((e) => toast.error(friendlyError(e)))
+                  }
                 >
                   <Share2 className="mr-1.5 h-4 w-4" /> Share
                 </Button>

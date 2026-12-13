@@ -44,12 +44,16 @@ export const FONT = "Calibri";
 /**
  * The round SB logo: big and faint in the middle, small at the top right. The big one copies
  * the owner's reference slide (2026-12-12), measured from it: the picture is 6.8 in on the
- * 7.5 in page, its centre 3.95 in from the top, at 5% strength.
+ * 7.5 in page, its centre 3.95 in from the top. Strength 10% (owner, 2026-12-13: stronger than the
+ * reference's 5%, picked from previews at 8, 10 and 12%).
  */
-export const BG_LOGO = { size: 6.8, alpha: 0.05, centreY: 3.95 };
+export const BG_LOGO = { size: 6.8, alpha: 0.1, centreY: 3.95 };
 export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: BG_LOGO.centreY - BG_LOGO.size / 2, w: BG_LOGO.size, h: BG_LOGO.size };
-/** Small logo at the top right; its bottom (with the shadow) stays above the brand lines at 1.17 in. */
-export const TOP_LOGO = { x: SW - LM - 0.9, y: 0.06, w: 0.9, h: 0.9 };
+/**
+ * Small logo at the top right, centred on the two brand lines (1.17 and 1.26 in) like a badge: the
+ * lines run into its round edge (owner, 2026-12-13). The badge is an opaque disc drawn after them.
+ */
+export const TOP_LOGO = { x: SW - LM - 1.0, y: 1.215 - 0.5, w: 1.0, h: 1.0 };
 export const LOGO_PATH = asset("logo_badge.png");
 
 /** The After box on a work page; the PPT puts a picture box here on its work layout. */
@@ -76,6 +80,7 @@ export interface TextItem {
   align?: Align;
   valign?: "top" | "middle";
   link?: string;
+  underline?: boolean;
   /** Extra space between letters, points. */
   spacing?: number;
   /** 0..1, 1 = solid. */
@@ -121,6 +126,8 @@ export interface Cell {
   color?: string;
   fill?: string;
   align?: Align;
+  /** Opens this address when the cell's text is clicked; shown underlined. */
+  link?: string;
 }
 export interface TableItem {
   k: "table";
@@ -160,15 +167,15 @@ export const LINE_GAP = 1.2;
 export function frameItems(footer: string): Item[] {
   return [
     { k: "image", ...BG_LOGO_BOX, path: LOGO_PATH, alpha: BG_LOGO.alpha },
-    { k: "image", ...TOP_LOGO, path: LOGO_PATH },
-    // Brand lines under the title, straight across the page; the small logo sits fully above
-    // them with white space between (owner, 2026-12-12: the logo must not touch the lines).
+    // Brand lines under the title, straight across the page. The small logo is drawn after
+    // them, centred on them, so they run into its round edge (owner, 2026-12-13).
     { k: "line", x: 0, y: 1.17, w: SW, color: C.blue, pt: 4.5 },
     { k: "line", x: 0, y: 1.26, w: SW, color: C.orange, pt: 3 },
+    { k: "image", ...TOP_LOGO, path: LOGO_PATH },
     // And above the footer.
     { k: "line", x: 0, y: 6.9, w: SW, color: C.orange, pt: 3 },
     { k: "line", x: 0, y: 6.99, w: SW, color: C.blue, pt: 4.5 },
-    { k: "text", x: LM, y: 7.1, w: 6.5, h: 0.28, text: footer, size: 10, color: C.muted, valign: "middle" },
+    ...(footer ? [footerItem(footer)] : []),
     {
       k: "text",
       x: SW - LM - 0.6 - 5.6,
@@ -186,6 +193,17 @@ export function frameItems(footer: string): Item[] {
     },
   ];
 }
+/** The footer text at the bottom left: client, store and date. */
+export const footerItem = (footer: string): TextItem => ({ k: "text", x: LM, y: 7.1, w: 6.5, h: 0.28, text: footer, size: 10, color: C.muted, valign: "middle" });
+
+/**
+ * Several Recces' reports in one deck, one after another (owner, 2026-12-13: one combined PPT).
+ * Each page keeps its own Recce's footer, so the shared frame carries none.
+ */
+export function combineDecks(decks: Deck[]): Deck {
+  return { footer: "", pages: decks.flatMap((dk) => dk.pages.map((p) => ({ ...p, items: [...p.items, footerItem(dk.footer)] }))) };
+}
+
 /** Where the page number goes (right of the watermark). */
 export const PAGE_NO = { x: SW - LM - 0.5, y: 7.1, w: 0.5, h: 0.28, size: 11 };
 
@@ -370,23 +388,19 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       ] as [string, string][]
     ).map(([k, v], i) => [
       { text: k, bold: true, color: C.ink, fill: i % 2 ? undefined : C.zebra },
-      { text: v, color: C.blueDark, fill: i % 2 ? undefined : C.zebra },
+      // The latitude and longitude open the map too (owner, 2026-12-13).
+      { text: v, color: k === "Location" && d.map_link ? C.blue : C.blueDark, fill: i % 2 ? undefined : C.zebra, link: k === "Location" && d.geo ? d.map_link || undefined : undefined },
     ]);
     const t = table(LM, TOP + 0.1, [1.75, tw - 1.75], details, 13, [1], 2);
     items.push(t);
     if (d.map_link) {
-      items.push({
-        k: "text",
-        x: LM,
-        y: TOP + 0.1 + tableHeight(t) + 0.1,
-        w: 3,
-        h: 0.28,
-        text: "Open in Google Maps",
-        size: 12,
-        bold: true,
-        color: C.blue,
-        link: d.map_link,
-      });
+      // A filled blue button with a pin, so the map link stands out (owner, 2026-12-13).
+      const b = { x: LM, y: TOP + 0.1 + tableHeight(t) + 0.15, w: 2.75, h: 0.44 };
+      items.push(
+        { k: "rect", ...b, fill: C.blue },
+        { k: "image", x: b.x + 0.14, y: b.y + 0.09, w: 0.26, h: 0.26, path: asset("i_pin_w.png"), link: d.map_link },
+        { k: "text", x: b.x + 0.5, y: b.y, w: b.w - 0.6, h: b.h, text: "Open in Google Maps", size: 13, bold: true, color: C.white, valign: "middle", link: d.map_link },
+      );
     }
     const px = LM + tw + 0.35;
     items.push(label("OUTSIDE PHOTO", px, TOP + 0.05));
@@ -435,7 +449,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
     // (owner, 2026-12-13). Across the whole page, under both boxes (owner, 2026-12-12).
     const colW = [3.0, 1.6, 1.6, 0.9, CW - 7.1];
     const head = ["Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"];
-    const right = (j: number) => (j >= 1 && j <= 3 ? "right" : "left") as Align;
+    const right = (j: number) => (j >= 1 && j <= 3 ? "center" : "left") as Align;
     const t = table(
       LM,
       BEFORE_BOX.y + BEFORE_BOX.h + 0.22,
@@ -444,9 +458,9 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         head.map((h, j) => ({ text: h, bold: true, color: C.blueDark, fill: C.head, align: right(j) })),
         [
           { text: w.media, bold: true, color: C.ink },
-          { text: num(w.h), color: C.ink, align: "right" },
-          { text: num(w.w), color: C.ink, align: "right" },
-          { text: String(w.qty), bold: true, color: C.blue, align: "right" },
+          { text: num(w.h), color: C.ink, align: "center" },
+          { text: num(w.w), color: C.ink, align: "center" },
+          { text: String(w.qty), bold: true, color: C.blue, align: "center" },
           { text: w.placement || "–", color: C.ink },
         ].map((c): Cell => c as Cell),
       ],
@@ -461,7 +475,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
   /* 4. all measurements, 10 rows a page, totals on the last */
   // Same columns as the measurement pages, no feet and no SFT (owner, 2026-12-13).
   const head = ["#", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"].map(
-    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 4 ? "right" : "left" }),
+    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 4 ? "center" : "left" }),
   );
   const colW = [0.55, 4.2, 1.45, 1.45, 0.75, CW - 8.4];
   const tablePages = Math.max(1, Math.ceil(N / TABLE_ROWS));
@@ -473,9 +487,9 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       rows.push([
         { text: pad2(pg * TABLE_ROWS + j + 1), fill, color: C.ink },
         { text: w.media, fill, color: C.ink },
-        { text: num(w.h), fill, color: C.ink, align: "right" },
-        { text: num(w.w), fill, color: C.ink, align: "right" },
-        { text: String(w.qty), fill, color: C.ink, align: "right" },
+        { text: num(w.h), fill, color: C.ink, align: "center" },
+        { text: num(w.w), fill, color: C.ink, align: "center" },
+        { text: String(w.qty), fill, color: C.ink, align: "center" },
         { text: w.placement || "–", fill, color: C.ink },
       ]);
     });
@@ -487,7 +501,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         { text: "Total", ...tot },
         { text: "", ...tot },
         { text: "", ...tot },
-        { text: num(d.total_qty), ...tot, align: "right" },
+        { text: num(d.total_qty), ...tot, align: "center" },
         { text: "", ...tot },
       ]);
     }
@@ -611,7 +625,7 @@ function pagedTable(title: string, sub: string, head: Cell[], colW: number[], ro
 
 /** Header cells; columns rightFrom..rightTo-1 are right-aligned (numbers). */
 const headCells = (labels: string[], rightFrom: number, rightTo = Infinity): Cell[] =>
-  labels.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "right" : "left" }));
+  labels.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "center" : "left" }));
 
 /**
  * The month's recces for the hidden copy address (owner, 2026-12-12, round 3): totals per
@@ -621,10 +635,10 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
   // No SFT and no feet in the PDF (owner, 2026-12-13); the monthly Excel still has them.
   const allWorks = recces.flatMap((r) => r.works.map((w) => ({ ...w, r })));
   const qtyAll = allWorks.reduce((a, w) => a + w.qty, 0);
-  const sub = `${recces.length} recces  ·  ${allWorks.length} measurements  ·  ${num(qtyAll)} pieces`;
+  const sub = `${recces.length} Recces  ·  ${allWorks.length} measurements  ·  ${num(qtyAll)} pieces`;
   const ink = (text: string, align?: Align): Cell => ({ text, color: C.ink, align });
   const totalRow = (cells: string[], rightFrom: number, rightTo = Infinity): Cell[] =>
-    cells.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "right" : "left" }));
+    cells.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "center" : "left" }));
 
   const byClient = new Map<string, { recces: number; works: number; qty: number }>();
   for (const r of recces) {
@@ -642,11 +656,11 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
       sub,
       headCells(["Client", "Recces", "Measurements", "Pieces"], 1),
       [7.333, 1.6, 1.8, 1.6],
-      clients.map(([name, m]) => [ink(name), ink(String(m.recces), "right"), ink(String(m.works), "right"), ink(num(m.qty), "right")]),
+      clients.map(([name, m]) => [ink(name), ink(String(m.recces), "center"), ink(String(m.works), "center"), ink(num(m.qty), "center")]),
       totalRow(["Total", String(recces.length), String(allWorks.length), num(qtyAll)], 1),
     ),
     ...pagedTable(
-      "All recces",
+      "All Recces",
       sub,
       headCells(["Recce No", "Date", "Client", "Store, area", "Recce by", "Measurements", "Pieces"], 5),
       [1.35, 1.25, 2.95, 2.633, 1.75, 1.5, 0.9],
@@ -656,8 +670,8 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
         ink(r.client),
         ink(`${r.store}, ${r.area}`),
         ink(r.recce_by),
-        ink(String(r.works.length), "right"),
-        ink(num(r.works.reduce((a, w) => a + w.qty, 0)), "right"),
+        ink(String(r.works.length), "center"),
+        ink(num(r.works.reduce((a, w) => a + w.qty, 0)), "center"),
       ]),
     ),
     ...pagedTable(
@@ -670,9 +684,9 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
         ink(w.r.recce_no),
         ink(w.r.store),
         ink(w.media),
-        ink(num(w.h), "right"),
-        ink(num(w.w), "right"),
-        ink(String(w.qty), "right"),
+        ink(num(w.h), "center"),
+        ink(num(w.w), "center"),
+        ink(String(w.qty), "center"),
         ink(w.placement || "–"),
       ]),
       totalRow(["Total", "", "", "", "", num(qtyAll), ""], 3, 6),

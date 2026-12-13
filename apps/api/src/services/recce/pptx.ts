@@ -35,6 +35,7 @@ function textOptions(it: TextItem): pptxgen.TextPropsOptions {
     charSpacing: it.spacing,
     transparency: transparency(it.alpha),
     hyperlink: it.link ? { url: it.link } : undefined,
+    underline: it.underline ? { style: "sng" } : undefined,
   };
 }
 
@@ -87,7 +88,8 @@ function draw(s: Slide, it: Item) {
       s.addTable(
         it.rows.map((row) =>
           row.map((c) => ({
-            text: c.text,
+            // A linked cell carries its link on the text run, the way PowerPoint stores it.
+            text: c.link ? [{ text: c.text, options: { hyperlink: { url: c.link }, underline: { style: "sng" as const }, color: c.color ?? C.ink } }] : c.text,
             options: { bold: c.bold, color: c.color ?? C.ink, fill: c.fill ? { color: c.fill, transparency: transparency(CELL_FILL_ALPHA) } : undefined, align: c.align ?? "left" },
           })),
         ),

@@ -125,7 +125,7 @@ function FieldDashboard() {
             <ScanSearch className="h-6 w-6" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Start a recce</span>
+            <span className="block font-semibold">Start a Recce</span>
             <span className="block text-sm text-muted-foreground">
               Store details, photos and the boards to put up.
             </span>

@@ -190,13 +190,49 @@ export const findRecceAddress = (lat: number, lng: number) =>
     params: { lat, lng },
   });
 
+/** One of Google's address suggestions for what the paster typed. */
+export interface PlaceHit {
+  id: string;
+  main: string;
+  secondary: string;
+}
+export interface PlacePicked {
+  address: string;
+  area: string | null;
+  lat: number;
+  lng: number;
+}
+/** Suggestions while typing; one session token per address, so Google bills it as one search. */
+export const searchRecceAddress = (
+  q: string,
+  session: string,
+  near?: { lat: number; lng: number } | null,
+) =>
+  apiFetch<{ places: PlaceHit[] }>("/recces/places", {
+    params: { q, session, ...(near ? { lat: near.lat, lng: near.lng } : {}) },
+  });
+export const pickRecceAddress = (placeId: string, session: string) =>
+  apiFetch<PlacePicked>(`/recces/places/${encodeURIComponent(placeId)}`, { params: { session } });
+
 export const submitRecce = (id: number) =>
   apiFetch<Recce>(`/recces/${id}/submit`, { method: "POST" });
 export const linkRecceOrder = (id: number, order_no: string | null) =>
   apiFetch<Recce>(`/recces/${id}/order`, { method: "PUT", data: { order_no } });
 
-const fileName = (cd: unknown, fallback: string) =>
-  /filename="?([^";]+)"?/.exec(String(cd ?? ""))?.[1] ?? fallback;
+/** The file name from Content-Disposition: the UTF-8 filename* when given, else the plain one. */
+function nameFromHeader(cd: string): string | null {
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1];
+  if (star) {
+    try {
+      return decodeURIComponent(star);
+    } catch {
+      /* fall through to the plain name */
+    }
+  }
+  return /filename="?([^";]+)"?/.exec(cd)?.[1] ?? null;
+}
+
+const fileName = (cd: unknown, fallback: string) => nameFromHeader(String(cd ?? "")) ?? fallback;
 
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -229,6 +265,21 @@ export async function exportReccesPdf(ids: number[]): Promise<{ file: File; skip
   return {
     file: new File([res.data], fileName(res.headers["content-disposition"], "recce-export.pdf"), {
       type: MIME.pdf,
+    }),
+    skipped: Number(res.headers["x-recce-skipped"] ?? 0),
+  };
+}
+
+/** The picked Recces' reports as one PPT (owner, 2026-12-13). */
+export async function exportReccesPptx(ids: number[]): Promise<{ file: File; skipped: number }> {
+  const res = await apiClient.post<Blob>(
+    "/recces/export/pptx",
+    { ids },
+    { responseType: "blob", timeout: 300_000 },
+  );
+  return {
+    file: new File([res.data], fileName(res.headers["content-disposition"], "recce-export.pptx"), {
+      type: MIME.pptx,
     }),
     skipped: Number(res.headers["x-recce-skipped"] ?? 0),
   };

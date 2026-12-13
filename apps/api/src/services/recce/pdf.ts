@@ -26,7 +26,7 @@ export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
     margin: 0,
     autoFirstPage: false,
     bufferPages: true,
-    info: { Title: title, Author: "Sai Balaji Digitals", Subject: "Store recce report" },
+    info: { Title: title, Author: "Sai Balaji Digitals", Subject: "Store Recce report" },
   });
   doc.registerFont("R", asset("carlito-400.woff"));
   doc.registerFont("B", asset("carlito-700.woff"));
@@ -65,7 +65,7 @@ export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
         lineGap: lineH - it.size * 1.22,
         characterSpacing: it.spacing ?? 0,
         link: it.link,
-        underline: false,
+        underline: !!it.underline,
         lineBreak: true,
       });
     doc.restore();
@@ -134,6 +134,8 @@ export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
               color: c.color ?? C.ink,
               align: c.align,
               valign: "middle",
+              link: c.link,
+              underline: !!c.link,
             });
             x += w;
           });

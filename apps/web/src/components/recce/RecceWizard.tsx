@@ -21,6 +21,7 @@ import {
   MapPin,
   Pencil,
   Plus,
+  Search,
   Send,
   Square,
   Trash2,
@@ -68,6 +69,10 @@ import {
   createRecce,
   findRecceAddress,
   fetchRecceOptions,
+  pickRecceAddress,
+  searchRecceAddress,
+  type PlaceHit,
+  type PlacePicked,
   reccePhotoUrl,
   removeWork,
   submitRecce,
@@ -110,6 +115,149 @@ const tagFor = (r: Recce, by: string, label: string): PhotoTag => ({
   by,
   label,
 });
+
+/** Digits and one point, at most two decimal places (owner, 2026-12-13). */
+/** Google Maps at this point; the latitude and longitude are shown as this link (owner, 2026-12-13). */
+const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+
+/** A fresh token for one address search (Google bills a session as one search). */
+const newSession = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+/**
+ * Typing the address (owner, 2026-12-13): Google suggests addresses as the paster types; picking
+ * one fills the address, an empty Area and the map point.
+ */
+function AddressSearch({
+  near,
+  onPick,
+}: {
+  near: { lat: number; lng: number } | null;
+  onPick: (p: PlacePicked) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const session = useRef(newSession());
+
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 3) {
+      setHits([]);
+      setNote(null);
+      return;
+    }
+    let live = true;
+    const t = window.setTimeout(async () => {
+      setBusy(true);
+      try {
+        const out = await searchRecceAddress(text, session.current, near);
+        if (!live) return;
+        setHits(out.places);
+        setOpen(true);
+        setNote(
+          out.places.length
+            ? null
+            : "No address found. Try other words, like the road or landmark.",
+        );
+      } catch (e) {
+        if (!live) return;
+        setHits([]);
+        setNote(friendlyError(e, "Address search is not working right now. Use your location."));
+      } finally {
+        if (live) setBusy(false);
+      }
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+    // near only biases the results; a new search waits for new typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+
+  const pick = async (h: PlaceHit) => {
+    setOpen(false);
+    setBusy(true);
+    try {
+      const p = await pickRecceAddress(h.id, session.current);
+      onPick(p);
+      setQ("");
+      setHits([]);
+      setNote(null);
+    } catch (e) {
+      setNote(friendlyError(e, "Could not get that address. Try again or use your location."));
+    } finally {
+      setBusy(false);
+      // The session ends with the pick; the next search starts a new one.
+      session.current = newSession();
+    }
+  };
+
+  return (
+    <div className="relative space-y-1.5">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          id="rc-search"
+          className="h-11 pl-9 pr-9"
+          placeholder="Type the shop, road or landmark"
+          value={q}
+          autoComplete="off"
+          onChange={(e) => setQ(e.target.value.slice(0, 100))}
+          onFocus={() => hits.length && setOpen(true)}
+          aria-label="Search the address"
+          aria-expanded={open && hits.length > 0}
+          aria-controls="rc-search-list"
+          role="combobox"
+        />
+        {busy && (
+          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+        )}
+      </div>
+      {open && hits.length > 0 && (
+        <ul
+          id="rc-search-list"
+          role="listbox"
+          className="absolute left-0 right-0 top-12 z-30 max-h-72 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-1 shadow-lg"
+        >
+          {hits.map((h) => (
+            <li key={h.id} role="option" aria-selected={false}>
+              <button
+                type="button"
+                className="flex w-full items-start gap-2 rounded-md px-2 py-2.5 text-left hover:bg-accent focus:bg-accent focus:outline-none"
+                onClick={() => void pick(h)}
+              >
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{h.main}</span>
+                  {h.secondary && (
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {h.secondary}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </li>
+          ))}
+          <li className="px-2 pb-1 pt-1.5 text-right text-[10px] text-muted-foreground">
+            Suggestions by Google
+          </li>
+        </ul>
+      )}
+      {note && <p className="text-xs text-muted-foreground">{note}</p>}
+    </div>
+  );
+}
+
+function twoDecimals(v: string): string {
+  const [whole, ...rest] = v.replace(/[^\d.]/g, "").split(".");
+  return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
+}
 
 export function RecceWizard({ recce }: { recce: Recce | null }) {
   const [step, setStep] = useState(() => (recce ? firstOpenStep(recce) : 0));
@@ -201,6 +349,8 @@ function StoreStep({
     accuracy_m: recce?.accuracy_m ?? null,
   }));
   const [locating, setLocating] = useState(false);
+  /** How the store's place is given: the phone's location, or a typed address (owner, 2026-12-13). */
+  const [mode, setMode] = useState<"gps" | "type">("gps");
   const set = (k: keyof typeof f, v: unknown) => setF((p) => ({ ...p, [k]: v }));
   const clientId = options?.clients.find((c) => c.name === f.client)?.id ?? null;
 
@@ -209,7 +359,12 @@ function StoreStep({
       if (!clientId) throw new Error("Pick the client from the list.");
       if (!f.store_name.trim()) throw new Error("Enter the store name.");
       if (!f.area_name.trim()) throw new Error("Enter the area.");
-      if (f.lat == null) throw new Error("Take the store location first.");
+      if (f.lat == null)
+        throw new Error(
+          mode === "type"
+            ? "Pick the address from the suggestions first."
+            : "Take the store location first.",
+        );
       const body: RecceHeader = {
         client_id: clientId,
         store_name: f.store_name.trim(),
@@ -349,18 +504,6 @@ function StoreStep({
               )}
           </div>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="rc-address">Address</Label>
-          <Textarea
-            id="rc-address"
-            rows={2}
-            value={f.address}
-            placeholder="Fills in when you take the location below"
-            onChange={(e) => set("address", e.target.value)}
-            maxLength={300}
-          />
-          {addressNote && <p className="text-xs text-muted-foreground">{addressNote}</p>}
-        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="rc-mgr">Store manager</Label>
@@ -386,53 +529,152 @@ function StoreStep({
           </div>
         </div>
 
-        <div className="rounded-lg border bg-muted/40 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-2 text-sm">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-              {f.lat != null ? (
-                <div>
-                  <div className="font-medium">
-                    {f.lat.toFixed(6)}, {f.lng?.toFixed(6)}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    ±{f.accuracy_m ?? "?"} m · stamped on every photo
-                  </div>
+        <div className="space-y-3 rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-sm font-semibold">Store location</Label>
+          </div>
+          {/* Two ways to give the store's place (owner, 2026-12-13). */}
+          <div
+            className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+            role="tablist"
+            aria-label="How to give the location"
+          >
+            {(
+              [
+                ["gps", Crosshair, "Use my location"],
+                ["type", Search, "Type the address"],
+              ] as const
+            ).map(([m, Icon, text]) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  // Typing stops the GPS, so it cannot replace the picked address's point.
+                  if (m === "type") locating$.current?.abort();
+                }}
+                className={cn(
+                  "flex h-11 items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors",
+                  mode === m
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {text}
+              </button>
+            ))}
+          </div>
+          {mode === "type" && (
+            <AddressSearch
+              near={f.lat != null && f.lng != null ? { lat: f.lat, lng: f.lng } : null}
+              onPick={(p) => {
+                autoAddress.current = p.address;
+                setF((prev) => ({
+                  ...prev,
+                  address: p.address,
+                  area_name: prev.area_name.trim() ? prev.area_name : (p.area ?? ""),
+                  lat: p.lat,
+                  lng: p.lng,
+                  accuracy_m: null,
+                }));
+                setAddressNote(
+                  "Filled in from the address you picked. Add the shop or floor number if needed.",
+                );
+              }}
+            />
+          )}
+          <div className="space-y-1.5">
+            <Label htmlFor="rc-address">Address</Label>
+            <Textarea
+              id="rc-address"
+              rows={2}
+              value={f.address}
+              placeholder={
+                mode === "gps"
+                  ? "Fills in from your location"
+                  : "Fills in when you pick an address above"
+              }
+              onChange={(e) => set("address", e.target.value)}
+              maxLength={300}
+            />
+            {addressNote && <p className="text-xs text-muted-foreground">{addressNote}</p>}
+          </div>
+          {mode === "gps" ? (
+            <div className="rounded-lg bg-muted/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2 text-sm">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  {f.lat != null ? (
+                    <div>
+                      <a
+                        className="font-medium text-primary underline underline-offset-2"
+                        href={mapUrl(f.lat, f.lng ?? 0)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {f.lat.toFixed(6)}, {f.lng?.toFixed(6)}
+                      </a>
+                      <div className="text-xs text-muted-foreground">
+                        {f.accuracy_m != null
+                          ? `±${f.accuracy_m} m · `
+                          : "From the typed address · "}
+                        stamped on every photo
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-muted-foreground">
+                      {locating
+                        ? "Finding the store's location while you fill in the details."
+                        : "Stand at the store and take its location. It is stamped on every photo."}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="text-muted-foreground">
+                <Button
+                  type="button"
+                  variant={f.lat != null ? "outline" : "default"}
+                  className="h-11"
+                  onClick={locate}
+                  disabled={locating}
+                >
+                  {locating ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Crosshair className="mr-2 h-4 w-4" />
+                  )}
                   {locating
-                    ? "Finding the store's location while you fill in the details."
-                    : "Stand at the store and take its location. It is stamped on every photo."}
-                </div>
+                    ? liveAccuracy != null
+                      ? `Sharpening… ±${liveAccuracy} m`
+                      : "Finding you…"
+                    : f.lat != null
+                      ? "Take again"
+                      : "Take location"}
+                </Button>
+              </div>
+              {locating && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Keep filling in the form. The location sharpens by itself for up to 25 seconds and
+                  stops as soon as it is within 15 m.
+                </p>
               )}
             </div>
-            <Button
-              type="button"
-              variant={f.lat != null ? "outline" : "default"}
-              className="h-11"
-              onClick={locate}
-              disabled={locating}
-            >
-              {locating ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Crosshair className="mr-2 h-4 w-4" />
-              )}
-              {locating
-                ? liveAccuracy != null
-                  ? `Sharpening… ±${liveAccuracy} m`
-                  : "Finding you…"
-                : f.lat != null
-                  ? "Take again"
-                  : "Take location"}
-            </Button>
-          </div>
-          {locating && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              Keep filling in the form. The location sharpens by itself for up to 25 seconds and
-              stops as soon as it is within 15 m.
-            </p>
+          ) : (
+            f.lat != null && (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5 text-primary" />
+                Map point:{" "}
+                <a
+                  className="text-primary underline underline-offset-2"
+                  href={mapUrl(f.lat, f.lng ?? 0)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {f.lat.toFixed(6)}, {f.lng?.toFixed(6)}
+                </a>
+              </p>
+            )
           )}
         </div>
 
@@ -939,17 +1181,6 @@ function WorkDialog({
                 className="h-11 w-full"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="wk-place">Placement / remark</Label>
-              <Input
-                id="wk-place"
-                className="h-11"
-                placeholder="e.g. Outside, main fascia above the entrance"
-                value={f.placement}
-                maxLength={200}
-                onChange={(e) => setF((p) => ({ ...p, placement: e.target.value }))}
-              />
-            </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1.5">
                 <Label htmlFor="wk-w">Width (in)</Label>
@@ -958,9 +1189,7 @@ function WorkDialog({
                   className="h-11"
                   inputMode="decimal"
                   value={f.w}
-                  onChange={(e) =>
-                    setF((p) => ({ ...p, w: e.target.value.replace(/[^\d.]/g, "") }))
-                  }
+                  onChange={(e) => setF((p) => ({ ...p, w: twoDecimals(e.target.value) }))}
                 />
               </div>
               <div className="space-y-1.5">
@@ -970,9 +1199,7 @@ function WorkDialog({
                   className="h-11"
                   inputMode="decimal"
                   value={f.h}
-                  onChange={(e) =>
-                    setF((p) => ({ ...p, h: e.target.value.replace(/[^\d.]/g, "") }))
-                  }
+                  onChange={(e) => setF((p) => ({ ...p, h: twoDecimals(e.target.value) }))}
                 />
               </div>
               <div className="space-y-1.5">
@@ -989,6 +1216,17 @@ function WorkDialog({
             <div className="rounded-md bg-muted/60 px-3 py-2 text-sm">
               SFT: <span className="font-semibold">{sft != null ? sft.toFixed(2) : "–"}</span>
               <span className="ml-2 text-xs text-muted-foreground">W × H ÷ 144 × Qty</span>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wk-place">Placement / Remark</Label>
+              <Input
+                id="wk-place"
+                className="h-11"
+                placeholder="e.g. Outside, main fascia above the entrance"
+                value={f.placement}
+                maxLength={200}
+                onChange={(e) => setF((p) => ({ ...p, placement: e.target.value }))}
+              />
             </div>
           </div>
           <DialogFooter className="gap-2">
@@ -1066,7 +1304,7 @@ function ReviewStep({
         <CardContent className="space-y-1 p-4 sm:p-6">
           <h2 className="text-lg font-semibold">Check everything before you submit</h2>
           <p className="text-sm text-muted-foreground">
-            Tap Edit on any part to change it. After submit the recce cannot be changed.
+            Tap Edit on any part to change it. After submit the Recce cannot be changed.
           </p>
           {recce.missing.length > 0 && (
             <div className="mt-3 space-y-1 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -1097,9 +1335,19 @@ function ReviewStep({
           <dd>{[recce.manager_name, recce.manager_phone].filter(Boolean).join(" · ") || "–"}</dd>
           <dt className="text-muted-foreground">Location</dt>
           <dd>
-            {recce.lat != null
-              ? `${recce.lat.toFixed(6)}, ${recce.lng?.toFixed(6)} (±${recce.accuracy_m ?? "?"} m)`
-              : "–"}
+            {recce.lat != null ? (
+              <a
+                className="text-primary underline underline-offset-2"
+                href={mapUrl(recce.lat, recce.lng ?? 0)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {recce.lat.toFixed(6)}, {recce.lng?.toFixed(6)}
+                {recce.accuracy_m != null ? ` (±${recce.accuracy_m} m)` : ""}
+              </a>
+            ) : (
+              "–"
+            )}
           </dd>
         </dl>
       </ReviewSection>
@@ -1170,14 +1418,14 @@ function ReviewStep({
           ) : (
             <Send className="mr-2 h-5 w-5" />
           )}
-          Submit recce
+          Submit Recce
         </Button>
       </div>
 
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Submit this recce?</AlertDialogTitle>
+            <AlertDialogTitle>Submit this Recce?</AlertDialogTitle>
             <AlertDialogDescription>
               {recce.works.length} works, {recce.total_sft.toFixed(2)} SFT for {recce.store_name}.
               After submit it cannot be changed. The PDF and PPT are made on the server.

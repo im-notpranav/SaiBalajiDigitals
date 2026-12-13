@@ -6,8 +6,8 @@ only for comparison.
 
 Samples (dummy data, real layout):
 
-- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pptx`: 16:9, 8 slides (2 + one per measurement + all measurements + contact page)
-- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`: the same 8 pages as a PDF
+- `samples/RCE260042 Celekt Mobiles Hanumakonda.pptx`: 16:9, 8 slides (2 + one per measurement + all measurements + contact page)
+- `samples/RCE260042 Celekt Mobiles Hanumakonda.pdf`: the same 8 pages as a PDF
 - `samples/v1/`, `samples/v2/`: earlier versions, kept for comparison.
   - v1 review: pages looked forced (text placed on top of the theme pictures).
   - v2 review: the navy cover and closing pages were too dark, "what happens next" on the last page was not needed, and there were too many pages.
@@ -19,9 +19,9 @@ Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per
 
 Both files are drawn from one page plan (`apps/api/src/services/recce/deck.ts`), so they cannot drift apart.
 
-- The round SB logo, large and faint (5 %), in the middle of the page: 6.8 in on the 7.5 in page, its centre 3.95 in from the top. Measured from the owner's reference slide (12-12-2026).
-- The page title in blue at the top left, a grey line under it, and the small round logo at the top right.
-- Two brand lines (blue, then orange) straight across the page under the title (the small logo sits above them, never touching), and two more (orange, then blue) above the footer, as on the company letterhead.
+- The round SB logo, large and faint (10 %, picked by the owner from previews on 13-12-2026), in the middle of the page: 6.8 in on the 7.5 in page, its centre 3.95 in from the top. Size measured from the owner's reference slide (12-12-2026).
+- The page title in blue at the top left, a grey line under it, and the small round logo (1 in) at the top right, centred on the brand lines.
+- Two brand lines (blue, then orange) straight across the page under the title, running into the small logo's round edge like a badge (13-12-2026), and two more (orange, then blue) above the footer, as on the company letterhead.
 - Footer: client, store, area and date at the left; a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the right; the page number.
 - Boxes and table rows are see-through, so the big logo stays visible behind them.
 - Font: Calibri (on the Linux server the PDF uses Carlito, which has the same widths).
@@ -32,7 +32,7 @@ In the PPT the frame sits on the slide layouts, so the CSM can edit a slide with
 
 | Page | Content |
 |---|---|
-| 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, measurements). For a client with no CSM of its own (its CSM is "Sai Balaji Digitals"), the Admin picked in Settings stands in as the client CSM and gets the new-recce alert (13-12-2026). with an "Open in Google Maps" link, and the outside photo. |
+| 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, measurements). For a client with no CSM of its own (its CSM is "Sai Balaji Digitals"), the Admin picked in Settings stands in as the client CSM and gets the new-recce alert (13-12-2026). A blue "Open in Google Maps" button with a pin, and the latitude/longitude in the table are also a link to the map (13-12-2026). The outside photo on the right. |
 | 2. Inside the store | Inside 1 and Inside 2 side by side. |
 | 3 onward. One page per work | "Measurement NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, across the page, the media details in this order: Media, Height (Inch), Width (Inch), Qty, Remarks. No feet and no SFT. In the PPT the After box is a picture box: click its icon to add the photo. |
 | All measurements | Table of every work (#, Media, Height (Inch), Width (Inch), Qty, Remarks; no SFT), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
@@ -47,20 +47,20 @@ Every photo is shown whole, the way it was taken: a landscape photo stays landsc
 ## File names
 
 ```
-<Recce No>_<Client short name>_<Store>_<Area>_<DD-MM-YYYY>.pdf
-<Recce No>_<Client short name>_<Store>_<Area>_<DD-MM-YYYY>.pptx
+<Recce No> <Store> <Area>.pdf
+<Recce No> <Store> <Area>.pptx
 ```
 
-Example: `RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`
+Example: `RCE260042 Celekt Mobiles Hanumakonda.pdf` (simpler since 13-12-2026; before it was
+`RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`).
 
 Rules:
 
 - Recce No: `RCE` + 2-digit year + 4-digit running number (`RCE260042`). This follows the order number style (`ORD26` + 4 digits).
-- Client short name comes from the client master (`Client.short_name`). If it is empty, use the first word of the client name in capitals.
-- Spaces become `-`. The characters `/ \ : * ? " < > |` are removed.
-- Date is the recce date, not the download date.
+- Spaces stay; the characters `/ \ : * ? " < > |` are removed.
 - Admin bulk export of several recces:
   - `Recce-Export_<N>-recces_<DD-MM-YYYY>.pdf` (all selected recces in one PDF, each one starting on a new page)
+  - `Recce-Export_<N>-recces_<DD-MM-YYYY>.pptx` (the same as one PPT, each page keeping its own recce's footer; 13-12-2026)
   - `Recce-Export_<N>-recces_<DD-MM-YYYY>.xlsx`
 - Monthly email: `Recces_<Mon>-<YYYY>.xlsx` and `Recces_<Mon>-<YYYY>_summary.pdf`.
 
@@ -130,3 +130,24 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
 - The PDF is drawn to match the PPT (not converted with LibreOffice): fast, nothing extra on the server.
 - Photos are kept 60 days after submit; made files are not kept past midnight.
 - Monthly email: Excel + summary PDF without photos (full photo PDFs would need hundreds of emails a month).
+
+## Changes of 13-12-2026
+
+- Tables: the Height, Width and Qty columns (and the counts in the monthly summary) are centred.
+- Social icons on the Contact us page: company orange circles with white marks.
+- Excel (bulk export and monthly email): one sheet, one row per measurement, in the order upload
+  template's layout. The template's 13 columns come first (S.No, Date, Client Name, Location,
+  Store Name, Order No, Media, Size (W) Inches, Size (H) Inches, Qty, Total SFT, Rate, Amount;
+  Rate and Amount left empty), so those columns can be copied into the template. Then the Recce's
+  own details: Placement / Remark, Recce No, Area, Address, Map link, Store manager, Manager phone,
+  Recce by, Client CSM, Notes. ("Placement / Remark" is not the template's Remark column.)
+- App: Placement / Remark is asked last in a measurement; sizes take at most 2 decimals (the
+  server refuses more); "Recce" is written with a capital R everywhere on screen.
+- Store location: "Use my location" (GPS, as before) or "Type the address" (Google Places
+  Autocomplete (New) suggests addresses; picking one fills the address, an empty Area and the map
+  point). Needs "Places API (New)" switched on for the same Google key.
+- Marking a photo: a shape stays picked after it is drawn and can be dragged or resized by any of
+  its four corner dots from any tool.
+- After submit the paster checks the measurements and must share or download the PDF or PPT
+  before leaving the page (for 12 hours after submit).
+- Admin and CSM: PDF and PPT buttons on each row of the Recces list, and "One PPT" beside "One PDF".

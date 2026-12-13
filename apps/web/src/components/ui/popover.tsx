@@ -3,7 +3,18 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 
 import { cn } from "@/lib/utils";
 
-const Popover = PopoverPrimitive.Root;
+/**
+ * Modal by default (2026-12-13, owner: "all lists must scroll on phone and laptop"): a popover
+ * opened inside a dialog is drawn outside it, and the dialog's scroll lock then swallowed wheel
+ * and touch scrolling on the popover's list. A modal popover takes its own scroll lock, so its
+ * list scrolls. Pass modal={false} for one that must not block the page.
+ */
+const Popover = ({
+  modal = true,
+  ...props
+}: React.ComponentProps<typeof PopoverPrimitive.Root>) => (
+  <PopoverPrimitive.Root modal={modal} {...props} />
+);
 
 const PopoverTrigger = PopoverPrimitive.Trigger;
 

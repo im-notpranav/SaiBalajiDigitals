@@ -38,6 +38,8 @@ import {
  * Marking the board on a work photo (owner, 2026-12-12, round 2): full screen, so there is room
  * to draw; box, circle, line, arrow, free pen and text; four colours; and a Move tool to drag a
  * drawn shape or pull its corner to resize it. The marks are drawn into the photo when saved.
+ * Since 2026-12-13 (owner) no tool switch is needed: a shape stays picked after it is drawn, and in
+ * any tool it can be dragged to move it or pulled by any of its four corner dots to resize it.
  */
 
 type Tool = MarkKind | "move";
@@ -65,22 +67,27 @@ const clamp = (v: number) => Math.min(1, Math.max(0, v));
 const HANDLE_R = 11;
 
 /**
- * Where the resize dot of a mark sits (photo-relative): just past its bottom-right corner, but
- * always on the photo, so a mark pushed to the edge can still be resized.
+ * The four resize dots of a mark (photo-relative): just outside its corners, top-left, top-right,
+ * bottom-right, bottom-left, but always on the photo, so a mark at the edge can still be resized.
  */
-function handleAt(m: Mark, w: number, h: number): Pt {
+function handlesOf(m: Mark, w: number, h: number): Pt[] {
   const b = markBounds(m, w, h);
-  const pad = markWidth(w, h) * 2;
+  const px = (markWidth(w, h) * 2) / Math.max(w, 1);
+  const py = (markWidth(w, h) * 2) / Math.max(h, 1);
   const rx = (HANDLE_R + 2) / Math.max(w, 1);
   const ry = (HANDLE_R + 2) / Math.max(h, 1);
+  const cx = (v: number) => Math.min(1 - rx, Math.max(rx, v));
+  const cy = (v: number) => Math.min(1 - ry, Math.max(ry, v));
   return [
-    Math.min(1 - rx, Math.max(rx, b.x2 + pad / Math.max(w, 1))),
-    Math.min(1 - ry, Math.max(ry, b.y2 + pad / Math.max(h, 1))),
+    [cx(b.x1 - px), cy(b.y1 - py)],
+    [cx(b.x2 + px), cy(b.y1 - py)],
+    [cx(b.x2 + px), cy(b.y2 + py)],
+    [cx(b.x1 - px), cy(b.y2 + py)],
   ];
 }
 
-/** How a drag in Move mode changes the picked mark. */
-type Drag = { kind: "move" | "resize"; index: number; start: Pt; orig: Mark };
+/** How a drag changes the picked mark; a resize keeps the opposite corner (anchor) still. */
+type Drag = { kind: "move" | "resize"; index: number; start: Pt; orig: Mark; anchor?: Pt };
 
 export function MarkupEditor({
   bitmap,
@@ -149,7 +156,7 @@ export function MarkupEditor({
     ctx.restore();
     // Widths and text sizes are shares of the photo's size, so the screen shows what is saved.
     drawMarks(ctx, extra ? [...marks, extra] : marks, W, H);
-    if (picked !== null && marks[picked] && tool === "move") {
+    if (picked !== null && marks[picked]) {
       const b = markBounds(marks[picked], W, H);
       const pad = markWidth(W, H) * 2;
       ctx.save();
@@ -166,10 +173,14 @@ export function MarkupEditor({
       );
       ctx.setLineDash([]);
       ctx.fillStyle = "#0A84FF";
-      ctx.beginPath();
-      const [hx, hy] = handleAt(marks[picked], size.w, size.h);
-      ctx.arc(hx * W, hy * H, HANDLE_R * dpr, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2 * dpr;
+      for (const [hx, hy] of handlesOf(marks[picked], size.w, size.h)) {
+        ctx.beginPath();
+        ctx.arc(hx * W, hy * H, HANDLE_R * dpr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
   };
@@ -181,25 +192,28 @@ export function MarkupEditor({
     return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
   };
 
-  /** The topmost mark under the point, with some slack for thin lines. */
-  const hit = (p: Pt): number | null => {
-    const slack = 24 / Math.max(size.w, size.h, 1);
-    for (let i = marks.length - 1; i >= 0; i--) {
-      const b = markBounds(marks[i], size.w, size.h);
-      if (
-        p[0] >= b.x1 - slack &&
-        p[0] <= b.x2 + slack &&
-        p[1] >= b.y1 - slack &&
-        p[1] <= b.y2 + slack
-      )
-        return i;
-    }
+  /** Whether the point is on mark i, with some slack for thin lines. */
+  const on = (p: Pt, i: number, outlineOnly = false) => {
+    const sx = 24 / Math.max(size.w, 1);
+    const sy = 24 / Math.max(size.h, 1);
+    const b = markBounds(marks[i], size.w, size.h);
+    const inside = p[0] >= b.x1 - sx && p[0] <= b.x2 + sx && p[1] >= b.y1 - sy && p[1] <= b.y2 + sy;
+    if (!inside) return false;
+    // While drawing, the middle of a box or circle stays free for a new shape inside it.
+    const k = marks[i].kind;
+    if (!outlineOnly || (k !== "box" && k !== "circle")) return true;
+    return !(p[0] > b.x1 + sx && p[0] < b.x2 - sx && p[1] > b.y1 + sy && p[1] < b.y2 - sy);
+  };
+  /** The topmost mark under the point. */
+  const hit = (p: Pt, outlineOnly = false): number | null => {
+    for (let i = marks.length - 1; i >= 0; i--) if (on(p, i, outlineOnly)) return i;
     return null;
   };
-  const onHandle = (p: Pt, i: number) => {
-    const [hx, hy] = handleAt(marks[i], size.w, size.h);
-    return Math.hypot((p[0] - hx) * size.w, (p[1] - hy) * size.h) < 26;
-  };
+  /** Which corner dot of mark i is under the point (0..3), or -1. */
+  const onHandle = (p: Pt, i: number) =>
+    handlesOf(marks[i], size.w, size.h).findIndex(
+      ([hx, hy]) => Math.hypot((p[0] - hx) * size.w, (p[1] - hy) * size.h) < 26,
+    );
 
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const p = at(e);
@@ -209,16 +223,39 @@ export function MarkupEditor({
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (tool === "move") {
-      if (picked !== null && marks[picked] && onHandle(p, picked)) {
-        drag.current = { kind: "resize", index: picked, start: p, orig: marks[picked] };
+    // In every tool: a corner dot of the picked shape resizes it, and a drawn shape moves.
+    if (picked !== null && marks[picked]) {
+      const h = onHandle(p, picked);
+      if (h >= 0) {
+        const b = markBounds(marks[picked], size.w, size.h);
+        const corners: Pt[] = [
+          [b.x1, b.y1],
+          [b.x2, b.y1],
+          [b.x2, b.y2],
+          [b.x1, b.y2],
+        ];
+        drag.current = {
+          kind: "resize",
+          index: picked,
+          start: p,
+          orig: marks[picked],
+          anchor: corners[(h + 2) % 4],
+        };
         return;
       }
-      const i = hit(p);
-      setPicked(i);
-      if (i !== null) drag.current = { kind: "move", index: i, start: p, orig: marks[i] };
+    }
+    const i =
+      tool === "move"
+        ? hit(p)
+        : picked !== null && marks[picked] && on(p, picked)
+          ? picked
+          : hit(p, true);
+    setPicked(i);
+    if (i !== null) {
+      drag.current = { kind: "move", index: i, start: p, orig: marks[i] };
       return;
     }
+    if (tool === "move") return;
     drawing.current = { kind: tool, points: [p], color };
   };
 
@@ -235,17 +272,19 @@ export function MarkupEditor({
         const dy = Math.min(1 - b.y2, Math.max(-b.y1, p[1] - d.start[1]));
         next = { ...o, points: o.points.map(([x, y]) => [x + dx, y + dy] as Pt) };
       } else {
-        // Stretch from the top-left corner of the mark's box.
-        const b = markBounds(o, size.w, size.h);
-        const sx = Math.max(0.1, (p[0] - b.x1) / Math.max(0.01, d.start[0] - b.x1));
-        const sy = Math.max(0.1, (p[1] - b.y1) / Math.max(0.01, d.start[1] - b.y1));
+        // Stretch from the opposite corner of the mark's box, which stays still.
+        const [ax, ay] = d.anchor ?? [0, 0];
+        const ratio = (now: number, was: number, a: number) =>
+          Math.abs(was - a) < 0.005 ? 1 : Math.max(0.1, (now - a) / (was - a));
+        const sx = ratio(p[0], d.start[0], ax);
+        const sy = ratio(p[1], d.start[1], ay);
         next =
           o.kind === "text"
             ? { ...o, size: Math.min(0.25, Math.max(0.02, (o.size ?? TEXT_SIZE) * sy)) }
             : {
                 ...o,
                 points: o.points.map(
-                  ([x, y]) => [clamp(b.x1 + (x - b.x1) * sx), clamp(b.y1 + (y - b.y1) * sy)] as Pt,
+                  ([x, y]) => [clamp(ax + (x - ax) * sx), clamp(ay + (y - ay) * sy)] as Pt,
                 ),
               };
       }
@@ -266,6 +305,8 @@ export function MarkupEditor({
     if (!m || m.points.length < 2) return paint();
     const b = markBounds(m);
     if (b.x2 - b.x1 < 0.01 && b.y2 - b.y1 < 0.01) return paint();
+    // The new shape stays picked, so it can be moved or resized straight away.
+    setPicked(marks.length);
     setMarks((p) => [...p, m]);
   };
 
@@ -287,7 +328,7 @@ export function MarkupEditor({
   // Changing colour while a mark is picked recolours it.
   const pickColor = (c: string) => {
     setColor(c);
-    if (tool === "move" && picked !== null)
+    if (picked !== null)
       setMarks((ms) => ms.map((m, i) => (i === picked ? { ...m, color: c } : m)));
   };
 
@@ -403,7 +444,7 @@ export function MarkupEditor({
               aria-pressed={color === c}
             />
           ))}
-          {tool === "move" && picked !== null && (
+          {picked !== null && marks[picked] && (
             <Button
               type="button"
               variant="ghost"
@@ -422,7 +463,6 @@ export function MarkupEditor({
               type="button"
               onClick={() => {
                 setTool(t);
-                if (t !== "move") setPicked(null);
               }}
               className={cn(
                 "flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium",
@@ -437,10 +477,12 @@ export function MarkupEditor({
         </div>
         <p className="text-center text-[11px] text-white/60">
           {tool === "move"
-            ? "Tap a mark to pick it, drag to move, pull the blue dot to resize."
+            ? "Tap a mark to pick it, drag to move, pull a blue dot to resize."
             : tool === "text"
               ? "Tap where the text should go."
-              : "Drag on the photo to draw."}
+              : picked !== null && marks[picked]
+                ? "Drag the shape to move it, pull a blue dot to resize, or draw a new one."
+                : "Drag on the photo to draw."}
         </p>
       </div>
     </div>,

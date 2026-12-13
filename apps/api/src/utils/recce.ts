@@ -104,15 +104,18 @@ export function ddmmyyyy(d: Date): string {
   return `${String(ist.getUTCDate()).padStart(2, "0")}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}-${ist.getUTCFullYear()}`;
 }
 
-/** RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026 (no extension). */
+/**
+ * "RCE260042 Celekt Mobiles Hanumakonda" (no extension): recce number, store and area, with spaces
+ * (owner, 2026-12-13: simpler than the old RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026).
+ */
 export function reportBaseName(
   r: { recce_no: string | null; client_name: string; store_name: string; area_name: string; submitted_at: Date | null },
-  short?: string | null,
+  _short?: string | null,
 ): string {
-  return [r.recce_no || "DRAFT", clientShort(r.client_name, short), r.store_name, r.area_name, ddmmyyyy(r.submitted_at ?? new Date())]
-    .map(namePart)
+  return [r.recce_no || "DRAFT", r.store_name, r.area_name]
+    .map((p) => p.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().replace(/\s+/g, " ").slice(0, 60))
     .filter(Boolean)
-    .join("_");
+    .join(" ");
 }
 
 /* ------------------------------------------------------------------ photos */
