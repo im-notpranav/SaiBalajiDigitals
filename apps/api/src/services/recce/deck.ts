@@ -9,13 +9,13 @@
  *
  * Pages: store details + outside photo; inside photos; one page per work with a Before box (the
  * paster's marked photo) and an empty After box for the installation photo, which is a picture
- * box in the PPT; all works with totals; site notes when they do not fit; thank you + contacts.
+ * box in the PPT; all measurements with totals; site notes when they do not fit; thank you + contacts.
  *
  * Text that has to fit a cell is measured here with the Carlito font (the same widths as
  * Calibri), so the PPT and the PDF break lines in the same places.
  */
 import PDFDocument from "pdfkit";
-import { feetText, num } from "../../utils/recce";
+import { num } from "../../utils/recce";
 import { asset, type Photo, type ReportData } from "./report-data";
 
 /* ------------------------------------------------------------------ page and brand */
@@ -366,7 +366,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         ["Store manager", d.store_manager.name || d.store_manager.phone ? person(d.store_manager) : "–"],
         ["Client CSM", person(d.csm)],
         ["Recce by", person(d.recce_by)],
-        ["Works", `${N} works  ·  ${num(d.total_qty)} pieces  ·  ${d.total_sft.toFixed(2)} SFT`],
+        ["Measurements", `${N} measurements  ·  ${num(d.total_qty)} pieces`],
       ] as [string, string][]
     ).map(([k, v], i) => [
       { text: k, bold: true, color: C.ink, fill: i % 2 ? undefined : C.zebra },
@@ -431,13 +431,11 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       valign: "middle",
       pdfOnly: true,
     });
-    // Media, Height, Width, SFT, then the remark last (owner, 2026-12-12). The quantity rides in
-    // the SFT cell when there is more than one piece, since the SFT counts every piece.
-    // Across the whole page, under both boxes (owner chose this over "under Before only").
-    const colW = [2.6, 1.75, 1.75, 1.5, CW - 7.6];
-    const head = ["Media", "Height", "Width", "SFT", "Remark"];
+    // Media, Height (Inch), Width (Inch), Qty, Remarks: inches only, no feet and no SFT
+    // (owner, 2026-12-13). Across the whole page, under both boxes (owner, 2026-12-12).
+    const colW = [3.0, 1.6, 1.6, 0.9, CW - 7.1];
+    const head = ["Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"];
     const right = (j: number) => (j >= 1 && j <= 3 ? "right" : "left") as Align;
-    const size = (inches: number) => `${num(inches)} in · ${feetText(inches)}`;
     const t = table(
       LM,
       BEFORE_BOX.y + BEFORE_BOX.h + 0.22,
@@ -446,9 +444,9 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         head.map((h, j) => ({ text: h, bold: true, color: C.blueDark, fill: C.head, align: right(j) })),
         [
           { text: w.media, bold: true, color: C.ink },
-          { text: size(w.h), color: C.ink, align: "right" },
-          { text: size(w.w), color: C.ink, align: "right" },
-          { text: w.qty > 1 ? `${w.sft.toFixed(2)} (${w.qty} pcs)` : w.sft.toFixed(2), bold: true, color: C.blue, align: "right" },
+          { text: num(w.h), color: C.ink, align: "right" },
+          { text: num(w.w), color: C.ink, align: "right" },
+          { text: String(w.qty), bold: true, color: C.blue, align: "right" },
           { text: w.placement || "–", color: C.ink },
         ].map((c): Cell => c as Cell),
       ],
@@ -457,15 +455,15 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       2,
     );
     items.push(t);
-    pages.push({ layout: "work", title: `Work ${pad2(i + 1)} of ${pad2(N)}`, sub: `${w.media}  ·  ${d.store}, ${d.area}`, items });
+    pages.push({ layout: "work", title: `Measurement ${pad2(i + 1)} of ${pad2(N)}`, sub: `${w.media}  ·  ${d.store}, ${d.area}`, items });
   });
 
-  /* 4. all works, 10 rows a page, totals on the last */
-  // Same order as the work pages, remark last (owner, 2026-12-12); Qty stays for the totals.
-  const head = ["#", "Media", "Height (in)", "Width (in)", "Qty", "SFT", "Remark"].map(
-    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 5 ? "right" : "left" }),
+  /* 4. all measurements, 10 rows a page, totals on the last */
+  // Same columns as the measurement pages, no feet and no SFT (owner, 2026-12-13).
+  const head = ["#", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"].map(
+    (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 4 ? "right" : "left" }),
   );
-  const colW = [0.55, 4.0, 1.2, 1.2, 0.75, 1.05, CW - 8.75];
+  const colW = [0.55, 4.2, 1.45, 1.45, 0.75, CW - 8.4];
   const tablePages = Math.max(1, Math.ceil(N / TABLE_ROWS));
   let notesDone = !d.notes.trim();
   for (let pg = 0; pg < tablePages; pg++) {
@@ -478,7 +476,6 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         { text: num(w.h), fill, color: C.ink, align: "right" },
         { text: num(w.w), fill, color: C.ink, align: "right" },
         { text: String(w.qty), fill, color: C.ink, align: "right" },
-        { text: w.sft.toFixed(2), fill, color: C.ink, align: "right" },
         { text: w.placement || "–", fill, color: C.ink },
       ]);
     });
@@ -491,7 +488,6 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         { text: "", ...tot },
         { text: "", ...tot },
         { text: num(d.total_qty), ...tot, align: "right" },
-        { text: d.total_sft.toFixed(2), ...tot, align: "right" },
         { text: "", ...tot },
       ]);
     }
@@ -509,8 +505,8 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
     }
     pages.push({
       layout: "plain",
-      title: pg ? "All works (continued)" : "All works",
-      sub: `${N} works  ·  ${num(d.total_qty)} pieces  ·  ${d.total_sft.toFixed(2)} SFT in total`,
+      title: pg ? "All measurements (continued)" : "All measurements",
+      sub: `${N} measurements  ·  ${num(d.total_qty)} pieces in total`,
       items,
     });
   }
@@ -622,39 +618,38 @@ const headCells = (labels: string[], rightFrom: number, rightTo = Infinity): Cel
  * client, every recce, then every work. No photos, so it stays small enough to email.
  */
 export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
-  const sftOfAll = (ws: { sft: number }[]) => Math.round(ws.reduce((a, w) => a + w.sft, 0) * 100) / 100;
+  // No SFT and no feet in the PDF (owner, 2026-12-13); the monthly Excel still has them.
   const allWorks = recces.flatMap((r) => r.works.map((w) => ({ ...w, r })));
-  const sub = `${recces.length} recces  ·  ${allWorks.length} works  ·  ${sftOfAll(allWorks).toFixed(2)} SFT`;
+  const qtyAll = allWorks.reduce((a, w) => a + w.qty, 0);
+  const sub = `${recces.length} recces  ·  ${allWorks.length} measurements  ·  ${num(qtyAll)} pieces`;
   const ink = (text: string, align?: Align): Cell => ({ text, color: C.ink, align });
   const totalRow = (cells: string[], rightFrom: number, rightTo = Infinity): Cell[] =>
     cells.map((t, i) => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= rightFrom && i < rightTo ? "right" : "left" }));
 
-  const byClient = new Map<string, { recces: number; works: number; qty: number; sft: number }>();
+  const byClient = new Map<string, { recces: number; works: number; qty: number }>();
   for (const r of recces) {
-    const m = byClient.get(r.client) ?? { recces: 0, works: 0, qty: 0, sft: 0 };
+    const m = byClient.get(r.client) ?? { recces: 0, works: 0, qty: 0 };
     m.recces += 1;
     m.works += r.works.length;
     m.qty += r.works.reduce((a, w) => a + w.qty, 0);
-    m.sft = Math.round((m.sft + sftOfAll(r.works)) * 100) / 100;
     byClient.set(r.client, m);
   }
-  const clients = [...byClient.entries()].sort((a, b) => b[1].sft - a[1].sft);
-  const qtyAll = allWorks.reduce((a, w) => a + w.qty, 0);
+  const clients = [...byClient.entries()].sort((a, b) => b[1].qty - a[1].qty || a[0].localeCompare(b[0]));
 
   const pages: Page[] = [
     ...pagedTable(
       `Recces · ${month}`,
       sub,
-      headCells(["Client", "Recces", "Works", "Pieces", "SFT"], 1),
-      [6.733, 1.4, 1.4, 1.4, 1.4],
-      clients.map(([name, m]) => [ink(name), ink(String(m.recces), "right"), ink(String(m.works), "right"), ink(num(m.qty), "right"), ink(m.sft.toFixed(2), "right")]),
-      totalRow(["Total", String(recces.length), String(allWorks.length), num(qtyAll), sftOfAll(allWorks).toFixed(2)], 1),
+      headCells(["Client", "Recces", "Measurements", "Pieces"], 1),
+      [7.333, 1.6, 1.8, 1.6],
+      clients.map(([name, m]) => [ink(name), ink(String(m.recces), "right"), ink(String(m.works), "right"), ink(num(m.qty), "right")]),
+      totalRow(["Total", String(recces.length), String(allWorks.length), num(qtyAll)], 1),
     ),
     ...pagedTable(
       "All recces",
       sub,
-      headCells(["Recce No", "Date", "Client", "Store, area", "Recce by", "Works", "SFT"], 5),
-      [1.35, 1.25, 2.6, 3.433, 2.0, 0.85, 0.85],
+      headCells(["Recce No", "Date", "Client", "Store, area", "Recce by", "Measurements", "Pieces"], 5),
+      [1.35, 1.25, 2.95, 2.633, 1.75, 1.5, 0.9],
       recces.map((r) => [
         ink(r.recce_no),
         ink(r.date),
@@ -662,15 +657,15 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
         ink(`${r.store}, ${r.area}`),
         ink(r.recce_by),
         ink(String(r.works.length), "right"),
-        ink(sftOfAll(r.works).toFixed(2), "right"),
+        ink(num(r.works.reduce((a, w) => a + w.qty, 0)), "right"),
       ]),
     ),
     ...pagedTable(
-      "All works",
+      "All measurements",
       sub,
-      // Same order as the work pages, remark last (owner, 2026-12-12).
-      headCells(["Recce No", "Store", "Media", "Height (in)", "Width (in)", "Qty", "SFT", "Remark"], 3, 7),
-      [1.35, 2.0, 2.6, 1.05, 1.05, 0.6, 0.8, CW - 9.45],
+      // Same columns as the measurement pages, remarks last (owner, 2026-12-13).
+      headCells(["Recce No", "Store", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"], 3, 6),
+      [1.35, 2.0, 2.8, 1.3, 1.3, 0.6, CW - 9.35],
       allWorks.map((w) => [
         ink(w.r.recce_no),
         ink(w.r.store),
@@ -678,10 +673,9 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
         ink(num(w.h), "right"),
         ink(num(w.w), "right"),
         ink(String(w.qty), "right"),
-        ink(w.sft.toFixed(2), "right"),
         ink(w.placement || "–"),
       ]),
-      totalRow(["Total", "", "", "", "", num(qtyAll), sftOfAll(allWorks).toFixed(2), ""], 3, 7),
+      totalRow(["Total", "", "", "", "", num(qtyAll), ""], 3, 6),
     ),
   ];
   return { footer: `Recce summary  ·  ${month}`, pages };

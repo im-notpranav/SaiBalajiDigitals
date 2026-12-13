@@ -6,14 +6,14 @@ only for comparison.
 
 Samples (dummy data, real layout):
 
-- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pptx`: 16:9, 8 slides (2 + one per work + all works + contact page)
+- `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pptx`: 16:9, 8 slides (2 + one per measurement + all measurements + contact page)
 - `samples/RCE260042_OPPO_Celekt-Mobiles_Hanumakonda_12-12-2026.pdf`: the same 8 pages as a PDF
 - `samples/v1/`, `samples/v2/`: earlier versions, kept for comparison.
   - v1 review: pages looked forced (text placed on top of the theme pictures).
   - v2 review: the navy cover and closing pages were too dark, "what happens next" on the last page was not needed, and there were too many pages.
   - Round 2 (plain A4 PDF + separate PPT) was replaced on 12-12-2026: the owner asked for the PDF to be the PPT converted, with a bigger logo, brand lines and a watermark.
 
-Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per page with a Before and an After box. Sizes and SFT are shown, rates and amounts are not.
+Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per page with a Before and an After box. Sizes are shown in inches only; feet, SFT, rates and amounts are not (13-12-2026).
 
 ## Brand frame (every page)
 
@@ -32,11 +32,11 @@ In the PPT the frame sits on the slide layouts, so the CSM can edit a slide with
 
 | Page | Content |
 |---|---|
-| 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, works) with an "Open in Google Maps" link, and the outside photo. |
+| 1. Store details | Details table (recce number, date, client, store, area, address, location, store manager, client CSM, recce by, measurements). For a client with no CSM of its own (its CSM is "Sai Balaji Digitals"), the Admin picked in Settings stands in as the client CSM and gets the new-recce alert (13-12-2026). with an "Open in Google Maps" link, and the outside photo. |
 | 2. Inside the store | Inside 1 and Inside 2 side by side. |
-| 3 onward. One page per work | "Work NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, across the page, the media details in this order: media, height, width (each in inches and feet), SFT (with "(2 pcs)" when there is more than one piece), and the remark last. In the PPT the After box is a picture box: click its icon to add the photo. |
-| All works | Table of every work (#, media, height, width, qty, SFT, remark last), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
-| Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM. Under them, "Follow us" and round linked icons for Instagram, X, LinkedIn, YouTube and Facebook (links set in Settings, defaults from saibalajidigitals.com; an empty link hides its icon; clicking an icon opens the page in the PDF and the PPT). |
+| 3 onward. One page per work | "Measurement NN of NN". Two boxes of the same size: **Before work** (the paster's marked photo) and **After work** (empty, for the installation photo). Under them, across the page, the media details in this order: Media, Height (Inch), Width (Inch), Qty, Remarks. No feet and no SFT. In the PPT the After box is a picture box: click its icon to add the photo. |
+| All measurements | Table of every work (#, Media, Height (Inch), Width (Inch), Qty, Remarks; no SFT), 10 rows a page, totals on the last. Site notes under it, or on their own page when long. |
+| Last. Contact us | "Thank you for choosing Sai Balaji Digitals Pvt Ltd" and the contact details the Admin sets in Settings (company, phone, email, website, address; empty ones are left out), plus the client's CSM (or the stand-in Admin). Under them, "Follow us" and round linked icons for Instagram, X, LinkedIn, YouTube and Facebook (links set in Settings, defaults from saibalajidigitals.com; an empty link hides its icon; clicking an icon opens the page in the PDF and the PPT). |
 
 Photos are never cropped or rotated; they keep their own shape inside their box.
 
@@ -111,7 +111,7 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
 
 ## SFT
 
-`SFT = Width (in) x Height (in) / 144 x Qty`, rounded to 2 decimals. This is the same rule as the order line items.
+`SFT = Width (in) x Height (in) / 144 x Qty`, rounded to 2 decimals. This is the same rule as the order line items. It is kept in the Excel exports and the app, not in the PDF or PPT.
 
 ## Learned from the old Recce app (videos of 10-12-2026)
 

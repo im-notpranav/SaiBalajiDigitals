@@ -55,6 +55,7 @@ import {
   fetchRecces,
   linkRecceOrder,
   saveRecceContacts,
+  saveRecceHouseAdmin,
   saveRecceSettings,
   type RecceContacts,
   type RecceSocial,
@@ -718,6 +719,63 @@ const NO_SOCIAL: RecceSocial = { instagram: "", x: "", linkedin: "", youtube: ""
 /** Empty, or a link the server will accept ("instagram.com/x" gets https:// added there). */
 const socialOk = (v: string) => v.trim() === "" || /^(https?:\/\/)?[^\s.]+\.\S+$/i.test(v.trim());
 
+/**
+ * The Admin who stands in for the CSM when the client has none of its own, such as clients
+ * whose CSM is "Sai Balaji Digitals" (owner, 2026-12-13). Saves as soon as it is picked.
+ */
+export function RecceHouseAdminCard() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["recce-settings"], queryFn: fetchRecceSettings });
+  const save = useMutation({
+    mutationFn: (id: number) => saveRecceHouseAdmin(id),
+    onSuccess: () => {
+      toast.success("Saved. New recce PDFs and PPTs will show this person.");
+      qc.invalidateQueries({ queryKey: ["recce-settings"] });
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  const current = data?.house_admin_id ?? 0;
+  const admins = data?.admins ?? [];
+  return (
+    <div className="surface-panel p-6">
+      <h3 className="mb-1 text-sm font-semibold">Recce contact for clients without a CSM</h3>
+      <p className="mb-4 text-xs text-muted-foreground">
+        For clients whose CSM is &ldquo;Sai Balaji Digitals&rdquo; (no CSM of their own), this Admin
+        is shown as the client&rsquo;s CSM in the recce PDF and PPT, and is told when a recce is
+        submitted.
+      </p>
+      <Label htmlFor="recce-house-admin" className="mb-1.5 block">
+        Admin
+      </Label>
+      <Select
+        value={String(current)}
+        disabled={!data || save.isPending}
+        onValueChange={(v) => {
+          const id = Number(v);
+          if (id !== current) save.mutate(id);
+        }}
+      >
+        <SelectTrigger id="recce-house-admin" className="h-10 sm:w-72">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="0">Nobody (leave it out)</SelectItem>
+          {admins.map((a) => (
+            <SelectItem key={a.id} value={String(a.id)}>
+              {a.name}
+            </SelectItem>
+          ))}
+          {current > 0 && !admins.some((a) => a.id === current) && (
+            <SelectItem value={String(current)} disabled>
+              No longer an active Admin
+            </SelectItem>
+          )}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 export function RecceContactsCard() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["recce-settings"], queryFn: fetchRecceSettings });
@@ -768,7 +826,8 @@ export function RecceContactsCard() {
       <h3 className="mb-1 text-sm font-semibold">Recce report contact details</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         Shown on the &ldquo;Thank you&rdquo; page at the end of every recce PDF and PPT. Empty
-        fields are left off the page. The client&rsquo;s CSM is added by itself.
+        fields are left off the page. The client&rsquo;s CSM (or, for clients without one, the Admin
+        picked below) is added by itself.
       </p>
       <form
         className="grid gap-3"

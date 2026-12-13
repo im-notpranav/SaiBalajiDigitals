@@ -261,9 +261,14 @@ export interface RecceSettings {
   copy_email: string;
   contacts: RecceContacts;
   social: RecceSocial;
+  /** The Admin standing in for the CSM on clients with none of their own; 0 = nobody. */
+  house_admin_id: number;
+  admins: { id: number; name: string }[];
 }
 export const fetchRecceSettings = () => apiFetch<RecceSettings>("/recces/settings");
 export const saveRecceSettings = (copy_email: string) =>
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { copy_email } });
 export const saveRecceContacts = (contacts: RecceContacts, social: RecceSocial) =>
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { contacts, social } });
+export const saveRecceHouseAdmin = (house_admin_id: number) =>
+  apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { house_admin_id } });

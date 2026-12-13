@@ -5,6 +5,7 @@ import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 import { KEEP_DAYS, purgeRecceMedia, recceQueueIdle } from "../../src/services/recce/job";
 import { monthReport, previousIstMonth, sendMonthlyRecces } from "../../src/services/recce/monthly";
 import * as email from "../../src/services/email.service";
+import { loadReportData } from "../../src/services/recce/report-data";
 import { jpegSize, missingForSubmit, reportBaseName, sftOf } from "../../src/utils/recce";
 
 /**
@@ -304,6 +305,32 @@ describe("office: who sees, link, export, settings", () => {
     expect(pdf.status).toBe(200);
     expect(pdf.body.toString("latin1")).toContain("https://instagram.com/sbd");
     await as(admin).put("/api/recces/settings").send({ social: start.social });
+  });
+
+  it("puts the Admin picked in Settings in the CSM's place for a client with no CSM", async () => {
+    const start = (await as(admin).get("/api/recces/settings")).body;
+    expect(start.house_admin_id).toBe(0);
+    expect(start.admins.some((a: { id: number }) => a.id === admin.id)).toBe(true);
+    expect((await as(csm).put("/api/recces/settings").send({ house_admin_id: admin.id })).status).toBe(403);
+    // Only an active Admin may be picked.
+    expect((await as(admin).put("/api/recces/settings").send({ house_admin_id: csm.id })).status).toBe(400);
+    expect((await as(admin).put("/api/recces/settings").send({ house_admin_id: "x" })).status).toBe(400);
+    const ok = await as(admin).put("/api/recces/settings").send({ house_admin_id: admin.id });
+    expect(ok.status).toBe(200);
+    expect(ok.body.house_admin_id).toBe(admin.id);
+    const me = await prisma.user.findUniqueOrThrow({ where: { id: admin.id }, select: { name: true } });
+    // The client's own CSM still wins.
+    expect((await loadReportData(id)).csm?.name).not.toBe(me.name);
+    // A client with no CSM of its own (CSM "Sai Balaji Digitals") gets the picked Admin.
+    await prisma.client.update({ where: { id: clientId }, data: { csm_user_id: null } });
+    try {
+      expect((await loadReportData(id)).csm?.name).toBe(me.name);
+      await as(admin).put("/api/recces/settings").send({ house_admin_id: 0 });
+      expect((await loadReportData(id)).csm).toBeNull();
+    } finally {
+      await prisma.client.update({ where: { id: clientId }, data: { csm_user_id: csm.id } });
+      await as(admin).put("/api/recces/settings").send({ house_admin_id: 0 });
+    }
   });
 
   it("the Operations Head changes nothing", async () => {

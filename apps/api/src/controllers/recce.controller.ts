@@ -680,6 +680,13 @@ const recceSettings = async () => ({
   copy_email: await getSetting("recce_copy_email"),
   contacts: await getSetting("recce_contacts"),
   social: await getSetting("recce_social"),
+  // 0 = nobody. The Admin who stands in for the CSM on clients with none of their own.
+  house_admin_id: await getSetting("recce_house_admin"),
+  admins: await prisma.user.findMany({
+    where: { role: "ADMIN", is_active: true, deleted_at: null },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  }),
 });
 
 /** A social page link: empty, or a full https:// address ("instagram.com/x" gets https:// added). */
@@ -708,7 +715,7 @@ const contactsBody = z.object({
 /** Saves the hidden copy address, and/or the contact details and social links on the reports' last page. */
 export async function updateRecceSettings(req: Request, res: Response) {
   const body = req.body ?? {};
-  if (body.copy_email === undefined && body.contacts === undefined && body.social === undefined)
+  if (body.copy_email === undefined && body.contacts === undefined && body.social === undefined && body.house_admin_id === undefined)
     return fail(res, 400, "Nothing to save.");
   try {
     if (body.copy_email !== undefined) {
@@ -727,8 +734,15 @@ export async function updateRecceSettings(req: Request, res: Response) {
       if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the social links.");
       if (!(await setSetting("recce_social", parsed.data, req.user!.id))) return fail(res, 400, "Check the social links.");
     }
-    // Files already made today still carry the old last page: drop them, the next tap remakes them.
-    if (body.contacts !== undefined || body.social !== undefined) await prisma.recceFile.deleteMany({});
+    if (body.house_admin_id !== undefined) {
+      const id = body.house_admin_id === null ? 0 : body.house_admin_id;
+      if (!Number.isInteger(id) || id < 0) return fail(res, 400, "Pick an Admin, or nobody.");
+      if (id && !(await prisma.user.findFirst({ where: { id, role: "ADMIN", is_active: true, deleted_at: null }, select: { id: true } })))
+        return fail(res, 400, "That person is not an active Admin.");
+      await setSetting("recce_house_admin", id, req.user!.id);
+    }
+    // Files already made today still carry the old details: drop them, the next tap remakes them.
+    if (body.contacts !== undefined || body.social !== undefined || body.house_admin_id !== undefined) await prisma.recceFile.deleteMany({});
     res.json(await recceSettings());
   } catch (err) {
     serverError(res, "settings", err);

@@ -20,7 +20,7 @@ import { buildDeck } from "./deck";
 import { makePdf } from "./pdf";
 import { makePptx } from "./pptx";
 import { sendMonthlyRecces } from "./monthly";
-import { loadReportData } from "./report-data";
+import { houseAdmin, loadReportData } from "./report-data";
 
 export type ReportKind = "PDF" | "PPTX";
 
@@ -104,8 +104,10 @@ async function sendAfterSubmit(id: number) {
   });
   if (!r) return;
   const what = `${r.recce_no} · ${r.store_name}, ${r.area_name}`;
-  if (r.client?.csm_user_id && r.client.csm_user_id !== r.created_by) {
-    await notifyUser(r.client.csm_user_id, "New recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
+  // The client's CSM, or for a client with none (CSM "Sai Balaji Digitals") the Admin picked in Settings.
+  const owner = r.client?.csm_user_id ?? (await houseAdmin())?.id ?? null;
+  if (owner && owner !== r.created_by) {
+    await notifyUser(owner, "New recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
       () => {},
     );
   }

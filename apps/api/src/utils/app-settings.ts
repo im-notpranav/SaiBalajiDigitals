@@ -80,6 +80,15 @@ export const SETTINGS = {
       ),
   },
   /**
+   * The Admin who stands in for the CSM on recces of clients with no CSM of their own, such as
+   * those whose CSM is "Sai Balaji Digitals" (owner, 2026-12-13). Shown as the client's CSM in
+   * the PDF and PPT and told when such a recce is submitted. 0 means nobody.
+   */
+  recce_house_admin: {
+    default: 0 as number,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0,
+  },
+  /**
    * The last month ("2026-11") whose recces went to the hidden copy address (owner,
    * 2026-12-12). Kept by the server so the monthly email is sent once; not shown anywhere.
    */

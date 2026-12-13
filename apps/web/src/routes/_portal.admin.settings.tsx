@@ -17,7 +17,7 @@ import { useAuth } from "@/lib/auth-store";
 import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
-import { RecceContactsCard, RecceCopyEmailCard } from "@/components/recce/RecceOffice";
+import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -167,6 +167,7 @@ function SettingsPage() {
         <SheetLinkCard />
         {user?.role === "ADMIN" && <RecceCopyEmailCard />}
         {user?.role === "ADMIN" && <RecceContactsCard />}
+        {user?.role === "ADMIN" && <RecceHouseAdminCard />}
         {isSuper && <FyArchiveCard />}
       </div>
     </>

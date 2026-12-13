@@ -3,6 +3,7 @@
  */
 import path from "node:path";
 import { prisma } from "../../utils/prisma";
+import { getSetting } from "../../utils/app-settings";
 import { clientShort, readShot, reportBaseName, sftOf } from "../../utils/recce";
 
 /** Brand files (logos, icons, font), kept outside src so tsc leaves them alone. */
@@ -93,6 +94,18 @@ export function mediaTotals(works: { media: string; qty: number; sft: number }[]
   return [...map.values()].sort((a, b) => b.sft - a.sft);
 }
 
+/**
+ * The Admin picked in Settings to stand in for the CSM when the client has none of its own
+ * (an open client, such as one whose CSM is "Sai Balaji Digitals"). Null when none is picked
+ * or that person is no longer an active Admin.
+ */
+export async function houseAdmin(): Promise<{ id: number; name: string; phone: string } | null> {
+  const id = await getSetting("recce_house_admin");
+  if (!id) return null;
+  const u = await prisma.user.findFirst({ where: { id, role: "ADMIN", is_active: true, deleted_at: null }, select: { id: true, name: true, phone: true } });
+  return u ? { id: u.id, name: u.name, phone: u.phone ?? "" } : null;
+}
+
 /** Loads a submitted recce with its photo bytes. Throws when something it needs is missing. */
 export async function loadReportData(recceId: number): Promise<ReportData> {
   const r = await prisma.recce.findUniqueOrThrow({
@@ -130,7 +143,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     });
   }
   const { date_long, time } = istParts(r.submitted_at ?? new Date());
-  const csm = r.client?.csmUser;
+  const csm = r.client?.csmUser ?? (await houseAdmin());
   return {
     baseName: reportBaseName(r, r.client?.short_name),
     recce_no: r.recce_no ?? "DRAFT",
