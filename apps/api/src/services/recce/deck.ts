@@ -398,7 +398,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       const b = { x: LM, y: TOP + 0.1 + tableHeight(t) + 0.15, w: 2.75, h: 0.44 };
       items.push(
         { k: "rect", ...b, fill: C.blue },
-        { k: "image", x: b.x + 0.14, y: b.y + 0.09, w: 0.26, h: 0.26, path: asset("i_pin_w.png"), link: d.map_link },
+        { k: "image", x: b.x + 0.14, y: b.y + 0.09, w: 0.26, h: 0.26, path: asset("map_pin.png"), link: d.map_link },
         { k: "text", x: b.x + 0.5, y: b.y, w: b.w - 0.6, h: b.h, text: "Open in Google Maps", size: 13, bold: true, color: C.white, valign: "middle", link: d.map_link },
       );
     }

@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as xlsx from "xlsx";
 import path from "node:path";
@@ -80,6 +81,23 @@ describe("recce rules", () => {
     expect(reportBaseName({ recce_no: "RCE260001", client_name: "big bazaar", store_name: "A/B: C", area_name: "X", submitted_at: new Date("2026-12-12T06:12:00Z") })).toBe(
       "RCE260001 AB C X",
     );
+  });
+
+  it("uses only report pictures and fonts that are in git, so the server has them too", () => {
+    // 2026-12-14: the map button used an icon that was only on one PC, and every PDF/PPT failed
+    // on the server with a 500.
+    const root = path.resolve(__dirname, "../../../..");
+    let tracked: string;
+    try {
+      tracked = execSync("git ls-files apps/api/assets/recce", { cwd: root, encoding: "utf8" });
+    } catch {
+      return; // no git here (a copied build): nothing to compare
+    }
+    const src = ["deck.ts", "pdf.ts", "pptx.ts"].map((n) => readFileSync(path.join(root, "apps/api/src/services/recce", n), "utf8")).join("\n");
+    const used = [...src.matchAll(/asset\("([^"]+)"\)/g)].map((m) => m[1]);
+    used.push(...["instagram", "x", "linkedin", "youtube", "facebook"].map((k) => `social_${k}.png`));
+    expect(used.length).toBeGreaterThan(4);
+    for (const name of used) expect(tracked, `${name} is not in git`).toContain(`apps/api/assets/recce/${name}`);
   });
 
   it("lists what is missing before submit", () => {
