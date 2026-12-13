@@ -102,6 +102,7 @@ export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
         if (!img) return;
         doc.save();
         if (it.alpha != null) doc.opacity(it.alpha);
+        if (it.round) doc.circle((it.x + it.w / 2) * PT, (it.y + it.h / 2) * PT, (Math.min(it.w, it.h) / 2) * PT).clip();
         doc.image(img, it.x * PT, it.y * PT, { width: it.w * PT, height: it.h * PT });
         doc.restore();
         if (it.link) doc.link(it.x * PT, it.y * PT, it.w * PT, it.h * PT, it.link);

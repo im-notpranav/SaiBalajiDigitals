@@ -51,9 +51,14 @@ export const BG_LOGO = { size: 6.8, alpha: 0.1, centreY: 3.95 };
 export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: BG_LOGO.centreY - BG_LOGO.size / 2, w: BG_LOGO.size, h: BG_LOGO.size };
 /**
  * Small logo at the top right, centred on the two brand lines (1.17 and 1.26 in) like a badge: the
- * lines run into its round edge (owner, 2026-12-13). The badge is an opaque disc drawn after them.
+ * lines run into a blue outer ring and an orange inner ring around it, matching them (owner,
+ * 2026-12-14, picked from two previews). 1.2 in is the largest that stays clear of the photo
+ * boxes below (1.85 in). logo_top.png is solid (no see-through edge, which showed as a faint
+ * grey ring) and is cut round by the PDF and PPT themselves.
  */
-export const TOP_LOGO = { x: SW - LM - 1.0, y: 1.215 - 0.5, w: 1.0, h: 1.0 };
+const TOP_SIZE = 1.2;
+export const TOP_LOGO = { x: SW - LM - TOP_SIZE, y: 1.215 - TOP_SIZE / 2, w: TOP_SIZE, h: TOP_SIZE };
+export const TOP_LOGO_PATH = asset("logo_top.png");
 export const LOGO_PATH = asset("logo_badge.png");
 
 /** The After box on a work page; the PPT puts a picture box here on its work layout. */
@@ -119,6 +124,11 @@ export interface ImageItem {
   alpha?: number;
   /** Opens this address when the picture is clicked (PDF and PPT). */
   link?: string;
+  /**
+   * Cut to a circle by the PDF/PPT itself (a solid picture), so the edge is clean: a see-through
+   * picture edge showed as a faint grey ring (owner, 2026-12-14).
+   */
+  round?: boolean;
 }
 export interface Cell {
   text: string;
@@ -171,7 +181,7 @@ export function frameItems(footer: string): Item[] {
     // them, centred on them, so they run into its round edge (owner, 2026-12-13).
     { k: "line", x: 0, y: 1.17, w: SW, color: C.blue, pt: 4.5 },
     { k: "line", x: 0, y: 1.26, w: SW, color: C.orange, pt: 3 },
-    { k: "image", ...TOP_LOGO, path: LOGO_PATH },
+    { k: "image", ...TOP_LOGO, path: TOP_LOGO_PATH, round: true },
     // And above the footer.
     { k: "line", x: 0, y: 6.9, w: SW, color: C.orange, pt: 3 },
     { k: "line", x: 0, y: 6.99, w: SW, color: C.blue, pt: 4.5 },

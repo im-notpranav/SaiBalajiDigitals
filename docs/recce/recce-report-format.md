@@ -20,7 +20,7 @@ Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per
 Both files are drawn from one page plan (`apps/api/src/services/recce/deck.ts`), so they cannot drift apart.
 
 - The round SB logo, large and faint (10 %, picked by the owner from previews on 13-12-2026), in the middle of the page: 6.8 in on the 7.5 in page, its centre 3.95 in from the top. Size measured from the owner's reference slide (12-12-2026).
-- The page title in blue at the top left, a grey line under it, and the small round logo (1 in) at the top right, centred on the brand lines.
+- The page title in blue at the top left, a grey line under it, and the small round logo (1.2 in) at the top right, centred on the brand lines, inside a blue outer ring and an orange inner ring that the lines run into (14-12-2026).
 - Two brand lines (blue, then orange) straight across the page under the title, running into the small logo's round edge like a badge (13-12-2026), and two more (orange, then blue) above the footer, as on the company letterhead.
 - Footer: client, store, area and date at the left; a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the right; the page number.
 - Boxes and table rows are see-through, so the big logo stays visible behind them.

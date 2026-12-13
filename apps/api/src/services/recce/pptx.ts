@@ -43,7 +43,7 @@ function textOptions(it: TextItem): pptxgen.TextPropsOptions {
 function masterObject(it: Item): MasterObject | null {
   switch (it.k) {
     case "image":
-      return { image: { path: it.path, x: it.x, y: it.y, w: it.w, h: it.h, transparency: transparency(it.alpha) } as pptxgen.ImageProps };
+      return { image: { path: it.path, x: it.x, y: it.y, w: it.w, h: it.h, transparency: transparency(it.alpha), rounding: it.round } as pptxgen.ImageProps };
     case "line":
       return { line: { x: it.x, y: it.y, w: it.w, h: 0, line: { color: it.color, width: it.pt } } };
     case "text":
@@ -81,6 +81,7 @@ function draw(s: Slide, it: Item) {
           w: it.w,
           h: it.h,
           transparency: transparency(it.alpha),
+          rounding: it.round,
           ...(it.link ? { hyperlink: { url: it.link, tooltip: it.link } } : {}),
         } as pptxgen.ImageProps);
       return;
