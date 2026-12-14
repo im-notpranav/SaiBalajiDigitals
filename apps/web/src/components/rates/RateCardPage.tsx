@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Check, Download, FileSpreadsheet, Loader2, Pencil, Plus, Tags, Trash2, Upload, X } from "lucide-react";
+import { Check, ChevronsUpDown, Download, FileSpreadsheet, Loader2, Pencil, Plus, Tags, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -11,15 +11,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { ClientCombobox, MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
 import {
+  approveRateBatch,
   approveRateCard,
   createRateCard,
   deleteRateCard,
   downloadRateExport,
   downloadRateTemplate,
+  fetchRateCardClients,
   fetchRateCards,
   importRateCards,
+  rejectRateBatch,
   rejectRateCard,
   updateRateCard,
   type RateCard,
@@ -35,11 +40,22 @@ const STATUS_STYLE: Record<string, string> = {
   PENDING: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   ACTIVE: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   REJECTED: "bg-destructive/10 text-destructive",
+  REPLACED: "bg-muted text-muted-foreground",
 };
+
+/** A CSM's uploaded card still waiting: its rows share one batch. */
+interface WaitingBatch {
+  batch: string;
+  client: string;
+  by: string;
+  at: string;
+  rates: RateCard[];
+}
 
 /**
  * Rate cards: one rate per client and line item, from a date. The admin adds, edits, uploads
- * and approves; a CSM sees them and asks for new ones; the Operation Manager only looks.
+ * and approves; a CSM sees the clients they manage, asks for new rates and uploads a new card
+ * (it replaces the old one once the admin approves); the Operation Manager only looks.
  */
 export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
   const qc = useQueryClient();
@@ -56,16 +72,29 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
     queryFn: () => fetchRateCards({ client: client.trim() || undefined }),
   });
   const all = useMemo(() => data?.rates ?? [], [data]);
-  const waitingCount = all.filter((r) => r.status === "PENDING").length;
+  // Uploaded cards waiting are decided whole, so they show as one block each.
+  const batches = useMemo(() => {
+    const by = new Map<string, WaitingBatch>();
+    for (const r of all) {
+      if (r.status !== "PENDING" || !r.batch) continue;
+      const b = by.get(r.batch) ?? { batch: r.batch, client: r.client.name, by: r.creator?.name ?? "A CSM", at: r.created_at, rates: [] };
+      b.rates.push(r);
+      by.set(r.batch, b);
+    }
+    return [...by.values()].sort((a, b) => a.at.localeCompare(b.at));
+  }, [all]);
+  const singlesWaiting = all.filter((r) => r.status === "PENDING" && !r.batch);
+  const waitingCount = singlesWaiting.length + batches.length;
   const rows = useMemo(
     () =>
       view === "current"
         ? all.filter((r) => r.in_force || (r.status === "ACTIVE" && r.effective_from > today()))
         : view === "waiting"
-          ? all.filter((r) => r.status === "PENDING")
+          ? all.filter((r) => r.status === "PENDING" && !r.batch)
           : all,
     [all, view],
   );
+  const [decidingBatch, setDecidingBatch] = useState<{ batch: WaitingBatch; action: "approve" | "reject" } | null>(null);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["rate-cards"] });
@@ -88,7 +117,9 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         description={
           isAdmin
             ? "The agreed rate per client and line item. Order lines take the rate in force on the order date."
-            : "The agreed rate per client and line item. New rates you ask for go to the admin."
+            : mode === "csm"
+              ? "The agreed rate per line item for the clients you manage. New rates and uploaded cards go to the admin."
+              : "The agreed rate per client and line item."
         }
         crumbs={[{ label: isAdmin ? "Automated System" : "Orders" }, { label: "Rate Cards" }]}
         actions={
@@ -102,9 +133,9 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
               variant="outline"
               onClick={() => downloadRateExport(client.trim() || undefined).catch((e) => toast.error("Download failed", { description: friendlyError(e) }))}
             >
-              <Download className="mr-1.5 h-4 w-4" /> {client.trim() ? "Download client" : "Download all"}
+              <Download className="mr-1.5 h-4 w-4" /> {client.trim() ? "Download client" : isAdmin ? "Download all" : "Download my clients"}
             </Button>
-            {isAdmin && (
+            {mode !== "view" && (
               <Button variant="outline" onClick={() => setUploading(true)}>
                 <Upload className="mr-1.5 h-4 w-4" /> Upload
               </Button>
@@ -119,7 +150,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
             Client
           </Label>
           <div className="flex gap-2">
-            <ClientCombobox id="rc-client" value={client} onChange={setClient} className="h-9 flex-1" />
+            <RateClientPicker id="rc-client" value={client} onChange={setClient} className="h-9 flex-1" placeholder="All my clients" />
             {client && (
               <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => setClient("")} aria-label="Show every client">
                 <X className="h-4 w-4" />
@@ -149,17 +180,55 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         </div>
       </div>
 
+      {view === "waiting" && batches.length > 0 && (
+        <div className="mb-4 space-y-3">
+          {batches.map((b) => (
+            <div key={b.batch} className="surface-panel p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold">New rate card: {b.client}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {b.by} uploaded {b.rates.length} rate{b.rates.length === 1 ? "" : "s"} on {format(new Date(b.at), "dd MMM yyyy")}. Approving replaces the
+                    client&rsquo;s whole card; the old rates are kept as history.
+                  </p>
+                </div>
+                {isAdmin && (
+                  <div className="flex gap-1.5">
+                    <Button size="sm" className="h-8" onClick={() => setDecidingBatch({ batch: b, action: "approve" })}>
+                      <Check className="mr-1 h-3.5 w-3.5" /> Approve card
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-8" onClick={() => setDecidingBatch({ batch: b, action: "reject" })}>
+                      <X className="mr-1 h-3.5 w-3.5" /> Reject
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <ul className="mt-2 grid gap-x-6 gap-y-0.5 text-sm tabular-nums sm:grid-cols-2">
+                {b.rates.map((r) => (
+                  <li key={r.id} className="flex justify-between gap-2 border-b border-dashed py-0.5">
+                    <span className="truncate">{r.media.name}</span>
+                    <span className="shrink-0 font-medium">
+                      {inr(r.rate)} <span className="text-xs font-normal text-muted-foreground">from {format(new Date(r.effective_from), "dd MMM yy")}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
       {isLoading ? (
         <LoadingState />
       ) : error ? (
         <ErrorState error={error} onRetry={() => refetch()} />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !(view === "waiting" && batches.length > 0) ? (
         <EmptyState
           icon={Tags}
           title={view === "waiting" ? "Nothing waiting" : "No rates yet"}
           description={client ? `No rates for ${client} here.` : "Add a rate, or upload the rate card sheet."}
         />
-      ) : (
+      ) : rows.length === 0 ? null : (
         <div className="surface-panel overflow-x-auto">
           <Table>
             <TableHeader>
@@ -185,7 +254,15 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
                   <TableCell className="tabular-nums">{format(new Date(r.effective_from), "dd MMM yyyy")}</TableCell>
                   <TableCell>
                     <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", STATUS_STYLE[r.status])}>
-                      {r.status === "ACTIVE" ? (r.in_force ? "in force" : r.effective_from > today() ? "upcoming" : "replaced") : r.status.toLowerCase()}
+                      {r.status === "ACTIVE"
+                        ? r.in_force
+                          ? "in force"
+                          : r.effective_from > today()
+                            ? "upcoming"
+                            : "older"
+                        : r.status === "PENDING" && r.batch
+                          ? "in uploaded card"
+                          : r.status.toLowerCase()}
                     </span>
                     {r.decision_note && (
                       <div className="mt-0.5 max-w-[220px] truncate text-[11px] text-muted-foreground" title={r.decision_note}>
@@ -203,7 +280,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
                   </TableCell>
                   {mode !== "view" && (
                     <TableCell className="text-right">
-                      {isAdmin && r.status === "PENDING" ? (
+                      {isAdmin && r.status === "PENDING" && !r.batch ? (
                         <div className="flex justify-end gap-1.5">
                           <Button size="sm" className="h-7" onClick={() => setDeciding({ rate: r, action: "approve" })}>
                             <Check className="mr-1 h-3.5 w-3.5" /> Approve
@@ -242,7 +319,10 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
       {adding && <RateDialog isAdmin={isAdmin} initialClient={client} onClose={() => setAdding(false)} onSaved={refresh} />}
       {editing && <RateDialog isAdmin rate={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
       {deciding && <DecideRateDialog rate={deciding.rate} action={deciding.action} onClose={() => setDeciding(null)} onSaved={refresh} />}
-      {uploading && <UploadDialog onClose={() => setUploading(false)} onSaved={refresh} />}
+      {decidingBatch && (
+        <DecideBatchDialog batch={decidingBatch.batch} action={decidingBatch.action} onClose={() => setDecidingBatch(null)} onSaved={refresh} />
+      )}
+      {uploading && <UploadDialog isAdmin={isAdmin} onClose={() => setUploading(false)} onSaved={refresh} />}
     </>
   );
 }
@@ -297,7 +377,7 @@ function RateDialog({
             <>
               <div className="space-y-1.5">
                 <Label htmlFor="rate-client">Client *</Label>
-                <ClientCombobox id="rate-client" value={client} onChange={setClient} className="h-9" />
+                <RateClientPicker id="rate-client" value={client} onChange={setClient} className="h-9" placeholder="Pick the client" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rate-media">Line item *</Label>
@@ -392,7 +472,124 @@ function DecideRateDialog({ rate, action, onClose, onSaved }: { rate: RateCard; 
   );
 }
 
-function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+/**
+ * The clients this user may pick: a CSM the clients they manage (and the Sai Balaji Digitals
+ * companies), the admin every client. Blank means every one of them.
+ */
+function RateClientPicker({
+  id,
+  value,
+  onChange,
+  className,
+  placeholder,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  className?: string;
+  placeholder: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const { data, isLoading } = useQuery({ queryKey: ["rate-card-clients"], queryFn: fetchRateCardClients, staleTime: 60_000 });
+  const clients = data?.clients ?? [];
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} className={cn("w-full justify-between px-3 font-normal", className)}>
+          <span className={cn("block flex-1 truncate text-left", !value && "text-muted-foreground")}>{value || placeholder}</span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[var(--radix-popover-trigger-width)] min-w-[260px] p-0" align="start">
+        <Command>
+          <CommandInput placeholder="Search client" />
+          <CommandList>
+            {isLoading ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+              </div>
+            ) : clients.length === 0 ? (
+              <div className="px-3 py-4 text-center text-sm text-muted-foreground">No clients are assigned to you yet. Ask the admin.</div>
+            ) : (
+              <CommandGroup>
+                {clients.map((c) => (
+                  <CommandItem
+                    key={c.id}
+                    value={`${c.name} ${c.code ?? ""}`}
+                    onSelect={() => {
+                      onChange(c.name);
+                      setOpen(false);
+                    }}
+                  >
+                    <Check className={cn("mr-2 h-4 w-4 shrink-0", value === c.name ? "opacity-100" : "opacity-0")} />
+                    <span className="flex-1 truncate">{c.name}</span>
+                    <span className="ml-2 shrink-0 text-xs text-muted-foreground">{c.code ?? ""}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function DecideBatchDialog({ batch, action, onClose, onSaved }: { batch: WaitingBatch; action: "approve" | "reject"; onClose: () => void; onSaved: () => void }) {
+  const approve = action === "approve";
+  const [note, setNote] = useState("");
+  const decide = useMutation({
+    mutationFn: () => (approve ? approveRateBatch(batch.batch) : rejectRateBatch(batch.batch, note.trim())),
+    onSuccess: () => {
+      onSaved();
+      toast.success(approve ? `${batch.client}: new rate card live` : "Upload rejected", { description: `${batch.by} has been told.` });
+      onClose();
+    },
+    onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {approve ? "Approve" : "Reject"} the new rate card for {batch.client}
+          </DialogTitle>
+          <DialogDescription>
+            {approve
+              ? `Its ${batch.rates.length} rate${batch.rates.length === 1 ? "" : "s"} replace the client's whole card. The old rates are kept as history; lines already billed keep their rate.`
+              : "The client's current card stays as it is."}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!approve && note.trim().length < 3) return void toast.error("Say why it is rejected.");
+            decide.mutate();
+          }}
+        >
+          {!approve && (
+            <div className="space-y-1.5">
+              <Label htmlFor="batch-note">Why it is rejected *</Label>
+              <Textarea id="batch-note" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" variant={approve ? "default" : "destructive"} disabled={decide.isPending}>
+              {decide.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {approve ? "Approve card" : "Reject"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function UploadDialog({ isAdmin, onClose, onSaved }: { isAdmin: boolean; onClose: () => void; onSaved: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<RateImportResult | null>(null);
@@ -402,7 +599,8 @@ function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
       setResult(r);
       if (r.applied) {
         onSaved();
-        toast.success("Rate card uploaded", { description: `${r.added} added, ${r.updated} changed.` });
+        if (r.waiting) toast.success("Sent to the admin", { description: `${r.added} rate${r.added === 1 ? "" : "s"}. The old card stays until the admin approves.` });
+        else toast.success("Rate card replaced", { description: `${r.added} rate${r.added === 1 ? "" : "s"} live, ${r.replaced} old kept as history.` });
         onClose();
       }
     },
@@ -412,10 +610,11 @@ function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Upload the rate card</DialogTitle>
+          <DialogTitle>Upload a new rate card</DialogTitle>
           <DialogDescription>
-            Columns: Client, Line item, Rate, Effective from (blank means today). Each row adds a rate, or changes the one with the same client, line item and
-            date. Nothing is deleted.
+            Columns: Client, Line item, Rate, Effective from (blank means today). Each client in the sheet gets these rows as its whole new card; its old rates
+            are kept as history. Tip: download the client first, change it, upload it back.
+            {!isAdmin && " The admin approves it before it is used."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
@@ -444,8 +643,22 @@ function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
           <div className="space-y-2 text-sm">
             <p>
               <strong>{result.row_count}</strong> row{result.row_count === 1 ? "" : "s"} ready
-              {result.error_count > 0 && <span className="text-destructive">, {result.error_count} skipped</span>}.
+              {result.error_count > 0 && (
+                <span className="text-destructive">
+                  , {result.error_count} with problems. Fix them and pick the file again: nothing is saved while a row has a problem.
+                </span>
+              )}
             </p>
+            {result.clients.length > 0 && (
+              <ul className="rounded-lg border bg-muted/40 p-2 text-xs">
+                {result.clients.map((c) => (
+                  <li key={c.client}>
+                    <strong>{c.client}</strong>: {c.rows} new rate{c.rows === 1 ? "" : "s"}
+                    {c.replaces > 0 ? `, replacing ${c.replaces} current rate${c.replaces === 1 ? "" : "s"}` : ", no card yet"}
+                  </li>
+                ))}
+              </ul>
+            )}
             {result.errors.length > 0 && (
               <ul className="max-h-40 overflow-y-auto rounded-lg border bg-destructive/5 p-2 text-xs">
                 {result.errors.map((e) => (
@@ -470,8 +683,12 @@ function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!file || !result || result.row_count === 0 || run.isPending} onClick={() => file && run.mutate({ file, preview: false })}>
-            Save {result?.row_count ?? 0} row{result?.row_count === 1 ? "" : "s"}
+          <Button
+            disabled={!file || !result || result.row_count === 0 || result.error_count > 0 || run.isPending}
+            onClick={() => file && run.mutate({ file, preview: false })}
+          >
+            {isAdmin ? "Replace" : "Send"} {result?.row_count ?? 0} row{result?.row_count === 1 ? "" : "s"}
+            {isAdmin ? "" : " to the admin"}
           </Button>
         </DialogFooter>
       </DialogContent>

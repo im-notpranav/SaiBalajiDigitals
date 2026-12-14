@@ -1,6 +1,7 @@
 import { apiClient, apiDownload, apiFetch } from "./client";
 
-export type RateCardStatus = "PENDING" | "ACTIVE" | "REJECTED";
+/** REPLACED: retired by a newer uploaded card; kept as history. */
+export type RateCardStatus = "PENDING" | "ACTIVE" | "REJECTED" | "REPLACED";
 
 export interface RateCard {
   id: number;
@@ -14,6 +15,9 @@ export interface RateCard {
   decider: { id: number; name: string } | null;
   decided_at: string | null;
   decision_note: string | null;
+  /** Set on rows that came in with an uploaded card; a CSM's batch is approved whole. */
+  batch: string | null;
+  replaced_at: string | null;
   created_at: string;
   /** The entry that prices orders today for its client and line item. */
   in_force?: boolean;
@@ -21,12 +25,25 @@ export interface RateCard {
 
 export interface RateImportResult {
   applied: boolean;
+  /** A CSM's upload: saved, waiting for the admin. */
+  waiting: boolean;
   rows: { row: number; client: string; media: string; rate: number; effective_from: string }[];
   row_count: number;
+  /** Per client: new rates, and how many live rates the upload replaces. */
+  clients: { client: string; rows: number; replaces: number }[];
   errors: { row: number; message: string }[];
   error_count: number;
   added: number;
-  updated: number;
+  replaced: number;
+}
+
+/** A client this user may pick on the rate card page. */
+export interface RateCardClient {
+  id: number;
+  name: string;
+  code: string | null;
+  is_house: boolean;
+  csm: { id: number; name: string } | null;
 }
 
 const BASE = "/rate-cards";
@@ -38,6 +55,14 @@ export const fetchRateCards = (params: { client?: string; status?: RateCardStatu
   const s = q.toString();
   return apiFetch<{ rates: RateCard[] }>(`${BASE}${s ? `?${s}` : ""}`);
 };
+
+export const fetchRateCardClients = () => apiFetch<{ clients: RateCardClient[] }>(`${BASE}/clients`);
+
+export const approveRateBatch = (batch: string) =>
+  apiFetch<{ ok: true; rates: number; replaced: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/approve`, { method: "POST", data: {} });
+
+export const rejectRateBatch = (batch: string, note: string) =>
+  apiFetch<{ ok: true; rates: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/reject`, { method: "POST", data: { note } });
 
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 

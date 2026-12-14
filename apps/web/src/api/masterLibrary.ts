@@ -36,6 +36,14 @@ export interface MasterEntry {
   /** Clients only. */
   code?: string | null;
   short_name?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  /** A Sai Balaji Digitals company: every CSM manages its rate card. */
+  is_house?: boolean;
+  /** Clients only: new-client fields still empty (older clients came from the sheet without them). */
+  details_missing?: string[];
+  /** Clients only: no CSM and not a house company, so the admin should assign one. */
+  needs_csm?: boolean;
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;
@@ -74,6 +82,9 @@ export interface MasterEntryInput {
   district?: string | null;
   is_active?: boolean;
   short_name?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  is_house?: boolean;
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;

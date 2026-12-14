@@ -21,14 +21,54 @@ const district = z.preprocess(
 const opt = (max: number) =>
   z.preprocess((v) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") || null : v), z.string().max(max, `Up to ${max} letters.`).nullable()).optional();
 
+/** A GSTIN: 2-digit state, PAN, entity number, Z, check character. Kept in capitals. */
+export const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const gstin = z
+  .preprocess(
+    (v) => (typeof v === "string" ? v.replace(/\s+/g, "").toUpperCase() || null : v),
+    z.string().regex(GSTIN_PATTERN, "GSTIN must be 15 characters, like 36ABCDE1234F1Z5.").nullable(),
+  )
+  .optional();
+
 /** A client's contact details, from the client sheet. */
 const clientDetails = {
   short_name: opt(100),
+  address: opt(500),
+  gstin,
   contact_person: opt(100),
   contact_number: opt(30),
   email: opt(200),
   csm_name: opt(100),
 };
+
+/**
+ * What a new client must carry (2026-12-14): full name, short name, address, GSTIN, contact
+ * person, phone and email. Older clients from the sheet may lack them; this runs on create only.
+ * Returns the first problem in words, or null.
+ */
+export function newClientProblem(d: {
+  short_name?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  contact_person?: string | null;
+  contact_number?: string | null;
+  email?: string | null;
+}): string | null {
+  const need: [keyof typeof d, string][] = [
+    ["short_name", "short name"],
+    ["address", "address"],
+    ["gstin", "GSTIN"],
+    ["contact_person", "contact person's name"],
+    ["contact_number", "phone number"],
+    ["email", "email"],
+  ];
+  const missing = need.filter(([k]) => !String(d[k] ?? "").trim()).map(([, label]) => label);
+  if (missing.length) return `A new client needs its ${missing.join(", ")}.`;
+  const digits = String(d.contact_number).replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 12) return "The phone number needs 10 digits (or 11–12 with the code).";
+  if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(d.email).trim())) return "Give one valid email address.";
+  return null;
+}
 
 export const masterKindSchema = z.enum(["CLIENT", "MEDIA", "LOCATION"]);
 export const localitySchema = z.enum(["LOCAL", "NON_LOCAL"]);
@@ -46,6 +86,8 @@ export const clientEntrySchema = z.object({
   payment_block_days: z.number().int().min(0).max(3650).optional(),
   /** Days after the billing date a bill falls due (D15). */
   credit_days: z.number().int().min(0).max(365).optional(),
+  /** A Sai Balaji Digitals company: every CSM manages its rate card. */
+  is_house: z.boolean().optional(),
 });
 
 export const mediaEntrySchema = z.object({

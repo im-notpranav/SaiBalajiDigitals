@@ -19,7 +19,7 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
-import { DetailFields, detailsBody, detailsOf, emailBad, creditDaysBad, type Details } from "./DetailFields";
+import { DetailFields, clientDetailsOk, clientMissing, detailsBody, detailsOf, emailBad, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
 
@@ -95,8 +95,18 @@ export function EntryDialog({
     onError: (err) => toast.error(errorText(err, "Could not save")),
   });
 
+  // A new client needs every detail (2026-12-14); an older one may be saved as it is.
+  const required = kind === "CLIENT" && !entry;
+  const missing = required ? clientMissing(form.details) : [];
   const canSave =
-    !!name && !clash && !codeBad && !emailBad(form.details) && !creditDaysBad(form.details) && (kind !== "LOCATION" || !!form.locality) && !save.isPending;
+    !!name &&
+    !clash &&
+    !codeBad &&
+    !emailBad(form.details) &&
+    (kind !== "CLIENT" || clientDetailsOk(form.details, required)) &&
+    !creditDaysBad(form.details) &&
+    (kind !== "LOCATION" || !!form.locality) &&
+    !save.isPending;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -164,7 +174,10 @@ export function EntryDialog({
             </div>
           )}
 
-          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners />
+          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners required={required} />
+          {required && missing.length > 0 && (
+            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}. The client gets its SBD number when saved.</p>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

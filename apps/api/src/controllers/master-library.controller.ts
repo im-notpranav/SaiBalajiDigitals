@@ -35,6 +35,7 @@ import {
   requestDetailsSchema,
   notSameSchema,
   rejectRequestSchema,
+  newClientProblem,
 } from "../utils/validators-master";
 
 /**
@@ -128,6 +129,9 @@ const CLIENT_SELECT = {
   contact_person: true,
   contact_number: true,
   email: true,
+  address: true,
+  gstin: true,
+  is_house: true,
   csm_name: true,
   csm_user_id: true,
   backup_csm_user_id: true,
@@ -160,7 +164,7 @@ async function nextClientCodes(db: Db, count: number, taken: Iterable<string> = 
   return out;
 }
 
-const CLIENT_EXTRA = ["short_name", "contact_person", "contact_number", "email", "csm_name"] as const;
+const CLIENT_EXTRA = ["short_name", "address", "gstin", "contact_person", "contact_number", "email", "csm_name"] as const;
 /** The client columns a body carries (undefined when not given, so an edit leaves the rest). */
 const clientExtras = (d: Record<string, unknown>) =>
   Object.fromEntries(CLIENT_EXTRA.filter((k) => d[k] !== undefined).map((k) => [k, (d[k] as string | null) ?? null]));
@@ -304,7 +308,21 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   return out;
 }
 
+/** The new-client fields a saved client still lacks (older clients came from the sheet without them). */
+const CLIENT_NEEDS = ["short_name", "address", "gstin", "contact_person", "contact_number", "email"] as const;
+
 function present(e: Entry, uses: Uses) {
+  if ("csm_user_id" in e) {
+    const c = e as unknown as Record<string, unknown> & { csm_user_id: number | null; is_house: boolean };
+    return {
+      ...e,
+      usage: total(uses),
+      uses,
+      details_missing: CLIENT_NEEDS.filter((k) => !String(c[k] ?? "").trim()),
+      // No CSM and not a Sai Balaji Digitals company: the admin should assign one.
+      needs_csm: !c.csm_user_id && !c.is_house,
+    };
+  }
   return { ...e, usage: total(uses), uses };
 }
 
@@ -403,6 +421,7 @@ type EntryInput = {
   credit_days?: number;
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
+  is_house?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
@@ -411,7 +430,15 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
     const code = d.code || (await nextClientCodes(tx, 1))[0]!;
     const owners = await resolveCsmIds(tx, d);
     return tx.client.create({
-      data: { name: d.name, code, is_active, ...clientExtras(d), ...owners, ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}) },
+      data: {
+        name: d.name,
+        code,
+        is_active,
+        ...clientExtras(d),
+        ...owners,
+        ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}),
+        ...(d.is_house !== undefined ? { is_house: d.is_house } : {}),
+      },
       select: CLIENT_SELECT,
     });
   }
@@ -442,7 +469,11 @@ export const createMasterEntry = async (req: Request, res: Response) => {
     const user = req.user!;
     const entry = await withAudit(user.id, async (tx) => {
       assertNameFree(await loadEntries(tx, kind), d.name);
-      if (kind === "CLIENT") await assertCodeFree(tx, d.code);
+      if (kind === "CLIENT") {
+        const problem = newClientProblem(d);
+        if (problem) throw new HttpError(400, problem);
+        await assertCodeFree(tx, d.code);
+      }
       const created = await createEntry(tx, kind, { ...d, needs_confirmation: false });
       await audit(tx, user, kind, created.id, "INSERT", null, snapshot(created));
       return created;
@@ -492,6 +523,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             pending_block_days: d.pending_block_days,
             payment_block_days: d.payment_block_days,
             credit_days: d.credit_days,
+            is_house: d.is_house,
           },
           select: CLIENT_SELECT,
         });
@@ -683,7 +715,7 @@ export const masterExport = async (_req: Request, res: Response) => {
   try {
     const [clients, media, locations] = await Promise.all([
       prisma.client.findMany({
-        select: { name: true, code: true, is_active: true, short_name: true, contact_person: true, contact_number: true, email: true, csm_name: true },
+        select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
       prisma.media.findMany({ select: { name: true, is_active: true, defaultMachine: { select: { name: true } } } }),
       prisma.area.findMany({ select: { name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true } }),
@@ -845,6 +877,10 @@ export const createNameRequest = async (req: Request, res: Response) => {
     const user = req.user!;
     const details = requestDetailsSchema.safeParse(parsed.data.details ?? {});
     if (!details.success) return badInput(res, details.error);
+    if (kind === "CLIENT") {
+      const problem = newClientProblem(details.data);
+      if (problem) return res.status(400).json({ message: problem });
+    }
 
     const match = matchOf(await loadEntries(prisma, kind), name);
     // An archived name may be asked for: approving it brings it back.
@@ -935,6 +971,17 @@ export const approveNameRequest = async (req: Request, res: Response) => {
         const asked = requestDetailsSchema.safeParse(request.details ?? {});
         const base = asked.success ? asked.data : {};
         const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? d[k] : (base as Record<string, unknown>)[k as string]);
+        if (kind === "CLIENT") {
+          const problem = newClientProblem({
+            short_name: pick("short_name") as string | null,
+            address: pick("address") as string | null,
+            gstin: pick("gstin") as string | null,
+            contact_person: pick("contact_person") as string | null,
+            contact_number: pick("contact_number") as string | null,
+            email: pick("email") as string | null,
+          });
+          if (problem) throw new HttpError(400, problem);
+        }
         entry = await createEntry(tx, kind, {
           name,
           code: d.code,
@@ -943,6 +990,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           state: pick("state") as string | null | undefined,
           default_machine_id: pick("machine_id") as number | null | undefined,
           short_name: pick("short_name") as string | null | undefined,
+          address: pick("address") as string | null | undefined,
+          gstin: pick("gstin") as string | null | undefined,
           contact_person: pick("contact_person") as string | null | undefined,
           contact_number: pick("contact_number") as string | null | undefined,
           email: pick("email") as string | null | undefined,

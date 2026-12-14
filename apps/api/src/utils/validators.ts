@@ -95,6 +95,8 @@ export const createOrderSchema = z.object({
   /** Optional free remark the CSM adds to the order (not a closing remark). */
   order_remark: z.string().trim().max(1000).optional().nullable(),
   stores: z.array(createOrderStoreSchema).min(1).max(50),
+  /** Line items whose typed rate should also go on the client's rate card ("Update rate card"). */
+  rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
 })
   .refine(remarksTextRefine, { message: "A reason is required for this remark type.", path: ["remarks_other_text"] })
   .refine(uniqueStores, uniqueStoresConfig);
@@ -137,6 +139,8 @@ export const updateOrderSchema = z.object({
   remarks: remarkEnum.optional().nullable(),
   remarks_other_text: z.string().max(500).optional().nullable(),
   items: z.array(updateOrderItemSchema).min(1),
+  /** Line items whose typed rate should also go on the client's rate card ("Update rate card"). */
+  rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
 }).refine(remarksTextRefine, { message: "A reason is required for this remark type.", path: ["remarks_other_text"] });
 
 /**

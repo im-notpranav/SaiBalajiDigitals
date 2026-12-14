@@ -9,6 +9,7 @@ import { OrderForm } from "@/components/orders/OrderForm";
 import { toastMissingNames } from "@/api/nameRequests";
 import type { CreateOrderInput } from "@sb-oms/shared-types";
 import { friendlyError } from "@/lib/friendly-error";
+import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/employee/new-order")({
   head: () => ({ meta: [{ title: "New Order — SBD OMS" }] }),
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/_portal/employee/new-order")({
 
 function NewOrder() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [saving, setSaving] = useState(false);
 
   const submit = async (payload: CreateOrderInput) => {
@@ -49,7 +51,8 @@ function NewOrder() {
         }
       />
 
-      <OrderForm onSubmit={submit} isSubmitting={saving} />
+      {/* The role turns on the rate card lookup and the client-hold check for new orders. */}
+      <OrderForm onSubmit={submit} isSubmitting={saving} userRole={user?.role} />
     </>
   );
 }

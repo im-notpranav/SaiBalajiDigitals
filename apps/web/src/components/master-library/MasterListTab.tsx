@@ -80,13 +80,15 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const [rateFilter, setRateFilter] = useState("all");
   const [onHoldOnly, setOnHoldOnly] = useState(false);
   const [noContactOnly, setNoContactOnly] = useState(false);
+  const [missingOnly, setMissingOnly] = useState(false);
+  const [needsCsmOnly, setNeedsCsmOnly] = useState(false);
   const [noCodeOnly, setNoCodeOnly] = useState(false);
   const [addedFrom, setAddedFrom] = useState("");
   const [addedTo, setAddedTo] = useState("");
-  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || noCodeOnly || !!addedFrom || !!addedTo;
+  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || !!addedFrom || !!addedTo;
   const clearFilters = () => {
     setSort("az"); setCsmFilter("all"); setMachineFilter("all"); setRateFilter("all");
-    setOnHoldOnly(false); setNoContactOnly(false); setNoCodeOnly(false); setAddedFrom(""); setAddedTo("");
+    setOnHoldOnly(false); setNoContactOnly(false); setMissingOnly(false); setNeedsCsmOnly(false); setNoCodeOnly(false); setAddedFrom(""); setAddedTo("");
   };
   const [editing, setEditing] = useState<MasterEntry | null>(null);
   const [adding, setAdding] = useState(false);
@@ -99,7 +101,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   // Long lists draw in pages, so typing in the search box stays quick on a phone.
   const [limit, setLimit] = useState(PAGE);
   const [filterKey, setFilterKey] = useState("");
-  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${noCodeOnly}|${addedFrom}|${addedTo}`;
+  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${missingOnly}|${needsCsmOnly}|${noCodeOnly}|${addedFrom}|${addedTo}`;
   if (key !== filterKey) {
     setFilterKey(key);
     setLimit(PAGE);
@@ -115,6 +117,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       onHold: all.filter((e) => e.is_active && e.on_hold).length,
       noContact: all.filter((e) => e.is_active && !e.contact_person && !e.contact_number && !e.email).length,
       noCode: all.filter((e) => e.is_active && !e.code).length,
+      missing: all.filter((e) => e.is_active && (e.details_missing?.length ?? 0) > 0).length,
+      needsCsm: all.filter((e) => e.is_active && e.needs_csm).length,
     }),
     [all],
   );
@@ -136,6 +140,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           (csmFilter === "all" || (csmFilter === "open" ? !e.csm_user_id : e.csm_user_id === Number(csmFilter) || e.backup_csm_user_id === Number(csmFilter))) &&
           (!onHoldOnly || !!e.on_hold) &&
           (!noContactOnly || (!e.contact_person && !e.contact_number && !e.email)) &&
+          (!missingOnly || (e.details_missing?.length ?? 0) > 0) &&
+          (!needsCsmOnly || !!e.needs_csm) &&
           (!noCodeOnly || !e.code) &&
           (machineFilter === "all" || (machineFilter === "none" ? !e.default_machine_id : e.default_machine_id === Number(machineFilter))) &&
           (rateFilter === "all" || (rateFilter === "yes" ? (e.rate_cards ?? 0) > 0 : (e.rate_cards ?? 0) === 0)) &&
@@ -144,7 +150,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       ).sort((a, b) =>
         sort === "za" ? b.name.localeCompare(a.name) : sort === "new" ? addedTime(b) - addedTime(a) : sort === "old" ? addedTime(a) - addedTime(b) : a.name.localeCompare(b.name),
       ),
-    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, noCodeOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
+    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
   );
 
   const link = useMutation({
@@ -269,6 +275,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             <FilterPill tone="warning" active={onHoldOnly} onClick={() => setOnHoldOnly((v) => !v)} count={data ? counts.onHold : undefined}>On hold</FilterPill>
             <FilterPill active={noContactOnly} onClick={() => setNoContactOnly((v) => !v)} count={data ? counts.noContact : undefined}>No contact</FilterPill>
             <FilterPill active={noCodeOnly} onClick={() => setNoCodeOnly((v) => !v)} count={data ? counts.noCode : undefined}>No code</FilterPill>
+            <FilterPill active={missingOnly} onClick={() => setMissingOnly((v) => !v)} count={data ? counts.missing : undefined}>Details missing</FilterPill>
+            <FilterPill tone="warning" active={needsCsmOnly} onClick={() => setNeedsCsmOnly((v) => !v)} count={data ? counts.needsCsm : undefined}>Needs a CSM</FilterPill>
           </div>
         )}
         {moreFilters && (
@@ -344,8 +352,10 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                         </>
                       ) : isNamedCsm(e.csm_name) ? (
                         <span className="text-warning" title="This name from the client sheet matches no active CSM, so any CSM can open orders.">{e.csm_name}?</span>
+                      ) : e.is_house ? (
+                        <span className="text-muted-foreground" title="A Sai Balaji Digitals company: every CSM may open its orders and manage its rate card.">Any CSM (house)</span>
                       ) : (
-                        <span className="text-muted-foreground">Any CSM</span>
+                        <span className="text-warning" title="No CSM: any CSM may open its orders, but its rate card stays the admin's until a CSM is assigned.">Needs a CSM</span>
                       )}
                     </TableCell>
                   )}

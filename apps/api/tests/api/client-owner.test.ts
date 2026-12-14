@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { CLIENT_DETAILS, addMasters, as, makeUser, prisma, uniq } from "./helpers";
 
 /** Role review 2026-12-11, phase 2: each client's CSM and backup (D7/D8), and the admin's hold release (D12). */
 
@@ -98,7 +98,7 @@ describe("client owner: who may open orders", () => {
 describe("master library: picking a client's CSM", () => {
   it("the admin picks a CSM and a backup; the CSM's name is kept in csm_name", async () => {
     const name = uniq("Picked Client ");
-    const res = await as(superAdmin).post("/api/master-library/clients").send({ name, csm_user_id: owner.id, backup_csm_user_id: backup.id });
+    const res = await as(superAdmin).post("/api/master-library/clients").send({ name, csm_user_id: owner.id, backup_csm_user_id: backup.id, ...CLIENT_DETAILS });
     expect(res.status).toBe(201);
     const row = await prisma.client.findUniqueOrThrow({ where: { name } });
     expect(row).toMatchObject({ csm_user_id: owner.id, backup_csm_user_id: backup.id, csm_name: owner.name });

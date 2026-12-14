@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { CLIENT_DETAILS, addMasters, as, makeUser, prisma, uniq } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let superAdmin: Awaited<ReturnType<typeof makeUser>>;
@@ -64,11 +64,20 @@ describe("master library: company sheets", () => {
   it("a client added by hand gets the next SBD code; only the super admin may add", async () => {
     const name = uniq("Hand Client ");
     expect((await as(admin).post("/api/master-library/clients").send({ name })).status).toBe(403);
-    const res = await as(superAdmin).post("/api/master-library/clients").send({ name, contact_person: "Asha" });
+    // A new client needs every detail (2026-12-14); the GSTIN must be a real-looking one.
+    const short = await as(superAdmin).post("/api/master-library/clients").send({ name, contact_person: "Asha" });
+    expect(short.status).toBe(400);
+    expect(short.body.message).toMatch(/short name, address, GSTIN/);
+    const badGst = await as(superAdmin).post("/api/master-library/clients").send({ name, ...CLIENT_DETAILS, gstin: "12345" });
+    expect(badGst.status).toBe(400);
+    const res = await as(superAdmin).post("/api/master-library/clients").send({ name, ...CLIENT_DETAILS, contact_person: "Asha", gstin: "36abcde1234f1z5" });
     expect(res.status).toBe(201);
+    expect(res.body.entry.details_missing).toEqual([]);
     const row = await prisma.client.findUniqueOrThrow({ where: { name } });
     expect(row.code).toMatch(/^SBD\d{3,}$/);
     expect(row.contact_person).toBe("Asha");
+    expect(row.gstin).toBe("36ABCDE1234F1Z5");
+    expect(row.address).toBe(CLIENT_DETAILS.address);
   });
 
   it("a CSM's client request carries full details into the approved client", async () => {
@@ -76,13 +85,19 @@ describe("master library: company sheets", () => {
     const ask = await as(csm)
       .post("/api/master-library/requests")
       .send({ kind: "CLIENT", name, details: { contact_person: "Kiran", contact_number: "9000000001", email: "kiran@example.com", short_name: "AC" } });
-    expect(ask.status).toBe(201);
+    // No address or GSTIN: refused.
+    expect(ask.status).toBe(400);
+    const full = await as(csm)
+      .post("/api/master-library/requests")
+      .send({ kind: "CLIENT", name, details: { ...CLIENT_DETAILS, contact_person: "Kiran", email: "kiran@example.com", short_name: "AC" } });
+    expect(full.status).toBe(201);
     // Approving stays with any admin.
-    const ok = await as(admin).post(`/api/master-library/requests/${ask.body.request.id}/approve`).send({ short_name: "ACL" });
+    const ok = await as(admin).post(`/api/master-library/requests/${full.body.request.id}/approve`).send({ short_name: "ACL" });
     expect(ok.status).toBe(200);
     const row = await prisma.client.findUniqueOrThrow({ where: { name } });
     expect(row.contact_person).toBe("Kiran");
     expect(row.short_name).toBe("ACL");
+    expect(row.gstin).toBe(CLIENT_DETAILS.gstin);
     expect(row.code).toMatch(/^SBD\d{3,}$/);
   });
 });

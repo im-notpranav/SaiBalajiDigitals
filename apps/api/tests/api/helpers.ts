@@ -88,3 +88,13 @@ export const onlyActiveCcm = (keep: { id: number } | null) =>
     where: { role: "COST_CONTROL_MANAGER", ...(keep ? { id: { not: keep.id } } : {}) },
     data: { is_active: false },
   });
+
+/** The details a new client must carry since 2026-12-14 (name and code aside). */
+export const CLIENT_DETAILS = {
+  short_name: "TC",
+  address: "1-2-3, Ameerpet, Hyderabad 500016",
+  gstin: "36ABCDE1234F1Z5",
+  contact_person: "Test Contact",
+  contact_number: "9000000001",
+  email: "contact@example.com",
+};

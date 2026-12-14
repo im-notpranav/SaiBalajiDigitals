@@ -260,6 +260,8 @@ export interface CreateOrderInput {
   remarks_other_text?: string | null;
   order_remark?: string | null;
   stores: CreateOrderStoreInput[];
+  /** Line items (by name) whose typed rate should also go on the client's rate card. */
+  rate_card_updates?: string[];
 }
 
 /** One note in an order's shared thread. */

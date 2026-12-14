@@ -25,7 +25,7 @@ export type Locality = "LOCAL" | "NON_LOCAL";
 export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDIA: "Media", LOCATION: "Locations" };
 
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
-  CLIENT: ["Name", "Code", "Short Name", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
+  CLIENT: ["Name", "Code", "Short Name", "Address", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
   MEDIA: ["Name", "Default Machine", "Active"],
   LOCATION: ["Name", "BC / OBC", "District", "State", "Active"],
 };
@@ -44,6 +44,8 @@ const SHEET_ALIASES: Record<MasterKind, string[]> = {
 export const EXTRAS: Record<MasterKind, { field: string; label: string; aliases: string[]; max: number }[]> = {
   CLIENT: [
     { field: "short_name", label: "Short name", aliases: ["short name"], max: 100 },
+    { field: "address", label: "Address", aliases: ["address", "billing address", "client address"], max: 500 },
+    { field: "gstin", label: "GSTIN", aliases: ["gstin", "gst", "gst no", "gst no.", "gst number", "gstin no"], max: 20 },
     { field: "contact_person", label: "Contact person", aliases: ["contact person", "contact name"], max: 100 },
     { field: "contact_number", label: "Contact number", aliases: ["contact number", "contact no", "contact no.", "mobile", "mobile number", "phone"], max: 30 },
     { field: "email", label: "Email", aliases: ["mail id", "email", "email id", "e-mail", "mail"], max: 200 },
@@ -264,6 +266,8 @@ export interface ExistingEntry {
   district?: string | null;
   needs_confirmation?: boolean;
   short_name?: string | null;
+  address?: string | null;
+  gstin?: string | null;
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;
@@ -273,7 +277,7 @@ export interface ExistingEntry {
 }
 
 /** Extra fields an add or update writes, by column name. */
-export type ExtraData = Partial<Record<"short_name" | "contact_person" | "contact_number" | "email" | "csm_name" | "state", string | null>> & {
+export type ExtraData = Partial<Record<"short_name" | "address" | "gstin" | "contact_person" | "contact_number" | "email" | "csm_name" | "state", string | null>> & {
   default_machine_id?: number | null;
 };
 
@@ -423,7 +427,8 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
       notes.push(m.name);
       continue;
     }
-    (data as Record<string, string>)[field] = value;
+    // GSTINs are kept in capitals with no spaces, as the client form saves them.
+    (data as Record<string, string>)[field] = field === "gstin" ? value.replace(/\s+/g, "").toUpperCase() : value;
     if (kind === "CLIENT" && field === "csm_name") notes.push(`CSM ${value}`);
     if (kind === "LOCATION" && field === "state") notes.push(value);
   }
@@ -440,6 +445,8 @@ export interface WorkbookData {
     code: string | null;
     is_active: boolean;
     short_name?: string | null;
+    address?: string | null;
+    gstin?: string | null;
     contact_person?: string | null;
     contact_number?: string | null;
     email?: string | null;
@@ -458,11 +465,13 @@ const yes = (b: boolean) => (b ? "Yes" : "No");
 export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   const template = !data;
   const clients = template
-    ? [["Example: Big C", "SBD999", "Big C", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
+    ? [["Example: Big C", "SBD999", "Big C", "1-2-3, Ameerpet, Hyderabad 500016", "36ABCDE1234F1Z5", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
     : data.clients.map((c) => [
         c.name,
         c.code ?? "",
         c.short_name ?? "",
+        c.address ?? "",
+        c.gstin ?? "",
         c.contact_person ?? "",
         c.contact_number ?? "",
         c.email ?? "",
@@ -482,7 +491,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ws["!cols"] = widths.map((wch) => ({ wch }));
     xlsx.utils.book_append_sheet(wb, ws, SHEET_NAMES[kind]);
   };
-  add("CLIENT", clients, [40, 10, 18, 20, 16, 30, 16, 8]);
+  add("CLIENT", clients, [40, 10, 18, 40, 18, 20, 16, 30, 16, 8]);
   add("MEDIA", media, [40, 18, 8]);
   add("LOCATION", locations, [36, 22, 22, 16, 8]);
 

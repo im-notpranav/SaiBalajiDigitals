@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { notifyRole } from "../services/notifications.service";
 import { recomputeOrderStatus } from "./order-derive";
@@ -7,6 +8,8 @@ import { recomputeOrderStatus } from "./order-derive";
  * offers the rate valid on the order's date; whatever rate is typed is billed (D9). RATE_CHANGE
  * requests filed before 2026-12-11 still settle through approveRateChange / rejectRateChange.
  */
+
+type Db = Prisma.TransactionClient | typeof prisma;
 
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const sNo = (n: number) => `S${String(n).padStart(2, "0")}`;
@@ -45,6 +48,22 @@ interface Actor {
   role: string;
 }
 
+/**
+ * The clients whose rate card a user may see, download, upload and change (2026-12-14): the
+ * admin every active client; a CSM the clients they own or back up, plus the Sai Balaji
+ * Digitals house companies. A client with no CSM that is not a house company stays the
+ * admin's until one is assigned.
+ */
+export function rateCardClientWhere(user: { id: number; role: string }): Prisma.ClientWhereInput {
+  if (user.role === "ADMIN") return { is_active: true };
+  return { is_active: true, OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_house: true }] };
+}
+
+/** True when this user manages the client's rate card (see rateCardClientWhere). */
+export async function managesCard(db: Db, user: { id: number; role: string }, clientId: number) {
+  return (await db.client.count({ where: { id: clientId, ...rateCardClientWhere(user) } })) > 0;
+}
+
 export interface RateChangePayload {
   items: { id: number; asked: number; card: number }[];
 }
@@ -55,21 +74,25 @@ const todayIST = () => new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(
 export interface FiledRates {
   /** Cards made live at once: the line item had no card for this client (D10). */
   created: { media: string; rate: number }[];
-  /** Cards filed for the admin: the typed rate differs from the card (D9). */
-  proposed: { media: string; rate: number; card: number }[];
+  /** Cards filed for the admin: a new rate the CSM chose to put on the card (D9). */
+  proposed: { media: string; rate: number; card: number | null }[];
+  /** Cards an admin changed at once by choosing "Update rate card" on the order. */
+  updated: { media: string; rate: number; card: number }[];
 }
 
 /**
  * After lines are saved: the typed rate always stands on the order (role review D9/D10,
  * 2026-12-11). The rate card learns from it:
- *  - a line item the client has no card for gets one at once, live from the order's date;
- *  - a CSM's rate other than the card files a PENDING card from today for the admin, who
- *    approves it for later orders or rejects it (the order line keeps the typed rate).
- * An admin's different rate files nothing: they edit cards directly. Names not in the Master
- * Library are skipped. Lines are never changed here.
+ *  - a line item the client has no card for gets one, live from the order's date when the
+ *    user manages the client's card (rateCardClientWhere), else PENDING for the admin;
+ *  - a rate other than the card changes the card only when the user chose "Update rate card"
+ *    for that line item (`updateMedia`, 2026-12-14): an admin's goes live from today, a CSM's
+ *    is filed PENDING for the admin. "This order only" (the default) files nothing.
+ * Names not in the Master Library are skipped. Lines are never changed here.
  */
-export async function fileRateCards(orderId: number, user: Actor, itemIds?: number[]): Promise<FiledRates> {
-  const none: FiledRates = { created: [], proposed: [] };
+export async function fileRateCards(orderId: number, user: Actor, itemIds?: number[], updateMedia: string[] = []): Promise<FiledRates> {
+  const none: FiledRates = { created: [], proposed: [], updated: [] };
+  const wanted = new Set(updateMedia.map((m) => m.trim().toLowerCase()).filter(Boolean));
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     select: {
@@ -106,7 +129,8 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
   });
   const mediaOf = new Map(media.map((m) => [m.name.toLowerCase(), m]));
   const isAdmin = user.role === "ADMIN";
-  const out: FiledRates = { created: [], proposed: [] };
+  const manages = await managesCard(prisma, user, client.id);
+  const out: FiledRates = { created: [], proposed: [], updated: [] };
 
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
@@ -126,15 +150,30 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
             media_id: m.id,
             rate,
             effective_from: dayOf(order.date),
-            status: "ACTIVE",
+            status: manages ? "ACTIVE" : "PENDING",
             note: `First rate, from ${where}`,
+            created_by: user.id,
+            ...(manages ? { decided_by: user.id, decided_at: new Date() } : {}),
+          },
+        });
+        if (manages) out.created.push({ media: m.name, rate });
+        else out.proposed.push({ media: m.name, rate, card: null });
+      } else if (wanted.has(key) && isAdmin && Math.abs(current.rate - rate) >= 0.005) {
+        await tx.rateCard.create({
+          data: {
+            client_id: client.id,
+            media_id: m.id,
+            rate,
+            effective_from: dayOf(todayIST()),
+            status: "ACTIVE",
+            note: `Updated from ${where}; was ${money(current.rate)}`,
             created_by: user.id,
             decided_by: user.id,
             decided_at: new Date(),
           },
         });
-        out.created.push({ media: m.name, rate });
-      } else if (!isAdmin && Math.abs(current.rate - rate) >= 0.005) {
+        out.updated.push({ media: m.name, rate, card: current.rate });
+      } else if (wanted.has(key) && Math.abs(current.rate - rate) >= 0.005) {
         const waiting = await tx.rateCard.findFirst({ where: { client_id: client.id, media_id: m.id, status: "PENDING" } });
         if (waiting) continue;
         await tx.rateCard.create({
@@ -154,7 +193,7 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
   });
 
   if (out.proposed.length > 0) {
-    const list = out.proposed.map((p) => `${p.media} ${money(p.rate)} (card ${money(p.card)})`).join(", ");
+    const list = out.proposed.map((p) => `${p.media} ${money(p.rate)} (${p.card == null ? "no card yet" : `card ${money(p.card)}`})`).join(", ");
     await notifyRole(
       "ADMIN",
       `Rate card change asked: ${client.name}`,

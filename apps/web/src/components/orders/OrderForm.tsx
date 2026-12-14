@@ -65,6 +65,11 @@ interface Line {
   confirmed?: boolean;
   /** Revised only: what the saved line came to before its first correction. */
   original_amount?: number | null;
+  /**
+   * A new line whose rate differs from the rate card: true puts the typed rate on the card too
+   * ("Update rate card": live for an admin, sent to the admin for a CSM). Default: this order only.
+   */
+  updateCard?: boolean;
 }
 
 /**
@@ -548,6 +553,14 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           adjustment_amount: isAmountRemark(l.remarks) ? Number(getAdjustment(l).toFixed(2)) : null,
         })),
       })),
+      // New lines the user chose to put on the rate card (their rate differs from it).
+      rate_card_updates: [
+        ...new Set(
+          allLines
+            .filter((l) => !l.originalId && l.updateCard && cardFor(l.media) != null && numOf(l.rate) !== cardFor(l.media))
+            .map((l) => l.media.trim()),
+        ),
+      ],
     };
 
     await onSubmit(payload);
@@ -814,12 +827,33 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                     const card = cardFor(line.media);
                     if (card == null) return null;
                     const differs = line.rate !== "" && numOf(line.rate) !== card && !line.originalId;
-                    return (
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 text-[11px] ${differs && !isAdmin ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground"}`}
+                    if (!differs)
+                      return <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">Rate card ₹{card}</span>;
+                    // The typed rate is billed either way; the user says whether the card changes too.
+                    const choice = (on: boolean, label: string, hint: string) => (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!!line.updateCard === on}
+                        title={hint}
+                        onClick={() => update(store.id, line.id, { updateCard: on })}
+                        className={`rounded px-1.5 py-0.5 font-medium transition-colors ${!!line.updateCard === on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
                       >
-                        Rate card ₹{card}
-                        {differs ? (isAdmin ? " · other rate typed" : " · billed as typed; the admin is asked to change the card") : ""}
+                        {label}
+                      </button>
+                    );
+                    return (
+                      <span className="inline-flex flex-wrap items-center gap-1 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-amber-300">
+                        Rate card ₹{card} · ₹{numOf(line.rate)} typed:
+                        <span role="radiogroup" aria-label={`Rate card for ${line.media}`} className="inline-flex rounded bg-amber-500/10 p-0.5">
+                          {choice(false, "This order only", "Bill this rate on this order; the rate card stays as it is.")}
+                          {choice(
+                            true,
+                            "Update rate card",
+                            isAdmin ? "Bill this rate and make it the card rate from today." : "Bill this rate and send it to the admin to become the card rate.",
+                          )}
+                        </span>
+                        {line.updateCard && <span className="text-[10px]">{isAdmin ? "card changes from today" : "goes to the admin"}</span>}
                       </span>
                     );
                   })()}

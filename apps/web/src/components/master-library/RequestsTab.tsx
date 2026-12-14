@@ -25,7 +25,7 @@ import {
 } from "@/api/masterLibrary";
 import { entriesQuery } from "./MasterListTab";
 import { clashOf, cleanName, lowerKey } from "./names";
-import { DetailFields, EMPTY_DETAILS, detailsBody, detailsOf, emailBad, type Details } from "./DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, detailsBody, detailsOf, emailBad, type Details } from "./DetailFields";
 import { FilterPill } from "./shared";
 
 export const requestsQuery = {
@@ -259,10 +259,16 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
               </div>
             </div>
           )}
-          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" />}
+          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" required={kind === "CLIENT"} />}
+          {!existing && kind === "CLIENT" && clientMissing(details).length > 0 && (
+            <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={approve.isPending}>Cancel</Button>
-            <Button type="submit" disabled={!clean || codeBad || emailBad(details) || approve.isPending}>
+            <Button
+              type="submit"
+              disabled={!clean || codeBad || emailBad(details) || (kind === "CLIENT" && !existing && !clientDetailsOk(details, true)) || approve.isPending}
+            >
               {approve.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Add
             </Button>

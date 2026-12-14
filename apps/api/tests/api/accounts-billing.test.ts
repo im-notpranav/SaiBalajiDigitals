@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { CLIENT_DETAILS, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 
 /**
  * Role review phase 3 (2026-12-11): bills belong to the order (D13), the three ways to close
@@ -212,10 +212,10 @@ describe("overdue by client credit days (D15)", () => {
   });
 
   it("the admin sets credit days in the Master Library", async () => {
-    const created = await as(superAdmin).post("/api/master-library/clients").send({ name: uniq("ML client "), credit_days: 45 });
+    const created = await as(superAdmin).post("/api/master-library/clients").send({ name: uniq("ML client "), credit_days: 45, ...CLIENT_DETAILS });
     expect(created.status).toBe(201);
     expect(created.body.entry?.credit_days ?? created.body.credit_days).toBe(45);
-    expect((await as(superAdmin).post("/api/master-library/clients").send({ name: uniq("ML bad "), credit_days: 400 })).status).toBe(400);
+    expect((await as(superAdmin).post("/api/master-library/clients").send({ name: uniq("ML bad "), credit_days: 400, ...CLIENT_DETAILS })).status).toBe(400);
   });
 });
 

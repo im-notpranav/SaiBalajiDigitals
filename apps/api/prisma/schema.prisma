@@ -619,6 +619,12 @@ model Client {
   hold_release_at     DateTime?
   /// Days after the billing date a bill falls due; past that, unpaid, it is overdue (D15).
   credit_days         Int        @default(30)
+  /// Billing address and GSTIN. Required for clients added from 2026-12-14; older ones may lack them.
+  address             String?
+  gstin               String?
+  /// A Sai Balaji Digitals company: every CSM may manage its rate card. Any other client
+  /// without a CSM waits for the admin to assign one (rate cards stay the admin's until then).
+  is_house            Boolean    @default(false)
   recces              Recce[]
 
   @@index([csm_user_id])
@@ -658,10 +664,14 @@ enum RateCardStatus {
   PENDING
   ACTIVE
   REJECTED
+  /// Retired when a new rate card was uploaded for the client. Kept for history; prices nothing.
+  REPLACED
 }
 
 /// The agreed rate for one client and one line item, from a date. An order line takes the
 /// rate valid on the order's date; later entries for the same pair replace it from their date.
+/// An uploaded sheet replaces the client's whole card: its rows share a `batch`, and the old
+/// ACTIVE rows turn REPLACED when it goes live (at once for the admin, on approval for a CSM).
 model RateCard {
   id             Int            @id @default(autoincrement())
   client_id      Int
@@ -678,11 +688,15 @@ model RateCard {
   decider        User?          @relation("RateCardDecider", fields: [decided_by], references: [id], onDelete: SetNull)
   decided_at     DateTime?
   decision_note  String?
+  /// The upload this row came in with; one batch is one client's whole new card.
+  batch          String?
+  replaced_at    DateTime?
   created_at     DateTime       @default(now())
   updated_at     DateTime       @updatedAt
 
   @@index([client_id, media_id, effective_from])
   @@index([status])
+  @@index([batch])
 }
 
 enum MasterKind {

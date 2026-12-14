@@ -78,7 +78,7 @@ function EditOrderAdmin() {
       }
 
       const items = (payload.stores ?? []).flatMap((s, idx) => s.items.map((it) => ({ ...it, store_id: storeIdFor.get(idx) })));
-      if (items.length > 0) await updateOrder(orderId, { items } as unknown as CreateOrderInput);
+      if (items.length > 0) await updateOrder(orderId, { items, rate_card_updates: payload.rate_card_updates } as unknown as CreateOrderInput);
 
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["order", id] });

@@ -537,7 +537,7 @@ export const createOrder = async (req: Request, res: Response) => {
     if (blockException) await spendHoldPass(blockException, order.id);
 
     // The typed rates stand; the rate card learns new ones and files changes for the admin.
-    await fileRateCards(order.id, user).catch((err) => console.error("fileRateCards", err));
+    await fileRateCards(order.id, user, undefined, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
 
     await notifyRole(
       "PRODUCTION",
@@ -884,7 +884,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     // New lines: the typed rates stand; the rate card learns new ones and files changes.
     const before = new Set(existingOrder.items.map((i) => i.id));
     const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id)).map((i) => i.id);
-    if (added.length > 0) await fileRateCards(id, user, added).catch((err) => console.error("fileRateCards", err));
+    if (added.length > 0) await fileRateCards(id, user, added, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
 
     // An order an admin started reaches production only now that it has something to make.
     if (existingOrder.items.length === 0 && (updatedOrder?.items.length ?? 0) > 0) {

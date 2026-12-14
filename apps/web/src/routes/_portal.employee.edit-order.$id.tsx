@@ -67,7 +67,13 @@ function freshLines(payload: CreateOrderInput) {
   const newStores = (payload.stores ?? [])
     .filter((s) => !s.id)
     .map((s) => ({ store_name: s.store_name, location: s.location, po_number: s.po_number || null, items: s.items.map(plain) }));
-  return { onSaved, newStores, count: onSaved.length + newStores.reduce((n, s) => n + s.items.length, 0) };
+  return {
+    onSaved,
+    newStores,
+    count: onSaved.length + newStores.reduce((n, s) => n + s.items.length, 0),
+    /** Line items whose typed rate should also go on the client's rate card. */
+    rate_card_updates: payload.rate_card_updates ?? [],
+  };
 }
 type Fresh = ReturnType<typeof freshLines>;
 
@@ -162,7 +168,7 @@ function EditOrderEmployee() {
         remarks_other_text: i.remarks_other_text ?? null,
         adjustment_amount: i.adjustment_amount == null ? null : Number(i.adjustment_amount),
       }));
-      await updateOrder(orderId, { items: [...saved, ...added] } as unknown as CreateOrderInput);
+      await updateOrder(orderId, { items: [...saved, ...added], rate_card_updates: fresh.rate_card_updates } as unknown as CreateOrderInput);
     }
   };
 
@@ -176,7 +182,7 @@ function EditOrderEmployee() {
     const storePos = (payload.stores ?? [])
       .filter((s) => s.id && prevStores.get(s.id) && (s.po_number || "") !== (prevStores.get(s.id)!.po_number || ""))
       .map((s) => ({ id: s.id!, po: s.po_number || null }));
-    const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0 } : freshLines(payload);
+    const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0, rate_card_updates: [] } : freshLines(payload);
     const ask = essentialChanges(order, payload, !lineItemsLocked);
     if (Object.keys(ask).length > 0) {
       setReason("");
@@ -272,7 +278,7 @@ function EditOrderEmployee() {
         const items = (payload.stores ?? []).flatMap((s, idx) =>
           s.items.map((it) => ({ ...it, store_id: storeIdFor.get(idx) }))
         );
-        if (items.length > 0) await updateOrder(orderId, { items } as unknown as CreateOrderInput);
+        if (items.length > 0) await updateOrder(orderId, { items, rate_card_updates: payload.rate_card_updates } as unknown as CreateOrderInput);
       }
 
       queryClient.invalidateQueries({ queryKey: ["orders"] });

@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiErrorMessage } from "@/api/allocation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DetailFields, EMPTY_DETAILS, detailsBody, emailBad, type Details } from "@/components/master-library/DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, detailsBody, emailBad, type Details } from "@/components/master-library/DetailFields";
 import {
   MASTER_KIND_LABELS,
   REQUEST_SENT,
@@ -268,7 +268,8 @@ export function RequestNameDialog({
     onError: (err) => toast.error(apiErrorMessage(err, "Could not send the request. Please try again.")),
   });
 
-  const canSend = name.trim().length > 0 && !emailBad(details) && !send.isPending;
+  // A new client needs every detail (2026-12-14): the admin then only checks and approves.
+  const canSend = name.trim().length > 0 && !emailBad(details) && (kind !== "CLIENT" || clientDetailsOk(details, true)) && !send.isPending;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -317,7 +318,10 @@ export function RequestNameDialog({
               </div>
             </div>
           )}
-          <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix={`ask-${kind}`} />
+          <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix={`ask-${kind}`} required={kind === "CLIENT"} />
+          {kind === "CLIENT" && clientMissing(details).length > 0 && (
+            <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
+          )}
           <div className="grid gap-2">
             <Label htmlFor={`ask-${kind}-note`}>Note for the admin</Label>
             <Textarea

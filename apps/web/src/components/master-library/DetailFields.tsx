@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchMachines } from "@/api/machines";
 import { fetchCsmOptions } from "@/api/allocation";
@@ -15,6 +17,9 @@ import type { MasterKind } from "@/api/masterLibrary";
 
 export interface Details {
   short_name: string;
+  /** Billing address and GSTIN: required on a new client (2026-12-14). */
+  address: string;
+  gstin: string;
   contact_person: string;
   contact_number: string;
   email: string;
@@ -24,12 +29,14 @@ export interface Details {
   backup_csm_user_id: string;
   /** Clients, admin dialog only: days after the billing date a bill falls due (D15), as text. */
   credit_days: string;
+  /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
+  is_house: boolean;
   /** Line items: the machine id as text, "" for none. */
   machine_id: string;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -37,6 +44,9 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
   const machine = src?.machine_id ?? src?.default_machine_id;
   return {
     short_name: s("short_name"),
+    address: s("address"),
+    gstin: s("gstin"),
+    is_house: src?.is_house === true,
     contact_person: s("contact_person"),
     contact_number: s("contact_number"),
     email: s("email"),
@@ -58,12 +68,13 @@ export function detailsBody(
 ): Record<string, unknown> {
   const v = (x: string) => x.trim() || null;
   const id = (x: string) => (x ? Number(x) : null);
+  const gst = (x: string) => x.replace(/\s+/g, "").toUpperCase() || null;
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
-    return { short_name: v(d.short_name), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
+    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
   return { state: v(d.state) };
 }
@@ -71,12 +82,41 @@ export function detailsBody(
 /** Credit days must be a whole number from 0 to 365; blank keeps what is saved. */
 export const creditDaysBad = (d: Details) => {
   const t = d.credit_days.trim();
-  return t !== "" && (!/^d{1,3}$/.test(t) || Number(t) > 365);
+  return t !== "" && (!/^\d{1,3}$/.test(t) || Number(t) > 365);
 };
 
-export const emailBad = (d: Details) => !!d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim());
+export const emailBad = (d: Details) => !!d.email.trim() && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(d.email.trim());
+
+/** A GSTIN: 2-digit state, PAN, entity number, Z, check character (the server checks the same). */
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+export const gstinBad = (d: Details) => {
+  const g = d.gstin.replace(/\s+/g, "").toUpperCase();
+  return g !== "" && !GSTIN.test(g);
+};
+const phoneBad = (d: Details) => {
+  const n = d.contact_number.replace(/\D/g, "").length;
+  return d.contact_number.trim() !== "" && (n < 10 || n > 12);
+};
+
+/** What a new client still lacks, by label (empty when it can be saved). */
+export function clientMissing(d: Details): string[] {
+  const need: [keyof Details, string][] = [
+    ["short_name", "short name"],
+    ["address", "address"],
+    ["gstin", "GSTIN"],
+    ["contact_person", "contact person"],
+    ["contact_number", "phone"],
+    ["email", "email"],
+  ];
+  return need.filter(([k]) => !String(d[k]).trim()).map(([, label]) => label);
+}
+
+/** True when a client's details can be saved: every field filled when `required`, formats right. */
+export const clientDetailsOk = (d: Details, required: boolean) =>
+  !emailBad(d) && !gstinBad(d) && (!required || (clientMissing(d).length === 0 && !phoneBad(d)));
 
 const opt = <span className="font-normal text-muted-foreground">(optional)</span>;
+const req = <span className="text-destructive">*</span>;
 
 export function DetailFields({
   kind,
@@ -84,6 +124,7 @@ export function DetailFields({
   onChange,
   idPrefix,
   owners = false,
+  required = false,
 }: {
   kind: MasterKind;
   value: Details;
@@ -91,7 +132,10 @@ export function DetailFields({
   idPrefix: string;
   /** The admin's dialog: pick the CSM and backup CSM who own the client, not a typed name. */
   owners?: boolean;
+  /** A new client: short name, address, GSTIN, contact person, phone and email are required. */
+  required?: boolean;
 }) {
+  const mark = required ? req : opt;
   const set = <K extends keyof Details>(k: K, v: Details[K]) => onChange({ ...value, [k]: v });
   const { data: machines } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const { data: csmData } = useQuery({ queryKey: ["work-jobs", "csm-options"], queryFn: fetchCsmOptions, enabled: kind === "CLIENT" && owners, staleTime: 60_000 });
@@ -101,8 +145,24 @@ export function DetailFields({
     return (
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-short`}>Short name {opt}</Label>
+          <Label htmlFor={`${idPrefix}-short`}>Short name {mark}</Label>
           <Input id={`${idPrefix}-short`} value={value.short_name} onChange={(e) => set("short_name", e.target.value)} maxLength={100} />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor={`${idPrefix}-gstin`}>GSTIN {mark}</Label>
+          <Input
+            id={`${idPrefix}-gstin`}
+            value={value.gstin}
+            onChange={(e) => set("gstin", e.target.value.toUpperCase())}
+            maxLength={20}
+            placeholder="e.g. 36ABCDE1234F1Z5"
+            className="font-mono uppercase"
+          />
+          {gstinBad(value) && <p className="text-xs text-destructive">A GSTIN has 15 characters, like 36ABCDE1234F1Z5.</p>}
+        </div>
+        <div className="grid gap-2 sm:col-span-2">
+          <Label htmlFor={`${idPrefix}-address`}>Address {mark}</Label>
+          <Textarea id={`${idPrefix}-address`} rows={2} value={value.address} onChange={(e) => set("address", e.target.value)} maxLength={500} placeholder="Billing address, with city and PIN" />
         </div>
         {owners ? (
           <div className="grid gap-2">
@@ -155,6 +215,17 @@ export function DetailFields({
           </div>
         )}
         {owners && (
+          <div className="flex items-start gap-2 sm:col-span-2">
+            <Checkbox id={`${idPrefix}-house`} checked={value.is_house} onCheckedChange={(c) => set("is_house", c === true)} className="mt-0.5" />
+            <div className="grid gap-0.5">
+              <Label htmlFor={`${idPrefix}-house`}>Sai Balaji Digitals company</Label>
+              <p className="text-xs text-muted-foreground">
+                Every CSM may manage its rate card. Leave it off for an outside client: with no CSM, its rate card stays the admin&rsquo;s.
+              </p>
+            </div>
+          </div>
+        )}
+        {owners && (
           <div className="grid gap-2 sm:col-span-2">
             <Label htmlFor={`${idPrefix}-credit`}>Credit days</Label>
             <Input id={`${idPrefix}-credit`} value={value.credit_days} onChange={(e) => set("credit_days", e.target.value)} inputMode="numeric" className="max-w-[8rem]" />
@@ -164,18 +235,18 @@ export function DetailFields({
           </div>
         )}
         <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-person`}>Contact person {opt}</Label>
+          <Label htmlFor={`${idPrefix}-person`}>Contact person {mark}</Label>
           <Input id={`${idPrefix}-person`} value={value.contact_person} onChange={(e) => set("contact_person", e.target.value)} maxLength={100} />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-phone`}>Contact number {opt}</Label>
+          <Label htmlFor={`${idPrefix}-phone`}>Contact number {mark}</Label>
           <Input id={`${idPrefix}-phone`} value={value.contact_number} onChange={(e) => set("contact_number", e.target.value)} maxLength={30} inputMode="tel" placeholder="e.g. 98480 12345" />
           {value.contact_number.trim() !== "" && value.contact_number.replace(/\D/g, "").length < 10 && (
             <p className="text-xs text-warning">A mobile number has 10 digits.</p>
           )}
         </div>
         <div className="grid gap-2 sm:col-span-2">
-          <Label htmlFor={`${idPrefix}-email`}>Email {opt}</Label>
+          <Label htmlFor={`${idPrefix}-email`}>Email {mark}</Label>
           <Input id={`${idPrefix}-email`} type="email" value={value.email} onChange={(e) => set("email", e.target.value)} maxLength={200} />
           {emailBad(value) ? (
             <p className="text-xs text-destructive">That is not an email address.</p>
