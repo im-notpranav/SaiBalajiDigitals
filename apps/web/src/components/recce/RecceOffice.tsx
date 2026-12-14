@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   ChevronRight,
   Clock,
   Download,
+  FileSignature,
   FileSpreadsheet,
   FileText,
   Presentation,
@@ -154,6 +156,10 @@ function ExportReady({ file, onClose }: { file: File; onClose: () => void }) {
 }
 
 export function RecceOffice() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  // The Admin and CSMs turn picked Recces into a quotation (owner, 2026-12-14).
+  const canQuote = user?.role === "ADMIN" || user?.role === "CSM";
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [files, setFiles] = useState<"all" | "available" | "cleared">("all");
@@ -345,6 +351,23 @@ export function RecceOffice() {
             )}
             Excel
           </Button>
+          {canQuote && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!!busy}
+              title="The picked Recces' measurements become quotation lines. Pick Recces of one client."
+              onClick={() =>
+                navigate({
+                  to: user?.role === "ADMIN" ? "/admin/quotations/new" : "/employee/quotations/new",
+                  search: { recces: pickedIds().join(",") },
+                })
+              }
+            >
+              <FileSignature className="mr-1.5 h-4 w-4" />
+              Make quotation
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
             Clear
           </Button>

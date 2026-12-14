@@ -224,7 +224,7 @@ export const linkRecceOrder = (id: number, order_no: string | null) =>
   apiFetch<Recce>(`/recces/${id}/order`, { method: "PUT", data: { order_no } });
 
 /** The file name from Content-Disposition: the UTF-8 filename* when given, else the plain one. */
-function nameFromHeader(cd: string): string | null {
+export function nameFromHeader(cd: string): string | null {
   const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1];
   if (star) {
     try {

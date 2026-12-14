@@ -92,11 +92,77 @@ export const SETTINGS = {
    * The last month ("2026-11") whose recces went to the hidden copy address (owner,
    * 2026-12-12). Kept by the server so the monthly email is sent once; not shown anywhere.
    */
+  /**
+   * The fixed text of every quotation PDF (owner, 2026-12-14: an Admin Settings card), started
+   * from the owner's sample quotation SBD26328. `terms` is one "Label: text" per line.
+   */
+  quotation_text: {
+    default: {
+      from_company: "Sai Balaji Digitals Pvt Ltd",
+      from_address: "# 2-3-790/4/A, Shanthinagar\nAmberpet, Hyderabad - 500013",
+      from_gstin: "36ABDCS4276M1ZT",
+      intro:
+        "We sincerely thank you for your enquiry and the interest shown in Sai Balaji Digitals. In response to your request, we are pleased to submit our best quotation as detailed below.",
+      validity_days: 30,
+      tagline: 'Now in Sai Balaji Digitals "All Kinds of Printing, Marketing, Promotion Displays & All types of Sign Boards will be done here".',
+      terms: [
+        "Job Commencement: Work starts after final soft copy approval (TIFF & CMYK open file) and PO.",
+        "Timeline: As discussed / Approx 10 working days from approval to installation.",
+        "Payment Terms: As discussed / 50% Advance & 50% Against Completion of Work",
+        "Additional Charges: MS Poles, Fabrication, Transport, Jula, Scaffolding – extra.",
+        "File Format: High-resolution TIFF & CMYK, CDR, PDF only. Low-quality files may delay production.",
+        "Site Readiness: Installation only if site is safe and accessible.",
+        "Revisions: Changes post-approval are chargeable.",
+        "Liability: We are not responsible for damage after installation.",
+      ].join("\n"),
+      bank: "Sai Balaji Digitals Pvt Ltd, A/C: 59234333666999, IFSC: HDFC0000218",
+      closing: "For queries, feel free to contact us. Thank you. Looking forward to your valued order.",
+      office_phone: "8143222000",
+      branches: "Golnaka, Chandanagar, Malakpet, Amberpet, Vijayawada",
+      offices:
+        "Reg Office : # 2-3-790/4/A, Zinda Tilsmat Road, Shanthinagar, Golnaka, Amberpet, Hyderabad, Telangana - 500013  Off : +91 8143222422\nReg Office : # 17-6-140/1, Near Ratnadeep Supermarket, Umashankar Nagar, Kanuru, Vijayawada, Andhra Pradesh - 520007  Call : +91 9779770999",
+      care_phone: "+91 7999000555",
+      email: "info@saibalajidigitals.com",
+      website: "www.saibalajidigitals.com",
+    } as QuotationText,
+    valid: (v: unknown) => {
+      if (!v || typeof v !== "object") return false;
+      const o = v as Record<string, unknown>;
+      const short = ["from_company", "from_gstin", "office_phone", "care_phone", "email", "website", "branches"];
+      const long = ["from_address", "intro", "tagline", "terms", "bank", "closing", "offices"];
+      return (
+        short.every((k) => typeof o[k] === "string" && (o[k] as string).length <= 200) &&
+        long.every((k) => typeof o[k] === "string" && (o[k] as string).length <= 3000) &&
+        Number.isInteger(o.validity_days) &&
+        (o.validity_days as number) >= 1 &&
+        (o.validity_days as number) <= 365
+      );
+    },
+  },
   recce_monthly_sent: {
     default: "" as string,
     valid: (v: unknown) => typeof v === "string" && (v === "" || /^\d{4}-\d{2}$/.test(v)),
   },
 } as const;
+
+export interface QuotationText {
+  from_company: string;
+  from_address: string;
+  from_gstin: string;
+  intro: string;
+  validity_days: number;
+  tagline: string;
+  terms: string;
+  bank: string;
+  closing: string;
+  /** The number after the CSM's own under "Yours Faithfully". */
+  office_phone: string;
+  branches: string;
+  offices: string;
+  care_phone: string;
+  email: string;
+  website: string;
+}
 
 export type SettingKey = keyof typeof SETTINGS;
 type SettingValue<K extends SettingKey> = (typeof SETTINGS)[K]["default"];

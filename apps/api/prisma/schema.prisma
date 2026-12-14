@@ -200,6 +200,7 @@ model User {
   nameRequestsDecided  MasterNameRequest[]   @relation("MasterDecider")
   reccesMade           Recce[]               @relation("RecceCreator")
   reccesLinked         Recce[]               @relation("RecceLinker")
+  quotationsMade       Quotation[]           @relation("QuotationCreator")
 }
 
 model OrderSequence {
@@ -626,6 +627,7 @@ model Client {
   /// without a CSM waits for the admin to assign one (rate cards stay the admin's until then).
   is_house            Boolean    @default(false)
   recces              Recce[]
+  quotations          Quotation[]
 
   @@index([csm_user_id])
   @@index([backup_csm_user_id])
@@ -1432,4 +1434,84 @@ model RecceFileBlob {
   file_id Int       @id
   file    RecceFile @relation(fields: [file_id], references: [id], onDelete: Cascade)
   data    Bytes
+}
+
+/// Quotation / estimation a CSM sends a client (owner, 2026-12-14). Numbered SBDYYMMDD001, the
+/// counter starting again each day. GST is 18 % on the total. Draft and Sent can be edited;
+/// Approved lines can be turned into an order (the CSM ticks which), which marks it Converted.
+enum QuotationStatus {
+  DRAFT
+  SENT
+  APPROVED
+  LOST
+  CONVERTED
+}
+
+model QuotationSequence {
+  /// YYMMDD in India time.
+  day_code    String @id
+  last_number Int    @default(0)
+}
+
+model Quotation {
+  id          Int             @id @default(autoincrement())
+  quote_no    String          @unique
+  status      QuotationStatus @default(DRAFT)
+  client_id   Int
+  client      Client          @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  /// The client's whole name, as on the quotation (kept if the client is renamed later).
+  client_name String
+  /// Billing address and GSTIN, filled from the client and editable on this quotation.
+  to_address  String          @default("")
+  to_gstin    String          @default("")
+  /// "Mr." or "Ms." and the contact person's name, for "Kind Attn. Mr. Mahesh".
+  attn_title  String          @default("Mr.")
+  attn_name   String          @default("")
+  subject     String          @default("")
+  quote_date  DateTime        @db.Date
+  /// Sum of the lines' amounts, the 18 % GST on it, and both together; rupees.
+  total       Decimal         @default(0) @db.Decimal(12, 2)
+  gst         Decimal         @default(0) @db.Decimal(12, 2)
+  grand_total Decimal         @default(0) @db.Decimal(12, 2)
+  /// The CSM whose name and number sign it ("Yours Faithfully").
+  created_by  Int
+  creator     User            @relation("QuotationCreator", fields: [created_by], references: [id], onDelete: Restrict)
+  sent_at     DateTime?
+  decided_at  DateTime?
+  created_at  DateTime        @default(now())
+  updated_at  DateTime        @updatedAt
+  items       QuotationItem[]
+
+  @@index([client_id])
+  @@index([created_by])
+  @@index([status])
+  @@index([quote_date])
+}
+
+/// One line: a store, its area and one media with size, qty and rate. Amount = SFT x Rate, SFT to
+/// 2 decimals like order lines.
+model QuotationItem {
+  id             Int       @id @default(autoincrement())
+  quotation_id   Int
+  quotation      Quotation @relation(fields: [quotation_id], references: [id], onDelete: Cascade)
+  s_no           Int
+  store_name     String
+  area_name      String
+  /// The media's name from the Master Library (the order line's "media").
+  description    String
+  width_in       Decimal   @db.Decimal(10, 2)
+  height_in      Decimal   @db.Decimal(10, 2)
+  qty            Decimal   @db.Decimal(10, 2)
+  total_sft      Decimal   @db.Decimal(12, 2)
+  rate           Decimal   @db.Decimal(10, 2)
+  amount         Decimal   @db.Decimal(12, 2)
+  /// Brought in from a Recce: the measurement's number (RCE260042-01) and row.
+  measurement_no String?
+  recce_work_id  Int?
+  /// The order this line went into when converted.
+  order_id       Int?
+  order_no       String?
+
+  @@index([quotation_id])
+  @@index([order_id])
 }

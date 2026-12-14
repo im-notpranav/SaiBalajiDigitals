@@ -18,6 +18,7 @@ import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
+import { QuotationTextCard } from "@/components/quotation/Quotations";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -168,6 +169,7 @@ function SettingsPage() {
         {user?.role === "ADMIN" && <RecceCopyEmailCard />}
         {user?.role === "ADMIN" && <RecceContactsCard />}
         {user?.role === "ADMIN" && <RecceHouseAdminCard />}
+        {user?.role === "ADMIN" && <QuotationTextCard />}
         {isSuper && <FyArchiveCard />}
       </div>
     </>

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ChevronDown, LogOut, Menu } from "lucide-react";
+import { ChevronDown, LogOut, Menu, FileSignature } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -157,6 +157,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/employee/recces", label: "Recces", icon: ScanSearch },
+    { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
@@ -220,6 +221,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...ORDER_SYSTEM,
     { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
     { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
+    { to: "/admin/quotations", label: "Quotations", icon: FileSignature, group: "Automated System" },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
@@ -233,6 +235,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...ORDER_SYSTEM,
     { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
     { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
+    { to: "/admin/quotations", label: "Quotations", icon: FileSignature, group: "Automated System" },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/import", label: "Bulk Import", icon: Upload, group: "Automated System" },

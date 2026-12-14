@@ -1,0 +1,511 @@
+/**
+ * Quotations / estimations (owner, 2026-12-14). A CSM quotes the clients they own or back up;
+ * the Admin quotes any client; the Operations Head reads all (auth.middleware refuses changes).
+ *
+ * - Numbered SBDYYMMDD001 when first saved, the count starting again each day.
+ * - Lines: store, area, description (the media), W, H, qty and rate; SFT and Amount worked out
+ *   here like order lines; 18 % GST on the total.
+ * - Rates fill from the client's rate card and may be changed freely: a quotation is an offer.
+ * - Draft and Sent can be edited. Approved lines become an order through the normal order API
+ *   (the web posts to /api/orders); /converted then records which lines went into which order.
+ * - Lines can come from Recce measurements (each keeps its RCE260042-01 number) or an Excel upload.
+ */
+import type { Request, Response } from "express";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "../utils/prisma";
+import { getSetting, setSetting } from "../utils/app-settings";
+import { cardRatesFor } from "../utils/rate-card";
+import { lineMoney, nextQuoteNo, quotableClients, quotationScope, totals } from "../utils/quotation";
+import { measurementNo, recceScope } from "../utils/recce";
+import { makeQuotationPdf } from "../services/quotation/pdf";
+import { linesTemplate, quotationWorkbook, readLines } from "../services/quotation/excel";
+import { contentDisposition } from "../utils/payment-files";
+
+const fail = (res: Response, status: number, message: string) => res.status(status).json({ message });
+const serverError = (res: Response, where: string, err: unknown) => {
+  console.error(`[quotation] ${where}:`, err);
+  return fail(res, 500, "Something went wrong. Please try again.");
+};
+const idOf = (v: unknown) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+const user = (req: Request) => ({ id: req.user!.id, role: req.user!.role });
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** Statuses whose lines and header can still change. */
+const EDITABLE = new Set(["DRAFT", "SENT"]);
+
+const DETAIL = {
+  items: { orderBy: { s_no: "asc" } },
+  creator: { select: { id: true, name: true, phone: true } },
+  client: { select: { id: true, name: true, short_name: true } },
+} satisfies Prisma.QuotationInclude;
+
+type Full = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
+
+function view(q: Full, viewer: { id: number; role: string }) {
+  const items = q.items.map((i) => ({
+    id: i.id,
+    s_no: i.s_no,
+    store_name: i.store_name,
+    area_name: i.area_name,
+    description: i.description,
+    width_in: Number(i.width_in),
+    height_in: Number(i.height_in),
+    qty: Number(i.qty),
+    total_sft: Number(i.total_sft),
+    rate: Number(i.rate),
+    amount: Number(i.amount),
+    measurement_no: i.measurement_no,
+    recce_work_id: i.recce_work_id,
+    order_id: i.order_id,
+    order_no: i.order_no,
+  }));
+  return {
+    id: q.id,
+    quote_no: q.quote_no,
+    status: q.status,
+    client_id: q.client_id,
+    client_name: q.client_name,
+    client_label: q.client.short_name?.trim() || q.client.name,
+    to_address: q.to_address,
+    to_gstin: q.to_gstin,
+    attn_title: q.attn_title,
+    attn_name: q.attn_name,
+    subject: q.subject,
+    quote_date: q.quote_date.toISOString().slice(0, 10),
+    total: Number(q.total),
+    gst: Number(q.gst),
+    grand_total: Number(q.grand_total),
+    creator: q.creator,
+    sent_at: q.sent_at,
+    decided_at: q.decided_at,
+    created_at: q.created_at,
+    updated_at: q.updated_at,
+    items,
+    can_edit: viewer.role !== "OPERATIONS_HEAD" && EDITABLE.has(q.status),
+  };
+}
+
+async function findVisible(req: Request, id: number) {
+  return prisma.quotation.findFirst({ where: { AND: [{ id }, quotationScope(user(req))] }, include: DETAIL });
+}
+
+/* ------------------------------------------------------------------ list, options */
+
+const listQuery = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(["DRAFT", "SENT", "APPROVED", "LOST", "CONVERTED"]).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export async function listQuotations(req: Request, res: Response) {
+  const parsed = listQuery.safeParse(req.query);
+  if (!parsed.success) return fail(res, 400, "Invalid filters.");
+  const q = parsed.data;
+  try {
+    const and: Prisma.QuotationWhereInput[] = [quotationScope(user(req))];
+    if (q.status) and.push({ status: q.status });
+    if (q.q)
+      and.push({
+        OR: [
+          { quote_no: { contains: q.q, mode: "insensitive" } },
+          { client_name: { contains: q.q, mode: "insensitive" } },
+          { subject: { contains: q.q, mode: "insensitive" } },
+          { items: { some: { store_name: { contains: q.q, mode: "insensitive" } } } },
+        ],
+      });
+    const where = { AND: and };
+    const [total, rows] = await Promise.all([
+      prisma.quotation.count({ where }),
+      prisma.quotation.findMany({
+        where,
+        orderBy: [{ created_at: "desc" }],
+        skip: (q.page - 1) * q.page_size,
+        take: q.page_size,
+        include: { creator: { select: { id: true, name: true } }, client: { select: { name: true, short_name: true } }, _count: { select: { items: true } } },
+      }),
+    ]);
+    res.json({
+      total,
+      page: q.page,
+      page_size: q.page_size,
+      quotations: rows.map((r) => ({
+        id: r.id,
+        quote_no: r.quote_no,
+        status: r.status,
+        client_name: r.client_name,
+        client_label: r.client.short_name?.trim() || r.client.name,
+        subject: r.subject,
+        quote_date: r.quote_date.toISOString().slice(0, 10),
+        lines: r._count.items,
+        grand_total: Number(r.grand_total),
+        creator: r.creator,
+      })),
+    });
+  } catch (err) {
+    serverError(res, "list", err);
+  }
+}
+
+/** The clients this user may quote, with what fills the quotation's header, and the media names. */
+export async function quotationOptions(req: Request, res: Response) {
+  try {
+    const [clients, media] = await Promise.all([
+      prisma.client.findMany({
+        where: quotableClients(user(req)),
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, short_name: true, address: true, gstin: true, contact_person: true },
+      }),
+      prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
+    ]);
+    res.json({ clients, media: media.map((m) => m.name) });
+  } catch (err) {
+    serverError(res, "options", err);
+  }
+}
+
+/** The client's rate card as { media name in lower case: rate }, for filling line rates. */
+export async function clientRates(req: Request, res: Response) {
+  const id = idOf(req.query.client_id);
+  if (!id) return fail(res, 400, "Pick a client.");
+  try {
+    const client = await prisma.client.findFirst({ where: { AND: [{ id }, quotableClients(user(req))] }, select: { name: true } });
+    if (!client) return fail(res, 404, "Client not found.");
+    const rates = await cardRatesFor(client.name);
+    res.json({ rates: Object.fromEntries([...rates.entries()].map(([k, v]) => [k, v.rate])) });
+  } catch (err) {
+    serverError(res, "rates", err);
+  }
+}
+
+/**
+ * Measurements of the picked Recces, as quotation lines (owner, 2026-12-14: "a recce can also
+ * be converted into estimation"). All must be submitted, visible to the user and of one client.
+ */
+export async function recceLines(req: Request, res: Response) {
+  const ids = String(req.query.ids ?? "")
+    .split(",")
+    .map((s) => idOf(s.trim()))
+    .filter((n): n is number => !!n);
+  if (!ids.length || ids.length > 50) return fail(res, 400, "Pick 1 to 50 Recces.");
+  try {
+    const recces = await prisma.recce.findMany({
+      where: { AND: [{ id: { in: ids } }, recceScope(user(req)), { status: "SUBMITTED" }] },
+      include: { works: { orderBy: { seq: "asc" } } },
+    });
+    if (recces.length !== new Set(ids).size) return fail(res, 404, "Some of the picked Recces were not found or are not submitted.");
+    const clientIds = new Set(recces.map((r) => r.client_id));
+    const clientId = [...clientIds][0];
+    if (clientIds.size !== 1 || clientId == null) return fail(res, 400, "Pick Recces of one client to make one quotation.");
+    const order = new Map(ids.map((id, i) => [id, i]));
+    recces.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    res.json({
+      client_id: clientId,
+      lines: recces.flatMap((r) =>
+        r.works.map((w, i) => ({
+          recce_work_id: w.id,
+          measurement_no: measurementNo(r.recce_no, i),
+          recce_no: r.recce_no,
+          store_name: r.store_name,
+          area_name: r.area_name,
+          description: w.media_name,
+          width_in: Number(w.width_in),
+          height_in: Number(w.height_in),
+          qty: w.qty,
+          placement: w.placement,
+        })),
+      ),
+    });
+  } catch (err) {
+    serverError(res, "recce lines", err);
+  }
+}
+
+/** The blank sheet for uploading lines. */
+export function linesTemplateFile(_req: Request, res: Response) {
+  res.setHeader("Content-Type", XLSX_MIME);
+  res.setHeader("Content-Disposition", contentDisposition("Quotation lines template.xlsx", true));
+  res.send(linesTemplate());
+}
+
+/** Reads an uploaded sheet of lines for the form; nothing is saved. */
+export function importLines(req: Request, res: Response) {
+  const buf = req.body;
+  if (!buf || !Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "No file received. Upload the .xlsx file.");
+  const out = readLines(buf);
+  if (!out.lines.length && out.problems.length) return res.status(400).json({ message: out.problems[0], problems: out.problems });
+  res.json(out);
+}
+
+/* ------------------------------------------------------------------ create, edit */
+
+const twoPlaces = (v: number) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+const money = (label: string) =>
+  z.coerce.number().positive(`${label} must be more than 0.`).max(99_999_999).refine(twoPlaces, `${label} can have at most 2 decimal places.`);
+
+const lineBody = z.object({
+  store_name: z.string().trim().min(1, "Every line needs a store name.").max(100),
+  area_name: z.string().trim().min(1, "Every line needs an area.").max(100),
+  description: z.string().trim().min(1, "Every line needs a description.").max(200),
+  width_in: money("Width"),
+  height_in: money("Height"),
+  qty: money("Qty"),
+  rate: money("Rate"),
+  measurement_no: z.string().trim().max(30).nullish(),
+  recce_work_id: z.number().int().positive().nullish(),
+});
+
+const quoteBody = z.object({
+  client_id: z.number().int().positive(),
+  to_address: z.string().trim().max(500).default(""),
+  to_gstin: z.string().trim().toUpperCase().max(20).default(""),
+  attn_title: z.enum(["Mr.", "Ms."]).default("Mr."),
+  attn_name: z.string().trim().max(100).default(""),
+  subject: z.string().trim().min(1, "Write the subject.").max(300),
+  quote_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  items: z.array(lineBody).min(1, "Add at least one line.").max(300),
+});
+
+/** The lines with SFT and Amount worked out here, and the quotation's totals. */
+function priced(items: z.infer<typeof lineBody>[]) {
+  const lines = items.map((it, i) => ({
+    s_no: i + 1,
+    store_name: it.store_name,
+    area_name: it.area_name,
+    description: it.description,
+    width_in: it.width_in,
+    height_in: it.height_in,
+    qty: it.qty,
+    rate: it.rate,
+    measurement_no: it.measurement_no ?? null,
+    recce_work_id: it.recce_work_id ?? null,
+    ...lineMoney(it.width_in, it.height_in, it.qty, it.rate),
+  }));
+  return { lines, sums: totals(lines.map((l) => l.amount)) };
+}
+
+const todayIst = () => new Date(new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
+
+const firstIssue = (e: z.ZodError) => e.issues[0]?.message || "Check the quotation.";
+
+export async function createQuotation(req: Request, res: Response) {
+  const parsed = quoteBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, firstIssue(parsed.error));
+  const b = parsed.data;
+  try {
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
+    if (!client) return fail(res, 403, "You can quote only the clients you look after.");
+    const { lines, sums } = priced(b.items);
+    const q = await prisma.$transaction(async (tx) =>
+      tx.quotation.create({
+        data: {
+          quote_no: await nextQuoteNo(tx),
+          client_id: client.id,
+          client_name: client.name,
+          to_address: b.to_address,
+          to_gstin: b.to_gstin,
+          attn_title: b.attn_title,
+          attn_name: b.attn_name,
+          subject: b.subject,
+          quote_date: b.quote_date ? new Date(b.quote_date) : todayIst(),
+          ...sums,
+          created_by: req.user!.id,
+          items: { create: lines },
+        },
+        include: DETAIL,
+      }),
+    );
+    res.status(201).json(view(q, user(req)));
+  } catch (err) {
+    serverError(res, "create", err);
+  }
+}
+
+export async function updateQuotation(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  if (!id) return fail(res, 400, "Invalid quotation.");
+  const parsed = quoteBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, firstIssue(parsed.error));
+  const b = parsed.data;
+  try {
+    const old = await findVisible(req, id);
+    if (!old) return fail(res, 404, "Quotation not found.");
+    if (!EDITABLE.has(old.status)) return fail(res, 409, "An approved, lost or converted quotation cannot be changed.");
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
+    if (!client) return fail(res, 403, "You can quote only the clients you look after.");
+    const { lines, sums } = priced(b.items);
+    const q = await prisma.$transaction(async (tx) => {
+      await tx.quotationItem.deleteMany({ where: { quotation_id: id } });
+      return tx.quotation.update({
+        where: { id },
+        data: {
+          client_id: client.id,
+          client_name: client.name,
+          to_address: b.to_address,
+          to_gstin: b.to_gstin,
+          attn_title: b.attn_title,
+          attn_name: b.attn_name,
+          subject: b.subject,
+          ...(b.quote_date ? { quote_date: new Date(b.quote_date) } : {}),
+          ...sums,
+          items: { create: lines },
+        },
+        include: DETAIL,
+      });
+    });
+    res.json(view(q, user(req)));
+  } catch (err) {
+    serverError(res, "update", err);
+  }
+}
+
+export async function getQuotation(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  if (!id) return fail(res, 400, "Invalid quotation.");
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    res.json(view(q, user(req)));
+  } catch (err) {
+    serverError(res, "get", err);
+  }
+}
+
+/** Only a draft can be deleted; a sent quotation is marked Lost instead. */
+export async function deleteQuotation(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  if (!id) return fail(res, 400, "Invalid quotation.");
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    if (q.status !== "DRAFT") return fail(res, 409, "Only a draft can be deleted. Mark a sent quotation as Lost instead.");
+    await prisma.quotation.delete({ where: { id } });
+    res.json({ ok: true });
+  } catch (err) {
+    serverError(res, "delete", err);
+  }
+}
+
+/** Draft -> Sent -> Approved or Lost, and back where it makes sense. Converted is set by /converted only. */
+const NEXT: Record<string, string[]> = {
+  DRAFT: ["SENT"],
+  SENT: ["APPROVED", "LOST", "DRAFT"],
+  APPROVED: ["SENT", "LOST"],
+  LOST: ["SENT"],
+  CONVERTED: [],
+};
+
+export async function setStatus(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  const parsed = z.object({ status: z.enum(["DRAFT", "SENT", "APPROVED", "LOST"]) }).safeParse(req.body);
+  if (!id || !parsed.success) return fail(res, 400, "Invalid request.");
+  const to = parsed.data.status;
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    if (!NEXT[q.status].includes(to)) return fail(res, 409, `A ${q.status.toLowerCase()} quotation cannot be marked ${to.toLowerCase()}.`);
+    const now = new Date();
+    const out = await prisma.quotation.update({
+      where: { id },
+      data: { status: to, ...(to === "SENT" ? { sent_at: q.sent_at ?? now } : {}), ...(to === "APPROVED" || to === "LOST" ? { decided_at: now } : {}) },
+      include: DETAIL,
+    });
+    res.json(view(out, user(req)));
+  } catch (err) {
+    serverError(res, "status", err);
+  }
+}
+
+/**
+ * Records that the picked lines went into an order the web just made through /api/orders.
+ * The order must be of the same client, and the lines not already converted.
+ */
+export async function markConverted(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  const parsed = z.object({ order_id: z.number().int().positive(), item_ids: z.array(z.number().int().positive()).min(1).max(300) }).safeParse(req.body);
+  if (!id || !parsed.success) return fail(res, 400, "Invalid request.");
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    if (q.status !== "APPROVED" && q.status !== "CONVERTED") return fail(res, 409, "Mark the quotation Approved before making an order.");
+    const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { id: true, order_no: true, client_name: true } });
+    if (!order || order.client_name.trim().toLowerCase() !== q.client_name.trim().toLowerCase()) return fail(res, 400, "That order is not this client's.");
+    const picked = q.items.filter((i) => parsed.data.item_ids.includes(i.id));
+    if (picked.length !== new Set(parsed.data.item_ids).size) return fail(res, 400, "Some lines are not on this quotation.");
+    if (picked.some((i) => i.order_id)) return fail(res, 409, "Some lines are already in an order.");
+    await prisma.$transaction([
+      prisma.quotationItem.updateMany({ where: { id: { in: picked.map((i) => i.id) } }, data: { order_id: order.id, order_no: order.order_no } }),
+      prisma.quotation.update({ where: { id }, data: { status: "CONVERTED" } }),
+    ]);
+    const out = await findVisible(req, id);
+    res.json(view(out!, user(req)));
+  } catch (err) {
+    serverError(res, "converted", err);
+  }
+}
+
+/* ------------------------------------------------------------------ files */
+
+export async function quotationPdf(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  if (!id) return fail(res, 400, "Invalid quotation.");
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    const v = view(q, user(req));
+    const pdf = await makeQuotationPdf({
+      ...v,
+      quote_date: q.quote_date,
+      signer: { name: q.creator.name, phone: q.creator.phone ?? "" },
+      text: await getSetting("quotation_text"),
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", contentDisposition(`${q.quote_no} ${v.client_label}.pdf`, req.query.inline !== "1"));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(pdf);
+  } catch (err) {
+    serverError(res, "pdf", err);
+  }
+}
+
+export async function quotationXlsx(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  if (!id) return fail(res, 400, "Invalid quotation.");
+  try {
+    const q = await findVisible(req, id);
+    if (!q) return fail(res, 404, "Quotation not found.");
+    const v = view(q, user(req));
+    res.setHeader("Content-Type", XLSX_MIME);
+    res.setHeader("Content-Disposition", contentDisposition(`${q.quote_no} ${v.client_label}.xlsx`, true));
+    res.send(quotationWorkbook({ ...v, quote_date: q.quote_date }));
+  } catch (err) {
+    serverError(res, "xlsx", err);
+  }
+}
+
+/* ------------------------------------------------------------------ settings */
+
+export async function getQuotationText(_req: Request, res: Response) {
+  try {
+    res.json(await getSetting("quotation_text"));
+  } catch (err) {
+    serverError(res, "settings", err);
+  }
+}
+
+export async function updateQuotationText(req: Request, res: Response) {
+  try {
+    const ok = await setSetting("quotation_text", req.body, req.user!.id);
+    if (!ok) return fail(res, 400, "Check the quotation text: every field within its length, and the validity 1 to 365 days.");
+    res.json(await getSetting("quotation_text"));
+  } catch (err) {
+    serverError(res, "settings", err);
+  }
+}
