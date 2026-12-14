@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { Clock, Download, FileText, Loader2, Presentation, Share2 } from "lucide-react";
+import { Clock, Download, FileText, Link2, Loader2, Presentation, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/friendly-error";
-import { fetchRecceFile, type ReportKind } from "@/api/recces";
+import { fetchRecceFile, recceShareLink, type ReportKind } from "@/api/recces";
 
 /**
  * The PDF and PPT of one recce, without leaving the page (owner, 2026-12-12, round 2): tap Make,
@@ -47,6 +47,31 @@ export async function shareFile(file: File, title: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Shares a download link through the phone's share sheet (text and links share everywhere), or
+ * copies it where there is no share sheet. False when the share sheet was closed.
+ */
+export async function shareLinkText(url: string, title: string, what: string): Promise<boolean> {
+  const text = `${title}\n${what}: ${url}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text });
+      return true;
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") return false;
+      /* fall through to copying */
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success("Link copied. Paste it into WhatsApp or an email.");
+    return true;
+  } catch {
+    toast.info(url, { duration: 30_000, description: "Copy this link and send it." });
+    return true;
+  }
+}
+
 const KINDS: { kind: ReportKind; label: string; icon: typeof FileText }[] = [
   { kind: "pdf", label: "PDF", icon: FileText },
   { kind: "pptx", label: "PPT", icon: Presentation },
@@ -79,6 +104,7 @@ export function RecceFiles({
 }) {
   const [files, setFiles] = useState<Partial<Record<ReportKind, File>>>({});
   const [busy, setBusy] = useState<ReportKind | null>(null);
+  const [linking, setLinking] = useState(false);
 
   if (!recce.can_make) {
     return (
@@ -112,6 +138,18 @@ export function RecceFiles({
     }
   };
   const title = `Recce ${recce.recce_no ?? ""} · ${recce.store_name}`;
+  /** The PPT goes out as a link: phones will not share a .pptx file (owner, 2026-12-14). */
+  const sharePptLink = async () => {
+    setLinking(true);
+    try {
+      const { url } = await recceShareLink(recce.id, "pptx");
+      if (await shareLinkText(url, title, "PPT (download)")) onShared?.("pptx");
+    } catch (e) {
+      toast.error(friendlyError(e));
+    } finally {
+      setLinking(false);
+    }
+  };
 
   return (
     <div className={cn("space-y-2", className)}>
@@ -145,6 +183,21 @@ export function RecceFiles({
                 </div>
               </div>
             </div>
+            {kind === "pptx" && (
+              <Button
+                type="button"
+                className="h-10 w-full sm:w-auto"
+                onClick={() => void sharePptLink()}
+                disabled={linking}
+              >
+                {linking ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Link2 className="mr-1.5 h-4 w-4" />
+                )}
+                Share PPT link
+              </Button>
+            )}
             {f ? (
               <div className="flex w-full gap-2 sm:w-auto">
                 <Button
@@ -158,21 +211,24 @@ export function RecceFiles({
                 >
                   <Download className="mr-1.5 h-4 w-4" /> Download
                 </Button>
-                <Button
-                  type="button"
-                  className="h-10 flex-1 sm:flex-none"
-                  onClick={() =>
-                    shareFile(f, title)
-                      .then((ok) => ok && onShared?.(kind))
-                      .catch((e) => toast.error(friendlyError(e)))
-                  }
-                >
-                  <Share2 className="mr-1.5 h-4 w-4" /> Share
-                </Button>
+                {kind === "pdf" && (
+                  <Button
+                    type="button"
+                    className="h-10 flex-1 sm:flex-none"
+                    onClick={() =>
+                      shareFile(f, title)
+                        .then((ok) => ok && onShared?.(kind))
+                        .catch((e) => toast.error(friendlyError(e)))
+                    }
+                  >
+                    <Share2 className="mr-1.5 h-4 w-4" /> Share
+                  </Button>
+                )}
               </div>
             ) : (
               <Button
                 type="button"
+                variant={kind === "pptx" ? "outline" : "default"}
                 className="h-10"
                 onClick={() => void get(kind)}
                 disabled={!!busy}

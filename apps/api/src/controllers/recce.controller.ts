@@ -25,6 +25,7 @@ import {
   recceScope,
   reportBaseName,
   sftOf,
+  clientLabel,
 } from "../utils/recce";
 import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey } from "../utils/master-names";
@@ -32,6 +33,8 @@ import { notifyNameRequested } from "../services/notifications.service";
 import { mergedPdf, mergedPptx, recceWorkbook } from "../services/recce/export";
 import { AddressLookupOff, findAddress, placeDetails, searchPlaces } from "../services/recce/geocode";
 import { contentDisposition } from "../utils/payment-files";
+import { readShareToken, shareToken } from "../utils/recce-share";
+import { APP_URL } from "../utils/config";
 
 /** Drafts one paster may have open at a time. */
 const MAX_DRAFTS = 10;
@@ -100,6 +103,8 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     status: r.status,
     client_id: r.client_id,
     client_name: r.client_name,
+    /** Short name, or the whole name when it has none: what lists show (owner, 2026-12-14). */
+    client_label: clientLabel(r.client_name, r.client?.short_name),
     client_csm: r.client?.csmUser ? { id: r.client.csmUser.id, name: r.client.csmUser.name } : null,
     store_name: r.store_name,
     area_name: r.area_name,
@@ -307,6 +312,7 @@ export async function listRecces(req: Request, res: Response) {
         recce_no: r.recce_no,
         status: r.status,
         client_name: r.client_name,
+        client_label: clientLabel(r.client_name, r.client?.short_name),
         store_name: r.store_name,
         area_name: r.area_name,
         creator: r.creator,
@@ -611,6 +617,46 @@ export async function downloadFile(req: Request, res: Response) {
   } catch (err) {
     if (err instanceof ReportUnavailable) return fail(res, 410, err.message);
     serverError(res, "download", err);
+  }
+}
+
+/**
+ * A link that downloads the Recce's PDF or PPT without signing in, valid until its photos are
+ * cleared (owner, 2026-12-14: phones will not share a .pptx file, so "Share PPT" sends this link).
+ */
+export async function shareLink(req: Request, res: Response) {
+  const id = idOf(req.params.id);
+  const kind = String(req.params.kind).toUpperCase();
+  if (!id || (kind !== "PDF" && kind !== "PPTX")) return fail(res, 400, "Invalid file.");
+  try {
+    const r = await prisma.recce.findFirst({
+      where: { AND: [{ id }, recceScope(actor(req))] },
+      select: { status: true, submitted_at: true, purged_at: true },
+    });
+    if (!r) return fail(res, 404, "Recce not found.");
+    if (r.status !== "SUBMITTED" || !r.submitted_at || r.purged_at) return fail(res, 410, "The PDF and PPT of this Recce can no longer be made.");
+    const expires = clearsAt(r.submitted_at);
+    const base = APP_URL || `${req.protocol}://${req.get("host")}`;
+    res.json({ url: `${base}/api/recce-share/${shareToken(id, kind, expires)}`, expires_at: expires.toISOString() });
+  } catch (err) {
+    serverError(res, "share link", err);
+  }
+}
+
+/** The file behind a share link. No sign-in: the signed link is the permission. */
+export async function publicFile(req: Request, res: Response) {
+  const t = readShareToken(String(req.params.token ?? ""));
+  if (!t) return void res.status(404).type("text/plain").send("This link is not valid or has expired.");
+  try {
+    const file = await reportFile(t.recceId, t.kind);
+    res.setHeader("Content-Type", FILE_MIME[t.kind]);
+    res.setHeader("Content-Disposition", contentDisposition(file.name, true));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    res.send(file.data);
+  } catch (err) {
+    if (err instanceof ReportUnavailable) return void res.status(410).type("text/plain").send(err.message);
+    serverError(res, "share file", err);
   }
 }
 

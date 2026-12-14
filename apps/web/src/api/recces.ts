@@ -40,6 +40,8 @@ export interface Recce {
   status: RecceStatus;
   client_id: number | null;
   client_name: string;
+  /** Short name, or the whole name when it has none (owner, 2026-12-14). */
+  client_label: string;
   client_csm: { id: number; name: string } | null;
   store_name: string;
   area_name: string;
@@ -79,6 +81,8 @@ export interface RecceRow {
   recce_no: string | null;
   status: RecceStatus;
   client_name: string;
+  /** Short name, or the whole name when it has none (owner, 2026-12-14). */
+  client_label: string;
   store_name: string;
   area_name: string;
   creator: { id: number; name: string };
@@ -239,6 +243,25 @@ const MIME: Record<string, string> = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
+
+/**
+ * A link that downloads the Recce's PDF or PPT without signing in, until its photos are cleared
+ * (owner, 2026-12-14). Phones will not share a .pptx file from a web page, so the PPT is shared
+ * as this link.
+ */
+export async function recceShareLink(
+  id: number,
+  kind: ReportKind,
+): Promise<{ url: string; expires_at: string }> {
+  const res = await apiClient.post<{ url: string; expires_at: string }>(
+    `/recces/${id}/share-link/${kind}`,
+  );
+  return res.data;
+}
+
+/** "RCE260042-01": a measurement's own number, its Recce number and place (owner, 2026-12-14). */
+export const measurementNo = (recceNo: string | null | undefined, index: number) =>
+  `${recceNo || "DRAFT"}-${String(index + 1).padStart(2, "0")}`;
 
 /**
  * The recce's PDF or PPT as a file, made on the server on the first tap of the day (a few

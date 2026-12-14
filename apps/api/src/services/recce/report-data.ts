@@ -4,7 +4,7 @@
 import path from "node:path";
 import { prisma } from "../../utils/prisma";
 import { getSetting } from "../../utils/app-settings";
-import { clientShort, readShot, reportBaseName, sftOf } from "../../utils/recce";
+import { clientLabel, readShot, reportBaseName, sftOf } from "../../utils/recce";
 
 /** Brand files (logos, icons, font), kept outside src so tsc leaves them alone. */
 export const ASSETS = path.resolve(__dirname, "../../../assets/recce");
@@ -49,7 +49,8 @@ export interface ReportData {
   date_long: string;
   time: string;
   client: string;
-  client_short: string;
+  /** The client's short name, or the whole name when it has none (owner, 2026-12-14). */
+  client_label: string;
   store: string;
   area: string;
   address: string;
@@ -150,7 +151,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     date_long,
     time,
     client: r.client_name,
-    client_short: clientShort(r.client_name, r.client?.short_name),
+    client_label: clientLabel(r.client_name, r.client?.short_name),
     store: r.store_name,
     area: r.area_name,
     address: r.address?.trim() || "",

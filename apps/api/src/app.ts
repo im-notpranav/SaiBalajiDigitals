@@ -97,6 +97,7 @@ import allocationSheetRoutes from "./routes/allocation-sheet.routes";
 import zoneBoardRoutes from "./routes/zone-board.routes";
 import fyArchiveRoutes from "./routes/fy-archive.routes";
 import recceRoutes from "./routes/recce.routes";
+import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
 app.use("/api/auth", authRoutes);
 app.use("/api/orders", ordersRoutes);
@@ -130,5 +131,7 @@ app.use("/api/lump-sum", lumpSumRoutes);
 app.use("/api/production-tracker", productionTrackerRoutes);
 app.use("/api/day-sheets", daySheetsRoutes);
 app.use("/api/recces", recceRoutes);
+// A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
+app.get("/api/recce-share/:token", recceShareFile);
 
 export default app;

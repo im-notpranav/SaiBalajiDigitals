@@ -19,6 +19,7 @@ import {
   ImageIcon,
   Loader2,
   MapPin,
+  MapPinned,
   Pencil,
   Plus,
   Search,
@@ -542,7 +543,8 @@ function StoreStep({
             {(
               [
                 ["gps", Crosshair, "Use my location"],
-                ["type", Search, "Type the address"],
+                // A map pin by the typed-address choice (owner, 2026-12-14).
+                ["type", MapPinned, "Type the address"],
               ] as const
             ).map(([m, Icon, text]) => (
               <button
@@ -587,7 +589,25 @@ function StoreStep({
             />
           )}
           <div className="space-y-1.5">
-            <Label htmlFor="rc-address">Address</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="rc-address" className="flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-primary" /> Address
+              </Label>
+              {(f.address.trim() || f.lat != null) && (
+                <a
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary underline underline-offset-2"
+                  href={
+                    f.lat != null
+                      ? mapUrl(f.lat, f.lng ?? 0)
+                      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(f.address.trim())}`
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <MapPinned className="h-3.5 w-3.5" /> Check on map
+                </a>
+              )}
+            </div>
             <Textarea
               id="rc-address"
               rows={2}

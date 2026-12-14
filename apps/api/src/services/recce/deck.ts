@@ -15,7 +15,7 @@
  * Calibri), so the PPT and the PDF break lines in the same places.
  */
 import PDFDocument from "pdfkit";
-import { num } from "../../utils/recce";
+import { measurementNo, num } from "../../utils/recce";
 import { asset, type Photo, type ReportData } from "./report-data";
 
 /* ------------------------------------------------------------------ page and brand */
@@ -38,6 +38,9 @@ export const C = {
   head: "EAF2FA",
   zebra: "EEF3F9",
   white: "FFFFFF",
+  /** The brand lines' own colours, from the owner's background reference (2026-12-14). */
+  lineBlue: "009CDC",
+  lineOrange: "F7AE0A",
 };
 export const FONT = "Calibri";
 
@@ -50,14 +53,21 @@ export const FONT = "Calibri";
 export const BG_LOGO = { size: 6.8, alpha: 0.1, centreY: 3.95 };
 export const BG_LOGO_BOX = { x: (SW - BG_LOGO.size) / 2, y: BG_LOGO.centreY - BG_LOGO.size / 2, w: BG_LOGO.size, h: BG_LOGO.size };
 /**
- * Small logo at the top right, centred on the two brand lines (1.17 and 1.26 in) like a badge: the
- * lines run into a blue outer ring and an orange inner ring around it, matching them (owner,
- * 2026-12-14, picked from two previews). 1.2 in is the largest that stays clear of the photo
- * boxes below (1.85 in). logo_top.png is solid (no see-through edge, which showed as a faint
- * grey ring) and is cut round by the PDF and PPT themselves.
+ * The brand lines, as in the owner's background reference (2026-12-14, "SBD - PPT Background"):
+ * two 5 pt lines, blue over orange under the title, orange over blue above the footer.
  */
-const TOP_SIZE = 1.2;
-export const TOP_LOGO = { x: SW - LM - TOP_SIZE, y: 1.215 - TOP_SIZE / 2, w: TOP_SIZE, h: TOP_SIZE };
+export const LINES = { blueY: 1.17, orangeY: 1.255, pt: 5, footOrangeY: 6.9, footBlueY: 6.985 };
+/**
+ * Small logo at the top right, as in the reference: it sits just above the lines, which stop
+ * either side of it, leaving a white gap (owner, 2026-12-14; this replaced the ringed badge of
+ * the day before). logo_top.png is solid (no see-through edge, which showed as a faint grey
+ * ring) and is cut round by the PDF and PPT themselves. 1.1 in stays clear of the photo boxes.
+ */
+const TOP_SIZE = 1.1;
+const LINES_BOTTOM = LINES.orangeY + LINES.pt / 144;
+export const TOP_LOGO = { x: SW - LM - TOP_SIZE, y: LINES_BOTTOM + 0.1 - TOP_SIZE, w: TOP_SIZE, h: TOP_SIZE };
+/** Where the lines stop around the small logo (the reference's white gap, scaled). */
+export const LOGO_GAP = { x0: TOP_LOGO.x - 0.33, x1: Math.min(SW, TOP_LOGO.x + TOP_SIZE + 0.33) };
 export const TOP_LOGO_PATH = asset("logo_top.png");
 export const LOGO_PATH = asset("logo_badge.png");
 
@@ -153,6 +163,8 @@ export type Item = TextItem | LineItem | RectItem | ImageItem | TableItem;
 export interface Page {
   /** "work" pages get the After picture box in the PPT. */
   layout: "plain" | "work";
+  /** The closing "Thank you" + contacts page: a combined deck keeps only the last one. */
+  thanks?: boolean;
   title: string;
   sub: string;
   items: Item[];
@@ -177,14 +189,17 @@ export const LINE_GAP = 1.2;
 export function frameItems(footer: string): Item[] {
   return [
     { k: "image", ...BG_LOGO_BOX, path: LOGO_PATH, alpha: BG_LOGO.alpha },
-    // Brand lines under the title, straight across the page. The small logo is drawn after
-    // them, centred on them, so they run into its round edge (owner, 2026-12-13).
-    { k: "line", x: 0, y: 1.17, w: SW, color: C.blue, pt: 4.5 },
-    { k: "line", x: 0, y: 1.26, w: SW, color: C.orange, pt: 3 },
+    // Faint blue and orange triangles at the top left (under the lines) and the bottom right,
+    // drawn from the reference's own shapes (owner, 2026-12-14).
+    { k: "image", x: 0, y: LINES_BOTTOM, w: 0.769, h: 1.69, path: asset("tri_left.png") },
+    { k: "image", x: SW - 0.866, y: SH - 2.341, w: 0.866, h: 2.341, path: asset("tri_right.png") },
+    // Brand lines under the title, stopping either side of the small logo.
+    ...gapLine(LINES.blueY, C.lineBlue),
+    ...gapLine(LINES.orangeY, C.lineOrange),
     { k: "image", ...TOP_LOGO, path: TOP_LOGO_PATH, round: true },
-    // And above the footer.
-    { k: "line", x: 0, y: 6.9, w: SW, color: C.orange, pt: 3 },
-    { k: "line", x: 0, y: 6.99, w: SW, color: C.blue, pt: 4.5 },
+    // And above the footer, straight across.
+    { k: "line", x: 0, y: LINES.footOrangeY, w: SW, color: C.lineOrange, pt: LINES.pt },
+    { k: "line", x: 0, y: LINES.footBlueY, w: SW, color: C.lineBlue, pt: LINES.pt },
     ...(footer ? [footerItem(footer)] : []),
     {
       k: "text",
@@ -203,6 +218,11 @@ export function frameItems(footer: string): Item[] {
     },
   ];
 }
+/** One brand line under the title, in two parts with the gap for the small logo. */
+const gapLine = (y: number, color: string): LineItem[] => [
+  { k: "line", x: 0, y, w: LOGO_GAP.x0, color, pt: LINES.pt },
+  ...(LOGO_GAP.x1 < SW ? [{ k: "line" as const, x: LOGO_GAP.x1, y, w: SW - LOGO_GAP.x1, color, pt: LINES.pt }] : []),
+];
 /** The footer text at the bottom left: client, store and date. */
 export const footerItem = (footer: string): TextItem => ({ k: "text", x: LM, y: 7.1, w: 6.5, h: 0.28, text: footer, size: 10, color: C.muted, valign: "middle" });
 
@@ -211,7 +231,13 @@ export const footerItem = (footer: string): TextItem => ({ k: "text", x: LM, y: 
  * Each page keeps its own Recce's footer, so the shared frame carries none.
  */
 export function combineDecks(decks: Deck[]): Deck {
-  return { footer: "", pages: decks.flatMap((dk) => dk.pages.map((p) => ({ ...p, items: [...p.items, footerItem(dk.footer)] }))) };
+  // Every Recce's details and measurement pages, one after another, and a single "Thank you"
+  // page at the very end (owner, 2026-12-14), not one after each Recce.
+  const pages = decks.flatMap((dk) => dk.pages.filter((p) => !p.thanks).map((p) => ({ ...p, items: [...p.items, footerItem(dk.footer)] })));
+  const last = decks.at(-1);
+  const thanks = last?.pages.find((p) => p.thanks);
+  if (last && thanks) pages.push({ ...thanks, items: [...thanks.items, footerItem(last.footer)] });
+  return { footer: "", pages };
 }
 
 /** Where the page number goes (right of the watermark). */
@@ -369,7 +395,8 @@ function socialRow(items: Item[], social: Social, y: number, size: number, right
   });
 }
 
-const TABLE_ROWS = 10;
+/** Rows a page on the All measurements table: 8, so every row can take 2 lines and still fit. */
+const TABLE_ROWS = 8;
 
 export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO_SOCIAL): Deck {
   const N = d.works.length;
@@ -401,7 +428,8 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       // The latitude and longitude open the map too (owner, 2026-12-13).
       { text: v, color: k === "Location" && d.map_link ? C.blue : C.blueDark, fill: i % 2 ? undefined : C.zebra, link: k === "Location" && d.geo ? d.map_link || undefined : undefined },
     ]);
-    const t = table(LM, TOP + 0.1, [1.75, tw - 1.75], details, 13, [1], 2);
+    // Up to 3 lines, so a long company name or address shows in full (owner, 2026-12-14).
+    const t = table(LM, TOP + 0.1, [1.75, tw - 1.75], details, 13, [1], 3);
     items.push(t);
     if (d.map_link) {
       // A filled blue button with a pin, so the map link stands out (owner, 2026-12-13).
@@ -479,15 +507,16 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       2,
     );
     items.push(t);
-    pages.push({ layout: "work", title: `Measurement ${pad2(i + 1)} of ${pad2(N)}`, sub: `${w.media}  ·  ${d.store}, ${d.area}`, items });
+    // Each measurement's own number, e.g. RCE260042-01 (owner, 2026-12-14).
+    pages.push({ layout: "work", title: `Measurement ${pad2(i + 1)} of ${pad2(N)}`, sub: `${measurementNo(d.recce_no, i)}  ·  ${w.media}  ·  ${d.store}, ${d.area}`, items });
   });
 
   /* 4. all measurements, 10 rows a page, totals on the last */
   // Same columns as the measurement pages, no feet and no SFT (owner, 2026-12-13).
-  const head = ["#", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"].map(
+  const head = ["Measurement No", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"].map(
     (t, i): Cell => ({ text: t, bold: true, color: C.blueDark, fill: C.head, align: i >= 2 && i <= 4 ? "center" : "left" }),
   );
-  const colW = [0.55, 4.2, 1.45, 1.45, 0.75, CW - 8.4];
+  const colW = [1.75, 3.6, 1.45, 1.45, 0.75, CW - 9.0];
   const tablePages = Math.max(1, Math.ceil(N / TABLE_ROWS));
   let notesDone = !d.notes.trim();
   for (let pg = 0; pg < tablePages; pg++) {
@@ -495,7 +524,7 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
     d.works.slice(pg * TABLE_ROWS, (pg + 1) * TABLE_ROWS).forEach((w, j) => {
       const fill = j % 2 ? C.zebra : undefined;
       rows.push([
-        { text: pad2(pg * TABLE_ROWS + j + 1), fill, color: C.ink },
+        { text: measurementNo(d.recce_no, pg * TABLE_ROWS + j), fill, color: C.ink },
         { text: w.media, fill, color: C.ink },
         { text: num(w.h), fill, color: C.ink, align: "center" },
         { text: num(w.w), fill, color: C.ink, align: "center" },
@@ -515,7 +544,8 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
         { text: "", ...tot },
       ]);
     }
-    const t = table(LM, TOP + 0.1, colW, rows, 12);
+    // Media and remarks wrap to 2 lines rather than being cut (owner, 2026-12-14).
+    const t = table(LM, TOP + 0.1, colW, rows, 12, [1, 5], 2);
     const items: Item[] = [t];
     if (last && !notesDone) {
       const y = TOP + 0.1 + tableHeight(t) + 0.25;
@@ -601,10 +631,10 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
       socialRow(items, social, followY + 0.34, ICON);
     } else if (y + 0.08 + ICON <= BOTTOM - 0.05) socialRow(items, social, y + 0.08, ICON);
     else socialRow(items, social, 0.62, 0.36, TOP_LOGO.x - 0.3);
-    pages.push({ layout: "plain", title: "Contact us", sub: `${contacts.company}  ·  ${d.recce_no}`, items });
+    pages.push({ layout: "plain", thanks: true, title: "Contact us", sub: `${contacts.company}  ·  ${d.recce_no}`, items });
   }
 
-  return { footer: `${d.client_short}  ·  ${d.store}, ${d.area}  ·  ${d.date_long}`, pages };
+  return { footer: `${d.client_label}  ·  ${d.store}, ${d.area}  ·  ${d.date_long}`, pages };
 }
 
 /* ------------------------------------------------------------------ the month's summary */
@@ -643,7 +673,7 @@ const headCells = (labels: string[], rightFrom: number, rightTo = Infinity): Cel
  */
 export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
   // No SFT and no feet in the PDF (owner, 2026-12-13); the monthly Excel still has them.
-  const allWorks = recces.flatMap((r) => r.works.map((w) => ({ ...w, r })));
+  const allWorks = recces.flatMap((r) => r.works.map((w, i) => ({ ...w, r, no: measurementNo(r.recce_no, i) })));
   const qtyAll = allWorks.reduce((a, w) => a + w.qty, 0);
   const sub = `${recces.length} Recces  ·  ${allWorks.length} measurements  ·  ${num(qtyAll)} pieces`;
   const ink = (text: string, align?: Align): Cell => ({ text, color: C.ink, align });
@@ -688,10 +718,10 @@ export function buildMonthDeck(month: string, recces: MonthRecce[]): Deck {
       "All measurements",
       sub,
       // Same columns as the measurement pages, remarks last (owner, 2026-12-13).
-      headCells(["Recce No", "Store", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"], 3, 6),
-      [1.35, 2.0, 2.8, 1.3, 1.3, 0.6, CW - 9.35],
+      headCells(["Measurement No", "Store", "Media", "Height (Inch)", "Width (Inch)", "Qty", "Remarks"], 3, 6),
+      [1.75, 1.9, 2.5, 1.3, 1.3, 0.6, CW - 9.35],
       allWorks.map((w) => [
-        ink(w.r.recce_no),
+        ink(w.no),
         ink(w.r.store),
         ink(w.media),
         ink(num(w.h), "center"),

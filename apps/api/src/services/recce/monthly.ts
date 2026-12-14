@@ -10,7 +10,7 @@
  */
 import { prisma } from "../../utils/prisma";
 import { getSetting, setSetting } from "../../utils/app-settings";
-import { ddmmyyyy, sftOf } from "../../utils/recce";
+import { clientLabel, ddmmyyyy, sftOf } from "../../utils/recce";
 import { sendRecceMonthlyEmail } from "../email.service";
 import { buildMonthDeck, type MonthRecce } from "./deck";
 import { recceWorkbook } from "./export";
@@ -38,13 +38,13 @@ export async function monthReport(month: ReturnType<typeof previousIstMonth>) {
   const recces = await prisma.recce.findMany({
     where: { status: "SUBMITTED", submitted_at: { gte: month.from, lt: month.to } },
     orderBy: { submitted_at: "asc" },
-    include: { creator: { select: { name: true } }, works: { orderBy: { seq: "asc" } } },
+    include: { creator: { select: { name: true } }, client: { select: { short_name: true } }, works: { orderBy: { seq: "asc" } } },
   });
   if (!recces.length) return null;
   const rows: MonthRecce[] = recces.map((r) => ({
     recce_no: r.recce_no ?? "",
     date: ddmmyyyy(r.submitted_at ?? r.created_at),
-    client: r.client_name,
+    client: clientLabel(r.client_name, r.client?.short_name),
     store: r.store_name,
     area: r.area_name,
     recce_by: r.creator.name,

@@ -407,9 +407,9 @@ export function RecceOffice() {
                     <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                       {r.area_name} {r.area_is_new && <NewAreaBadge />}
                     </div>
-                    <div className="text-xs text-muted-foreground lg:hidden">{r.client_name}</div>
+                    <div className="text-xs text-muted-foreground lg:hidden">{r.client_label}</div>
                   </TableCell>
-                  <TableCell className="hidden lg:table-cell">{r.client_name}</TableCell>
+                  <TableCell className="hidden lg:table-cell">{r.client_label}</TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div>{r.creator.name}</div>
                     <div className="text-xs text-muted-foreground">{recceDate(r.submitted_at)}</div>
@@ -567,7 +567,7 @@ function RecceDialog({
                 {r.area_is_new && <NewAreaBadge />}
               </DialogTitle>
               <DialogDescription>
-                {r.store_name}, {r.area_name} · {r.client_name} · by {r.creator.name},{" "}
+                {r.store_name}, {r.area_name} · {r.client_label} · by {r.creator.name},{" "}
                 {recceDate(r.submitted_at)}
               </DialogDescription>
             </DialogHeader>

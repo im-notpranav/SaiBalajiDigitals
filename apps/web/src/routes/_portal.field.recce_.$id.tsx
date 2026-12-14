@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { RecceWizard } from "@/components/recce/RecceWizard";
 import { RecceFiles } from "@/components/recce/RecceFiles";
 import { NewAreaBadge, recceDate } from "@/components/recce/RecceOffice";
-import { fetchRecce, type Recce } from "@/api/recces";
+import { fetchRecce, measurementNo, type Recce } from "@/api/recces";
 
 export const Route = createFileRoute("/_portal/field/recce_/$id")({
   head: () => ({ meta: [{ title: "Recce — SBD OMS" }] }),
@@ -67,6 +67,8 @@ function RecceDone({ recce: r }: { recce: Recce }) {
     }
   });
   const [failed, setFailed] = useState(false);
+  /** Closed with "leave anyway" after the file would not make. */
+  const [skipped, setSkipped] = useState(false);
   const fresh =
     !!r.submitted_at &&
     Date.now() - new Date(r.submitted_at).getTime() < MUST_SHARE_HOURS * 3600_000;
@@ -99,7 +101,7 @@ function RecceDone({ recce: r }: { recce: Recce }) {
               Submitted as <span className="font-mono">{r.recce_no}</span>
             </div>
             <div className="text-sm text-muted-foreground">
-              {r.store_name}, {r.area_name} · {r.client_name}
+              {r.store_name}, {r.area_name} · {r.client_label}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               {recceDate(r.submitted_at)} · {r.works.length}{" "}
@@ -113,10 +115,10 @@ function RecceDone({ recce: r }: { recce: Recce }) {
           Check the measurements
         </h2>
         <ul className="surface-panel divide-y text-sm">
-          {r.works.map((w) => (
+          {r.works.map((w, i) => (
             <li key={w.id} className="flex items-center gap-3 px-3 py-2">
-              <span className="w-6 font-mono text-xs text-muted-foreground">
-                {String(w.seq).padStart(2, "0")}
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                {measurementNo(r.recce_no, i)}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{w.media_name}</div>
@@ -175,6 +177,32 @@ function RecceDone({ recce: r }: { recce: Recce }) {
           </Link>
         </div>
       </div>
+
+      {/*
+        Right after submit, a pop-up the paster cannot close until the PDF or the PPT link is
+        shared (owner, 2026-12-14). It closes by itself once one is shared or downloaded.
+      */}
+      <AlertDialog open={mustShare && !skipped && blocker.status !== "blocked"}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600" /> Share the report now
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {r.recce_no} is submitted. Share the PDF or the PPT link (WhatsApp, Gmail…) or
+              download one. This closes once you do.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <RecceFiles recce={r} onShared={markShared} onFailed={() => setFailed(true)} />
+          {failed && (
+            <AlertDialogFooter>
+              <Button variant="outline" onClick={() => setSkipped(true)}>
+                The file will not make: close
+              </Button>
+            </AlertDialogFooter>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={blocker.status === "blocked"}>
         <AlertDialogContent>

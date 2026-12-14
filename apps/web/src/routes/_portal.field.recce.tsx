@@ -85,7 +85,7 @@ function FieldRecces() {
                       {r.store_name || "Store not named yet"}
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
-                      {[r.area_name, r.client_name].filter(Boolean).join(" · ") ||
+                      {[r.area_name, r.client_label].filter(Boolean).join(" · ") ||
                         "Details not filled in"}{" "}
                       · {r.works} works
                     </div>
@@ -133,7 +133,8 @@ function FieldRecces() {
                   </div>
                   <div className="truncate font-medium">{r.store_name}</div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {r.area_name} · {r.client_name} · {r.works} works · {r.total_sft.toFixed(2)} SFT
+                    {r.area_name} · {r.client_label} · {r.works} works · {r.total_sft.toFixed(2)}{" "}
+                    SFT
                   </div>
                 </div>
                 <span className="hidden text-xs font-medium text-primary sm:inline">

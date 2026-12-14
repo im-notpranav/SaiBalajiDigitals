@@ -93,9 +93,17 @@ export function namePart(s: string): string {
 }
 
 /** The client's short name, or the first word of its name in capitals. */
-export function clientShort(name: string, short?: string | null): string {
-  if (short && short.trim()) return short.trim();
-  return (name.trim().split(/\s+/)[0] || "Client").toUpperCase();
+/**
+ * How a client is named in Recce lists and footers: its short name when one was given, otherwise
+ * its whole name (owner, 2026-12-14: never cut to the first word).
+ */
+export function clientLabel(name: string, short?: string | null): string {
+  return short?.trim() || name.trim() || "Client";
+}
+
+/** A measurement's own number: the Recce number and its place, e.g. RCE260042-01 (owner, 2026-12-14). */
+export function measurementNo(recceNo: string | null | undefined, index: number): string {
+  return `${recceNo || "DRAFT"}-${String(index + 1).padStart(2, "0")}`;
 }
 
 /** DD-MM-YYYY in India time. */

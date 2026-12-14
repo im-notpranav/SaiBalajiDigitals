@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import * as xlsx from "xlsx";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import app from "../../src/app";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 import { KEEP_DAYS, purgeRecceMedia, recceQueueIdle } from "../../src/services/recce/job";
 import { monthReport, previousIstMonth, sendMonthlyRecces } from "../../src/services/recce/monthly";
@@ -274,6 +276,22 @@ describe("office: who sees, link, export, settings", () => {
     expect((await as(paster).put(`/api/recces/${id}/order`).send({ order_no: order.order_no })).status).toBe(403);
   });
 
+  it("shares the PPT as a signed link that downloads without signing in", async () => {
+    const res = await as(paster).post(`/api/recces/${id}/share-link/pptx`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const token = String(res.body.url).split("/api/recce-share/")[1];
+    expect(token).toMatch(/^[0-9a-z]+-p-[0-9a-z]+-[A-Za-z0-9_-]{22}$/);
+    const file = await request(app).get(`/api/recce-share/${token}`).buffer(true).parse(binary);
+    expect(file.status).toBe(200);
+    expect(file.headers["content-type"]).toContain("presentationml");
+    expect((file.body as Buffer).subarray(0, 2).toString()).toBe("PK");
+    // A changed letter, or another Recce's number, opens nothing.
+    const forged = token.replace(/^[0-9a-z]+/, (n) => (parseInt(n, 36) + 1).toString(36));
+    expect((await request(app).get(`/api/recce-share/${forged}`)).status).toBe(404);
+    expect((await request(app).get("/api/recce-share/nonsense")).status).toBe(404);
+    expect((await as(otherCsm).post(`/api/recces/${id}/share-link/pptx`)).status).toBe(404);
+  });
+
   it("exports the picked recces as one PDF and as Excel", async () => {
     const pdf = await as(admin).post("/api/recces/export/pdf").send({ ids: [id] });
     expect(pdf.status, JSON.stringify(pdf.body)).toBe(200);
@@ -297,6 +315,9 @@ describe("office: who sees, link, export, settings", () => {
     expect(ppt.headers["content-disposition"]).toMatch(/Recce-Export_1-recce_\d{2}-\d{2}-\d{4}\.pptx/);
     expect((ppt.body as Buffer).subarray(0, 2).toString()).toBe("PK");
     expect((await as(paster).post("/api/recces/export/pptx").send({ ids: [id] })).status).toBe(403);
+    // The Measurement No follows the remark: RCE260042-01 (owner, 2026-12-14).
+    expect((rows[0] as string[])[14]).toBe("Measurement No");
+    expect(String((rows[1] as unknown[])[14])).toMatch(/^RCE\d{6}-01$/);
     expect((await as(otherCsm).post("/api/recces/export/pdf").send({ ids: [id] })).status).toBe(404);
     expect((await as(admin).post("/api/recces/export/pdf").send({ ids: [] })).status).toBe(400);
   });

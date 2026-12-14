@@ -17,6 +17,7 @@ import {
   recceOptions,
   removeRecce,
   removeWork,
+  shareLink,
   submitRecce,
   updateRecce,
   updateRecceSettings,
@@ -64,5 +65,6 @@ router.get("/:id/photos/:shotId", getPhoto);
 router.post("/:id/submit", authorize(PASTER), submitRecce);
 router.put("/:id/order", authorize("ADMIN", "CSM"), linkOrder);
 router.get("/:id/files/:kind", downloadFile);
+router.post("/:id/share-link/:kind", shareLink);
 
 export default router;

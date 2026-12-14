@@ -151,3 +151,18 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
 - After submit the paster checks the measurements and must share or download the PDF or PPT
   before leaving the page (for 12 hours after submit).
 - Admin and CSM: PDF and PPT buttons on each row of the Recces list, and "One PPT" beside "One PDF".
+
+## Changes of 14-12-2026
+
+- Background redrawn from the owner's reference ("SBD - PPT Background", 4:3) on the 16:9 page:
+  two 5 pt brand lines (#009CDC blue, #F7AE0A orange), blue over orange under the title and orange
+  over blue above the footer; the small logo (1.1 in, no rings) sits just above the top lines,
+  which stop either side of it; faint blue and orange triangles at the top left and bottom right.
+- Each measurement has its own number, the Recce number and its place: RCE260042-01. It shows on
+  the measurement page, in the All measurements tables (report and monthly summary) and in Excel
+  ("Measurement No", after "Placement / Remark").
+- Client names: the short name when the client has one, otherwise the whole name (never cut to the
+  first word). The store details table shows the whole company name, up to 3 lines.
+- One PDF / One PPT: every Recce's pages one after another and a single "Thank you" page at the end.
+- Share PPT sends a signed download link (phones will not share a .pptx file); it works without
+  signing in until the photos are cleared, 60 days after submit.
