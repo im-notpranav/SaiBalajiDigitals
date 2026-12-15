@@ -12,7 +12,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/employee/new-order")({
-  head: () => ({ meta: [{ title: "New Order — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "New Order — SBD CRM" }] }),
   component: NewOrder,
 });
 

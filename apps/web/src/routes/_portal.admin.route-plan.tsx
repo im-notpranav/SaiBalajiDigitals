@@ -4,7 +4,7 @@ import { RoutePlanForm } from "@/components/allocation/RoutePlanForm";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/route-plan")({
-  head: () => ({ meta: [{ title: "Route Plan — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Route Plan — SBD CRM" }] }),
   component: RoutePlanPage,
 });
 

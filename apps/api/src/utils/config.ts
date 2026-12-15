@@ -65,7 +65,7 @@ export const EXPORT_EMAIL_ALLOWED_DOMAINS = (process.env.EXPORT_EMAIL_ALLOWED_DO
 export const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
 /** Must be a sender (or on an authenticated domain) verified in the Brevo account. */
 export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || "noreply@saibalaji.com";
-export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji OMS";
+export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji CRM";
 
 if (!BREVO_API_KEY) {
   console.warn("⚠️  BREVO_API_KEY is not set — email notifications will not be sent.");

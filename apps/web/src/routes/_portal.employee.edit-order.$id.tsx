@@ -93,7 +93,7 @@ function summarise(p: LineEditPayload | null): string {
 }
 
 export const Route = createFileRoute("/_portal/employee/edit-order/$id")({
-  head: () => ({ meta: [{ title: "Edit Order — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Edit Order — SBD CRM" }] }),
   // ?addLine=1 comes from an "Add Line Item" shortcut: open with a blank line ready.
   validateSearch: (search: Record<string, unknown>): { addLine?: boolean } =>
     search.addLine === true || search.addLine === 1 || search.addLine === "1" || search.addLine === "true" ? { addLine: true } : {},

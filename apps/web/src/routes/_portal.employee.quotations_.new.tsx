@@ -4,7 +4,7 @@ import { QuotationEditor } from "@/components/quotation/Quotations";
 
 /** A new quotation; `?recces=1,2` fills the lines from those Recces' measurements. */
 export const Route = createFileRoute("/_portal/employee/quotations_/new")({
-  head: () => ({ meta: [{ title: "New quotation — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "New quotation — SBD CRM" }] }),
   validateSearch: (search: Record<string, unknown>): { recces?: string } => ({
     recces:
       typeof search.recces === "string" || typeof search.recces === "number"

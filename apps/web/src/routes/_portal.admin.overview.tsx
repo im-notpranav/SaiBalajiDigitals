@@ -23,7 +23,7 @@ import { useFy } from "@/lib/fy";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/admin/overview")({
-  head: () => ({ meta: [{ title: "Overview — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Overview — SBD CRM" }] }),
   component: OpsHeadOverview,
 });
 

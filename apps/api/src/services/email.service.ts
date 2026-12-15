@@ -60,7 +60,7 @@ function wrap(title: string, body: string): string {
         ${body}
       </td></tr>
       <tr><td style="padding:16px 28px;background:#f9f8f5;border-top:1px solid #e8e6e0;">
-        <p style="margin:0;font-size:11px;color:#8a847a;text-align:center;">This is an automated notification from Sai Balaji Digitals OMS. Do not reply to this email.</p>
+        <p style="margin:0;font-size:11px;color:#8a847a;text-align:center;">This is an automated notification from Sai Balaji Digitals CRM. Do not reply to this email.</p>
       </td></tr>
     </table>
   </td></tr>
@@ -432,7 +432,7 @@ export async function sendFyArchiveEmail(
         infoRow("Attachment", `📎 ${filename}`),
     )}
   `;
-  await brevoSend(to, `${fyLabel} archive — Sai Balaji OMS`, wrap(`${fyLabel} archive`, body), [
+  await brevoSend(to, `${fyLabel} archive — Sai Balaji CRM`, wrap(`${fyLabel} archive`, body), [
     { name: filename, content: xlsxBuffer.toString("base64") },
   ]);
 }

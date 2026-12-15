@@ -1,4 +1,4 @@
-# SBD OMS Android app
+# SBD CRM Android app
 
 A Trusted Web Activity (TWA): a small APK that opens https://crm.saibalajidigitals.com full screen
 in the phone's Chrome. It holds no app code of its own, so every website deploy reaches the app at
@@ -43,7 +43,7 @@ Raise `versionCode` and `versionName` in `app/build.gradle` first, or phones ref
 
 From version 1.1.0 (versionCode 2) the app declares the TWA `DelegationService`, so the site's
 push alerts show as the app's own notifications (app name, bell icon `res/drawable/ic_notification.xml`
-in the status bar), and Android 13+ asks "Allow SBD OMS to send notifications?" when the person
+in the status bar), and Android 13+ asks "Allow SBD CRM to send notifications?" when the person
 taps "Turn on alerts" in the app. Phones on 1.0.0 still get alerts, shown as coming from Chrome;
 installing 1.1.0 over it (same key, higher versionCode) keeps the person signed in.
 
@@ -59,7 +59,9 @@ stays hidden.
 - 1.3.0 (4): location for the recce form. Since 1.1.0 the app's delegation service made Chrome ask
   the app about location, and the app always said no ("Location is blocked"). Now
   `app/src/main/java/.../DelegationService.java` adds the location handler, and Android asks
-  "Allow SBD OMS to access this device's location?" the first time.
+  "Allow SBD CRM to access this device's location?" the first time.
+- 1.4.0 (5): opens https://crm.saibalajidigitals.com (the site moved from oms. on 2026-12-15).
+- 1.5.0 (6): renamed to "SBD CRM". Installing it over an older copy updates the home-screen name.
 
 ## Install on a phone
 

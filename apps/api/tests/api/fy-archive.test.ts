@@ -162,7 +162,7 @@ describe("/api/fy-archive", () => {
   it("downloads every record of the year as one workbook", async () => {
     const res = await as(superAdmin).get(`/api/fy-archive/${YEAR}/download`).buffer(true).parse(binary);
     expect(res.status).toBe(200);
-    expect(res.headers["content-disposition"]).toContain("SBD-OMS-FY-2024-25.xlsx");
+    expect(res.headers["content-disposition"]).toContain("SBD-CRM-FY-2024-25.xlsx");
     const wb = xlsx.read(res.body as Buffer);
     expect(wb.SheetNames).toEqual([
       "Summary",

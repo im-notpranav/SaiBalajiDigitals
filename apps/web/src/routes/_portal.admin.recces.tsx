@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { RecceOffice } from "@/components/recce/RecceOffice";
 
 export const Route = createFileRoute("/_portal/admin/recces")({
-  head: () => ({ meta: [{ title: "Recces — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Recces — SBD CRM" }] }),
   component: Recces,
 });
 

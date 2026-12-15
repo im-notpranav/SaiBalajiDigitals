@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { WeeklyGridView } from "@/components/allocation/WeeklyGridView";
 
 export const Route = createFileRoute("/_portal/admin/grid")({
-  head: () => ({ meta: [{ title: "Weekly Grid — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Weekly Grid — SBD CRM" }] }),
   component: WeeklyGridPage,
 });
 

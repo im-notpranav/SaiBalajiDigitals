@@ -1,5 +1,5 @@
 /**
- * Share links for a Recce's PPT (owner, 2026-12-14). Android Chrome and the SBD OMS app will not
+ * Share links for a Recce's PPT (owner, 2026-12-14). Android Chrome and the SBD CRM app will not
  * share a .pptx file from a web page (only PDF, pictures and text), so "Share PPT" sends a link
  * instead: anyone with it downloads the file without signing in, until the photos are cleared.
  *

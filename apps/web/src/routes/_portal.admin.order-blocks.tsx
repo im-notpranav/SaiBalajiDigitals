@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/order-blocks")({
-  head: () => ({ meta: [{ title: "Order Blocks — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Order Blocks — SBD CRM" }] }),
   component: OrderBlocksPage,
 });
 

@@ -60,7 +60,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
-        <!-- Asks "Allow SBD OMS to access this device's location?" when the site wants it. -->
+        <!-- Asks "Allow SBD CRM to access this device's location?" when the site wants it. -->
         <activity
             android:name="com.google.androidbrowserhelper.locationdelegation.PermissionRequestActivity"
             android:exported="false"

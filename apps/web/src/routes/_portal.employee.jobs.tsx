@@ -16,7 +16,7 @@ import {
 } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/employee/jobs")({
-  head: () => ({ meta: [{ title: "Field Jobs — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Field Jobs — SBD CRM" }] }),
   component: CsmJobsPage,
 });
 

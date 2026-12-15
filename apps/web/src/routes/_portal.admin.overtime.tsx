@@ -57,7 +57,7 @@ import {
 } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/admin/overtime")({
-  head: () => ({ meta: [{ title: "Overtime — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Overtime — SBD CRM" }] }),
   component: OvertimePage,
 });
 

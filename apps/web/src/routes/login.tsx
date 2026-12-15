@@ -6,7 +6,7 @@ import LoginPageComponent from "@/components/LoginPage";
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: "Sign in — SBD OMS" },
+      { title: "Sign in — SBD CRM" },
       { name: "description", content: "Sign in to the Sai Balaji Digitals Order Management System." },
     ],
   }),

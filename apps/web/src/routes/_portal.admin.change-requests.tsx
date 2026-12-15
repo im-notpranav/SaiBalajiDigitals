@@ -16,7 +16,7 @@ import { useRowLink } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/admin/change-requests")({
-  head: () => ({ meta: [{ title: "Change Requests — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Change Requests — SBD CRM" }] }),
   component: ChangeRequestsPage,
 });
 

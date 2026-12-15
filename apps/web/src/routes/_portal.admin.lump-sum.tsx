@@ -4,7 +4,7 @@ import { LumpSumPage } from "@/components/orders/LumpSum";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/lump-sum")({
-  head: () => ({ meta: [{ title: "Lump-Sum Orders — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "Lump-Sum Orders — SBD CRM" }] }),
   component: AdminLumpSum,
 });
 

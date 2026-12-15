@@ -11,7 +11,7 @@ import { fetchOrders, fetchWaitingOrderCount, exportOrders } from "@/api/orders"
 const WAITING_LABEL = "Allotted — add line items";
 
 export const Route = createFileRoute("/_portal/employee/orders")({
-  head: () => ({ meta: [{ title: "My Orders — SBD OMS" }] }),
+  head: () => ({ meta: [{ title: "My Orders — SBD CRM" }] }),
   validateSearch: parseOrdersSearch,
   component: MyOrders,
 });
