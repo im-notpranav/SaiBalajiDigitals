@@ -154,15 +154,18 @@ export async function listQuotations(req: Request, res: Response) {
 /** The clients this user may quote, with what fills the quotation's header, and the media names. */
 export async function quotationOptions(req: Request, res: Response) {
   try {
-    const [clients, media] = await Promise.all([
+    const [clients, media, areas] = await Promise.all([
       prisma.client.findMany({
         where: quotableClients(user(req)),
         orderBy: { name: "asc" },
         select: { id: true, name: true, short_name: true, address: true, gstin: true, contact_person: true },
       }),
       prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
+      activeAreas(),
     ]);
-    res.json({ clients, media: media.map((m) => m.name) });
+    // The Locations are sent whole so the form can flag an uploaded or Recce area that is not
+    // among them; the picker itself searches /masters/locations.
+    res.json({ clients, media: media.map((m) => m.name), areas });
   } catch (err) {
     serverError(res, "options", err);
   }
@@ -291,6 +294,24 @@ function priced(items: z.infer<typeof lineBody>[]) {
   return { lines, sums: totals(lines.map((l) => l.amount)) };
 }
 
+const activeAreas = async () =>
+  (await prisma.area.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } })).map((a) => a.name);
+
+/**
+ * Every line's area must be one of the Locations (owner, 2026-12-15), so Make order never fails
+ * on it. Returns the lines with the Locations' spelling, or the first line whose area is not there.
+ */
+async function withListedAreas<T extends { area_name: string }>(items: T[]): Promise<{ items: T[] } | { error: string }> {
+  const byKey = new Map((await activeAreas()).map((n) => [n.trim().toLowerCase(), n]));
+  const out: T[] = [];
+  for (const [i, it] of items.entries()) {
+    const name = byKey.get(it.area_name.trim().toLowerCase());
+    if (!name) return { error: `Line ${i + 1}: the area "${it.area_name}" is not in Locations. Pick it from the list, or ask the Admin to add it.` };
+    out.push({ ...it, area_name: name });
+  }
+  return { items: out };
+}
+
 const todayIst = () => new Date(new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
 
 const firstIssue = (e: z.ZodError) => e.issues[0]?.message || "Check the quotation.";
@@ -302,7 +323,9 @@ export async function createQuotation(req: Request, res: Response) {
   try {
     const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
     if (!client) return fail(res, 403, "You can quote only the clients you look after.");
-    const { lines, sums } = priced(b.items);
+    const listed = await withListedAreas(b.items);
+    if ("error" in listed) return fail(res, 400, listed.error);
+    const { lines, sums } = priced(listed.items);
     const q = await prisma.$transaction(async (tx) =>
       tx.quotation.create({
         data: {
@@ -340,7 +363,9 @@ export async function updateQuotation(req: Request, res: Response) {
     if (!EDITABLE.has(old.status)) return fail(res, 409, "An approved, lost or converted quotation cannot be changed.");
     const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
     if (!client) return fail(res, 403, "You can quote only the clients you look after.");
-    const { lines, sums } = priced(b.items);
+    const listed = await withListedAreas(b.items);
+    if ("error" in listed) return fail(res, 400, listed.error);
+    const { lines, sums } = priced(listed.items);
     const q = await prisma.$transaction(async (tx) => {
       await tx.quotationItem.deleteMany({ where: { quotation_id: id } });
       return tx.quotation.update({

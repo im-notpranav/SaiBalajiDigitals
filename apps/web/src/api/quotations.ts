@@ -100,6 +100,8 @@ export interface QuotableClient {
 export interface QuotationOptions {
   clients: QuotableClient[];
   media: string[];
+  /** Every active Location: a line's area must be one of them. */
+  areas: string[];
 }
 
 export interface RecceLine extends QuotationLineInput {

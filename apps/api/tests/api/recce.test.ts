@@ -95,7 +95,8 @@ describe("recce rules", () => {
     } catch {
       return; // no git here (a copied build): nothing to compare
     }
-    const src = ["deck.ts", "pdf.ts", "pptx.ts"].map((n) => readFileSync(path.join(root, "apps/api/src/services/recce", n), "utf8")).join("\n");
+    // The quotation PDF draws from the same folder (its letterhead outlines too).
+    const src = ["recce/deck.ts", "recce/pdf.ts", "recce/pptx.ts", "quotation/pdf.ts"].map((n) => readFileSync(path.join(root, "apps/api/src/services", n), "utf8")).join("\n");
     const used = [...src.matchAll(/asset\("([^"]+)"\)/g)].map((m) => m[1]);
     used.push(...["instagram", "x", "linkedin", "youtube", "facebook"].map((k) => `social_${k}.png`));
     expect(used.length).toBeGreaterThan(4);

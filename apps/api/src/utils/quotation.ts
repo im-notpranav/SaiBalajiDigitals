@@ -60,5 +60,36 @@ export function ddmmyyyySlash(d: Date): string {
   return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
 }
 
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+/** 0 to 99 in words ("Forty Two"). */
+const twoDigits = (n: number) => (n < 20 ? ONES[n] : `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ""}`);
+
+/** A whole number in Indian words: crore, lakh, thousand, hundred. */
+function indianWords(n: number): string {
+  if (n === 0) return "Zero";
+  const parts: string[] = [];
+  const crore = Math.floor(n / 1e7);
+  if (crore) parts.push(`${indianWords(crore)} Crore`);
+  const lakh = Math.floor((n % 1e7) / 1e5);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  const thousand = Math.floor((n % 1e5) / 1e3);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  const hundred = Math.floor((n % 1e3) / 100);
+  if (hundred) parts.push(`${ONES[hundred]} Hundred`);
+  const rest = n % 100;
+  if (rest) parts.push(twoDigits(rest));
+  return parts.join(" ");
+}
+
+/** "Rupees Fifteen Thousand Four Hundred Twenty One and Paise Four Only", for the grand total. */
+export function rupeesInWords(amount: number): string {
+  const paiseTotal = Math.round(amount * 100);
+  const rupees = Math.floor(paiseTotal / 100);
+  const paise = paiseTotal % 100;
+  return `Rupees ${indianWords(rupees)}${paise ? ` and Paise ${twoDigits(paise)}` : ""} Only`;
+}
+
 /** "40,350.00": rupees with Indian digit grouping. */
 export const inr = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

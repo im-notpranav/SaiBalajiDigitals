@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   CheckCircle2,
-  Download,
+  ChevronRight,
   FileSpreadsheet,
   FileText,
   Loader2,
@@ -14,13 +14,11 @@ import {
   Share2,
   ShoppingCart,
   Trash2,
-  Upload,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,29 +46,31 @@ import { createOrder } from "@/api/orders";
 import { saveFile, shareFile } from "@/components/recce/RecceFiles";
 import {
   QUOTATION_STATUS_LABELS,
-  createQuotation,
   deleteQuotation,
-  fetchClientRates,
   fetchQuotation,
-  fetchQuotationOptions,
   fetchQuotationText,
   fetchQuotations,
-  fetchRecceLines,
-  importQuotationLines,
-  lineFigures,
   markQuotationConverted,
-  quotationLinesTemplate,
   quotationPdf,
   quotationXlsx,
   quoteTotals,
   saveQuotationText,
   setQuotationStatus,
-  updateQuotation,
   type Quotation,
-  type QuotationInput,
+  type QuotationLine,
   type QuotationStatus,
   type QuotationText,
 } from "@/api/quotations";
+import { QuotationEditor } from "./QuotationEditor";
+import {
+  ddmmyyyy,
+  detailRoute,
+  num,
+  orderRoute,
+  storeKey,
+  todayIst,
+  type QuoteBase,
+} from "./quote-shared";
 
 /**
  * Quotations / estimations (owner, 2026-12-14): the list, the form (lines typed, uploaded from
@@ -79,7 +79,7 @@ import {
  * /employee; the Operations Head reads the Admin's pages.
  */
 
-export type QuoteBase = "/admin" | "/employee";
+export type { QuoteBase };
 
 const STATUS_STYLE: Record<QuotationStatus, string> = {
   DRAFT: "bg-muted text-muted-foreground",
@@ -96,18 +96,6 @@ export function QuotationStatusBadge({ status }: { status: QuotationStatus }) {
     </Badge>
   );
 }
-
-const ddmmyyyy = (iso: string) => {
-  const [y, m, d] = iso.slice(0, 10).split("-");
-  return `${d}/${m}/${y}`;
-};
-const num = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
-const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-
-const detailRoute = (base: QuoteBase) =>
-  base === "/admin" ? ("/admin/quotations/$id" as const) : ("/employee/quotations/$id" as const);
-const orderRoute = (base: QuoteBase) =>
-  base === "/admin" ? ("/admin/orders/$id" as const) : ("/employee/orders/$id" as const);
 
 /* ------------------------------------------------------------------ list */
 
@@ -154,7 +142,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
           <Input
-            className="max-w-xs"
+            className="w-full sm:max-w-xs"
             placeholder="Search number, client, subject or store"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -191,46 +179,78 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
               : " Make one with New quotation, or tick Recces on the Recces page and tap Make quotation."}
           </div>
         ) : (
-          <div className="surface-panel overflow-x-auto">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2">Quote No</th>
-                  <th className="px-3 py-2">Date</th>
-                  <th className="px-3 py-2">Client</th>
-                  <th className="px-3 py-2">Subject</th>
-                  <th className="px-3 py-2 text-center">Lines</th>
-                  <th className="px-3 py-2 text-right">Grand total</th>
-                  <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2">By</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr
-                    key={r.id}
-                    className="cursor-pointer border-b last:border-0 hover:bg-muted/40"
-                    onClick={() =>
-                      navigate({ to: detailRoute(base), params: { id: String(r.id) } })
-                    }
-                  >
-                    <td className="px-3 py-2 font-medium text-primary">{r.quote_no}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{ddmmyyyy(r.quote_date)}</td>
-                    <td className="px-3 py-2">{r.client_name}</td>
-                    <td className="max-w-[260px] truncate px-3 py-2" title={r.subject}>
-                      {r.subject}
-                    </td>
-                    <td className="px-3 py-2 text-center">{r.lines}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right">{inr(r.grand_total)}</td>
-                    <td className="px-3 py-2">
+          <>
+            {/* Phones: one card per quotation. */}
+            <div className="space-y-2 md:hidden">
+              {rows.map((r) => (
+                <Link
+                  key={r.id}
+                  to={detailRoute(base)}
+                  params={{ id: String(r.id) }}
+                  className="surface-panel flex items-center gap-3 p-3 active:bg-muted/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-primary">{r.quote_no}</span>
                       <QuotationStatusBadge status={r.status} />
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">{r.creator.name}</td>
+                    </div>
+                    <p className="truncate text-sm font-medium">{r.client_label}</p>
+                    <p className="truncate text-xs text-muted-foreground">{r.subject}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {ddmmyyyy(r.quote_date)} · {r.lines} line{r.lines === 1 ? "" : "s"} ·{" "}
+                      {r.creator.name}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold tabular-nums">{inr(r.grand_total)}</p>
+                    <ChevronRight className="ml-auto mt-1 h-4 w-4 text-muted-foreground" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+            <div className="surface-panel hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[760px] text-sm">
+                <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2">Quote No</th>
+                    <th className="px-3 py-2">Date</th>
+                    <th className="px-3 py-2">Client</th>
+                    <th className="px-3 py-2">Subject</th>
+                    <th className="px-3 py-2 text-center">Lines</th>
+                    <th className="px-3 py-2 text-right">Grand total</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">By</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr
+                      key={r.id}
+                      className="cursor-pointer border-b last:border-0 hover:bg-muted/40"
+                      onClick={() =>
+                        navigate({ to: detailRoute(base), params: { id: String(r.id) } })
+                      }
+                    >
+                      <td className="px-3 py-2 font-medium text-primary">{r.quote_no}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{ddmmyyyy(r.quote_date)}</td>
+                      <td className="px-3 py-2">{r.client_name}</td>
+                      <td className="max-w-[260px] truncate px-3 py-2" title={r.subject}>
+                        {r.subject}
+                      </td>
+                      <td className="px-3 py-2 text-center">{r.lines}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                        {inr(r.grand_total)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <QuotationStatusBadge status={r.status} />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">{r.creator.name}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         {pages > 1 && (
           <div className="flex items-center justify-end gap-2 text-sm">
@@ -260,507 +280,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
   );
 }
 
-/* ------------------------------------------------------------------ form */
-
-interface DraftLine {
-  key: number;
-  store_name: string;
-  area_name: string;
-  description: string;
-  width: string;
-  height: string;
-  qty: string;
-  rate: string;
-  measurement_no: string | null;
-  recce_work_id: number | null;
-}
-
-let lineKey = 0;
-const blankLine = (over: Partial<DraftLine> = {}): DraftLine => ({
-  key: ++lineKey,
-  store_name: "",
-  area_name: "",
-  description: "",
-  width: "",
-  height: "",
-  qty: "1",
-  rate: "",
-  measurement_no: null,
-  recce_work_id: null,
-  ...over,
-});
-const str = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "" : String(n));
-/** A positive number with at most 2 decimal places, or null. */
-const twoPlaces = (v: string) =>
-  /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 ? Number(v) : null;
-
-export function QuotationEditor({
-  base,
-  quotation,
-  recceIds,
-  onSaved,
-  onCancel,
-}: {
-  base: QuoteBase;
-  quotation?: Quotation;
-  recceIds?: number[];
-  /** Editing on the quotation's page: back to the page after saving or cancelling. */
-  onSaved?: (q: Quotation) => void;
-  onCancel?: () => void;
-}) {
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-  const options = useQuery({ queryKey: ["quotation-options"], queryFn: fetchQuotationOptions });
-  const [clientId, setClientId] = useState<number | null>(quotation?.client_id ?? null);
-  const [date, setDate] = useState(quotation?.quote_date ?? todayIst());
-  const [attnTitle, setAttnTitle] = useState<"Mr." | "Ms.">(quotation?.attn_title ?? "Mr.");
-  const [attnName, setAttnName] = useState(quotation?.attn_name ?? "");
-  const [address, setAddress] = useState(quotation?.to_address ?? "");
-  const [gstin, setGstin] = useState(quotation?.to_gstin ?? "");
-  const [subject, setSubject] = useState(quotation?.subject ?? "");
-  const [lines, setLines] = useState<DraftLine[]>(
-    quotation
-      ? quotation.items.map((i) =>
-          blankLine({
-            store_name: i.store_name,
-            area_name: i.area_name,
-            description: i.description,
-            width: str(i.width_in),
-            height: str(i.height_in),
-            qty: str(i.qty),
-            rate: str(i.rate),
-            measurement_no: i.measurement_no,
-            recce_work_id: i.recce_work_id ?? null,
-          }),
-        )
-      : [blankLine()],
-  );
-  const [problems, setProblems] = useState<string[]>([]);
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  const rates = useQuery({
-    queryKey: ["quotation-rates", clientId],
-    queryFn: () => fetchClientRates(clientId!),
-    enabled: !!clientId,
-  });
-  const cardRate = (description: string) => rates.data?.rates[description.trim().toLowerCase()];
-
-  const pickClient = (id: number) => {
-    setClientId(id);
-    const c = options.data?.clients.find((x) => x.id === id);
-    if (!c) return;
-    setAddress(c.address ?? "");
-    setGstin(c.gstin ?? "");
-    setAttnName(c.contact_person ?? "");
-  };
-
-  // Lines from the picked Recces (owner: "a recce can also be converted into estimation").
-  const fromRecces = useQuery({
-    queryKey: ["quotation-recce-lines", recceIds?.join(",") ?? ""],
-    queryFn: () => fetchRecceLines(recceIds!),
-    enabled: !quotation && !!recceIds?.length,
-    retry: false,
-  });
-  const filledFromRecces = useRef(false);
-  useEffect(() => {
-    if (!fromRecces.data || filledFromRecces.current || !options.data) return;
-    filledFromRecces.current = true;
-    pickClient(fromRecces.data.client_id);
-    setLines(
-      fromRecces.data.lines.map((l) =>
-        blankLine({
-          store_name: l.store_name,
-          area_name: l.area_name,
-          description: l.description,
-          width: str(l.width_in),
-          height: str(l.height_in),
-          qty: str(l.qty),
-          measurement_no: l.measurement_no,
-          recce_work_id: l.recce_work_id,
-        }),
-      ),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromRecces.data, options.data]);
-
-  // Card rates fill every line that has no rate yet, once the client's card arrives.
-  useEffect(() => {
-    if (!rates.data) return;
-    const card = rates.data.rates;
-    setLines((ls) =>
-      ls.map((l) => {
-        const r = card[l.description.trim().toLowerCase()];
-        return !l.rate && r ? { ...l, rate: String(r) } : l;
-      }),
-    );
-  }, [rates.data]);
-
-  const set = (key: number, patch: Partial<DraftLine>) =>
-    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-
-  const priced = lines.map((l) => {
-    const w = twoPlaces(l.width);
-    const h = twoPlaces(l.height);
-    const q = twoPlaces(l.qty);
-    const r = twoPlaces(l.rate);
-    const fig = w && h && q && r ? lineFigures(w, h, q, r) : null;
-    return {
-      ...l,
-      fig,
-      ok: !!(fig && l.store_name.trim() && l.area_name.trim() && l.description.trim()),
-    };
-  });
-  const sums = quoteTotals(priced.map((p) => p.fig?.amount ?? 0));
-  const clientList = options.data?.clients ?? [];
-
-  const save = useMutation({
-    mutationFn: () => {
-      const body: QuotationInput = {
-        client_id: clientId!,
-        to_address: address.trim(),
-        to_gstin: gstin.trim(),
-        attn_title: attnTitle,
-        attn_name: attnName.trim(),
-        subject: subject.trim(),
-        quote_date: date,
-        items: lines.map((l) => ({
-          store_name: l.store_name.trim(),
-          area_name: l.area_name.trim(),
-          description: l.description.trim(),
-          width_in: Number(l.width),
-          height_in: Number(l.height),
-          qty: Number(l.qty),
-          rate: Number(l.rate),
-          measurement_no: l.measurement_no,
-          recce_work_id: l.recce_work_id,
-        })),
-      };
-      return quotation ? updateQuotation(quotation.id, body) : createQuotation(body);
-    },
-    onSuccess: (q) => {
-      toast.success(quotation ? `Quotation ${q.quote_no} saved.` : `Quotation ${q.quote_no} made.`);
-      qc.invalidateQueries({ queryKey: ["quotations"] });
-      qc.setQueryData(["quotation", q.id], q);
-      if (quotation && onSaved) onSaved(q);
-      else navigate({ to: detailRoute(base), params: { id: String(q.id) } });
-    },
-    onError: (e) => toast.error(friendlyError(e)),
-  });
-
-  const badLine = priced.findIndex((p) => !p.ok);
-  const blocker = !clientId
-    ? "Pick the client."
-    : !subject.trim()
-      ? "Write the subject."
-      : lines.length === 0
-        ? "Add at least one line."
-        : badLine >= 0
-          ? `Line ${badLine + 1}: fill in store, area, description, and W, H, Qty and Rate (more than 0, up to 2 decimals).`
-          : null;
-
-  const upload = async (file: File) => {
-    try {
-      const out = await importQuotationLines(file);
-      setProblems(out.problems);
-      if (!out.lines.length) {
-        toast.error("No lines found in the sheet.");
-        return;
-      }
-      setLines((ls) => [
-        ...ls.filter((l) => l.store_name || l.description || l.width),
-        ...out.lines.map((l) =>
-          blankLine({
-            store_name: l.store_name,
-            area_name: l.area_name,
-            description: l.description,
-            width: str(l.width_in),
-            height: str(l.height_in),
-            qty: str(l.qty),
-            rate: l.rate != null ? str(l.rate) : str(cardRate(l.description)),
-          }),
-        ),
-      ]);
-      toast.success(`${out.lines.length} line${out.lines.length === 1 ? "" : "s"} added.`);
-    } catch (e) {
-      toast.error(friendlyError(e));
-    }
-  };
-
-  if (options.isLoading) return <LoadingState label="Loading…" />;
-  if (options.error) return <ErrorState error={options.error} onRetry={() => options.refetch()} />;
-  if (fromRecces.error)
-    return <ErrorState title="Couldn't take the Recces" error={fromRecces.error} />;
-  if (fromRecces.isLoading) return <LoadingState label="Taking the Recce measurements…" />;
-
-  return (
-    <div className="space-y-5">
-      <div className="surface-panel grid gap-4 p-5 md:grid-cols-2">
-        <div className="grid gap-1.5 md:col-span-2">
-          <Label>Client</Label>
-          <Select
-            value={clientId ? String(clientId) : ""}
-            onValueChange={(v) => pickClient(Number(v))}
-            disabled={!!fromRecces.data}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Pick the client" />
-            </SelectTrigger>
-            <SelectContent>
-              {clientList.map((c) => (
-                <SelectItem key={c.id} value={String(c.id)}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {clientList.length === 0 && (
-            <p className="text-xs text-muted-foreground">No clients are assigned to you yet.</p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            The PDF shows the client&rsquo;s whole name.
-          </p>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="q-date">Date</Label>
-          <Input id="q-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="q-attn">Kind Attn.</Label>
-          <div className="flex gap-2">
-            <Select value={attnTitle} onValueChange={(v) => setAttnTitle(v as "Mr." | "Ms.")}>
-              <SelectTrigger className="w-24">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Mr.">Mr.</SelectItem>
-                <SelectItem value="Ms.">Ms.</SelectItem>
-              </SelectContent>
-            </Select>
-            <Input
-              id="q-attn"
-              placeholder="Contact person"
-              value={attnName}
-              maxLength={100}
-              onChange={(e) => setAttnName(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="q-address">Client address</Label>
-          <Textarea
-            id="q-address"
-            rows={3}
-            value={address}
-            maxLength={500}
-            onChange={(e) => setAddress(e.target.value)}
-          />
-        </div>
-        <div className="grid content-start gap-1.5">
-          <Label htmlFor="q-gst">Client GST No</Label>
-          <Input
-            id="q-gst"
-            value={gstin}
-            maxLength={20}
-            onChange={(e) => setGstin(e.target.value.toUpperCase())}
-          />
-          <Label htmlFor="q-subject" className="mt-2">
-            Subject
-          </Label>
-          <Input
-            id="q-subject"
-            placeholder="e.g. Samsung Install Branding Estimation"
-            value={subject}
-            maxLength={300}
-            onChange={(e) => setSubject(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="surface-panel space-y-3 p-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="mr-auto text-sm font-semibold">Lines</h3>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              quotationLinesTemplate().then(saveFile, (e) => toast.error(friendlyError(e)))
-            }
-          >
-            <Download className="mr-1.5 h-4 w-4" />
-            Upload template
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()}>
-            <Upload className="mr-1.5 h-4 w-4" />
-            Upload lines
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".xlsx"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void upload(f);
-            }}
-          />
-          <Button
-            size="sm"
-            onClick={() =>
-              setLines((ls) => [
-                ...ls,
-                blankLine({
-                  store_name: ls.at(-1)?.store_name ?? "",
-                  area_name: ls.at(-1)?.area_name ?? "",
-                }),
-              ])
-            }
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            Add line
-          </Button>
-        </div>
-        {problems.length > 0 && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            Left out of the upload: {problems.slice(0, 8).join(" ")}
-            {problems.length > 8 ? ` And ${problems.length - 8} more.` : ""}
-          </div>
-        )}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1080px] text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="w-8 px-1 py-1">#</th>
-                <th className="px-1 py-1">Store Name</th>
-                <th className="px-1 py-1">Area Name</th>
-                <th className="w-64 px-1 py-1">Description</th>
-                <th className="w-20 px-1 py-1 text-center">W (in)</th>
-                <th className="w-20 px-1 py-1 text-center">H (in)</th>
-                <th className="w-16 px-1 py-1 text-center">Qty</th>
-                <th className="w-24 px-1 py-1 text-right">Rate</th>
-                <th className="w-20 px-1 py-1 text-right">SFT</th>
-                <th className="w-28 px-1 py-1 text-right">Amount</th>
-                <th className="w-8" />
-              </tr>
-            </thead>
-            <tbody>
-              {priced.map((l, i) => {
-                const card = cardRate(l.description);
-                return (
-                  <tr key={l.key} className="align-top">
-                    <td className="px-1 py-1.5 text-xs text-muted-foreground">
-                      {i + 1}
-                      {l.measurement_no && (
-                        <div className="whitespace-nowrap text-[10px]">{l.measurement_no}</div>
-                      )}
-                    </td>
-                    <td className="px-1 py-1">
-                      <Input
-                        aria-label={`Line ${i + 1} store name`}
-                        value={l.store_name}
-                        maxLength={100}
-                        onChange={(e) => set(l.key, { store_name: e.target.value })}
-                      />
-                    </td>
-                    <td className="px-1 py-1">
-                      <Input
-                        aria-label={`Line ${i + 1} area`}
-                        value={l.area_name}
-                        maxLength={100}
-                        onChange={(e) => set(l.key, { area_name: e.target.value })}
-                      />
-                    </td>
-                    <td className="px-1 py-1">
-                      <Combobox
-                        value={l.description}
-                        options={options.data?.media ?? []}
-                        placeholder="Pick or type"
-                        onChange={(v) => {
-                          const r = cardRate(v);
-                          set(l.key, { description: v, ...(r ? { rate: String(r) } : {}) });
-                        }}
-                      />
-                    </td>
-                    {(["width", "height", "qty"] as const).map((f) => (
-                      <td key={f} className="px-1 py-1">
-                        <Input
-                          aria-label={`Line ${i + 1} ${f}`}
-                          inputMode="decimal"
-                          className="text-center"
-                          value={l[f]}
-                          aria-invalid={!!l[f] && !twoPlaces(l[f])}
-                          onChange={(e) => set(l.key, { [f]: e.target.value })}
-                        />
-                      </td>
-                    ))}
-                    <td className="px-1 py-1">
-                      <Input
-                        aria-label={`Line ${i + 1} rate`}
-                        inputMode="decimal"
-                        className="text-right"
-                        value={l.rate}
-                        aria-invalid={!!l.rate && !twoPlaces(l.rate)}
-                        onChange={(e) => set(l.key, { rate: e.target.value })}
-                      />
-                      {card != null && Number(l.rate) !== card && (
-                        <button
-                          type="button"
-                          className="mt-0.5 text-[10px] text-primary underline"
-                          onClick={() => set(l.key, { rate: String(card) })}
-                        >
-                          Card rate {card}
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-1 py-2 text-right">{l.fig ? num(l.fig.total_sft) : "—"}</td>
-                    <td className="whitespace-nowrap px-1 py-2 text-right">
-                      {l.fig ? inr(l.fig.amount) : "—"}
-                    </td>
-                    <td className="px-1 py-1">
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={`Remove line ${i + 1}`}
-                        onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className="ml-auto grid w-full max-w-xs gap-1 text-sm">
-          <div className="flex justify-between">
-            <span>Total</span>
-            <span>{inr(sums.total)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span>GST (18%)</span>
-            <span>{inr(sums.gst)}</span>
-          </div>
-          <div className="flex justify-between border-t pt-1 font-semibold">
-            <span>Grand Total</span>
-            <span>{inr(sums.grand_total)}</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {blocker && <span className="mr-auto text-xs text-muted-foreground">{blocker}</span>}
-        <Button variant="outline" onClick={() => (onCancel ? onCancel() : history.back())}>
-          Cancel
-        </Button>
-        <Button disabled={!!blocker || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-          {quotation ? "Save changes" : "Save quotation"}
-        </Button>
-      </div>
-    </div>
-  );
-}
+export { QuotationEditor };
 
 /* ------------------------------------------------------------------ the quotation page */
 
@@ -837,34 +357,53 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
         />
       ) : (
         <div className="space-y-5">
-          <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5 shadow-sm">
+          <div className="z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5 shadow-sm md:sticky md:top-2">
             <QuotationStatusBadge status={d.status} />
-            <Button size="sm" onClick={() => file("pdf")} disabled={!!busy}>
-              {busy === "pdf" ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              ) : (
-                <FileText className="mr-1.5 h-4 w-4" />
-              )}
-              PDF
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => file("share")} disabled={!!busy}>
-              {busy === "share" ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              ) : (
-                <Share2 className="mr-1.5 h-4 w-4" />
-              )}
-              Share PDF
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => file("xlsx")} disabled={!!busy}>
-              {busy === "xlsx" ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="mr-1.5 h-4 w-4" />
-              )}
-              Excel
-            </Button>
+            <div className="flex flex-1 gap-2 sm:flex-none">
+              <Button
+                size="sm"
+                className="flex-1 sm:flex-none"
+                onClick={() => file("pdf")}
+                disabled={!!busy}
+              >
+                {busy === "pdf" ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <FileText className="mr-1.5 h-4 w-4" />
+                )}
+                PDF
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="flex-1 sm:flex-none"
+                onClick={() => file("share")}
+                disabled={!!busy}
+              >
+                {busy === "share" ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Share2 className="mr-1.5 h-4 w-4" />
+                )}
+                Share
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="flex-1 sm:flex-none"
+                onClick={() => file("xlsx")}
+                disabled={!!busy}
+              >
+                {busy === "xlsx" ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                )}
+                Excel
+              </Button>
+            </div>
             {!readOnly && (
-              <div className="ml-auto flex flex-wrap gap-2">
+              <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none">
                 {d.can_edit && (
                   <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
                     <Pencil className="mr-1.5 h-4 w-4" />
@@ -944,7 +483,8 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
             </div>
           </div>
 
-          <div className="surface-panel overflow-x-auto">
+          <QuoteLinesMobile base={base} quotation={d} />
+          <div className="surface-panel hidden overflow-x-auto md:block">
             <table className="w-full min-w-[900px] text-sm">
               <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
                 <tr>
@@ -1034,6 +574,77 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
   );
 }
 
+/** The lines on a phone: grouped by store like the form, then the totals. */
+function QuoteLinesMobile({ base, quotation: d }: { base: QuoteBase; quotation: Quotation }) {
+  const groups = useMemo(() => {
+    const map = new Map<string, { store: string; area: string; items: QuotationLine[] }>();
+    for (const i of d.items) {
+      const k = storeKey(i.store_name, i.area_name);
+      if (!map.has(k)) map.set(k, { store: i.store_name, area: i.area_name, items: [] });
+      map.get(k)!.items.push(i);
+    }
+    return [...map.values()];
+  }, [d.items]);
+  return (
+    <div className="space-y-3 md:hidden">
+      {groups.map((g) => (
+        <div key={`${g.store}|${g.area}`} className="surface-panel overflow-hidden">
+          <div className="border-b bg-muted/30 px-3 py-2">
+            <p className="truncate text-sm font-medium">{g.store}</p>
+            <p className="text-xs text-muted-foreground">{g.area}</p>
+          </div>
+          <ul className="divide-y">
+            {g.items.map((i) => (
+              <li key={i.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                <span className="w-5 shrink-0 pt-0.5 text-xs text-muted-foreground">{i.s_no}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{i.description}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {num(i.width_in)} × {num(i.height_in)} in × {num(i.qty)} = {num(i.total_sft)}{" "}
+                    sft @ {inr(i.rate)}
+                  </p>
+                  {(i.measurement_no || i.order_id) && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {i.measurement_no}
+                      {i.order_id && (
+                        <>
+                          {i.measurement_no ? " · " : ""}Order{" "}
+                          <Link
+                            className="text-primary underline"
+                            to={orderRoute(base)}
+                            params={{ id: String(i.order_id) }}
+                          >
+                            {i.order_no}
+                          </Link>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </div>
+                <span className="shrink-0 font-medium tabular-nums">{inr(i.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <div className="surface-panel space-y-1 p-3 text-sm">
+        <div className="flex justify-between">
+          <span>Total</span>
+          <span className="tabular-nums">{inr(d.total)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>GST (18%)</span>
+          <span className="tabular-nums">{inr(d.gst)}</span>
+        </div>
+        <div className="flex justify-between border-t pt-1 font-semibold">
+          <span>Grand Total</span>
+          <span className="tabular-nums">{inr(d.grand_total)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The approved lines the CSM ticks become one order, a store per store-and-area, through the
  * normal order API (so every order rule applies); the quotation then records the order number.
@@ -1057,7 +668,7 @@ function MakeOrderDialog({
   const stores = useMemo(() => {
     const map = new Map<string, { store_name: string; location: string; items: typeof picked }>();
     for (const i of picked) {
-      const k = `${i.store_name.trim().toLowerCase()}|${i.area_name.trim().toLowerCase()}`;
+      const k = storeKey(i.store_name, i.area_name);
       if (!map.has(k)) map.set(k, { store_name: i.store_name, location: i.area_name, items: [] });
       map.get(k)!.items.push(i);
     }

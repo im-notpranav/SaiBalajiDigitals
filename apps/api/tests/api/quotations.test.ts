@@ -25,6 +25,9 @@ beforeAll(async () => {
     data: { name: clientName, short_name: "SAMSUNG", csm_user_id: csm.id, address: "Plot 1, Hitech City\nHyderabad 500081", gstin: "36ABCDE1234F1Z5", contact_person: "Ravi" },
   });
   clientId = client.id;
+  // Line areas must be among the Locations (owner, 2026-12-15).
+  for (const [name, locality] of [["Warangal", "NON_LOCAL"], ["Amberpet", "LOCAL"]] as const)
+    await prisma.area.upsert({ where: { name }, update: { is_active: true }, create: { name, locality } });
 });
 
 const line = (over: Record<string, unknown> = {}) => ({
@@ -84,6 +87,17 @@ describe("quotations", () => {
     expect(r1.body.message).toMatch(/2 decimal/);
     expect((await as(csm).post("/api/quotations").send(body({ items: [] }))).status).toBe(400);
     expect((await as(otherCsm).post("/api/quotations").send(body())).status).toBe(403);
+  });
+
+  it("takes line areas from the Locations only, in their spelling", async () => {
+    const bad = await as(csm).post("/api/quotations").send(body({ items: [line(), line({ area_name: uniq("Nowhere ") })] }));
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toMatch(/^Line 2: .*not in Locations/);
+    const ok = await as(csm).post("/api/quotations").send(body({ items: [line({ area_name: " warangal " })] }));
+    expect(ok.status).toBe(201);
+    expect(ok.body.items[0].area_name).toBe("Warangal");
+    const opts = await as(csm).get("/api/quotations/options");
+    expect(opts.body.areas).toEqual(expect.arrayContaining(["Warangal", "Amberpet"]));
   });
 
   it("shows a CSM only their clients' quotations; the Operations Head reads all and changes none", async () => {
