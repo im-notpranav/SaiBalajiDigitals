@@ -108,7 +108,7 @@ if (!R2_ENABLED && NODE_ENV !== "test") {
 export const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "").trim();
 export const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "").trim();
 /** A contact the push services can reach about this sender: a mailto: or https: address. */
-export const VAPID_SUBJECT = optional("VAPID_SUBJECT", "https://oms.saibalajidigitals.com");
+export const VAPID_SUBJECT = optional("VAPID_SUBJECT", "https://crm.saibalajidigitals.com");
 export const PUSH_ENABLED = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 
 if (!PUSH_ENABLED && NODE_ENV === "production") {

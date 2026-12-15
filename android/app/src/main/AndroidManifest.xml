@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A Trusted Web Activity: the app opens https://oms.saibalajidigitals.com full screen in the
+<!-- A Trusted Web Activity: the app opens https://crm.saibalajidigitals.com full screen in the
      phone's Chrome. The site proves it trusts this app with /.well-known/assetlinks.json; if
      that file is missing or its fingerprint is wrong, Chrome shows its address bar on top. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">

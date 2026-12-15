@@ -1,6 +1,6 @@
 # SBD OMS Android app
 
-A Trusted Web Activity (TWA): a small APK that opens https://oms.saibalajidigitals.com full screen
+A Trusted Web Activity (TWA): a small APK that opens https://crm.saibalajidigitals.com full screen
 in the phone's Chrome. It holds no app code of its own, so every website deploy reaches the app at
 once. Nobody has to reinstall it.
 

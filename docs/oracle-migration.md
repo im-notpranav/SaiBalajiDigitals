@@ -178,22 +178,34 @@ sudo bash /opt/sbd/app/deploy/oracle/move-db.sh --from-file /var/backups/sbd/<fi
 - **After the move:** run the load test (`apps/api/tests/load/run.ts`) against a copy on the server,
   and read `pg_stat_statements` after a week of real use to choose any indexes.
 
-## The website on oms.saibalajidigitals.com (added 2026-12-01)
+## The website on crm.saibalajidigitals.com (added 2026-12-01, renamed 2026-12-15)
+
+The site was first on `oms.saibalajidigitals.com`. On 2026-12-15 it moved to
+`crm.saibalajidigitals.com` and the `oms` address was removed (see "Changing the site address" below).
 
 The domain's DNS is at GoDaddy, and a Cloudflare Worker can only take a custom domain whose DNS
-Cloudflare runs. So the Oracle server serves the website too, on `oms.saibalajidigitals.com`:
+Cloudflare runs. So the Oracle server serves the website too, on `crm.saibalajidigitals.com`:
 Caddy serves the built site from `/srv/sbd-web` and passes `/api/*` to the API on the same
 machine (`deploy/oracle/Caddyfile.web`, which repeats `apps/web/public/_headers`). The Worker
 address keeps working through the Cloudflare route.
 
-1. GoDaddy DNS: **A**, name `oms`, value `140.245.200.120`.
-2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com oms.saibalajidigitals.com`
-3. `/etc/sbd/api.env`: add `https://oms.saibalajidigitals.com` to `CLIENT_URL` (comma-separated)
-   and set `APP_URL='https://oms.saibalajidigitals.com'`.
+1. GoDaddy DNS: **A**, name `crm`, value `140.245.200.120`.
+2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com crm.saibalajidigitals.com`
+3. `/etc/sbd/api.env`: add `https://crm.saibalajidigitals.com` to `CLIENT_URL` (comma-separated)
+   and set `APP_URL='https://crm.saibalajidigitals.com'`.
 4. `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`, which now also builds and publishes the website.
 
 From then on `deploy.sh` updates both the API and the website. Pushing to `main` still updates the
 Worker copy on Cloudflare by itself.
+
+### Changing the site address
+
+The address lives in four places: the GoDaddy A record, the Caddy config (written by `setup.sh`
+from its second argument), `CLIENT_URL` / `APP_URL` / `VAPID_SUBJECT` in `/etc/sbd/api.env`, and the
+Android app (`android/app/src/main/res/values/strings.xml`). Bring the new address up first, then
+remove the old one. The Android app opens only the address built into it, so publish a new APK
+before the old address goes. Browser logins, push alerts and iPhone home-screen icons are tied to
+the address: people sign in again, allow alerts again and add the icon again.
 
 ## Risks to keep in mind
 

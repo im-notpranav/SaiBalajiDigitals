@@ -1,4 +1,4 @@
-# The website itself, served by this server (e.g. oms.saibalajidigitals.com). setup.sh appends
+# The website itself, served by this server (e.g. crm.saibalajidigitals.com). setup.sh appends
 # this to /etc/caddy/Caddyfile when it is given a second domain. deploy.sh builds the site and
 # copies it to /srv/sbd-web. It does what the Cloudflare Worker and apps/web/public/_headers do.
 __WEB_DOMAIN__ {

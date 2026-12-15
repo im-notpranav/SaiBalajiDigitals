@@ -273,7 +273,7 @@ function blockedLocationMessage(): string {
     /* ignore */
   }
   return inApp
-    ? "Location is blocked. Install the new SBD OMS app (account menu > Install app), or open oms.saibalajidigitals.com in Chrome for now. If it still asks, tap Allow."
+    ? "Location is blocked. Install the new SBD OMS app (account menu > Install app), or open crm.saibalajidigitals.com in Chrome for now. If it still asks, tap Allow."
     : "Location is blocked. Tap the icon left of the web address > Permissions > Location > Allow, then try again.";
 }
 
