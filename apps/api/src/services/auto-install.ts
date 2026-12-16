@@ -51,12 +51,15 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
       store_name: true,
       order_id: true,
       auto_install_undone_at: true,
+      no_printing: true,
       items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
     },
   });
   const ready = stores.filter((s) => {
     const undone = s.auto_install_undone_at;
     if (undone && undone >= due.get(s.id)!) return false;
+    // A direct-install store has nothing to print (2026-12-13).
+    if (s.no_printing) return true;
     const assigned = s.items.filter((i) => i.assignments.length > 0);
     return assigned.length > 0 && assigned.every((i) => i.production_completed);
   });

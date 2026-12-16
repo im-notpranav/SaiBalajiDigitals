@@ -361,6 +361,9 @@ model OrderStore {
   installed_auto         Boolean           @default(false)
   /// The CSM undid an auto-install; a job completed before this does not install it again.
   auto_install_undone_at DateTime?
+  /// Direct install (owner, 2026-12-13): the store's lines are fitted with no printing. A field
+  /// team can be booked on it at once, and its lines stay out of the printing queue.
+  no_printing            Boolean           @default(false)
   /// The invoice this store was billed on. Null until accounts raises one covering it.
   invoice_id             Int?
   invoice                Invoice?          @relation(fields: [invoice_id], references: [id], onDelete: SetNull)

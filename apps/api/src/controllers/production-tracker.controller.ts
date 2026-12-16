@@ -23,7 +23,7 @@ export const productionTracker = async (req: Request, res: Response) => {
         date: true,
         created_by: true,
         creator_name: true,
-        stores: { select: { id: true, store_name: true, location: true, installed_at: true }, orderBy: { s_no: "asc" } },
+        stores: { select: { id: true, store_name: true, location: true, installed_at: true, no_printing: true }, orderBy: { s_no: "asc" } },
         items: {
           select: {
             order_store_id: true,
@@ -57,6 +57,7 @@ export const productionTracker = async (req: Request, res: Response) => {
           o.workJobs.filter((j) => j.stores.length === 0 || j.stores.some((js) => js.order_store_id === s.id)),
           o.creator_name,
           o.date,
+          s.no_printing,
         ),
       );
       const at = orderStage(stages)!;

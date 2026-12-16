@@ -4,6 +4,7 @@ import { Trash2, Plus, Send, Upload, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -109,6 +110,8 @@ interface StoreBlock {
   store_name: string;
   location: string;
   po_number: string;
+  /** Direct install: its lines are fitted with no printing. Set here for new stores only. */
+  no_printing: boolean;
   lines: Line[];
 }
 
@@ -121,7 +124,7 @@ const blankLine = (): Line => ({
 const NEW_LINE_ID = "shortcut-new-line";
 
 const blankStore = (): StoreBlock => ({
-  id: crypto.randomUUID(), store_name: "", location: "", po_number: "", lines: [blankLine()],
+  id: crypto.randomUUID(), store_name: "", location: "", po_number: "", no_printing: false, lines: [blankLine()],
 });
 
 const toLine = (item: any): Line => ({
@@ -157,6 +160,7 @@ const toStoreBlock = (s: ParsedStore): StoreBlock => ({
   store_name: s.store_name,
   location: s.location,
   po_number: s.po_number,
+  no_printing: false,
   // A store whose rows all failed validation still gets an editable block.
   lines: s.items.length > 0 ? s.items.map(toLine) : [blankLine()],
 });
@@ -171,6 +175,7 @@ function storeBlocksOf(order?: Order): StoreBlock[] {
       store_name: s.store_name,
       location: s.location,
       po_number: s.po_number ?? "",
+      no_printing: !!s.no_printing,
       lines: (s.items ?? []).map(toLine),
     }));
   }
@@ -179,6 +184,7 @@ function storeBlocksOf(order?: Order): StoreBlock[] {
     store_name: "",
     location: "",
     po_number: "",
+    no_printing: false,
     lines: order.items?.length ? order.items.map(toLine) : [blankLine()],
   }];
 }
@@ -541,6 +547,8 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
         store_name: s.store_name,
         location: s.location,
         po_number: s.po_number || undefined,
+        // A saved store changes this on the order page, not here.
+        no_printing: s.originalId ? undefined : s.no_printing,
         items: s.lines.map((l) => ({
           id: l.originalId,
           media: l.media,
@@ -710,6 +718,22 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
               />
             </div>
           </div>
+
+          {!store.originalId && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox
+                className="mt-0.5"
+                checked={store.no_printing}
+                onCheckedChange={(c) => patchStore(store.id, { no_printing: c === true })}
+              />
+              <span>
+                Direct install, no printing
+                <span className="block text-xs text-muted-foreground">
+                  The lines are fitted as they are. A field team can be booked before production.
+                </span>
+              </span>
+            </label>
+          )}
 
           <h3 className={`mb-2 mt-4 ${sectionTitle}`}>
             Line items <span className="font-normal normal-case tracking-normal">({store.lines.length})</span>

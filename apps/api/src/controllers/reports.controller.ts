@@ -127,7 +127,7 @@ const summarySheet = (r: ReportRange, f: Filters, figures: [string, unknown][]):
 
 const ORDER_INCLUDE = {
   items: { include: { assignments: { select: { assigned_at: true } } } },
-  stores: { select: { id: true, location: true, store_name: true, installed_at: true, installed_by: true } },
+  stores: { select: { id: true, location: true, store_name: true, installed_at: true, installed_by: true, no_printing: true } },
   invoices: { select: INVOICE_FIELDS },
   adjustments: { where: { status: "Approved" as const } },
 };
@@ -750,7 +750,8 @@ async function productionReport(r: ReportRange): Promise<Built> {
       orderBy: { flagged_at: "asc" },
     }),
     prisma.orderItem.findMany({
-      where: { production_completed: false, assignments: { none: {} }, order: { status: "Active" } },
+      // Lines on a direct-install store (no printing) never go to an operator.
+      where: { production_completed: false, assignments: { none: {} }, orderStore: { no_printing: false }, order: { status: "Active" } },
       select: {
         total_sft: true,
         order: { select: { id: true, order_no: true, client_name: true, created_at: true, creator_name: true } },

@@ -45,6 +45,8 @@ export interface AuthUser {
 export interface OrderItem {
   id?: number;
   s_no?: number;
+  /** The store this line belongs to (sent with whole item rows). */
+  order_store_id?: number;
   media: string;
   width_inches: number;
   height_inches: number;
@@ -95,6 +97,8 @@ export interface OrderStore {
   installer?: { id: number; name: string } | null;
   /** The invoice this store was billed on; null until accounts raises one covering it. */
   invoice_id?: number | null;
+  /** Direct install: its lines are fitted with no printing, so a team can go before production (2026-12-13). */
+  no_printing?: boolean;
   items?: OrderItem[];
   /** Billable total of this store's own items — what its invoice is reconciled against. */
   total_amount?: number;
@@ -248,6 +252,8 @@ export interface CreateOrderStoreInput {
   store_name: string;
   location: string;
   po_number?: string | null;
+  /** Direct install: the lines are fitted with no printing (new stores only). */
+  no_printing?: boolean;
   items: CreateOrderItemInput[];
 }
 

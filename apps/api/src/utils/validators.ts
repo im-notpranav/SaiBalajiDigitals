@@ -66,6 +66,8 @@ export const createOrderStoreSchema = z.object({
   store_name: z.string().min(1).max(100),
   location: z.string().min(1).max(100),
   po_number: z.string().max(50).optional().nullable(),
+  /** Direct install: the lines are fitted with no printing (2026-12-13). */
+  no_printing: z.boolean().optional(),
   items: z.array(orderItemSchema).min(1),
 });
 
@@ -166,7 +168,11 @@ export const addStoreSchema = z.object({
   store_name: z.string().min(1).max(100),
   location: z.string().min(1).max(100),
   po_number: z.string().max(50).optional().nullable(),
+  no_printing: z.boolean().optional(),
 });
+
+/** Mark a store direct install (no printing) or take the mark off (2026-12-13). */
+export const storePrintingSchema = z.object({ no_printing: z.boolean() });
 
 export const invoiceSchema = z.object({
   invoice_no: z.string().min(1).max(50),

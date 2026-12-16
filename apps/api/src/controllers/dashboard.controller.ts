@@ -2,7 +2,7 @@ import { computeTotals } from "../utils/order-totals";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
-import { averageCycleDays, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
+import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures } from "../utils/order-billing";
 import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
@@ -224,7 +224,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
         include: { assignments: true },
       },
       stores: {
-        select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, installed_by: true },
+        select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, installed_by: true, no_printing: true },
         orderBy: { s_no: "asc" as const },
       },
       invoices: true,
@@ -269,7 +269,8 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
         stageSince = new Date(rollupOrder(order).installed_at ?? order.updated_at);
       } else {
         // Active
-        if (!hasProduction) {
+        // A direct-install store (no printing) waits on installation, not on production.
+        if (!hasProduction && !awaitsDirectInstall(order)) {
           // Nobody has been given any of its items yet. Accounts may bill it straight away.
           stageKey = "unassigned";
           stageSince = order.created_at;

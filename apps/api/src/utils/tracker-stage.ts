@@ -40,13 +40,23 @@ const latest = (ds: (Date | null)[]) => ds.filter((d): d is Date => !!d).sort((a
 const earliest = (ds: (Date | null)[]) => ds.filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
 const names = (ns: string[]) => [...new Set(ns)].join(", ");
 
-/** The stage of one store not yet installed, from its items and the field jobs covering it. */
-export function storeStage(items: StageItem[], jobs: StageJob[], csmName: string | null, orderDate: Date | null): StoreStage {
+/**
+ * The stage of one store not yet installed, from its items and the field jobs covering it.
+ * A direct-install store (no printing, 2026-12-13) skips the production stages: it is ready
+ * for a team from the day the order came in.
+ */
+export function storeStage(
+  items: StageItem[],
+  jobs: StageJob[],
+  csmName: string | null,
+  orderDate: Date | null,
+  noPrinting = false,
+): StoreStage {
   const assigned = items.filter((i) => i.assignments.length > 0);
-  if (assigned.length === 0) return { stage: "WAITING", since: orderDate, holder: "Production Executive", on_hold: false };
+  if (assigned.length === 0 && !noPrinting) return { stage: "WAITING", since: orderDate, holder: "Production Executive", on_hold: false };
 
   const open = assigned.filter((i) => !i.production_completed);
-  if (open.length > 0) {
+  if (open.length > 0 && !noPrinting) {
     return {
       stage: "IN_PRODUCTION",
       since: earliest(assigned.flatMap((i) => i.assignments.map((a) => a.assigned_at))),
@@ -70,6 +80,7 @@ export function storeStage(items: StageItem[], jobs: StageJob[], csmName: string
   if (done.length > 0) {
     return { stage: "AWAITING_CSM", since: latest(done.map((j) => j.completed_at)), holder: csmName ?? "CSM", on_hold: false };
   }
+  if (noPrinting) return { stage: "READY", since: orderDate, holder: "Needs a field team (no printing)", on_hold: false };
   return { stage: "READY", since: latest(assigned.map((i) => i.production_completed_at)), holder: "Needs a field team", on_hold: false };
 }
 
@@ -78,7 +89,9 @@ export function storeStage(items: StageItem[], jobs: StageJob[], csmName: string
  * At least one line has been given to an operator, and every line given out is finished.
  * A field team may only be booked on stores that pass (owner, 2026-12-12).
  */
-export function isProduced(items: { production_completed: boolean; assignments: readonly unknown[] }[]): boolean {
+export function isProduced(items: { production_completed: boolean; assignments: readonly unknown[] }[], noPrinting = false): boolean {
+  // A direct-install store has nothing to print (2026-12-13).
+  if (noPrinting) return true;
   const assigned = items.filter((i) => i.assignments.length > 0);
   return assigned.length > 0 && assigned.every((i) => i.production_completed);
 }

@@ -73,7 +73,7 @@ function EditOrderAdmin() {
           if (Object.keys(patch).length > 0) await updateStore(orderId, prev.id, patch);
           continue;
         }
-        const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number || null });
+        const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing });
         storeIdFor.set(idx, created.id);
       }
 

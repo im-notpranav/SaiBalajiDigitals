@@ -64,7 +64,7 @@ export const getOverdueReport = async (req: Request, res: Response) => {
       where: { status: { in: OPEN_STATUSES } },
       include: {
         items: { include: { assignments: true } },
-        stores: { select: { id: true, s_no: true, store_name: true, location: true }, orderBy: { s_no: "asc" } },
+        stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, no_printing: true }, orderBy: { s_no: "asc" } },
         adjustments: { where: { status: "Approved" } },
       },
       orderBy: { created_at: "asc" },

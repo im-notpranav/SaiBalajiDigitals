@@ -54,6 +54,7 @@ import {
   type WorkJob,
   type WorkJobInput,
 } from "@/api/allocation";
+import { setStorePrinting } from "@/api/orders";
 import { TeamPicker, teamShortfall } from "./TeamPicker";
 import { areasQuery, csmCodesQuery, csmOptionsQuery, fieldStaffQuery } from "./jobLookups";
 
@@ -150,7 +151,10 @@ export function JobDialog({
   defaultMemberIds?: number[];
 }) {
   const qc = useQueryClient();
-  const viewOnly = isViewOnly(useAuth().user?.role);
+  const role = useAuth().user?.role;
+  const viewOnly = isViewOnly(role);
+  /** The PM (or an admin) may mark a store direct install from here (2026-12-13). */
+  const canMarkDirect = !viewOnly && (role === "OPERATION_MANAGER" || role === "ADMIN");
   const [form, setForm] = useState<Form>(() =>
     job ? formFromJob(job) : blankForm(defaultDate ?? todayIST(), defaultMemberIds),
   );
@@ -505,6 +509,24 @@ export function JobDialog({
                           {s.s_no}. {s.store_name}
                         </span>
                         <StoreTag store={s} />
+                        {canMarkDirect && s.ready === false && !s.installed && form.order && (
+                          <DirectInstallButton
+                            orderId={form.order.id}
+                            store={s}
+                            onDone={() => {
+                              setForm((f) => {
+                                if (!f.order) return f;
+                                const stores = f.order.stores.map((x) =>
+                                  x.id === s.id ? { ...x, ready: true, no_printing: true } : x,
+                                );
+                                const ready = stores.filter((x) => !x.installed).every((x) => x.ready !== false);
+                                return { ...f, order: { ...f.order, stores, ready } };
+                              });
+                              qc.invalidateQueries({ queryKey: ["work-jobs", "order-options"] });
+                              qc.invalidateQueries({ queryKey: ["production-tracker"] });
+                            }}
+                          />
+                        )}
                         {s.location && (
                           <span className="block truncate text-xs text-muted-foreground">
                             {s.location}
@@ -791,10 +813,48 @@ function orderPlace(o: Pick<OrderOption, "area" | "stores">): string {
   return o.stores.map((s) => s.location?.trim()).find(Boolean) ?? "No location";
 }
 
+/**
+ * A store still printing that in fact needs none: the PM marks it direct install here, so a
+ * team can go now (2026-12-13). Its lines then leave the printing queue.
+ */
+function DirectInstallButton({ orderId, store, onDone }: { orderId: number; store: { id: number; store_name: string }; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      title="Its lines are fitted as they are. A team can be booked now."
+      className="ml-1.5 cursor-pointer text-[10px] font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50"
+      onClick={async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setBusy(true);
+        try {
+          await setStorePrinting(orderId, store.id, true);
+          toast.success(`${store.store_name} marked direct install`);
+          onDone();
+        } catch (err) {
+          toast.error(apiErrorMessage(err, "Couldn't mark direct install"));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      No printing needed
+    </button>
+  );
+}
+
 /** "Printing" or "Installed" beside a store name, so the PM sees why a store cannot be ticked. */
-export function StoreTag({ store }: { store: { ready?: boolean; installed?: boolean } }) {
+export function StoreTag({ store }: { store: { ready?: boolean; installed?: boolean; no_printing?: boolean } }) {
   if (store.installed)
     return <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Installed</span>;
+  if (store.no_printing)
+    return (
+      <span className="ml-1.5 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">
+        No printing
+      </span>
+    );
   if (store.ready === false)
     return (
       <span className="ml-1.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">

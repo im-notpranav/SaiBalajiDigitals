@@ -183,7 +183,7 @@ export const getOrders = async (req: Request, res: Response) => {
                 orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
               }
             : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, production_completed: true, assignments: { select: { id: true } } } },
-          stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true }, orderBy: { s_no: "asc" } },
+          stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
           _count: { select: { stores: true, notes: true } },
         },
@@ -356,7 +356,7 @@ export const getOrder = async (req: Request, res: Response) => {
   }
 };
 
-import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, addStoreSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, paymentSchema } from "../utils/validators";
+import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, paymentSchema } from "../utils/validators";
 
 /**
  * POST /api/orders/start — Allot Order: an admin opens an order with its number, client and CSM.
@@ -511,6 +511,7 @@ export const createOrder = async (req: Request, res: Response) => {
               store_name: s.store_name,
               location: s.location,
               po_number: s.po_number ?? null,
+              no_printing: s.no_printing ?? false,
             })),
           },
         },
@@ -1129,6 +1130,70 @@ export const updateStore = async (req: Request, res: Response) => {
   }
 };
 
+/** Why a line on a direct-install store cannot go to an operator. */
+const directInstallMessage = (storeName: string) =>
+  `${storeName} is marked direct install, so its lines are not printed. Take the tick off on the order first.`;
+
+/**
+ * PUT /api/orders/:orderId/stores/:storeId/printing — mark a store direct install (its lines
+ * are fitted with no printing) or take the mark off (owner, 2026-12-13). The order's CSM, the
+ * Production Manager or an admin may. A marked store can take a field team before production
+ * and its lines stay out of the printing queue, so lines already with operators must be taken
+ * back first.
+ */
+export const setStorePrinting = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const storeId = parseInt(req.params.storeId as string, 10);
+    const parseResult = storePrintingSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
+    }
+    const { no_printing } = parseResult.data;
+    const user = req.user!;
+
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, created_by: true } });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (user.role === "CSM" && order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's CSM can change this." });
+    }
+    if (order.status !== "Active") return res.status(400).json({ message: "Only an active order can change this." });
+
+    const store = await prisma.orderStore.findFirst({
+      where: { id: storeId, order_id: orderId },
+      select: {
+        id: true,
+        s_no: true,
+        no_printing: true,
+        installed_at: true,
+        items: { select: { assignments: { select: { id: true }, take: 1 } } },
+      },
+    });
+    if (!store) return res.status(404).json({ message: "Store not found on this order" });
+    if (store.installed_at) return res.status(400).json({ message: "This store is already installed." });
+    if (no_printing && store.items.some((i) => i.assignments.length > 0)) {
+      return res.status(409).json({
+        message: "Some lines on this store are already with operators. Take them back on the Assign Work page first.",
+      });
+    }
+
+    const { changes, log } = collectChanges();
+    const word = (v: boolean) => (v ? "Not needed" : "Needed");
+    log(`S${String(store.s_no).padStart(2, "0")} Printing`, word(store.no_printing), word(no_printing));
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      const s = await tx.orderStore.update({ where: { id: storeId }, data: { no_printing } });
+      await recordHeaderChanges(tx, orderId, user, changes);
+      return s;
+    });
+    return res.status(200).json(serializeDecimals(updated));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 /** POST /api/orders/:id/stores — add another store to an existing order. */
 export const addStore = async (req: Request, res: Response) => {
   try {
@@ -1171,7 +1236,7 @@ export const addStore = async (req: Request, res: Response) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const maxSNo = order.stores.reduce((m, s) => Math.max(m, s.s_no), 0);
       const s = await tx.orderStore.create({
-        data: { order_id: orderId, s_no: maxSNo + 1, store_name, location, po_number: po_number ?? null },
+        data: { order_id: orderId, s_no: maxSNo + 1, store_name, location, po_number: po_number ?? null, no_printing: parseResult.data.no_printing ?? false },
       });
       await recordHeaderChanges(tx, orderId, user, [
         { field: `S${String(s.s_no).padStart(2, "0")} Store (added)`, oldValue: "—", newValue: `${store_name}, ${location}` },
@@ -1522,7 +1587,8 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     // The production guard is scoped to this store's own items: store 1 can be installed
     // while store 2 is still on the press.
     const assignedItems = store.items.filter((i: any) => i.assignments.length > 0);
-    if (assignedItems.length === 0) {
+    // A direct-install store (2026-12-13) has no printing but is still fitted, so it is installed.
+    if (assignedItems.length === 0 && !store.no_printing) {
       return res.status(400).json({ message: "This store has no production work, so it goes straight to billing." });
     }
     const stillInProduction = assignedItems.filter((i: any) => !i.production_completed);
@@ -2159,8 +2225,15 @@ export const assignOrderItem = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Closed orders cannot be reassigned." });
     }
 
-    const item = await prisma.orderItem.findUnique({ where: { id: itemId }, include: { assignments: true } });
+    const item = await prisma.orderItem.findUnique({
+      where: { id: itemId },
+      include: { assignments: true, orderStore: { select: { no_printing: true, store_name: true } } },
+    });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Line item not found" });
+    // A direct-install store has nothing to print (2026-12-13): no new operators on its lines.
+    if (item.orderStore.no_printing && assigned_to.some((id) => !item.assignments.some((a) => a.user_id === id))) {
+      return res.status(400).json({ message: directInstallMessage(item.orderStore.store_name) });
+    }
 
     if (assigned_to.length > 0) {
       const staff = await prisma.user.findMany({ where: { id: { in: assigned_to }, ...withRole("PRODUCTION"), is_active: true } });
@@ -2239,7 +2312,7 @@ export const bulkAssignOrderItems = async (req: Request, res: Response) => {
 
     const items = await prisma.orderItem.findMany({
       where: { id: { in: itemIds }, order_id: orderId },
-      include: { assignments: true },
+      include: { assignments: true, orderStore: { select: { no_printing: true, store_name: true } } },
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
 
@@ -2260,6 +2333,8 @@ export const bulkAssignOrderItems = async (req: Request, res: Response) => {
       const toRemove = mode === "replace" ? existing.filter((id) => !wanted.includes(id)) : [];
       return { item, toAdd, toRemove };
     });
+    const direct = plans.find((p) => p.toAdd.length > 0 && p.item.orderStore.no_printing);
+    if (direct) return res.status(400).json({ message: directInstallMessage(direct.item.orderStore.store_name) });
     const skipped = plans.filter((p) => p.item.production_completed).length;
     const changes = plans.filter((p) => !p.item.production_completed && (p.toAdd.length > 0 || p.toRemove.length > 0));
 
@@ -2319,11 +2394,12 @@ export const getAssignSuggestions = async (req: Request, res: Response) => {
     const orderId = parseInt(req.params.orderId as string, 10);
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: { include: { assignments: true } } },
+      include: { items: { include: { assignments: true, orderStore: { select: { no_printing: true } } } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    const open = order.items.filter((i) => !i.production_completed && i.assignments.length === 0);
+    // Lines on a direct-install store are not printed, so they need no team.
+    const open = order.items.filter((i) => !i.production_completed && i.assignments.length === 0 && !i.orderStore.no_printing);
     const medias = Array.from(new Set(open.map((i) => mediaKey(i.media)).filter(Boolean)));
     if (medias.length === 0) return res.status(200).json({ suggestions: [] });
 

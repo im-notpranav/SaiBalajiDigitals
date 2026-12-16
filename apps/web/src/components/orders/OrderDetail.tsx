@@ -15,7 +15,7 @@ import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
 import type { Order, OrderItem, RemarkType } from "@sb-oms/shared-types";
-import { flagOrderItem, setItemLossRemark, markStoreInstalled, undoAutoInstall, updateStore, updateOrderDetails, type ItemRemarkPayload } from "@/api/orders";
+import { flagOrderItem, setItemLossRemark, markStoreInstalled, undoAutoInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
@@ -46,6 +46,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const canInstall = order.status === "Active" && (isAdmin || (userRole === "CSM" && isCreator));
   // An automatic installation (D18) can be taken back until the order's first bill.
   const canUndoAuto = (isAdmin || (userRole === "CSM" && isCreator)) && (order.invoices ?? []).length === 0;
+  /** Direct install, no printing (2026-12-13): the order's CSM, the Production Manager or an admin. */
+  const canSetPrinting =
+    order.status === "Active" && (isAdmin || userRole === "OPERATION_MANAGER" || (userRole === "CSM" && isCreator));
   /** Header fields stay editable until the order is settled — a PO usually arrives late. */
   const canEditHeader =
     (isAdmin || userRole === "CSM") &&
@@ -74,6 +77,20 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     } catch (err: any) {
       toast.error("Couldn't undo the installation", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStorePrinting = async (storeId: number, storeName: string, noPrinting: boolean) => {
+    setIsSubmitting(true);
+    try {
+      await setStorePrinting(order.id, storeId, noPrinting);
+      toast.success(noPrinting ? `${storeName} marked direct install` : `${storeName} needs printing again`);
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    } catch (err: any) {
+      toast.error("Couldn't change printing", { description: friendlyError(err) });
     } finally {
       setIsSubmitting(false);
     }
@@ -486,6 +503,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         )}
                       </span>
                       {invoice && <span>Invoice {invoice.invoice_no}</span>}
+                      {store.no_printing && (
+                        <span
+                          className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:text-sky-300"
+                          title="Fitted as it is, with no printing. A field team can be booked before production."
+                        >
+                          Direct install
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -506,6 +531,25 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         Undo install
                       </Button>
                     )}
+                    {canSetPrinting &&
+                      !store.installed_at &&
+                      (store.no_printing ||
+                        !(store.items ?? []).some((i: OrderItem) => (i.assignments?.length ?? 0) > 0)) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="rounded-lg text-xs"
+                          disabled={isSubmitting}
+                          title={
+                            store.no_printing
+                              ? "Send this store's lines to printing again"
+                              : "Its lines are fitted as they are; a field team can be booked before production"
+                          }
+                          onClick={() => handleStorePrinting(store.id, store.store_name, !store.no_printing)}
+                        >
+                          {store.no_printing ? "Needs printing" : "No printing needed"}
+                        </Button>
+                      )}
                     {canInstall && !store.installed_at && (
                       <Button
                         size="sm"

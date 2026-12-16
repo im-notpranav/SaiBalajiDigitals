@@ -68,6 +68,14 @@ export function lastProducedAt(order: any): Date | null {
   return times.length ? new Date(Math.max(...times)) : null;
 }
 
+/**
+ * A direct-install store (no printing, 2026-12-13) still to be fitted: the order waits on
+ * installation for it, not on production. Pass the order with its stores' no_printing and
+ * installed_at.
+ */
+export const awaitsDirectInstall = (order: { stores?: { no_printing?: boolean | null; installed_at?: Date | string | null }[] | null }) =>
+  (order.stores ?? []).some((s) => !!s.no_printing && !s.installed_at);
+
 export interface StageInfo {
   stage: string;
   since: Date;
@@ -102,7 +110,7 @@ export function currentStage(order: any): StageInfo | null {
     since = roll.installed_at ?? order.updated_at ?? order.created_at;
   } else {
     // Active
-    if (!hasProduction) {
+    if (!hasProduction && !awaitsDirectInstall(order)) {
       stage = "Unassigned / ready to bill";
       since = order.created_at;
     } else if (assignedItems.every((i: any) => i.production_completed)) {

@@ -137,7 +137,8 @@ async function assertOrderCanChange(tx: Prisma.TransactionClient, jobId: number,
 /**
  * A field team is booked only once printing is done (owner, 2026-12-12): every store the job
  * covers, the chosen ones or else every store not yet installed, must be "Ready for install"
- * as the Production Tracker shows it. Lump-sum orders have no production lines and pass.
+ * as the Production Tracker shows it. Lump-sum orders have no production lines and pass, and
+ * so do stores marked direct install, which need no printing (2026-12-13).
  */
 async function assertProduced(tx: Prisma.TransactionClient, orderId: number, storeIds: number[]) {
   const order = await tx.order.findUnique({
@@ -149,6 +150,7 @@ async function assertProduced(tx: Prisma.TransactionClient, orderId: number, sto
         where: storeIds.length ? { id: { in: storeIds } } : { installed_at: null },
         select: {
           store_name: true,
+          no_printing: true,
           items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
         },
         orderBy: { s_no: "asc" },
@@ -156,12 +158,12 @@ async function assertProduced(tx: Prisma.TransactionClient, orderId: number, sto
     },
   });
   if (!order || order.is_lump_sum) return;
-  const waiting = order.stores.filter((s) => !isProduced(s.items));
+  const waiting = order.stores.filter((s) => !isProduced(s.items, s.no_printing));
   if (waiting.length === 0) return;
   const named = waiting.slice(0, 3).map((s) => s.store_name).join(", ") + (waiting.length > 3 ? ` and ${waiting.length - 3} more` : "");
   throw new HttpError(
     400,
-    `Production is not finished on ${order.order_no} (${named}). Book a team once it is ready for install${storeIds.length ? "" : ", or pick only the stores that are ready"}.`,
+    `Production is not finished on ${order.order_no} (${named}). Book a team once it is ready for install${storeIds.length ? "" : ", or pick only the stores that are ready"}. A store that needs no printing can be marked direct install.`,
     { code: "NOT_PRODUCED" },
   );
 }
@@ -566,6 +568,7 @@ export const routeSuggestions = async (req: Request, res: Response) => {
             s_no: true,
             store_name: true,
             location: true,
+            no_printing: true,
             items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
           },
           orderBy: { s_no: "asc" },
@@ -577,7 +580,7 @@ export const routeSuggestions = async (req: Request, res: Response) => {
     // shows with those stores alone, and an order with none of them is left out.
     const orders = candidates
       .flatMap((o) => {
-        const done = o.stores.filter((s) => isProduced(s.items)).map(({ items: _items, ...s }) => s);
+        const done = o.stores.filter((s) => isProduced(s.items, s.no_printing)).map(({ items: _items, ...s }) => s);
         if (done.length === 0) return [];
         const here = done.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
         if (here.length === 0 && !done.some((s) => nearNames.some((n) => n.toLowerCase() === s.location.trim().toLowerCase()))) return [];
@@ -802,6 +805,7 @@ export const orderOptions = async (req: Request, res: Response) => {
             store_name: true,
             location: true,
             installed_at: true,
+            no_printing: true,
             items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
           },
           orderBy: { s_no: "asc" },
@@ -834,11 +838,12 @@ export const orderOptions = async (req: Request, res: Response) => {
     };
     return res.status(200).json({
       orders: orders.map(({ is_lump_sum, stores, ...o }) => {
-        // A team can go only to printed stores (owner, 2026-12-12); lump-sum orders have no lines.
+        // A team can go only to printed stores (owner, 2026-12-12); lump-sum orders have no lines,
+        // and a direct-install store needs no printing (2026-12-13).
         const shown = stores.map(({ items, installed_at, ...s }) => ({
           ...s,
           installed: !!installed_at,
-          ready: is_lump_sum || isProduced(items),
+          ready: is_lump_sum || isProduced(items, s.no_printing),
         }));
         const open = shown.filter((s) => !s.installed);
         return {

@@ -170,6 +170,8 @@ export interface JobStore {
   /** From the order picker: printing is done, so a team can go (owner, 2026-12-12). */
   ready?: boolean;
   installed?: boolean;
+  /** Direct install: no printing, so it is ready at once (2026-12-13). */
+  no_printing?: boolean;
 }
 
 /** The stores of an order a team can go to now: printed and not installed yet. */
@@ -201,7 +203,7 @@ export function printingBlock(order: { ready?: boolean; stores: JobStore[] } | n
   if (order.ready !== false) return null;
   return printedStoreIds(order).length
     ? "Printing is not finished on every store. Tick the printed stores, or wait."
-    : "Printing is not finished on this order yet. Book the team once it is ready for install.";
+    : "Printing is not finished on this order yet. Book the team once it is ready for install, or mark stores that need no printing as direct install.";
 }
 interface CodeRef {
   id: number;

@@ -234,7 +234,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
           <div className="mt-8">
             <h2 className="text-sm font-semibold">Order tracking</h2>
             <p className="text-xs text-muted-foreground">
-              Where each order stands. A team can be booked once its printing is done (Ready for install onwards).
+              Where each order stands. A team can be booked once its printing is done (Ready for install onwards), or at once on a store marked direct install.
             </p>
           </div>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">

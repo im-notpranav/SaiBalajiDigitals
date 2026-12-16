@@ -66,7 +66,16 @@ export function AssignOrderSection({
   onPick?: (on: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const items = useMemo(() => order.items ?? [], [order.items]);
+  /** Lines on a direct-install store (no printing, 2026-12-13) never go to an operator. */
+  const directStoreIds = useMemo(
+    () => new Set((order.stores ?? []).filter((s) => s.no_printing).map((s) => s.id)),
+    [order.stores],
+  );
+  const items = useMemo(
+    () => (order.items ?? []).filter((i) => !(i.order_store_id != null && directStoreIds.has(i.order_store_id))),
+    [order.items, directStoreIds],
+  );
+  const directCount = (order.items ?? []).length - items.length;
   const closed = isClosed(order);
   const [view, setView] = useState<ItemView>("all");
   const visibleItems = useMemo(
@@ -303,6 +312,11 @@ export function AssignOrderSection({
             {order.client_name} · {storeLabel(order)}
             {storeSubLabel(order) ? ` (${storeSubLabel(order)})` : ""}
           </p>
+          {directCount > 0 && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {directCount} line{directCount === 1 ? "" : "s"} on direct-install stores, not printed
+            </p>
+          )}
           {/* Whose order this is, so the team knows whom they are making it for. */}
           <CsmTag id={order.created_by} name={order.creator_name} withIcon labelled className="mt-1 text-xs" />
         </div>

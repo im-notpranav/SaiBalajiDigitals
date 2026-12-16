@@ -64,12 +64,14 @@ export const STAGE_STYLES: Record<StageKey, StageStyle> = {
 };
 
 type StageItem = Pick<OrderItem, "assignments" | "production_completed">;
+type StageStore = { no_printing?: boolean; installed_at?: string | null };
 
 /**
  * Where an order is now. An open order with no item given to production is "Not assigned"; once
- * every assigned item is produced it waits for installation.
+ * every assigned item is produced it waits for installation. A direct-install store (no
+ * printing, 2026-12-13) still to be fitted also puts the order at installation.
  */
-export function orderStage(order: Pick<Order, "status"> & { items?: StageItem[] }): StageKey {
+export function orderStage(order: Pick<Order, "status"> & { items?: StageItem[]; stores?: StageStore[] }): StageKey {
   switch (order.status) {
     case "Completed":
     case "PaymentReceived":
@@ -81,7 +83,8 @@ export function orderStage(order: Pick<Order, "status"> & { items?: StageItem[] 
       return "billing";
   }
   const assigned = (order.items ?? []).filter((i) => (i.assignments?.length ?? 0) > 0);
-  if (assigned.length === 0) return "unassigned";
+  const directOpen = (order.stores ?? []).some((s) => !!s.no_printing && !s.installed_at);
+  if (assigned.length === 0 && !directOpen) return "unassigned";
   return assigned.every((i) => i.production_completed) ? "installation" : "production";
 }
 

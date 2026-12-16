@@ -8,6 +8,7 @@ import {
   updateOrder,
   updateOrderDetails,
   updateStore,
+  setStorePrinting,
   addStore,
   startOrder,
   deleteStore,
@@ -67,6 +68,9 @@ router.use(authorize(...OMS_ROLES));
 // Emailing an export changes no record, so it sits ahead of the read-only rule and the
 // Operation Manager may use it like the download.
 router.post("/export/email", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), emailExportLimiter, emailExport);
+// Direct install, no printing (2026-12-13): the order's CSM, the Production Manager or an admin.
+// The Production Manager books the field teams, so this one change sits ahead of the read-only rule.
+router.put("/:orderId/stores/:storeId/printing", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), setStorePrinting);
 router.use(denyReadOnlyMutations);
 
 router.get("/export", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), exportOrders);

@@ -66,7 +66,7 @@ function freshLines(payload: CreateOrderInput) {
   const onSaved = (payload.stores ?? []).flatMap((s) => (s.id ? s.items.filter((it) => !it.id).map((it) => ({ ...plain(it), store_id: s.id! })) : []));
   const newStores = (payload.stores ?? [])
     .filter((s) => !s.id)
-    .map((s) => ({ store_name: s.store_name, location: s.location, po_number: s.po_number || null, items: s.items.map(plain) }));
+    .map((s) => ({ store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing, items: s.items.map(plain) }));
   return {
     onSaved,
     newStores,
@@ -153,7 +153,7 @@ function EditOrderEmployee() {
     for (const p of storePos) await updateStore(orderId, p.id, { po_number: p.po });
     const added: any[] = [...fresh.onSaved];
     for (const s of fresh.newStores) {
-      const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number });
+      const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number, no_printing: s.no_printing });
       added.push(...s.items.map((it) => ({ ...it, store_id: created.id })));
     }
     if (added.length > 0) {
@@ -268,7 +268,7 @@ function EditOrderEmployee() {
         if (s.id) { storeIdFor.set(idx, s.id); continue; }
         if (lineItemsLocked) continue; // a new store means new items
         const created = await addStore(orderId, {
-          store_name: s.store_name, location: s.location, po_number: s.po_number || null,
+          store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing,
         });
         storeIdFor.set(idx, created.id);
       }

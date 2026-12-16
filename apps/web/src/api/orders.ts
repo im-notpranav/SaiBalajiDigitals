@@ -180,7 +180,7 @@ export async function fetchNextOrderNumber() {
   return { next: res.data.next_order_number, yearCode: res.data.seq.year_code };
 }
 
-export async function addStore(orderId: number, data: { store_name: string; location: string; po_number?: string | null }) {
+export async function addStore(orderId: number, data: { store_name: string; location: string; po_number?: string | null; no_printing?: boolean }) {
   return apiFetch<OrderStore>(`/orders/${orderId}/stores`, { method: "POST", data });
 }
 
@@ -196,6 +196,10 @@ export async function markStoreInstalled(orderId: number, storeId: number) {
 /** Takes back an automatic installation (D18) while the order has no bill. */
 export const undoAutoInstall = (orderId: number, storeId: number) =>
   apiFetch<{ status: string }>(`/orders/${orderId}/stores/${storeId}/undo-auto-install`, { method: "POST", data: {} });
+
+/** Mark a store direct install (no printing) or take the mark off: its CSM, the Production Manager or an admin. */
+export const setStorePrinting = (orderId: number, storeId: number, noPrinting: boolean) =>
+  apiFetch<OrderStore>(`/orders/${orderId}/stores/${storeId}/printing`, { method: "PUT", data: { no_printing: noPrinting } });
 
 /* ─── Invoices ─────────────────────────────────────────────────────
    An order can carry several invoices, each covering its own set of stores. */
