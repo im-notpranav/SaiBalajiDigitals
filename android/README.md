@@ -5,7 +5,7 @@ in the phone's Chrome. It holds no app code of its own, so every website deploy 
 once. Nobody has to reinstall it.
 
 - Package: `com.saibalajidigitals.oms`
-- The site serves the built APK at `/app/sb-oms.apk` (`apps/web/public/app/`). The account menu's
+- The site serves the built APK at `/app/sbd-crm.apk` (`apps/web/public/app/`). The account menu's
   "Install app" links to it.
 - The site proves it trusts the app with `apps/web/public/.well-known/assetlinks.json`. If that file
   is missing, or its fingerprint does not match the signing key, the app still works but Chrome
@@ -30,7 +30,7 @@ Needs a JDK 17 to 23 and the Android SDK (platform 36). `local.properties` names
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-22"
 cd android
 .\gradlew.bat assembleRelease
-Copy-Item app\build\outputs\apk\release\app-release.apk ..\apps\web\public\app\sb-oms.apk
+Copy-Item app\build\outputs\apk\release\app-release.apk ..\apps\web\public\app\sbd-crm.apk
 ```
 
 The build reads the key from `../../../SB-OMS-android-signing/keystore.properties`, or from the file
@@ -65,7 +65,7 @@ stays hidden.
 
 ## Install on a phone
 
-Download `/app/sb-oms.apk` on the phone, open it, and let the browser "install unknown apps" when
+Download `/app/sbd-crm.apk` on the phone, open it, and let the browser "install unknown apps" when
 the phone asks. Chrome must be installed (it is on almost every Android phone). On a phone
 without it, the app opens in another browser that supports custom tabs, with an address bar.
 

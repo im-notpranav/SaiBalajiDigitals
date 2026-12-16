@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { promptInstall, useInstallPlatform } from "@/lib/install";
 
 /** The Android app: a thin wrapper that opens this site full screen (see android/README.md). */
-const ANDROID_APK_URL = "/app/sb-oms.apk";
+const ANDROID_APK_URL = "/app/sbd-crm.apk";
 
 /**
  * "Install app" in the account menu, with its steps dialog. Hidden once the app is installed.
@@ -105,7 +105,7 @@ export function InstallAppDialog({
               </Button>
               <ol className="space-y-3">
                 <Step n={1}>
-                  Open the downloaded file <b className="whitespace-nowrap">sb-oms.apk</b>.
+                  Open the downloaded file <b className="whitespace-nowrap">sbd-crm.apk</b>.
                 </Step>
                 <Step n={2}>
                   If the phone asks, allow your browser to <b>install unknown apps</b>, then tap{" "}
