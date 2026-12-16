@@ -32,7 +32,7 @@ export const getUsers = async (req: Request, res: Response) => {
   try {
     // Permanently deleted people stay in the table for history but are never listed.
     const users = await prisma.user.findMany({
-      where: { deleted_at: null },
+      where: { deleted_at: null, NOT: { role: "CLIENT" } },
       select: {
         id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
         is_super_admin: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,

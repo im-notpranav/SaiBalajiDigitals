@@ -117,7 +117,7 @@ export function TopHeader() {
       <div className="flex-1 md:hidden" />
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
         {/* Field staff work in today only, so they get no year picker (B6). */}
-        {user && !FIELD_ROLES.includes(user.role) && <FyPicker />}
+        {user && !FIELD_ROLES.includes(user.role) && user.role !== "CLIENT" && <FyPicker />}
 
         <Button
           variant="ghost"

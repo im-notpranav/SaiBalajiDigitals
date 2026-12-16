@@ -34,8 +34,13 @@ const idOf = (v: unknown) => {
 const user = (req: Request) => ({ id: req.user!.id, role: req.user!.role });
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-/** Statuses whose lines and header can still change. */
-const EDITABLE = new Set(["DRAFT", "SENT"]);
+/**
+ * Statuses whose lines and header can still change. A sent, approved or lost one is edited when
+ * the client asks for changes (2026-12-16): it takes the next revision and goes back to Sent.
+ */
+const EDITABLE = new Set(["DRAFT", "SENT", "APPROVED", "LOST"]);
+/** "QT2612160001 Rev 2" on the PDF, the Excel and their file names. */
+const numberWithRev = (q: { quote_no: string; revision: number }) => (q.revision ? `${q.quote_no} Rev ${q.revision}` : q.quote_no);
 
 const DETAIL = {
   items: { orderBy: { s_no: "asc" } },
@@ -66,6 +71,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
   return {
     id: q.id,
     quote_no: q.quote_no,
+    revision: q.revision,
     status: q.status,
     client_id: q.client_id,
     client_name: q.client_name,
@@ -360,7 +366,8 @@ export async function updateQuotation(req: Request, res: Response) {
   try {
     const old = await findVisible(req, id);
     if (!old) return fail(res, 404, "Quotation not found.");
-    if (!EDITABLE.has(old.status)) return fail(res, 409, "An approved, lost or converted quotation cannot be changed.");
+    if (!EDITABLE.has(old.status)) return fail(res, 409, "A converted quotation cannot be changed. Make a new one for the client.");
+    const revised = old.status !== "DRAFT";
     const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
     if (!client) return fail(res, 403, "You can quote only the clients you look after.");
     const listed = await withListedAreas(b.items);
@@ -380,6 +387,7 @@ export async function updateQuotation(req: Request, res: Response) {
           subject: b.subject,
           ...(b.quote_date ? { quote_date: new Date(b.quote_date) } : {}),
           ...sums,
+          ...(revised ? { revision: { increment: 1 }, status: "SENT" as const, decided_at: null } : {}),
           items: { create: lines },
         },
         include: DETAIL,
@@ -487,12 +495,13 @@ export async function quotationPdf(req: Request, res: Response) {
     const v = view(q, user(req));
     const pdf = await makeQuotationPdf({
       ...v,
+      quote_no: numberWithRev(q),
       quote_date: q.quote_date,
       signer: { name: q.creator.name, phone: q.creator.phone ?? "" },
       text: await getSetting("quotation_text"),
     });
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", contentDisposition(`${q.quote_no} ${v.client_label}.pdf`, req.query.inline !== "1"));
+    res.setHeader("Content-Disposition", contentDisposition(`${numberWithRev(q)} ${v.client_label}.pdf`, req.query.inline !== "1"));
     res.setHeader("Cache-Control", "private, no-store");
     res.send(pdf);
   } catch (err) {
@@ -508,8 +517,8 @@ export async function quotationXlsx(req: Request, res: Response) {
     if (!q) return fail(res, 404, "Quotation not found.");
     const v = view(q, user(req));
     res.setHeader("Content-Type", XLSX_MIME);
-    res.setHeader("Content-Disposition", contentDisposition(`${q.quote_no} ${v.client_label}.xlsx`, true));
-    res.send(quotationWorkbook({ ...v, quote_date: q.quote_date }));
+    res.setHeader("Content-Disposition", contentDisposition(`${numberWithRev(q)} ${v.client_label}.xlsx`, true));
+    res.send(quotationWorkbook({ ...v, quote_no: numberWithRev(q), quote_date: q.quote_date }));
   } catch (err) {
     serverError(res, "xlsx", err);
   }

@@ -1,4 +1,5 @@
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
+import { fetchRecces } from "@/api/recces";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -54,10 +55,25 @@ import {
 } from "@/api/allocation";
 
 /** What the team can raise on a job, each with a reason; the job waits on hold for the OM. */
-const FLAG_CHOICES: { flag: FieldJobFlag; label: string; icon: typeof PauseCircle; hint: string }[] = [
-  { flag: "HOLD", label: "Hold", icon: PauseCircle, hint: "Can't carry on for now, e.g. store closed" },
+const FLAG_CHOICES: {
+  flag: FieldJobFlag;
+  label: string;
+  icon: typeof PauseCircle;
+  hint: string;
+}[] = [
+  {
+    flag: "HOLD",
+    label: "Hold",
+    icon: PauseCircle,
+    hint: "Can't carry on for now, e.g. store closed",
+  },
   { flag: "CANCELLED", label: "Cancel", icon: XCircle, hint: "The work is no longer wanted" },
-  { flag: "REJECTED", label: "Reject", icon: Ban, hint: "The job can't be done as given, e.g. wrong address" },
+  {
+    flag: "REJECTED",
+    label: "Reject",
+    icon: Ban,
+    hint: "The job can't be done as given, e.g. wrong address",
+  },
 ];
 
 export const Route = createFileRoute("/_portal/field/dashboard")({
@@ -94,15 +110,16 @@ function FieldDashboard() {
 
       <DashboardGuide title="How this page works">
         <p>
-          <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you begin, and{" "}
-          <strong>Mark completed</strong> when you finish. The CSM and the Production Manager are told straight away.
+          <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
+          begin, and <strong>Mark completed</strong> when you finish. The CSM and the Production
+          Manager are told straight away.
         </p>
         <p>
           <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
         </p>
         <p>
-          <strong>Call</strong> rings the CSM or a teammate on that job. Use the top strip to ask for leave or check your
-          overtime.
+          <strong>Call</strong> rings the CSM or a teammate on that job. Use the top strip to ask
+          for leave or check your overtime.
         </p>
       </DashboardGuide>
 
@@ -110,7 +127,8 @@ function FieldDashboard() {
         <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
           <Phone className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            Your WhatsApp number is missing, so job alerts can't reach you. Ask the Production Manager to add it.
+            Your WhatsApp number is missing, so job alerts can't reach you. Ask the Production
+            Manager to add it.
           </span>
         </div>
       )}
@@ -133,6 +151,8 @@ function FieldDashboard() {
           <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
         </Link>
       )}
+
+      {user?.role === "PASTER" && <RecceTodo />}
 
       {/* Leave sits above the job list: with dozens of upcoming jobs a section after them
           is effectively out of reach on a phone. */}
@@ -233,12 +253,21 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
               {job.order.client_name}
             </div>
           )}
-
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <JobStatusBadge status={job.status} flag={job.field_flag} flagReason={job.field_flag_reason} />
+          <JobStatusBadge
+            status={job.status}
+            flag={job.field_flag}
+            flagReason={job.field_flag_reason}
+          />
           {job.order && (
-            <OrderNotesButton orderId={job.order.id} orderNo={job.order.order_no} count={job.order.notes_count} size="sm" className="h-7 px-2 text-xs" />
+            <OrderNotesButton
+              orderId={job.order.id}
+              orderNo={job.order.order_no}
+              count={job.order.notes_count}
+              size="sm"
+              className="h-7 px-2 text-xs"
+            />
           )}
         </div>
       </div>
@@ -341,7 +370,9 @@ function JobActions({ job }: { job: MyJob }) {
           : v.status === "COMPLETED"
             ? `Job${on} marked completed`
             : `${FIELD_FLAG_LABEL[v.status]} sent${on}`,
-        v.status !== "STARTED" && v.status !== "COMPLETED" ? { description: "The Production Manager decides what happens next." } : undefined,
+        v.status !== "STARTED" && v.status !== "COMPLETED"
+          ? { description: "The Production Manager decides what happens next." }
+          : undefined,
       );
       setCompleting(false);
       setFlagging(null);
@@ -351,7 +382,10 @@ function JobActions({ job }: { job: MyJob }) {
     },
     onError: (err) => toast.error(apiErrorMessage(err, "Could not update the job")),
   });
-  const canFlag = job.status === "ASSIGNED" || job.status === "STARTED" || (job.status === "HOLD" && !job.field_flag);
+  const canFlag =
+    job.status === "ASSIGNED" ||
+    job.status === "STARTED" ||
+    (job.status === "HOLD" && !job.field_flag);
   const picked = FLAG_CHOICES.find((c) => c.flag === flagging);
 
   return (
@@ -408,7 +442,11 @@ function JobActions({ job }: { job: MyJob }) {
         <div className="flex items-start gap-1.5 rounded-lg bg-blue-500/10 px-2.5 py-1.5 text-xs text-blue-700 dark:text-blue-300">
           <RotateCcw className="mt-px h-3.5 w-3.5 shrink-0" />
           <span>
-            Sent back by the CSM{job.sent_back_count && job.sent_back_count > 1 ? ` (${job.sent_back_count} times)` : ""}: {job.sent_back_reason}
+            Sent back by the CSM
+            {job.sent_back_count && job.sent_back_count > 1
+              ? ` (${job.sent_back_count} times)`
+              : ""}
+            : {job.sent_back_reason}
           </span>
         </div>
       )}
@@ -417,7 +455,8 @@ function JobActions({ job }: { job: MyJob }) {
         <div className="text-xs text-warning-foreground">
           {job.field_flag ? (
             <>
-              <span className="font-semibold">{FIELD_FLAG_LABEL[job.field_flag]} asked:</span> {job.field_flag_reason}. Waiting for the Production Manager.
+              <span className="font-semibold">{FIELD_FLAG_LABEL[job.field_flag]} asked:</span>{" "}
+              {job.field_flag_reason}. Waiting for the Production Manager.
             </>
           ) : (
             "On hold. Wait for the Production Manager before carrying on."
@@ -428,7 +467,16 @@ function JobActions({ job }: { job: MyJob }) {
       {canFlag && (
         <div className="grid grid-cols-3 gap-2">
           {FLAG_CHOICES.map((c) => (
-            <Button key={c.flag} variant="outline" size="sm" className="h-9 rounded-xl text-xs" onClick={() => { setFlagNote(""); setFlagging(c.flag); }}>
+            <Button
+              key={c.flag}
+              variant="outline"
+              size="sm"
+              className="h-9 rounded-xl text-xs"
+              onClick={() => {
+                setFlagNote("");
+                setFlagging(c.flag);
+              }}
+            >
               <c.icon className="mr-1 h-3.5 w-3.5" /> {c.label}
             </Button>
           ))}
@@ -441,7 +489,9 @@ function JobActions({ job }: { job: MyJob }) {
             <DialogTitle>
               {picked?.label} the job{job.order ? ` on ${job.order.order_no}` : ""}?
             </DialogTitle>
-            <DialogDescription>{picked?.hint}. The job goes on hold and the Production Manager decides.</DialogDescription>
+            <DialogDescription>
+              {picked?.hint}. The job goes on hold and the Production Manager decides.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             <Label htmlFor={`flag-note-${job.id}`}>Reason *</Label>
@@ -461,7 +511,9 @@ function JobActions({ job }: { job: MyJob }) {
             <Button
               variant="destructive"
               disabled={mutation.isPending || flagNote.trim().length < 3}
-              onClick={() => flagging && mutation.mutate({ status: flagging, note: flagNote.trim() })}
+              onClick={() =>
+                flagging && mutation.mutate({ status: flagging, note: flagNote.trim() })
+              }
             >
               {mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Send {picked?.label}
@@ -531,5 +583,51 @@ function CallLink({ phone, name }: { phone: string; name: string }) {
     >
       <Phone className="h-4 w-4" />
     </a>
+  );
+}
+
+/**
+ * The Paster's unfinished Recces (2026-12-16): the ones the office uploaded for them and their own
+ * drafts, newest first, so a task from the office is on the first screen they open.
+ */
+function RecceTodo() {
+  const { data } = useQuery({
+    queryKey: ["recces", "todo"],
+    queryFn: () => fetchRecces({ status: "DRAFT", page_size: 20 }),
+    refetchInterval: 120_000,
+  });
+  const rows = data?.recces ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="surface-panel mb-4 overflow-hidden">
+      <div className="flex items-center justify-between border-b px-4 py-2.5">
+        <p className="text-sm font-semibold">Recces to do ({data!.total})</p>
+        <Link to="/field/recce" className="text-xs text-primary underline">
+          All Recces
+        </Link>
+      </div>
+      <ul className="divide-y">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <Link
+              to="/field/recce/$id"
+              params={{ id: String(r.id) }}
+              className="flex items-center gap-3 px-4 py-3 transition hover:bg-muted/50"
+            >
+              <Store className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">
+                  {r.store_name || "Store not named yet"}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {[r.area_name, r.client_label].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

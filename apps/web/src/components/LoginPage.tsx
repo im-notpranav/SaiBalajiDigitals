@@ -174,7 +174,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
               transition={{ duration: 0.6, delay: heroDelay + 0.08, ease: easeOutExpo }}
               className="mt-2 max-w-sm text-sm text-slate-500 sm:text-base dark:text-slate-400"
             >
-              Sign in to your Order Management workspace
+              Sign in to SBD CRM
             </motion.p>
             <motion.div
               initial={{ opacity: 0, scaleX: 0 }}

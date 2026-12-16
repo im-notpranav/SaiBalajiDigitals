@@ -68,6 +68,7 @@ function PortalLayout() {
       "prod-manager": ["PRODUCTION_MANAGER"],
       "cost-control": ["COST_CONTROL_MANAGER"],
       field: ["PASTER", "HELPER", "DRIVER"],
+      client: ["CLIENT"],
     };
     const allowedRoles = seg ? pathRoleMap[seg] : undefined;
 

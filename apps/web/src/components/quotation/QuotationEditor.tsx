@@ -995,6 +995,11 @@ export function QuotationEditor({
               Total {inr(sums.total)} + GST 18% {inr(sums.gst)}
             </p>
             <p className="text-base font-semibold tabular-nums">{inr(sums.grand_total)}</p>
+            {quotation && quotation.status !== "DRAFT" && (
+              <p className="truncate text-[11px] text-amber-700">
+                Saving makes Rev {quotation.revision + 1} and marks it Sent again.
+              </p>
+            )}
             {tried && problem && (
               <button
                 type="button"
@@ -1014,7 +1019,11 @@ export function QuotationEditor({
           </Button>
           <Button type="button" onClick={trySave} disabled={save.isPending}>
             {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-            {quotation ? "Save" : "Save quotation"}
+            {!quotation
+              ? "Save quotation"
+              : quotation.status === "DRAFT"
+                ? "Save"
+                : `Save Rev ${quotation.revision + 1}`}
           </Button>
         </div>
       </div>

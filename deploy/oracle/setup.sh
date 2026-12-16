@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of a fresh Oracle Cloud Ubuntu 24.04 server (Ampere A1, arm64) for the SBD OMS API.
+# One-time setup of a fresh Oracle Cloud Ubuntu 24.04 server (Ampere A1, arm64) for the SBD CRM API.
 #
 #   sudo bash setup.sh api.example.com     # with your own subdomain (DNS A record -> this server)
 #   sudo bash setup.sh                     # no domain yet: uses <public-ip>.sslip.io

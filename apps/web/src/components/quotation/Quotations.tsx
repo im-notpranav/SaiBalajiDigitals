@@ -43,6 +43,8 @@ import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
 import { createOrder } from "@/api/orders";
+import { LocationCombobox, MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
+import { cn } from "@/lib/utils";
 import { saveFile, shareFile } from "@/components/recce/RecceFiles";
 import {
   QUOTATION_STATUS_LABELS,
@@ -50,6 +52,8 @@ import {
   fetchQuotation,
   fetchQuotationText,
   fetchQuotations,
+  fetchClientRates,
+  lineFigures,
   markQuotationConverted,
   quotationPdf,
   quotationXlsx,
@@ -341,7 +345,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
   return (
     <>
       <PageHeader
-        title={`Quotation ${d.quote_no}`}
+        title={`Quotation ${d.quote_no}${d.revision ? ` Rev ${d.revision}` : ""}`}
         description={`${d.client_name} · ${ddmmyyyy(d.quote_date)} · by ${d.creator.name}`}
         crumbs={[{ label: "Quotations", to: listPath }, { label: d.quote_no }]}
       />
@@ -407,7 +411,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                 {d.can_edit && (
                   <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
                     <Pencil className="mr-1.5 h-4 w-4" />
-                    Edit
+                    {d.status === "DRAFT" ? "Edit" : "Edit for client changes"}
                   </Button>
                 )}
                 {d.status === "DRAFT" && (
@@ -646,9 +650,30 @@ function QuoteLinesMobile({ base, quotation: d }: { base: QuoteBase; quotation: 
 }
 
 /**
- * The approved lines the CSM ticks become one order, a store per store-and-area, through the
- * normal order API (so every order rule applies); the quotation then records the order number.
+ * Making the order (2026-12-16): the CSM ticks the approved lines and may change any of them
+ * (rate, size, qty, media, store) and add more lines before the order is made. The order goes
+ * through the normal order API (so every order rule applies), a store per store-and-area; the
+ * quotation then records the order number on the lines that came from it.
  */
+type OrderRow = {
+  key: number;
+  item_id: number | null;
+  on: boolean;
+  store: string;
+  area: string;
+  media: string;
+  w: string;
+  h: string;
+  qty: string;
+  rate: string;
+};
+
+let rowKey = 0;
+const numOf = (v: string) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
 function MakeOrderDialog({
   base,
   quotation: d,
@@ -661,49 +686,81 @@ function MakeOrderDialog({
   onDone: (q: Quotation) => void;
 }) {
   const navigate = useNavigate();
-  const openLines = d.items.filter((i) => !i.order_id);
-  const [ticked, setTicked] = useState<Set<number>>(new Set(openLines.map((i) => i.id)));
+  const [rows, setRows] = useState<OrderRow[]>(() =>
+    d.items
+      .filter((i) => !i.order_id)
+      .map((i) => ({
+        key: ++rowKey,
+        item_id: i.id,
+        on: true,
+        store: i.store_name,
+        area: i.area_name,
+        media: i.description,
+        w: String(i.width_in),
+        h: String(i.height_in),
+        qty: String(i.qty),
+        rate: String(i.rate),
+      })),
+  );
   const [date, setDate] = useState(todayIst());
-  const picked = openLines.filter((i) => ticked.has(i.id));
+  const [po, setPo] = useState("");
+  const { data: card } = useQuery({
+    queryKey: ["quotation-rates", d.client_id],
+    queryFn: () => fetchClientRates(d.client_id),
+  });
+  const set = (key: number, patch: Partial<OrderRow>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const picked = rows.filter((r) => r.on);
+  const bad = picked.find(
+    (r) =>
+      !r.store.trim() ||
+      !r.area ||
+      !r.media ||
+      numOf(r.w) <= 0 ||
+      numOf(r.h) <= 0 ||
+      numOf(r.qty) <= 0 ||
+      numOf(r.rate) < 0,
+  );
   const stores = useMemo(() => {
-    const map = new Map<string, { store_name: string; location: string; items: typeof picked }>();
-    for (const i of picked) {
-      const k = storeKey(i.store_name, i.area_name);
-      if (!map.has(k)) map.set(k, { store_name: i.store_name, location: i.area_name, items: [] });
-      map.get(k)!.items.push(i);
+    const map = new Map<string, { store_name: string; location: string; items: OrderRow[] }>();
+    for (const r of picked) {
+      const k = storeKey(r.store, r.area);
+      if (!map.has(k)) map.set(k, { store_name: r.store.trim(), location: r.area, items: [] });
+      map.get(k)!.items.push(r);
     }
     return [...map.values()];
   }, [picked]);
+  const amount = (r: OrderRow) =>
+    lineFigures(numOf(r.w), numOf(r.h), numOf(r.qty), numOf(r.rate)).amount;
+  const last = rows[rows.length - 1];
 
   const make = useMutation({
     mutationFn: async () => {
       const { order } = await createOrder({
         client_name: d.client_name,
         date,
+        ...(po.trim() ? { po_number: po.trim() } : {}),
         stores: stores.map((st) => ({
           store_name: st.store_name,
           location: st.location,
-          items: st.items.map((i) => ({
-            media: i.description,
-            width_inches: i.width_in,
-            height_inches: i.height_in,
-            qty: i.qty,
-            rate: i.rate,
+          items: st.items.map((r) => ({
+            media: r.media,
+            width_inches: numOf(r.w),
+            height_inches: numOf(r.h),
+            qty: numOf(r.qty),
+            rate: numOf(r.rate),
           })),
         })),
       });
-      const q = await markQuotationConverted(
-        d.id,
-        order.id,
-        picked.map((i) => i.id),
-      );
+      const fromQuote = picked.filter((r) => r.item_id).map((r) => r.item_id!);
+      const q = fromQuote.length ? await markQuotationConverted(d.id, order.id, fromQuote) : null;
       return { order, q };
     },
     onSuccess: ({ order, q }) => {
-      onDone(q);
+      if (q) onDone(q);
       onClose();
       toast.success(
-        `Order ${order.order_no} made from ${picked.length} line${picked.length === 1 ? "" : "s"}.`,
+        `Order ${order.order_no} made with ${picked.length} line${picked.length === 1 ? "" : "s"}.`,
         {
           action: {
             label: "Open order",
@@ -717,61 +774,137 @@ function MakeOrderDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && !make.isPending && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Make an order from {d.quote_no}</DialogTitle>
           <DialogDescription>
-            Tick the lines the client approved. They become one order for {d.client_name}, with a
-            store for each store and area. The client, each area and each media must be in the
-            Master Library.
+            Tick the lines the client approved. Change any rate, size or qty, or add lines, before
+            making the order for {d.client_name}. Each store and area becomes a store on the order.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-1.5">
-          <Label htmlFor="order-date">Order date</Label>
-          <Input
-            id="order-date"
-            type="date"
-            className="w-44"
-            value={date}
-            max={todayIst()}
-            onChange={(e) => setDate(e.target.value)}
-          />
+        <div className="grid grid-cols-2 gap-3 sm:w-96">
+          <div className="grid gap-1.5">
+            <Label htmlFor="order-date">Order date</Label>
+            <Input
+              id="order-date"
+              type="date"
+              value={date}
+              max={todayIst()}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="order-po">PO number</Label>
+            <Input
+              id="order-po"
+              value={po}
+              maxLength={50}
+              placeholder="Optional"
+              onChange={(e) => setPo(e.target.value)}
+            />
+          </div>
         </div>
-        <div className="max-h-[45vh] space-y-1 overflow-y-auto rounded-md border p-2">
-          {openLines.map((i) => (
-            <label
-              key={i.id}
-              className="flex cursor-pointer items-start gap-2 rounded p-1.5 text-sm hover:bg-muted/50"
+        <div className="space-y-2">
+          {rows.map((r) => (
+            <div
+              key={r.key}
+              className={cn(
+                "grid grid-cols-4 items-end gap-2 rounded-lg border p-2 md:grid-cols-[auto_1.3fr_1.1fr_1.4fr_repeat(4,minmax(0,0.6fr))_auto]",
+                !r.on && "opacity-50",
+              )}
             >
-              <Checkbox
-                checked={ticked.has(i.id)}
-                onCheckedChange={() =>
-                  setTicked((t) => {
-                    const n = new Set(t);
-                    if (n.has(i.id)) n.delete(i.id);
-                    else n.add(i.id);
-                    return n;
-                  })
-                }
-              />
-              <span className="flex-1">
-                <span className="font-medium">
-                  {i.s_no}. {i.store_name}, {i.area_name}
+              <div className="col-span-4 flex items-center gap-2 md:col-span-1 md:pb-2">
+                <Checkbox
+                  checked={r.on}
+                  onCheckedChange={(v) => set(r.key, { on: v === true })}
+                  aria-label="Put in the order"
+                />
+                <span className="text-xs text-muted-foreground md:hidden">
+                  {r.item_id ? "From the quotation" : "Added line"}
                 </span>
-                <span className="block text-xs text-muted-foreground">
-                  {i.description} · {num(i.width_in)} × {num(i.height_in)} in × {num(i.qty)} ·{" "}
-                  {inr(i.amount)}
-                  {i.measurement_no ? ` · ${i.measurement_no}` : ""}
-                </span>
-              </span>
-            </label>
+              </div>
+              <div className="col-span-2 grid gap-1 md:col-span-1">
+                <span className="text-[11px] text-muted-foreground">Store</span>
+                <Input value={r.store} onChange={(e) => set(r.key, { store: e.target.value })} />
+              </div>
+              <div className="col-span-2 grid gap-1 md:col-span-1">
+                <span className="text-[11px] text-muted-foreground">Area</span>
+                <LocationCombobox value={r.area} onChange={(v) => set(r.key, { area: v })} />
+              </div>
+              <div className="col-span-4 grid gap-1 md:col-span-1">
+                <span className="text-[11px] text-muted-foreground">Media</span>
+                <MediaCombobox
+                  value={r.media}
+                  onChange={(v) => {
+                    const cardRate = card?.rates[v.toLowerCase()];
+                    set(r.key, {
+                      media: v,
+                      ...(cardRate != null && !r.item_id ? { rate: String(cardRate) } : {}),
+                    });
+                  }}
+                />
+              </div>
+              {(["w", "h", "qty", "rate"] as const).map((f) => (
+                <div key={f} className="grid gap-1">
+                  <span className="text-[11px] text-muted-foreground">
+                    {f === "w" ? "W in" : f === "h" ? "H in" : f === "qty" ? "Qty" : "Rate"}
+                  </span>
+                  <Input
+                    inputMode="decimal"
+                    className="px-2 tabular-nums"
+                    value={r[f]}
+                    onChange={(e) => set(r.key, { [f]: e.target.value.replace(/[^\d.]/g, "") })}
+                  />
+                </div>
+              ))}
+              <div className="col-span-4 flex items-center justify-between gap-2 md:col-span-1 md:flex-col md:items-end md:pb-1">
+                <span className="text-sm font-medium tabular-nums">{inr(amount(r))}</span>
+                {!r.item_id && (
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 text-destructive"
+                    aria-label="Remove line"
+                    onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
           ))}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setRows((rs) => [
+                ...rs,
+                {
+                  key: ++rowKey,
+                  item_id: null,
+                  on: true,
+                  store: last?.store ?? "",
+                  area: last?.area ?? "",
+                  media: "",
+                  w: "",
+                  h: "",
+                  qty: "1",
+                  rate: "",
+                },
+              ])
+            }
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            Add line
+          </Button>
         </div>
         <p className="text-xs text-muted-foreground">
           {picked.length} line{picked.length === 1 ? "" : "s"} in {stores.length} store
-          {stores.length === 1 ? "" : "s"} · {inr(quoteTotals(picked.map((i) => i.amount)).total)}{" "}
-          before GST
+          {stores.length === 1 ? "" : "s"} · {inr(quoteTotals(picked.map(amount)).total)} before GST
           {stores.length > 50 ? " · An order can hold up to 50 stores." : ""}
+          {bad ? " · Fill the store, area, media, size, qty and rate of every ticked line." : ""}
         </p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={make.isPending}>
@@ -779,7 +912,7 @@ function MakeOrderDialog({
           </Button>
           <Button
             onClick={() => make.mutate()}
-            disabled={picked.length === 0 || stores.length > 50 || make.isPending}
+            disabled={picked.length === 0 || !!bad || stores.length > 50 || make.isPending}
           >
             {make.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
             Make order

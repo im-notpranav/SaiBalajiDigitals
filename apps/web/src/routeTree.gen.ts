@@ -25,6 +25,7 @@ import { Route as PortalAccountantReportsRouteImport } from './routes/_portal.ac
 import { Route as PortalAdminAuditRouteImport } from './routes/_portal.admin.audit'
 import { Route as PortalAdminBoardRouteImport } from './routes/_portal.admin.board'
 import { Route as PortalAdminChangeRequestsRouteImport } from './routes/_portal.admin.change-requests'
+import { Route as PortalAdminClientLoginsRouteImport } from './routes/_portal.admin.client-logins'
 import { Route as PortalAdminDashboardRouteImport } from './routes/_portal.admin.dashboard'
 import { Route as PortalAdminFieldStaffRouteImport } from './routes/_portal.admin.field-staff'
 import { Route as PortalAdminGridRouteImport } from './routes/_portal.admin.grid'
@@ -55,6 +56,7 @@ import { Route as PortalAdminTrackerRouteImport } from './routes/_portal.admin.t
 import { Route as PortalAdminUsersRouteImport } from './routes/_portal.admin.users'
 import { Route as PortalAdminWhatsappRouteImport } from './routes/_portal.admin.whatsapp'
 import { Route as PortalAdminZonesRouteImport } from './routes/_portal.admin.zones'
+import { Route as PortalClientDashboardRouteImport } from './routes/_portal.client.dashboard'
 import { Route as PortalCostControlDashboardRouteImport } from './routes/_portal.cost-control.dashboard'
 import { Route as PortalCostControlNotificationsRouteImport } from './routes/_portal.cost-control.notifications'
 import { Route as PortalCostControlReportsRouteImport } from './routes/_portal.cost-control.reports'
@@ -183,6 +185,11 @@ const PortalAdminChangeRequestsRoute =
     path: '/admin/change-requests',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalAdminClientLoginsRoute = PortalAdminClientLoginsRouteImport.update({
+  id: '/admin/client-logins',
+  path: '/admin/client-logins',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminDashboardRoute = PortalAdminDashboardRouteImport.update({
   id: '/admin/dashboard',
   path: '/admin/dashboard',
@@ -333,6 +340,11 @@ const PortalAdminWhatsappRoute = PortalAdminWhatsappRouteImport.update({
 const PortalAdminZonesRoute = PortalAdminZonesRouteImport.update({
   id: '/admin/zones',
   path: '/admin/zones',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalClientDashboardRoute = PortalClientDashboardRouteImport.update({
+  id: '/client/dashboard',
+  path: '/client/dashboard',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalCostControlDashboardRoute =
@@ -597,6 +609,7 @@ export interface FileRoutesByFullPath {
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
+  '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -627,6 +640,7 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
+  '/client/dashboard': typeof PortalClientDashboardRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/cost-control/reports': typeof PortalCostControlReportsRoute
@@ -689,6 +703,7 @@ export interface FileRoutesByTo {
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
+  '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -719,6 +734,7 @@ export interface FileRoutesByTo {
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
+  '/client/dashboard': typeof PortalClientDashboardRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/cost-control/reports': typeof PortalCostControlReportsRoute
@@ -783,6 +799,7 @@ export interface FileRoutesById {
   '/_portal/admin/audit': typeof PortalAdminAuditRoute
   '/_portal/admin/board': typeof PortalAdminBoardRoute
   '/_portal/admin/change-requests': typeof PortalAdminChangeRequestsRoute
+  '/_portal/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/_portal/admin/dashboard': typeof PortalAdminDashboardRoute
   '/_portal/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/_portal/admin/grid': typeof PortalAdminGridRoute
@@ -813,6 +830,7 @@ export interface FileRoutesById {
   '/_portal/admin/users': typeof PortalAdminUsersRoute
   '/_portal/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/_portal/admin/zones': typeof PortalAdminZonesRoute
+  '/_portal/client/dashboard': typeof PortalClientDashboardRoute
   '/_portal/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/_portal/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/_portal/cost-control/reports': typeof PortalCostControlReportsRoute
@@ -877,6 +895,7 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/board'
     | '/admin/change-requests'
+    | '/admin/client-logins'
     | '/admin/dashboard'
     | '/admin/field-staff'
     | '/admin/grid'
@@ -907,6 +926,7 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
+    | '/client/dashboard'
     | '/cost-control/dashboard'
     | '/cost-control/notifications'
     | '/cost-control/reports'
@@ -969,6 +989,7 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/board'
     | '/admin/change-requests'
+    | '/admin/client-logins'
     | '/admin/dashboard'
     | '/admin/field-staff'
     | '/admin/grid'
@@ -999,6 +1020,7 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
+    | '/client/dashboard'
     | '/cost-control/dashboard'
     | '/cost-control/notifications'
     | '/cost-control/reports'
@@ -1062,6 +1084,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/audit'
     | '/_portal/admin/board'
     | '/_portal/admin/change-requests'
+    | '/_portal/admin/client-logins'
     | '/_portal/admin/dashboard'
     | '/_portal/admin/field-staff'
     | '/_portal/admin/grid'
@@ -1092,6 +1115,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/users'
     | '/_portal/admin/whatsapp'
     | '/_portal/admin/zones'
+    | '/_portal/client/dashboard'
     | '/_portal/cost-control/dashboard'
     | '/_portal/cost-control/notifications'
     | '/_portal/cost-control/reports'
@@ -1258,6 +1282,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/change-requests'
       fullPath: '/admin/change-requests'
       preLoaderRoute: typeof PortalAdminChangeRequestsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/client-logins': {
+      id: '/_portal/admin/client-logins'
+      path: '/admin/client-logins'
+      fullPath: '/admin/client-logins'
+      preLoaderRoute: typeof PortalAdminClientLoginsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/dashboard': {
@@ -1468,6 +1499,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/zones'
       fullPath: '/admin/zones'
       preLoaderRoute: typeof PortalAdminZonesRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/client/dashboard': {
+      id: '/_portal/client/dashboard'
+      path: '/client/dashboard'
+      fullPath: '/client/dashboard'
+      preLoaderRoute: typeof PortalClientDashboardRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/cost-control/dashboard': {
@@ -1801,6 +1839,7 @@ interface PortalRouteChildren {
   PortalAdminAuditRoute: typeof PortalAdminAuditRoute
   PortalAdminBoardRoute: typeof PortalAdminBoardRoute
   PortalAdminChangeRequestsRoute: typeof PortalAdminChangeRequestsRoute
+  PortalAdminClientLoginsRoute: typeof PortalAdminClientLoginsRoute
   PortalAdminDashboardRoute: typeof PortalAdminDashboardRoute
   PortalAdminFieldStaffRoute: typeof PortalAdminFieldStaffRoute
   PortalAdminGridRoute: typeof PortalAdminGridRoute
@@ -1831,6 +1870,7 @@ interface PortalRouteChildren {
   PortalAdminUsersRoute: typeof PortalAdminUsersRoute
   PortalAdminWhatsappRoute: typeof PortalAdminWhatsappRoute
   PortalAdminZonesRoute: typeof PortalAdminZonesRoute
+  PortalClientDashboardRoute: typeof PortalClientDashboardRoute
   PortalCostControlDashboardRoute: typeof PortalCostControlDashboardRoute
   PortalCostControlNotificationsRoute: typeof PortalCostControlNotificationsRoute
   PortalCostControlReportsRoute: typeof PortalCostControlReportsRoute
@@ -1891,6 +1931,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminAuditRoute: PortalAdminAuditRoute,
   PortalAdminBoardRoute: PortalAdminBoardRoute,
   PortalAdminChangeRequestsRoute: PortalAdminChangeRequestsRoute,
+  PortalAdminClientLoginsRoute: PortalAdminClientLoginsRoute,
   PortalAdminDashboardRoute: PortalAdminDashboardRoute,
   PortalAdminFieldStaffRoute: PortalAdminFieldStaffRoute,
   PortalAdminGridRoute: PortalAdminGridRoute,
@@ -1921,6 +1962,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminUsersRoute: PortalAdminUsersRoute,
   PortalAdminWhatsappRoute: PortalAdminWhatsappRoute,
   PortalAdminZonesRoute: PortalAdminZonesRoute,
+  PortalClientDashboardRoute: PortalClientDashboardRoute,
   PortalCostControlDashboardRoute: PortalCostControlDashboardRoute,
   PortalCostControlNotificationsRoute: PortalCostControlNotificationsRoute,
   PortalCostControlReportsRoute: PortalCostControlReportsRoute,

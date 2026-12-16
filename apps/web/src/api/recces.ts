@@ -1,4 +1,4 @@
-import { apiClient, apiFetch } from "./client";
+import { apiClient, apiDownload, apiFetch } from "./client";
 
 /**
  * Recces (store surveys), owner 2026-12-12. Pasters fill them in and submit; the PDF or PPT is
@@ -346,3 +346,14 @@ export const saveRecceContacts = (contacts: RecceContacts, social: RecceSocial) 
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { contacts, social } });
 export const saveRecceHouseAdmin = (house_admin_id: number) =>
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { house_admin_id } });
+
+/* Recce tasks from Excel (2026-12-16): each row becomes a draft on the named Paster's list. */
+export const downloadRecceTasksTemplate = () => apiDownload("/recces/tasks-template");
+export async function importRecceTasks(file: File) {
+  const res = await apiClient.post<{ created: number; pasters: { name: string; count: number }[] }>(
+    "/recces/import-tasks",
+    file,
+    { headers: { "Content-Type": "application/octet-stream" } },
+  );
+  return res.data;
+}

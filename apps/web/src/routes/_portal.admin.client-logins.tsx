@@ -1,0 +1,230 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Loader2, Pencil, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { PasswordInput } from "@/components/ui/password-input";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { fetchClientLogins, saveClientLogin, type ClientLogin } from "@/api/clientPortal";
+import { fetchQuotationOptions } from "@/api/quotations";
+import { friendlyError } from "@/lib/friendly-error";
+import { useAuth } from "@/lib/auth-store";
+
+export const Route = createFileRoute("/_portal/admin/client-logins")({
+  head: () => ({ meta: [{ title: "Client Logins — SBD CRM" }] }),
+  component: ClientLoginsPage,
+});
+
+/**
+ * Client logins (owner, 2026-12-16). Each login belongs to one client and opens only the client
+ * dashboard: that client's orders and where each line is, with no rates or money.
+ */
+function ClientLoginsPage() {
+  const { user } = useAuth();
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["client-logins"],
+    queryFn: fetchClientLogins,
+  });
+  const [editing, setEditing] = useState<ClientLogin | "new" | null>(null);
+  const canEdit = user?.role === "ADMIN";
+
+  return (
+    <>
+      <PageHeader
+        title="Client Logins"
+        description="Logins for your clients. Each one sees only its own company's orders and their progress, without rates or money."
+        crumbs={[{ label: "Client Logins" }]}
+        actions={
+          canEdit && (
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              New login
+            </Button>
+          )
+        }
+      />
+      {isLoading ? (
+        <LoadingState />
+      ) : isError && !data ? (
+        <ErrorState error={error} onRetry={() => refetch()} />
+      ) : !data?.logins.length ? (
+        <EmptyState
+          icon={KeyRound}
+          title="No client logins yet"
+          description="Make one so a client can follow their orders."
+        />
+      ) : (
+        <div className="surface-panel divide-y">
+          {data.logins.map((l) => (
+            <div key={l.id} className="flex items-center gap-3 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">
+                  {l.client?.name ?? "No client"}{" "}
+                  {!l.is_active && <span className="text-xs text-destructive">· Off</span>}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {l.name} · {l.username}
+                  {l.phone ? ` · ${l.phone}` : ""}
+                  {l.last_login_at
+                    ? ` · last in ${new Date(l.last_login_at).toLocaleDateString("en-IN")}`
+                    : " · never signed in"}
+                </p>
+              </div>
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => setEditing(l)}>
+                  <Pencil className="mr-1.5 h-4 w-4" />
+                  Edit
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {editing && (
+        <LoginDialog login={editing === "new" ? null : editing} onClose={() => setEditing(null)} />
+      )}
+    </>
+  );
+}
+
+function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { data: opts } = useQuery({
+    queryKey: ["quotation-options"],
+    queryFn: fetchQuotationOptions,
+  });
+  const [clientId, setClientId] = useState(login?.client?.id ?? 0);
+  const [name, setName] = useState(login?.name ?? "");
+  const [username, setUsername] = useState(login?.username ?? "");
+  const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState(login?.phone ?? "");
+  const [email, setEmail] = useState(login?.email ?? "");
+  const [active, setActive] = useState(login?.is_active ?? true);
+  const save = useMutation({
+    mutationFn: () =>
+      saveClientLogin(login?.id ?? null, {
+        client_id: clientId,
+        name,
+        username,
+        ...(password ? { password } : {}),
+        phone: phone || null,
+        email: email || null,
+        is_active: active,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["client-logins"] });
+      toast.success(
+        login ? "Login saved." : "Login made. Share the username and password with the client.",
+      );
+      onClose();
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{login ? "Edit client login" : "New client login"}</DialogTitle>
+          <DialogDescription>The login sees only this client's orders.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <div className="grid gap-1.5">
+            <Label htmlFor="cl-client">Client</Label>
+            <select
+              id="cl-client"
+              className="h-10 rounded-md border bg-background px-3 text-sm"
+              value={clientId}
+              onChange={(e) => setClientId(Number(e.target.value))}
+              required
+            >
+              <option value={0} disabled>
+                Pick the client
+              </option>
+              {opts?.clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="cl-name">Person's name</Label>
+            <Input id="cl-name" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="cl-user">Username</Label>
+            <Input
+              id="cl-user"
+              value={username}
+              onChange={(e) => setUsername(e.target.value.toUpperCase())}
+              required
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="cl-pass">
+              {login ? "New password (leave empty to keep)" : "Password"}
+            </Label>
+            <PasswordInput
+              id="cl-pass"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              minLength={8}
+              required={!login}
+              autoComplete="new-password"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="cl-phone">Phone</Label>
+              <Input id="cl-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="cl-email">Email</Label>
+              <Input
+                id="cl-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+          </div>
+          {login && (
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={active} onCheckedChange={setActive} />
+              Login on
+            </label>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!clientId || save.isPending}>
+              {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

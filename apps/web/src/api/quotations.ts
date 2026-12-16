@@ -52,6 +52,8 @@ export interface QuotationInput {
 export interface Quotation extends Omit<QuotationInput, "items"> {
   id: number;
   quote_no: string;
+  /** 0 until a sent quotation is edited for the client; then Rev 1, Rev 2 (2026-12-16). */
+  revision: number;
   status: QuotationStatus;
   client_name: string;
   client_label: string;

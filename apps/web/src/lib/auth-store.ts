@@ -4,7 +4,7 @@ import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
 import { forgetPickedFy } from "./fy";
 
-export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER";
+export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT";
 
 /** Pasters, Helpers and Drivers share one mobile-first portal. */
 export const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
@@ -90,6 +90,7 @@ export const roleHome: Record<UserRole, string> = {
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
   DRIVER: "/field/dashboard",
+  CLIENT: "/client/dashboard",
 };
 
 export const useAuth = () => {

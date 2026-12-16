@@ -80,6 +80,9 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
     req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: dbUser.is_super_admin };
     if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, next);
+    if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
+      return res.status(403).json({ message: "This page is not part of the client dashboard." });
+    }
     next();
   } catch (err) {
     return res.status(401).json({ message: "Session expired. Please log in again." });
@@ -98,6 +101,12 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
  * export. So approving, editing, assigning and closing are all refused at the API (C2).
  */
 export const OPERATIONS_HEAD = "OPERATIONS_HEAD";
+
+/**
+ * A client's own login (2026-12-16) reaches only its dashboard and its own account: sign-in,
+ * profile, password and their notifications. Every other route is refused here, whatever its own role checks say.
+ */
+const CLIENT_ALLOWED = /^\/api\/(auth|users\/me|notifications|client-portal\/orders)(\/|$)/;
 
 const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/auth\/(logout|switch-role)$/],

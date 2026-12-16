@@ -12,6 +12,7 @@ export const roleHome: Record<UserRole, string> = {
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
   DRIVER: "/field/dashboard",
+  CLIENT: "/client/dashboard",
 };
 
 export const REMARK_TYPES: { value: RemarkType; label: string }[] = [

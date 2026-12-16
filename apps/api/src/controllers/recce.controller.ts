@@ -29,7 +29,9 @@ import {
 } from "../utils/recce";
 import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey } from "../utils/master-names";
-import { notifyNameRequested } from "../services/notifications.service";
+import { notifyNameRequested, notifyUser } from "../services/notifications.service";
+import { type TaskRow, readTasks, tasksTemplate } from "../services/recce/tasks-excel";
+import { quotableClients } from "../utils/quotation";
 import { mergedPdf, mergedPptx, recceWorkbook } from "../services/recce/export";
 import { AddressLookupOff, findAddress, placeDetails, searchPlaces } from "../services/recce/geocode";
 import { contentDisposition } from "../utils/payment-files";
@@ -853,5 +855,77 @@ export async function updateRecceSettings(req: Request, res: Response) {
     res.json(await recceSettings());
   } catch (err) {
     serverError(res, "settings", err);
+  }
+}
+
+/* ------------------------------------------------------------------ tasks from Excel */
+
+export function tasksTemplateFile(_req: Request, res: Response) {
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", contentDisposition("Recce tasks template.xlsx", true));
+  res.send(tasksTemplate());
+}
+
+/**
+ * The Admin or a CSM uploads stores to survey (2026-12-16). Every row must be right before any is
+ * made: the client one they look after, the area from Locations, the Paster an active one. Each
+ * row becomes a draft Recce owned by that Paster, who finds it on their dashboard and Recce list.
+ */
+export async function importTasks(req: Request, res: Response) {
+  const buf = req.body as Buffer;
+  if (!Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "Choose the Excel file.");
+  try {
+    const { rows, problems } = readTasks(buf);
+    if (!rows.length && !problems.length) return fail(res, 400, "The sheet has no rows to add.");
+    const me = actor(req);
+    const [clients, areas, pasters] = await Promise.all([
+      prisma.client.findMany({ where: quotableClients(me), select: { id: true, name: true, short_name: true } }),
+      prisma.area.findMany({ where: { is_active: true }, select: { name: true } }),
+      prisma.user.findMany({
+        where: { is_active: true, deleted_at: null, OR: [{ role: "PASTER" }, { extra_roles: { has: "PASTER" } }] },
+        select: { id: true, name: true, username: true, emp_code: true },
+      }),
+    ]);
+    const made: { row: TaskRow; client: { id: number; name: string }; area: string; paster: { id: number; name: string } }[] = [];
+    for (const r of rows) {
+      const client = clients.find((c) => lowerKey(c.name) === lowerKey(r.client) || (c.short_name && lowerKey(c.short_name) === lowerKey(r.client)));
+      const area = areas.find((a) => lowerKey(a.name) === lowerKey(r.area_name) || nameKey(a.name) === nameKey(r.area_name));
+      const p = r.paster.toUpperCase();
+      const byLogin = pasters.filter((u) => u.username === p || (u.emp_code && u.emp_code.toUpperCase() === p));
+      const named = byLogin.length ? byLogin : pasters.filter((u) => lowerKey(u.name) === lowerKey(r.paster));
+      if (!client) problems.push(`Row ${r.row}: "${r.client}" is not a client you look after.`);
+      if (!area) problems.push(`Row ${r.row}: the area "${r.area_name}" is not in Locations.`);
+      if (named.length !== 1) problems.push(`Row ${r.row}: ${named.length ? `more than one Paster is called "${r.paster}". Use the username.` : `no active Paster "${r.paster}". Use their username or employee code.`}`);
+      if (client && area && named.length === 1) made.push({ row: r, client, area: area.name, paster: named[0] });
+    }
+    if (problems.length) return res.status(400).json({ message: problems[0], problems });
+    const ids = await prisma.$transaction(
+      made.map((m) =>
+        prisma.recce.create({
+          data: {
+            created_by: m.paster.id,
+            client_id: m.client.id,
+            client_name: m.client.name,
+            store_name: m.row.store_name,
+            area_name: m.area,
+            address: m.row.address || null,
+            manager_name: m.row.manager_name || null,
+            manager_phone: m.row.manager_phone || null,
+            notes: [m.row.notes, `Task uploaded by ${req.user!.name}.`].filter(Boolean).join("\n"),
+          },
+          select: { id: true },
+        }),
+      ),
+    );
+    await Promise.all(
+      made.map((m, i) =>
+        notifyUser(m.paster.id, "New Recce to do", `${m.row.store_name}, ${m.area} for ${m.client.name}.`, "info", null, `/field/recce/${ids[i].id}`).catch(() => undefined),
+      ),
+    );
+    const perPaster = new Map<string, number>();
+    for (const m of made) perPaster.set(m.paster.name, (perPaster.get(m.paster.name) ?? 0) + 1);
+    res.status(201).json({ created: made.length, pasters: [...perPaster].map(([name, count]) => ({ name, count })) });
+  } catch (err) {
+    serverError(res, "import tasks", err);
   }
 }

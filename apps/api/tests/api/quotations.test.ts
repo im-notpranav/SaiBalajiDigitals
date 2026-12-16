@@ -113,7 +113,7 @@ describe("quotations", () => {
     expect(own.body.clients.find((c: { id: number }) => c.id === clientId)).toMatchObject({ gstin: "36ABCDE1234F1Z5", contact_person: "Ravi" });
   });
 
-  it("edits a draft, then goes Sent, Approved, and refuses edits once approved", async () => {
+  it("edits a draft, then goes Sent, Approved; an edit after that is Rev 1 and Sent again", async () => {
     const q = (await as(csm).post("/api/quotations").send(body())).body;
     const edited = await as(csm).put(`/api/quotations/${q.id}`).send(body({ items: [line({ qty: 3 })] }));
     expect(edited.status).toBe(200);
@@ -123,7 +123,10 @@ describe("quotations", () => {
     expect((await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "APPROVED" })).status).toBe(409);
     expect((await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "SENT" })).body.status).toBe("SENT");
     expect((await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "APPROVED" })).body.status).toBe("APPROVED");
-    expect((await as(csm).put(`/api/quotations/${q.id}`).send(body())).status).toBe(409);
+    const rev = await as(csm).put(`/api/quotations/${q.id}`).send(body());
+    expect(rev.status).toBe(200);
+    expect(rev.body).toMatchObject({ revision: 1, status: "SENT", quote_no: q.quote_no });
+    expect((await as(csm).put(`/api/quotations/${q.id}`).send(body())).body.revision).toBe(2);
     expect((await as(csm).delete(`/api/quotations/${q.id}`)).status).toBe(409);
   });
 

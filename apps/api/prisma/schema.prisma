@@ -24,6 +24,9 @@ enum Role {
   PASTER
   HELPER
   DRIVER
+  /// A client's own login (2026-12-16): sees only that client's orders, without rates or money.
+  /// Linked through User.client_id; every other API route refuses it.
+  CLIENT
 }
 
 /// What a code in the old work-allocation sheets stands for. Codes arrive from the
@@ -172,6 +175,11 @@ model User {
   workJobsFlagged      WorkJob[]             @relation("WorkJobFieldFlagger")
   workJobsSentBack     WorkJob[]             @relation("WorkJobSentBackBy")
   installedStores      OrderStore[]          @relation("StoreInstaller")
+  /// CLIENT logins only: the client whose orders they see.
+  client_id            Int?
+  client               Client?               @relation("ClientLogin", fields: [client_id], references: [id], onDelete: SetNull)
+
+  @@index([client_id])
   invoicePayments      Invoice[]             @relation("InvoicePaymentReceiver")
   csmCodes             CsmCode[]
   daySheetEntries      DaySheetEntry[]       @relation("DaySheetUser")
@@ -618,6 +626,8 @@ model Client {
   hold_release_note   String?
   hold_release_by     Int?
   hold_release_at     DateTime?
+  /// The client's own logins (role CLIENT).
+  logins              User[]     @relation("ClientLogin")
   /// Days after the billing date a bill falls due; past that, unpaid, it is overdue (D15).
   credit_days         Int        @default(30)
   /// Billing address and GSTIN. Required for clients added from 2026-12-14; older ones may lack them.
@@ -1469,6 +1479,8 @@ model Quotation {
   attn_name   String          @default("")
   subject     String          @default("")
   quote_date  DateTime        @db.Date
+  /// Bumped each time a sent, approved or lost quotation is edited for the client ("Rev 1").
+  revision    Int             @default(0)
   /// Sum of the lines' amounts, the 18 % GST on it, and both together; rupees.
   total       Decimal         @default(0) @db.Decimal(12, 2)
   gst         Decimal         @default(0) @db.Decimal(12, 2)

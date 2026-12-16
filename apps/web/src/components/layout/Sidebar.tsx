@@ -50,6 +50,7 @@ import {
   Factory,
   Route as RouteIcon,
   ScanSearch,
+  KeyRound,
 } from "lucide-react";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
@@ -161,7 +162,13 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
-    { to: "/employee/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS", group: "Work Allocation" },
+    {
+      to: "/employee/sheet",
+      label: "GS-WAS",
+      icon: FileSpreadsheet,
+      was: "GS",
+      group: "Work Allocation",
+    },
     { to: "/employee/jobs", label: "Field Jobs", icon: Truck, group: "Work Allocation" },
     { to: "/employee/payments", label: "Payment Requests", icon: Wallet },
     { to: "/employee/notifications", label: "Notifications", icon: Bell },
@@ -199,6 +206,11 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
+  // A client's own login (2026-12-16): their orders only.
+  CLIENT: [
+    { to: "/client/dashboard", label: "My Orders", icon: ClipboardList },
+    { to: "/profile", label: "Profile", icon: UserCircle },
+  ],
   PASTER: PASTER_NAV,
   HELPER: FIELD_NAV,
   DRIVER: FIELD_NAV,
@@ -219,9 +231,19 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/overview", label: "Overview", icon: Eye },
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     ...ORDER_SYSTEM,
-    { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
+    {
+      to: "/admin/change-requests",
+      label: "Change Requests",
+      icon: GitPullRequestArrow,
+      group: "Automated System",
+    },
     { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
-    { to: "/admin/quotations", label: "Quotations", icon: FileSignature, group: "Automated System" },
+    {
+      to: "/admin/quotations",
+      label: "Quotations",
+      icon: FileSignature,
+      group: "Automated System",
+    },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
@@ -233,14 +255,35 @@ const NAV: Record<UserRole, NavItem[]> = {
   ADMIN: [
     ...DASHBOARD,
     ...ORDER_SYSTEM,
-    { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow, group: "Automated System" },
+    {
+      to: "/admin/change-requests",
+      label: "Change Requests",
+      icon: GitPullRequestArrow,
+      group: "Automated System",
+    },
     { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
-    { to: "/admin/quotations", label: "Quotations", icon: FileSignature, group: "Automated System" },
+    {
+      to: "/admin/quotations",
+      label: "Quotations",
+      icon: FileSignature,
+      group: "Automated System",
+    },
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
     { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
     { to: "/admin/import", label: "Bulk Import", icon: Upload, group: "Automated System" },
     { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
-    { to: "/admin/master-library", label: "Master Library", icon: Library, group: "Automated System" },
+    {
+      to: "/admin/client-logins",
+      label: "Client Logins",
+      icon: KeyRound,
+      group: "Automated System",
+    },
+    {
+      to: "/admin/master-library",
+      label: "Master Library",
+      icon: Library,
+      group: "Automated System",
+    },
     { to: "/admin/machines", label: "Machines", icon: Cog, group: "Automated System" },
     { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle, group: "Automated System" },
     { to: "/admin/settings", label: "Settings", icon: Settings, group: "Automated System" },
@@ -263,6 +306,7 @@ const roleLabels: Record<UserRole, string> = {
   PASTER: "Field Staff · Paster",
   HELPER: "Field Staff · Helper",
   DRIVER: "Field Staff · Driver",
+  CLIENT: "Client",
 };
 
 /** The nav items this user actually gets. Bulk import is super-admin only. */
@@ -282,7 +326,8 @@ export function PreloadNavPages({ role }: { role: UserRole }) {
 
   useEffect(() => {
     if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
-    const preload = () => paths.split(",").forEach((to) => void router.preloadRoute({ to } as never).catch(() => {}));
+    const preload = () =>
+      paths.split(",").forEach((to) => void router.preloadRoute({ to } as never).catch(() => {}));
     if (!("requestIdleCallback" in window)) {
       const timer = setTimeout(preload, 1500);
       return () => clearTimeout(timer);
@@ -429,7 +474,11 @@ function SidebarBody({
           />
         )}
         <Icon className="h-[18px] w-[18px] shrink-0" />
-        {item.was ? <WasMark kind={item.was} muted={!active} /> : <span className="truncate">{item.label}</span>}
+        {item.was ? (
+          <WasMark kind={item.was} muted={!active} />
+        ) : (
+          <span className="truncate">{item.label}</span>
+        )}
         {waiting > 0 && (
           <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">
             {waiting > 99 ? "99+" : waiting}
@@ -505,7 +554,9 @@ function SidebarBody({
                   isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
                 )}
               >
-                <div className="min-h-0 space-y-1 overflow-hidden pt-1">{section.items.map(renderItem)}</div>
+                <div className="min-h-0 space-y-1 overflow-hidden pt-1">
+                  {section.items.map(renderItem)}
+                </div>
               </div>
             </div>
           );
