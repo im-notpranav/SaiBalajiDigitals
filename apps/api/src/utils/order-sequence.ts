@@ -40,6 +40,19 @@ export const MAX_ORDER_NUMBER = 9999;
 const formatOrderNo = (yearCode: string, n: number) => `ORD${yearCode}${String(n).padStart(4, "0")}`;
 
 /**
+ * Makes sure the single sequence row (id 1) exists. A fresh database or the business-data wipe
+ * leaves the table empty, and without the row no order could be made and Settings would not
+ * load. A new row starts this year's series after the reserved numbers. Never touches a row
+ * that is already there.
+ */
+export async function ensureOrderSequence(db: { $executeRaw: (...args: any[]) => Promise<number> } = prisma) {
+  await db.$executeRaw`
+    INSERT INTO "OrderSequence" ("id", "year_code", "last_number", "is_locked")
+    VALUES (1, ${deriveYY()}, ${RESERVED_NUMBERS}, false)
+    ON CONFLICT ("id") DO NOTHING`;
+}
+
+/**
  * The series has run past ORD{YY}9999. Raised rather than handing out a ten-character number
  * nobody else's system expects; a controller sends `message` back as it is (409).
  */
@@ -110,6 +123,7 @@ export async function firstFreeNumber(
  * when the year's numbers run out, so the upload review shows no number for the rest.
  */
 export async function previewOrderNumbers(count: number): Promise<string[]> {
+  await ensureOrderSequence();
   const seq = await prisma.orderSequence.findUnique({ where: { id: 1 } });
   if (!seq) return [];
   const currentYY = deriveYY();
@@ -134,6 +148,7 @@ export async function previewOrderNumbers(count: number): Promise<string[]> {
  */
 export const generateOrderId = async (): Promise<string> => {
   return await prisma.$transaction(async (tx: any) => {
+    await ensureOrderSequence(tx);
     const seq = await tx.$queryRaw<any[]>`SELECT * FROM "OrderSequence" WHERE id = 1 FOR UPDATE`;
     
     if (!seq || seq.length === 0) {

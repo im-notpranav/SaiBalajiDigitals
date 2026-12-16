@@ -1,11 +1,12 @@
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
-import { deriveYY, firstFreeNumber, isOrderNumbersUsedUp, RESERVED_NUMBERS, validateCustomOrderNo } from "../utils/order-sequence";
+import { deriveYY, ensureOrderSequence, firstFreeNumber, isOrderNumbersUsedUp, RESERVED_NUMBERS, validateCustomOrderNo } from "../utils/order-sequence";
 import { SETTINGS, getSetting, setSetting } from "../utils/app-settings";
 
 // GET /admin/settings/order-sequence
 export const getOrderSequence = async (req: Request, res: Response) => {
   try {
+    await ensureOrderSequence();
     const seq = await prisma.orderSequence.findUnique({
       where: { id: 1 },
     });
@@ -55,6 +56,7 @@ export const updateOrderSequence = async (req: Request, res: Response) => {
   try {
     const { next_order_number, is_locked } = req.body;
 
+    await ensureOrderSequence();
     const seq = await prisma.orderSequence.findUnique({
       where: { id: 1 },
     });

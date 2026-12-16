@@ -46,6 +46,10 @@ TRUNCATE TABLE
   "OrderChangeLog", "OrderItem", "OrderStore", "Invoice", "Order", "OrderSequence",
   "MasterNameRequest", "Notification", "WhatsAppMessage", "AuditLog"
 RESTART IDENTITY;
+-- The order series needs its one row back, or Settings and new orders fail. Start this
+-- financial year (April to March, India time) after the 12 reserved numbers.
+INSERT INTO "OrderSequence" ("id", "year_code", "last_number", "is_locked")
+VALUES (1, to_char((now() AT TIME ZONE 'Asia/Kolkata') - interval '3 months', 'YY'), 12, false);
 UPDATE "User" SET payment_bill_pass = false;
 COMMIT;
 SQL
