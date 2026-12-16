@@ -13,5 +13,11 @@
   "devDependencies": {
     "concurrently": "^8.2.2",
     "shadcn": "^4.21.0"
+  },
+  "allowScripts": {
+    "@prisma/client@5.22.0": true,
+    "@prisma/engines@5.22.0": true,
+    "prisma@5.22.0": true,
+    "esbuild@0.28.1": true
   }
 }
