@@ -598,6 +598,8 @@ export const routePlanSchema = z
           locality: z.enum(["LOCAL", "NON_LOCAL"]).optional().nullable(),
           work_details: z.string().trim().max(500).optional().nullable(),
           instructions: z.string().trim().max(1000).optional().nullable(),
+          /** The grid tag (e.g. CN), as on a single job. */
+          extra_tag: z.string().trim().max(20).optional().nullable(),
           csm_user_id: optionalId,
         }),
       )

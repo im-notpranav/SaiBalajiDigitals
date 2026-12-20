@@ -316,6 +316,11 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
           <span className="flex items-center gap-1.5">
             {jobPlace(job) ?? "Location to be confirmed"} <LocalityTag locality={job.locality} />
           </span>
+          {job.route_seq ? (
+            <span className="block text-xs font-medium text-primary">
+              Stop {job.route_seq} on this day&rsquo;s trip
+            </span>
+          ) : null}
           {job.route && <span className="block text-xs text-muted-foreground">{job.route}</span>}
         </Row>
         {job.stores.length > 0 && (

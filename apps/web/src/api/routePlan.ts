@@ -15,6 +15,8 @@ export interface RouteStopInput {
   locality?: AreaLocality | null;
   work_details?: string | null;
   instructions?: string | null;
+  /** The grid tag (e.g. CN). */
+  extra_tag?: string | null;
   /** Left out, the API uses the order's creator when they are a CSM. */
   csm_user_id?: number | null;
 }

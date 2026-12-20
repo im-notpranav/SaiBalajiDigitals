@@ -261,6 +261,9 @@ export interface WorkJob {
   sent_back_reason?: string | null;
   sent_back_at?: string | null;
   sent_back_count?: number;
+  /** Route Plan (D19): the trip this job is a stop on, and its place in the visit order. */
+  route_plan_id?: number | null;
+  route_seq?: number | null;
   created_at: string;
   updated_at: string;
 }

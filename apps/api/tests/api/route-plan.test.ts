@@ -106,6 +106,16 @@ describe("making a route plan", () => {
     const res = await plan(stopsFor([await orderAt(area.name), await orderAt(area.name)]), { member_ids: [] });
     expect(res.status).toBe(400);
   });
+
+  it("keeps the grid tag given on a stop (Assign Work's trip, 2026-12-20)", async () => {
+    const [a, b] = [await orderAt(area.name), await orderAt(area.name)];
+    const res = await plan([{ order_id: a.id, area_name: area.name, extra_tag: "cn" }, { order_id: b.id, area_name: area.name }]);
+    expect(res.status).toBe(201);
+    const jobs = res.body.jobs as { extra_tag: string | null; label: string }[];
+    expect(jobs[0].extra_tag).toBe("CN");
+    expect(jobs[0].label).toMatch(/CN$/);
+    expect(jobs[1].extra_tag).toBeNull();
+  });
 });
 
 describe("cancelling a stop", () => {

@@ -1,7 +1,7 @@
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, ChevronDown, ChevronsUpDown, Loader2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
@@ -56,10 +56,10 @@ import {
   type WorkJobInput,
 } from "@/api/allocation";
 import { setStorePrinting } from "@/api/orders";
+import { createRoutePlan, type RouteSuggestion } from "@/api/routePlan";
+import { TripStopsPicker, TripStopsView, stopStoreIds } from "./TripStops";
 import { TeamPicker, teamShortfall } from "./TeamPicker";
-import { areasQuery, csmCodesQuery, csmOptionsQuery, fieldStaffQuery } from "./jobLookups";
-
-const NONE = "__none__";
+import { areasQuery, csmOptionsQuery, fieldStaffQuery } from "./jobLookups";
 
 interface Form {
   order: Pick<OrderOption, "id" | "order_no" | "client_name" | "stores"> | null;
@@ -76,9 +76,12 @@ interface Form {
   required: Record<FieldRole, boolean>;
   /** Empty dropdowns opened with "+" under each role. */
   blanks: Record<FieldRole, number>;
+  /** Kept as they were on an older job; no longer asked for (owner, 2026-12-20). */
   route: string;
   extra_tag: string;
   instructions: string;
+  /** Other orders the same team visits on the same day, after this one (a new job only). */
+  stops: RouteSuggestion[];
 }
 
 const blankForm = (start: string, members: number[] = []): Form => ({
@@ -98,6 +101,7 @@ const blankForm = (start: string, members: number[] = []): Form => ({
   route: "",
   extra_tag: "",
   instructions: "",
+  stops: [],
 });
 
 const formFromJob = (job: WorkJob): Form => ({
@@ -126,6 +130,7 @@ const formFromJob = (job: WorkJob): Form => ({
   route: job.route ?? "",
   extra_tag: job.extra_tag ?? "",
   instructions: job.instructions ?? "",
+  stops: [],
 });
 
 /**
@@ -161,7 +166,6 @@ export function JobDialog({
   );
   const [conflicts, setConflicts] = useState<JobConflict[]>([]);
   const [leaveConflicts, setLeaveConflicts] = useState<LeaveClash[]>([]);
-  const [showMore, setShowMore] = useState(false);
 
   // Reset the form when the dialog opens (or is pointed at another job or date). This runs
   // during render, not in an effect, so the first frame of the dialog already holds the right
@@ -173,7 +177,6 @@ export function JobDialog({
     setForm(job ? formFromJob(job) : blankForm(defaultDate ?? todayIST(), defaultMemberIds));
     setConflicts([]);
     setLeaveConflicts([]);
-    setShowMore(!!job && !!(job.route || job.extra_tag || job.instructions || job.csm2_code));
   } else if (!open && openedFor) {
     setOpenedFor(null);
   }
@@ -182,7 +185,6 @@ export function JobDialog({
     setForm((f) => ({ ...f, [key]: value }));
 
   const { data: areaData } = useQuery({ ...areasQuery, enabled: open });
-  const { data: codeData } = useQuery({ ...csmCodesQuery, enabled: open });
   const { data: csmData } = useQuery({ ...csmOptionsQuery, enabled: open });
   const { data: staffData } = useQuery({ ...fieldStaffQuery, enabled: open });
 
@@ -278,7 +280,6 @@ export function JobDialog({
       .filter((a) => a.is_active && a.locality === locality)
       .map((a) => a.name)
       .sort((a, b) => a.localeCompare(b));
-  const codes = (codeData?.codes ?? []).filter((c) => c.is_active || c.id === form.csm2_code_id);
   const staff = (staffData?.staff ?? []).filter(
     (s) => s.is_active || form.member_ids.includes(s.id),
   );
@@ -290,8 +291,31 @@ export function JobDialog({
   const requiredOf = (r: FieldRole) => form.required[r] || roleCount(r) > 0;
   const required = { PASTER: requiredOf("PASTER"), HELPER: requiredOf("HELPER"), DRIVER: requiredOf("DRIVER") };
 
+  const trip = !job && !!form.order && form.stops.length > 0;
   const save = useMutation({
-    mutationFn: (allowOverride?: boolean) => {
+    mutationFn: async (allowOverride?: boolean) => {
+      if (trip && form.order) {
+        // A trip: this job and each added stop become jobs on one Route Plan, in this order.
+        // Each stop's CSM is its own order's CSM (the API takes it from the order).
+        const made = await createRoutePlan({
+          date: form.start_date,
+          member_ids: form.member_ids,
+          allow_double_booking: allowOverride ?? clashing.length > 0,
+          stops: [
+            {
+              order_id: form.order.id,
+              store_ids: form.store_ids,
+              area_name: form.area_name.trim() || null,
+              locality: form.locality,
+              work_details: form.work_details.trim() || null,
+              extra_tag: form.extra_tag.trim() || null,
+              csm_user_id: form.csm_user_id,
+            },
+            ...form.stops.map((s) => ({ order_id: s.id, store_ids: stopStoreIds(s) })),
+          ],
+        });
+        return made.jobs[0];
+      }
       const body: WorkJobInput = {
         order_id: form.order?.id ?? null,
         store_ids: form.store_ids,
@@ -314,7 +338,9 @@ export function JobDialog({
     onSuccess: (saved) => {
       const on = saved.order ? ` on ${saved.order.order_no}` : "";
       toast.success(
-        job
+        trip
+          ? `Trip of ${form.stops.length + 1} stops assigned. Each stop's CSM has been told.`
+          : job
           ? `Job${on} updated`
           : saved.members.length
             ? `Job${on} assigned to ${saved.members.length} ${saved.members.length === 1 ? "person" : "people"}`
@@ -351,7 +377,11 @@ export function JobDialog({
     ? "Pick the CSM."
     : !datesValid
       ? "Fix the dates."
-      : (teamShortfall(roleCount, requiredOf) ??
+      : trip && end !== form.start_date
+        ? "A trip is one day: set the end date to the start date."
+        : trip && form.member_ids.length === 0
+          ? "Pick the team for the trip."
+          : (teamShortfall(roleCount, requiredOf) ??
         // Saving before this is known could book someone twice without the warning showing.
         (checking ? "Checking who is free on these dates…" : null));
   const canSave = !missing;
@@ -420,6 +450,8 @@ export function JobDialog({
           ...f,
           order: o,
           store_ids: o ? firstStores(o) : [],
+          // Nearby stops are found from the first order's area, so a new order starts over.
+          stops: [],
           csm_user_id: o ? csmOfOrder(o.created_by, f.csm_user_id) : f.csm_user_id,
         },
         o,
@@ -537,6 +569,18 @@ export function JobDialog({
                 </div>
               </div>
             )}
+            {/* Other orders on the same trip (in place of the old "second CSM code"). */}
+            {!viewOnly && !job && form.order && (
+              <TripStopsPicker
+                key={form.order.id}
+                orderId={form.order.id}
+                orderNo={form.order.order_no}
+                stops={form.stops}
+                onChange={(stops) => set("stops", stops)}
+                oneDay={end === form.start_date}
+              />
+            )}
+            {job && <TripStopsView job={job} sameDay={overlapData?.jobs ?? []} />}
           </section>
 
           {/* When */}
@@ -625,6 +669,19 @@ export function JobDialog({
                       onChange={(name) => set("area_name", name)}
                     />
                   )}
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="job-tag" className="shrink-0">
+                      Grid tag <span className="font-normal text-muted-foreground">(optional)</span>
+                    </Label>
+                    <Input
+                      id="job-tag"
+                      value={form.extra_tag}
+                      maxLength={20}
+                      onChange={(e) => set("extra_tag", e.target.value.toUpperCase())}
+                      placeholder="e.g. CN"
+                      className="h-9 w-28"
+                    />
+                  </div>
                 </div>
               }
             />
@@ -645,9 +702,11 @@ export function JobDialog({
             )}
           </section>
 
+          {/* One box for the team (owner, 2026-12-20): the field app shows it at the top of the job. */}
           <section className="grid gap-2">
             <Label htmlFor="job-work">
-              Work details <span className="font-normal text-muted-foreground">(optional)</span>
+              Work details for the team{" "}
+              <span className="font-normal text-muted-foreground">(optional)</span>
             </Label>
             <Textarea
               id="job-work"
@@ -655,78 +714,26 @@ export function JobDialog({
               value={form.work_details}
               maxLength={500}
               onChange={(e) => set("work_details", e.target.value)}
-              placeholder="The CSM can add these later"
+              placeholder="What the team does there, and anything they should know. The CSM can add this later."
             />
-          </section>
-
-          <section className="grid gap-3">
-            <button
-              type="button"
-              onClick={() => setShowMore((v) => !v)}
-              aria-expanded={showMore}
-              className="flex items-center gap-1.5 justify-self-start text-sm font-medium text-muted-foreground hover:text-foreground"
-            >
-              <ChevronDown
-                className={cn("h-4 w-4 transition-transform", showMore && "rotate-180")}
-              />
-              More options
-              <span className="font-normal">(route, 2nd CSM, grid tag, instructions)</span>
-            </button>
-            {showMore && (
-              <div className="grid gap-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="grid gap-2">
-                    <Label htmlFor="job-route">
-                      Route <span className="font-normal text-muted-foreground">(optional)</span>
-                    </Label>
-                    <Input
-                      id="job-route"
-                      value={form.route}
-                      onChange={(e) => set("route", e.target.value)}
-                      placeholder="e.g. Hyd → Kurnool → Nandyal"
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label>
-                      Second CSM code{" "}
-                      <span className="font-normal text-muted-foreground">(optional)</span>
-                    </Label>
-                    <CodeSelect
-                      codes={codes.filter((c) => c.user?.id !== form.csm_user_id)}
-                      value={form.csm2_code_id}
-                      onChange={(v) => set("csm2_code_id", v)}
-                      placeholder="None"
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="job-tag">
-                      Grid tag <span className="font-normal text-muted-foreground">(optional)</span>
-                    </Label>
-                    <Input
-                      id="job-tag"
-                      value={form.extra_tag}
-                      maxLength={20}
-                      onChange={(e) => set("extra_tag", e.target.value.toUpperCase())}
-                      placeholder="e.g. CN"
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="job-instructions">
-                    Instructions for the team{" "}
-                    <span className="font-normal text-muted-foreground">(optional)</span>
-                  </Label>
-                  <Textarea
-                    id="job-instructions"
-                    rows={2}
-                    value={form.instructions}
-                    maxLength={1000}
-                    onChange={(e) => set("instructions", e.target.value)}
-                  />
-                </div>
-              </div>
+            {form.instructions && (
+              <p className="text-xs text-muted-foreground">
+                Earlier instructions, still shown to the team: {form.instructions}
+              </p>
             )}
           </section>
+
+          {/* An older job still shows what was typed in the fields since dropped (owner, 2026-12-20). */}
+          {job && (job.route || job.csm2_code) && (
+            <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Entered earlier:
+              {job.route ? ` route ${job.route}` : ""}
+              {job.route && job.csm2_code ? " ·" : ""}
+              {job.csm2_code
+                ? ` second CSM ${job.csm2_code.user?.name ?? job.csm2_code.code} (${job.csm2_code.code})`
+                : ""}
+            </p>
+          )}
 
           {leaveConflicts.length > 0 && (
             <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
@@ -790,7 +797,7 @@ export function JobDialog({
           {!viewOnly && (
             <Button onClick={() => save.mutate(undefined)} disabled={!canSave || save.isPending}>
               {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {job ? "Save changes" : "Assign job"}
+              {job ? "Save changes" : trip ? `Assign trip (${form.stops.length + 1} stops)` : "Assign job"}
             </Button>
           )}
         </DialogFooter>
@@ -1061,37 +1068,5 @@ export function AreaNamePicker({
         </Button>
       )}
     </div>
-  );
-}
-
-function CodeSelect({
-  codes,
-  value,
-  onChange,
-  placeholder,
-}: {
-  codes: { id: number; code: string; label: string | null; user: { name: string } | null }[];
-  value: number | null;
-  onChange: (v: number | null) => void;
-  placeholder: string;
-}) {
-  return (
-    <Select
-      value={value ? String(value) : NONE}
-      onValueChange={(v) => onChange(v === NONE ? null : Number(v))}
-    >
-      <SelectTrigger>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NONE}>{placeholder}</SelectItem>
-        {codes.map((c) => (
-          <SelectItem key={c.id} value={String(c.id)}>
-            {c.code}
-            {c.user ? ` · ${c.user.name}` : c.label ? ` · ${c.label}` : ""}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
