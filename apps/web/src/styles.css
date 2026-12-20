@@ -454,3 +454,15 @@ html.theme-reveal *::after {
     -webkit-backdrop-filter: none;
   }
 }
+
+/* Phones: a wide table scrolls sideways inside its own box. Its first column (the order number
+   or name) stays pinned at the left, so a row can still be read while the rest slides past. */
+@media (max-width: 639px) {
+  :is(.overflow-x-auto, .overflow-auto) > table > :is(thead, tbody, tfoot) > tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--card);
+    box-shadow: 1px 0 0 var(--border);
+  }
+}

@@ -112,7 +112,7 @@ export function ChangeQueue() {
               aria-checked={kind === k}
               onClick={() => setKind(k)}
               className={cn(
-                "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                "min-h-9 rounded-full border px-3 py-1 text-xs font-medium transition-colors sm:min-h-0",
                 kind === k
                   ? "border-primary bg-primary text-primary-foreground"
                   : "bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",

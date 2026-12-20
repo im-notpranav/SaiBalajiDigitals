@@ -1,6 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, Inbox } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Inbox } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { ClientName } from "@/components/common/ClientName";
@@ -66,7 +67,7 @@ export const Route = createFileRoute("/_portal/admin/approvals")({
 
 /**
  * Everything waiting on the admin in one place (change list 2026-12-20 E): the kinds with their
- * counts on the left, the chosen kind's own screen on the right.
+ * counts in a strip on top, the chosen kind's own screen below at full width.
  */
 function ApprovalsPage() {
   const { user } = useAuth();
@@ -80,6 +81,13 @@ function ApprovalsPage() {
     refetchInterval: 60_000,
     enabled: isAdmin,
   });
+  // On a phone the strip scrolls sideways: keep the chosen kind in view when it changes.
+  const activeChip = useRef<HTMLButtonElement>(null);
+  const [showAll, setShowAll] = useState(false);
+  const shownTab = search.tab;
+  useEffect(() => {
+    activeChip.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [shownTab, isLoading]);
   if (!isAdmin)
     return (
       <PageHeader
@@ -94,6 +102,11 @@ function ApprovalsPage() {
   const total = KEYS.reduce((s, k) => s + count(k), 0);
   const tab: Key = search.tab ?? KEYS.find((k) => count(k) > 0) ?? "change_requests";
   const pick = (k: Key) => navigate({ search: { tab: k }, replace: true });
+  // Only the kinds with something waiting (and the one open) show; the rest fold into one chip,
+  // so the strip stays one row on a laptop.
+  const visible = (k: Key) => showAll || k === tab || count(k) > 0;
+  const shownGroups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter(visible) })).filter((g) => g.keys.length);
+  const hiddenCount = KEYS.filter((k) => !visible(k)).length;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["admin-waiting"] });
 
   return (
@@ -110,48 +123,76 @@ function ApprovalsPage() {
       {isLoading ? (
         <LoadingState />
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <div className="space-y-4">
+          {/* The kinds as one strip of chips, on every screen (2026-12-20): it stays under the
+              header while the list scrolls, and leaves the whole width to the decision itself. */}
           <nav
             aria-label="Kinds of approval"
-            className="flex gap-2 overflow-x-auto pb-1 lg:surface-panel lg:block lg:space-y-3 lg:p-3"
+            className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-20 -mx-4 border-b bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
           >
-            {GROUPS.map((g) => (
-              <div key={g.title} className="flex shrink-0 gap-2 lg:block lg:space-y-0.5">
-                <p className="hidden px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground lg:block">
-                  {g.title}
-                </p>
-                {g.keys.map((k) => {
-                  const n = count(k);
-                  const on = tab === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => pick(k)}
-                      aria-current={on}
-                      className={cn(
-                        "flex w-max items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm lg:w-full lg:border-0",
-                        on
-                          ? "border-primary bg-primary/10 font-semibold text-primary"
-                          : "bg-card hover:bg-muted/60 lg:bg-transparent",
-                      )}
-                    >
-                      <span>{by.get(k)?.label ?? k}</span>
-                      <span
+            <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:thin] lg:flex-wrap lg:overflow-visible lg:pb-0">
+              {shownGroups.map((g, gi) => (
+                <div key={g.title} className="flex shrink-0 items-center gap-2">
+                  {gi > 0 && <span className="mx-1 h-6 w-px shrink-0 bg-border" aria-hidden />}
+                  <span className="hidden shrink-0 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:inline">
+                    {g.title}
+                  </span>
+                  {g.keys.map((k) => {
+                    const n = count(k);
+                    const on = tab === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        ref={on ? activeChip : undefined}
+                        onClick={() => pick(k)}
+                        aria-current={on}
                         className={cn(
-                          "min-w-6 rounded-full px-1.5 text-center text-[11px] font-semibold tabular-nums",
-                          n > 0
-                            ? "bg-orange-500/15 text-orange-700 dark:text-orange-300"
-                            : "text-muted-foreground",
+                          "flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors",
+                          on
+                            ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                            : n > 0
+                              ? "border-orange-500/40 bg-orange-500/10 font-medium text-foreground hover:bg-orange-500/15"
+                              : "bg-card text-muted-foreground hover:bg-muted/60",
                         )}
                       >
-                        {n}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+                        <span className="whitespace-nowrap">{by.get(k)?.label ?? k}</span>
+                        <span
+                          className={cn(
+                            "min-w-6 rounded-full px-1.5 text-center text-[11px] font-bold tabular-nums",
+                            on
+                              ? "bg-white/25 text-primary-foreground"
+                              : n > 0
+                                ? "bg-orange-500 text-white"
+                                : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {n}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {hiddenCount > 0 || showAll ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  aria-expanded={showAll}
+                  className="flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-dashed px-3.5 text-sm text-muted-foreground hover:bg-muted/60"
+                >
+                  {showAll ? (
+                    <>
+                      <ChevronUp className="h-4 w-4" aria-hidden /> Hide the empty ones
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-4 w-4" aria-hidden /> {hiddenCount} with nothing waiting
+                    </>
+                  )}
+                </button>
+              ) : null}
+            </div>
           </nav>
 
           <div className="min-w-0 space-y-3">

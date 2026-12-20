@@ -222,18 +222,20 @@ export function OmPendingBoard() {
           {rows.length === 0 ? "No open orders." : "No open order matches these filters."}
         </p>
       ) : (
+        // On a phone only Order, Client, Stage and Age show, so the table fits without
+        // sideways scrolling; a tap on the row opens the order (Assign is there too).
         <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
-          <table className="w-full min-w-[52rem] text-xs">
+          <table className="w-full text-xs sm:min-w-[52rem]">
             <thead className="bg-muted/40 text-left text-muted-foreground">
               <tr>
                 <SortTh label="Order" k="order" sort={sort} onSort={sortBy} className="pl-4 sm:pl-3" />
                 <SortTh label="Client" k="client" sort={sort} onSort={sortBy} />
-                <SortTh label="CSM" k="csm" sort={sort} onSort={sortBy} />
-                <th className="px-2 py-2 font-medium">Area</th>
+                <SortTh label="CSM" k="csm" sort={sort} onSort={sortBy} className="hidden sm:table-cell" />
+                <th className="hidden px-2 py-2 font-medium sm:table-cell">Area</th>
                 <SortTh label="Stage" k="stage" sort={sort} onSort={sortBy} />
-                <SortTh label="Value" k="value" sort={sort} onSort={sortBy} align="right" />
+                <SortTh label="Value" k="value" sort={sort} onSort={sortBy} align="right" className="hidden sm:table-cell" />
                 <SortTh label="Age" k="days" sort={sort} onSort={sortBy} align="right" />
-                <th className="px-3 py-2">
+                <th className="hidden px-3 py-2 sm:table-cell">
                   <span className="sr-only">Assign</span>
                 </th>
               </tr>
@@ -247,21 +249,21 @@ export function OmPendingBoard() {
                       <span className={cn("mr-2 inline-block h-2 w-2 rounded-full align-middle", TONE_DOT[r.tone])} aria-hidden />
                       <span className="font-mono font-semibold text-primary">{r.order_no}</span>
                     </td>
-                    <td className="max-w-[14rem] truncate px-2 py-1.5" title={r.locations}>
+                    <td className="max-w-[7.5rem] truncate px-2 py-1.5 sm:max-w-[14rem]" title={r.locations}>
                       <ClientName name={r.client_name} />
                     </td>
-                    <td className="max-w-[9rem] truncate whitespace-nowrap px-2 py-1.5">{r.csm}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.area === "local" ? "BC" : "OBC"}</td>
+                    <td className="hidden max-w-[9rem] truncate whitespace-nowrap px-2 py-1.5 sm:table-cell">{r.csm}</td>
+                    <td className="hidden whitespace-nowrap px-2 py-1.5 text-muted-foreground sm:table-cell">{r.area === "local" ? "BC" : "OBC"}</td>
                     <td className="whitespace-nowrap px-2 py-1.5">
                       <span className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium", STAGE_STYLES[r.stage]?.badge)}>
                         {STAGE_STYLES[r.stage]?.label ?? r.status}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">{inr(r.value)}</td>
+                    <td className="hidden whitespace-nowrap px-2 py-1.5 text-right tabular-nums sm:table-cell">{inr(r.value)}</td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right" title={`Ordered ${format(new Date(r.date), "dd MMM yyyy")}`}>
                       <span className={cn("font-semibold tabular-nums", TONE_TEXT[r.tone])}>{r.days}d</span>
                     </td>
-                    <td className="py-1.5 pl-2 pr-3 text-right">
+                    <td className="hidden py-1.5 pl-2 pr-3 text-right sm:table-cell">
                       <Link
                         to="/admin/orders/$id"
                         params={{ id: String(r.id) }}

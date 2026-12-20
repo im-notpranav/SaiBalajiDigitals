@@ -69,7 +69,8 @@ export function FilterPill({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+        // A thumb-sized target on a phone, the compact pill on a laptop.
+        "inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors sm:min-h-0",
         active
           ? tone === "warning"
             ? "border-warning bg-warning text-warning-foreground"

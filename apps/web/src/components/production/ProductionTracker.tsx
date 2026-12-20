@@ -266,10 +266,11 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                       <th scope="col" className={cn(TH, "text-left")}>Order</th>
                       <th scope="col" className={cn(TH, "text-left")}>Client</th>
                       <th scope="col" className={cn(TH, "text-left")}>Stage</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Stores</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Locations</th>
+                      {/* A phone shows Order, Client, Stage, In stage and Team; stores move under Stage. */}
+                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Stores</th>
+                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Locations</th>
                       <th scope="col" className={cn(TH, "text-right")}>In stage</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Waiting on</th>
+                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Waiting on</th>
                       <th scope="col" className={cn(TH, "text-right")}>Team</th>
                     </tr>
                   </thead>
@@ -315,11 +316,14 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                                 </Badge>
                               )}
                             </div>
+                            <span className="mt-1 block text-[11px] tabular-nums text-muted-foreground sm:hidden">
+                              {o.stores_installed} of {o.stores_total} installed
+                            </span>
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums">
+                          <td className="hidden whitespace-nowrap px-4 py-2.5 text-xs tabular-nums sm:table-cell">
                             {o.stores_installed} of {o.stores_total} installed
                           </td>
-                          <td className="max-w-[14rem] px-4 py-2.5 text-xs text-muted-foreground">
+                          <td className="hidden max-w-[14rem] px-4 py-2.5 text-xs text-muted-foreground sm:table-cell">
                             {o.locations || "Not set"}
                           </td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right">
@@ -336,7 +340,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                               <span className="text-xs text-muted-foreground">Not known</span>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-xs">{o.holder}</td>
+                          <td className="hidden px-4 py-2.5 text-xs sm:table-cell">{o.holder}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right">
                             {canAssign && !ASSIGNABLE.includes(o.stage) ? (
                               <span className="text-xs text-muted-foreground">After printing</span>

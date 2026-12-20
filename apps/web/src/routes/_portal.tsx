@@ -109,7 +109,10 @@ function PortalLayout() {
       <PushBridge />
       <div className={cn("flex min-w-0 flex-1 flex-col", sheet && "min-h-0")}>
         <TopHeader />
-        <main className={cn("flex-1", sheet ? "min-h-0 overflow-hidden" : "overflow-y-auto")}>
+        {/* The window scrolls these pages, so main must not be a scroll box: one would stop
+            sticky bars inside (Approve/Reject, page tabs) from sticking. Clip only stops a wide
+            table pushing the whole page sideways on a phone. */}
+        <main className={cn("flex-1", sheet ? "min-h-0 overflow-hidden" : "min-w-0 overflow-x-clip")}>
           {/* No page transition: people switch pages all day, and it only delayed each one. */}
           <div
             className={cn(

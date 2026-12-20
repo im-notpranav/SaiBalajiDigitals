@@ -76,9 +76,9 @@ const byNames = (c: WaitingCard) => c.by.map((b) => b.name).join(", ");
 
 /**
  * Rate cards waiting (owner, 2026-12-20): one item per client. The admin picks a client on the
- * left and sees the whole card on the right: each rate next to the rate in force, ticked to
- * approve, with the figure editable. Approve and Reject stay pinned at the bottom while the
- * list scrolls. A CSM sees their own cards waiting, without the buttons.
+ * left (a row of chips on a phone) and sees the whole card: each rate next to the rate in force,
+ * ticked to approve, with the figure editable. Approve and Reject stick to the bottom of the
+ * screen while the page scrolls. A CSM sees their own cards waiting, without the buttons.
  */
 export function WaitingCards({
   isAdmin,
@@ -114,21 +114,24 @@ export function WaitingCards({
     );
   }
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[240px_minmax(0,1fr)]">
-      {/* A row of chips on narrow screens; a list beside the card on wide ones. */}
+    <div className={cn("grid items-start gap-4", cards.length > 1 && "lg:grid-cols-[220px_minmax(0,1fr)]")}>
+      {/* A row of chips on narrow screens; a list beside the card on wide ones, held under the
+          kinds strip while the card scrolls. */}
+      {/* With one card waiting there is nothing to choose: the card gets the whole width. */}
       <ul
-        className="flex gap-2 overflow-x-auto pb-1 xl:surface-panel xl:sticky xl:top-4 xl:block xl:max-h-[75vh] xl:divide-y xl:overflow-y-auto xl:p-0 xl:pb-0"
+        hidden={cards.length < 2}
+        className="flex gap-2 overflow-x-auto pb-1 lg:surface-panel lg:sticky lg:top-[calc(8rem+env(safe-area-inset-top))] lg:block lg:max-h-[70vh] lg:divide-y lg:overflow-y-auto lg:p-0 lg:pb-0"
         aria-label="Clients waiting"
       >
         {cards.map((c) => {
           const on = selected?.client.id === c.client.id;
           return (
-            <li key={c.client.id} className="shrink-0 xl:shrink">
+            <li key={c.client.id} className="shrink-0 lg:shrink">
               <button
                 type="button"
                 onClick={() => onPick(c.client.name)}
                 className={cn(
-                  "w-56 rounded-lg border bg-card px-3 py-2.5 text-left text-sm hover:bg-muted/60 xl:w-full xl:rounded-none xl:border-0",
+                  "w-56 rounded-lg border bg-card px-3 py-2.5 text-left text-sm hover:bg-muted/60 lg:w-full lg:rounded-none lg:border-0",
                   on && "border-primary bg-primary/10",
                 )}
                 aria-current={on}
@@ -171,18 +174,8 @@ function CardReview({
   const [edits, setEdits] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
   const [rejecting, setRejecting] = useState(false);
-  // Opening a card brings all of it, buttons included, into view.
+  // The buttons stick to the bottom of the screen, so opening a card needs no scrolling.
   const box = useRef<HTMLElement>(null);
-  useEffect(() => {
-    // Only the window: scrollIntoView would also shift the layout's clipped containers.
-    const r = box.current?.getBoundingClientRect();
-    if (r && r.bottom > window.innerHeight) {
-      window.scrollBy({
-        top: Math.min(r.bottom - window.innerHeight + 16, r.top - 16),
-        behavior: "smooth",
-      });
-    }
-  }, []);
   // A refetch that brings new rates for this client resets the ticks to "all".
   const ids = card.rates.map((r) => r.id).join(",");
   useEffect(() => {
@@ -213,13 +206,21 @@ function CardReview({
     onError: (e) => toast.error("Not approved", { description: friendlyError(e) }),
   });
   const allOn = ticked.size === card.rates.length;
+  const toggle = (id: number, v: boolean) =>
+    setTicked((s) => {
+      const n = new Set(s);
+      if (v) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <section
       ref={box}
-      // As tall as the window at most: the table scrolls inside, so Approve and Reject
-      // at the bottom never leave the screen (the page itself does not scroll here).
-      className="surface-panel flex max-h-[calc(100dvh-5.5rem)] scroll-mt-4 flex-col overflow-hidden p-0"
+      // The page scrolls, not the card: Approve and Reject stick to the bottom of the screen on
+      // a phone and a laptop alike. overflow-clip keeps the rounded corners without making the
+      // card a scroll box, which would stop the buttons sticking.
+      className="surface-panel scroll-mt-28 overflow-clip p-0"
       aria-label={`${card.client.name} rate card`}
     >
       <header className="border-b px-4 py-3">
@@ -234,132 +235,157 @@ function CardReview({
         </p>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full min-w-[560px] text-sm">
-          <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground shadow-[0_1px_0_var(--border)]">
-            <tr>
-              {isAdmin && (
-                <th className="w-10 px-3 py-2 text-left">
-                  <Checkbox
-                    checked={allOn}
-                    onCheckedChange={(v) =>
-                      setTicked(v ? new Set(card.rates.map((r) => r.id)) : new Set())
-                    }
-                    aria-label="Tick every rate"
-                  />
-                </th>
-              )}
-              <th className="px-3 py-2 text-left font-medium">Line item</th>
-              <th className="px-3 py-2 text-right font-medium">Now</th>
-              <th className="px-3 py-2 text-right font-medium">New (₹/sft)</th>
-              <th className="px-3 py-2 text-left font-medium">Change</th>
-              <th className="px-3 py-2 text-left font-medium">From</th>
-            </tr>
-          </thead>
-          <tbody>
-            {card.rates.map((r) => {
-              const on = ticked.has(r.id);
-              const shown = edits[r.id] ?? String(r.rate);
-              return (
-                <tr key={r.id} className={cn("border-b last:border-0", !on && "opacity-50")}>
-                  {isAdmin && (
-                    <td className="px-3 py-1.5">
-                      <Checkbox
-                        checked={on}
-                        onCheckedChange={(v) =>
-                          setTicked((s) => {
-                            const n = new Set(s);
-                            if (v) n.add(r.id);
-                            else n.delete(r.id);
-                            return n;
-                          })
-                        }
-                        aria-label={`Approve ${r.media}`}
-                      />
-                    </td>
-                  )}
-                  <td className="px-3 py-1.5">
-                    <div className="font-medium">{r.media}</div>
-                    {r.note && (
-                      <div
-                        className="max-w-[260px] truncate text-[11px] text-muted-foreground"
-                        title={r.note}
-                      >
-                        {r.note}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">
-                    {r.current != null ? inr(r.current) : "—"}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    {isAdmin ? (
-                      <Input
-                        value={shown}
-                        onChange={(e) =>
-                          setEdits((s) => ({ ...s, [r.id]: e.target.value.replace(/[^\d.]/g, "") }))
-                        }
-                        inputMode="decimal"
-                        disabled={!on}
-                        className={cn(
-                          "ml-auto h-8 w-28 text-right tabular-nums",
-                          Number(shown) !== r.rate && "border-primary",
-                        )}
-                        aria-label={`${r.media} rate`}
-                      />
-                    ) : (
-                      <span className="font-semibold tabular-nums">{inr(r.rate)}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <Change pct={pctOf(Number(shown) || r.rate, r.current)} />
-                  </td>
-                  <td className="px-3 py-1.5 text-xs tabular-nums text-muted-foreground">
-                    {format(new Date(r.effective_from), "dd MMM yy")}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {card.dropped.length > 0 && (
-          <div className="border-t bg-orange-500/5 px-4 py-3 text-sm">
-            <p className="font-medium text-orange-700 dark:text-orange-300">
-              Not on the new card: these live rates stop once it is approved
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {card.dropped.map((d) => `${d.media} ${inr(d.rate)}`).join(" · ")}
-            </p>
-          </div>
-        )}
+      {/* Column heads on a wide screen; on a phone each rate is a small block of its own. */}
+      <div className="hidden grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_7.5rem_4.5rem_5rem] items-center gap-2 border-b bg-muted px-3 py-2 text-xs font-medium text-muted-foreground md:grid">
+        <span>
+          {isAdmin && (
+            <Checkbox
+              checked={allOn}
+              onCheckedChange={(v) => setTicked(v ? new Set(card.rates.map((r) => r.id)) : new Set())}
+              aria-label="Tick every rate"
+            />
+          )}
+        </span>
+        <span>Line item</span>
+        <span className="text-right">Now</span>
+        <span className="text-right">New (₹/sft)</span>
+        <span>Change</span>
+        <span>From</span>
       </div>
+      {isAdmin && (
+        <label className="flex min-h-11 items-center gap-3 border-b bg-muted px-4 text-sm font-medium md:hidden">
+          <Checkbox
+            checked={allOn}
+            onCheckedChange={(v) => setTicked(v ? new Set(card.rates.map((r) => r.id)) : new Set())}
+          />
+          {allOn ? "All rates ticked" : `${ticked.size} of ${card.rates.length} ticked`}
+        </label>
+      )}
+
+      <ul>
+        {card.rates.map((r) => {
+          const on = ticked.has(r.id);
+          const shown = edits[r.id] ?? String(r.rate);
+          return (
+            <li
+              key={r.id}
+              className={cn(
+                "grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b px-3 py-2.5 last:border-0 md:grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_7.5rem_4.5rem_5rem] md:py-1.5",
+                !on && "bg-muted/30",
+              )}
+            >
+              <span className="row-span-2 md:row-span-1">
+                {isAdmin && (
+                  <Checkbox
+                    checked={on}
+                    onCheckedChange={(v) => toggle(r.id, v === true)}
+                    aria-label={`Approve ${r.media}`}
+                    className="h-5 w-5"
+                  />
+                )}
+              </span>
+              <div className={cn("min-w-0", !on && "opacity-50")}>
+                <div className="font-medium">{r.media}</div>
+                {r.note && (
+                  <div className="truncate text-[11px] text-muted-foreground" title={r.note}>
+                    {r.note}
+                  </div>
+                )}
+              </div>
+              <span
+                className={cn(
+                  "text-right text-sm tabular-nums text-muted-foreground max-md:hidden",
+                  !on && "opacity-50",
+                )}
+              >
+                {r.current != null ? inr(r.current) : "—"}
+              </span>
+              <div className={cn("justify-self-end", !on && "opacity-50")}>
+                {isAdmin ? (
+                  <Input
+                    value={shown}
+                    onChange={(e) =>
+                      setEdits((s) => ({ ...s, [r.id]: e.target.value.replace(/[^\d.]/g, "") }))
+                    }
+                    inputMode="decimal"
+                    disabled={!on}
+                    className={cn(
+                      "h-10 w-28 text-right tabular-nums md:h-8",
+                      Number(shown) !== r.rate && "border-primary ring-1 ring-primary/30",
+                    )}
+                    aria-label={`${r.media} rate`}
+                  />
+                ) : (
+                  <span className="font-semibold tabular-nums">{inr(r.rate)}</span>
+                )}
+              </div>
+              {/* Phone: "Now", the change and the date sit on a second line under the name. */}
+              <div
+                className={cn(
+                  "col-span-2 col-start-2 flex items-center gap-3 text-xs text-muted-foreground md:contents",
+                  !on && "opacity-50",
+                )}
+              >
+                <span className="tabular-nums md:hidden">
+                  Now {r.current != null ? inr(r.current) : "—"}
+                </span>
+                <span>
+                  <Change pct={pctOf(Number(shown) || r.rate, r.current)} />
+                </span>
+                <span className="tabular-nums">
+                  <span className="md:hidden">from </span>
+                  {format(new Date(r.effective_from), "dd MMM yy")}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {card.dropped.length > 0 && (
+        <div className="border-t bg-orange-500/5 px-4 py-3 text-sm">
+          <p className="font-medium text-orange-700 dark:text-orange-300">
+            Not on the new card: these live rates stop once it is approved
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {card.dropped.map((d) => `${d.media} ${inr(d.rate)}`).join(" · ")}
+          </p>
+        </div>
+      )}
 
       {isAdmin && (
-        <footer className="flex flex-wrap items-center gap-2 border-t bg-card px-4 py-3 shadow-[0_-4px_12px_-6px_rgb(0_0_0/0.15)]">
+        <footer className="sticky bottom-0 z-10 grid gap-2 border-t bg-card/95 px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-6px_16px_-8px_rgb(0_0_0/0.2)] backdrop-blur sm:flex sm:flex-wrap sm:items-center sm:px-4">
           <Input
             value={note}
             onChange={(e) => setNote(e.target.value)}
             maxLength={500}
             placeholder="Note to the CSM (optional)"
-            className="h-9 min-w-[180px] flex-1"
+            className="h-11 min-w-[180px] flex-1 sm:h-10"
             aria-label="Note to the CSM"
           />
-          <Button variant="outline" onClick={() => setRejecting(true)} disabled={approve.isPending}>
-            <X className="mr-1 h-4 w-4" /> Reject card
-          </Button>
-          <Button
-            onClick={() =>
-              bad ? toast.error("Every changed rate must be more than zero.") : approve.mutate()
-            }
-            disabled={approve.isPending || ticked.size === 0}
-          >
-            {approve.isPending ? (
-              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-            ) : (
-              <Check className="mr-1 h-4 w-4" />
-            )}
-            Approve {allOn ? "card" : `${ticked.size} of ${card.rates.length}`}
-          </Button>
+          <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
+            <Button
+              variant="outline"
+              className="h-11 sm:h-10"
+              onClick={() => setRejecting(true)}
+              disabled={approve.isPending}
+            >
+              <X className="mr-1 h-4 w-4" /> Reject
+            </Button>
+            <Button
+              className="h-11 sm:h-10"
+              onClick={() =>
+                bad ? toast.error("Every changed rate must be more than zero.") : approve.mutate()
+              }
+              disabled={approve.isPending || ticked.size === 0}
+            >
+              {approve.isPending ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="mr-1 h-4 w-4" />
+              )}
+              Approve {allOn ? "card" : `${ticked.size} of ${card.rates.length}`}
+            </Button>
+          </div>
         </footer>
       )}
       {rejecting && (
