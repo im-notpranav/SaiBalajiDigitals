@@ -287,3 +287,35 @@ vehicle per month and a flag on any fill 25% below that vehicle's average.
 8. Sidebar search and groups.
 
 Each step: own commit, migrations listed, tested locally before push.
+
+---
+
+## Deploy (one release for all of the above)
+
+Everything after commit 519d285 goes out together. Five migrations are waiting on production:
+
+| Migration | What it does |
+|---|---|
+| 20261223000000_client_cc_emails | Client.cc_emails (needed by the client import) |
+| 20261224000000_line_install | Install per line; marks lines of already-installed stores installed; send-back reason on a store |
+| 20261225000000_cash_bills | Client.is_cash (set for "Cash Customer"), Invoice.is_cash, CASH bill counter per FY |
+| 20261226000000_client_access | CSM asks to borrow another CSM's client for one order |
+| 20261227000000_fuel_log | Driver fuel fills |
+
+Steps on the server, in this order:
+
+1. Back up the database: `sudo -u postgres pg_dump -Fc sbd_oms > /tmp/sbd-before-release.dump`.
+2. Push main, then run `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh` (applies the migrations, builds the web).
+3. Check, signed in as the admin: Approvals page, an order's "Mark installed" per line, Request Bill and
+   Requested Bills (as the accountant), Client Access (as a CSM), Fuel Log (as a driver), the menu search.
+4. Client import: copy the fixed sheet to /tmp, run `npm run import:clients -- <sheet> --out /tmp/check.xlsx`
+   (check only), read the report, then run it again with `--apply`.
+
+Notes for after the release:
+
+- Cash Customer orders installed before this release have no bill. They show in Request Bill so the
+  accountant can bill them by hand; new ones are billed on the CASH series by themselves.
+- A cash payment is still recorded by the accountant (Record payment), not by the CSM on the spot.
+- A borrowed client works for New Order only; lump-sum, bulk import and recce tasks still need the
+  client's own CSM.
+- Not built from K: pinned pages in the menu.

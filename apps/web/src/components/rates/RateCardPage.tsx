@@ -149,7 +149,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
               ? "The agreed rate per line item for the clients you manage. A new client's first card, or a whole new uploaded card, goes to the admin once; after that your changes are live at once."
               : "The agreed rate per client and line item."
         }
-        crumbs={[{ label: isAdmin ? "Automated System" : "Orders" }, { label: "Rate Cards" }]}
+        crumbs={[{ label: isAdmin ? "Money" : "Orders" }, { label: "Rate Cards" }]}
         actions={
           <div className="flex flex-wrap gap-2">
             {mode !== "view" && (

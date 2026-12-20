@@ -46,7 +46,7 @@ function OverduePage() {
       <PageHeader
         title="Overdue Orders"
         description="Open orders stuck too long at one stage."
-        crumbs={[{ label: "Automated System" }, { label: "Reports" }, { label: "Overdue" }]}
+        crumbs={[{ label: "Money" }, { label: "Reports" }, { label: "Overdue" }]}
       />
 
       <div className="space-y-6">

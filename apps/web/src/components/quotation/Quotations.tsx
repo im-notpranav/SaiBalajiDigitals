@@ -903,7 +903,7 @@ function MakeOrderDialog({
         <p className="text-xs text-muted-foreground">
           {picked.length} line{picked.length === 1 ? "" : "s"} in {stores.length} store
           {stores.length === 1 ? "" : "s"} · {inr(quoteTotals(picked.map(amount)).total)} before GST
-          {stores.length > 50 ? " · An order can hold up to 50 stores." : ""}
+          {stores.length > 250 ? " · An order can hold up to 250 stores." : ""}
           {bad ? " · Fill the store, area, media, size, qty and rate of every ticked line." : ""}
         </p>
         <DialogFooter>
@@ -912,7 +912,7 @@ function MakeOrderDialog({
           </Button>
           <Button
             onClick={() => make.mutate()}
-            disabled={picked.length === 0 || !!bad || stores.length > 50 || make.isPending}
+            disabled={picked.length === 0 || !!bad || stores.length > 250 || make.isPending}
           >
             {make.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
             Make order

@@ -347,9 +347,7 @@ export function JobDialog({
   const printing = keepsStores ? null : printingBlock(form.order, form.store_ids);
 
   // What is still missing, said next to the save button rather than left to guess.
-  const missing = printing
-    ? printing
-    : !form.csm_user_id
+  const missing = !form.csm_user_id
     ? "Pick the CSM."
     : !datesValid
       ? "Fix the dates."
@@ -775,6 +773,11 @@ export function JobDialog({
         </div>
         </fieldset>
 
+        {printing && !viewOnly && (
+          <p className="rounded-md border border-orange-300 bg-orange-50 px-3 py-2 text-xs text-orange-800 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-200" role="status">
+            {printing}
+          </p>
+        )}
         <DialogFooter className="items-center gap-2 sm:gap-2">
           {!canSave && !viewOnly && (
             <p className="mr-auto text-xs text-muted-foreground" aria-live="polite">

@@ -270,7 +270,7 @@ function UsersPage() {
       <PageHeader
         title="User Management"
         description="Deactivate to pause an account. Deleting keeps their history."
-        crumbs={[{ label: "Automated System" }, { label: "Users" }]}
+        crumbs={[{ label: "Setup" }, { label: "Users" }]}
         actions={
           currentUser?.is_super_admin ? (
             <div className="flex flex-wrap items-center gap-2">

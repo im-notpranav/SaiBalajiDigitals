@@ -135,40 +135,6 @@ async function assertOrderCanChange(tx: Prisma.TransactionClient, jobId: number,
 }
 
 /**
- * A field team is booked only once printing is done (owner, 2026-12-12): every store the job
- * covers, the chosen ones or else every store not yet installed, must be "Ready for install"
- * as the Production Tracker shows it. Lump-sum orders have no production lines and pass, and
- * so do stores marked direct install, which need no printing (2026-12-13).
- */
-async function assertProduced(tx: Prisma.TransactionClient, orderId: number, storeIds: number[]) {
-  const order = await tx.order.findUnique({
-    where: { id: orderId },
-    select: {
-      order_no: true,
-      is_lump_sum: true,
-      stores: {
-        where: storeIds.length ? { id: { in: storeIds } } : { installed_at: null },
-        select: {
-          store_name: true,
-          no_printing: true,
-          items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
-        },
-        orderBy: { s_no: "asc" },
-      },
-    },
-  });
-  if (!order || order.is_lump_sum) return;
-  const waiting = order.stores.filter((s) => !isProduced(s.items, s.no_printing));
-  if (waiting.length === 0) return;
-  const named = waiting.slice(0, 3).map((s) => s.store_name).join(", ") + (waiting.length > 3 ? ` and ${waiting.length - 3} more` : "");
-  throw new HttpError(
-    400,
-    `Production is not finished on ${order.order_no} (${named}). Book a team once it is ready for install${storeIds.length ? "" : ", or pick only the stores that are ready"}. A store that needs no printing can be marked direct install.`,
-    { code: "NOT_PRODUCED" },
-  );
-}
-
-/**
  * The active area with this name, whatever its case. The admin owns area names in the Master
  * Library (Q25), so a job may only pick from that list: an unknown or archived name is refused,
  * never added. A job already in an area that was archived since may keep it.
@@ -225,14 +191,8 @@ async function resolveJobInput(
     const stores = await tx.orderStore.findMany({ where: { id: { in: input.store_ids }, order_id: order.id }, select: { id: true } });
     if (stores.length !== new Set(input.store_ids).size) throw new HttpError(400, "Some of the chosen stores are not on this order.");
   }
-  // Checked when the job is new or moves to other stores, so an older job can still be edited.
-  if (order) {
-    const sameStores =
-      current?.orderId === order.id &&
-      current.storeIds.length === new Set(input.store_ids).size &&
-      input.store_ids.every((s) => current.storeIds.includes(s));
-    if (!sameStores) await assertProduced(tx, order.id, input.store_ids);
-  }
+  // A team may be booked while printing is still running (owner, 2026-12-20; refused from
+  // 2026-12-12). The form says which stores are still printing; installation waits for them.
 
   // No area typed: take it from the order's store location when that name is in the area list
   // (the chosen stores first, else any store on the order). Zone Board needs it (2026-12-11).
@@ -576,14 +536,14 @@ export const routeSuggestions = async (req: Request, res: Response) => {
       },
       take: 60,
     });
-    // Only stores whose printing is done can take a team (owner, 2026-12-12), so an order
-    // shows with those stores alone, and an order with none of them is left out.
+    // Every store still to install shows, each saying whether its printing is done: a team may go
+    // before printing ends (owner, 2026-12-20).
     const orders = candidates
       .flatMap((o) => {
-        const done = o.stores.filter((s) => isProduced(s.items, s.no_printing)).map(({ items: _items, ...s }) => s);
-        if (done.length === 0) return [];
-        const here = done.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
-        if (here.length === 0 && !done.some((s) => nearNames.some((n) => n.toLowerCase() === s.location.trim().toLowerCase()))) return [];
+        const open = o.stores.map(({ items, ...s }) => ({ ...s, ready: isProduced(items, s.no_printing) }));
+        const done = open.filter((s) => s.ready);
+        const here = open.filter((s) => homeNames.has(s.location.trim().toLowerCase()));
+        if (here.length === 0 && !open.some((s) => nearNames.some((n) => n.toLowerCase() === s.location.trim().toLowerCase()))) return [];
         return [
           {
             id: o.id,
@@ -593,7 +553,7 @@ export const routeSuggestions = async (req: Request, res: Response) => {
             match: here.length > 0 ? ("area" as const) : ("district" as const),
             /** Every store still to install is printed, so the whole order can go. */
             ready: done.length === o.stores.length,
-            stores: done,
+            stores: open,
           },
         ];
       })
@@ -1374,7 +1334,6 @@ export const updateCsmJob = async (req: Request, res: Response) => {
         const order = await tx.order.findFirst({ where: { id: order_id, created_by: me }, select: { id: true } });
         if (!order) throw new HttpError(400, "Pick one of your own orders.");
         await assertOrderCanChange(tx, id, current.order_id, order.id);
-        await assertProduced(tx, order.id, []);
         data.order_id = order.id;
         // The stores covered belonged to the old order.
         await tx.workJobStore.deleteMany({ where: { job_id: id } });

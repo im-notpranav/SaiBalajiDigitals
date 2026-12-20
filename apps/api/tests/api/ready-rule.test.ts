@@ -51,20 +51,17 @@ async function addStore(orderId: number, produced: boolean) {
   return store;
 }
 
-describe("booking a team before printing is done", () => {
-  it("refuses an order whose printing has not started", async () => {
+describe("booking a team before printing is done (allowed from 2026-12-20)", () => {
+  it("books an order whose printing has not started", async () => {
     const { order } = await makeOrder(csm);
-    const res = await book({ order_id: order.id });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe("NOT_PRODUCED");
-    expect(res.body.message).toContain(order.order_no);
+    expect((await book({ order_id: order.id })).status).toBe(201);
   });
 
-  it("refuses an order still in production", async () => {
+  it("books an order still in production", async () => {
     const { order } = await makeOrder(csm);
     const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
     await prisma.orderItemAssignment.create({ data: { order_item_id: item.id, user_id: csm.id } });
-    expect((await book({ order_id: order.id })).status).toBe(400);
+    expect((await book({ order_id: order.id })).status).toBe(201);
   });
 
   it("books a printed order", async () => {
@@ -72,24 +69,14 @@ describe("booking a team before printing is done", () => {
     expect((await book({ order_id: order.id })).status).toBe(201);
   });
 
-  it("books the printed stores of a part-printed order, not the whole order", async () => {
+  it("books any store of a part-printed order", async () => {
     const { order, store } = await makeOrder(csm, { produced: true });
     const waiting = await addStore(order.id, false);
-    const whole = await book({ order_id: order.id });
-    expect(whole.status).toBe(400);
-    expect(whole.body.message).toContain(waiting.store_name);
-    expect((await book({ order_id: order.id, store_ids: [waiting.id] })).status).toBe(400);
+    expect((await book({ order_id: order.id, store_ids: [waiting.id] })).status).toBe(201);
     expect((await book({ order_id: order.id, store_ids: [store.id] })).status).toBe(201);
   });
 
-  it("ignores stores already installed when the job covers the whole order", async () => {
-    const { order } = await makeOrder(csm, { produced: true });
-    const done = await addStore(order.id, false);
-    await prisma.orderStore.update({ where: { id: done.id }, data: { installed_at: new Date() } });
-    expect((await book({ order_id: order.id })).status).toBe(201);
-  });
-
-  it("checks each stop of a route plan", async () => {
+  it("books every stop of a route plan, printed or not", async () => {
     const { order: ready } = await makeOrder(csm, { produced: true });
     const { order: printing } = await makeOrder(csm);
     const res = await as(pm)
@@ -102,35 +89,22 @@ describe("booking a team before printing is done", () => {
           { order_id: printing.id, area_name: area.name, locality: "LOCAL" },
         ],
       });
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/^Stop 2: Production is not finished/);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
   });
 
-  it("lets an older job on a printing order be edited, but not moved onto one", async () => {
-    const { order: printing } = await makeOrder(csm);
-    const day = nextDay();
-    const old = await prisma.workJob.create({
-      data: { order_id: printing.id, start_date: new Date(day), end_date: new Date(day), csm_user_id: csm.id, locality: "LOCAL" },
-    });
-    const edit = await as(pm)
-      .put(`/api/work-jobs/${old.id}`)
-      .send({ order_id: printing.id, start_date: day, csm_user_id: csm.id, member_ids: [], work_details: "Measure the wall" });
-    expect(edit.status, JSON.stringify(edit.body)).toBe(200);
-
-    const { order: ready } = await makeOrder(csm, { produced: true });
-    const { body: job } = await book({ order_id: ready.id });
-    const moved = await as(pm)
-      .put(`/api/work-jobs/${job.id}`)
-      .send({ order_id: printing.id, start_date: job.start_date, csm_user_id: csm.id, member_ids: [], locality: "LOCAL", area_name: area.name });
-    expect(moved.status).toBe(400);
-  });
-
-  it("refuses a CSM linking their job to an order still printing", async () => {
+  it("lets a CSM link their job to an order still printing", async () => {
     const { body: job } = await book({});
     const { order: printing } = await makeOrder(csm);
-    expect((await as(csm).patch(`/api/csm-jobs/${job.id}`).send({ order_id: printing.id })).status).toBe(400);
-    const { order: ready } = await makeOrder(csm, { produced: true });
-    expect((await as(csm).patch(`/api/csm-jobs/${job.id}`).send({ order_id: ready.id })).status).toBe(200);
+    expect((await as(csm).patch(`/api/csm-jobs/${job.id}`).send({ order_id: printing.id })).status).toBe(200);
+  });
+
+  it("still installs nothing that is printing: the store waits for its lines", async () => {
+    const { order } = await makeOrder(csm);
+    const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
+    await prisma.orderItemAssignment.create({ data: { order_item_id: item.id, user_id: csm.id } });
+    const res = await as(pm).put(`/api/orders/${order.id}/items/${item.id}/install`);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/still being printed/);
   });
 });
 

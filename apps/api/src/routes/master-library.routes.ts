@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   applyMasterImport,
   approveNameRequest,
+  confirmLocations,
   createMasterEntry,
   linkClientCsms,
   createNameRequest,
@@ -33,6 +34,8 @@ router.use(authorize("ADMIN"));
 
 router.post("/requests/:id/approve", approveNameRequest);
 router.post("/requests/:id/reject", rejectNameRequest);
+// Flagged locations confirmed many at a time from the Approvals inbox (2026-12-20).
+router.post("/locations/confirm", confirmLocations);
 
 router.get("/duplicates", listDuplicates);
 // Changing the lists themselves is the super admin's (NMG); other admins approve requests and look.

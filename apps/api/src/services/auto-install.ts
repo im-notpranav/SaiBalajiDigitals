@@ -12,6 +12,7 @@
  */
 import { prisma } from "../utils/prisma";
 import { recomputeOrderStatus } from "../utils/order-derive";
+import { installLines } from "../utils/install";
 import { notifyRole, notifyUser } from "./notifications.service";
 
 export const AUTO_INSTALL_AFTER_MS = 48 * 3_600_000;
@@ -60,8 +61,9 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
     if (undone && undone >= due.get(s.id)!) return false;
     // A direct-install store has nothing to print (2026-12-13).
     if (s.no_printing) return true;
-    const assigned = s.items.filter((i) => i.assignments.length > 0);
-    return assigned.length > 0 && assigned.every((i) => i.production_completed);
+    // Everything printed must be finished; a store with nothing to print installs too, since
+    // only installed stores bill (owner, 2026-12-20).
+    return s.items.filter((i) => i.assignments.length > 0).every((i) => i.production_completed);
   });
   if (ready.length === 0) return 0;
 
@@ -71,11 +73,7 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
   let marked = 0;
   for (const [orderId, list] of byOrder) {
     const status = await prisma.$transaction(async (tx) => {
-      const { count } = await tx.orderStore.updateMany({
-        where: { id: { in: list.map((s) => s.id) }, installed_at: null },
-        data: { installed_at: now, installed_by: null, installed_auto: true },
-      });
-      marked += count;
+      for (const s of list) if (await installLines(tx, s.id, null, null, { auto: true, at: now })) marked += 1;
       return recomputeOrderStatus(tx, orderId);
     });
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, order_no: true, created_by: true } });

@@ -63,7 +63,7 @@ const SECTIONS: {
   {
     key: "ready",
     label: "Ready to Bill",
-    means: "Installed, or with no production work, and nothing billed yet",
+    means: "Installed, and nothing billed yet",
     empty: "Nothing is waiting for a first bill on these dates.",
     icon: Receipt,
     accent: "bg-blue-500/10 text-blue-500",
@@ -134,13 +134,13 @@ function AccountantDashboard() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" className="rounded-xl">
-              <Link to="/accountant/overdue">
+              <Link to="/accountant/bills" search={{ view: "overdue" }}>
                 <AlarmClock className="mr-2 h-4 w-4" aria-hidden /> Overdue Bills
               </Link>
             </Button>
             <Button asChild className="rounded-xl">
               <Link to="/accountant/billing">
-                <Receipt className="mr-2 h-4 w-4" aria-hidden /> Open Billing Queue
+                <Receipt className="mr-2 h-4 w-4" aria-hidden /> Request Bill
               </Link>
             </Button>
           </div>

@@ -40,6 +40,8 @@ export interface MasterEntry {
   gstin?: string | null;
   /** A Sai Balaji Digitals company: every CSM manages its rate card. */
   is_house?: boolean;
+  /** A cash customer: billed on the CASH series when installed. */
+  is_cash?: boolean;
   /** Clients only: new-client fields still empty (older clients came from the sheet without them). */
   details_missing?: string[];
   /** Clients only: no CSM and not a house company, so the admin should assign one. */
@@ -85,6 +87,7 @@ export interface MasterEntryInput {
   address?: string | null;
   gstin?: string | null;
   is_house?: boolean;
+  is_cash?: boolean;
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;
@@ -214,3 +217,7 @@ export const masterKeys = {
   duplicates: ["master-library", "duplicates"] as const,
   requests: ["master-library", "requests"] as const,
 };
+
+/** Confirms many flagged locations at once (Approvals inbox, 2026-12-20). */
+export const confirmLocations = (data: { ids: number[]; locality: Locality; district?: string | null; state?: string | null }) =>
+  apiFetch<{ confirmed: number }>(`${BASE}/locations/confirm`, { method: "POST", data });

@@ -99,6 +99,8 @@ import fyArchiveRoutes from "./routes/fy-archive.routes";
 import recceRoutes from "./routes/recce.routes";
 import quotationRoutes from "./routes/quotations.routes";
 import clientPortalRoutes from "./routes/client-portal.routes";
+import clientAccessRoutes from "./routes/client-access.routes";
+import fuelRoutes from "./routes/fuel.routes";
 import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
 app.use("/api/auth", authRoutes);
@@ -135,6 +137,8 @@ app.use("/api/day-sheets", daySheetsRoutes);
 app.use("/api/recces", recceRoutes);
 app.use("/api/quotations", quotationRoutes);
 app.use("/api/client-portal", clientPortalRoutes);
+app.use("/api/client-access", clientAccessRoutes);
+app.use("/api/fuel", fuelRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
 app.get("/api/recce-share/:token", recceShareFile);
 

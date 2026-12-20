@@ -10,6 +10,7 @@ import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
+import { installLines, lineInstallBlocker, uninstall } from "../utils/install";
 
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
@@ -32,8 +33,8 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { hidesMoney, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
-import { csmMayOpen } from "../utils/client-owner";
-import { billingFigures, roomToBill, stampBillingComplete } from "../utils/order-billing";
+import { BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
+import { billingFigures, installedLeftToBill, roomToBill, stampBillingComplete } from "../utils/order-billing";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -347,7 +348,12 @@ export const getOrder = async (req: Request, res: Response) => {
       ...computeTotals(s.items, order.adjustments.filter((a: any) => a.order_store_id === s.id)),
     }));
     const { _count, ...orderOut } = order;
-    const billing = billingFigures({ items: order.items, adjustments: order.adjustments.filter((a: any) => a.status === "Approved"), invoices: order.invoices });
+    const approved = order.adjustments.filter((a: any) => a.status === "Approved");
+    const billing = {
+      ...billingFigures({ items: order.items, adjustments: approved, invoices: order.invoices }),
+      // Only installed work is billed (2026-12-20): the most the next bill may be.
+      installed_left_to_bill: installedLeftToBill({ items: order.items, adjustments: approved, stores: order.stores, invoices: order.invoices }),
+    };
     const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing };
     // The Production Manager sees no money (D2).
     return res.status(200).json(serializeDecimals(hidesMoney(req.user!.role) ? withoutMoney(detail) : detail));
@@ -380,14 +386,16 @@ export const startOrder = async (req: Request, res: Response) => {
 
     const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
     if (!csm || !holdsRole(csm, "CSM") || !csm.is_active) return res.status(400).json({ message: "Pick an active CSM." });
-    // Only the client's CSM or backup CSM may hold its orders (D8).
-    const notTheirs = await csmMayOpen(prisma, client_name, csm.id, csm.name);
+    // Only the client's CSM or backup CSM may hold its orders (D8), or a CSM it was lent to
+    // for one order (2026-12-20).
+    const { problem: notTheirs, borrowing } = await csmMayOpenNew(prisma, client_name, csm.id, csm.name);
     if (notTheirs) return res.status(400).json({ message: notTheirs });
 
     const order_no = typedNo ?? (await generateOrderId());
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const created = await tx.order.create({ data: { order_no, client_name, created_by: csm.id, creator_name: csm.name, status: "Active" } });
+      if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // The audit trigger only sees updates and deletes, and created_by names the CSM.
       await tx.auditLog.create({
         data: {
@@ -407,6 +415,7 @@ export const startOrder = async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err?.code === "P2002") return res.status(409).json({ message: "That order number is already used. Pick another." });
     if (isOrderNumbersUsedUp(err)) return res.status(409).json({ message: err.message });
+    if (err instanceof BorrowConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -440,10 +449,13 @@ export const createOrder = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, namesOfOrder(parseResult.data));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const clientName = spellOrder(parseResult.data, names.spell).client_name;
-    // A CSM opens orders only for their own clients, those they back up, and open clients (D8).
+    // A CSM opens orders only for their own clients, those they back up, and open clients (D8),
+    // or one order for a client its CSM lent them (2026-12-20).
+    let borrowing: { id: number; owner_id: number | null } | null = null;
     if (user.role === "CSM") {
-      const notTheirs = await csmMayOpen(prisma, clientName, user.id);
-      if (notTheirs) return res.status(403).json({ message: notTheirs });
+      const check = await csmMayOpenNew(prisma, clientName, user.id);
+      if (check.problem) return res.status(403).json({ message: check.problem });
+      borrowing = check.borrowing;
     }
     // A client with an order open too long or a bill unpaid too long takes no new order from a
     // CSM, unless the admin allowed one.
@@ -517,6 +529,7 @@ export const createOrder = async (req: Request, res: Response) => {
         },
         include: { stores: { orderBy: { s_no: "asc" } } },
       });
+      if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // s_no ascending matches the order the stores were supplied in, so each store's
       // items line up by index. Items carry both ids; the composite key keeps them from
       // ever disagreeing.
@@ -533,9 +546,19 @@ export const createOrder = async (req: Request, res: Response) => {
         where: { id: created.id },
         include: { items: true, stores: { orderBy: { s_no: "asc" } } },
       });
-    });
+      // An order may hold 250 stores (2026-12-20): give the inserts room.
+    }, { timeout: 60_000, maxWait: 10_000 });
 
     if (blockException) await spendHoldPass(blockException, order.id);
+    if (borrowing?.owner_id) {
+      await notifyUser(
+        borrowing.owner_id,
+        `${user.name} opened ${order.order_no} for ${order.client_name}`,
+        `The one order you allowed on your client is now used.`,
+        "info",
+        order.id,
+      ).catch(() => {});
+    }
 
     // The typed rates stand; the rate card learns new ones and files changes for the admin.
     await fileRateCards(order.id, user, undefined, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
@@ -593,6 +616,7 @@ export const createOrder = async (req: Request, res: Response) => {
 
   } catch (err: any) {
     if (err instanceof OrderBlockedError) return res.status(403).json(err.body);
+    if (err instanceof BorrowConflict) return res.status(409).json({ message: err.message });
     // ORD{YY}9999 reached: say so instead of a bare server error.
     if (isOrderNumbersUsedUp(err)) return res.status(409).json({ message: err.message });
     console.error(err);
@@ -1221,8 +1245,8 @@ export const addStore = async (req: Request, res: Response) => {
     if (user.role === "CSM" && order.created_by !== user.id) {
       return res.status(403).json({ message: "Only the order's CSM can add stores to it." });
     }
-    if (order.stores.length >= 50) {
-      return res.status(409).json({ message: "An order can hold at most 50 stores." });
+    if (order.stores.length >= 250) {
+      return res.status(409).json({ message: "An order can hold at most 250 stores." });
     }
     // Only the admin adds locations, in Master Library; the store takes its spelling.
     const names = await checkMasterNames(prisma, [{ kind: "LOCATION", name: location }]);
@@ -1363,19 +1387,17 @@ export const deleteOrder = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------------------
 
 /**
- * Is this store ready to bill? Mirrors the old whole-order gate, scoped to one store:
- * anything that went through production must be produced and installation-confirmed;
- * a supply-only store (nothing ever assigned) bills directly without an installation date.
+ * Is this store ready to bill? Only an installed store bills (owner, 2026-12-20): every line on
+ * it installed, anything printed finished first. A store with nothing to print is no exception.
  */
 const storeBillingBlocker = (store: any): string | null => {
   const assigned = store.items.filter((i: any) => i.assignments.length > 0);
-  if (assigned.length === 0) return null;
   const pending = assigned.filter((i: any) => !i.production_completed);
   if (pending.length > 0) {
     return `Cannot bill ${store.store_name} — ${pending.length} assigned item(s) are still pending production completion.`;
   }
   if (store.installed_at == null) {
-    return `Cannot bill ${store.store_name} — the order creator must confirm its installation first.`;
+    return `Cannot bill ${store.store_name} — it is not marked installed yet.`;
   }
   return null;
 };
@@ -1465,13 +1487,6 @@ export const createInvoice = async (req: Request, res: Response) => {
       covered.push(store);
     }
 
-    // A bill naming no store still waits for the work: every store must be on a bill already
-    // or ready to bill (produced and installed).
-    if (covered.length === 0) {
-      const waiting = order.stores.find((s) => s.invoice_id === null && storeBillingBlocker(s));
-      if (waiting) return res.status(400).json({ message: storeBillingBlocker(waiting) });
-    }
-
     if (order.invoices.some((i) => i.invoice_no === invoice_no)) {
       return res.status(409).json({ message: `Invoice ${invoice_no} already exists on this order.` });
     }
@@ -1485,6 +1500,17 @@ export const createInvoice = async (req: Request, res: Response) => {
           room <= 0
             ? `The order's ₹${figures.value.toFixed(2)} is already billed in full.`
             : `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order (₹${figures.billed.toFixed(2)} of ₹${figures.value.toFixed(2)} billed).`,
+      });
+    }
+    // Within the order value, only installed work is billed work is billed (owner, 2026-12-20). A bill naming no store is a partial
+    // bill by amount: it may take up to the installed value not yet on a bill.
+    const installedRoom = installedLeftToBill(order);
+    if (Number(bill_amount) > installedRoom + 0.005) {
+      return res.status(400).json({
+        message:
+          installedRoom <= 0
+            ? "Nothing installed is left to bill on this order. Bill it once more work is marked installed."
+            : `Only ₹${installedRoom.toFixed(2)} of installed work is left to bill on this order. Mark more installed first, or bill up to that amount.`,
       });
     }
     const leftAfter = Math.max(0, Math.round((room - Number(bill_amount)) * 100) / 100);
@@ -1530,6 +1556,10 @@ class InvoiceConflict extends Error {}
  * hand-off from production to billing: only after installation can Accounts invoice.
  * Applies to orders that went through production (have assigned items).
  */
+/** The Production Manager and admins mark any order installed; a CSM only their own. */
+const installsAny = (user: { role: string; extra_roles?: readonly string[] | null }) =>
+  holdsRole(user, "ADMIN") || holdsRole(user, "OPERATION_MANAGER");
+
 /** Accounts hears about an order once, when the last of its stores goes in — not per store. */
 const announceInstalled = async (order: { id: number; order_no: string; client_name: string }, user: { name: string }) => {
   await notifyRole(
@@ -1572,9 +1602,9 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     const store = order.stores.find((s) => s.id === storeId);
     if (!store) return res.status(404).json({ message: "Store not found on this order" });
 
-    // Only the creating employee (or an admin) may confirm installation.
-    if (user.role === "CSM" && order.created_by !== user.id) {
-      return res.status(403).json({ message: "Only the order's creator can confirm installation." });
+    // The order's CSM, the Production Manager or an admin (owner, 2026-12-20).
+    if (!installsAny(user) && order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
     }
 
     if (order.status !== "Active") {
@@ -1585,13 +1615,9 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     }
 
     // The production guard is scoped to this store's own items: store 1 can be installed
-    // while store 2 is still on the press.
-    const assignedItems = store.items.filter((i: any) => i.assignments.length > 0);
-    // A direct-install store (2026-12-13) has no printing but is still fitted, so it is installed.
-    if (assignedItems.length === 0 && !store.no_printing) {
-      return res.status(400).json({ message: "This store has no production work, so it goes straight to billing." });
-    }
-    const stillInProduction = assignedItems.filter((i: any) => !i.production_completed);
+    // while store 2 is still on the press. Every store is installed before it bills, even one
+    // with nothing printed (owner, 2026-12-20).
+    const stillInProduction = store.items.filter((i: any) => !i.installed_at && lineInstallBlocker(i, store.no_printing));
     if (stillInProduction.length > 0) {
       return res.status(400).json({
         message: `Cannot confirm installation — ${stillInProduction.length} item(s) are still in production.`,
@@ -1600,10 +1626,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
 
     const { status } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      await tx.orderStore.update({
-        where: { id: storeId },
-        data: { installed_at: new Date(), installed_by: user.id, installed_auto: false },
-      });
+      await installLines(tx, storeId, null, user.id);
       return { status: await recomputeOrderStatus(tx, orderId) };
     });
 
@@ -1649,13 +1672,103 @@ export const undoAutoInstall = async (req: Request, res: Response) => {
     }
     const status = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      await tx.orderStore.update({
-        where: { id: storeId },
-        data: { installed_at: null, installed_by: null, installed_auto: false, auto_install_undone_at: new Date() },
-      });
+      await uninstall(tx, storeId, null, null);
       return recomputeOrderStatus(tx, orderId);
     });
     return res.status(200).json({ status });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * PUT /api/orders/:orderId/items/:itemId/install — one line is installed (owner, 2026-12-20).
+ * The order's CSM, the Production Manager or an admin. When it is the store's last open line,
+ * the store is installed too and, with the order's last store, Accounts is told.
+ */
+export const markLineInstalled = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const itemId = parseInt(req.params.itemId as string, 10);
+    const user = req.user!;
+    const item = await prisma.orderItem.findFirst({
+      where: { id: itemId, order_id: orderId },
+      include: {
+        assignments: { select: { id: true } },
+        orderStore: { select: { id: true, store_name: true, no_printing: true, invoice_id: true } },
+        order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true } },
+      },
+    });
+    if (!item) return res.status(404).json({ message: "Line not found on this order" });
+    if (!installsAny(user) && item.order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
+    }
+    if (item.order.status !== "Active") return res.status(400).json({ message: "Only active orders can be marked installed." });
+    const blocker = lineInstallBlocker(item, item.orderStore.no_printing);
+    if (blocker) return res.status(400).json({ message: blocker });
+
+    const { storeDone, status } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      const storeDone = await installLines(tx, item.orderStore.id, [item.id], user.id);
+      return { storeDone, status: await recomputeOrderStatus(tx, orderId) };
+    });
+    if (status === "Installed") await announceInstalled(item.order, user);
+    return res.status(200).json({ store_installed: storeDone, status });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * POST /api/orders/:orderId/stores/:storeId/reject-install {reason, item_id?} — the CSM sends an
+ * installation back with a reason, until the store is on a bill (owner, 2026-12-20). One line, or
+ * the whole store. The Production Manager and whoever marked it are told.
+ */
+export const rejectInstall = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const storeId = parseInt(req.params.storeId as string, 10);
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+    const itemId = Number.isInteger(req.body?.item_id) ? (req.body.item_id as number) : null;
+    if (!reason) return res.status(400).json({ message: "Say why the installation is sent back." });
+    const user = req.user!;
+    const store = await prisma.orderStore.findFirst({
+      where: { id: storeId, order_id: orderId },
+      select: {
+        id: true,
+        store_name: true,
+        installed_by: true,
+        invoice_id: true,
+        order: { select: { id: true, order_no: true, created_by: true, status: true } },
+        items: { select: { id: true, s_no: true, media: true, installed_at: true, installed_by: true } },
+      },
+    });
+    if (!store) return res.status(404).json({ message: "Store not found on this order" });
+    if (!holdsRole(user, "ADMIN") && store.order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's CSM can send an installation back." });
+    }
+    if (store.invoice_id != null) return res.status(400).json({ message: "This store is on a bill already, so the installation stays." });
+    if (store.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
+    const line = itemId ? store.items.find((i) => i.id === itemId) : null;
+    if (itemId && !line) return res.status(404).json({ message: "Line not found on this store" });
+    const targets = line ? [line] : store.items;
+    if (!targets.some((i) => i.installed_at)) return res.status(400).json({ message: "Nothing here is marked installed." });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      await uninstall(tx, storeId, line?.id ?? null, reason);
+      await recomputeOrderStatus(tx, orderId);
+    });
+
+    const what = line ? `Line ${line.s_no} (${line.media}) of ${store.store_name}` : store.store_name;
+    const title = `Installation sent back: ${store.order.order_no}`;
+    const body = `${user.name}: ${what} is not installed. ${reason}`;
+    await notifyRole("OPERATION_MANAGER", title, body, "warning", orderId).catch(() => {});
+    const markers = new Set([store.installed_by, ...targets.map((i) => i.installed_by)].filter((id): id is number => !!id && id !== user.id));
+    for (const id of markers) await notifyUser(id, title, body, "warning", orderId).catch(() => {});
+    return res.status(200).json({ ok: true });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

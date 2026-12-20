@@ -4,7 +4,7 @@ import { prisma } from "../utils/prisma";
 import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
-import { billingFigures } from "../utils/order-billing";
+import { billingFigures, installedLeftToBill } from "../utils/order-billing";
 import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
 import { todayIST } from "../utils/work-allocation";
@@ -556,17 +556,21 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const include = {
       items: { include: { assignments: { select: { id: true } } } },
       adjustments: { where: { status: "Approved" as const } },
-      stores: { select: { store_name: true, installed_at: true, installed_by: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
+      stores: { select: { id: true, store_name: true, installed_at: true, installed_by: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
       invoices: true,
     };
-    const [installed, activeOnes, billedOpen, overdue, today] = await Promise.all([
-      prisma.order.findMany({ where: { ...baseWhere, status: "Installed" }, include }),
-      // Active orders with no production work can be billed straight away.
-      prisma.order.findMany({ where: { ...baseWhere, status: "Active", items: { none: { assignments: { some: {} } } } }, include }),
+    const [installed, billedOpen, overdue, today, cashClients] = await Promise.all([
+      // Anything installed and nothing billed: a part-installed order may be billed by amount.
+      prisma.order.findMany({
+        where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, stores: { some: { installed_at: { not: null } } } },
+        include,
+      }),
       prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
       overdueBills(now).then((bills) => overdueInFy(bills, req.fy)),
       todaysCollections(now),
+      prisma.client.findMany({ where: { is_cash: true }, select: { name: true } }),
     ]);
+    const cash = new Set(cashClients.map((c) => c.name.toLowerCase()));
 
     const row = (o: (typeof installed)[number]) => {
       const f = billingFigures(o);
@@ -586,13 +590,21 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       };
     };
 
-    // Ready to bill: nothing billed yet.
-    const ready = [...activeOnes, ...installed]
-      .filter((o) => o.invoices.length === 0)
+    // Ready to bill: installed, nothing billed yet. Only installed stores bill (owner,
+    // 2026-12-20), so an order with nothing printed waits for its install tick too.
+    // A cash customer's order is billed by the system when every store is installed, so it is
+    // not listed before then; one fully installed with no bill (from before cash bills) is.
+    const ready = installed
+      .filter(
+        (o) =>
+          !(cash.has(o.client_name.toLowerCase()) && o.stores.some((s) => !s.installed_at)) &&
+          installedLeftToBill(o) >= 0.005,
+      )
       .map((o) => {
-        const installedAt = rollupOrder(o).installed_at;
+        const installedAt = rollupOrder(o).installed_at ?? o.stores.find((s) => s.installed_at)?.installed_at ?? null;
         const since = installedAt ?? o.created_at;
-        return { ...row(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
+        // What may be billed now: the installed part of a part-installed order.
+        return { ...row(o), total_amount: installedLeftToBill(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
       })
       .sort((a, b) => b.days_waiting - a.days_waiting);
 
@@ -655,11 +667,13 @@ export const getAdminWaiting = async (_req: Request, res: Response) => {
 /** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
 async function adminWaitingData() {
   const monthStart = istMonthStart();
-  const [changes, adjustments, lossRemarks, rateCards, blocks, lumpSums, payments, closeShort, billed, collected, overdue] = await Promise.all([
+  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks] =
+    await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
     prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
-    prisma.rateCard.count({ where: { status: "PENDING" } }),
+    // One per client card waiting (2026-12-20), not one per rate.
+    prisma.rateCard.groupBy({ by: ["client_id"], where: { status: "PENDING" } }),
     prisma.orderBlockException.count({ where: { status: "PENDING" } }),
     prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
     prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
@@ -667,16 +681,30 @@ async function adminWaitingData() {
     prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
     prisma.invoice.aggregate({ where: { payment_received_at: { gte: monthStart } }, _sum: { amount_received: true } }),
     overdueBills(),
+    prisma.masterNameRequest.count({ where: { status: "PENDING" } }),
+    prisma.area.count({ where: { is_active: true, needs_confirmation: true } }),
+    // A CSM's ask to borrow a client is the client's CSM's to answer; the admin steps in when
+    // that CSM is gone or has not answered in a day (2026-12-20).
+    prisma.clientAccessRequest.count({
+      where: {
+        status: "PENDING",
+        OR: [{ owner_id: null }, { owner: { is_active: false } }, { created_at: { lt: new Date(Date.now() - 86_400_000) } }],
+      },
+    }),
   ]);
+  const rateCards = rateCardClients.length;
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     waiting: [
       { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
-      { key: "rate_cards", label: "Rate card changes", count: rateCards, to: "/admin/rate-cards" },
+      { key: "rate_cards", label: "Rate cards", count: rateCards, to: "/admin/rate-cards?view=waiting" },
       { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
+      { key: "client_access", label: "Client access asks", count: clientAsks, to: "/admin/approvals?tab=client_access" },
       { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
       { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
       { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
+      { key: "names", label: "New names", count: names, to: "/admin/master-library?tab=requests" },
+      { key: "locations", label: "Locations to confirm", count: locations, to: "/admin/master-library?tab=locations" },
     ],
     money: {
       billed_month: round(Number(billed._sum.bill_amount ?? 0)),

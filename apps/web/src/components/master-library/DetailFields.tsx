@@ -31,12 +31,13 @@ export interface Details {
   credit_days: string;
   /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
   is_house: boolean;
+  is_cash: boolean;
   /** Line items: the machine id as text, "" for none. */
   machine_id: string;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -47,6 +48,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     address: s("address"),
     gstin: s("gstin"),
     is_house: src?.is_house === true,
+    is_cash: src?.is_cash === true,
     contact_person: s("contact_person"),
     contact_number: s("contact_number"),
     email: s("email"),
@@ -72,7 +74,7 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
@@ -221,6 +223,17 @@ export function DetailFields({
               <Label htmlFor={`${idPrefix}-house`}>Sai Balaji Digitals company</Label>
               <p className="text-xs text-muted-foreground">
                 Every CSM may manage its rate card. Leave it off for an outside client: with no CSM, its rate card stays the admin&rsquo;s.
+              </p>
+            </div>
+          </div>
+        )}
+        {owners && (
+          <div className="flex items-start gap-2 sm:col-span-2">
+            <Checkbox id={`${idPrefix}-cash`} checked={value.is_cash} onCheckedChange={(c) => set("is_cash", c === true)} className="mt-0.5" />
+            <div className="grid gap-0.5">
+              <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
+              <p className="text-xs text-muted-foreground">
+                Pays on installation. When its order is installed, a cash bill (CASH/26-27/0001 and on) is raised by itself and waits in Requested Bills for the payment.
               </p>
             </div>
           </div>

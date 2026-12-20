@@ -112,7 +112,7 @@ function EditOrderAdmin() {
       <PageHeader
         title={`Edit Order ${order.order_no} (Admin)`}
         description="Edit details or line items."
-        crumbs={[{ label: "Automated System" }, { label: "Orders", to: "/admin/orders" }, { label: "Edit" }]}
+        crumbs={[{ label: "Orders" }, { label: "Orders", to: "/admin/orders" }, { label: "Edit" }]}
         actions={
           <Button type="button" variant="outline" onClick={() => setAddLineSignal((n) => n + 1)}>
             <Plus className="mr-2 h-4 w-4" aria-hidden /> Add line item

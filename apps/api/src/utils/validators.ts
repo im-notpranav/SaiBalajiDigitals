@@ -96,7 +96,8 @@ export const createOrderSchema = z.object({
   remarks_other_text: z.string().max(500).optional().nullable(),
   /** Optional free remark the CSM adds to the order (not a closing remark). */
   order_remark: z.string().trim().max(1000).optional().nullable(),
-  stores: z.array(createOrderStoreSchema).min(1).max(50),
+  /** Up to 250 stores per order (owner, 2026-12-20; was 50). */
+  stores: z.array(createOrderStoreSchema).min(1).max(250),
   /** Line items whose typed rate should also go on the client's rate card ("Update rate card"). */
   rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
 })
@@ -502,7 +503,7 @@ const optionalId = z.number().int().positive().optional().nullable();
 export const workJobSchema = z
   .object({
     order_id: optionalId,
-    store_ids: z.array(z.number().int().positive()).max(50).default([]),
+    store_ids: z.array(z.number().int().positive()).max(250).default([]),
     start_date: dayString,
     end_date: dayString.optional().nullable(),
     /** The CSM the job is for; an order raised by a CSM supplies it when left out. */
@@ -592,7 +593,7 @@ export const routePlanSchema = z
       .array(
         z.object({
           order_id: z.number().int().positive(),
-          store_ids: z.array(z.number().int().positive()).max(50).default([]),
+          store_ids: z.array(z.number().int().positive()).max(250).default([]),
           area_name: z.string().trim().max(100).optional().nullable(),
           locality: z.enum(["LOCAL", "NON_LOCAL"]).optional().nullable(),
           work_details: z.string().trim().max(500).optional().nullable(),

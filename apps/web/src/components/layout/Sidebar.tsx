@@ -1,9 +1,9 @@
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ChevronDown, LogOut, Menu, FileSignature } from "lucide-react";
+import { ChevronDown, LogOut, Menu, FileSignature, Inbox, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -51,7 +51,9 @@ import {
   Route as RouteIcon,
   ScanSearch,
   KeyRound,
+  Fuel,
 } from "lucide-react";
+import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
 import { fetchBlockExceptionCount } from "@/api/orderBlocks";
@@ -74,27 +76,53 @@ interface NavItem {
 }
 
 /**
- * The admin portal is four modules: the dashboard, the order system (orders, their reports
- * and the automation around them), work allocation, and payment requests.
+ * The admin menu's modules (change list 2026-12-20 K). The old "Automated System" held some
+ * twenty pages; they are now split by what the admin is doing, and a search box sits on top.
  */
-type NavGroup = "Automated System" | "Work Allocation" | "Payment Request";
+type NavGroup = "Orders" | "Production" | "Work Allocation" | "Money" | "Reports" | "Setup";
 
 const DASHBOARD: NavItem[] = [
   { to: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard },
 ];
 
-const ORDER_SYSTEM: NavItem[] = (
-  [
-    { to: "/admin/orders", label: "Orders", icon: Boxes },
-    { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-    { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
-    { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
-    { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
-    { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
-    { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
-    { to: "/admin/audit", label: "Audit Logs", icon: ShieldCheck },
-  ] as NavItem[]
-).map((i) => ({ ...i, group: "Automated System" as const }));
+const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) => ({ ...i, group }));
+
+const ORDERS_MODULE = inGroup("Orders", [
+  { to: "/admin/orders", label: "Orders", icon: Boxes },
+  { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
+  { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
+  { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
+  { to: "/admin/recces", label: "Recces", icon: ScanSearch },
+  { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
+  { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
+]);
+
+const PRODUCTION_MODULE = inGroup("Production", [
+  { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
+  { to: "/admin/machines", label: "Machines", icon: Cog },
+]);
+
+const MONEY_MODULE = inGroup("Money", [
+  { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
+  { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
+  { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
+  { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
+]);
+
+const REPORTS_MODULE = inGroup("Reports", [
+  { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
+  { to: "/admin/audit", label: "Audit Logs", icon: ShieldCheck },
+]);
+
+/** Pages used rarely go here, out of the way. */
+const SETUP_MODULE = inGroup("Setup", [
+  { to: "/admin/users", label: "Users", icon: Users },
+  { to: "/admin/client-logins", label: "Client Logins", icon: KeyRound },
+  { to: "/admin/master-library", label: "Master Library", icon: Library },
+  { to: "/admin/import", label: "Bulk Import", icon: Upload },
+  { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
+  { to: "/admin/settings", label: "Settings", icon: Settings },
+]);
 
 const WORK_ALLOCATION: NavItem[] = (
   [
@@ -107,6 +135,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
+    { to: "/admin/fuel", label: "Fuel Log", icon: Fuel },
     { to: "/admin/masters", label: "Allocation Masters", icon: MapPinned },
   ] as NavItem[]
 ).map((i) => ({ ...i, group: "Work Allocation" as const }));
@@ -122,10 +151,20 @@ const FIELD_NAV: NavItem[] = [
   { to: "/profile", label: "Profile", icon: UserCircle },
 ];
 
-/** Only pasters do recces (owner, 2026-12-12). */
+/**
+ * Pasters do recces (owner, 2026-12-12), and Helpers work exactly as Pasters (2026-12-20): one
+ * menu for both, only the role name differs.
+ */
 const PASTER_NAV: NavItem[] = [
   FIELD_NAV[0],
   { to: "/field/recce", label: "Recce", icon: ScanSearch },
+  ...FIELD_NAV.slice(1),
+];
+
+/** A Driver has the same screens plus the fuel log (2026-12-20). */
+const DRIVER_NAV: NavItem[] = [
+  FIELD_NAV[0],
+  { to: "/field/fuel", label: "Fuel Log", icon: Fuel },
   ...FIELD_NAV.slice(1),
 ];
 
@@ -136,6 +175,7 @@ const PASTER_NAV: NavItem[] = [
 const FIELD_TAB_LABELS: Record<string, string> = {
   "/field/dashboard": "Work",
   "/field/recce": "Recce",
+  "/field/fuel": "Fuel",
   "/field/leave": "Leave",
   "/field/payments": "Payments",
   "/field/notifications": "Alerts",
@@ -145,6 +185,8 @@ const FIELD_TAB_LABELS: Record<string, string> = {
 const FIELD_TABS = FIELD_NAV.filter((i) => i.to in FIELD_TAB_LABELS);
 /** A paster's bar has Recce in place of Leave, which stays in the menu (owner, 2026-12-12). */
 const PASTER_TABS = PASTER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
+/** A driver's bar has the Fuel Log in place of Leave. */
+const DRIVER_TABS = DRIVER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
 
 const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
 export const isFieldRole = (role: UserRole) => FIELD_ROLES.includes(role);
@@ -159,6 +201,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/employee/recces", label: "Recces", icon: ScanSearch },
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
+    // One order on another CSM's client, with their approval (2026-12-20).
+    { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
@@ -183,8 +227,9 @@ const NAV: Record<UserRole, NavItem[]> = {
   ],
   ACCOUNTS: [
     { to: "/accountant/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { to: "/accountant/billing", label: "Billing Queue", icon: Receipt },
-    { to: "/accountant/overdue", label: "Overdue", icon: AlarmClock },
+    // Two modules (2026-12-20): work to bill, and the bills raised (Overdue is a view there).
+    { to: "/accountant/billing", label: "Request Bill", icon: Receipt },
+    { to: "/accountant/bills", label: "Requested Bills", icon: Wallet },
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
     { to: "/accountant/notifications", label: "Notifications", icon: Bell },
@@ -212,8 +257,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   PASTER: PASTER_NAV,
-  HELPER: FIELD_NAV,
-  DRIVER: FIELD_NAV,
+  HELPER: PASTER_NAV,
+  DRIVER: DRIVER_NAV,
   // The Production Manager (role key OPERATION_MANAGER) follows orders from production start to
   // installation and runs all of Work Allocation. No money pages: no rate cards, overdue, loss
   // report, reports or audit (role review D2, 2026-12-11). The orders list and order page come
@@ -230,65 +275,25 @@ const NAV: Record<UserRole, NavItem[]> = {
   OPERATIONS_HEAD: [
     { to: "/admin/overview", label: "Overview", icon: Eye },
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
-    ...ORDER_SYSTEM,
-    {
-      to: "/admin/change-requests",
-      label: "Change Requests",
-      icon: GitPullRequestArrow,
-      group: "Automated System",
-    },
-    { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
-    {
-      to: "/admin/quotations",
-      label: "Quotations",
-      icon: FileSignature,
-      group: "Automated System",
-    },
-    { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
-    { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
-    { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
+    ...ORDERS_MODULE,
+    ...PRODUCTION_MODULE.filter((i) => i.to !== "/admin/machines"),
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
-    { to: "/admin/payments", label: "Payment Requests", icon: Wallet, group: "Payment Request" },
+    ...MONEY_MODULE,
+    ...REPORTS_MODULE,
+    ...SETUP_MODULE.filter((i) => i.to === "/admin/users"),
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   ADMIN: [
     ...DASHBOARD,
-    ...ORDER_SYSTEM,
-    {
-      to: "/admin/change-requests",
-      label: "Change Requests",
-      icon: GitPullRequestArrow,
-      group: "Automated System",
-    },
-    { to: "/admin/recces", label: "Recces", icon: ScanSearch, group: "Automated System" },
-    {
-      to: "/admin/quotations",
-      label: "Quotations",
-      icon: FileSignature,
-      group: "Automated System",
-    },
-    { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen, group: "Automated System" },
-    { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock, group: "Automated System" },
-    { to: "/admin/import", label: "Bulk Import", icon: Upload, group: "Automated System" },
-    { to: "/admin/users", label: "Users", icon: Users, group: "Automated System" },
-    {
-      to: "/admin/client-logins",
-      label: "Client Logins",
-      icon: KeyRound,
-      group: "Automated System",
-    },
-    {
-      to: "/admin/master-library",
-      label: "Master Library",
-      icon: Library,
-      group: "Automated System",
-    },
-    { to: "/admin/machines", label: "Machines", icon: Cog, group: "Automated System" },
-    { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle, group: "Automated System" },
-    { to: "/admin/settings", label: "Settings", icon: Settings, group: "Automated System" },
+    // Every approval in one place, by kind (change list 2026-12-20 E).
+    { to: "/admin/approvals", label: "Approvals", icon: Inbox },
+    ...ORDERS_MODULE,
+    ...PRODUCTION_MODULE,
     ...WORK_ALLOCATION,
-    { to: "/admin/payments", label: "Payment Requests", icon: Wallet, group: "Payment Request" },
+    ...MONEY_MODULE,
+    ...REPORTS_MODULE,
+    ...SETUP_MODULE,
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
@@ -433,7 +438,15 @@ function SidebarBody({
     enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
+  // Everything waiting on the admin, for the Approvals item's badge.
+  const { data: adminWaiting } = useQuery({
+    queryKey: ["admin-waiting"],
+    queryFn: () => apiFetch<{ waiting: { count: number }[] }>("/dashboard/admin-waiting"),
+    enabled: role === "ADMIN",
+    refetchInterval: 60_000,
+  });
   const waitingFor: Record<string, number> = {
+    "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
     "/admin/order-blocks": blockCount?.pending ?? 0,
     "/admin/change-requests": changeCount?.pending ?? 0,
     "/admin/rate-cards": rateCount?.pending ?? 0,
@@ -442,6 +455,35 @@ function SidebarBody({
   const sections = sectionsOf(items);
   const activeGroup = items.find((i) => isActive(location.pathname, i.to))?.group;
   const [openGroups, toggleGroup] = useOpenGroups(role, activeGroup);
+
+  // A long menu gets a search box (change list 2026-12-20 K): type "rate", press Enter.
+  const searchable = items.length > 10;
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const matches = useMemo(() => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return null;
+    return items.filter((i) => {
+      const text = `${i.label} ${i.group ?? ""}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+  }, [items, query]);
+  // Ctrl+K (Cmd+K on a Mac) jumps to the search box. Both copies of the menu are mounted, so only
+  // the one on screen answers.
+  useEffect(() => {
+    if (!searchable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        const input = searchRef.current;
+        if (!input || input.offsetParent === null) return;
+        e.preventDefault();
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [searchable]);
 
   const handleLogout = async () => {
     onNavigate?.();
@@ -504,8 +546,62 @@ function SidebarBody({
       </div>
       {/* Scrolls on its own so a long nav (admin has four modules) stays reachable on a
           short screen without pushing the sign-out block off the bottom. */}
+      {searchable && (
+        <div className="relative shrink-0 px-3 pt-3">
+          <Search className="pointer-events-none absolute left-6 top-1/2 mt-1.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                e.currentTarget.blur();
+              }
+              if (e.key === "Enter" && matches?.[0]) {
+                e.preventDefault();
+                navigate({ to: matches[0].to });
+                setQuery("");
+                onNavigate?.();
+              }
+            }}
+            placeholder="Find a page"
+            aria-label="Find a page in the menu"
+            className="h-10 w-full rounded-xl border bg-background pl-9 pr-14 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear the search"
+              className="absolute right-5 top-1/2 mt-1.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-5 top-1/2 mt-1.5 hidden -translate-y-1/2 rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground lg:block">
+              Ctrl K
+            </kbd>
+          )}
+        </div>
+      )}
       <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-        {sections.map((section, s) => {
+        {matches && (
+          <div className="space-y-1">
+            {matches.length === 0 ? (
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">No page matches &ldquo;{query.trim()}&rdquo;.</p>
+            ) : (
+              matches.map((item) => (
+                <div key={item.to} onClick={() => setQuery("")}>
+                  {renderItem(item)}
+                  {item.group && <p className="-mt-1 pb-1 pl-11 text-[11px] text-muted-foreground">{item.group}</p>}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+        {!matches && sections.map((section, s) => {
           // Notifications and Profile after the modules belong to none of them: a rule above.
           const ruled = !section.group && !!sections[s - 1]?.group;
           if (!section.group) {
@@ -600,7 +696,7 @@ export function Sidebar({ role }: { role: UserRole }) {
 export function FieldTabBar() {
   const location = useLocation();
   const { user } = useAuth();
-  const tabs = user?.role === "PASTER" ? PASTER_TABS : FIELD_TABS;
+  const tabs = user?.role === "PASTER" || user?.role === "HELPER" ? PASTER_TABS : user?.role === "DRIVER" ? DRIVER_TABS : FIELD_TABS;
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
     queryFn: fetchMyNotifications,

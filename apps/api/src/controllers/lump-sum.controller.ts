@@ -90,6 +90,9 @@ async function makeOrder(tx: any, r: { id: number; client_name: string; csm_user
       rate: amount,
       amount,
       remarks_other_text: r.description.slice(0, 500),
+      // Agreed as installed: the store is, so its one line is too (2026-12-20).
+      installed_at: now,
+      installed_by: adminId,
     },
   });
   await tx.auditLog.create({

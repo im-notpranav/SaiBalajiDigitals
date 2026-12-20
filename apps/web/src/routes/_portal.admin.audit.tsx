@@ -74,7 +74,7 @@ function AuditPage() {
       <PageHeader
         title="Audit Log Viewer"
         description="Who changed what, and when."
-        crumbs={[{ label: "Automated System" }, { label: "Audit Logs" }]}
+        crumbs={[{ label: "Reports" }, { label: "Audit Logs" }]}
       />
 
       <div className="surface-panel mb-4 flex flex-wrap items-center gap-3 p-3">

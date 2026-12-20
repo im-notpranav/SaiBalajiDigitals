@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { holdsRole, withRole } from "../utils/roles";
 import { clientsOnHold } from "../utils/order-blocks";
@@ -132,6 +133,7 @@ const CLIENT_SELECT = {
   address: true,
   gstin: true,
   is_house: true,
+  is_cash: true,
   csm_name: true,
   csm_user_id: true,
   backup_csm_user_id: true,
@@ -422,6 +424,7 @@ type EntryInput = {
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
   is_house?: boolean;
+  is_cash?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
@@ -438,6 +441,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
         ...owners,
         ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}),
         ...(d.is_house !== undefined ? { is_house: d.is_house } : {}),
+        ...(d.is_cash !== undefined ? { is_cash: d.is_cash } : {}),
       },
       select: CLIENT_SELECT,
     });
@@ -524,6 +528,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             payment_block_days: d.payment_block_days,
             credit_days: d.credit_days,
             is_house: d.is_house,
+            is_cash: d.is_cash,
           },
           select: CLIENT_SELECT,
         });
@@ -1067,5 +1072,40 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
     return res.status(200).json({ request });
   } catch (err) {
     return fail(res, err);
+  }
+};
+
+const confirmLocationsSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(500),
+  locality: z.enum(["LOCAL", "NON_LOCAL"]),
+  district: z.string().trim().max(80).optional().nullable(),
+  state: z.string().trim().max(80).optional().nullable(),
+});
+
+/**
+ * POST /api/master-library/locations/confirm {ids, locality, district?, state?} — the admin
+ * confirms many flagged locations at once (Approvals inbox, 2026-12-20). District and state are
+ * set only where given; a location keeps its own otherwise.
+ */
+export const confirmLocations = async (req: Request, res: Response) => {
+  const parsed = confirmLocationsSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return badInput(res, parsed.error);
+  const { ids, locality, district, state } = parsed.data;
+  try {
+    const user = req.user!;
+    const done = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      const rows = await tx.area.findMany({ where: { id: { in: ids }, needs_confirmation: true }, select: AREA_SELECT });
+      for (const a of rows) {
+        const data = { locality, needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
+        await tx.area.update({ where: { id: a.id }, data });
+        await audit(tx, user, "LOCATION", a.id, "UPDATE", { locality: a.locality, district: a.district, state: a.state, needs_confirmation: true }, data);
+      }
+      return rows.length;
+    });
+    return res.json({ confirmed: done });
+  } catch (err) {
+    console.error("confirmLocations", err);
+    return res.status(500).json({ message: "Internal server error" });
   }
 };

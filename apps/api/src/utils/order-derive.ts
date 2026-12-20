@@ -12,6 +12,7 @@
 
 import type { OrderStatus } from "@prisma/client";
 import { computeTotals } from "./order-totals";
+import { issueCashBill } from "./cash-bill";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
 const EPSILON = 0.005;
@@ -95,7 +96,11 @@ export async function recomputeOrderStatus(tx: any, orderId: number): Promise<Or
   });
   if (!order) throw new Error(`recomputeOrderStatus: order ${orderId} not found`);
 
-  const next = deriveStatus(order);
+  let next = deriveStatus(order);
+  // A cash customer's order is billed by itself once installed (2026-12-20).
+  if (next === "Installed" && order.invoices.length === 0 && (await issueCashBill(tx, orderId))) {
+    return recomputeOrderStatus(tx, orderId);
+  }
   if (next !== order.status) {
     await tx.order.update({ where: { id: orderId }, data: { status: next } });
   }

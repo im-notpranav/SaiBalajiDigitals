@@ -1,0 +1,255 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import { prisma } from "../utils/prisma";
+import { holdsRole } from "../utils/roles";
+import { todayIst } from "../utils/report-range";
+import { vehicleMileage } from "../utils/fuel";
+
+/**
+ * Driver fuel log (owner, 2026-12-20). A driver enters each fill: vehicle, odometer, litres,
+ * amount, and whether the tank was filled full. Mileage comes from utils/fuel.ts. The Admin and
+ * the Production Manager see every vehicle by month; the Operations Head reads as the Admin.
+ */
+
+const isDriverOnly = (u: { role: string; extra_roles?: readonly string[] | null }) =>
+  !holdsRole(u, "ADMIN") && !holdsRole(u, "OPERATION_MANAGER") && !holdsRole(u, "OPERATIONS_HEAD");
+
+const num = (d: unknown) => Number(d ?? 0);
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** A driver may enter a fill this many days back at most; the office may enter any date. */
+const DRIVER_BACKDATE_DAYS = 30;
+/** A reading this far above the last one is almost surely a typing slip. */
+const MAX_JUMP_KM = 5000;
+
+/** GET /api/fuel/vehicles — active vehicles, each with its last odometer reading. */
+export const listFuelVehicles = async (req: Request, res: Response) => {
+  try {
+    const [vehicles, last] = await Promise.all([
+      prisma.vehicle.findMany({
+        where: { is_active: true },
+        select: { id: true, reg_no: true, type: true, usual_driver_id: true },
+        orderBy: { reg_no: "asc" },
+      }),
+      prisma.fuelFill.groupBy({ by: ["vehicle_id"], _max: { odometer_km: true } }),
+    ]);
+    const lastKm = new Map(last.map((l) => [l.vehicle_id, l._max.odometer_km]));
+    const me = req.user!.id;
+    return res.json(
+      vehicles
+        .map((v) => ({ ...v, last_km: lastKm.get(v.id) ?? null, mine: v.usual_driver_id === me }))
+        // The driver's own vehicle first.
+        .sort((a, b) => Number(b.mine) - Number(a.mine)),
+    );
+  } catch (err) {
+    console.error("listFuelVehicles", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+const monthRange = (month: string | undefined) => {
+  const m = month && /^\d{4}-\d{2}$/.test(month) ? month : todayIst().slice(0, 7);
+  const [y, mo] = m.split("-").map(Number);
+  const from = new Date(Date.UTC(y, mo - 1, 1));
+  const to = new Date(Date.UTC(y, mo, 1));
+  return { month: m, from, to };
+};
+
+/**
+ * GET /api/fuel?month=YYYY-MM&vehicle_id= — a driver gets their own last 60 fills; the office
+ * gets the month's fills of every vehicle (or one) and a line per vehicle.
+ */
+export const listFuel = async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const driver = isDriverOnly(user);
+    const { month, from, to } = monthRange(typeof req.query.month === "string" ? req.query.month : undefined);
+    const vehicleId = Number(req.query.vehicle_id) || undefined;
+
+    // The fills to show.
+    const shown = await prisma.fuelFill.findMany({
+      where: driver
+        ? { driver_id: user.id }
+        : { filled_on: { gte: from, lt: to }, ...(vehicleId ? { vehicle_id: vehicleId } : {}) },
+      select: {
+        id: true,
+        vehicle_id: true,
+        filled_on: true,
+        odometer_km: true,
+        litres: true,
+        amount: true,
+        full_tank: true,
+        notes: true,
+        created_at: true,
+        driver_id: true,
+        vehicle: { select: { id: true, reg_no: true, type: true } },
+        driver: { select: { id: true, name: true } },
+      },
+      orderBy: [{ filled_on: "desc" }, { odometer_km: "desc" }],
+      take: driver ? 60 : 2000,
+    });
+
+    // Mileage needs each vehicle's whole run of fills, not only the ones shown.
+    const vehicleIds = [...new Set(shown.map((f) => f.vehicle_id))];
+    const all = vehicleIds.length
+      ? await prisma.fuelFill.findMany({
+          where: { vehicle_id: { in: vehicleIds } },
+          select: { id: true, vehicle_id: true, odometer_km: true, litres: true, full_tank: true },
+        })
+      : [];
+    const byVehicle = new Map<number, typeof all>();
+    for (const f of all) byVehicle.set(f.vehicle_id, [...(byVehicle.get(f.vehicle_id) ?? []), f]);
+    const mileage = new Map<number, ReturnType<typeof vehicleMileage>["rows"][number]>();
+    const averages = new Map<number, number | null>();
+    for (const [vid, fills] of byVehicle) {
+      const r = vehicleMileage(fills.map((f) => ({ ...f, litres: num(f.litres) })));
+      averages.set(vid, r.average);
+      for (const row of r.rows) mileage.set(row.id, row);
+    }
+
+    const fills = shown.map((f) => {
+      const m = mileage.get(f.id);
+      return {
+        id: f.id,
+        vehicle: f.vehicle,
+        driver: f.driver,
+        filled_on: f.filled_on.toISOString().slice(0, 10),
+        odometer_km: f.odometer_km,
+        litres: num(f.litres),
+        amount: num(f.amount),
+        full_tank: f.full_tank,
+        notes: f.notes,
+        km: m?.km ?? null,
+        kmpl: m?.kmpl ?? null,
+        low: m?.low ?? false,
+        // A driver may take back their own entry on the day it was made.
+        can_delete: !driver || (f.driver_id === user.id && Date.now() - f.created_at.getTime() < 86_400_000),
+      };
+    });
+
+    // A line per vehicle for the fills shown: km and litres only where mileage is known.
+    const lines = new Map<number, { id: number; reg_no: string; type: string; fills: number; km: number; litres: number; mileage_litres: number; amount: number; low: number }>();
+    for (const f of fills) {
+      const l = lines.get(f.vehicle.id) ?? { ...f.vehicle, fills: 0, km: 0, litres: 0, mileage_litres: 0, amount: 0, low: 0 };
+      l.fills += 1;
+      l.litres += f.litres;
+      l.amount += f.amount;
+      if (f.kmpl !== null && f.km !== null) {
+        l.km += f.km;
+        l.mileage_litres += f.km / f.kmpl;
+      }
+      if (f.low) l.low += 1;
+      lines.set(f.vehicle.id, l);
+    }
+    const vehicles = [...lines.values()]
+      .map(({ mileage_litres, ...l }) => ({
+        ...l,
+        litres: round(l.litres),
+        amount: round(l.amount),
+        kmpl: mileage_litres > 0 ? round(l.km / mileage_litres) : null,
+        average_kmpl: averages.get(l.id) ?? null,
+        per_km: l.km > 0 ? round(l.amount / l.km) : null,
+      }))
+      .sort((a, b) => a.reg_no.localeCompare(b.reg_no));
+
+    return res.json({ month: driver ? null : month, vehicles, fills });
+  } catch (err) {
+    console.error("listFuel", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+const fillSchema = z.object({
+  vehicle_id: z.number().int().positive(),
+  filled_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+  odometer_km: z.number().int().positive().max(9_999_999),
+  litres: z.number().positive().max(500),
+  amount: z.number().positive().max(100_000),
+  full_tank: z.boolean().default(true),
+  notes: z.string().trim().max(300).optional(),
+  /** The office may enter a fill for a driver. */
+  driver_id: z.number().int().positive().optional(),
+});
+
+/** POST /api/fuel — a driver (or the office) enters a fill. */
+export const createFuelFill = async (req: Request, res: Response) => {
+  try {
+    const parsed = fillSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Check the fill details." });
+    const d = parsed.data;
+    const user = req.user!;
+    const driver = isDriverOnly(user);
+
+    const today = todayIst();
+    if (d.filled_on > today) return res.status(400).json({ message: "The fill date cannot be in the future." });
+    if (driver) {
+      const oldest = new Date(Date.parse(today) - DRIVER_BACKDATE_DAYS * 86_400_000).toISOString().slice(0, 10);
+      if (d.filled_on < oldest) return res.status(400).json({ message: `Fills older than ${DRIVER_BACKDATE_DAYS} days are entered by the office.` });
+    }
+
+    const vehicle = await prisma.vehicle.findUnique({ where: { id: d.vehicle_id }, select: { id: true, reg_no: true, is_active: true } });
+    if (!vehicle || !vehicle.is_active) return res.status(404).json({ message: "That vehicle is not in the list." });
+
+    const last = await prisma.fuelFill.findFirst({
+      where: { vehicle_id: d.vehicle_id },
+      orderBy: { odometer_km: "desc" },
+      select: { odometer_km: true },
+    });
+    if (last && d.odometer_km <= last.odometer_km) {
+      return res.status(400).json({
+        message: `The last fill of ${vehicle.reg_no} was at ${last.odometer_km.toLocaleString("en-IN")} km. Enter the reading on the meter now, above that.`,
+      });
+    }
+    if (last && d.odometer_km - last.odometer_km > MAX_JUMP_KM) {
+      return res.status(400).json({
+        message: `That is ${(d.odometer_km - last.odometer_km).toLocaleString("en-IN")} km since the last fill of ${vehicle.reg_no}. Check the reading; if it is right, ask the office to enter it.`,
+      });
+    }
+
+    const fill = await prisma.fuelFill.create({
+      data: {
+        vehicle_id: d.vehicle_id,
+        driver_id: driver ? user.id : (d.driver_id ?? null),
+        filled_on: new Date(`${d.filled_on}T00:00:00.000Z`),
+        odometer_km: d.odometer_km,
+        litres: d.litres,
+        amount: d.amount,
+        full_tank: d.full_tank,
+        notes: d.notes || null,
+        created_by: user.id,
+      },
+      select: { id: true, vehicle_id: true },
+    });
+
+    // The mileage this fill gives, for the driver's toast.
+    const fills = await prisma.fuelFill.findMany({
+      where: { vehicle_id: d.vehicle_id },
+      select: { id: true, odometer_km: true, litres: true, full_tank: true },
+    });
+    const m = vehicleMileage(fills.map((f) => ({ ...f, litres: num(f.litres) })));
+    const row = m.rows.find((r) => r.id === fill.id);
+    return res.status(201).json({ id: fill.id, km: row?.km ?? null, kmpl: row?.kmpl ?? null, low: row?.low ?? false, average_kmpl: m.average });
+  } catch (err) {
+    console.error("createFuelFill", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** DELETE /api/fuel/:id — a driver takes back their own entry on the day; the office any. */
+export const deleteFuelFill = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid request." });
+    const user = req.user!;
+    const fill = await prisma.fuelFill.findUnique({ where: { id }, select: { driver_id: true, created_at: true } });
+    if (!fill) return res.status(404).json({ message: "That fill was not found." });
+    if (isDriverOnly(user) && (fill.driver_id !== user.id || Date.now() - fill.created_at.getTime() >= 86_400_000)) {
+      return res.status(403).json({ message: "Only the office can remove a fill after a day." });
+    }
+    await prisma.fuelFill.delete({ where: { id } });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error("deleteFuelFill", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};

@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { inFy, type Fy } from "../utils/fy";
-import { billingFigures, stampBillingComplete } from "../utils/order-billing";
+import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
+import { billingFigures, installedLeftToBill, installedValue, stampBillingComplete } from "../utils/order-billing";
+import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
 import { serializeDecimals } from "../utils/serialize";
@@ -372,3 +373,195 @@ export async function todaysCollections(now = new Date()) {
     recorded_by: r.paymentReceiver?.name ?? null,
   }));
 }
+
+
+// ---------------------------------------------------------------------------
+// Accountant: Request Bill and Requested Bills (change list 2026-12-20 H)
+// ---------------------------------------------------------------------------
+
+export interface ToBillRow {
+  id: number;
+  order_no: string;
+  csm_id: number | null;
+  csm_name: string;
+  client_name: string;
+  status: string;
+  store_count: number;
+  stores_installed: number;
+  order_value: number;
+  installed_value: number;
+  billed: number;
+  /** Installed work not yet on a bill: the most a bill may be now. */
+  can_bill_now: number;
+  days_waiting: number;
+  waiting_since: string;
+}
+
+/**
+ * Orders with installed work not yet on a bill, longest waiting first. A cash customer's
+ * order is left out until something is billed on it: the system bills it when installed.
+ */
+export async function toBillRows(fy: Fy | null | undefined, now = new Date()): Promise<ToBillRow[]> {
+  const orders = await prisma.order.findMany({
+    where: {
+      ...(fy ? { AND: [fyOrderWhere(fy)] } : {}),
+      status: { notIn: ["Completed", "PaymentReceived"] },
+      stores: { some: { installed_at: { not: null } } },
+    },
+    include: {
+      items: true,
+      adjustments: { where: { status: "Approved" } },
+      stores: { select: { id: true, installed_at: true, invoice_id: true } },
+      invoices: { select: { bill_amount: true, amount_received: true } },
+    },
+  });
+  const cash = new Set(
+    (await prisma.client.findMany({ where: { is_cash: true }, select: { name: true } })).map((c) => c.name.toLowerCase()),
+  );
+  const rows: ToBillRow[] = [];
+  for (const o of orders) {
+    // A cash customer's order is billed by the system once every store is installed, so it waits
+    // till then. One fully installed with no bill (installed before cash bills existed, or of no
+    // value then) is listed, so the accountant can still bill it.
+    if (cash.has(o.client_name.toLowerCase()) && o.invoices.length === 0 && o.stores.some((s) => !s.installed_at)) continue;
+    const can = installedLeftToBill(o);
+    if (can < 0.005) continue;
+    const f = billingFigures(o);
+    const waiting = o.stores
+      .filter((s) => s.installed_at && s.invoice_id === null)
+      .map((s) => s.installed_at!.getTime());
+    const since = new Date(waiting.length ? Math.min(...waiting) : Math.max(...o.stores.filter((s) => s.installed_at).map((s) => s.installed_at!.getTime())));
+    rows.push({
+      id: o.id,
+      order_no: o.order_no,
+      csm_id: o.created_by,
+      csm_name: o.creator_name,
+      client_name: o.client_name,
+      status: o.status,
+      store_count: o.stores.length,
+      stores_installed: o.stores.filter((s) => s.installed_at).length,
+      order_value: f.value,
+      installed_value: installedValue(o),
+      billed: f.billed,
+      can_bill_now: can,
+      days_waiting: businessDaysBetween(since, now),
+      waiting_since: since.toISOString(),
+    });
+  }
+  return rows.sort((a, b) => b.days_waiting - a.days_waiting || b.can_bill_now - a.can_bill_now);
+}
+
+/** GET /api/billing/to-bill — the Request Bill list. */
+export const getToBill = async (req: Request, res: Response) => {
+  try {
+    const rows = await toBillRows(req.fy);
+    const total = Math.round(rows.reduce((s, r) => s + r.can_bill_now, 0) * 100) / 100;
+    return res.json({ orders: rows, total });
+  } catch (err) {
+    return fail(res, err, "getToBill");
+  }
+};
+
+export type BillState = "unpaid" | "part_paid" | "paid" | "closed";
+
+export interface BillRow {
+  invoice_id: number;
+  invoice_no: string;
+  is_cash: boolean;
+  order_id: number;
+  order_no: string;
+  client_name: string;
+  csm_id: number | null;
+  csm_name: string;
+  bill_amount: number;
+  amount_received: number;
+  outstanding: number;
+  billing_date: string | null;
+  due_date: string | null;
+  days_overdue: number;
+  paid_at: string | null;
+  state: BillState;
+}
+
+const BILL_VIEWS = ["collect", "overdue", "paid", "all"] as const;
+type BillView = (typeof BILL_VIEWS)[number];
+
+/**
+ * GET /api/billing/bills?view=collect|overdue|paid|all — the Requested Bills list: every bill
+ * raised, with what is still to collect. Bills of the picked FY; in the current FY an unpaid
+ * bill from before carries forward.
+ */
+export const getBills = async (req: Request, res: Response) => {
+  try {
+    const view: BillView = BILL_VIEWS.includes(req.query.view as BillView) ? (req.query.view as BillView) : "collect";
+    const now = new Date();
+    const invoices = await prisma.invoice.findMany({
+      select: {
+        id: true,
+        invoice_no: true,
+        is_cash: true,
+        bill_amount: true,
+        amount_received: true,
+        billing_date: true,
+        created_at: true,
+        payment_received_at: true,
+        order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true, status: true } },
+      },
+      orderBy: { id: "desc" },
+    });
+    const clients = await prisma.client.findMany({ select: { name: true, credit_days: true } });
+    const creditOf = new Map(clients.map((c) => [c.name.toLowerCase(), c.credit_days]));
+    const today = istDay(now);
+    const fy = req.fy;
+    const all: BillRow[] = [];
+    for (const i of invoices) {
+      const bill = Number(i.bill_amount ?? 0);
+      const received = Number(i.amount_received ?? 0);
+      const outstanding = Math.round(Math.max(0, bill - received) * 100) / 100;
+      const closed = i.order.status === "Completed" && outstanding >= 0.005;
+      const state: BillState = closed ? "closed" : outstanding < 0.005 ? "paid" : received > 0 ? "part_paid" : "unpaid";
+      const billedOn = i.billing_date ?? i.created_at;
+      const inPicked = !fy || inFy(billedOn.toISOString(), fy) || (fy.current && (state === "unpaid" || state === "part_paid"));
+      if (!inPicked) continue;
+      const credit = i.is_cash ? 0 : (creditOf.get(i.order.client_name.toLowerCase()) ?? 30);
+      const dueDay = istDay(billedOn) + credit;
+      const open = state === "unpaid" || state === "part_paid";
+      all.push({
+        invoice_id: i.id,
+        invoice_no: i.invoice_no,
+        is_cash: i.is_cash,
+        order_id: i.order.id,
+        order_no: i.order.order_no,
+        client_name: i.order.client_name,
+        csm_id: i.order.created_by,
+        csm_name: i.order.creator_name,
+        bill_amount: bill,
+        amount_received: received,
+        outstanding: closed ? 0 : outstanding,
+        billing_date: i.billing_date?.toISOString() ?? null,
+        due_date: istMidnight(dueDay).toISOString(),
+        days_overdue: open ? Math.max(0, today - dueDay) : 0,
+        paid_at: i.payment_received_at?.toISOString() ?? null,
+        state,
+      });
+    }
+    const isOpen = (b: BillRow) => b.state === "unpaid" || b.state === "part_paid";
+    const pick: Record<BillView, (b: BillRow) => boolean> = {
+      collect: isOpen,
+      overdue: (b) => isOpen(b) && b.days_overdue > 0,
+      paid: (b) => b.state === "paid" || b.state === "closed",
+      all: () => true,
+    };
+    const counts = Object.fromEntries(BILL_VIEWS.map((v) => [v, all.filter(pick[v]).length])) as Record<BillView, number>;
+    let bills = all.filter(pick[view]);
+    if (view === "collect" || view === "overdue") {
+      bills = bills.sort((a, b) => Number(b.is_cash) - Number(a.is_cash) || b.days_overdue - a.days_overdue || b.outstanding - a.outstanding);
+    } else if (view === "paid") {
+      bills = bills.sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? ""));
+    }
+    const outstanding = Math.round(all.filter(isOpen).reduce((s, b) => s + b.outstanding, 0) * 100) / 100;
+    return res.json({ view, counts, outstanding, bills: bills.slice(0, 500), more: Math.max(0, bills.length - 500) });
+  } catch (err) {
+    return fail(res, err, "getBills");
+  }
+};

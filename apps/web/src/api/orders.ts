@@ -194,6 +194,14 @@ export async function markStoreInstalled(orderId: number, storeId: number) {
 }
 
 /** Takes back an automatic installation (D18) while the order has no bill. */
+/** One line installed (2026-12-20); the store goes in with its last line. */
+export const markLineInstalled = (orderId: number, itemId: number) =>
+  apiFetch<{ store_installed: boolean; status: string }>(`/orders/${orderId}/items/${itemId}/install`, { method: "PUT", data: {} });
+
+/** The CSM sends an installation back with a reason: one line, or the whole store. */
+export const rejectInstall = (orderId: number, storeId: number, reason: string, itemId?: number) =>
+  apiFetch<{ ok: true }>(`/orders/${orderId}/stores/${storeId}/reject-install`, { method: "POST", data: { reason, item_id: itemId } });
+
 export const undoAutoInstall = (orderId: number, storeId: number) =>
   apiFetch<{ status: string }>(`/orders/${orderId}/stores/${storeId}/undo-auto-install`, { method: "POST", data: {} });
 

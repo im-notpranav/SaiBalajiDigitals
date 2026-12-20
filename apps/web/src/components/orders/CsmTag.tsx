@@ -2,13 +2,10 @@ import { UserRound } from "lucide-react";
 import { useCsmDirectory } from "@/hooks/useCsmDirectory";
 import { cn } from "@/lib/utils";
 
-/** Names longer than this switch to the CSM code in compact spots. */
-const LONG_NAME = 14;
-
 /**
  * The CSM of an order, shown beside its order number everywhere so anyone with a doubt knows
- * whom to call. Full name normally; in `compact` spots a long name gives way to the CSM code
- * (or username), with the full name on hover.
+ * whom to call. Always the name, never the CSM code (owner, 2026-12-20); a long name is cut
+ * with the full name on hover. `compact` is kept for callers and changes nothing.
  */
 export function CsmTag({
   id,
@@ -30,9 +27,9 @@ export function CsmTag({
   const entry = id != null ? directory.get(id) : undefined;
   const fullName = (name || entry?.name || "").trim();
   if (!fullName && !entry) return null;
-  const short = entry?.code || entry?.username || fullName;
-  const shown = compact && fullName.length > LONG_NAME ? short : fullName || short;
-  const title = entry?.code ? `CSM: ${fullName} (${entry.code})` : `CSM: ${fullName}`;
+  void compact;
+  const shown = fullName || entry?.username || "";
+  const title = `CSM: ${shown}`;
   return (
     <span
       className={cn("inline-flex max-w-full items-center gap-1 truncate text-[11px] text-muted-foreground", className)}
@@ -45,9 +42,10 @@ export function CsmTag({
   );
 }
 
-/** " (code)" after a CSM's full name, when they have a CSM code. */
-export function CsmCodeSuffix({ id }: { id?: number | null }) {
-  const directory = useCsmDirectory();
-  const code = id != null ? directory.get(id)?.code : null;
-  return code ? <span className="ml-1 font-normal text-muted-foreground">({code})</span> : null;
+/**
+ * Was " (code)" after a CSM's name. Only the name is shown now (owner, 2026-12-20), so this
+ * renders nothing; kept so its callers need no change.
+ */
+export function CsmCodeSuffix(_props: { id?: number | null }) {
+  return null;
 }

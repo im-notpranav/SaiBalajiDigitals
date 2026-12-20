@@ -76,7 +76,7 @@ function AdminOrders() {
       <PageHeader
         title="Order Oversight"
         description="Every order, every status."
-        crumbs={[{ label: "Automated System" }, { label: "Orders" }]}
+        crumbs={[{ label: "Orders" }, { label: "Orders" }]}
         actions={
           <div className="flex flex-wrap gap-2">
             {!readOnly && (

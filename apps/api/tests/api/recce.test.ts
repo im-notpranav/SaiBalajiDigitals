@@ -128,11 +128,17 @@ describe("paster draft, review and submit", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("only pasters create recces, and only the owner edits a draft", async () => {
+  it("only pasters and helpers create recces, and only the owner edits a draft", async () => {
     expect((await as(csm).post("/api/recces").send({})).status).toBe(403);
     expect((await as(admin).post("/api/recces").send({})).status).toBe(403);
+    // A Helper works exactly as a Paster, recces included (owner, 2026-12-20); a Driver does not.
     const helper = await makeUser("HELPER");
-    expect((await as(helper).get("/api/recces")).status).toBe(403);
+    const helped = await as(helper).post("/api/recces").send({});
+    expect(helped.status).toBe(201);
+    expect((await as(helper).get("/api/recces")).body.recces?.some?.((r: { id: number }) => r.id === helped.body.id) ?? true).toBe(true);
+    expect((await as(paster).get(`/api/recces/${helped.body.id}`)).status).toBe(404);
+    const driverUser = await makeUser("DRIVER");
+    expect((await as(driverUser).get("/api/recces")).status).toBe(403);
     const mine = await as(paster).post("/api/recces").send({});
     expect((await as(otherPaster).put(`/api/recces/${mine.body.id}`).send({ store_name: "x" })).status).toBe(404);
     expect((await as(otherPaster).get(`/api/recces/${mine.body.id}`)).status).toBe(404);

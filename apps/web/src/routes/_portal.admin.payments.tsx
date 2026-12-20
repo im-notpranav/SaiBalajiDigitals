@@ -19,7 +19,7 @@ function AdminPayments() {
       <PageHeader
         title="Payment Requests"
         description="Handled by the Admin and Cost Control."
-        crumbs={[{ label: "Payment Request" }, { label: "Requests" }]}
+        crumbs={[{ label: "Money" }, { label: "Requests" }]}
       />
     );
   }
@@ -27,7 +27,7 @@ function AdminPayments() {
     <PaymentReviewQueue
       title="Payment Requests"
       description="Requests waiting for your approval."
-      crumbs={[{ label: "Payment Request" }, { label: "Requests" }]}
+      crumbs={[{ label: "Money" }, { label: "Requests" }]}
       guide={<BlockedRequesters />}
     />
   );

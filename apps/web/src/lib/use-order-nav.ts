@@ -101,9 +101,14 @@ export function destinationFor(role: UserRole, link: string): string {
   if (kind === "library" && role === "ADMIN") return "/admin/master-library?tab=requests";
   // Recces (owner, 2026-12-12): the paster's own list, or the office list.
   if (kind === "recces") {
-    if (role === "PASTER") return "/field/recce";
+    if (role === "PASTER" || role === "HELPER") return "/field/recce";
     if (role === "CSM") return "/employee/recces";
     if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/recces";
+  }
+  // A CSM's ask to borrow a client for one order (2026-12-20).
+  if (kind === "client-access") {
+    if (role === "CSM") return "/employee/client-access";
+    if (isAdminView) return "/admin/approvals?tab=client_access";
   }
   // A push alert with nowhere more particular to go opens the person's notifications.
   if (kind === "notifications") return notificationsPath(role);
@@ -178,6 +183,7 @@ export function notificationLinkLabel(
   if (kind === "leave") return "Open leave →";
   if (kind === "overtime") return "Open overtime →";
   if (kind === "library") return "Open requests →";
+  if (kind === "client-access") return "Open client access →";
   if (kind === "review")
     return href.includes("/change-requests/") ? "Review request →" : "View order →";
   if (kind === "reviews")

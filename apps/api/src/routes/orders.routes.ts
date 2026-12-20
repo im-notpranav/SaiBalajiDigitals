@@ -33,6 +33,8 @@ import {
   returnOrderItem,
   remindInvoiceDetails,
   markStoreInstalled,
+  markLineInstalled,
+  rejectInstall,
   undoAutoInstall,
   getFollowUps,
   createFollowUp,
@@ -71,6 +73,10 @@ router.post("/export/email", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACC
 // Direct install, no printing (2026-12-13): the order's CSM, the Production Manager or an admin.
 // The Production Manager books the field teams, so this one change sits ahead of the read-only rule.
 router.put("/:orderId/stores/:storeId/printing", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), setStorePrinting);
+// Installation (owner, 2026-12-20): a store or a single line, by the order's CSM, the Production
+// Manager or an admin, so it too sits ahead of the read-only rule.
+router.put("/:orderId/stores/:storeId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markStoreInstalled);
+router.put("/:orderId/items/:itemId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markLineInstalled);
 router.use(denyReadOnlyMutations);
 
 router.get("/export", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), exportOrders);
@@ -96,7 +102,8 @@ router.delete("/:orderId/stores/:storeId", authorize("CSM", "ADMIN"), deleteStor
 // Deleting is for untouched orders only (checked in the controller), and only by the super
 // admin; anything else is closed instead (GAP-F01).
 router.delete("/:id", authorize("ADMIN"), requireSuperAdmin, deleteOrder);
-router.put("/:orderId/stores/:storeId/install", authorize("CSM", "ADMIN"), markStoreInstalled);
+// The CSM sends an installation back with a reason until the store is on a bill (2026-12-20).
+router.post("/:orderId/stores/:storeId/reject-install", authorize("CSM", "ADMIN"), rejectInstall);
 // The CSM takes back an automatic installation until the first bill (D18).
 router.post("/:orderId/stores/:storeId/undo-auto-install", authorize("CSM", "ADMIN"), undoAutoInstall);
 // An order can carry several invoices, each covering its own set of stores.

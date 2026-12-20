@@ -82,3 +82,65 @@ export interface OverdueReport {
 export async function fetchOverdueBills() {
   return apiFetch<OverdueReport>("/billing/overdue");
 }
+
+
+// ---------------------------------------------------------------------------
+// Accountant: Request Bill and Requested Bills (change list 2026-12-20 H)
+// ---------------------------------------------------------------------------
+
+/** An order with installed work not yet on a bill. */
+export interface ToBillRow {
+  id: number;
+  order_no: string;
+  csm_id: number | null;
+  csm_name: string;
+  client_name: string;
+  status: string;
+  store_count: number;
+  stores_installed: number;
+  order_value: number;
+  installed_value: number;
+  billed: number;
+  /** Installed work not yet on a bill: the most the next bill may be. */
+  can_bill_now: number;
+  days_waiting: number;
+  waiting_since: string;
+}
+
+export async function fetchToBill() {
+  return apiFetch<{ orders: ToBillRow[]; total: number }>("/billing/to-bill");
+}
+
+export type BillState = "unpaid" | "part_paid" | "paid" | "closed";
+export type BillView = "collect" | "overdue" | "paid" | "all";
+
+export interface BillRow {
+  invoice_id: number;
+  invoice_no: string;
+  is_cash: boolean;
+  order_id: number;
+  order_no: string;
+  client_name: string;
+  csm_id: number | null;
+  csm_name: string;
+  bill_amount: number;
+  amount_received: number;
+  outstanding: number;
+  billing_date: string | null;
+  due_date: string | null;
+  days_overdue: number;
+  paid_at: string | null;
+  state: BillState;
+}
+
+export interface BillsReport {
+  view: BillView;
+  counts: Record<BillView, number>;
+  outstanding: number;
+  bills: BillRow[];
+  more: number;
+}
+
+export async function fetchBills(view: BillView) {
+  return apiFetch<BillsReport>(`/billing/bills?view=${view}`);
+}

@@ -67,9 +67,8 @@ describe("PUT /api/orders/:orderId/stores/:storeId/printing", () => {
 });
 
 describe("booking a team on a direct-install store", () => {
-  it("books before production, and order-options shows the store ready", async () => {
+  it("order-options shows a direct-install store ready, and the team is booked", async () => {
     const { order, store } = await makeOrder(csm);
-    expect((await book({ order_id: order.id })).status).toBe(400);
     await mark(csm, order.id, store.id, true);
 
     const options = await as(pm).get(`/api/work-jobs/order-options?q=${order.order_no}`);
@@ -81,7 +80,7 @@ describe("booking a team on a direct-install store", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
   });
 
-  it("still holds back the other stores of a mixed order until they are printed", async () => {
+  it("shows the other stores of a mixed order as still printing, and books them all the same (2026-12-20)", async () => {
     const { order, store } = await makeOrder(csm);
     const printing = await prisma.orderStore.create({
       data: { order_id: order.id, s_no: 2, store_name: uniq("Printing "), location: "Hyderabad" },
@@ -103,8 +102,11 @@ describe("booking a team on a direct-install store", () => {
     });
     await mark(csm, order.id, store.id, true);
 
-    expect((await book({ order_id: order.id })).status).toBe(400);
-    expect((await book({ order_id: order.id, store_ids: [printing.id] })).status).toBe(400);
+    const options = await as(pm).get(`/api/work-jobs/order-options?q=${order.order_no}`);
+    const row = options.body.orders.find((o: { id: number }) => o.id === order.id);
+    expect(row.ready).toBe(false);
+    expect(row.stores.find((s: { id: number }) => s.id === printing.id)).toMatchObject({ ready: false });
+    expect((await book({ order_id: order.id, store_ids: [printing.id] })).status).toBe(201);
     expect((await book({ order_id: order.id, store_ids: [store.id] })).status).toBe(201);
   });
 });
@@ -128,7 +130,6 @@ describe("the printing queue leaves direct-install lines out", () => {
 
   it("lets the CSM mark it installed with no production work", async () => {
     const { order, store } = await makeOrder(csm);
-    expect((await as(csm).put(`/api/orders/${order.id}/stores/${store.id}/install`)).status).toBe(400);
     await mark(csm, order.id, store.id, true);
     const res = await as(csm).put(`/api/orders/${order.id}/stores/${store.id}/install`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);

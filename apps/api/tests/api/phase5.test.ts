@@ -75,6 +75,37 @@ describe("GET /api/dashboard/admin-waiting (D4)", () => {
     expect(after.close_short).toBe(before.close_short);
   });
 
+  it("counts a client's waiting rates as one card, and new names and unconfirmed locations (2026-12-20)", async () => {
+    const before = await waiting();
+    const client = await prisma.client.create({ data: { name: uniq("Card client ") } });
+    for (const n of ["A", "B", "C"]) {
+      const media = await prisma.media.create({ data: { name: uniq(`Card media ${n} `) } });
+      await prisma.rateCard.create({
+        data: { client_id: client.id, media_id: media.id, rate: 10, effective_from: new Date(), status: "PENDING", created_by: csm.id },
+      });
+    }
+    await prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: uniq("Asked place "), requested_by: csm.id } });
+    const areas = await Promise.all(
+      ["X", "Y"].map((n) => prisma.area.create({ data: { name: uniq(`Unconfirmed ${n} `), locality: "LOCAL", needs_confirmation: true } })),
+    );
+
+    const after = await waiting();
+    expect(after.rate_cards).toBe(before.rate_cards! + 1);
+    expect(after.names).toBe(before.names! + 1);
+    expect(after.locations).toBe(before.locations! + 2);
+
+    // The admin confirms both locations at once, as OBC, with a district.
+    const ids = areas.map((a) => a.id);
+    const res = await as(admin).post("/api/master-library/locations/confirm").send({ ids, locality: "NON_LOCAL", district: "Warangal" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.confirmed).toBe(2);
+    const done = await prisma.area.findMany({ where: { id: { in: ids } } });
+    expect(done.every((a) => !a.needs_confirmation && a.locality === "NON_LOCAL" && a.district === "Warangal")).toBe(true);
+    expect((await waiting()).locations).toBe(before.locations);
+    // Only the admin confirms.
+    expect((await as(csm).post("/api/master-library/locations/confirm").send({ ids: [ids[0]], locality: "LOCAL" })).status).toBe(403);
+  });
+
   it("returns the month's money", async () => {
     const res = await as(admin).get("/api/dashboard/admin-waiting");
     expect(Object.keys(res.body.money).sort()).toEqual(

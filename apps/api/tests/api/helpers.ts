@@ -58,6 +58,8 @@ export async function makeOrder(csm: U, opts: { installed?: boolean; produced?: 
       client_name: "Test client",
       creator_name: csm.name,
       created_by: csm.id,
+      // Installed everywhere and nothing billed is the "Installed" stage (2026-12-20).
+      status: opts.installed ? "Installed" : "Active",
       stores: { create: [{ s_no: 1, store_name: uniq("Store "), location: "Hyderabad", installed_at: opts.installed ? new Date() : null }] },
     },
     include: { stores: true },
@@ -76,6 +78,7 @@ export async function makeOrder(csm: U, opts: { installed?: boolean; produced?: 
       rate: 10,
       amount: 1000,
       production_completed: !!opts.produced,
+      installed_at: opts.installed ? new Date() : null,
       ...(opts.produced ? { assignments: { create: { user_id: csm.id, completed: true } } } : {}),
     },
   });

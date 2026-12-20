@@ -38,7 +38,7 @@ function AccountantOrders() {
       
       <div className="mb-4 rounded-xl border border-info/40 bg-info/10 p-3 text-sm text-info-foreground">
         <Globe className="mr-2 inline h-4 w-4" />
-        <span className="font-semibold">Global View:</span> You have read-only access to all orders across the company. To reconcile pending orders, please use the Billing Queue.
+        <span className="font-semibold">Global View:</span> You have read-only access to all orders across the company. To reconcile pending orders, please use Request Bill and Requested Bills.
       </div>
       
       <OrdersFilterBar

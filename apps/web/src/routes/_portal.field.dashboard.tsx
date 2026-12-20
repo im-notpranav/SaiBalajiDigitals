@@ -20,9 +20,13 @@ import {
   Ban,
   RotateCcw,
   ScanSearch,
+  Fuel,
+  Download,
   ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiDownload } from "@/api/client";
+import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -107,6 +111,18 @@ function FieldDashboard() {
         title={`Hi ${firstName}`}
         description={roleLabel(user?.role)}
         crumbs={[{ label: "My Work" }]}
+        actions={
+          // One Excel of this month: jobs, leave, overtime, payments, and fuel for a driver (2026-12-20).
+          <Button
+            variant="outline"
+            className="h-11 w-full sm:h-10 sm:w-auto"
+            onClick={() =>
+              apiDownload("/my/export").catch((e) => toast.error("Could not download", { description: friendlyError(e) }))
+            }
+          >
+            <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
+          </Button>
+        }
       />
 
       <DashboardGuide title="How this page works">
@@ -134,8 +150,8 @@ function FieldDashboard() {
         </div>
       )}
 
-      {user?.role === "PASTER" && (
-        // The recce shortcut for pasters (owner, 2026-12-12, round 2).
+      {(user?.role === "PASTER" || user?.role === "HELPER") && (
+        // The recce shortcut for pasters (owner, 2026-12-12, round 2), and helpers (2026-12-20).
         <Link
           to="/field/recce/new"
           className="mb-4 flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition hover:bg-primary/10"
@@ -153,7 +169,24 @@ function FieldDashboard() {
         </Link>
       )}
 
-      {user?.role === "PASTER" && <RecceTodo />}
+      {(user?.role === "PASTER" || user?.role === "HELPER") && <RecceTodo />}
+
+      {user?.role === "DRIVER" && (
+        // The driver's fuel log shortcut, where the paster has Recce (2026-12-20).
+        <Link
+          to="/field/fuel"
+          className="mb-4 flex items-center gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-4 transition hover:bg-orange-500/10"
+        >
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white">
+            <Fuel className="h-6 w-6" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">Add a fuel fill</span>
+            <span className="block text-sm text-muted-foreground">Meter reading, litres and amount. Mileage is worked out for you.</span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </Link>
+      )}
 
       {/* Leave sits above the job list: with dozens of upcoming jobs a section after them
           is effectively out of reach on a phone. */}

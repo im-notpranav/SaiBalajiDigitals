@@ -42,9 +42,51 @@ export async function csmMayOpen(db: Db, clientName: string, csmUserId: number, 
   return ownerProblem(await ownersOf(db, clientName), csmUserId, who);
 }
 
-/** The where-clause for clients a CSM may open orders for. */
+/**
+ * An approved ask to borrow the client for one order (owner, 2026-12-20), not yet used. The
+ * oldest first, so one order uses up one approval.
+ */
+export function borrowedAccess(db: Db, clientName: string, csmUserId: number) {
+  return db.clientAccessRequest.findFirst({
+    where: { requester_id: csmUserId, status: "APPROVED", client: { name: { equals: clientName, mode: "insensitive" } } },
+    orderBy: { id: "asc" },
+    select: { id: true, owner_id: true },
+  });
+}
+
+/**
+ * The owner check for opening a new order, with borrowing: null when the CSM may open it
+ * (their client, or an approval to borrow it), else the reason. `borrowing` is the approval the
+ * order must use up, inside its transaction, with useBorrowedAccess.
+ */
+export async function csmMayOpenNew(db: Db, clientName: string, csmUserId: number, who: "you" | string = "you") {
+  const problem = await csmMayOpen(db, clientName, csmUserId, who);
+  if (!problem) return { problem: null, borrowing: null };
+  const borrowing = await borrowedAccess(db, clientName, csmUserId);
+  if (borrowing) return { problem: null, borrowing };
+  return { problem: who === "you" ? `${problem} You can ask them for one order in Client Access.` : problem, borrowing: null };
+}
+
+/** An approval was used by two orders at once. */
+export class BorrowConflict extends Error {}
+
+/** Use up the approval for the order just opened. Call inside the order's transaction. */
+export async function useBorrowedAccess(tx: Prisma.TransactionClient, accessId: number, orderId: number) {
+  const { count } = await tx.clientAccessRequest.updateMany({
+    where: { id: accessId, status: "APPROVED" },
+    data: { status: "USED", used_order_id: orderId, used_at: new Date() },
+  });
+  if (count !== 1) throw new BorrowConflict("This client's one-order access was just used. Ask its CSM again.");
+}
+
+/** The where-clause for clients a CSM may open orders for, borrowed ones included. */
 export const clientsOpenTo = (csmUserId: number): Prisma.ClientWhereInput => ({
-  OR: [{ csm_user_id: null }, { csm_user_id: csmUserId }, { backup_csm_user_id: csmUserId }],
+  OR: [
+    { csm_user_id: null },
+    { csm_user_id: csmUserId },
+    { backup_csm_user_id: csmUserId },
+    { accessRequests: { some: { requester_id: csmUserId, status: "APPROVED" } } },
+  ],
 });
 
 /** "Sai Balaji Digitals", "Others" and blanks in the client sheet mean no single CSM owns it. */

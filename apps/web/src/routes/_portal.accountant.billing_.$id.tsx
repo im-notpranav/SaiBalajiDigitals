@@ -50,6 +50,8 @@ function OrderDetailAccountant() {
   const [billAmount, setBillAmount] = useState("");
   const [billingDate, setBillingDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [selectedStores, setSelectedStores] = useState<number[]>([]);
+  /** A partial bill names no store: only an amount, taken off what is left (2026-12-20). */
+  const [partial, setPartial] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Per-invoice payment and edit forms, keyed by invoice id.
@@ -150,13 +152,11 @@ function OrderDetailAccountant() {
   const storesOf = (invoiceId: number) => stores.filter((s) => s.invoice_id === invoiceId);
 
   /**
-   * A store can go on an invoice once its own production is finished and it has been
-   * installed. A supply-only store — nothing was ever assigned to production — bills
-   * straight away, as it always has.
+   * A store can go on an invoice once it is installed: every line on it, anything printed
+   * finished first. A store with nothing printed is no exception (owner, 2026-12-20).
    */
   const storeReady = (s: any) => {
     const assigned = (s.items ?? []).filter((i: any) => (i.assignments?.length ?? 0) > 0);
-    if (assigned.length === 0) return true;
     if (assigned.some((i: any) => !i.production_completed)) return false;
     return s.installed_at != null;
   };
@@ -165,10 +165,12 @@ function OrderDetailAccountant() {
   const billable = unbilled.filter(storeReady);
   const notReady = unbilled.filter((s) => !storeReady(s));
   const orderClosed = order.status === "Completed" || order.status === "PaymentReceived";
-  // Bills belong to the order (D13): all of them together may not pass its value. A bill may
-  // name the ready stores it covers, or none once every store is billed or ready.
+  // Bills belong to the order (D13): all of them together may not pass its value. Only installed
+  // work is billed (2026-12-20): a bill names the installed stores it covers, or none at all
+  // (a partial bill by amount), up to the installed work not yet on a bill.
   const leftToBill: number = order.billing?.left_to_bill ?? 0;
-  const canInvoice = !orderClosed && stores.length > 0 && leftToBill >= 0.005 && (billable.length > 0 || notReady.length === 0);
+  const installedLeft: number = Math.min(leftToBill, order.billing?.installed_left_to_bill ?? leftToBill);
+  const canInvoice = !orderClosed && stores.length > 0 && installedLeft >= 0.005;
 
   const coveredTotal = billable
     .filter((s) => selectedStores.includes(s.id))
@@ -181,17 +183,13 @@ function OrderDetailAccountant() {
 
   const handleInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedStores.length === 0 && notReady.length > 0) {
-      toast.error("Pick the stores this bill covers: some stores are not ready to bill yet.");
-      return;
-    }
     if (!invoiceNo || !billAmount) {
       toast.error("Enter an invoice number, bill amount and billing date.");
       return;
     }
     const amt = Number(billAmount);
-    if (amt > leftToBill + 0.005) {
-      toast.error(`Bill amount cannot exceed the ${inr(leftToBill)} left to bill on this order.`);
+    if (amt > installedLeft + 0.005) {
+      toast.error(`Only ${inr(installedLeft)} of installed work is left to bill on this order.`);
       return;
     }
     setSubmitting(true);
@@ -200,9 +198,10 @@ function OrderDetailAccountant() {
         invoice_no: invoiceNo,
         bill_amount: amt,
         billing_date: billingDate,
-        store_ids: selectedStores,
+        store_ids: partial ? [] : selectedStores,
       });
       refetchAll();
+      setPartial(false);
       setInvoiceNo("");
       setBillAmount("");
       setSelectedStores([]);
@@ -262,7 +261,7 @@ function OrderDetailAccountant() {
         description="Check the order before billing."
         crumbs={[
           { label: "Accountant" },
-          { label: "Billing Queue", to: "/accountant/billing" },
+          { label: "Request Bill", to: "/accountant/billing" },
           { label: "Details" },
         ]}
       />
@@ -312,16 +311,35 @@ function OrderDetailAccountant() {
                 <h3 className="mb-2 flex items-center gap-2 text-lg font-semibold">
                   <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
                 </h3>
+                <div className="mb-3 inline-flex rounded-lg border bg-muted/40 p-0.5 text-sm" role="radiogroup" aria-label="Bill type">
+                  {[
+                    { on: false, label: "Bill installed stores" },
+                    { on: true, label: "Partial bill (amount only)" },
+                  ].map((m) => (
+                    <button
+                      key={m.label}
+                      type="button"
+                      role="radio"
+                      aria-checked={partial === m.on}
+                      onClick={() => { setPartial(m.on); if (m.on) setSelectedStores([]); }}
+                      className={`rounded-md px-3 py-1.5 font-medium transition-colors ${partial === m.on ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
                 <p className="mb-4 text-xs text-muted-foreground">
-                  A bill may name the stores it covers, or none. All bills on the order together
-                  may not pass its value: {inr(leftToBill)} is left to bill.
+                  {partial
+                    ? `Enter only the amount: no store is picked, and it comes off what is left to bill. Up to ${inr(installedLeft)} of installed work can be billed now.`
+                    : `Tick the installed stores this bill covers, or none. Up to ${inr(installedLeft)} of installed work can be billed now.`}{" "}
+                  All bills on the order together may not pass its value: {inr(leftToBill)} is left to bill.
                   {order.loss_amount ? ` Confirmed losses of ${inr(order.loss_amount)} are excluded.` : ""}
                   {order.adjustment_amount
                     ? ` Approved amount changes (Revised, Extra, Less) of ${order.adjustment_amount > 0 ? "+" : "−"}${inr(Math.abs(order.adjustment_amount))} are included; see the line items and the whole-order changes above.`
                     : ""}
                 </p>
 
-                <div className="mb-4 space-y-2">
+                {!partial && <div className="mb-4 space-y-2">
                   {billable.length === 0 && (
                     <p className="text-xs text-muted-foreground">Every store is already on a bill. This bill covers the rest of the order.</p>
                   )}
@@ -343,14 +361,14 @@ function OrderDetailAccountant() {
                       <span className="font-semibold">{inr(Number(s.total_amount ?? 0))}</span>
                     </label>
                   ))}
-                </div>
+                </div>}
 
                 <div className="mb-4 flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-sm">
                   <span className="text-muted-foreground">
-                    {selectedStores.length} store{selectedStores.length === 1 ? "" : "s"} selected
+                    {partial ? "Partial bill: no store" : `${selectedStores.length} store${selectedStores.length === 1 ? "" : "s"} selected`}
                   </span>
                   <span className="font-semibold">
-                    {selectedStores.length > 0 ? `Stores ${inr(coveredTotal)} · ` : ""}Left to bill {inr(leftToBill)}
+                    {selectedStores.length > 0 ? `Stores ${inr(coveredTotal)} · ` : ""}Can bill now {inr(installedLeft)}
                   </span>
                 </div>
 
@@ -362,8 +380,8 @@ function OrderDetailAccountant() {
                   <div className="w-full flex-1 space-y-2">
                     <label className="text-sm font-medium">Bill Amount (₹)</label>
                     <Input aria-label="Bill Amount (₹)"
-                      type="number" step="0.01" min="0" max={leftToBill || undefined}
-                      placeholder={String(selectedStores.length > 0 ? Math.min(coveredTotal, leftToBill) : leftToBill)}
+                      type="number" step="0.01" min="0" max={installedLeft || undefined}
+                      placeholder={String(selectedStores.length > 0 && !partial ? Math.min(coveredTotal, installedLeft) : installedLeft)}
                       value={billAmount} onChange={(e) => setBillAmount(e.target.value)} required
                     />
                   </div>

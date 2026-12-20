@@ -60,7 +60,7 @@ function LossReportPage() {
       <PageHeader
         title="Loss Report"
         description="Loss from line items with loss remarks, and amount changes (Revised, Extra, Less) apart from it."
-        crumbs={[{ label: "Automated System" }, { label: "Reports" }, { label: "Loss Report" }]}
+        crumbs={[{ label: "Money" }, { label: "Loss Report" }]}
       />
       
       <div className="space-y-6">

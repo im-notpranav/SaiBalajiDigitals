@@ -334,6 +334,9 @@ export function RoutePlanForm() {
     },
   });
 
+  // Stops still printing: a warning only, the team may go now (owner, 2026-12-20).
+  const printingStops = stops.flatMap((s, i) => (printingBlock(s.order, s.store_ids) ? [i + 1] : []));
+
   // What is still missing, said next to the save button rather than left to guess.
   const missing = (() => {
     if (!date) return "Pick the date.";
@@ -341,10 +344,6 @@ export function RoutePlanForm() {
     const short = teamShortfall(roleCount, requiredOf);
     if (short) return short;
     if (stops.length < 2) return stops.length ? "Add at least one more order." : "Add at least two orders.";
-    for (const [i, s] of stops.entries()) {
-      const why = printingBlock(s.order, s.store_ids);
-      if (why) return `Stop ${i + 1}: ${why}`;
-    }
     const noArea = stops.findIndex((s) => !s.locality || !s.area_name);
     if (noArea >= 0) return `Stop ${noArea + 1}: choose BC or OBC and the area.`;
     if (chosenOnLeave.length) return "Someone on the team is on leave that day.";
@@ -574,6 +573,11 @@ export function RoutePlanForm() {
         <div className="surface-panel sticky bottom-2 z-10 flex flex-wrap items-center gap-2 p-3">
           <p className="mr-auto min-w-0 text-sm text-muted-foreground" aria-live="polite">
             {missing ?? `${stops.length} stops ready to save.`}
+            {!missing && printingStops.length > 0 && (
+              <span className="block text-xs text-orange-700 dark:text-orange-300">
+                Still printing at stop {printingStops.join(", ")}. Installation waits for printing.
+              </span>
+            )}
           </p>
           <Button
             type="button"

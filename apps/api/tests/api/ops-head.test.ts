@@ -113,7 +113,7 @@ describe("Notifications and overview (C4, C5)", () => {
     expect(started.count).toBeGreaterThan(0);
     expect(res.body.field_today).toHaveProperty("on_leave");
     expect(res.body.queues.map((q: { who: string }) => q.who)).toEqual(["Admin", "Cost Control", "Accounts", "Production Manager"]);
-    expect(res.body.queues[0].items).toHaveLength(6);
+    expect(res.body.queues[0].items).toHaveLength(9);
     expect(res.body.money).toHaveProperty("overdue_total");
   });
 

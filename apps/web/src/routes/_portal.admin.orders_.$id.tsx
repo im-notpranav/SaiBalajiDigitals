@@ -115,7 +115,7 @@ function OrderDetailAdmin() {
         crumbs={[
           user?.role === "OPERATION_MANAGER"
             ? { label: "Production Tracker", to: "/admin/tracker" }
-            : { label: "Automated System" },
+            : { label: "Orders" },
           { label: "Orders", to: "/admin/orders" },
           { label: "Details" },
         ]}

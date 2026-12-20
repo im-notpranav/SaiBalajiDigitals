@@ -63,6 +63,37 @@ export function roomToBill(
 }
 
 /**
+ * The value that may be on bills now (owner, 2026-12-20: only installed work is billed). While
+ * any store is still out, that is the installed stores' own lines and adjustments; once every
+ * store is in, the whole order value, whole-order adjustments included.
+ */
+export function installedValue(order: {
+  items?: any[] | null;
+  adjustments?: any[] | null;
+  stores?: { id: number; installed_at: Date | string | null }[] | null;
+}): number {
+  const stores = order.stores ?? [];
+  const items = order.items ?? [];
+  const adjustments = order.adjustments ?? [];
+  if (stores.length === 0 || stores.every((s) => s.installed_at)) return computeTotals(items, adjustments).total_amount;
+  let sum = 0;
+  for (const s of stores) {
+    if (!s.installed_at) continue;
+    sum += computeTotals(
+      items.filter((i) => i.order_store_id === s.id),
+      adjustments.filter((a) => a.order_store_id === s.id),
+    ).total_amount;
+  }
+  return round2(sum);
+}
+
+/** Installed value not yet on a bill: what the accountant may bill now. */
+export function installedLeftToBill(order: Parameters<typeof installedValue>[0] & { invoices?: { bill_amount: any }[] | null }): number {
+  const billed = (order.invoices ?? []).reduce((s, i) => s + Number(i.bill_amount ?? 0), 0);
+  return round2(Math.max(0, installedValue(order) - billed));
+}
+
+/**
  * Keep each bill's billing_completed_at in step with the order: stamped on every bill once
  * the bills add up to the order value, cleared while they fall short. Call inside the
  * transaction, after the bill write.

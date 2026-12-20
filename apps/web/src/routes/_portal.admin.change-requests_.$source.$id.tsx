@@ -216,7 +216,7 @@ function ComparePage() {
       <PageHeader
         title={`${row.label} · ${row.order.order_no}`}
         description={`${row.order.client_name} · asked by ${row.requester?.name ?? "—"} on ${format(new Date(row.created_at), "dd MMM yyyy, h:mm a")}`}
-        crumbs={[{ label: "Automated System" }, { label: "Change Requests", to: "/admin/change-requests" }, { label: row.order.order_no }]}
+        crumbs={[{ label: "Orders" }, { label: "Change Requests", to: "/admin/change-requests" }, { label: row.order.order_no }]}
         actions={
           <>
             <Button variant="ghost" asChild>

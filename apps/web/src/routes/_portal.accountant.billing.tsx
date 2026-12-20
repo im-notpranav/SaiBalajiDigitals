@@ -1,181 +1,189 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { PageHeader } from "@/components/layout/PageHeader";
-import { OrdersTable } from "@/components/orders/OrdersTable";
-import { buttonVariants } from "@/components/ui/button";
-import { Receipt, IndianRupee, Store, BellRing, Loader2, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { fetchOrders, remindInvoiceDetails } from "@/api/orders";
-import { Button } from "@/components/ui/button";
-import { inr } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import type { Order } from "@sb-oms/shared-types";
+import { BellRing, IndianRupee, Loader2, Receipt, Search, X } from "lucide-react";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { KpiCard } from "@/components/kpi/KpiCard";
+import { LinkRow } from "@/components/orders/LinkRow";
+import { CsmTag } from "@/components/orders/CsmTag";
+import { AgingBadge, ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { fetchToBill, type ToBillRow } from "@/api/billing";
+import { remindInvoiceDetails } from "@/api/orders";
 import { friendlyError } from "@/lib/friendly-error";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/accountant/billing")({
-  head: () => ({ meta: [{ title: "Billing Queue — SBD CRM" }] }),
-  component: BillingQueue,
+  head: () => ({ meta: [{ title: "Request Bill — SBD CRM" }] }),
+  component: RequestBill,
 });
 
-function BillingQueue() {
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["orders", "billing-queue"],
-    queryFn: () => fetchOrders({ section: "active", limit: 100 }),
-  });
+const TH = "px-4 py-2.5 font-medium text-muted-foreground";
 
-  const all = data?.orders || [];
-  // An order still in production/awaiting installation isn't the accountant's yet.
-  const hasProduction = (o: Order) => (o.items ?? []).some((i) => (i.assignments?.length ?? 0) > 0);
-  const isBillable = (o: Order) =>
-    o.status === "Installed" || o.status === "Pending" || o.status === "BillingCompleted" ||
-    (o.status === "Active" && !hasProduction(o));
-
-  const queue = all.filter(isBillable);
-
-  /** Orders ticked for "Remind CSMs". */
+/**
+ * Request Bill (change list 2026-12-20 H): every order with installed work not yet on a bill,
+ * longest waiting first. Bills raised move the order to Requested Bills once nothing installed
+ * is left to bill. A cash customer's order never shows here: the system bills it when installed.
+ */
+function RequestBill() {
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["billing-to-bill"], queryFn: fetchToBill });
+  const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  /** Only orders still waiting for an invoice, raised by a CSM, can be reminded about. */
-  const canRemind = (o: Order) => o.status !== "BillingCompleted" && !!o.created_by;
-  const pickedShown = queue.filter((o: Order) => picked.has(o.id) && canRemind(o));
+
+  const rows = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    const all = data?.orders ?? [];
+    if (!term) return all;
+    return all.filter((r) => `${r.order_no} ${r.client_name} ${r.csm_name}`.toLowerCase().includes(term));
+  }, [data, query]);
+
   const remind = useMutation({
     mutationFn: (ids: number[]) => remindInvoiceDetails(ids),
     onSuccess: (res) => {
-      const skipped = [
-        res.skipped_recent > 0 ? `${res.skipped_recent} reminded in the last hour, so skipped.` : "",
-        res.skipped_no_csm > 0 ? `${res.skipped_no_csm} with no CSM.` : "",
-      ].filter(Boolean);
-      if (res.reminded === 0) {
-        toast.info("No reminder sent", { description: skipped.join(" ") || undefined });
-      } else {
-        toast.success(
-          `Reminded ${res.csms} ${res.csms === 1 ? "CSM" : "CSMs"} about ${res.reminded} ${res.reminded === 1 ? "order" : "orders"}`,
-          {
-            description: [
-              res.emailed === res.csms
-                ? "Sent in the app and by email."
-                : res.emailed === 0
-                  ? "Sent in the app. No email address on file."
-                  : `Sent in the app; ${res.emailed} of ${res.csms} also by email.`,
-              ...skipped,
-            ].join(" "),
-          },
-        );
-      }
+      if (res.reminded === 0) toast.info("No reminder sent", { description: "Reminded in the last hour, or no CSM on the order." });
+      else toast.success(`Reminded ${res.csms} ${res.csms === 1 ? "CSM" : "CSMs"} about ${res.reminded} ${res.reminded === 1 ? "order" : "orders"}`);
       setPicked(new Set());
     },
-    onError: (err: any) =>
-      toast.error("Could not send the reminder", { description: friendlyError(err) }),
+    onError: (err) => toast.error("Could not send the reminder", { description: friendlyError(err) }),
   });
-  const total = queue.reduce((s: number, o: Order) => s + (o.total_amount || 0), 0);
-  const awaitingPayment = queue.filter((o: Order) => o.status === "BillingCompleted").length;
-  const inProduction = all.length - queue.length;
+
+  const toggle = (id: number) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const partOnly = (data?.orders ?? []).filter((r) => r.stores_installed < r.store_count).length;
 
   return (
     <>
       <PageHeader
-        title="Billing Queue"
-        description="Orders awaiting an invoice or a payment."
-        crumbs={[{ label: "Accountant" }, { label: "Billing" }]}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {inProduction > 0 && (
-              <div className="rounded-xl border bg-muted/40 px-4 py-2 text-sm">
-                <span className="text-muted-foreground">In production:</span>{" "}
-                <span className="font-semibold">{inProduction}</span>
-              </div>
-            )}
-            {awaitingPayment > 0 && (
-              <div className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm">
-                <span className="text-muted-foreground">Awaiting payment:</span>{" "}
-                <span className="font-semibold text-primary">{awaitingPayment}</span>
-              </div>
-            )}
-            <div className="rounded-xl border bg-primary/5 px-4 py-2 text-sm">
-              <span className="text-muted-foreground">Queue value:</span>{" "}
-              <span className="font-semibold text-primary">{inr(total)}</span>
-            </div>
+        title="Request Bill"
+        description="Orders with installed work not yet billed. Open one to raise its bill, by store or as a partial bill by amount."
+        crumbs={[{ label: "Accountant" }, { label: "Request Bill" }]}
+      />
+      {isLoading ? (
+        <LoadingState label="Loading orders to bill…" />
+      ) : !data ? (
+        <ErrorState title="Couldn't load orders to bill" error={error} onRetry={() => refetch()} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+            <KpiCard label="Orders to bill" value={data.orders.length} icon={Receipt} accent="orange" />
+            <KpiCard label="Can be billed now" value={formatCurrency(data.total)} icon={IndianRupee} accent="primary" />
+            <KpiCard label="Part installed" value={partOnly} icon={Receipt} accent="info" />
           </div>
-        }
-      />
-      <div className="surface-panel mb-4 flex flex-wrap items-center gap-2 p-3 text-sm">
-        <BellRing className="h-4 w-4 text-primary" aria-hidden />
-        {pickedShown.length > 0 ? (
-          <>
-            <span className="font-medium">{pickedShown.length} selected</span>
-            <Button size="sm" onClick={() => remind.mutate(pickedShown.map((o: Order) => o.id))} disabled={remind.isPending}>
-              {remind.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <BellRing className="mr-1.5 h-4 w-4" aria-hidden />}
-              Remind {pickedShown.length === 1 ? "the CSM" : "their CSMs"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())} aria-label="Clear selection">
-              <X className="h-4 w-4" aria-hidden />
-            </Button>
-          </>
-        ) : (
-          <span className="text-muted-foreground">
-            Waiting on invoice details? Tick orders and remind their CSMs, or use Remind on one row. They get it in the app and by email.
-          </span>
-        )}
-      </div>
-      <OrdersTable
-        selection={{ selected: picked, onChange: setPicked, canSelect: canRemind }}
-        loading={isLoading}
-        error={error}
-        onRetry={() => refetch()}
-        orders={queue}
-        showCreator
-        rowLink={(o) =>
-          (o.store_count ?? o.stores?.length ?? 1) === 0
-            ? null
-            : { to: "/accountant/billing/$id", params: { id: String(o.id) } }
-        }
-        action={(o) => {
-          const remindButton = canRemind(o) ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 px-2 text-xs"
-              disabled={remind.isPending}
-              onClick={() => remind.mutate([o.id])}
-              title={`Remind ${o.creator_name ?? "the CSM"} to send the invoice details`}
-              aria-label={`Remind the CSM of ${o.order_no} to send invoice details`}
-            >
-              <BellRing className="mr-1 h-3.5 w-3.5" aria-hidden /> Remind
-            </Button>
-          ) : null;
-          // No stores means no items either: nothing to invoice until the CSM adds them.
-          if ((o.store_count ?? o.stores?.length ?? 1) === 0) {
-            return (
-              <span className="inline-flex items-center gap-1.5">
-                {remindButton}
-                <span
-                  title="The CSM has to add this order's line items before it can be invoiced."
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-400"
-                >
-                  <Store className="h-3.5 w-3.5" aria-hidden /> Needs line items
-                </span>
+
+          <div className="mt-6 flex flex-wrap items-center gap-2">
+            <div className="relative w-full max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Find an order, client or CSM"
+                className="h-9 pl-9"
+                aria-label="Find an order, client or CSM"
+              />
+            </div>
+            {picked.size > 0 ? (
+              <span className="inline-flex items-center gap-2 text-sm">
+                <span className="font-medium">{picked.size} selected</span>
+                <Button size="sm" onClick={() => remind.mutate([...picked])} disabled={remind.isPending}>
+                  {remind.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <BellRing className="mr-1.5 h-4 w-4" aria-hidden />}
+                  Remind {picked.size === 1 ? "the CSM" : "their CSMs"}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())} aria-label="Clear selection">
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
               </span>
-            );
-          }
-          const awaitingPay = o.status === "BillingCompleted";
-          return (
-            <span className="inline-flex items-center gap-1.5">
-            {remindButton}
-            <Link
-              to="/accountant/billing/$id"
-              params={{ id: String(o.id) }}
-              className={buttonVariants({ variant: awaitingPay ? "secondary" : "default", size: "sm", className: cn("rounded-lg", awaitingPay && "border border-primary/40") })}
-            >
-              {awaitingPay ? (
-                <><IndianRupee className="mr-1 h-3.5 w-3.5" /> Record Payment</>
-              ) : (
-                <><Receipt className="mr-1 h-3.5 w-3.5" /> Invoice Order</>
-              )}
-            </Link>
-            </span>
-          );
-        }}
-      />
+            ) : (
+              <span className="text-xs text-muted-foreground">Waiting on invoice details? Tick orders to remind their CSMs.</span>
+            )}
+          </div>
+
+          {rows.length === 0 ? (
+            <p className="mt-6 rounded-xl border p-8 text-center text-sm text-muted-foreground">
+              {query ? "No order matches." : "Nothing installed is waiting for a bill."}
+            </p>
+          ) : (
+            <div className="mt-4 overflow-hidden rounded-xl border">
+              <ScrollTable label="Orders to bill">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-orange-500/5">
+                      <th scope="col" className={cn(TH, "w-10")}><span className="sr-only">Pick</span></th>
+                      <th scope="col" className={cn(TH, "text-left")}>Order</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Client</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Installed</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Order value</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Billed</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Bill now</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
+                      <th scope="col" className={cn(TH, "text-right")}><span className="sr-only">Action</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r: ToBillRow) => (
+                      <LinkRow
+                        key={r.id}
+                        to="/accountant/billing/$id"
+                        params={{ id: String(r.id) }}
+                        className="border-b transition-colors last:border-0 hover:bg-orange-500/5"
+                      >
+                        <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
+                          <Checkbox
+                            checked={picked.has(r.id)}
+                            onCheckedChange={() => toggle(r.id)}
+                            disabled={r.csm_id == null}
+                            aria-label={`Pick ${r.order_no} to remind its CSM`}
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <Link
+                            to="/accountant/billing/$id"
+                            params={{ id: String(r.id) }}
+                            className="font-mono text-xs font-medium text-primary hover:underline"
+                          >
+                            {r.order_no}
+                          </Link>
+                          <CsmTag id={r.csm_id} name={r.csm_name} className="block" />
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">{r.client_name}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums">
+                          {r.stores_installed === r.store_count ? (
+                            <span className="text-success">All {r.store_count}</span>
+                          ) : (
+                            <span className="text-info">{r.stores_installed} of {r.store_count} stores</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums text-muted-foreground">{formatCurrency(r.order_value)}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums text-muted-foreground">{r.billed > 0 ? formatCurrency(r.billed) : "–"}</td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums text-orange-600 dark:text-orange-400">{formatCurrency(r.can_bill_now)}</td>
+                        <td className="px-4 py-2.5 text-right"><AgingBadge days={r.days_waiting} /></td>
+                        <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <Link
+                            to="/accountant/billing/$id"
+                            params={{ id: String(r.id) }}
+                            className={buttonVariants({ size: "sm", className: "rounded-lg" })}
+                          >
+                            <Receipt className="mr-1 h-3.5 w-3.5" aria-hidden /> Raise bill
+                          </Link>
+                        </td>
+                      </LinkRow>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollTable>
+            </div>
+          )}
+        </>
+      )}
     </>
   );
 }

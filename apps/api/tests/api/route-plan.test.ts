@@ -147,7 +147,7 @@ describe("nearby open orders", () => {
     const sameDistrict = await orderAt(near.name);
     const sameArea = await orderAt(home.name.toLowerCase());
     const elsewhere = await orderAt(far.name);
-    // Still printing, so no team can go yet: left out (owner, 2026-12-12).
+    // Still printing: listed, marked not ready, since a team may go before printing ends (2026-12-20).
     const printing = await orderAt(home.name, false);
 
     const res = await as(om).get(`/api/work-jobs/route-suggestions?order_id=${first.id}`);
@@ -158,13 +158,14 @@ describe("nearby open orders", () => {
     const ids = found.map((o) => o.id);
     expect(ids).not.toContain(first.id);
     expect(ids).not.toContain(elsewhere.id);
-    expect(ids).not.toContain(printing.id);
+    expect(ids).toContain(printing.id);
     expect(ids).toContain(sameArea.id);
     expect(ids).toContain(sameDistrict.id);
     expect(ids.indexOf(sameArea.id)).toBeLessThan(ids.indexOf(sameDistrict.id));
     const byId = new Map(found.map((o) => [o.id, o]));
     expect(byId.get(sameArea.id)).toMatchObject({ match: "area", ready: true });
     expect(byId.get(sameDistrict.id)).toMatchObject({ match: "district", ready: true });
+    expect(byId.get(printing.id)).toMatchObject({ match: "area", ready: false });
     expect(byId.get(sameArea.id)!.stores).toHaveLength(1);
 
     // Orders already on the plan are left out too.

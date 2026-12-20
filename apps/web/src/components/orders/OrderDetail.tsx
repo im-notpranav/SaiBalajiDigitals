@@ -15,8 +15,8 @@ import { toast } from "sonner";
 import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
-import type { Order, OrderItem, RemarkType } from "@sb-oms/shared-types";
-import { flagOrderItem, setItemLossRemark, markStoreInstalled, undoAutoInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
+import type { Order, OrderItem, OrderStore, RemarkType } from "@sb-oms/shared-types";
+import { flagOrderItem, setItemLossRemark, markStoreInstalled, markLineInstalled, rejectInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
@@ -43,10 +43,19 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   const isAdmin = userRole === "ADMIN";
   const isCreator = currentUserId != null && order.created_by === currentUserId;
-  /** Installation is the creator's hand-off to billing (or an admin's). */
-  const canInstall = order.status === "Active" && (isAdmin || (userRole === "CSM" && isCreator));
-  // An automatic installation (D18) can be taken back until the order's first bill.
-  const canUndoAuto = (isAdmin || (userRole === "CSM" && isCreator)) && (order.invoices ?? []).length === 0;
+  /**
+   * Installation, store by store or line by line (owner, 2026-12-20): the order's CSM, the
+   * Production Manager or an admin. Only installed stores bill.
+   */
+  const canInstall =
+    order.status === "Active" && (isAdmin || userRole === "OPERATION_MANAGER" || (userRole === "CSM" && isCreator));
+  /** The CSM sends an installation back, with a reason, until the store is on a bill. */
+  const canSendBack = order.status !== "Completed" && (isAdmin || (userRole === "CSM" && isCreator));
+  const [sendBack, setSendBack] = useState<{ storeId: number; label: string; itemId?: number } | null>(null);
+  const [storeQuery, setStoreQuery] = useState("");
+  const [storeLimit, setStoreLimit] = useState(25);
+  const storeOf = (item: OrderItem) => (order.stores ?? []).find((s: OrderStore) => s.id === item.order_store_id);
+
   /** Direct install, no printing (2026-12-13): the order's CSM, the Production Manager or an admin. */
   const canSetPrinting =
     order.status === "Active" && (isAdmin || userRole === "OPERATION_MANAGER" || (userRole === "CSM" && isCreator));
@@ -69,15 +78,31 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     }
   };
 
-  const handleUndoAutoInstall = async (storeId: number, storeName: string) => {
+  const handleInstallLine = async (item: OrderItem) => {
     setIsSubmitting(true);
     try {
-      await undoAutoInstall(order.id, storeId);
-      toast.success(`${storeName} is not installed any more`);
+      const res = await markLineInstalled(order.id, item.id!);
+      toast.success(res.store_installed ? `Line ${item.s_no} installed. The store is now installed.` : `Line ${item.s_no} installed`);
       refresh();
       queryClient.invalidateQueries({ queryKey: ["orders"] });
-    } catch (err: any) {
-      toast.error("Couldn't undo the installation", { description: friendlyError(err) });
+    } catch (err: unknown) {
+      toast.error("Couldn't mark installed", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSendBack = async (reason: string) => {
+    if (!sendBack) return;
+    setIsSubmitting(true);
+    try {
+      await rejectInstall(order.id, sendBack.storeId, reason, sendBack.itemId);
+      toast.success(`${sendBack.label} sent back. The Production Manager is told.`);
+      setSendBack(null);
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    } catch (err: unknown) {
+      toast.error("Couldn't send it back", { description: friendlyError(err) });
     } finally {
       setIsSubmitting(false);
     }
@@ -174,6 +199,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const invoiceById = new Map<number, any>((order.invoices ?? []).map((i: any) => [i.id, i]));
   /** Group under store headings only when the server sent stores carrying their items. */
   const grouped = stores.length > 0 && stores.some((s) => (s.items?.length ?? 0) > 0);
+  /** An order may hold 250 stores (2026-12-20): past 10, a search finds one. */
+  const STORE_PAGE = 25;
+  const searchable = stores.length > 10;
+  const term = storeQuery.trim().toLowerCase();
+  const matching = term
+    ? stores.filter((s) => `${s.s_no} ${s.store_name} ${s.location} ${s.po_number ?? ""}`.toLowerCase().includes(term))
+    : stores;
+  const shownStores = matching.slice(0, storeLimit);
 
   /** Flag and loss-remark badges for one item; shared by the phone list and the table. */
   const remarksFor = (item: OrderItem) => (
@@ -223,8 +256,42 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     </div>
   );
 
-  const actionsFor = (item: OrderItem) => (
+  const actionsFor = (item: OrderItem) => {
+    const store = storeOf(item);
+    return (
     <div className="flex items-center justify-end space-x-2">
+      {item.installed_at ? (
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-success" title={`Installed ${format(new Date(item.installed_at), "MMM d, yyyy")}`}>
+          <PackageCheck className="h-3.5 w-3.5" /> Installed
+        </span>
+      ) : (
+        canInstall &&
+        store &&
+        !store.installed_at && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 rounded-lg px-2 text-xs"
+            disabled={isSubmitting}
+            title="Mark this line installed. The store is installed when all its lines are."
+            onClick={() => handleInstallLine(item)}
+          >
+            Mark installed
+          </Button>
+        )
+      )}
+      {item.installed_at && canSendBack && store && store.invoice_id == null && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 rounded-lg px-2 text-xs text-orange-700 hover:text-orange-800 dark:text-orange-300"
+          disabled={isSubmitting}
+          title="Not installed after all: send this line back with a reason"
+          onClick={() => setSendBack({ storeId: store.id, itemId: item.id!, label: `Line ${item.s_no} of ${store.store_name}` })}
+        >
+          Send back
+        </Button>
+      )}
       {(userRole === "CSM" || userRole === "ADMIN") && (order.status === "Active" || order.status === "Installed") && (
         <FlagDialog
           item={item}
@@ -253,7 +320,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       )}
 
     </div>
-  );
+    );
+  };
 
   /** What the line is billed at once its remark is confirmed; proposals stay at the plain amount. */
   const billedAt = (item: OrderItem) =>
@@ -465,8 +533,22 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           )}
         </div>
 
+        {grouped && searchable && (
+          <div className="flex flex-wrap items-center gap-2 border-t px-6 py-3">
+            <Input
+              value={storeQuery}
+              onChange={(e) => { setStoreQuery(e.target.value); setStoreLimit(STORE_PAGE); }}
+              placeholder={`Find a store among ${stores.length}: name, area, PO or number`}
+              className="h-9 max-w-sm"
+              aria-label="Find a store"
+            />
+            <span className="text-xs text-muted-foreground">
+              {term ? `${matching.length} of ${stores.length} stores` : `${stores.length} stores`}
+            </span>
+          </div>
+        )}
         {grouped ? (
-          stores.map((store: any) => {
+          shownStores.map((store: any) => {
             const invoice = store.invoice_id != null ? invoiceById.get(store.invoice_id) : undefined;
             return (
               <div key={store.id} className="border-t">
@@ -504,6 +586,11 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         )}
                       </span>
                       {invoice && <span>Invoice {invoice.invoice_no}</span>}
+                      {!store.installed_at && store.install_reject_reason && (
+                        <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-800 dark:text-orange-200" title="The CSM sent the installation back">
+                          Sent back: {store.install_reject_reason}
+                        </span>
+                      )}
                       {store.no_printing && (
                         <span
                           className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:text-sky-300"
@@ -520,17 +607,6 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Store total</div>
                         <div className="font-semibold">{inr(store.total_amount)}</div>
                       </div>
-                    )}
-                    {canUndoAuto && store.installed_at && store.installed_auto && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="rounded-lg"
-                        disabled={isSubmitting}
-                        onClick={() => handleUndoAutoInstall(store.id, store.store_name)}
-                      >
-                        Undo install
-                      </Button>
                     )}
                     {canSetPrinting &&
                       !store.installed_at &&
@@ -549,6 +625,19 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                           onClick={() => handleStorePrinting(store.id, store.store_name, !store.no_printing)}
                         >
                           {store.no_printing ? "Needs printing" : "No printing needed"}
+                        </Button>
+                      )}
+                    {canSendBack &&
+                      store.invoice_id == null &&
+                      (store.items ?? []).some((i: OrderItem) => !!i.installed_at || !!store.installed_at) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="rounded-lg border-orange-300 text-orange-700 hover:bg-orange-50 dark:text-orange-300"
+                          disabled={isSubmitting}
+                          onClick={() => setSendBack({ storeId: store.id, label: store.store_name })}
+                        >
+                          Send back
                         </Button>
                       )}
                     {canInstall && !store.installed_at && (
@@ -570,6 +659,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           })
         ) : (
           <ItemsTable items={order.items ?? []} />
+        )}
+        {grouped && matching.length > shownStores.length && (
+          <div className="border-t px-6 py-3 text-center">
+            <Button variant="outline" size="sm" onClick={() => setStoreLimit((n) => n + STORE_PAGE)}>
+              Show {Math.min(STORE_PAGE, matching.length - shownStores.length)} more of {matching.length - shownStores.length} stores
+            </Button>
+          </div>
         )}
 
         {hasFinancials && (
@@ -602,6 +698,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         )}
       </motion.section>
 
+      <SendBackDialog
+        target={sendBack?.label ?? null}
+        isSubmitting={isSubmitting}
+        onClose={() => setSendBack(null)}
+        onSend={handleSendBack}
+      />
+
       {hasFinancials && <OrderBillingPanel order={order} userRole={userRole} />}
 
       {related}
@@ -622,6 +725,43 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         </motion.section>
       )}
     </div>
+  );
+}
+
+/** Why the installation is sent back: the Production Manager reads this. */
+function SendBackDialog({
+  target, isSubmitting, onClose, onSend,
+}: {
+  target: string | null;
+  isSubmitting: boolean;
+  onClose: () => void;
+  onSend: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  return (
+    <Dialog open={!!target} onOpenChange={(o) => { if (!o) { onClose(); setReason(""); } }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Send back: {target}</DialogTitle>
+        </DialogHeader>
+        <form
+          className="space-y-4 pt-2"
+          onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onSend(reason.trim()); }}
+        >
+          <p className="text-xs text-muted-foreground">
+            It stops being installed and cannot be billed until it is marked installed again. The Production Manager is told.
+          </p>
+          <div className="space-y-2">
+            <Label htmlFor="send-back-reason">What is wrong?</Label>
+            <Textarea id="send-back-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Flex not fixed at the second board" autoFocus />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={isSubmitting || !reason.trim()}>Send back</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -94,7 +94,7 @@ function ProdManagerDashboard() {
       key: "unassigned",
       tone: "info",
       title: `${n} ${n === 1 ? "item has" : "items have"} nobody assigned`,
-      detail: "Assign anything that needs production. An order with nothing assigned can go straight to billing.",
+      detail: "Assign anything that needs production. Lines with no printing can be marked direct install.",
       cta: "Assign work",
       to: "/prod-manager/assign",
       search: { filter: "unassigned" },

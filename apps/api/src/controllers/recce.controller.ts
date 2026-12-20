@@ -882,7 +882,8 @@ export async function importTasks(req: Request, res: Response) {
       prisma.client.findMany({ where: quotableClients(me), select: { id: true, name: true, short_name: true } }),
       prisma.area.findMany({ where: { is_active: true }, select: { name: true } }),
       prisma.user.findMany({
-        where: { is_active: true, deleted_at: null, OR: [{ role: "PASTER" }, { extra_roles: { has: "PASTER" } }] },
+        // A Helper takes recce tasks as a Paster does (2026-12-20).
+        where: { is_active: true, deleted_at: null, OR: [{ role: { in: ["PASTER", "HELPER"] } }, { extra_roles: { hasSome: ["PASTER", "HELPER"] } }] },
         select: { id: true, name: true, username: true, emp_code: true },
       }),
     ]);

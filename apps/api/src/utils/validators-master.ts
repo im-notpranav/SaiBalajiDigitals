@@ -88,6 +88,8 @@ export const clientEntrySchema = z.object({
   credit_days: z.number().int().min(0).max(365).optional(),
   /** A Sai Balaji Digitals company: every CSM manages its rate card. */
   is_house: z.boolean().optional(),
+  /** A cash customer: billed on the CASH series by itself once installed (2026-12-20). */
+  is_cash: z.boolean().optional(),
 });
 
 export const mediaEntrySchema = z.object({

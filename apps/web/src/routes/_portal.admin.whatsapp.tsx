@@ -51,7 +51,7 @@ function WhatsAppPage() {
       <PageHeader
         title="WhatsApp"
         description="Managed by the Admin."
-        crumbs={[{ label: "Automated System" }, { label: "WhatsApp" }]}
+        crumbs={[{ label: "Setup" }, { label: "WhatsApp" }]}
       />
     );
   }
@@ -61,7 +61,7 @@ function WhatsAppPage() {
       <PageHeader
         title="WhatsApp"
         description="Messages sent to staff through AskEva."
-        crumbs={[{ label: "Automated System" }, { label: "WhatsApp" }]}
+        crumbs={[{ label: "Setup" }, { label: "WhatsApp" }]}
       />
       {setup.data && <ModeBanner setup={setup.data} />}
       <Tabs defaultValue="log" className="mt-4">

@@ -188,22 +188,22 @@ export function firstStores(o: { ready?: boolean; stores: JobStore[] }): number[
 }
 
 /**
- * Why a job cannot go to these stores yet, or null when it can. A team is booked only once
- * printing is done (owner, 2026-12-12); the API refuses the same. No stores picked means the
- * whole order, so every store still to install must be printed.
+ * A warning when these stores are still printing, or null. A team may be booked before printing
+ * ends (owner, 2026-12-20; refused from 2026-12-12), but installation waits for it. No stores
+ * picked means the whole order.
  */
 export function printingBlock(order: { ready?: boolean; stores: JobStore[] } | null, storeIds: number[]): string | null {
   if (!order) return null;
   if (storeIds.length) {
     const waiting = order.stores.filter((s) => storeIds.includes(s.id) && s.ready === false);
     return waiting.length
-      ? `Printing is not finished at ${waiting.map((s) => s.store_name).join(", ")}.`
+      ? `Still printing at ${waiting.map((s) => s.store_name).join(", ")}. You can book the team now; installation waits for printing.`
       : null;
   }
   if (order.ready !== false) return null;
   return printedStoreIds(order).length
-    ? "Printing is not finished on every store. Tick the printed stores, or wait."
-    : "Printing is not finished on this order yet. Book the team once it is ready for install, or mark stores that need no printing as direct install.";
+    ? "Some stores are still printing. You can book the team now; installation waits for printing."
+    : "This order is still printing. You can book the team now; installation waits for printing.";
 }
 interface CodeRef {
   id: number;

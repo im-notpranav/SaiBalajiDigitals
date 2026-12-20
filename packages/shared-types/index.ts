@@ -81,6 +81,9 @@ export interface OrderItem {
   returned_reason?: string | null;
   returned_at?: string | null;
   returner?: { id: number; name: string } | null;
+  /** Lines are installed one by one (2026-12-20); the store is installed when all are. */
+  installed_at?: string | null;
+  installed_by?: number | null;
 }
 
 /** One physical store within an order, with its own items, PO, installation and invoice. */
@@ -95,6 +98,9 @@ export interface OrderStore {
   installed_at?: string | null;
   installed_by?: number | null;
   installer?: { id: number; name: string } | null;
+  /** The CSM sent the installation back, and why (2026-12-20). */
+  install_rejected_at?: string | null;
+  install_reject_reason?: string | null;
   /** The invoice this store was billed on; null until accounts raises one covering it. */
   invoice_id?: number | null;
   /** Direct install: its lines are fitted with no printing, so a team can go before production (2026-12-13). */

@@ -41,7 +41,7 @@ const UPLOAD_REMARK_LABELS = ["Reprint", "Sample", "Under Warranty", "Free of Co
 const EXPORT_ONLY_REMARKS = new Set(["revised", "extra amount", "extraamount", "less amount", "lessamount"]);
 
 const MAX_ROWS = 1000;
-const MAX_STORES = 50;
+const MAX_STORES = 250;
 const BLANK_TEMPLATE_ROWS = 200;
 
 /** Lower-case headings each column may go by. The company's file writes " Amount " with spaces. */

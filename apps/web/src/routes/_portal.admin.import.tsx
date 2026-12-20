@@ -15,7 +15,7 @@ function ImportPage() {
   if (!user?.is_super_admin) {
     return (
       <>
-        <PageHeader title="Bulk Import" crumbs={[{ label: "Automated System" }, { label: "Bulk Import" }]} />
+        <PageHeader title="Bulk Import" crumbs={[{ label: "Setup" }, { label: "Bulk Import" }]} />
         <div className="surface-panel p-8 flex items-center gap-3 text-muted-foreground">
           <ShieldAlert className="h-5 w-5 text-warning" />
           Only the super administrator can import orders.
@@ -29,7 +29,7 @@ function ImportPage() {
       <PageHeader
         title="Bulk Import"
         description="Create orders from a sheet and pick each CSM. Rows with names not in Master Library are left out."
-        crumbs={[{ label: "Automated System" }, { label: "Bulk Import" }]}
+        crumbs={[{ label: "Setup" }, { label: "Bulk Import" }]}
       />
       <BulkOrderUpload pickCsm ordersLink="/admin/orders" />
     </>

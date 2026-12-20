@@ -175,15 +175,19 @@ model User {
   workJobsFlagged      WorkJob[]             @relation("WorkJobFieldFlagger")
   workJobsSentBack     WorkJob[]             @relation("WorkJobSentBackBy")
   installedStores      OrderStore[]          @relation("StoreInstaller")
+  installedItems       OrderItem[]           @relation("ItemInstaller")
+  clientAccessAsked    ClientAccessRequest[] @relation("ClientAccessRequester")
+  clientAccessOwned    ClientAccessRequest[] @relation("ClientAccessOwner")
+  clientAccessDecided  ClientAccessRequest[] @relation("ClientAccessDecider")
   /// CLIENT logins only: the client whose orders they see.
   client_id            Int?
   client               Client?               @relation("ClientLogin", fields: [client_id], references: [id], onDelete: SetNull)
-
-  @@index([client_id])
   invoicePayments      Invoice[]             @relation("InvoicePaymentReceiver")
   csmCodes             CsmCode[]
   daySheetEntries      DaySheetEntry[]       @relation("DaySheetUser")
   usualVehicles        Vehicle[]             @relation("VehicleUsualDriver")
+  fuelFills            FuelFill[]            @relation("FuelFillDriver")
+  fuelFillsEntered     FuelFill[]            @relation("FuelFillEnteredBy")
   workJobsCreated      WorkJob[]             @relation("WorkJobCreator")
   workJobsStarted      WorkJob[]             @relation("WorkJobStarter")
   workJobsCompleted    WorkJob[]             @relation("WorkJobCompleter")
@@ -209,6 +213,49 @@ model User {
   reccesMade           Recce[]               @relation("RecceCreator")
   reccesLinked         Recce[]               @relation("RecceLinker")
   quotationsMade       Quotation[]           @relation("QuotationCreator")
+
+  @@index([client_id])
+}
+
+enum ClientAccessStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  USED
+  CANCELLED
+}
+
+/// CSM 2 asks for one order on CSM 1's client (owner, 2026-12-20). CSM 1 or an admin decides;
+/// an approval is used up by the one order it allows.
+model ClientAccessRequest {
+  id            Int                @id @default(autoincrement())
+  client_id     Int
+  client        Client             @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  requester_id  Int
+  requester     User               @relation("ClientAccessRequester", fields: [requester_id], references: [id], onDelete: Cascade)
+  /// The client's CSM when asked: the one who decides.
+  owner_id      Int?
+  owner         User?              @relation("ClientAccessOwner", fields: [owner_id], references: [id], onDelete: SetNull)
+  status        ClientAccessStatus @default(PENDING)
+  reason        String?
+  decided_by    Int?
+  decider       User?              @relation("ClientAccessDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  decision_note String?
+  used_order_id Int?
+  usedOrder     Order?             @relation("ClientAccessOrder", fields: [used_order_id], references: [id], onDelete: SetNull)
+  used_at       DateTime?
+  created_at    DateTime           @default(now())
+
+  @@index([requester_id, status])
+  @@index([owner_id, status])
+  @@index([client_id])
+}
+
+/// Cash bill numbers, one counter per financial year ("26-27"): CASH/26-27/0001.
+model CashInvoiceSequence {
+  fy_code     String @id
+  last_number Int    @default(0)
 }
 
 model OrderSequence {
@@ -276,6 +323,7 @@ model Order {
   @@index([status])
   @@index([created_by])
   @@index([created_at])
+  clientAccess        ClientAccessRequest[] @relation("ClientAccessOrder")
 }
 
 model OrderItem {
@@ -336,6 +384,10 @@ model OrderItem {
   returned_at             DateTime?
   returned_by             Int?
   returner                User?                 @relation("ItemReturner", fields: [returned_by], references: [id], onDelete: SetNull)
+  /// Lines are installed one by one (owner, 2026-12-20); the store is installed when all are.
+  installed_at            DateTime?
+  installed_by            Int?
+  itemInstaller           User?                 @relation("ItemInstaller", fields: [installed_by], references: [id], onDelete: SetNull)
 
   @@index([order_id])
   @@index([order_store_id])
@@ -361,6 +413,9 @@ model OrderStore {
   installed_auto         Boolean           @default(false)
   /// The CSM undid an auto-install; a job completed before this does not install it again.
   auto_install_undone_at DateTime?
+  /// The CSM sent the installation back (allowed until the bill is raised), and why.
+  install_rejected_at    DateTime?
+  install_reject_reason  String?
   /// Direct install (owner, 2026-12-13): the store's lines are fitted with no printing. A field
   /// team can be booked on it at once, and its lines stay out of the printing queue.
   no_printing            Boolean           @default(false)
@@ -436,6 +491,8 @@ model Invoice {
   payment_received_at  DateTime?
   payment_received_by  Int?
   paymentReceiver      User?        @relation("InvoicePaymentReceiver", fields: [payment_received_by], references: [id], onDelete: SetNull)
+  /// Raised by the system for a cash customer when the order was installed (2026-12-20).
+  is_cash              Boolean      @default(false)
   stores               OrderStore[]
   created_at           DateTime     @default(now())
   updated_at           DateTime     @updatedAt
@@ -594,36 +651,39 @@ model EmailRecipient {
 
 /// Master Library: only the admin adds names. CSMs pick from the active ones.
 model Client {
-  id                  Int        @id @default(autoincrement())
-  name                String     @unique
+  id                  Int         @id @default(autoincrement())
+  name                String      @unique
   /// Tracking code, not used anywhere else. Optional until the business hands them out.
-  code                String?    @unique
+  code                String?     @unique
   /// Archived names stay on old orders but leave the pick-lists.
-  is_active           Boolean    @default(true)
-  created_at          DateTime   @default(now())
-  updated_at          DateTime   @default(now()) @updatedAt
+  is_active           Boolean     @default(true)
+  created_at          DateTime    @default(now())
+  updated_at          DateTime    @default(now()) @updatedAt
   rateCards           RateCard[]
+  accessRequests      ClientAccessRequest[]
   short_name          String?
   contact_person      String?
   contact_number      String?
   email               String?
   /// More addresses for the client, comma separated, copied on mails to it (2026-12-20).
   cc_emails           String?
+  /// A cash customer: its order is billed by itself on the CASH series when installed (2026-12-20).
+  is_cash             Boolean     @default(false)
   /// The CSM the client sheet names. Information only: an order's CSM is whoever raised it.
   csm_name            String?
   /// New order numbers stop for this client while an order is open too long or a bill is unpaid too long.
-  block_orders        Boolean    @default(true)
+  block_orders        Boolean     @default(true)
   /// An order not closed this many days after its order date blocks new ones.
-  pending_block_days  Int        @default(90)
+  pending_block_days  Int         @default(90)
   /// An invoice unpaid this many days after its billing date blocks new orders.
-  payment_block_days  Int        @default(120)
+  payment_block_days  Int         @default(120)
   /// The CSM who owns the client: only they, the backup CSM and admins open its orders.
   /// Empty means any CSM may (house clients such as "Sai Balaji Digitals"). Set 2026-12-11.
   csm_user_id         Int?
-  csmUser             User?      @relation("ClientCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
+  csmUser             User?       @relation("ClientCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
   /// Optional second CSM who may also open orders for the client.
   backup_csm_user_id  Int?
-  backupCsm           User?      @relation("ClientBackupCsm", fields: [backup_csm_user_id], references: [id], onDelete: SetNull)
+  backupCsm           User?       @relation("ClientBackupCsm", fields: [backup_csm_user_id], references: [id], onDelete: SetNull)
   /// Admin release of the hold: new orders allowed while on hold, for this many orders and/or
   /// until this date. Both empty means no release. Each order opened under it takes one.
   hold_release_orders Int?
@@ -632,15 +692,15 @@ model Client {
   hold_release_by     Int?
   hold_release_at     DateTime?
   /// The client's own logins (role CLIENT).
-  logins              User[]     @relation("ClientLogin")
+  logins              User[]      @relation("ClientLogin")
   /// Days after the billing date a bill falls due; past that, unpaid, it is overdue (D15).
-  credit_days         Int        @default(30)
+  credit_days         Int         @default(30)
   /// Billing address and GSTIN. Required for clients added from 2026-12-14; older ones may lack them.
   address             String?
   gstin               String?
   /// A Sai Balaji Digitals company: every CSM may manage its rate card. Any other client
   /// without a CSM waits for the admin to assign one (rate cards stay the admin's until then).
-  is_house            Boolean    @default(false)
+  is_house            Boolean     @default(false)
   recces              Recce[]
   quotations          Quotation[]
 
@@ -798,10 +858,34 @@ model Vehicle {
   notes           String?
   is_active       Boolean   @default(true)
   workJobs        WorkJob[]
+  fuelFills       FuelFill[]
   created_at      DateTime  @default(now())
   updated_at      DateTime  @updatedAt
 
   @@index([usual_driver_id])
+}
+
+/// One fuel fill entered by a driver (2026-12-20). Mileage is not stored: it is worked out from
+/// the fills of a vehicle in odometer order by the full-tank method (utils/fuel.ts).
+model FuelFill {
+  id          Int      @id @default(autoincrement())
+  vehicle_id  Int
+  vehicle     Vehicle  @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+  driver_id   Int?
+  driver      User?    @relation("FuelFillDriver", fields: [driver_id], references: [id], onDelete: SetNull)
+  filled_on   DateTime @db.Date
+  odometer_km Int
+  litres      Decimal  @db.Decimal(8, 2)
+  amount      Decimal  @db.Decimal(10, 2)
+  /// A part fill's litres count toward the next full fill's mileage.
+  full_tank   Boolean  @default(true)
+  notes       String?
+  created_by  Int?
+  enteredBy   User?    @relation("FuelFillEnteredBy", fields: [created_by], references: [id], onDelete: SetNull)
+  created_at  DateTime @default(now())
+
+  @@index([vehicle_id, odometer_km])
+  @@index([driver_id, filled_on])
 }
 
 /// One field job: a team sent to work on an order over one or more days. Replaces a row

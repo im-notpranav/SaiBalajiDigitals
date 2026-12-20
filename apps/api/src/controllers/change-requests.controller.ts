@@ -245,7 +245,7 @@ function checkCombinable(target: OrderForRequest, other: OrderForRequest) {
   if (other.status === "Completed" || target.status === "Completed") throw new HttpError(409, "Closed orders cannot be combined.");
   if (other.merged_into_id) throw new HttpError(409, `${other.order_no} was already merged into ${other.merged_into_no}.`);
   if (other.invoices.length || target.invoices.length) throw new HttpError(409, "An order with an invoice cannot be combined.");
-  if (target.stores.length + other.stores.length > 50) throw new HttpError(409, "Together the orders would have more than 50 stores.");
+  if (target.stores.length + other.stores.length > 250) throw new HttpError(409, "Together the orders would have more than 250 stores.");
 }
 
 /** GET /api/orders/:id/change-requests — every request on the order, newest first. */

@@ -1,7 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { OverdueBillsPage } from "@/components/billing/OverdueBillsPage";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** Overdue is a view of Requested Bills since 2026-12-20; old links land there. */
 export const Route = createFileRoute("/_portal/accountant/overdue")({
-  head: () => ({ meta: [{ title: "Overdue Bills — SBD CRM" }] }),
-  component: () => <OverdueBillsPage crumbs={[{ label: "Accountant" }, { label: "Overdue" }]} />,
+  beforeLoad: () => {
+    throw redirect({ to: "/accountant/bills", search: { view: "overdue" } });
+  },
 });

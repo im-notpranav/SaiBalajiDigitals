@@ -17,7 +17,7 @@ function AdminReports() {
       onSearch={(search) => navigate({ search, replace: true })}
       title="Reports"
       description="Orders, money, people, field work, payment requests and the Master Library, for any dates."
-      crumbs={[{ label: "Automated System" }, { label: "Reports" }]}
+      crumbs={[{ label: "Reports" }, { label: "Reports" }]}
       orderLink={(id) => ({ to: "/admin/orders/$id", params: { id: String(id) } })}
     />
   );
