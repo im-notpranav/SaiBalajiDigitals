@@ -45,7 +45,8 @@ export function useSeenWhileShown(shown: Notification[], active = true) {
 
   useEffect(() => {
     if (!active) {
-      setFresh(new Set());
+      // Keep the same Set when already empty: a new one each run would render forever.
+      setFresh((prev) => (prev.size ? new Set() : prev));
       return;
     }
     const unseen = shown.filter((n) => !n.read && !sent.current.has(String(n.id)));
@@ -65,7 +66,9 @@ export function useSeenWhileShown(shown: Notification[], active = true) {
 
 /** New ones first, then the rest, each newest first. */
 export function newFirst(list: Notification[], isNew: (n: Notification) => boolean) {
-  return [...list].sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || b.created_at.localeCompare(a.created_at));
+  return [...list].sort(
+    (a, b) => Number(isNew(b)) - Number(isNew(a)) || b.created_at.localeCompare(a.created_at),
+  );
 }
 
 /** "New", "Today", "Yesterday" or "Earlier". */
@@ -78,10 +81,17 @@ export function groupOf(n: Notification, isNew: boolean): string {
 }
 
 /** An icon for what the notification is about, coloured by how it went. */
-export function NotificationIcon({ n, className = "h-4 w-4" }: { n: Notification; className?: string }) {
+export function NotificationIcon({
+  n,
+  className = "h-4 w-4",
+}: {
+  n: Notification;
+  className?: string;
+}) {
   const kind = (n.link ?? (n.order_id ? "order" : "")).replace(/^\//, "").split(/[/?]/)[0] ?? "";
   const path = n.link ?? "";
-  const tone = n.kind === "success" ? "text-success" : n.kind === "warning" ? "text-warning" : "text-info";
+  const tone =
+    n.kind === "success" ? "text-success" : n.kind === "warning" ? "text-warning" : "text-info";
   const cls = `${className} ${tone}`;
   if (kind === "rates" || path.includes("rate-cards")) return <Tags className={cls} />;
   if (kind === "review" || kind === "reviews") return <ClipboardCheck className={cls} />;

@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
 import { toast } from "sonner";
@@ -19,9 +19,19 @@ import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store"
 import { friendlyError } from "@/lib/friendly-error";
 import { markAllNotificationsRead } from "@/api/notifications";
 import type { Notification } from "@sb-oms/shared-types";
-import { NotificationIcon, newFirst, useNotifications, useSeenWhileShown } from "@/components/notifications/notification-ui";
+import {
+  NotificationIcon,
+  newFirst,
+  useNotifications,
+  useSeenWhileShown,
+} from "@/components/notifications/notification-ui";
 import { photoSrc } from "@/api/users";
-import { notificationHref, notificationLinkLabel, notificationsPath, useOpenNotification } from "@/lib/use-order-nav";
+import {
+  notificationHref,
+  notificationLinkLabel,
+  notificationsPath,
+  useOpenNotification,
+} from "@/lib/use-order-nav";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { roleLabel } from "@/lib/constants";
@@ -56,11 +66,18 @@ export function TopHeader() {
   // 2026-12-20), but keeps its New look and its place until the bell closes.
   const [bellOpen, setBellOpen] = useState(false);
   const [bellIds, setBellIds] = useState<string[]>([]);
-  const byId = new Map(notifications.map((n) => [String(n.id), n]));
-  const bellList = bellIds.map((id) => byId.get(id)).filter((n): n is Notification => !!n);
+  const bellList = useMemo(() => {
+    const byId = new Map(notifications.map((n) => [String(n.id), n]));
+    return bellIds.map((id) => byId.get(id)).filter((n): n is Notification => !!n);
+  }, [notifications, bellIds]);
   const isNewInBell = useSeenWhileShown(bellList, bellOpen);
   const onBellOpen = (open: boolean) => {
-    if (open) setBellIds(newFirst(notifications, (n) => !n.read).slice(0, 6).map((n) => String(n.id)));
+    if (open)
+      setBellIds(
+        newFirst(notifications, (n) => !n.read)
+          .slice(0, 6)
+          .map((n) => String(n.id)),
+      );
     setBellOpen(open);
   };
 
@@ -89,7 +106,11 @@ export function TopHeader() {
   const handleSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       const q = e.currentTarget.value;
-      if (user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER" || user?.role === "OPERATIONS_HEAD") {
+      if (
+        user?.role === "ADMIN" ||
+        user?.role === "OPERATION_MANAGER" ||
+        user?.role === "OPERATIONS_HEAD"
+      ) {
         navigate({ to: "/admin/orders", search: { q } as any });
       } else if (user?.role === "ACCOUNTS") {
         navigate({ to: "/accountant/orders", search: { q } as any });
@@ -112,7 +133,11 @@ export function TopHeader() {
       </Link>
 
       {/* Order search: only roles whose portal has an orders list to land on. */}
-      {(user?.role === "ADMIN" || user?.role === "OPERATION_MANAGER" || user?.role === "OPERATIONS_HEAD" || user?.role === "ACCOUNTS" || user?.role === "CSM") && (
+      {(user?.role === "ADMIN" ||
+        user?.role === "OPERATION_MANAGER" ||
+        user?.role === "OPERATIONS_HEAD" ||
+        user?.role === "ACCOUNTS" ||
+        user?.role === "CSM") && (
         <div className="relative hidden max-w-md flex-1 md:block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -158,7 +183,11 @@ export function TopHeader() {
               )}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" collisionPadding={8} className="w-[min(20rem,calc(100vw-1rem))]">
+          <DropdownMenuContent
+            align="end"
+            collisionPadding={8}
+            className="w-[min(20rem,calc(100vw-1rem))]"
+          >
             <DropdownMenuLabel className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
                 Notifications
@@ -181,26 +210,42 @@ export function TopHeader() {
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             {notifications.length === 0 && (
-              <div className="px-2 py-6 text-center text-xs text-muted-foreground">You're all caught up!</div>
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                You're all caught up!
+              </div>
             )}
             {bellList.map((n) => {
               const href = notificationHref(user?.role, n);
               const fresh = isNewInBell(n);
               return (
-              <DropdownMenuItem
-                key={n.id}
-                onSelect={() => openNotification(n)}
-                className={cn("flex-col items-start gap-1 py-3", href && "cursor-pointer", fresh ? "bg-primary/5" : "opacity-75")}
-              >
-                <div className="flex w-full items-center gap-2">
-                  <NotificationIcon n={n} className="h-3.5 w-3.5 shrink-0" />
-                  <span className={cn("line-clamp-1", fresh ? "font-semibold" : "font-medium")}>{n.title}</span>
-                  {fresh && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-primary" />}
-                  <span className="ml-auto text-[10px] text-muted-foreground">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</span>
-                </div>
-                <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>
-                {href ? <span className="text-[11px] font-medium text-primary">{notificationLinkLabel(n, href, user?.role)}</span> : null}
-              </DropdownMenuItem>
+                <DropdownMenuItem
+                  key={n.id}
+                  onSelect={() => openNotification(n)}
+                  className={cn(
+                    "flex-col items-start gap-1 py-3",
+                    href && "cursor-pointer",
+                    fresh ? "bg-primary/5" : "opacity-75",
+                  )}
+                >
+                  <div className="flex w-full items-center gap-2">
+                    <NotificationIcon n={n} className="h-3.5 w-3.5 shrink-0" />
+                    <span className={cn("line-clamp-1", fresh ? "font-semibold" : "font-medium")}>
+                      {n.title}
+                    </span>
+                    {fresh && (
+                      <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+                    )}
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
+                    </span>
+                  </div>
+                  <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>
+                  {href ? (
+                    <span className="text-[11px] font-medium text-primary">
+                      {notificationLinkLabel(n, href, user?.role)}
+                    </span>
+                  ) : null}
+                </DropdownMenuItem>
               );
             })}
             {user && (
@@ -226,7 +271,9 @@ export function TopHeader() {
             >
               <Avatar className="h-8 w-8">
                 {/* The admin's picture of them; initials until it loads, or when there is none. */}
-                {user?.photo_url && <AvatarImage src={photoSrc(user.photo_url)} alt="" className="object-cover" />}
+                {user?.photo_url && (
+                  <AvatarImage src={photoSrc(user.photo_url)} alt="" className="object-cover" />
+                )}
                 <AvatarFallback className="bg-gradient-to-br from-primary to-primary-deep text-xs font-bold text-primary-foreground">
                   {user?.name?.slice(0, 2).toUpperCase()}
                 </AvatarFallback>
@@ -246,7 +293,9 @@ export function TopHeader() {
             <DropdownMenuSeparator />
             {otherRoles.length > 0 && (
               <>
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Switch role</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  Switch role
+                </DropdownMenuLabel>
                 {otherRoles.map((r) => (
                   <DropdownMenuItem key={r} onClick={() => handleSwitch(r)}>
                     <Repeat className="mr-2 h-4 w-4" /> {roleLabel(r)}
@@ -255,14 +304,15 @@ export function TopHeader() {
                 <DropdownMenuSeparator />
               </>
             )}
-            <DropdownMenuItem
-              onClick={() => navigate({ to: "/profile" })}
-            >
+            <DropdownMenuItem onClick={() => navigate({ to: "/profile" })}>
               <User className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
             {install.menuItem}
             <PushMenuItem />
-            <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
+            <DropdownMenuItem
+              onClick={handleLogout}
+              className="text-destructive focus:text-destructive"
+            >
               <LogOut className="mr-2 h-4 w-4" /> Sign out
             </DropdownMenuItem>
           </DropdownMenuContent>

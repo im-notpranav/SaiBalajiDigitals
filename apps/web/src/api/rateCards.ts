@@ -56,13 +56,20 @@ export const fetchRateCards = (params: { client?: string; status?: RateCardStatu
   return apiFetch<{ rates: RateCard[] }>(`${BASE}${s ? `?${s}` : ""}`);
 };
 
-export const fetchRateCardClients = () => apiFetch<{ clients: RateCardClient[] }>(`${BASE}/clients`);
+export const fetchRateCardClients = () =>
+  apiFetch<{ clients: RateCardClient[] }>(`${BASE}/clients`);
 
 export const approveRateBatch = (batch: string) =>
-  apiFetch<{ ok: true; rates: number; replaced: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/approve`, { method: "POST", data: {} });
+  apiFetch<{ ok: true; rates: number; replaced: number }>(
+    `${BASE}/batches/${encodeURIComponent(batch)}/approve`,
+    { method: "POST", data: {} },
+  );
 
 export const rejectRateBatch = (batch: string, note: string) =>
-  apiFetch<{ ok: true; rates: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/reject`, { method: "POST", data: { note } });
+  apiFetch<{ ok: true; rates: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/reject`, {
+    method: "POST",
+    data: { note },
+  });
 
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 
@@ -72,13 +79,23 @@ export const lookupRates = (client: string, date?: string) =>
     `${BASE}/lookup?client=${encodeURIComponent(client)}${date ? `&date=${date}` : ""}`,
   );
 
-export const createRateCard = (data: { client_name: string; media: string; rate: number; effective_from?: string; note?: string | null }) =>
-  apiFetch<{ rate: RateCard }>(BASE, { method: "POST", data });
+export const createRateCard = (data: {
+  client_name: string;
+  media: string;
+  rate: number;
+  effective_from?: string;
+  note?: string | null;
+}) =>
+  /** live: false when it joined the client's card waiting for the admin. */
+  apiFetch<{ rate: RateCard; live?: boolean }>(BASE, { method: "POST", data });
 
-export const updateRateCard = (id: number, data: { rate?: number; effective_from?: string; note?: string | null }) =>
-  apiFetch<{ rate: RateCard }>(`${BASE}/${id}`, { method: "PATCH", data });
+export const updateRateCard = (
+  id: number,
+  data: { rate?: number; effective_from?: string; note?: string | null },
+) => apiFetch<{ rate: RateCard }>(`${BASE}/${id}`, { method: "PATCH", data });
 
-export const deleteRateCard = (id: number) => apiFetch<{ ok: true }>(`${BASE}/${id}`, { method: "DELETE" });
+export const deleteRateCard = (id: number) =>
+  apiFetch<{ ok: true }>(`${BASE}/${id}`, { method: "DELETE" });
 
 export const approveRateCard = (id: number, data: { rate?: number; note?: string | null } = {}) =>
   apiFetch<{ rate: RateCard }>(`${BASE}/${id}/approve`, { method: "POST", data });
@@ -96,3 +113,67 @@ export const importRateCards = async (file: File, preview: boolean) =>
       headers: { "Content-Type": "application/octet-stream" },
     })
   ).data;
+
+/** One client's card waiting for the admin, approved or rejected as one item (2026-12-20). */
+export interface WaitingCard {
+  client: {
+    id: number;
+    name: string;
+    short_name: string | null;
+    csm: { id: number; name: string } | null;
+  };
+  /** The client already has a live card: approving an upload replaces it. */
+  replaces_live: boolean;
+  is_upload: boolean;
+  by: { id: number; name: string }[];
+  since: string;
+  rates: {
+    id: number;
+    media: string;
+    rate: number;
+    current: number | null;
+    change_pct: number | null;
+    effective_from: string;
+    note: string | null;
+    by: string | null;
+  }[];
+  /** Live rates an uploaded card leaves out; they stop once it is approved. */
+  dropped: { media: string; rate: number }[];
+}
+
+/** A CSM's rate change that went live without approval; the admin may undo it. */
+export interface LiveChange {
+  id: number;
+  client: { id: number; name: string };
+  media: string;
+  rate: number;
+  was: number | null;
+  effective_from: string;
+  by: string | null;
+  at: string;
+  note: string | null;
+  undone: boolean;
+}
+
+export const fetchWaitingCards = () => apiFetch<{ cards: WaitingCard[] }>(`${BASE}/waiting`);
+
+export const approveWaitingCard = (
+  clientId: number,
+  data: { leave_out?: number[]; rates?: { id: number; rate: number }[]; note?: string | null },
+) =>
+  apiFetch<{ approved: number; left_out: number; changed: number }>(
+    `${BASE}/clients/${clientId}/approve`,
+    { method: "POST", data },
+  );
+
+export const rejectWaitingCard = (clientId: number, note: string) =>
+  apiFetch<{ rejected: number }>(`${BASE}/clients/${clientId}/reject`, {
+    method: "POST",
+    data: { note },
+  });
+
+export const fetchLiveChanges = (days = 7) =>
+  apiFetch<{ changes: LiveChange[] }>(`${BASE}/changes?days=${days}`);
+
+export const undoLiveChange = (id: number) =>
+  apiFetch<{ rate: RateCard }>(`${BASE}/${id}/undo`, { method: "POST", data: {} });

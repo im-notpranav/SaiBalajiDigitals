@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { notifyRole } from "../services/notifications.service";
 import { recomputeOrderStatus } from "./order-derive";
+import { hasLiveCard, noticeCardWaiting, waitingCount } from "./rate-card-approval";
 
 /**
  * Rate cards: the agreed rate for one client and one line item, from a date. The order form
@@ -18,7 +18,9 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 
 /** The day (in India) of a moment, or a YYYY-MM-DD as is, as the DATE column stores it. */
 export const dayOf = (d: Date | string) =>
-  new Date(`${(typeof d === "string" ? d : new Date(d.getTime() + IST_OFFSET_MS).toISOString()).slice(0, 10)}T00:00:00.000Z`);
+  new Date(
+    `${(typeof d === "string" ? d : new Date(d.getTime() + IST_OFFSET_MS).toISOString()).slice(0, 10)}T00:00:00.000Z`,
+  );
 
 /**
  * The active rate per line item for one client on one day, keyed by the line item's name in
@@ -34,10 +36,19 @@ export async function cardRatesFor(clientName: string, on: Date | string = new D
     include: { media: { select: { name: true } } },
     orderBy: [{ effective_from: "desc" }, { id: "desc" }],
   });
-  const rates = new Map<string, { media: string; rate: number; effective_from: Date; id: number }>();
+  const rates = new Map<
+    string,
+    { media: string; rate: number; effective_from: Date; id: number }
+  >();
   for (const r of rows) {
     const key = r.media.name.toLowerCase();
-    if (!rates.has(key)) rates.set(key, { media: r.media.name, rate: Number(r.rate), effective_from: r.effective_from, id: r.id });
+    if (!rates.has(key))
+      rates.set(key, {
+        media: r.media.name,
+        rate: Number(r.rate),
+        effective_from: r.effective_from,
+        id: r.id,
+      });
   }
   return rates;
 }
@@ -56,7 +67,10 @@ interface Actor {
  */
 export function rateCardClientWhere(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
-  return { is_active: true, OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_house: true }] };
+  return {
+    is_active: true,
+    OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_house: true }],
+  };
 }
 
 /** True when this user manages the client's rate card (see rateCardClientWhere). */
@@ -89,8 +103,17 @@ export interface FiledRates {
  *    for that line item (`updateMedia`, 2026-12-14): an admin's goes live from today, a CSM's
  *    is filed PENDING for the admin. "This order only" (the default) files nothing.
  * Names not in the Master Library are skipped. Lines are never changed here.
+ *
+ * 2026-12-20 (owner): a client with no live card yet gets its first rates PENDING, as one new
+ * card for the admin to approve once. Once the client has a live card, a CSM who manages it
+ * changes it at once (no decider: it shows in the admin's daily summary, with an Undo).
  */
-export async function fileRateCards(orderId: number, user: Actor, itemIds?: number[], updateMedia: string[] = []): Promise<FiledRates> {
+export async function fileRateCards(
+  orderId: number,
+  user: Actor,
+  itemIds?: number[],
+  updateMedia: string[] = [],
+): Promise<FiledRates> {
   const none: FiledRates = { created: [], proposed: [], updated: [] };
   const wanted = new Set(updateMedia.map((m) => m.trim().toLowerCase()).filter(Boolean));
   const order = await prisma.order.findUnique({
@@ -103,7 +126,13 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
       is_lump_sum: true,
       items: {
         where: itemIds ? { id: { in: itemIds } } : {},
-        select: { id: true, s_no: true, media: true, rate: true, orderStore: { select: { s_no: true } } },
+        select: {
+          id: true,
+          s_no: true,
+          media: true,
+          rate: true,
+          orderStore: { select: { s_no: true } },
+        },
         orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }],
       },
     },
@@ -124,12 +153,18 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
   }
   if (firstByMedia.size === 0) return none;
   const media = await prisma.media.findMany({
-    where: { is_active: true, name: { in: [...firstByMedia.values()].map((i) => i.media.trim()), mode: "insensitive" } },
+    where: {
+      is_active: true,
+      name: { in: [...firstByMedia.values()].map((i) => i.media.trim()), mode: "insensitive" },
+    },
     select: { id: true, name: true },
   });
   const mediaOf = new Map(media.map((m) => [m.name.toLowerCase(), m]));
   const isAdmin = user.role === "ADMIN";
   const manages = await managesCard(prisma, user, client.id);
+  // Live at once: the admin's; a managing CSM's once the client has a live card.
+  const goesLive = isAdmin || (manages && (await hasLiveCard(prisma, client.id)));
+  const wasWaiting = (await waitingCount(prisma, client.id)) > 0;
   const out: FiledRates = { created: [], proposed: [], updated: [] };
 
   await prisma.$transaction(async (tx) => {
@@ -142,7 +177,9 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
       const current = card.get(key);
       if (!current) {
         // Any card at all for this pair (one starting later, say) means it is not new.
-        const any = await tx.rateCard.findFirst({ where: { client_id: client.id, media_id: m.id, status: { in: ["ACTIVE", "PENDING"] } } });
+        const any = await tx.rateCard.findFirst({
+          where: { client_id: client.id, media_id: m.id, status: { in: ["ACTIVE", "PENDING"] } },
+        });
         if (any) continue;
         await tx.rateCard.create({
           data: {
@@ -150,15 +187,15 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
             media_id: m.id,
             rate,
             effective_from: dayOf(order.date),
-            status: manages ? "ACTIVE" : "PENDING",
+            status: goesLive ? "ACTIVE" : "PENDING",
             note: `First rate, from ${where}`,
             created_by: user.id,
-            ...(manages ? { decided_by: user.id, decided_at: new Date() } : {}),
+            ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : {}),
           },
         });
-        if (manages) out.created.push({ media: m.name, rate });
+        if (goesLive) out.created.push({ media: m.name, rate });
         else out.proposed.push({ media: m.name, rate, card: null });
-      } else if (wanted.has(key) && isAdmin && Math.abs(current.rate - rate) >= 0.005) {
+      } else if (wanted.has(key) && goesLive && Math.abs(current.rate - rate) >= 0.005) {
         await tx.rateCard.create({
           data: {
             client_id: client.id,
@@ -168,13 +205,14 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
             status: "ACTIVE",
             note: `Updated from ${where}; was ${money(current.rate)}`,
             created_by: user.id,
-            decided_by: user.id,
-            decided_at: new Date(),
+            ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : {}),
           },
         });
         out.updated.push({ media: m.name, rate, card: current.rate });
       } else if (wanted.has(key) && Math.abs(current.rate - rate) >= 0.005) {
-        const waiting = await tx.rateCard.findFirst({ where: { client_id: client.id, media_id: m.id, status: "PENDING" } });
+        const waiting = await tx.rateCard.findFirst({
+          where: { client_id: client.id, media_id: m.id, status: "PENDING" },
+        });
         if (waiting) continue;
         await tx.rateCard.create({
           data: {
@@ -193,15 +231,12 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
   });
 
   if (out.proposed.length > 0) {
-    const list = out.proposed.map((p) => `${p.media} ${money(p.rate)} (${p.card == null ? "no card yet" : `card ${money(p.card)}`})`).join(", ");
-    await notifyRole(
-      "ADMIN",
-      `Rate card change asked: ${client.name}`,
-      `${user.name} billed ${order.order_no} at new rates: ${list}. Approve to use them on later orders.`,
-      "info",
-      null,
-      `rates/waiting/${encodeURIComponent(client.name)}`,
-    ).catch(() => {});
+    // One notice when the client's card starts waiting; later rates join it quietly.
+    const list = out.proposed.map((p) => `${p.media} ${money(p.rate)}`).join(", ");
+    const why = out.proposed.some((p) => p.card != null)
+      ? `${user.name} billed ${order.order_no} for ${client.name} at new rates: ${list}. Approve them once, as one card.`
+      : `${user.name} priced ${order.order_no} for ${client.name}, which has no rate card yet: ${list}. Approve the card once.`;
+    await noticeCardWaiting(client, user, wasWaiting, why);
   }
   return out;
 }
@@ -212,13 +247,19 @@ export async function approveRateChange(payload: RateChangePayload, admin: Actor
   if (ids.length === 0) return;
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
-    const lines = await tx.orderItem.findMany({ where: { id: { in: ids }, rate_requested: { not: null } } });
+    const lines = await tx.orderItem.findMany({
+      where: { id: { in: ids }, rate_requested: { not: null } },
+    });
     const orders = new Set<number>();
     for (const l of lines) {
       const rate = Number(l.rate_requested);
       await tx.orderItem.update({
         where: { id: l.id },
-        data: { rate, rate_requested: null, amount: Number((Number(l.total_sft) * rate).toFixed(2)) },
+        data: {
+          rate,
+          rate_requested: null,
+          amount: Number((Number(l.total_sft) * rate).toFixed(2)),
+        },
       });
       orders.add(l.order_id);
     }

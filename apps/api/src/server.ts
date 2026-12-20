@@ -6,6 +6,7 @@ import { initEmailService } from "./services/email.service";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
 import { startAutoInstall } from "./services/auto-install";
+import { startRateCardDigest } from "./services/rate-card-digest";
 import { startFyArchive } from "./services/fy-archive";
 import { startRecceWorker } from "./services/recce/job";
 import { installPushHook } from "./services/push.service";
@@ -19,6 +20,7 @@ app.listen(PORT, async () => {
   startWhatsAppSender();
   startPaymentReminders();
   startAutoInstall();
+  startRateCardDigest();
   startFyArchive();
   void startRecceWorker();
 });

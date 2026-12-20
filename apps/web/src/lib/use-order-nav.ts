@@ -5,12 +5,14 @@ import { markNotificationRead } from "@/api/notifications";
 import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 
 /** This person's page listing all their notifications. Every role's sits beside their home page. */
-export const notificationsPath = (role: UserRole) => roleHome[role].replace(/\/[^/]+$/, "/notifications");
+export const notificationsPath = (role: UserRole) =>
+  roleHome[role].replace(/\/[^/]+$/, "/notifications");
 
 /** The order page each role can open, if any. */
 function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "CSM") return `/employee/orders/${orderId}`;
-  if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD") return `/admin/orders/${orderId}`;
+  if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD")
+    return `/admin/orders/${orderId}`;
   if (role === "PRODUCTION") return `/production/orders/${orderId}`;
   if (role === "ACCOUNTS") return `/accountant/billing/${orderId}`;
   if (role === "PRODUCTION_MANAGER") return `/prod-manager/assign?order=${orderId}`;
@@ -32,7 +34,7 @@ function paymentsPage(role: UserRole): string | null {
  * /go/order/30) and what a notification stores: also "payments", "leave", "overtime" and
  * "library/requests". One link can reach many people, so the page is worked out per role.
  * Also (2026-12-20): "review/<source>/<id>" (one waiting request), "reviews" (the queue),
- * "rates/waiting/<client>" and "rates/card/<client>", and older notifications that stored a
+ * "rates/waiting/<client>", "rates/card/<client>", "rates/changes" (the admin's daily summary), and older notifications that stored a
  * page path ("/admin/rate-cards").
  */
 export function destinationFor(role: UserRole, link: string): string {
@@ -44,7 +46,12 @@ export function destinationFor(role: UserRole, link: string): string {
   const isAdminView = role === "ADMIN" || role === "OPERATIONS_HEAD";
 
   // A CSM's request waiting for the admin: that request's compare page.
-  if (kind === "review" && isAdminView && (a === "change" || a === "adjustment" || a === "line_remark") && id(b)) {
+  if (
+    kind === "review" &&
+    isAdminView &&
+    (a === "change" || a === "adjustment" || a === "line_remark") &&
+    id(b)
+  ) {
     return `/admin/change-requests/${a}/${b}`;
   }
   if ((kind === "review" || kind === "reviews") && isAdminView) return "/admin/change-requests";
@@ -53,7 +60,8 @@ export function destinationFor(role: UserRole, link: string): string {
     // The client's name may itself hold a "/" once decoded, so take the rest of the link.
     const rest = link.split("/").slice(2).join("/");
     const client = rest ? `&client=${encodeURIComponent(safeDecode(rest))}` : "";
-    if (isAdminView) return `/admin/rate-cards?view=${a === "card" ? "current" : "waiting"}${client}`;
+    if (isAdminView)
+      return `/admin/rate-cards?view=${a === "card" ? "current" : a === "changes" ? "changes" : "waiting"}${client}`;
     if (role === "CSM") return `/employee/rate-cards?view=current${client}`;
   }
 
@@ -113,8 +121,10 @@ const safeDecode = (s: string) => {
 /** A page path stored by older notifications: opened when it is in this person's portal. */
 function pathFor(role: UserRole, path: string): string {
   const [pathname] = path.split("?");
-  if (pathname === "/admin/rate-cards" && (role === "ADMIN" || role === "OPERATIONS_HEAD")) return "/admin/rate-cards?view=waiting";
-  if (pathname === "/employee/rate-cards" && role === "CSM") return "/employee/rate-cards?view=current";
+  if (pathname === "/admin/rate-cards" && (role === "ADMIN" || role === "OPERATIONS_HEAD"))
+    return "/admin/rate-cards?view=waiting";
+  if (pathname === "/employee/rate-cards" && role === "CSM")
+    return "/employee/rate-cards?view=current";
   const portal = roleHome[role].split("/")[1];
   return path.split("/")[1] === portal ? path : roleHome[role];
 }
@@ -134,7 +144,9 @@ const LEGACY_TITLES: [RegExp, string][] = [
 /** The link a notification carries; older ones name only an order, or nothing but a title. */
 const linkOf = (n: Pick<Notification, "link" | "order_id"> & { title?: string }) =>
   n.link ??
-  (n.order_id ? `order/${n.order_id}` : (LEGACY_TITLES.find(([re]) => re.test(n.title ?? ""))?.[1] ?? null));
+  (n.order_id
+    ? `order/${n.order_id}`
+    : (LEGACY_TITLES.find(([re]) => re.test(n.title ?? ""))?.[1] ?? null));
 
 /** Where clicking a notification goes for this person, or null when it leads nowhere. */
 export function notificationHref(
@@ -145,7 +157,8 @@ export function notificationHref(
   if (!role || !link) return null;
   const href = destinationFor(role, link);
   // A link this role cannot use (an admin's review, say) still opens the order it is about.
-  if (href === roleHome[role] && n.order_id && !link.startsWith("order/")) return destinationFor(role, `order/${n.order_id}`);
+  if (href === roleHome[role] && n.order_id && !link.startsWith("order/"))
+    return destinationFor(role, `order/${n.order_id}`);
   return href;
 }
 
@@ -160,13 +173,21 @@ export function notificationLinkLabel(
   if (kind === "order") return "View order →";
   if (kind === "pr") return "Open request →";
   if (kind === "payments") return "Open payment requests →";
-  if (kind === "job" || kind === "jobs") return href.includes("/orders") ? "View order →" : "Open jobs →";
+  if (kind === "job" || kind === "jobs")
+    return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "leave") return "Open leave →";
   if (kind === "overtime") return "Open overtime →";
   if (kind === "library") return "Open requests →";
-  if (kind === "review") return href.includes("/change-requests/") ? "Review request →" : "View order →";
-  if (kind === "reviews") return href.includes("/change-requests") ? "Open requests →" : "View order →";
-  if (kind === "rates") return href.includes("view=waiting") ? "Review rate card →" : "Open rate card →";
+  if (kind === "review")
+    return href.includes("/change-requests/") ? "Review request →" : "View order →";
+  if (kind === "reviews")
+    return href.includes("/change-requests") ? "Open requests →" : "View order →";
+  if (kind === "rates")
+    return href.includes("view=waiting")
+      ? "Review rate card →"
+      : href.includes("view=changes")
+        ? "See rate changes →"
+        : "Open rate card →";
   if (kind === "recces" || href.includes("/recce")) return "Open Recce →";
   if (href.includes("/rate-cards")) return "Open rate card →";
   if (href.includes("/lump-sum")) return "Open lump-sum →";

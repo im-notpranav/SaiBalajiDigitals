@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  approveCard,
   approveRateBatch,
   approveRateCard,
   createRateCard,
@@ -7,12 +8,16 @@ import {
   exportRateCards,
   importRateCards,
   listRateCardClients,
+  listLiveChanges,
   listRateCards,
+  listWaitingCards,
   lookupRates,
   rateCardCount,
   rateCardTemplate,
+  rejectCard,
   rejectRateBatch,
   rejectRateCard,
+  undoChange,
   updateRateCard,
 } from "../controllers/rate-cards.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -28,15 +33,26 @@ router.use(authenticate);
 // are money (D2).
 router.get("/", authorize("ADMIN", "CSM"), listRateCards);
 router.get("/clients", authorize("ADMIN", "CSM"), listRateCardClients);
+router.get("/waiting", authorize("ADMIN", "CSM"), listWaitingCards);
 router.get("/lookup", authorize("ADMIN", "CSM"), lookupRates);
 router.get("/export", authorize("ADMIN", "CSM"), exportRateCards);
 router.get("/template", authorize("ADMIN", "CSM"), rateCardTemplate);
-router.post("/import", authorize("ADMIN", "CSM"), rawUpload(5 * 1024 * 1024, "5 MB"), importRateCards);
+router.post(
+  "/import",
+  authorize("ADMIN", "CSM"),
+  rawUpload(5 * 1024 * 1024, "5 MB"),
+  importRateCards,
+);
 router.post("/", authorize("ADMIN", "CSM"), createRateCard);
 
 // Approving and editing are the admin's.
 router.use(authorize("ADMIN"));
 router.get("/count", cacheResponse(30_000, "role"), rateCardCount);
+// One approval per client card; CSMs' later changes are live and can be undone (2026-12-20).
+router.get("/changes", listLiveChanges);
+router.post("/clients/:clientId/approve", approveCard);
+router.post("/clients/:clientId/reject", rejectCard);
+router.post("/:id/undo", undoChange);
 router.post("/batches/:batch/approve", approveRateBatch);
 router.post("/batches/:batch/reject", rejectRateBatch);
 router.patch("/:id", updateRateCard);

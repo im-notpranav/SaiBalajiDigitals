@@ -14,7 +14,9 @@ beforeAll(async () => {
 
 const DAY = 24 * 60 * 60 * 1000;
 const note = (user_id: number, title: string, read: boolean, ageDays: number) =>
-  prisma.notification.create({ data: { user_id, title, body: "-", read, created_at: new Date(Date.now() - ageDays * DAY) } });
+  prisma.notification.create({
+    data: { user_id, title, body: "-", read, created_at: new Date(Date.now() - ageDays * DAY) },
+  });
 
 describe("GET /api/notifications", () => {
   it("lists unread first, then read, newest first; read ones older than 30 days drop off", async () => {
@@ -24,7 +26,11 @@ describe("GET /api/notifications", () => {
     await note(me.id, "stale read", true, 31);
     const res = await as(me).get("/api/notifications");
     expect(res.status).toBe(200);
-    expect(res.body.notifications.map((n: { title: string }) => n.title)).toEqual(["new unread", "old unread", "fresh read"]);
+    expect(res.body.notifications.map((n: { title: string }) => n.title)).toEqual([
+      "new unread",
+      "old unread",
+      "fresh read",
+    ]);
   });
 });
 
@@ -32,7 +38,13 @@ describe("PUT /api/notifications/read", () => {
   it("marks only the caller's own notifications as read", async () => {
     const mine = await note(me.id, uniq("mine "), false, 0);
     const theirs = await note(someoneElse.id, uniq("theirs "), false, 0);
-    expect((await as(me).put("/api/notifications/read").send({ ids: [mine.id, theirs.id] })).status).toBe(200);
+    expect(
+      (
+        await as(me)
+          .put("/api/notifications/read")
+          .send({ ids: [mine.id, theirs.id] })
+      ).status,
+    ).toBe(200);
     expect((await prisma.notification.findUnique({ where: { id: mine.id } }))?.read).toBe(true);
     expect((await prisma.notification.findUnique({ where: { id: theirs.id } }))?.read).toBe(false);
   });
@@ -48,8 +60,14 @@ describe("links to the exact item", () => {
     const client = uniq("Linked Rate Client ");
     await addMasters({ clients: [client] });
     await prisma.client.update({ where: { name: client }, data: { csm_user_id: me.id } });
-    expect((await as(me).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 30 })).status).toBe(201);
-    const sent = await prisma.notification.findFirst({ where: { user_id: admin.id, title: "Rate card asked" }, orderBy: { id: "desc" } });
+    expect(
+      (await as(me).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 30 }))
+        .status,
+    ).toBe(201);
+    const sent = await prisma.notification.findFirst({
+      where: { user_id: admin.id, title: `Rate card to approve: ${client}` },
+      orderBy: { id: "desc" },
+    });
     expect(sent?.link).toBe(`rates/waiting/${encodeURIComponent(client)}`);
   });
 });
