@@ -607,6 +607,8 @@ model Client {
   contact_person      String?
   contact_number      String?
   email               String?
+  /// More addresses for the client, comma separated, copied on mails to it (2026-12-20).
+  cc_emails           String?
   /// The CSM the client sheet names. Information only: an order's CSM is whoever raised it.
   csm_name            String?
   /// New order numbers stop for this client while an order is open too long or a bill is unpaid too long.

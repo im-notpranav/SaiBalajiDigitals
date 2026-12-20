@@ -16,7 +16,8 @@
     "db:seed:lists": "tsx prisma/seed-media-clients.ts",
     "db:seed:allocation": "tsx prisma/seed-allocation-masters.ts",
     "import:field-staff": "tsx prisma/import-field-staff.ts",
-    "import:masters": "tsx prisma/import-master-library.ts"
+    "import:masters": "tsx prisma/import-master-library.ts",
+    "import:clients": "tsx prisma/import-client-sheet.ts"
   },
   "dependencies": {
     "@fontsource/carlito": "^5.3.1",
