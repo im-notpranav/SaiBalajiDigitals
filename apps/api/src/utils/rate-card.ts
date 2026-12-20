@@ -200,7 +200,7 @@ export async function fileRateCards(orderId: number, user: Actor, itemIds?: numb
       `${user.name} billed ${order.order_no} at new rates: ${list}. Approve to use them on later orders.`,
       "info",
       null,
-      "/admin/rate-cards",
+      `rates/waiting/${encodeURIComponent(client.name)}`,
     ).catch(() => {});
   }
   return out;

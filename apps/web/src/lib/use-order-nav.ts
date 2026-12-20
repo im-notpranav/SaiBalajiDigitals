@@ -31,12 +31,31 @@ function paymentsPage(role: UserRole): string | null {
  * Links are the WhatsApp "Open in app" form (/go/pr/28, /go/job/12/30 for job 12 on order 30,
  * /go/order/30) and what a notification stores: also "payments", "leave", "overtime" and
  * "library/requests". One link can reach many people, so the page is worked out per role.
+ * Also (2026-12-20): "review/<source>/<id>" (one waiting request), "reviews" (the queue),
+ * "rates/waiting/<client>" and "rates/card/<client>", and older notifications that stored a
+ * page path ("/admin/rate-cards").
  */
 export function destinationFor(role: UserRole, link: string): string {
+  if (link.startsWith("/")) return pathFor(role, link);
   const [kind, a, b] = link.split("/");
   const id = (s?: string) => (s && /^\d+$/.test(s) ? s : null);
   const isField = FIELD_ROLES.includes(role);
   const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
+  const isAdminView = role === "ADMIN" || role === "OPERATIONS_HEAD";
+
+  // A CSM's request waiting for the admin: that request's compare page.
+  if (kind === "review" && isAdminView && (a === "change" || a === "adjustment" || a === "line_remark") && id(b)) {
+    return `/admin/change-requests/${a}/${b}`;
+  }
+  if ((kind === "review" || kind === "reviews") && isAdminView) return "/admin/change-requests";
+  // Rate cards: the admin's waiting list for that client; the CSM's card for that client.
+  if (kind === "rates") {
+    // The client's name may itself hold a "/" once decoded, so take the rest of the link.
+    const rest = link.split("/").slice(2).join("/");
+    const client = rest ? `&client=${encodeURIComponent(safeDecode(rest))}` : "";
+    if (isAdminView) return `/admin/rate-cards?view=${a === "card" ? "current" : "waiting"}${client}`;
+    if (role === "CSM") return `/employee/rate-cards?view=current${client}`;
+  }
 
   if (kind === "pr" && id(a)) {
     const page = paymentsPage(role);
@@ -83,6 +102,23 @@ export function destinationFor(role: UserRole, link: string): string {
   return roleHome[role];
 }
 
+const safeDecode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** A page path stored by older notifications: opened when it is in this person's portal. */
+function pathFor(role: UserRole, path: string): string {
+  const [pathname] = path.split("?");
+  if (pathname === "/admin/rate-cards" && (role === "ADMIN" || role === "OPERATIONS_HEAD")) return "/admin/rate-cards?view=waiting";
+  if (pathname === "/employee/rate-cards" && role === "CSM") return "/employee/rate-cards?view=current";
+  const portal = roleHome[role].split("/")[1];
+  return path.split("/")[1] === portal ? path : roleHome[role];
+}
+
 /**
  * Where notifications sent before links were stored lead, by their title. Only for those: a
  * notification with a link, or about an order, never gets here.
@@ -106,7 +142,11 @@ export function notificationHref(
   n: Pick<Notification, "link" | "order_id" | "title">,
 ): string | null {
   const link = linkOf(n);
-  return role && link ? destinationFor(role, link) : null;
+  if (!role || !link) return null;
+  const href = destinationFor(role, link);
+  // A link this role cannot use (an admin's review, say) still opens the order it is about.
+  if (href === roleHome[role] && n.order_id && !link.startsWith("order/")) return destinationFor(role, `order/${n.order_id}`);
+  return href;
 }
 
 /** The words on a notification's link, by what it opens. */
@@ -124,6 +164,13 @@ export function notificationLinkLabel(
   if (kind === "leave") return "Open leave →";
   if (kind === "overtime") return "Open overtime →";
   if (kind === "library") return "Open requests →";
+  if (kind === "review") return href.includes("/change-requests/") ? "Review request →" : "View order →";
+  if (kind === "reviews") return href.includes("/change-requests") ? "Open requests →" : "View order →";
+  if (kind === "rates") return href.includes("view=waiting") ? "Review rate card →" : "Open rate card →";
+  if (kind === "recces" || href.includes("/recce")) return "Open Recce →";
+  if (href.includes("/rate-cards")) return "Open rate card →";
+  if (href.includes("/lump-sum")) return "Open lump-sum →";
+  if (href.includes("/order-blocks")) return "Open holds →";
   return "Open →";
 }
 

@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Check, ChevronsUpDown, Download, FileSpreadsheet, Loader2, Pencil, Plus, Tags, Trash2, Upload, X } from "lucide-react";
@@ -59,8 +60,16 @@ interface WaitingBatch {
  */
 export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
   const qc = useQueryClient();
-  const [client, setClient] = useState("");
-  const [view, setView] = useState<View>("current");
+  // A notification opens the page on one client's card, or on what waits for approval.
+  const search = useSearch({ strict: false }) as { client?: unknown; view?: unknown };
+  const asView = (v: unknown): View | null => (v === "current" || v === "waiting" || v === "history" ? v : null);
+  const [client, setClient] = useState(() => (typeof search.client === "string" ? search.client : ""));
+  const [view, setView] = useState<View>(() => asView(search.view) ?? "current");
+  useEffect(() => {
+    if (typeof search.client === "string") setClient(search.client);
+    const v = asView(search.view);
+    if (v) setView(v);
+  }, [search.client, search.view]);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<RateCard | null>(null);
   const [deciding, setDeciding] = useState<{ rate: RateCard; action: "approve" | "reject" } | null>(null);

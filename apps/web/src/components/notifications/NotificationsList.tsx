@@ -1,36 +1,35 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Info, AlertTriangle, BellOff, Loader2 } from "lucide-react";
+import { Fragment, useMemo } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, BellOff, Loader2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { formatDistanceToNow } from "date-fns";
-import { fetchMyNotifications, markAllNotificationsRead } from "@/api/notifications";
+import { format, formatDistanceToNow, isToday } from "date-fns";
+import { markAllNotificationsRead } from "@/api/notifications";
 import { useAuth } from "@/lib/auth-store";
 import { PushBanner } from "./PushAlerts";
 import { notificationHref, notificationLinkLabel, useOpenNotification } from "@/lib/use-order-nav";
-
-function iconFor(kind: string) {
-  if (kind === "success") return <CheckCircle2 className="h-4 w-4 text-success" />;
-  if (kind === "warning") return <AlertTriangle className="h-4 w-4 text-warning" />;
-  return <Info className="h-4 w-4 text-info" />;
-}
+import { NotificationIcon, groupOf, newFirst, useNotifications, useSeenWhileShown } from "./notification-ui";
 
 interface NotificationsListProps {
   title?: string;
   crumbs?: { label: string }[];
 }
 
+/**
+ * Every notification this person has: new ones on top, then Today, Yesterday and Earlier. What
+ * is on screen counts as read (owner, 2026-12-20); it stays marked New until the page is left.
+ * Read ones are kept 30 days.
+ */
 export function NotificationsList({ title = "Notifications", crumbs = [{ label: "Notifications" }] }: NotificationsListProps) {
   const queryClient = useQueryClient();
   const openNotification = useOpenNotification();
   const { user } = useAuth();
 
-  const { data: notifications = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["notifications"],
-    queryFn: fetchMyNotifications,
-  });
-
+  const { data: notifications = [], isLoading, isError, error, refetch } = useNotifications();
+  const isNew = useSeenWhileShown(notifications);
+  const sorted = useMemo(() => newFirst(notifications, isNew), [notifications, isNew]);
 
   const markReadMutation = useMutation({
     mutationFn: markAllNotificationsRead,
@@ -46,6 +45,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
       <PageHeader
         title={title}
         crumbs={crumbs}
+        description="New ones are on top. What you see here counts as read; read ones are kept for 30 days."
         actions={
           <Button
             variant="outline"
@@ -65,7 +65,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
 
       <PushBanner placement="page" />
 
-      <div className="surface-panel divide-y min-h-[50vh]">
+      <div className="surface-panel min-h-[50vh] overflow-hidden">
         {isLoading ? (
           <LoadingState bare label="Loading notifications…" />
         ) : isError && notifications.length === 0 ? (
@@ -76,43 +76,59 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
             <p>You're all caught up!</p>
           </div>
         ) : (
-          notifications.map((n) => {
+          sorted.map((n, i) => {
+            const fresh = isNew(n);
+            const group = groupOf(n, fresh);
+            const startsGroup = i === 0 || groupOf(sorted[i - 1]!, isNew(sorted[i - 1]!)) !== group;
             const href = notificationHref(user?.role, n);
-            const clickable = !!href || !n.read;
+            const when = new Date(n.created_at);
             return (
-            <div
-              key={n.id}
-              role={clickable ? "button" : undefined}
-              tabIndex={clickable ? 0 : undefined}
-              onClick={() => openNotification(n)}
-              onKeyDown={(e) => { if (clickable && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openNotification(n); } }}
-              className={cn(
-                "flex items-start gap-3 p-4 transition",
-                !n.read && "bg-primary/5",
-                clickable && "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              )}
-            >
-              <div className="mt-0.5 rounded-lg border bg-card p-2">{iconFor(n.kind)}</div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <div className="truncate font-semibold">{n.title}</div>
-                  {!n.read && (
-                    <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                      New
-                    </span>
+              <Fragment key={n.id}>
+                {startsGroup && (
+                  <div
+                    className={cn(
+                      "sticky top-0 z-10 border-b bg-muted/70 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide backdrop-blur",
+                      group === "New" ? "text-primary" : "text-muted-foreground",
+                    )}
+                  >
+                    {group}
+                  </div>
+                )}
+                <div
+                  role={href ? "button" : undefined}
+                  tabIndex={href ? 0 : undefined}
+                  onClick={() => href && openNotification(n)}
+                  onKeyDown={(e) => {
+                    if (href && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      openNotification(n);
+                    }
+                  }}
+                  className={cn(
+                    "flex items-start gap-3 border-b p-4 transition last:border-b-0",
+                    fresh ? "bg-primary/5" : "opacity-80",
+                    href && "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   )}
-                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                    {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
-                  </span>
+                >
+                  <div className="relative mt-0.5 rounded-lg border bg-card p-2">
+                    <NotificationIcon n={n} />
+                    {fresh && <span aria-hidden className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-card" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <div className={cn("truncate", fresh ? "font-semibold" : "font-medium")}>{n.title}</div>
+                      {fresh && (
+                        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">New</span>
+                      )}
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground" title={format(when, "d MMM yyyy, h:mm a")}>
+                        {isToday(when) ? formatDistanceToNow(when, { addSuffix: true }) : format(when, "d MMM, h:mm a")}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-sm text-muted-foreground">{n.body}</p>
+                    {href && <p className="mt-1 text-xs font-medium text-primary">{notificationLinkLabel(n, href, user?.role)}</p>}
+                  </div>
                 </div>
-                <p className="mt-0.5 text-sm text-muted-foreground">{n.body}</p>
-                {href ? (
-                  <p className="mt-1 text-xs font-medium text-primary">{notificationLinkLabel(n, href, user?.role)}</p>
-                ) : !n.read ? (
-                  <p className="mt-1 text-xs text-muted-foreground">Click to mark as read</p>
-                ) : null}
-              </div>
-            </div>
+              </Fragment>
             );
           })
         )}

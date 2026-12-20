@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
@@ -17,7 +17,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
-import { fetchMyNotifications, markAllNotificationsRead } from "@/api/notifications";
+import { markAllNotificationsRead } from "@/api/notifications";
+import type { Notification } from "@sb-oms/shared-types";
+import { NotificationIcon, newFirst, useNotifications, useSeenWhileShown } from "@/components/notifications/notification-ui";
 import { photoSrc } from "@/api/users";
 import { notificationHref, notificationLinkLabel, notificationsPath, useOpenNotification } from "@/lib/use-order-nav";
 import { formatDistanceToNow } from "date-fns";
@@ -48,11 +50,19 @@ export function TopHeader() {
   const [dark, setDark] = useState(isDarkTheme);
   const openNotification = useOpenNotification();
   const install = useInstallApp();
-  const { data: notifications = [] } = useQuery({
-    queryKey: ["notifications"],
-    queryFn: fetchMyNotifications,
-  });
+  const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.read).length;
+  // The bell shows the newest unread first. What it shows counts as read once opened (owner,
+  // 2026-12-20), but keeps its New look and its place until the bell closes.
+  const [bellOpen, setBellOpen] = useState(false);
+  const [bellIds, setBellIds] = useState<string[]>([]);
+  const byId = new Map(notifications.map((n) => [String(n.id), n]));
+  const bellList = bellIds.map((id) => byId.get(id)).filter((n): n is Notification => !!n);
+  const isNewInBell = useSeenWhileShown(bellList, bellOpen);
+  const onBellOpen = (open: boolean) => {
+    if (open) setBellIds(newFirst(notifications, (n) => !n.read).slice(0, 6).map((n) => String(n.id)));
+    setBellOpen(open);
+  };
 
   const markAllRead = useMutation({
     mutationFn: markAllNotificationsRead,
@@ -129,7 +139,7 @@ export function TopHeader() {
           {dark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
         </Button>
 
-        <DropdownMenu>
+        <DropdownMenu open={bellOpen} onOpenChange={onBellOpen}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -173,24 +183,19 @@ export function TopHeader() {
             {notifications.length === 0 && (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">You're all caught up!</div>
             )}
-            {notifications.slice(0, 5).map((n) => {
+            {bellList.map((n) => {
               const href = notificationHref(user?.role, n);
+              const fresh = isNewInBell(n);
               return (
               <DropdownMenuItem
                 key={n.id}
                 onSelect={() => openNotification(n)}
-                className={cn("flex-col items-start gap-1 py-3", href && "cursor-pointer", !n.read && "bg-primary/5")}
+                className={cn("flex-col items-start gap-1 py-3", href && "cursor-pointer", fresh ? "bg-primary/5" : "opacity-75")}
               >
                 <div className="flex w-full items-center gap-2">
-                  <span
-                    className={cn(
-                      "h-2 w-2 rounded-full",
-                      n.kind === "success" && "bg-success",
-                      n.kind === "info" && "bg-info",
-                      n.kind === "warning" && "bg-warning",
-                    )}
-                  />
-                  <span className="font-medium">{n.title}</span>
+                  <NotificationIcon n={n} className="h-3.5 w-3.5 shrink-0" />
+                  <span className={cn("line-clamp-1", fresh ? "font-semibold" : "font-medium")}>{n.title}</span>
+                  {fresh && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-primary" />}
                   <span className="ml-auto text-[10px] text-muted-foreground">{formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}</span>
                 </div>
                 <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>

@@ -200,7 +200,7 @@ export const createRateCard = async (req: Request, res: Response) => {
         `${user.name} asked for ${item.name} at ${client.name}: ₹${parsed.data.rate} from ${from}.`,
         "info",
         null,
-        "/admin/rate-cards",
+        `rates/waiting/${encodeURIComponent(client.name)}`,
       ).catch(() => {});
     }
     return res.status(201).json({ rate: out(created) });
@@ -268,7 +268,7 @@ export const approveRateCard = async (req: Request, res: Response) => {
     if (claimed.count === 0) return res.status(409).json({ message: "This rate is no longer waiting." });
     const r = await prisma.rateCard.findUniqueOrThrow({ where: { id }, include });
     if (r.created_by) {
-      await notifyUser(r.created_by, "Rate card approved", `${r.media.name} at ${r.client.name}: ₹${Number(r.rate)} from ${out(r).effective_from}.`, "success", null, "/employee/rate-cards").catch(() => {});
+      await notifyUser(r.created_by, "Rate card approved", `${r.media.name} at ${r.client.name}: ₹${Number(r.rate)} from ${out(r).effective_from}.`, "success", null, `rates/card/${encodeURIComponent(r.client.name)}`).catch(() => {});
     }
     return res.json({ rate: out(r) });
   } catch (err) {
@@ -290,7 +290,7 @@ export const rejectRateCard = async (req: Request, res: Response) => {
     if (claimed.count === 0) return res.status(409).json({ message: "This rate is no longer waiting." });
     const r = await prisma.rateCard.findUniqueOrThrow({ where: { id }, include });
     if (r.created_by) {
-      await notifyUser(r.created_by, "Rate card rejected", `${r.media.name} at ${r.client.name}: ${note}`, "warning", null, "/employee/rate-cards").catch(() => {});
+      await notifyUser(r.created_by, "Rate card rejected", `${r.media.name} at ${r.client.name}: ${note}`, "warning", null, `rates/card/${encodeURIComponent(r.client.name)}`).catch(() => {});
     }
     return res.json({ rate: out(r) });
   } catch (err) {
@@ -493,7 +493,7 @@ export const importRateCards = async (req: Request, res: Response) => {
       );
       if (!isAdmin) {
         const names = summary.map((s) => `${s.client} (${s.rows} rates)`).join(", ");
-        await notifyRole("ADMIN", "New rate card uploaded", `${user.name} uploaded a new rate card for ${names}. Approve it to replace the old card.`, "info", null, "/admin/rate-cards").catch(() => {});
+        await notifyRole("ADMIN", "New rate card uploaded", `${user.name} uploaded a new rate card for ${names}. Approve it to replace the old card.`, "info", null, summary.length === 1 ? `rates/waiting/${encodeURIComponent(summary[0]!.client)}` : "rates/waiting").catch(() => {});
       }
     }
     return res.json({
@@ -532,7 +532,7 @@ export const approveRateBatch = async (req: Request, res: Response) => {
     if (!result) return res.status(409).json({ message: "This upload is no longer waiting." });
     const client = await prisma.client.findUnique({ where: { id: result.clientId }, select: { name: true } });
     if (result.creator) {
-      await notifyUser(result.creator, "Rate card approved", `${client?.name}: the uploaded card (${result.count} rates) is now live.`, "success", null, "/employee/rate-cards").catch(() => {});
+      await notifyUser(result.creator, "Rate card approved", `${client?.name}: the uploaded card (${result.count} rates) is now live.`, "success", null, client ? `rates/card/${encodeURIComponent(client.name)}` : "rates/card").catch(() => {});
     }
     return res.json({ ok: true, rates: result.count, replaced: result.replaced });
   } catch (err) {
@@ -554,7 +554,7 @@ export const rejectRateBatch = async (req: Request, res: Response) => {
     });
     if (r.count === 0 || !first) return res.status(409).json({ message: "This upload is no longer waiting." });
     if (first.created_by) {
-      await notifyUser(first.created_by, "Rate card rejected", `${first.client.name}: the uploaded card was rejected. ${note}`, "warning", null, "/employee/rate-cards").catch(() => {});
+      await notifyUser(first.created_by, "Rate card rejected", `${first.client.name}: the uploaded card was rejected. ${note}`, "warning", null, `rates/card/${encodeURIComponent(first.client.name)}`).catch(() => {});
     }
     return res.json({ ok: true, rates: r.count });
   } catch (err) {

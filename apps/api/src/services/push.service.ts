@@ -63,7 +63,9 @@ export async function pushNotifications(notes: PushNote[]): Promise<void> {
           title: clip(n.title, 120),
           body: clip(n.body, 400),
           // The /go page works out the right page for the reader's role, as WhatsApp links do.
-          url: `/go/${n.link ?? (n.order_id ? `order/${n.order_id}` : "notifications")}`,
+          // A stored page path ("/admin/lump-sum") opens as it is; any other link goes through /go,
+          // which works out the page for the reader's role.
+          url: n.link?.startsWith("/") ? n.link : `/go/${n.link ?? (n.order_id ? `order/${n.order_id}` : "notifications")}`,
           tag: n.id ? `n${n.id}` : undefined,
         }),
       })),

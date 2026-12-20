@@ -231,7 +231,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
       },
       include: requestInclude,
     });
-    await notifyRole("ADMIN", `${KIND_LABEL[input.kind]} requested on ${order.order_no}`, `${user.name}: ${input.reason.slice(0, 140)}`, "warning", order.id).catch(() => {});
+    await notifyRole("ADMIN", `${KIND_LABEL[input.kind]} requested on ${order.order_no}`, `${user.name}: ${input.reason.slice(0, 140)}`, "warning", order.id, `review/change/${created.id}`).catch(() => {});
     return res.status(201).json({ request: serializeDecimals(created) });
   } catch (err) {
     return fail(res, err, "createChangeRequest");

@@ -8,6 +8,8 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
 import { useInstallPlatform } from "@/lib/install";
 import { syncPush, usePush, type PushState } from "@/lib/push";
+import { sendTestAlert } from "@/api/notifications";
+import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
 /**
@@ -67,8 +69,9 @@ const DISMISS_KEY = "sbd:push-banner-dismissed";
  * The ask to turn alerts on.
  *  - `page`: on the Notifications page. Also explains the iPhone and "blocked" cases, and offers
  *    to turn alerts off again.
- *  - `app`: across the portal, only in the installed app (Android app, home-screen icon), until
- *    alerts are on or the person closes it. People who installed the app expect alerts.
+ *  - `app`: across the portal, in the installed app (Android app, home-screen icon) and on a
+ *    laptop or desktop browser (owner, 2026-12-20: alerts on the laptop too), until alerts are on
+ *    or the person closes it. A phone's browser is asked to install the app instead.
  */
 export function PushBanner({ placement }: { placement: "page" | "app" }) {
   const { state, disable } = usePush();
@@ -82,7 +85,8 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
     }
   });
 
-  if (placement === "app" && (platform !== "installed" || state !== "off" || dismissed)) return null;
+  const desktop = typeof navigator !== "undefined" && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if (placement === "app" && ((platform !== "installed" && !desktop) || state !== "off" || dismissed)) return null;
   if (state === "unsupported" || state === "unavailable") return null;
 
   if (state === "on") {
@@ -92,6 +96,7 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
         <span className="inline-flex items-center gap-1.5">
           <BellRing className="h-3.5 w-3.5 text-success" aria-hidden /> Alerts are on for this device.
         </span>
+        <TestAlertButton />
         <button type="button" onClick={() => void disable()} className="font-medium text-primary hover:underline">
           Turn off
         </button>
@@ -142,6 +147,31 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
         </button>
       )}
     </div>
+  );
+}
+
+/** Sends a test alert, so the person can see alerts reach this device (owner, 2026-12-20). */
+function TestAlertButton() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await sendTestAlert();
+          toast.success("Test alert sent. It should pop up in a few seconds.");
+        } catch (e) {
+          toast.error(friendlyError(e, "The test alert could not be sent."));
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="font-medium text-primary hover:underline disabled:opacity-50"
+    >
+      {busy ? "Sending…" : "Send a test alert"}
+    </button>
   );
 }
 

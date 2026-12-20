@@ -83,7 +83,7 @@ const notifyAdminsOfAdjustmentRequest = async (
   requester: { id: number; name: string },
   what: string,
 ) => {
-  await notifyRole("ADMIN", `Amount change requested on ${order.order_no}`, `${requester.name} asked for ${what}. Review it on the order.`, "warning", order.id);
+  await notifyRole("ADMIN", `Amount change requested on ${order.order_no}`, `${requester.name} asked for ${what}. Review it on the order.`, "warning", order.id, "reviews");
   await queueWhatsAppRole(prisma, "ORDER_UPDATE", "ADMIN", [order.order_no, order.client_name, `${requester.name} asked for ${what}`], { type: "order", id: order.id }, requester.id)
     .catch((err) => console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err));
 };
@@ -2944,6 +2944,7 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
       `${user.name} asked for ${remarkName(type)} on item #${item.s_no} (${item.media}): ${reason}`.slice(0, 300),
       "warning",
       item.order.id,
+      `review/line_remark/${item.id}`,
     );
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
