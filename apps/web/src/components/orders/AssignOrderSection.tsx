@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCheck, CheckCircle2, ChevronsUpDown, Flag, ListChecks, Sparkles, Undo2, Users, X } from "lucide-react";
@@ -309,7 +310,7 @@ export function AssignOrderSection({
             <OrderStageBadge order={order} />
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {order.client_name} · {storeLabel(order)}
+            <ClientName name={order.client_name} /> · {storeLabel(order)}
             {storeSubLabel(order) ? ` (${storeSubLabel(order)})` : ""}
           </p>
           {directCount > 0 && (

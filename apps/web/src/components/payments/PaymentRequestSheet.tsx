@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Copy, Loader2 } from "lucide-react";
@@ -149,7 +150,7 @@ export function PaymentRequestSheet({
 
               <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
                 <Row label="Order">
-                  <span className="font-mono">{r.order.order_no}</span> · {r.order.client_name}
+                  <span className="font-mono">{r.order.order_no}</span> · <ClientName name={r.order.client_name} />
                 </Row>
                 {r.work_job && (
                   <Row label="Field job">

@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -382,7 +383,7 @@ function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
   if (isLoading) return <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />;
-  if (options.length === 0) return <p className="text-sm text-muted-foreground">{order.client_name} has no other open order without an invoice.</p>;
+  if (options.length === 0) return <p className="text-sm text-muted-foreground"><ClientName name={order.client_name} /> has no other open order without an invoice.</p>;
   return (
     <form
       className="space-y-4"

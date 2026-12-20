@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -184,7 +185,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
           <ul className="mt-2 space-y-0.5 text-muted-foreground">
             {created.map((o) => (
               <li key={o.order_no}>
-                <span className="font-medium text-foreground">{o.order_no}</span> {o.client_name}
+                <span className="font-medium text-foreground">{o.order_no}</span> <ClientName name={o.client_name} />
               </li>
             ))}
           </ul>
@@ -318,7 +319,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
               <div key={o.client_name} className="surface-panel p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
-                    <div className="font-semibold">{o.client_name}</div>
+                    <div className="font-semibold"><ClientName name={o.client_name} /></div>
                     <div className="text-xs text-muted-foreground">
                       {o.expected_order_no ? `About ${o.expected_order_no}` : "Number given on saving"} · {dayLabel(o.date)} · {o.stores.length} store(s) · {totals.items} item(s)
                     </div>

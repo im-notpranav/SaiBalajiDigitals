@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -58,7 +59,7 @@ export function OrderBlockNotice({ client, enabled }: { client: string; enabled:
       <div className="flex items-start gap-2 rounded-xl border border-success/30 bg-success/10 p-3 text-sm">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
         <span>
-          {data.client_name} is on hold, but the admin allowed you one order
+          <ClientName name={data.client_name} /> is on hold, but the admin allowed you one order
           {data.exception.expires_at ? ` until ${format(new Date(data.exception.expires_at), "d MMM")}` : ""}. This order uses it.
         </span>
       </div>
@@ -71,7 +72,7 @@ export function OrderBlockNotice({ client, enabled }: { client: string; enabled:
       <div className="flex items-start gap-2">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-destructive">New orders for {data.client_name} are on hold</p>
+          <p className="font-medium text-destructive">New orders for <ClientName name={data.client_name} /> are on hold</p>
           <p className="text-xs text-muted-foreground">Clear these, or ask the admin to allow this one order.</p>
           <ul className="mt-1 space-y-0.5 text-muted-foreground">
             {data.reasons.slice(0, 5).map((r) => (
@@ -106,7 +107,7 @@ export function OrderBlockNotice({ client, enabled }: { client: string; enabled:
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Ask to allow one order</DialogTitle>
-            <DialogDescription>The admin sees why {data.client_name} is on hold and decides. An allowed exception covers one order within 7 days.</DialogDescription>
+            <DialogDescription>The admin sees why <ClientName name={data.client_name} /> is on hold and decides. An allowed exception covers one order within 7 days.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
             <Label htmlFor="block-reason">Why can this order not wait?</Label>

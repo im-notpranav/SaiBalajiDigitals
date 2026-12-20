@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -112,7 +113,7 @@ function Exceptions({ decided }: { decided: boolean }) {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">{r.client_name}</span>
+                <span className="font-semibold"><ClientName name={r.client_name} /></span>
                 <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", STATUS_STYLE[r.status])}>
                   {r.status === "APPROVED" ? (r.used_order_no ? `Used on ${r.used_order_no}` : r.expired ? "Allowed, expired unused" : "Allowed") : r.status === "REJECTED" ? "Refused" : "Waiting"}
                 </span>

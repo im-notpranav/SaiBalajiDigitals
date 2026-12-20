@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -225,7 +226,7 @@ export function OrderRowsTable({
                 <CsmTag id={o.csm_id} name={o.csm_name} compact className="block" />
               </td>
               <td className="px-4 py-2.5">
-                <div className="text-xs font-medium">{o.client_name}</div>
+                <div className="text-xs font-medium"><ClientName name={o.client_name} /></div>
                 <div className="text-[11px] text-muted-foreground">{o.store_name}</div>
               </td>
               <td className="px-4 py-2.5 text-right text-xs tabular-nums">
@@ -353,7 +354,7 @@ function CompletedOrders({
                   <OrderLink route={routes.order} id={o.id} orderNo={o.order_no} />
                   <CsmTag id={o.csm_id} name={o.csm_name} compact className="block" />
                 </td>
-                <td className="px-4 py-2.5 text-xs">{o.client_name}</td>
+                <td className="px-4 py-2.5 text-xs"><ClientName name={o.client_name} /></td>
                 <td className="px-4 py-2.5 text-right text-xs tabular-nums">
                   {viewMode === "amount" ? formatCurrency(o.total_amount) : o.total_qty}
                 </td>

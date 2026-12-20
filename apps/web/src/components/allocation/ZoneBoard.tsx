@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
@@ -551,7 +552,7 @@ function ZoneJobCard({ job, onOpen }: { job: ZoneJob; onOpen: () => void }) {
           <div className="font-mono font-semibold">{job.order?.order_no ?? "No order"}</div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground" title={job.order.client_name}>
-              {job.order.client_name}
+              <ClientName name={job.order.client_name} />
             </div>
           )}
         </div>

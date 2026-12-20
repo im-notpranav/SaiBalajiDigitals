@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { CsmCodeSuffix } from "@/components/orders/CsmTag";
 import { motion } from "framer-motion";
@@ -385,7 +386,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           </div>
           <div>
             <div className="text-xs text-muted-foreground uppercase">Client</div>
-            <div className="font-semibold">{order.client_name}</div>
+            <div className="font-semibold"><ClientName name={order.client_name} /></div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground uppercase">

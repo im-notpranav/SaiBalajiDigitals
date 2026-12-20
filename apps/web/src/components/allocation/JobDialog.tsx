@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ChevronDown, ChevronsUpDown, Loader2, X } from "lucide-react";
@@ -902,7 +903,7 @@ export function OrderPicker({
             {value ? (
               <span className="min-w-0 truncate">
                 <span className="font-mono font-semibold">{value.order_no}</span> ·{" "}
-                {value.client_name}
+                <ClientName name={value.client_name} />
               </span>
             ) : (
               <span className="truncate text-muted-foreground">
@@ -943,7 +944,7 @@ export function OrderPicker({
                     <div className="min-w-0 flex-1">
                       <div className="truncate">
                         <span className="font-mono font-semibold">{o.order_no}</span> ·{" "}
-                        {o.client_name}
+                        <ClientName name={o.client_name} />
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
                         <span className="font-medium text-foreground/80">{orderPlace(o)}</span>

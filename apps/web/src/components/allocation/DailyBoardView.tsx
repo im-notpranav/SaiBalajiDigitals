@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
@@ -237,7 +238,7 @@ export function DailyBoardView({
                       </div>
                       {j.order && (
                         <div className="truncate text-xs text-muted-foreground">
-                          {j.order.order_no} · {j.order.client_name}
+                          {j.order.order_no} · <ClientName name={j.order.client_name} />
                         </div>
                       )}
                       {/* Whose job it is, so the team knows whom they are working for. */}

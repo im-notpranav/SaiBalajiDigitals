@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import {
   useEffect,
   useMemo,
@@ -1344,7 +1345,7 @@ function ReviewStep({
       <ReviewSection title="Store" onEdit={() => onEdit(0)}>
         <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Client</dt>
-          <dd>{recce.client_name || "–"}</dd>
+          <dd>{recce.client_name ? <ClientName name={recce.client_name} /> : "–"}</dd>
           <dt className="text-muted-foreground">Store</dt>
           <dd className="font-medium">{recce.store_name || "–"}</dd>
           <dt className="text-muted-foreground">Area</dt>

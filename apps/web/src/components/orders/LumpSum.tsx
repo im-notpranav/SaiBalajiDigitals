@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -106,7 +107,7 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
     <div key={r.id} className="surface-panel grid gap-1 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold">{r.client_name}</span>
+          <span className="font-semibold"><ClientName name={r.client_name} /></span>
           <span
             className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLE[r.status])}
           >
@@ -396,7 +397,7 @@ function RefuseDialog({
         <DialogHeader>
           <DialogTitle>Refuse this lump-sum order?</DialogTitle>
           <DialogDescription>
-            {request?.client_name}, {request ? inr(request.amount) : ""}. Say why, for the CSM.
+            <ClientName name={request?.client_name} />, {request ? inr(request.amount) : ""}. Say why, for the CSM.
           </DialogDescription>
         </DialogHeader>
         <Textarea

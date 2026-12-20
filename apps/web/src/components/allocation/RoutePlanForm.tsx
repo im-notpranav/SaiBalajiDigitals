@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDown, ArrowUp, Loader2, MapPin, Plus, Trash2 } from "lucide-react";
@@ -495,7 +496,7 @@ export function RoutePlanForm() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm">
-                        <span className="font-mono font-semibold">{o.order_no}</span> · {o.client_name}
+                        <span className="font-mono font-semibold">{o.order_no}</span> · <ClientName name={o.client_name} />
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
                         {[o.csm_name, `${o.stores.length} ${o.stores.length === 1 ? "store" : "stores"} to do`]
@@ -648,7 +649,7 @@ function StopCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm">
-            <span className="font-mono font-semibold">{order.order_no}</span> · {order.client_name}
+            <span className="font-mono font-semibold">{order.order_no}</span> · <ClientName name={order.client_name} />
           </div>
           {index === 0 && <div className="text-xs text-muted-foreground">First stop. Holds the team's day.</div>}
         </div>

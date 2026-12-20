@@ -28,12 +28,16 @@ export interface PickOption {
   name: string;
   /** A short note shown beside the name, such as "Non-local". */
   hint?: string;
+  /** More words that find this option when typed, such as a client's short name. */
+  alias?: string;
 }
 
 const q = (search: string) => encodeURIComponent(search.trim());
 
+/** Clients by full name, short name or code; the short name shows beside the full name. */
 export async function searchClientNames(search: string): Promise<PickOption[]> {
-  const res = await apiFetch<{ clients: string[] }>(`/clients?q=${q(search)}`);
+  const res = await apiFetch<{ clients: string[]; options?: { name: string; short_name: string | null }[] }>(`/clients?q=${q(search)}`);
+  if (res.options) return res.options.map((o) => ({ name: o.name, hint: o.short_name ?? undefined, alias: o.short_name ?? undefined }));
   return res.clients.map((name) => ({ name }));
 }
 

@@ -3,6 +3,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { clientsOpenTo } from "./client-owner";
 
 /** GST on every quotation, on the total of its lines. */
 export const GST_RATE = 0.18;
@@ -49,10 +50,15 @@ export function quotationScope(user: { id: number; role: string }): Prisma.Quota
   return { OR: [{ created_by: user.id }, { client: { csm_user_id: user.id } }, { client: { backup_csm_user_id: user.id } }] };
 }
 
-/** The clients a user may quote: the Admin any active one; a CSM those they own or back up. */
+/**
+ * The clients a user may quote: the Admin any active one; a CSM the same clients they may open
+ * orders for (own, backup, and clients with no CSM such as the house companies). One rule for
+ * orders, quotations and recce tasks, so a client on New Order is also on New Quotation
+ * (owner, 2026-12-20).
+ */
 export function quotableClients(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
-  return { is_active: true, OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }] };
+  return { is_active: true, ...clientsOpenTo(user.id) };
 }
 
 /** "10/12/2026", the date as on the sample quotation. */

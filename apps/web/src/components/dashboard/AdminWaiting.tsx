@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, CheckCircle2, IndianRupee, Receipt, Wallet } from "lucide-react";
@@ -105,7 +106,7 @@ export function AdminWaitingStrip() {
                 >
                   <span className="min-w-0">
                     <span className="font-mono font-semibold">{r.order?.order_no ?? `Order ${r.order_id}`}</span>
-                    <span className="ml-2 text-muted-foreground">{r.order?.client_name}</span>
+                    <span className="ml-2 text-muted-foreground"><ClientName name={r.order?.client_name} /></span>
                     <span className="block text-xs text-muted-foreground">
                       {r.requester?.name ?? "Accounts"}: {r.reason}
                     </span>

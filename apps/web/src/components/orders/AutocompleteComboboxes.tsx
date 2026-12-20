@@ -65,7 +65,9 @@ function MasterCombobox({ kind, value, onChange, className, id, disabled, placeh
   // The last results narrowed by what is typed now, so the list follows each key press
   // while the server catches up.
   const needle = search.trim().toLowerCase();
-  const shown = needle ? options.filter((o) => o.name.toLowerCase().includes(needle)) : options;
+  const shown = needle
+    ? options.filter((o) => o.name.toLowerCase().includes(needle) || !!o.alias?.toLowerCase().includes(needle))
+    : options;
   const waiting = isFetching && shown.length === 0;
 
   /** Warms the list on focus or touch, so it is there when it opens. */

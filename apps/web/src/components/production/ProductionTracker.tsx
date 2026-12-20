@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -297,7 +298,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                             )}
                           </td>
                           <td className="px-4 py-2.5 text-xs">
-                            {o.client_name}
+                            <ClientName name={o.client_name} />
                             <span className="block text-[11px] text-muted-foreground">CSM: {o.csm.name ?? "Not set"}</span>
                           </td>
                           <td className="px-4 py-2.5">

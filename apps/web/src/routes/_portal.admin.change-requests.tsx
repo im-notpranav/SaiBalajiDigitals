@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -142,7 +143,7 @@ function ChangeRequestsPage() {
                       {r.order.order_no}
                     </Link>
                     <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
-                    <span className="text-sm text-muted-foreground">{r.order.client_name}</span>
+                    <span className="text-sm text-muted-foreground"><ClientName name={r.order.client_name} /></span>
                     <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">{r.label}</span>
                     <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", CHANGE_STATUS_STYLE[r.status])}>{r.status.toLowerCase()}</span>
                   </div>

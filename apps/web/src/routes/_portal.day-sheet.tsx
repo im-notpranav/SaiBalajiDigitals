@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -170,7 +171,7 @@ function SheetBody({ sheet, orderBase }: { sheet: Sheet; orderBase: "/employee/o
                   <Link to={orderBase} params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">
                     {o.order_no}
                   </Link>
-                  <div className="truncate">{o.client_name}</div>
+                  <div className="truncate"><ClientName name={o.client_name} /></div>
                   <div className="text-xs text-muted-foreground">{o.what}</div>
                 </div>
                 <span className="whitespace-nowrap text-xs tabular-nums">{inr(o.value)}</span>
@@ -231,7 +232,7 @@ function Rows({ sheet, isField }: { sheet: Sheet; isField: boolean }) {
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   {!isField && <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{e.activity}</span>}
                   {e.time && <span>{e.time}</span>}
-                  {e.client_name && <span>· {e.client_name}</span>}
+                  {e.client_name && <span>· <ClientName name={e.client_name} /></span>}
                 </div>
                 <p className="mt-0.5 whitespace-pre-wrap">{e.note}</p>
               </div>

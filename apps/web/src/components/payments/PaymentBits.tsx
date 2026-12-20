@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, Loader2, Lock } from "lucide-react";
@@ -565,7 +566,7 @@ function PaymentOrderPicker({
           {value ? (
             <span className="min-w-0 truncate">
               <span className="font-mono font-semibold">{value.order_no}</span> ·{" "}
-              {value.client_name}
+              <ClientName name={value.client_name} />
             </span>
           ) : (
             <span className="text-muted-foreground">Search your orders</span>
@@ -599,7 +600,7 @@ function PaymentOrderPicker({
                   <div className="min-w-0 flex-1">
                     <div className="truncate">
                       <span className="font-mono font-semibold">{o.order_no}</span> ·{" "}
-                      {o.client_name}
+                      <ClientName name={o.client_name} />
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
                       {o.eligibility.eligible ? "Open for requests" : o.eligibility.reason}

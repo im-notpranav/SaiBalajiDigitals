@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { CsmTag } from "@/components/orders/CsmTag";
 import React from "react";
 import type { ReactNode } from "react";
@@ -81,7 +82,7 @@ export function ProductionQueueTable({
                     <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}</span>
                     <CsmTag id={o.created_by} name={o.creator_name} compact />
                   </TableCell>
-                  <TableCell className="font-medium">{o.client_name}</TableCell>
+                  <TableCell className="font-medium"><ClientName name={o.client_name} /></TableCell>
                   <TableCell className="text-sm text-muted-foreground">{storeLabel(o)}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{storeSubLabel(o) || "—"}</TableCell>
                   <TableCell><OrderStageBadge order={o} /></TableCell>

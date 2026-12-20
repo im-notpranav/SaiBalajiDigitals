@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { fetchRecces } from "@/api/recces";
 
@@ -250,7 +251,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
           </div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground" title={job.order.client_name}>
-              {job.order.client_name}
+              <ClientName name={job.order.client_name} />
             </div>
           )}
         </div>

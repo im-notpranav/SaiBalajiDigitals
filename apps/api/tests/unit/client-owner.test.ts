@@ -56,3 +56,19 @@ describe("activeRelease", () => {
     expect(activeRelease(r(1, "2026-12-12T18:29:59Z"), now)).toMatchObject({ orders_left: 1 });
   });
 });
+
+describe("one client rule for orders and quotations (2026-12-20)", () => {
+  it("a CSM may quote the same clients they may open orders for", async () => {
+    const { clientsOpenTo } = await import("../../src/utils/client-owner");
+    const { quotableClients } = await import("../../src/utils/quotation");
+    expect(quotableClients({ id: 7, role: "CSM" })).toEqual({ is_active: true, ...clientsOpenTo(7) });
+  });
+  it("clients with no CSM (house companies) are open to every CSM", async () => {
+    const { clientsOpenTo } = await import("../../src/utils/client-owner");
+    expect(clientsOpenTo(7).OR).toContainEqual({ csm_user_id: null });
+  });
+  it("the admin quotes any active client", async () => {
+    const { quotableClients } = await import("../../src/utils/quotation");
+    expect(quotableClients({ id: 1, role: "ADMIN" })).toEqual({ is_active: true });
+  });
+});

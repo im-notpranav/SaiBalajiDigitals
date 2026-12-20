@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { Fragment, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -619,7 +620,7 @@ function DayPanel({
                         className="truncate text-xs text-muted-foreground"
                         title={j.order.client_name}
                       >
-                        {j.order.client_name}
+                        <ClientName name={j.order.client_name} />
                       </div>
                     )}
                   </button>
@@ -745,7 +746,7 @@ function FieldDayPanel({
                   </div>
                   {j.client_name && (
                     <div className="truncate text-xs text-muted-foreground" title={j.client_name}>
-                      {j.client_name}
+                      <ClientName name={j.client_name} />
                     </div>
                   )}
                 </div>

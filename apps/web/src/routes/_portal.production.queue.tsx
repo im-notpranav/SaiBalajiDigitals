@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -203,7 +204,7 @@ function ProductionQueue() {
                     </h3>
                     <CsmTag id={order.created_by} name={order.creator_name} withIcon className="text-xs" />
                     <p className="mt-0.5 text-sm text-muted-foreground">
-                      {order.client_name} · {storeLabel(order as any)}{storeSubLabel(order as any) ? ` (${storeSubLabel(order as any)})` : ""}
+                      <ClientName name={order.client_name} /> · {storeLabel(order as any)}{storeSubLabel(order as any) ? ` (${storeSubLabel(order as any)})` : ""}
                     </p>
                   </div>
                   <div className="text-right text-xs">

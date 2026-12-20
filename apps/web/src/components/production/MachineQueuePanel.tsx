@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Cog, Loader2, PlayCircle } from "lucide-react";
@@ -79,7 +80,7 @@ export function MachineQueuePanel() {
                       <CsmTag id={l.order.created_by} name={l.order.creator_name} compact />
                     </div>
                     <div className="truncate text-xs text-muted-foreground" title={l.order.client_name}>
-                      {l.order.client_name}
+                      <ClientName name={l.order.client_name} />
                       {l.orderStore ? ` · ${l.orderStore.store_name}` : ""}
                     </div>
                   </div>

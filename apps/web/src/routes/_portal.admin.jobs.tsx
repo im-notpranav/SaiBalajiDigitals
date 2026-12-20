@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -205,7 +206,7 @@ function JobsPage() {
                         className="max-w-[12rem] truncate text-xs text-muted-foreground"
                         title={j.order.client_name}
                       >
-                        {j.order.client_name}
+                        <ClientName name={j.order.client_name} />
                       </div>
                     )}
                     {j.csm && (

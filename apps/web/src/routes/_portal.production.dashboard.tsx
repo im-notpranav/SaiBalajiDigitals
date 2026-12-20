@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2, Factory, Flag, Ruler, Workflow } from "lucide-react";
@@ -190,7 +191,7 @@ function ProductionDashboard() {
                           )}
                         </span>
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium">{o.client_name}</span>
+                          <span className="block truncate text-sm font-medium"><ClientName name={o.client_name} /></span>
                           <span className="block truncate text-xs text-muted-foreground">
                             {storeLabel(o as never)}
                             {o.date ? ` · ${format(new Date(o.date), "dd MMM yyyy")}` : ""}

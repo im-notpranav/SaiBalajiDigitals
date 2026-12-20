@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -65,7 +66,7 @@ function JobCard({ job, onEdit }: { job: WorkJob; onEdit: () => void }) {
           <div className="font-mono font-semibold">{job.order?.order_no ?? "No order yet"}</div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground" title={job.order.client_name}>
-              {job.order.client_name}
+              <ClientName name={job.order.client_name} />
             </div>
           )}
         </div>

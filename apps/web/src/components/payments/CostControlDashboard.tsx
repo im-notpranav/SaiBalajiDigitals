@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Banknote, Inbox, Receipt, Search, Wallet } from "lucide-react";
@@ -497,7 +498,7 @@ export function CostControlDashboard() {
                               {r.order.order_no}
                             </div>
                             <div className="max-w-[14rem] truncate text-xs text-muted-foreground" title={r.order.client_name}>
-                              {r.order.client_name}
+                              <ClientName name={r.order.client_name} />
                             </div>
                           </td>
                           <td className="px-4 py-2.5">

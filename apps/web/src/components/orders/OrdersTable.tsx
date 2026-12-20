@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { CsmTag } from "@/components/orders/CsmTag";
 import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -172,7 +173,7 @@ export function OrdersTable({
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></div>
                     {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
-                    <div className="truncate font-medium">{o.client_name}</div>
+                    <div className="truncate font-medium"><ClientName name={o.client_name} /></div>
                   </div>
                   <OrderStageBadge order={o} />
                 </div>
@@ -275,7 +276,7 @@ export function OrdersTable({
                       <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></span>
                       {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     </TableCell>
-                    <TableCell className="font-medium">{o.client_name}</TableCell>
+                    <TableCell className="font-medium"><ClientName name={o.client_name} /></TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {isWaitingForCsm(o) ? (
                         <WaitingBadge label={waitingLabel} />

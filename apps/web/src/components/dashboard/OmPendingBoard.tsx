@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -247,7 +248,7 @@ export function OmPendingBoard() {
                       <span className="font-mono font-semibold text-primary">{r.order_no}</span>
                     </td>
                     <td className="max-w-[14rem] truncate px-2 py-1.5" title={r.locations}>
-                      {r.client_name}
+                      <ClientName name={r.client_name} />
                     </td>
                     <td className="max-w-[9rem] truncate whitespace-nowrap px-2 py-1.5">{r.csm}</td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-muted-foreground">{r.area === "local" ? "BC" : "OBC"}</td>

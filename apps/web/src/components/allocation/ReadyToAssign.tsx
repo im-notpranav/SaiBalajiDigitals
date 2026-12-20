@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PackageCheck, UserPlus } from "lucide-react";
@@ -40,7 +41,7 @@ export function ReadyToAssign({ onAssign }: { onAssign: (orderNo: string) => voi
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm">
                 <span className="font-mono text-xs font-semibold">{o.order_no}</span> ·{" "}
-                {o.client_name}
+                <ClientName name={o.client_name} />
               </div>
               <div className="truncate text-xs text-muted-foreground">
                 {o.locations || "No location"} · {o.stores_total - o.stores_installed} store

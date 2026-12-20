@@ -199,3 +199,36 @@ describe("hold release", () => {
     expect((await as(owner).post("/api/orders").send(orderBody(client))).status).toBe(403);
   });
 });
+
+describe("client names everywhere (2026-12-20)", () => {
+  it("the client pick-list finds a client by its short name and gives the full name", async () => {
+    const full = uniq("Cheil India Pvt Ltd ");
+    const short = uniq("Samsung ");
+    await prisma.client.create({ data: { name: full, short_name: short, csm_user_id: owner.id } });
+    const res = await as(owner).get(`/api/clients?q=${encodeURIComponent(short)}`);
+    expect(res.status).toBe(200);
+    expect(res.body.clients).toEqual([full]);
+    expect(res.body.options).toEqual([{ name: full, short_name: short }]);
+    // Another CSM does not see it.
+    expect((await as(other).get(`/api/clients?q=${encodeURIComponent(short)}`)).body.clients).toEqual([]);
+  });
+
+  it("a client open for orders is open for quotations too", async () => {
+    const open = uniq("House Co ");
+    await prisma.client.create({ data: { name: open, is_house: true } });
+    const res = await as(other).get("/api/quotations/options");
+    expect(res.status).toBe(200);
+    expect(res.body.clients.map((c: { name: string }) => c.name)).toContain(open);
+  });
+
+  it("short names reach every staff role but never a client's own login", async () => {
+    const full = uniq("Short Name Client ");
+    await prisma.client.create({ data: { name: full, short_name: "SNC" } });
+    const paster = await makeUser("PASTER");
+    const res = await as(paster).get("/api/clients/short-names");
+    expect(res.status).toBe(200);
+    expect(res.body.names[full.toLowerCase()]).toBe("SNC");
+    const clientLogin = await makeUser("CLIENT");
+    expect((await as(clientLogin).get("/api/clients/short-names")).status).toBe(403);
+  });
+});

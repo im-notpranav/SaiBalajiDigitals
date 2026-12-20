@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { useQuery } from "@tanstack/react-query";
@@ -170,7 +171,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
               </div>
               <div className="text-sm">{r.purpose}</div>
               <div className="text-xs text-muted-foreground">
-                {r.order.client_name} · {formatWhen(r.created_at)}
+                <ClientName name={r.order.client_name} /> · {formatWhen(r.created_at)}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
                 {nextStepFor(r)}
@@ -518,7 +519,7 @@ export function PaymentReviewQueue({
                       className="max-w-[12rem] truncate text-xs text-muted-foreground"
                       title={r.order.client_name}
                     >
-                      {r.order.client_name}
+                      <ClientName name={r.order.client_name} />
                     </div>
                     <div className="whitespace-nowrap text-xs text-muted-foreground">
                       {formatWhen(r.created_at)}

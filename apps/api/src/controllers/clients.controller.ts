@@ -9,22 +9,30 @@ const PICK_LIMIT = 50;
  * GET /api/clients?q= — the client pick-list on orders. Only the admin adds clients (Master
  * Library), so archived ones are left out and the list runs A to Z. A CSM sees only the
  * clients they may open orders for: their own, those they back up, and clients with no CSM.
+ * Typing matches the full name, the short name or the code ("Samsung" finds "Cheil India Pvt
+ * Ltd"); the order always takes the full name. `options` carries each short name beside it.
  */
 export const searchClients = async (req: Request, res: Response) => {
   try {
     const q = String(req.query.q || "").trim().slice(0, 100);
     const user = req.user!;
+    const has = { contains: q, mode: "insensitive" as const };
     const clients = await prisma.client.findMany({
       where: {
         is_active: true,
-        ...(q ? { name: { contains: q, mode: "insensitive" as const } } : {}),
-        ...(user.role === "CSM" ? clientsOpenTo(user.id) : {}),
+        AND: [
+          ...(q ? [{ OR: [{ name: has }, { short_name: has }, { code: has }] }] : []),
+          ...(user.role === "CSM" ? [clientsOpenTo(user.id)] : []),
+        ],
       },
       orderBy: { name: "asc" },
-      select: { name: true },
+      select: { name: true, short_name: true },
       take: PICK_LIMIT,
     });
-    return res.status(200).json({ clients: clients.map((c) => c.name) });
+    return res.status(200).json({
+      clients: clients.map((c) => c.name),
+      options: clients.map((c) => ({ name: c.name, short_name: c.short_name })),
+    });
   } catch (error) {
     console.error("Error searching clients:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -41,6 +49,27 @@ export const clientOwners = async (req: Request, res: Response) => {
     return res.status(200).json(owners);
   } catch (error) {
     console.error("Error reading client owners:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * GET /api/clients/short-names — every client's full name and short name, archived ones too,
+ * so old orders still show their short name. Operations screens (orders, production, machines,
+ * field jobs, recce) show the short name; billing and quotations keep the full name (owner,
+ * 2026-12-20). Names only: no contacts, GSTIN or CSM.
+ */
+export const clientShortNames = async (_req: Request, res: Response) => {
+  try {
+    const rows = await prisma.client.findMany({
+      where: { short_name: { not: null } },
+      select: { name: true, short_name: true },
+    });
+    const names: Record<string, string> = {};
+    for (const r of rows) if (r.short_name?.trim()) names[r.name.trim().toLowerCase()] = r.short_name.trim();
+    return res.status(200).json({ names });
+  } catch (error) {
+    console.error("Error reading client short names:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

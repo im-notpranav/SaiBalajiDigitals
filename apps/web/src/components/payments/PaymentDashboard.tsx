@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Banknote, Hourglass, Inbox, Wallet } from "lucide-react";
@@ -109,7 +110,7 @@ function OverdueRow({ item, onOpen }: { item: OverdueRequest; onOpen: (id: numbe
           <TimerChips timers={item.timers} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
-          {item.requester.name} · {item.order.client_name}
+          {item.requester.name} · <ClientName name={item.order.client_name} />
         </div>
       </div>
       <div className="text-sm font-semibold tabular-nums sm:text-right">

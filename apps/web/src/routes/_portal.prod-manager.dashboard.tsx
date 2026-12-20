@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -281,7 +282,7 @@ function ProdManagerDashboard() {
                               <span className="ml-1.5 text-[11px] text-muted-foreground">item {item.item_s_no}</span>
                               <CsmTag id={item.csm_id} name={item.csm_name} compact className="block" />
                             </td>
-                            <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
+                            <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
                             <td className="px-4 py-2.5 text-xs">
                               {item.media}
                               {item.is_flagged && (

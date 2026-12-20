@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
@@ -131,7 +132,7 @@ function OwnOrderPicker({
           {value ? (
             <span className="min-w-0 truncate">
               <span className="font-mono font-semibold">{value.order_no}</span> ·{" "}
-              {value.client_name}
+              <ClientName name={value.client_name} />
             </span>
           ) : (
             <span className="text-muted-foreground">Link one of your orders</span>
@@ -162,7 +163,7 @@ function OwnOrderPicker({
                     className={cn("mr-2 h-4 w-4", value?.id === o.id ? "opacity-100" : "opacity-0")}
                   />
                   <span className="min-w-0 truncate">
-                    <span className="font-mono font-semibold">{o.order_no}</span> · {o.client_name}
+                    <span className="font-mono font-semibold">{o.order_no}</span> · <ClientName name={o.client_name} />
                   </span>
                 </CommandItem>
               ))}
