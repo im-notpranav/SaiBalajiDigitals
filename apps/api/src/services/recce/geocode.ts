@@ -145,10 +145,10 @@ export async function placeDetails(id: string, session: string): Promise<PlacePi
   const p = (await placesCall(url.toString(), { headers: { "X-Goog-FieldMask": "formattedAddress,location,addressComponents" } }, key)) as {
     formattedAddress?: string;
     location?: { latitude: number; longitude: number };
-    addressComponents?: { longText: string; types: string[] }[];
+    addressComponents?: { longText: string; types?: string[] }[]; // Google omits empty lists
   };
   if (!p.location || !p.formattedAddress) return null;
   const parts = p.addressComponents ?? [];
-  const area = AREA_TYPES.map((t) => parts.find((c) => c.types.includes(t))?.longText).find(Boolean) ?? null;
+  const area = AREA_TYPES.map((t) => parts.find((c) => c.types?.includes(t))?.longText).find(Boolean) ?? null;
   return { address: p.formattedAddress.slice(0, 300), area, lat: p.location.latitude, lng: p.location.longitude };
 }

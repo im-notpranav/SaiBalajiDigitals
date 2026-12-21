@@ -76,7 +76,7 @@ Rules:
 - **Location and address:** the GPS starts as soon as the Store step opens and sharpens while the
   paster fills in the form: up to 25 seconds, stopping once it is within 15 m, showing the
   accuracy as it goes. "Take again" starts over. The address (and the area, if empty) then fills
-  in from Google Maps on the server (`GOOGLE_MAPS_API_KEY`, Geocoding API only, within the free
+  in from Google Maps on the server (`GOOGLE_MAPS_API_KEY`, Geocoding API, within the free
   monthly allowance). The location itself comes from the phone's GPS through the browser and
   costs nothing. The paster can correct the address; typed text is never overwritten. Without the
   key the address is typed by hand.
@@ -144,7 +144,8 @@ The phone's rotation (EXIF) is applied before the tag is drawn, so photos never 
   server refuses more); "Recce" is written with a capital R everywhere on screen.
 - Store location: "Use my location" (GPS, as before) or "Type the address" (Google Places
   Autocomplete (New) suggests addresses; picking one fills the address, an empty Area and the map
-  point). Needs "Places API (New)" switched on for the same Google key.
+  point). Needs "Places API (New)" switched on for the same Google key and in the key's API
+  restrictions.
 - Marking a photo: a shape stays picked after it is drawn and can be dragged or resized by any of
   its four corner dots from any tool.
 - After submit the paster checks the measurements and must share or download the PDF or PPT

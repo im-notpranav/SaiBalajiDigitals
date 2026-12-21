@@ -500,7 +500,8 @@ describe("recce address typed with Google's suggestions", () => {
       return new Response(JSON.stringify({
         formattedAddress: "Main Rd, Nakkalagutta, Hanumakonda, Telangana 506001, India",
         location: { latitude: 18.0113, longitude: 79.5582 },
-        addressComponents: [{ longText: "Nakkalagutta", types: ["sublocality_level_1", "sublocality"] }],
+        // Google leaves "types" out of some parts (seen live, 2026-12-21).
+        addressComponents: [{ longText: "Beside SBI" }, { longText: "Nakkalagutta", types: ["sublocality_level_1", "sublocality"] }],
       }));
     });
     vi.stubGlobal("fetch", google);
