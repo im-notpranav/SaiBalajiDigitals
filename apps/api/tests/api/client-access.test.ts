@@ -84,3 +84,14 @@ describe("borrowing a client for one order", () => {
     expect((await as(owner).post(`/api/client-access/${ask.body.id}/approve`).send({})).status).toBe(409);
   });
 });
+
+it("tells the Admin to answer, and the Operations Head only to watch, when the client's CSM is inactive", async () => {
+  const head = await makeUser("OPERATIONS_HEAD");
+  const away = await makeUser("CSM", { is_active: false });
+  const client = await prisma.client.create({ data: { name: uniq("Away Client "), csm_user_id: away.id } });
+  expect((await as(borrower).post("/api/client-access").send({ client_id: client.id })).status).toBe(201);
+  const told = async (id: number) => (await prisma.notification.findMany({ where: { user_id: id, title: { contains: client.name } } })).map((n) => n.body).join();
+  expect(await told(admin.id)).toContain("Approve or reject it");
+  expect(await told(head.id)).toContain("For your information");
+  expect(await told(head.id)).not.toContain("Approve or reject");
+});

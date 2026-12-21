@@ -26,7 +26,7 @@ describe("Operations Head reads (C2, C3)", () => {
   });
 
   it("allows report generation but keeps setup private", async()=>{
-    for (const path of ["users/check","users/production-staff","users/1/photo","whatsapp/messages","masters/areas","admin/payment-settings","machines/setup","master-library","client-portal/logins"]) {
+    for (const path of ["users/check","users/production-staff",`users/${csm.id}/photo`,"whatsapp/messages","masters/areas","admin/payment-settings","machines/setup","master-library","client-portal/logins"]) {
       expect((await as(head).get("/api/"+path)).status,path).toBe(403);
     }
     await makeUser("PASTER");

@@ -118,12 +118,13 @@ export const askClientAccess = async (req: Request, res: Response) => {
     });
     const why = parsed.data.reason ? ` Reason: ${parsed.data.reason}` : "";
     await notifyUser(client.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, LINK).catch(() => {});
-    // An admin may answer in the CSM's place, as when the CSM is on leave.
+    // An admin may answer in the CSM's place, as when the CSM is on leave. The Operations Head
+    // is told too (2026-12-12), to watch only.
     if (!client.csmUser?.is_active) {
-      const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN"]), is_active: true }, select: { id: true } });
+      const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN", "OPERATIONS_HEAD"]), is_active: true }, select: { id: true, role: true, extra_roles: true } });
       for (const a of admins) {
         if (a.id === user.id) { await notifyUser(a.id,"Reviewer needed","Your client access request is waiting for another reviewer.","warning",null,LINK); continue; }
-        await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, `Its CSM is not active. Approve or reject it in Approvals.${why}`, "warning", null, LINK).catch(() => {});
+        await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, holdsRole(a, "ADMIN") ? `Its CSM is not active. Approve or reject it in Approvals.${why}` : `Its CSM is not active, so an Admin will answer. For your information.${why}`, "warning", null, LINK).catch(() => {});
       }
     }
     return res.status(201).json(row);

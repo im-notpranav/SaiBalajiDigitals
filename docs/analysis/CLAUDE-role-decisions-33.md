@@ -17,8 +17,8 @@ The user selected A except for **12 B**, **23 C** and **27 B**. The numbers belo
 |7|Keep operational reports, dashboards and exports available to Production Managers without commercial figures.|Reports, dashboard, orders, order template|
 |8|Omit short-close history, amounts and reasons from production views. Keep ordinary status.|money-visibility.ts|
 |9|Limit Production Executive data to operational and scheduling information.|Orders, day sheets, production views|
-|10|Allow CSM help with PO, store and location details. Restrict financials to owner or explicitly authorised backup among CSMs.|client-owner.ts, orders, Master Library|
-|11|Limit conversion to Admin, owner or a conversion-enabled backup. Require the same client ID and claim each quotation line once.|Quotations, backup settings|
+|10|Allow CSM help with PO, store and location details. Restrict financials to the CSM who raised the order, the client's own CSM or an explicitly authorised backup.|client-owner.ts, orders, Master Library|
+|11|Limit conversion to Admin, the client's CSM, the order's owner or a conversion-enabled backup. A backup without the tick cannot convert, even on an order they raised. Require the same client ID and claim each quotation line once.|Quotations, backup settings|
 |12 B|An Admin records a reason and advance limit. A different employee can invoice above installed value within that allowance and the overall order value. Concurrent writes lock the order.|finance-guard.ts, finance-controls.controller.ts, FinanceDecision|
 |13|Protect collected amounts. Record an approved correction, credit or refund with reference and reason before reducing the invoice further.|Billing and accountant billing detail|
 |14|Protect invoice-linked stores. Reversing another installation must leave sufficient installed value plus approved advances.|Finance guard, orders, auto-install|
@@ -82,5 +82,19 @@ npm.cmd run build --workspace @sb-oms/web
 ```
 
 Regression coverage includes `advance.test.ts`, `role-decisions.test.ts`, payments, permissions, client ownership, portal, quotations, jobs, bulk assignment, fuel and Operations Head. The migration was also replayed against the previous Prisma schema with synthetic unique, ambiguous and missing names. Only the unique match linked. Prisma reported no schema difference.
+
+## Review fixes, 2026-12-21
+
+| Fix | Test |
+|---|---|
+|Merging duplicate clients moves their orders, quotations, Recces, client logins and access requests to the kept client. It failed once orders were linked by client ID.|`master-merge.test.ts`|
+|A client's own CSM sees the money on orders other CSMs raised for it, archived clients included.|`role-decisions.test.ts`|
+|A backup without the conversion tick is refused on their own orders too, and Make order is hidden for them.|`quotations.test.ts`|
+|Head oversight names orders and payment requests by order number.|`role-decisions.test.ts`|
+|Bulk completion counts flagged and unassigned items separately.|`bulk-assign.test.ts`|
+|A bill raised before installation can have its number or date corrected, or be lowered. Raising it still needs installed work or an advance.|`advance.test.ts`|
+|The Head can open their own photo. Other staff photos stay closed (decision 5).|`role-decisions.test.ts`|
+|The missing-reviewer alert names the order and the role in plain words.|`payments.test.ts`|
+|The Head is told again, to watch only, when a client access request waits on an inactive CSM.|`client-access.test.ts`|
 
 Unrelated existing checkout changes were left alone, including .gitignore, the stray file beginning with 1, local Recce PNG assets and sample folders v1 and v2.

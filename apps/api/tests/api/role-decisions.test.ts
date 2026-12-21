@@ -98,3 +98,36 @@ it("keeps operational reports free of amounts",async()=>{
     expect(JSON.stringify(r.body)).not.toMatch(/"(amount|paid|requested|outstanding|value|loss|open_value|created_value|loss_value|net_adjustment)":/);
   }
 });
+
+it("shows a client's own CSM the money on an order another CSM raised, archived client included",async()=>{
+  const {order}=await makeOrder(other);
+  const c=await prisma.client.create({data:{name:uniq("Moved"),csm_user_id:owner.id}});
+  await prisma.order.update({where:{id:order.id},data:{client_id:c.id,client_name:c.name}});
+  const stranger=await makeUser("CSM");
+  const total=async(u:U)=>(await as(u).get("/api/orders/"+order.id)).body.total_amount;
+  expect(await total(owner)).toBeDefined();
+  expect(await total(stranger)).toBeUndefined();
+  await prisma.client.update({where:{id:c.id},data:{is_active:false}});
+  expect(await total(owner)).toBeDefined();
+});
+
+it("names orders by their number, not a database id, in the observer's lists",async()=>{
+  const {order}=await makeOrder(owner);
+  await prisma.closeRequest.create({data:{order_id:order.id,requested_by:owner.id,short_amount:5,reason:"Test"}});
+  await prisma.orderChangeLog.create({data:{order_id:order.id,changed_by:admin.id,field_changed:"Order Value",old_value:"1",new_value:"2"}});
+  for(const section of ["waiting","history","exceptions"]){
+    const all:string[]=[];
+    for(let page=1,more=true;more;page++){
+      const r=await as(head).get(`/api/dashboard/oversight?section=${section}&page=${page}`);
+      all.push(...r.body.rows.map((x:any)=>x.reference)); more=r.body.more;
+    }
+    expect(all).toContain("Order "+order.order_no);
+    expect(all.filter(x=>!x||/(Order|Request) #/.test(x))).toEqual([]);
+  }
+});
+
+it("lets the observer open their own photo and nobody else's",async()=>{
+  // 404: allowed through, no photo saved.
+  expect((await as(head).get(`/api/users/${head.id}/photo`)).status).toBe(404);
+  expect((await as(head).get(`/api/users/${owner.id}/photo`)).status).toBe(403);
+});

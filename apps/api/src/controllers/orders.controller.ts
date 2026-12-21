@@ -1064,7 +1064,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       await sendOrderEditEmail(order.order_no, user.name, changes as FieldChange[]);
     }
 
-    return res.status(200).json(serializeDecimals(!isAdmin && user.id !== order.created_by ? withoutMoney(updated) : updated));
+    const seesMoney = isAdmin || user.id === order.created_by || (await delegated(prisma, updated.client_id, user.id, "backup_finance"));
+    return res.status(200).json(serializeDecimals(seesMoney ? updated : withoutMoney(updated)));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -2072,7 +2073,9 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Account for excess collections with an approved correction, credit or refund before reducing this bill." });
     const installed = installedValue({ stores: order.stores, items: order.stores.flatMap(s => s.items), adjustments: order.adjustments });
     const others = order.invoices.reduce((sum, i) => sum + (i.id === invoiceId ? 0 : Number(i.bill_amount)), 0);
-    if (others + effectiveAmount > installed + Number(order.advance_limit) + 0.005)
+    // A correction that does not raise the bill takes nothing more from the installed work.
+    const raised = effectiveAmount > Number(invoice.bill_amount ?? 0);
+    if (raised && others + effectiveAmount > installed + Number(order.advance_limit) + 0.005)
       return res.status(400).json({ message: "This edit exceeds installed work plus the approved advance." });
     if (effectiveAmount > room + 0.005) {
       return res.status(400).json({ message: `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order besides its other bills.` });
@@ -2140,7 +2143,7 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
         },
       });
       // Whether the bills add up to the order can change with the amount.
-      checkCoverage(await currentFinance(tx, orderId), effectiveAmount > Number(invoice.bill_amount) ? user.id : undefined);
+      if (raised) checkCoverage(await currentFinance(tx, orderId), user.id);
       await stampBillingComplete(tx, orderId);
       await recomputeOrderStatus(tx, orderId);
       return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
@@ -2272,7 +2275,7 @@ export const createFollowUp = async (req: Request, res: Response) => {
     if (!order) return res.status(404).json({ message: "Order not found" });
 
     if (user.role==="CSM" && order.created_by !== user.id && !await delegated(prisma,order.client_id,user.id,"backup_finance"))
-      return res.status(403).json({message:"Only the owner or authorised financial backup may follow up."});
+      return res.status(403).json({message:"Only the order owner, the client's CSM or an authorised financial backup may follow up."});
     if (!rollupOrder(order).billing_completed_at) {
       return res.status(400).json({ message: "Follow-ups can only be added after billing is completed." });
     }
@@ -2717,7 +2720,7 @@ export const completeProduction = async (req: Request, res: Response) => {
       });
       const todo = items.filter((i) => !i.is_flagged && (i.assignments.length || worker));
       result.skipped_unassigned += items.filter(i=>!i.is_flagged && !i.assignments.length && !worker).length;
-      result.skipped_flagged += items.length - todo.length;
+      result.skipped_flagged += items.filter((i) => i.is_flagged).length;
       if (todo.length === 0) continue;
 
       const now = new Date();

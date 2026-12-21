@@ -68,6 +68,8 @@ export interface Quotation extends Omit<QuotationInput, "items"> {
   updated_at: string;
   items: QuotationLine[];
   can_edit: boolean;
+  /** False for a backup CSM the admin has not ticked for conversion. */
+  can_convert: boolean;
 }
 
 export interface QuotationRow {

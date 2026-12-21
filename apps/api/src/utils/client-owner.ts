@@ -15,12 +15,25 @@ export async function uniqueClientId(db: Db, name: string): Promise<number | nul
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
+/**
+ * Whether this CSM looks after the client for this kind of work: its own CSM always (2026-12-11),
+ * even once the client is archived, and its backup only when the admin has ticked it for them.
+ */
 export async function delegated(db: Db, clientId: number | null, userId: number, action: "backup_finance" | "backup_conversion") {
   return !!clientId && !!await db.client.findFirst({
-    where: { id: clientId, is_active: true, backup_csm_user_id: userId, [action]: true },
+    where: {
+      id: clientId,
+      OR: [{ csm_user_id: userId }, { is_active: true, backup_csm_user_id: userId, [action]: true }],
+    },
     select: { id: true },
   });
 }
+
+/** False for a backup CSM the admin has not ticked for conversion, even on an order they raised. */
+export const mayConvertFor = (
+  client: { csm_user_id: number | null; backup_csm_user_id: number | null; backup_conversion: boolean },
+  userId: number,
+) => client.csm_user_id === userId || client.backup_csm_user_id !== userId || client.backup_conversion;
 
 export interface ClientOwners {
   name: string;

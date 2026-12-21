@@ -145,6 +145,26 @@ describe("quotations", () => {
     expect((await as(csm).post(`/api/quotations/${q.id}/converted`).send({ order_id: order.id, item_ids: [q.items[0].id] })).status).toBe(409);
   });
 
+  it("converts for the client's CSM and a ticked backup, never an unticked one", async () => {
+    const backup = await makeUser("CSM");
+    const c = await prisma.client.create({ data: { name: uniq("Backed "), csm_user_id: csm.id, backup_csm_user_id: backup.id } });
+    const q = (await as(csm).post("/api/quotations").send(body({ client_id: c.id }))).body;
+    await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "SENT" });
+    await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "APPROVED" });
+    // The backup's own order: raising it does not stand in for the tick.
+    const { order } = await makeOrder(backup);
+    await prisma.order.update({ where: { id: order.id }, data: { client_name: c.name, client_id: c.id } });
+    const convert = (u: U, line: number) => as(u).post(`/api/quotations/${q.id}/converted`).send({ order_id: order.id, item_ids: [q.items[line].id] });
+    const canConvert = async (u: U) => (await as(u).get(`/api/quotations/${q.id}`)).body.can_convert;
+    expect(await canConvert(backup)).toBe(false);
+    expect((await convert(backup, 0)).status).toBe(403);
+    expect(await canConvert(csm)).toBe(true);
+    expect((await convert(csm, 0)).status).toBe(200);
+    await prisma.client.update({ where: { id: c.id }, data: { backup_conversion: true } });
+    expect(await canConvert(backup)).toBe(true);
+    expect((await convert(backup, 1)).status).toBe(200);
+  });
+
   it("makes lines from Recce measurements with their numbers, one client only", async () => {
     const recce = await prisma.recce.create({
       data: {

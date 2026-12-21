@@ -16,6 +16,23 @@ export const OMS_ROLES = [
   "PRODUCTION_MANAGER",
 ] as const;
 
+/** Role names as the portal shows them. */
+export const ROLE_LABEL: Record<string, string> = {
+  ACCOUNTS: "Accountant",
+  ADMIN: "Administrator",
+  CSM: "Client Service Manager",
+  COST_CONTROL_MANAGER: "Cost Control Manager",
+  DRIVER: "Driver",
+  HELPER: "Helper",
+  // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and
+  // PRODUCTION_MANAGER as "Production Executive". The enum keys did not change.
+  OPERATION_MANAGER: "Production Manager",
+  OPERATIONS_HEAD: "Operations Head",
+  PRODUCTION: "Operator",
+  PASTER: "Paster",
+  PRODUCTION_MANAGER: "Production Executive",
+};
+
 /** Pasters, Helpers and Drivers: field staff who log in to see their own work. */
 export const FIELD_ROLES = ["PASTER", "HELPER", "DRIVER"] as const;
 export type FieldRole = (typeof FIELD_ROLES)[number];

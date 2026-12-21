@@ -447,7 +447,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                     Lost
                   </Button>
                 )}
-                {(d.status === "APPROVED" || d.status === "CONVERTED") && openLines.length > 0 && (
+                {d.can_convert && (d.status === "APPROVED" || d.status === "CONVERTED") && openLines.length > 0 && (
                   <Button size="sm" onClick={() => setConverting(true)}>
                     <ShoppingCart className="mr-1.5 h-4 w-4" />
                     Make order

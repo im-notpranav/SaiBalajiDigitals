@@ -109,7 +109,8 @@ export const OPS_HEAD_DENIED = "Operations Head access is view-only. You cannot 
 function opsHeadGate(req: Request, res: Response, next: NextFunction) {
   const path = req.originalUrl.split("?")[0];
   const read = req.method === "GET" || req.method === "HEAD";
-  if (read && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|machines\/setup|client-portal|admin\/(payment-settings|delay-limits|order-sequence)|recces\/settings|quotations\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
+  // Setup and other people's photos are closed to them; their own photo is not.
+  if (read && path !== `/api/users/${req.user!.id}/photo` && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|machines\/setup|client-portal|admin\/(payment-settings|delay-limits|order-sequence)|recces\/settings|quotations\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
   if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
     return res.status(403).json({ message: OPS_HEAD_DENIED });
   }

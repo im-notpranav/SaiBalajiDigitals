@@ -82,3 +82,16 @@ it("logs a refund before allowing the invoice below the original collection", as
   expect((await as(admin).patch(path).send(adjustment)).status).toBe(200);
   expect((await as(accounts).patch(`/api/orders/${id}/invoices/${iid}/billing`).send({ bill_amount: 600 })).status).toBe(200);
 });
+
+it("lets Accounts correct the number or date, or lower, a bill the installed work no longer covers", async () => {
+  const { order: { id } } = await makeOrder(csm);
+  const inv = await prisma.invoice.create({ data: { order_id: id, invoice_no: uniq("OLD"), bill_amount: 500, billing_date: new Date() } });
+  const edit = (body: object) => as(accounts).patch(`/api/orders/${id}/invoices/${inv.id}/billing`).send(body);
+  const invoice_no = uniq("INV");
+  const fixed = await edit({ invoice_no });
+  expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+  expect(fixed.body.invoice_no).toBe(invoice_no);
+  expect((await edit({ bill_amount: 501 })).status).toBe(400);
+  expect((await edit({ bill_amount: 400 })).status).toBe(200);
+  expect((await edit({ bill_amount: 500 })).status).toBe(400);
+});

@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import * as xlsx from "xlsx";
 import { prisma } from "../utils/prisma";
+import { ROLE_LABEL } from "../utils/roles";
 import { indianMobile } from "../utils/validators";
 import { linkCsmCode } from "./users.controller";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
@@ -15,22 +16,6 @@ import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
  */
 
 const HEADERS = ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine", "Additional roles (reference only)", "Status (reference only)"];
-
-const ROLE_LABEL: Record<string, string> = {
-  ACCOUNTS: "Accountant",
-  ADMIN: "Administrator",
-  CSM: "Client Service Manager",
-  COST_CONTROL_MANAGER: "Cost Control Manager",
-  DRIVER: "Driver",
-  HELPER: "Helper",
-  // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and
-  // PRODUCTION_MANAGER as "Production Executive". The enum keys did not change.
-  OPERATION_MANAGER: "Production Manager",
-  OPERATIONS_HEAD: "Operations Head",
-  PRODUCTION: "Operator",
-  PASTER: "Paster",
-  PRODUCTION_MANAGER: "Production Executive",
-};
 
 /** Role names as people write them, spelling slips included. */
 const ROLE_WORDS: Record<string, string> = {

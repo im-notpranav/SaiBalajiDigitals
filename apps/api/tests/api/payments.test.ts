@@ -196,3 +196,20 @@ describe("files (GAP-F04)", () => {
     expect((await as(admin).delete(`/api/payment-requests/${r.id}/attachments/${f.id}`).send({ note: "Wrong order's bill" })).status).toBe(200);
   });
 });
+
+it("names the order and the role in plain words when nobody else can review", async () => {
+  // The only Cost Control Manager is the one asking, so nobody else can review.
+  await onlyActiveCcm(null);
+  const solo = await makeUser("CSM");
+  await prisma.user.update({ where: { id: solo.id }, data: { extra_roles: ["COST_CONTROL_MANAGER"] } });
+  const { order } = await makeOrder(solo);
+  const res = await as(solo)
+    .post("/api/payment-requests")
+    .send({ ...UPI, order_id: order.id, amount: 500, bill_details_required: true, idempotency_key: uniq("idem-key-") });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  const note = await prisma.notification.findFirstOrThrow({ where: { user_id: admin.id, title: "Reviewer needed", link: `pr/${res.body.request.id}` } });
+  expect(note.body).toContain(order.order_no);
+  expect(note.body).toContain("Cost Control Manager");
+  expect(note.body).not.toMatch(/#|COST_CONTROL/);
+  await prisma.user.update({ where: { id: solo.id }, data: { is_active: false } });
+});

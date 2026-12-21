@@ -148,3 +148,12 @@ describe("GET /api/orders/:orderId/assign-suggestions", () => {
     expect(res.body.suggestions).toEqual([]);
   });
 });
+
+it("counts flagged and unassigned items apart when completing in bulk", async () => {
+  const { order, items } = await orderWithItems(3);
+  await prisma.orderItemAssignment.create({ data: { order_item_id: items[0]!.id, user_id: teamA.id } });
+  await prisma.orderItem.update({ where: { id: items[1]!.id }, data: { is_flagged: true } });
+  const res = await as(manager).post("/api/orders/production/complete").send({ orders: [{ order_id: order.id }], confirmation_reason: "Shift end" });
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({ items: 1, skipped_flagged: 1, skipped_unassigned: 1 });
+});

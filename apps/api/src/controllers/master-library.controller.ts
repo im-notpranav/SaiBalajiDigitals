@@ -667,6 +667,14 @@ export const mergeEntries = async (req: Request, res: Response) => {
       const moved: Uses = { [NAME_COLUMN[kind].uses]: rows };
 
       if (kind === "CLIENT") {
+        // Everything linked by id follows the kept client before the others go: orders and
+        // quotations would block the delete, logins and recces would lose their client.
+        const theirs = { where: { client_id: { in: mergeIds } }, data: { client_id: keep.id } };
+        await tx.order.updateMany(theirs);
+        await tx.quotation.updateMany(theirs);
+        await tx.recce.updateMany(theirs);
+        await tx.user.updateMany(theirs);
+        await tx.clientAccessRequest.updateMany(theirs);
         await tx.client.deleteMany({ where: { id: { in: mergeIds } } });
         // A code on a merged spelling is not lost when the kept one has none.
         const code = keep.code ? null : gone.find((g) => g.code)?.code;

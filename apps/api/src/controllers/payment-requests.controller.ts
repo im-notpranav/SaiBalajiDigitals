@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma, type PaymentAttachmentKind, type PaymentRequestStatus, type Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { withRole } from "../utils/roles";
+import { ROLE_LABEL, withRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { ownerFor, paymentTimers } from "../utils/payment-timers";
 import { queueWhatsApp } from "../services/whatsapp/outbox";
@@ -252,7 +252,7 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
   CANCEL: "warning",
 };
 
-async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, requester: number,
+async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, requester: number, orderNo: string,
   title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[]) {
   if (!role) return;
   const link = `pr/${id}`;
@@ -260,7 +260,7 @@ async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefi
   if (!users.length) {
     const admins = await tx.user.findMany({where:{...withRole("ADMIN"),is_active:true,deleted_at:null},select:{id:true}});
     if (admins.length) await tx.notification.createMany({data: admins.map(({id:user_id})=>({
-      user_id, title:"Reviewer needed", body:`Request #${id} needs an independent ${role} reviewer. Assign coverage.`, kind:"warning",link
+      user_id, title:"Reviewer needed", body:`The payment request on ${orderNo} needs another ${ROLE_LABEL[role]} to review it. Assign someone who did not raise it.`, kind:"warning",link
     }))});
     return;
   }
@@ -293,7 +293,7 @@ async function notifyAfter(
   // Reviewers are named by stage; Cost Control's stage goes to the Admin while none is active.
   const toReviewers = async (stage: PaymentRequestStatus | null | undefined, title: string, body: string, wa: [WaEvent, unknown[]], k = "info") => {
     const role = await reviewerRoleFor(tx, stage);
-    await notifyReviewers(tx, role, r.requested_by, title, body, k, r.id, wa[0], wa[1]);
+    await notifyReviewers(tx, role, r.requested_by, no, title, body, k, r.id, wa[0], wa[1]);
   };
   const who = [no, amount, r.requester.name];
 
@@ -480,7 +480,7 @@ export const createRequest = async (req: Request, res: Response) => {
       });
 
       await notifyReviewers(
-        tx, reviewerRole, actor.id,
+        tx, reviewerRole, actor.id, order.order_no,
         "New payment request",
         `${order.order_no}: ${formatRupees(body.amount)} for ${row.requester.name}.`,
         "info",

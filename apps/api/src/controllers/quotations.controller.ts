@@ -1,4 +1,4 @@
-import { delegated } from "../utils/client-owner";
+import { delegated, mayConvertFor } from "../utils/client-owner";
 /**
  * Quotations / estimations (owner, 2026-12-14). A CSM quotes the clients they own or back up;
  * the Admin quotes any client; the Operations Head reads all (auth.middleware refuses changes).
@@ -46,7 +46,7 @@ const numberWithRev = (q: { quote_no: string; revision: number }) => (q.revision
 const DETAIL = {
   items: { orderBy: { s_no: "asc" } },
   creator: { select: { id: true, name: true, phone: true } },
-  client: { select: { id: true, name: true, short_name: true } },
+  client: { select: { id: true, name: true, short_name: true, csm_user_id: true, backup_csm_user_id: true, backup_conversion: true } },
 } satisfies Prisma.QuotationInclude;
 
 type Full = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
@@ -93,6 +93,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
     updated_at: q.updated_at,
     items,
     can_edit: viewer.role !== "OPERATIONS_HEAD" && EDITABLE.has(q.status),
+    can_convert: viewer.role === "ADMIN" || (viewer.role !== "OPERATIONS_HEAD" && mayConvertFor(q.client, viewer.id)),
   };
 }
 
@@ -472,8 +473,13 @@ export async function markConverted(req: Request, res: Response) {
     const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { id: true, order_no: true, client_id: true, created_by: true } });
     if (!order?.client_id || order.client_id !== q.client_id) return fail(res, 400, "This order must be linked to the same client.");
     const actor = user(req);
-    if (actor.role !== "ADMIN" && order.created_by !== actor.id && !(await delegated(prisma, order.client_id, actor.id, "backup_conversion")))
-      return fail(res, 403, "Only the order owner, an authorised backup or Admin can convert these lines.");
+    const allowed =
+      actor.role === "ADMIN" ||
+      (order.created_by === actor.id
+        ? mayConvertFor(q.client, actor.id)
+        : await delegated(prisma, order.client_id, actor.id, "backup_conversion"));
+    if (!allowed)
+      return fail(res, 403, "Only the client's CSM, the order owner, an authorised backup or Admin can convert these lines.");
     const picked = q.items.filter((i) => parsed.data.item_ids.includes(i.id));
     if (picked.length !== new Set(parsed.data.item_ids).size) return fail(res, 400, "Some lines are not on this quotation.");
     if (picked.some((i) => i.order_id)) return fail(res, 409, "Some lines are already in an order.");
