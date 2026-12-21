@@ -216,6 +216,7 @@ function AskDialog({
   admin: boolean;
 }) {
   const qc = useQueryClient();
+  const [reason, setReason] = useState("");
   const [client, setClient] = useState("");
   const [csmId, setCsmId] = useState("");
   const [store, setStore] = useState("");
@@ -228,9 +229,10 @@ function AskDialog({
     queryFn: fetchUsers,
     enabled: admin && open,
   });
-  const csms = (users?.users ?? []).filter((u: any) => u.role === "CSM" && u.is_active !== false);
+  const csms = (users?.users ?? []).filter((u: any) => (u.role === "CSM" || u.extra_roles?.includes("CSM")) && u.is_active !== false);
 
   const reset = () => {
+    setReason("");
     setClient("");
     setCsmId("");
     setStore("");
@@ -243,6 +245,7 @@ function AskDialog({
     mutationFn: () =>
       askLumpSum({
         client_name: client,
+        reason: admin ? reason.trim() : undefined,
         csm_user_id: admin ? Number(csmId) || undefined : undefined,
         store_name: store,
         location,
@@ -266,7 +269,7 @@ function AskDialog({
     location.trim() &&
     description.trim().length >= 3 &&
     Number(amount) > 0 &&
-    (!admin || csmId);
+    (!admin || (csmId && reason.trim().length >= 3));
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -281,6 +284,7 @@ function AskDialog({
         </DialogHeader>
         <div className="grid gap-3">
           <div>
+            {admin && <><Label htmlFor="ls-reason">Reason for direct approval</Label><Textarea id="ls-reason" maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} /></>}
             <Label htmlFor="ls-client">Client</Label>
             <ClientCombobox
               id="ls-client"

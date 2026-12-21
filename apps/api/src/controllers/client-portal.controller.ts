@@ -1,3 +1,5 @@
+import * as xlsx from "xlsx";
+import type { Prisma } from "@prisma/client";
 import type { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -24,7 +26,6 @@ async function clientOf(req: Request) {
   return u?.client ?? null;
 }
 
-const nameIs = (name: string) => ({ client_name: { equals: name, mode: "insensitive" as const } });
 
 /** Where a line is, in the client's words. */
 function lineStage(i: { started_at: Date | null; production_completed: boolean }, installedAt: Date | null) {
@@ -58,14 +59,14 @@ const ORDER = {
       installed_at: true,
       items: {
         orderBy: { s_no: "asc" as const },
-        select: { id: true, s_no: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, production_completed: true },
+        select: { id: true, s_no: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, installed_at: true, production_completed: true },
       },
     },
   },
 };
 
-const loadOrders = (clientName: string, where: object = {}) =>
-  prisma.order.findMany({ where: { AND: [nameIs(clientName), { merged_into_id: null }, where] }, orderBy: { date: "desc" }, take: 500, select: ORDER });
+const loadOrders = (clientId: number, where: Prisma.OrderWhereInput = {}, skip = 0) =>
+  prisma.order.findMany({ where: { AND: [{client_id:clientId, merged_into_id:null},where] }, orderBy: [{ date: "desc" },{id:"desc"}], skip, take: 25, select: ORDER });
 type Loaded = Awaited<ReturnType<typeof loadOrders>>[number];
 
 function view(o: Loaded) {
@@ -95,7 +96,7 @@ function view(o: Loaded) {
         height_in: Number(i.height_inches),
         qty: Number(i.qty),
         total_sft: Number(i.total_sft),
-        stage: lineStage(i, s.installed_at),
+        stage: lineStage(i, i.installed_at),
       })),
     })),
   };
@@ -105,18 +106,25 @@ export async function myOrders(req: Request, res: Response) {
   try {
     const client = await clientOf(req);
     if (!client) return res.json({ client: null, orders: [], summary: { orders: 0, in_progress: 0, installed: 0, stores: 0 } });
-    const orders = (await loadOrders(client.name)).map(view);
-    const done = (o: ReturnType<typeof view>) => o.stage === "Installed" || o.stage === "Completed";
-    res.json({
-      client,
-      orders,
-      summary: {
-        orders: orders.length,
-        in_progress: orders.filter((o) => !done(o)).length,
-        installed: orders.filter(done).length,
-        stores: orders.reduce((t, o) => t + o.store_count, 0),
-      },
-    });
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isInteger(page) || page < 1 || page > 1000000) return fail(res,400,"Invalid page.");
+    const base = {client_id: client.id, merged_into_id:null};
+    const done: Prisma.OrderWhereInput = { OR: [
+      { status: {notIn:["Active","Pending"]} },
+      { stores: { some:{}, every:{installed_at:{not:null}} } }
+    ]};
+    const filter: Prisma.OrderWhereInput = req.query.show === "done" ? {...done} : req.query.show === "open" ? {NOT:done} : {};
+    const q = String(req.query.q ?? "").trim().slice(0,150);
+    const match = {contains:q,mode:"insensitive" as const};
+    if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
+    const [rows,total,installed,stores,matched] = await Promise.all([
+      loadOrders(client.id,filter,(page-1)*25),
+      prisma.order.count({where:base}),
+      prisma.order.count({where:{...base,...done}}),
+      prisma.orderStore.count({where:{order:base}}),
+      prisma.order.count({where:{AND:[base,filter]}}),
+    ]);
+    res.json({client, orders:rows.map(view),page,pages:Math.max(1, Math.ceil(matched/25)),summary:{orders:total, in_progress:total-installed, installed, stores}});
   } catch (err) {
     serverError(res, "orders", err);
   }
@@ -128,7 +136,7 @@ export async function myOrder(req: Request, res: Response) {
   try {
     const client = await clientOf(req);
     if (!client) return fail(res, 404, "Order not found.");
-    const [o] = await loadOrders(client.name, { id });
+    const [o] = await loadOrders(client.id, { id });
     if (!o) return fail(res, 404, "Order not found.");
     res.json(view(o));
   } catch (err) {
@@ -145,7 +153,7 @@ export async function listLogins(_req: Request, res: Response) {
       orderBy: { name: "asc" },
       select: { id: true, name: true, username: true, phone: true, email: true, is_active: true, last_login_at: true, client: { select: { id: true, name: true } } },
     });
-    res.json({ logins: rows });
+    res.json({ logins: rows, privileged: await privileged(_req) });
   } catch (err) {
     serverError(res, "logins", err);
   }
@@ -180,6 +188,7 @@ export async function saveLogin(req: Request, res: Response) {
   const b = parsed.data;
   if (!id && !b.password) return fail(res, 400, "Set a password for the new login.");
   try {
+    if (id && b.password && !(await privileged(req))) return fail(res,403,"Only a designated admin can reset a client password.");
     const client = await prisma.client.findUnique({ where: { id: b.client_id }, select: { id: true } });
     if (!client) return fail(res, 400, "Pick a client from the list.");
     const taken = await prisma.user.findFirst({ where: { username: b.username, ...(id ? { NOT: { id } } : {}) }, select: { id: true } });
@@ -195,9 +204,13 @@ export async function saveLogin(req: Request, res: Response) {
       ...(hashed ? { password: hashed, password_changed_at: new Date() } : {}),
     };
     if (id) {
-      const old = await prisma.user.findFirst({ where: { id, role: "CLIENT", deleted_at: null }, select: { id: true } });
+      const old = await prisma.user.findFirst({ where: { id, role: "CLIENT", deleted_at: null }, select: { id: true, client_id:true } });
       if (!old) return fail(res, 404, "Login not found.");
-      await prisma.user.update({ where: { id }, data });
+      if (old.client_id !== b.client_id) return fail(res,409,"A login cannot change company. Retire it and create a new login.");
+      await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
+        await tx.user.update({ where: { id, role:"CLIENT", client_id:b.client_id,deleted_at:null }, data: {...data,...(b.is_active===false && {password_changed_at:new Date()})} });
+      });
     } else {
       await prisma.user.create({ data: { ...data, role: "CLIENT", password: hashed! } });
     }
@@ -205,4 +218,76 @@ export async function saveLogin(req: Request, res: Response) {
   } catch (err) {
     serverError(res, "save login", err);
   }
+}
+
+
+async function privileged(req: Request) {
+  return req.user!.is_super_admin || !!(await prisma.user.findUnique({
+    where:{id:req.user!.id},select:{can_manage_client_logins:true}
+  }))?.can_manage_client_logins;
+}
+
+export async function exportLogins(_req:Request,res:Response) {
+  try {
+    const logins = await prisma.user.findMany({where:{role:"CLIENT",deleted_at:null},select:{client_id:true,client:{select:{name:true}},name:true,username:true,email:true,phone:true,is_active:true}});
+    const book=xlsx.utils.book_new();
+    const rows = [["Client ID","Client","Name","Username","Phone","Email","Active","Password"],...logins.map(l=>[l.client_id,l.client?.name,l.name,l.username,l.phone,l.email,l.is_active?"Yes":"No",""])];
+    xlsx.utils.book_append_sheet(book,xlsx.utils.aoa_to_sheet(rows),"Client logins");
+    const clients=await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true},orderBy:{name:"asc"}});
+    xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(clients),"Company IDs");
+    res.attachment("client-logins.xlsx").send(xlsx.write(book,{type:"buffer",bookType:"xlsx"}));
+  } catch(err){serverError(res,"export logins",err);}
+}
+
+// Creation only. Existing credentials, staff and company assignments are never overwritten.
+export async function importLogins(req:Request,res:Response) {
+  try {
+    if (!await privileged(req)) return fail(res,403,"Only a designated admin can import client logins.");
+    if (!Buffer.isBuffer(req.body)) return fail(res,400,"Upload the client workbook.");
+    let rows:Record<string,unknown>[];
+    try {
+      const book=xlsx.read(req.body,{type:"buffer",sheetRows:502});
+      rows=xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{raw:false});
+    } catch {return fail(res,400,"Invalid workbook.");}
+    if (!rows.length || rows.length>500) return fail(res,400,"Use 1 to 500 rows.");
+    const clients=new Map((await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true}})).map(c=>[c.id,c.name]));
+    const inputs: Prisma.UserCreateManyInput[]=[];
+    for (const [i,r] of rows.entries()) {
+      const b=loginBody.safeParse({client_id:Number(r["Client ID"]),name:r.Name,username:r.Username,email:r.Email||null,phone:r.Phone||null,password:r.Password});
+      if (!b.success || !b.data.password || b.data.password.length>72 || !clients.has(b.data.client_id) || (r.Client && r.Client!==clients.get(b.data.client_id))) return fail(res,400,`Check company, name, username, email and password on row ${i+2}.`);
+      inputs.push({...b.data,role:"CLIENT" as const,is_active:String(r.Active??"Yes").trim().toLowerCase()==="yes",password:await bcrypt.hash(b.data.password,PASSWORD_HASH_ROUNDS)});
+    }
+    const count=await prisma.$transaction(async tx=>{
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
+      return (await tx.user.createMany({data:inputs})).count;
+    });
+    res.status(201).json({count});
+  }catch(err:any){
+    if(err?.code==="P2002") return fail(res,409,"Duplicate or existing username. No accounts created.");
+    serverError(res,"import logins",err);
+  }
+}
+
+export async function unresolved(_req:Request,res:Response) {
+  try {
+    const orders=await prisma.order.findMany({where:{client_id:null,merged_into_id:null},take:50,orderBy:{id:"asc"},select:{id:true,order_no:true,client_name:true}});
+    res.json({orders});
+  }catch(err){serverError(res,"unlinked orders",err);}
+}
+
+export async function confirmLink(req:Request,res:Response) {
+  const id=Number(req.params.id),clientId=Number(req.body?.client_id);
+  if(!Number.isSafeInteger(id)||!Number.isSafeInteger(clientId)) return fail(res,400,"Invalid selection.");
+  try {
+    const linked=await prisma.$transaction(async tx=>{
+      const company=await tx.client.findFirst({where:{id:clientId,is_active:true}});
+      if(!company) return false;
+      const result=await tx.order.updateMany({where:{id,client_id:null,merged_into_id:null,client_name:String(req.body.client_name)},data:{client_id:company.id}});
+      if(!result.count) return false;
+      await tx.orderChangeLog.create({data:{order_id:id,changed_by:req.user!.id,field_changed:"Client portal company",old_value:req.body.client_name,new_value:company.id+" "+company.name}});
+      return true;
+    });
+    if(!linked) return fail(res,409,"Order or company changed. Refresh and review again.");
+    res.json({ok:true});
+  }catch(err){serverError(res,"link order",err);}
 }

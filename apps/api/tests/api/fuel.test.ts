@@ -22,6 +22,15 @@ beforeAll(async () => {
 });
 
 describe("fuel log", () => {
+  it("requires and persists a reason when changing vehicle", async () => {
+    const v = await prisma.vehicle.create({ data: { reg_no: uniq("ALT"), type: "Van" } });
+    const data = { vehicle_id: v.id, filled_on: today(), odometer_km: 500, litres: 12, amount: 1000 };
+    expect((await as(driver).post("/api/fuel").send(data)).status).toBe(400);
+    const saved = await as(driver).post("/api/fuel").send({ ...data, substitution_reason: "Tyre repair" });
+    expect(saved.status).toBe(201);
+    expect((await prisma.fuelFill.findFirstOrThrow({ where: { vehicle_id: v.id } })).substitution_reason).toBe("Tyre repair");
+    await prisma.fuelFill.deleteMany({ where: { vehicle_id: v.id } });
+  });
   it("records fills and works out km per litre", async () => {
     const vehicles = await as(driver).get("/api/fuel/vehicles");
     expect(vehicles.status).toBe(200);
@@ -45,7 +54,10 @@ describe("fuel log", () => {
 
     const office = await as(pm).get(`/api/fuel?month=${today().slice(0, 7)}&vehicle_id=${vehicleId}`);
     expect(office.status).toBe(200);
-    expect(office.body.vehicles[0]).toMatchObject({ id: vehicleId, fills: 2, km: 360, kmpl: 15, amount: 5400 });
+    expect(office.body.vehicles[0]).toMatchObject({ id: vehicleId, fills: 2, km: 360, kmpl: 15 });
+    expect(office.body.vehicles[0]).not.toHaveProperty("amount");
+    expect(office.body.vehicles[0]).not.toHaveProperty("per_km");
+    expect(office.body.fills[0]).not.toHaveProperty("amount");
   });
 
   it("keeps drivers to their own entries and refuses other roles", async () => {

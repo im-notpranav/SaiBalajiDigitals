@@ -22,7 +22,7 @@ export const searchClients = async (req: Request, res: Response) => {
         is_active: true,
         AND: [
           ...(q ? [{ OR: [{ name: has }, { short_name: has }, { code: has }] }] : []),
-          ...(user.role === "CSM" ? [clientsOpenTo(user.id)] : []),
+          ...(user.role === "CSM" ? [clientsOpenTo(user.id, req.query.standard === "1")] : []),
         ],
       },
       orderBy: { name: "asc" },

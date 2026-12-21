@@ -53,6 +53,8 @@ export interface MasterEntry {
   /** The CSM who owns the client and the backup CSM; null: open to every CSM. */
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
+  backup_finance?: boolean;
+  backup_conversion?: boolean;
   csmUser?: { id: number; name: string } | null;
   backupCsm?: { id: number; name: string } | null;
   block_orders?: boolean;
@@ -94,6 +96,8 @@ export interface MasterEntryInput {
   csm_name?: string | null;
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
+  backup_finance?: boolean;
+  backup_conversion?: boolean;
   credit_days?: number;
   default_machine_id?: number | null;
   state?: string | null;

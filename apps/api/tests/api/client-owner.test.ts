@@ -91,7 +91,9 @@ describe("client owner: who may open orders", () => {
     const target = await ownedClient();
     const res = await as(other).patch(`/api/orders/${order.id}/details`).send({ client_name: target });
     expect(res.status).toBe(403);
-    expect((await as(owner).patch(`/api/orders/${order.id}/details`).send({ client_name: target })).status).toBe(200);
+    // Assistance covers PO and store details, never transferring somebody else's order.
+    expect((await as(owner).patch(`/api/orders/${order.id}/details`).send({ client_name: target })).status).toBe(403);
+    expect((await as(owner).patch(`/api/orders/${order.id}/details`).send({ po_number: "PO-HELP" })).status).toBe(200);
   });
 });
 

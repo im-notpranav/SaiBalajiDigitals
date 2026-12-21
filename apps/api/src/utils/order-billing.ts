@@ -87,7 +87,19 @@ export function installedValue(order: {
   return round2(sum);
 }
 
-/** Installed value not yet on a bill: what the accountant may bill now. */
+/** Remaining authorised billing capacity, including a separately approved advance. */
+export function authorisedRoom(order: Parameters<typeof installedValue>[0] & {
+  invoices?: { bill_amount: any }[] | null;
+  advance_limit?: unknown;
+  cash_review_at?: Date | null;
+  cash_reviewed_by?: number | null;
+}) {
+  if (order.cash_review_at && !order.cash_reviewed_by) return 0;
+  const f = billingFigures(order);
+  return Math.min(f.left_to_bill, round2(Math.max(0, installedValue(order) + Number(order.advance_limit ?? 0) - f.billed)));
+}
+
+/** Installed value remaining, excluding advances. */
 export function installedLeftToBill(order: Parameters<typeof installedValue>[0] & { invoices?: { bill_amount: any }[] | null }): number {
   const billed = (order.invoices ?? []).reduce((s, i) => s + Number(i.bill_amount ?? 0), 0);
   return round2(Math.max(0, installedValue(order) - billed));

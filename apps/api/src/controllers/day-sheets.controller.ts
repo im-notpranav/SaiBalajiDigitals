@@ -65,8 +65,8 @@ export const getDaySheet = async (req: Request, res: Response) => {
       const fields = new Map<number, Set<string>>();
       for (const c of changed) fields.set(c.order_id, (fields.get(c.order_id) ?? new Set()).add(c.field_changed));
       orders = [
-        ...created.map((o) => ({ id: o.id, order_no: o.order_no, client_name: o.client_name, status: o.status, value: computeTotals(o.items, o.adjustments).total_amount, what: "Raised" })),
-        ...touched.map((o) => ({ id: o.id, order_no: o.order_no, client_name: o.client_name, status: o.status, value: computeTotals(o.items, o.adjustments).total_amount, what: `Changed: ${[...(fields.get(o.id) ?? [])].slice(0, 4).join(", ")}` })),
+        ...created.map((o) => ({ id: o.id, order_no: o.order_no, client_name: o.client_name, status: o.status, value: me.role === "OPERATION_MANAGER" ? undefined : computeTotals(o.items, o.adjustments).total_amount, what: "Raised" })),
+        ...touched.map((o) => ({ id: o.id, order_no: o.order_no, client_name: o.client_name, status: o.status, value: me.role === "OPERATION_MANAGER" || me.role === "CSM" ? undefined : computeTotals(o.items, o.adjustments).total_amount, what: `Changed: ${[...(fields.get(o.id) ?? [])].slice(0, 4).join(", ")}` })),
       ];
     }
     if (person.role === "PASTER" || person.role === "HELPER" || person.role === "DRIVER") {
@@ -186,7 +186,7 @@ function stageOf(o: {
 export const ageTone = (days: number) => (days <= 5 ? "green" : days <= 10 ? "orange" : "red");
 
 /** GET /api/dashboard/pending-by-csm */
-export const getPendingByCsm = async (_req: Request, res: Response) => {
+export const getPendingByCsm = async (req: Request, res: Response) => {
   try {
     const [orders, areas] = await Promise.all([
       prisma.order.findMany({
@@ -210,7 +210,7 @@ export const getPendingByCsm = async (_req: Request, res: Response) => {
     ]);
     const localityOf = new Map(areas.map((a) => [a.name.toLowerCase(), a.locality]));
     const now = Date.now();
-    type Row = { id: number; order_no: string; client_name: string; date: string; status: string; stage: string; days: number; tone: string; value: number; locations: string };
+    type Row = { id: number; order_no: string; client_name: string; date: string; status: string; stage: string; days: number; tone: string; value?: number; locations: string };
     const groups = new Map<string, { csm_id: number | null; csm: string; local: Row[]; non_local: Row[] }>();
     for (const o of orders) {
       const days = Math.max(0, Math.floor((now - o.date.getTime()) / DAY_MS));
@@ -228,7 +228,7 @@ export const getPendingByCsm = async (_req: Request, res: Response) => {
         stage: stageOf(o),
         days,
         tone: ageTone(days),
-        value: computeTotals(o.items, o.adjustments).total_amount,
+        value: req.user!.role === "OPERATION_MANAGER" ? undefined : computeTotals(o.items, o.adjustments).total_amount,
         locations: locs.join(", "),
       });
       groups.set(key, g);

@@ -12,13 +12,14 @@
 
 import type { OrderStatus } from "@prisma/client";
 import { computeTotals } from "./order-totals";
-import { issueCashBill } from "./cash-bill";
+import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
 const EPSILON = 0.005;
 const eq = (a: number, b: number) => Math.abs(a - b) < EPSILON;
 
 interface DerivableOrder {
+  advance_limit?: unknown;
   status: OrderStatus;
   items: any[];
   /** Whole-order Extra / Less Amounts; only Approved rows move the total. */
@@ -53,7 +54,7 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
   // the table literally would derive "Active" for them and walk a billed order backwards.
   // An order every store of which is on an invoice is past installation by definition.
   const allCovered = order.stores.every((s) => s.invoice_id != null);
-  if (underBilled && !allCovered) {
+  if ((underBilled || Number(order.advance_limit) > 0) && !allCovered) {
     // Still in flight while any store is uninstalled.
     if (order.stores.some((s) => s.installed_at == null)) return "Active";
     // Installed everywhere and nothing billed yet: ready to bill. Once a bill is on the
@@ -100,6 +101,10 @@ export async function recomputeOrderStatus(tx: any, orderId: number): Promise<Or
   // A cash customer's order is billed by itself once installed (2026-12-20).
   if (next === "Installed" && order.invoices.length === 0 && (await issueCashBill(tx, orderId))) {
     return recomputeOrderStatus(tx, orderId);
+  }
+  if (order.status === "Active" && order.invoices.some((i: any) => !i.is_cash)
+      && order.stores.length && order.stores.every((s: any) => s.installed_at)) {
+    await reviewPriorCashBills(tx, order);
   }
   if (next !== order.status) {
     await tx.order.update({ where: { id: orderId }, data: { status: next } });

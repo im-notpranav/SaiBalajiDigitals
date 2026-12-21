@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { oversight } from "../controllers/oversight.controller";
 import { getDashboard, getAdminDashboard, getAdminWaiting, getCsmDashboard, getProdManagerDashboard, getAccountantDashboard, getOpsHeadOverview } from "../controllers/dashboard.controller";
 import { getPendingByCsm } from "../controllers/day-sheets.controller";
 import { authenticate, authorize , denyReadOnlyMutations } from "../middlewares/auth.middleware";
@@ -8,6 +9,7 @@ const router = Router();
 
 router.use(authenticate);
 router.use(denyReadOnlyMutations);
+router.get("/oversight",authorize("ADMIN"),oversight);
 const dashboardCache = cacheResponse(30_000, "user"); // cleared by any change; see response-cache.ts
 
 // The Production Manager has the Production Tracker instead, with no money (D2).

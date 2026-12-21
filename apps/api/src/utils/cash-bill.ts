@@ -1,3 +1,4 @@
+import { uniqueClientId } from "./client-owner";
 import { currentFyStartYear } from "./fy";
 import { computeTotals } from "./order-totals";
 import { withRole } from "./roles";
@@ -42,8 +43,10 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
   });
   if (!order || order.invoices.length > 0) return null;
   if (order.stores.length === 0 || order.stores.some((s: { installed_at: Date | null }) => !s.installed_at)) return null;
+  const clientId = order.client_id ?? await uniqueClientId(tx, order.client_name);
+  if (!clientId) return null;
   const client = await tx.client.findFirst({
-    where: { name: { equals: order.client_name, mode: "insensitive" }, is_cash: true },
+    where: { id: clientId, is_cash: true },
     select: { id: true },
   });
   if (!client) return null;
@@ -78,4 +81,26 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
   }
   if (rows.length > 0) await tx.notification.createMany({ data: rows });
   return invoice;
+}
+
+/** At installation, never overwrite an existing cash customer's advance or create a second bill. */
+export async function reviewPriorCashBills(tx: import("@prisma/client").Prisma.TransactionClient,
+  order: { id: number; client_id: number | null; client_name: string; order_no: string }) {
+  const clientId = order.client_id ?? await uniqueClientId(tx, order.client_name);
+  if (!clientId) return;
+  const cash = await tx.client.findFirst({
+    where: { id: clientId, is_cash: true },
+  });
+  if (!cash) return;
+  const changed = await tx.order.updateMany({
+    where: { id: order.id, OR: [{ cash_review_at: null }, { cash_reviewed_by: { not: null } }] },
+    data: { cash_review_at: new Date(), cash_reviewed_by: null },
+  });
+  if (!changed.count) return;
+  const users = await tx.user.findMany({ where: { ...withRole("ACCOUNTS"), is_active: true }, select: { id: true } });
+  await tx.notification.createMany({ data: users.map(u => ({
+    user_id: u.id, order_id: order.id, kind: "warning",
+    title: "Cash reconciliation required",
+    body: order.order_no + " already has a bill. Reconcile existing amounts before further billing.",
+  })) });
 }

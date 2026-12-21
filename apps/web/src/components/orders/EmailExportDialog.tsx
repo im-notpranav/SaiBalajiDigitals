@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/friendly-error";
 
 interface EmailExportDialogProps {
+  filters?: object;
   /** Current filter context to include in the export */
   section?: string;
   status?: string;
@@ -29,6 +30,7 @@ interface EmailExportDialogProps {
 }
 
 export function EmailExportDialog({
+  filters,
   section,
   status,
   q,
@@ -81,12 +83,11 @@ export function EmailExportDialog({
       return;
     }
     mutation.mutate({
+      ...filters,
       to,
       subject: subject || undefined,
       message: message || undefined,
-      section,
-      status,
-      q,
+      ...(!filters ? { section, status, q } : {}),
     });
   };
 

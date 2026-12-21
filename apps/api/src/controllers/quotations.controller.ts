@@ -1,3 +1,4 @@
+import { delegated } from "../utils/client-owner";
 /**
  * Quotations / estimations (owner, 2026-12-14). A CSM quotes the clients they own or back up;
  * the Admin quotes any client; the Operations Head reads all (auth.middleware refuses changes).
@@ -468,15 +469,24 @@ export async function markConverted(req: Request, res: Response) {
     const q = await findVisible(req, id);
     if (!q) return fail(res, 404, "Quotation not found.");
     if (q.status !== "APPROVED" && q.status !== "CONVERTED") return fail(res, 409, "Mark the quotation Approved before making an order.");
-    const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { id: true, order_no: true, client_name: true } });
-    if (!order || order.client_name.trim().toLowerCase() !== q.client_name.trim().toLowerCase()) return fail(res, 400, "That order is not this client's.");
+    const order = await prisma.order.findUnique({ where: { id: parsed.data.order_id }, select: { id: true, order_no: true, client_id: true, created_by: true } });
+    if (!order?.client_id || order.client_id !== q.client_id) return fail(res, 400, "This order must be linked to the same client.");
+    const actor = user(req);
+    if (actor.role !== "ADMIN" && order.created_by !== actor.id && !(await delegated(prisma, order.client_id, actor.id, "backup_conversion")))
+      return fail(res, 403, "Only the order owner, an authorised backup or Admin can convert these lines.");
     const picked = q.items.filter((i) => parsed.data.item_ids.includes(i.id));
     if (picked.length !== new Set(parsed.data.item_ids).size) return fail(res, 400, "Some lines are not on this quotation.");
     if (picked.some((i) => i.order_id)) return fail(res, 409, "Some lines are already in an order.");
-    await prisma.$transaction([
-      prisma.quotationItem.updateMany({ where: { id: { in: picked.map((i) => i.id) } }, data: { order_id: order.id, order_no: order.order_no } }),
-      prisma.quotation.update({ where: { id }, data: { status: "CONVERTED" } }),
-    ]);
+    const linked = await prisma.$transaction(async tx => {
+      const locked = await tx.$queryRaw<{client_id:number,created_by:number}[]>`SELECT client_id,created_by FROM "Order" WHERE id=${order.id} FOR UPDATE`;
+      if (locked[0]?.client_id !== order.client_id || locked[0]?.created_by !== order.created_by) return false;
+      const quote = await tx.quotation.updateMany({where:{id,client_id:order.client_id,status:{in:["APPROVED","CONVERTED"]}},data:{status:"CONVERTED"}});
+      if (!quote.count) return false;
+      const saved = await tx.quotationItem.updateMany({where:{quotation_id:id,id:{in:picked.map(i=>i.id)},order_id:null},data:{order_id:order.id,order_no:order.order_no}});
+      if (saved.count !== picked.length) throw new Error("quote-conflict");
+      return true;
+    }).catch(error => { if(error.message==="quote-conflict") return false; throw error; });
+    if (!linked) return fail(res,409,"Order or quote changed. Reload before converting.");
     const out = await findVisible(req, id);
     res.json(view(out!, user(req)));
   } catch (err) {

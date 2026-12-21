@@ -285,11 +285,14 @@ export const bulkAssignSchema = z.object({
 });
 
 export const completeItemSchema = z.object({
+  confirmation_reason: z.string().trim().min(1).max(500).optional(),
   production_completed: z.boolean(),
 });
 
 /** Production Manager: mark whole orders, or chosen items on them, as produced. */
 export const completeProductionSchema = z.object({
+  confirmation_reason: z.string().trim().min(1).max(500),
+  unassigned_worker_id: z.number().int().positive().optional(),
   orders: z
     .array(
       z.object({
@@ -460,6 +463,7 @@ export const createUserSchema = z
  * names the code the new one takes over from; without it the new code is added alongside.
  */
 export const updateUserSchema = z.object({
+  can_manage_client_logins: z.boolean().optional(),
   name: z.string().min(1).max(100),
   username,
   role: roleEnum,
@@ -521,6 +525,7 @@ export const workJobSchema = z
      * Any number of Pasters, Helpers and Drivers, or nobody yet (Q17/Q18). The cap is above the
      * whole field staff and only stops junk input.
      */
+    member_roles: z.record(fieldRoleEnum).optional(),
     member_ids: z.array(z.number().int().positive()).max(300).default([]),
   })
   .refine((j) => !j.end_date || j.end_date >= j.start_date, { message: "End date cannot be before start date", path: ["end_date"] })
@@ -588,6 +593,7 @@ export const dayQuery = dayString;
 export const routePlanSchema = z
   .object({
     date: dayString,
+    member_roles: z.record(fieldRoleEnum).optional(),
     member_ids: z.array(z.number().int().positive()).min(1, "Pick the team.").max(50),
     stops: z
       .array(

@@ -1,3 +1,4 @@
+import { guardRoster, RosterConflict } from "../utils/roster";
 import { Request, Response } from "express";
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -23,8 +24,10 @@ class HttpError extends Error {
 /** Runs `fn` in a transaction that names `actorId` to the audit trigger on User. */
 async function withAudit<T>(actorId: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${actorId.toString()}, true)`;
-    return fn(tx);
+    const validate = await guardRoster(tx, actorId);
+    const out = await fn(tx);
+    await validate();
+    return out;
   });
 }
 
@@ -35,13 +38,14 @@ export const getUsers = async (req: Request, res: Response) => {
       where: { deleted_at: null, NOT: { role: "CLIENT" } },
       select: {
         id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
-        is_super_admin: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,
+        is_super_admin: true, can_manage_client_logins: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,
         // Only live codes: a removed code that jobs still carry stays linked but switched off.
         csmCodes: { where: { is_active: true }, select: { id: true, code: true, is_active: true }, orderBy: { code: "asc" } },
       },
     });
-    return res.status(200).json({ users });
+    return res.status(200).json({ users: req.user?.view_only ? users.map(({ id, name, role, extra_roles }) => ({id, name, role, extra_roles})) : users });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -59,6 +63,7 @@ export const getProductionStaff = async (_req: Request, res: Response) => {
     });
     return res.status(200).json({ users });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -76,6 +81,7 @@ export const checkUsername = async (req: Request, res: Response) => {
     });
     return res.status(200).json({ available: !user });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -167,6 +173,7 @@ export const createUser = async (req: Request, res: Response) => {
 
     return res.status(201).json(user);
   } catch (err: any) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
     const msg = uniqueViolationMessage(err);
     if (msg) return res.status(400).json({ message: msg });
@@ -174,25 +181,6 @@ export const createUser = async (req: Request, res: Response) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
-
-/**
- * Roles the business cannot run without: with no active Admin nobody approves, and with no
- * active Cost Control Manager payouts fall back on the Admin alone. The last active holder
- * of either cannot be removed, switched off or moved to another role (BR-30).
- */
-const ESSENTIAL_ROLES: Record<string, string> = {
-  ADMIN: "Admin",
-  COST_CONTROL_MANAGER: "Cost Control Manager",
-};
-
-async function lastHolderBlock(userId: number): Promise<string | null> {
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, is_active: true } });
-  if (!target || !target.is_active || !ESSENTIAL_ROLES[target.role]) return null;
-  const others = await prisma.user.count({ where: { ...withRole(target.role), is_active: true, id: { not: userId } } });
-  if (others > 0) return null;
-  const label = ESSENTIAL_ROLES[target.role];
-  return `This is the only active ${label}. Add or activate another ${label} first.`;
-}
 
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -249,12 +237,10 @@ export async function deleteUserPermanently(actorId: number, id: number): Promis
 
   const target = await prisma.user.findUnique({
     where: { id },
-    select: { name: true, is_super_admin: true, deleted_at: true, photo_key: true },
+    select: { role: true, name: true, is_super_admin: true, deleted_at: true, photo_key: true },
   });
-  if (!target || target.deleted_at) return { status: 404, message: "User not found" };
+  if (!target || target.deleted_at || target.role === "CLIENT") return { status: 404, message: "User not found" };
   if (target.is_super_admin) return { status: 400, message: "You cannot delete the super administrator." };
-  const lastHolder = await lastHolderBlock(id);
-  if (lastHolder) return { status: 409, message: lastHolder };
 
   const open = await openWorkOf(id);
   if (open.length) {
@@ -301,6 +287,7 @@ export const deleteUser = async (req: Request, res: Response) => {
     const result = await deleteUserPermanently(req.user!.id, id);
     return res.status(result.status).json({ message: result.message });
   } catch (err: any) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -340,15 +327,16 @@ export const updateMe = async (req: Request, res: Response) => {
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: updateData,
-      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true },
+      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true, password_changed_at: true },
     });
 
     // Re-issue the cookie so a self password change (which bumps password_changed_at) keeps
     // this session alive while revoking the person's other tokens. It keeps the role they act in.
     issueAuthCookie(res, { ...updatedUser, active_role: req.user!.role });
 
-    return res.status(200).json(sessionUserOf(updatedUser, req.user!.role));
+    return res.status(200).json(sessionUserOf((({password_changed_at, ...safe}) => safe)(updatedUser), req.user!.role));
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -374,7 +362,7 @@ export async function sendUserPhotoUpload(req: Request, res: Response, userId: n
       return res.status(415).json({ message: "Use a JPG, PNG or WEBP picture." });
     }
 
-    const before = await prisma.user.findUnique({ where: { id: userId }, select: { photo_key: true, deleted_at: true } });
+    const before = await prisma.user.findUnique({ where: { id: userId, role: {not:"CLIENT"} }, select: { photo_key: true, deleted_at: true } });
     if (!before || before.deleted_at) return res.status(404).json({ message: "User not found" });
 
     const version = createHash("sha256").update(data).digest("hex").slice(0, 12);
@@ -391,6 +379,7 @@ export async function sendUserPhotoUpload(req: Request, res: Response, userId: n
     }
     return res.status(200).json(user);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Could not save the picture. Try again." });
   }
@@ -399,7 +388,7 @@ export async function sendUserPhotoUpload(req: Request, res: Response, userId: n
 /** Takes `userId`'s picture away (back to initials) and answers the request. */
 export async function sendUserPhotoRemoval(res: Response, userId: number) {
   try {
-    const before = await prisma.user.findUnique({ where: { id: userId }, select: { photo_key: true, deleted_at: true } });
+    const before = await prisma.user.findUnique({ where: { id: userId, role: {not:"CLIENT"} }, select: { photo_key: true, deleted_at: true } });
     if (!before || before.deleted_at) return res.status(404).json({ message: "User not found" });
     const user = await prisma.user.update({
       where: { id: userId },
@@ -411,6 +400,7 @@ export async function sendUserPhotoRemoval(res: Response, userId: number) {
     }
     return res.status(200).json(user);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -447,6 +437,7 @@ export const getUserPhoto = async (req: Request, res: Response) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     return res.status(200).end(data);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -465,28 +456,26 @@ export const toggleUserStatus = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "You cannot deactivate yourself." });
     }
 
-    const targetUser = await prisma.user.findUnique({ where: { id }, select: { is_super_admin: true, deleted_at: true } });
+    const targetUser = await prisma.user.findUnique({ where: { id }, select: { role: true, is_super_admin: true, deleted_at: true } });
     // A deleted account stays switched off for good.
-    if (!targetUser || targetUser.deleted_at) {
+    if (!targetUser || targetUser.deleted_at || targetUser.role === "CLIENT") {
       return res.status(404).json({ message: "User not found" });
     }
     if (targetUser.is_super_admin && !is_active) {
       return res.status(400).json({ message: "You cannot deactivate the super administrator." });
     }
-    if (!is_active) {
-      const lastHolder = await lastHolderBlock(id);
-      if (lastHolder) return res.status(409).json({ message: lastHolder });
-    }
 
-    const updatedUser = await prisma.user.update({
-      where: { id },
-      data: { is_active },
+
+    const updatedUser = await withAudit(req.user!.id, tx => tx.user.update({
+      where: { id, deleted_at: null, role: { not: "CLIENT" } },
+      data: { is_active, ...(!is_active && { password_changed_at: new Date() }) },
       select: { id: true, name: true, username: true, role: true, is_active: true },
-    });
+    }));
 
     const warning = is_active ? null : await deactivationWarning(id, updatedUser.name);
     return res.status(200).json(warning ? { ...updatedUser, warning } : updatedUser);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -504,8 +493,8 @@ export const resetUserPassword = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
 
-    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, username: true, deleted_at: true } });
-    if (!target || target.deleted_at) return res.status(404).json({ message: "User not found" });
+    const target = await prisma.user.findUnique({ where: { id }, select: { role: true, id: true, username: true, deleted_at: true } });
+    if (!target || target.deleted_at || target.role === "CLIENT") return res.status(404).json({ message: "User not found" });
 
     const hashed = await bcrypt.hash(parseResult.data.new_password, PASSWORD_HASH_ROUNDS);
     // Bumping password_changed_at revokes the reset account's existing sessions.
@@ -513,6 +502,7 @@ export const resetUserPassword = async (req: Request, res: Response) => {
 
     return res.status(200).json({ message: `Password reset for ${target.username}.` });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -529,8 +519,8 @@ export const updateUser = async (req: Request, res: Response) => {
     const extra_roles = parsed.data.extra_roles === undefined ? undefined : [...new Set(parsed.data.extra_roles)].filter((r) => r !== role);
 
     // Only super admin can change usernames
-    const targetUser = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, deleted_at: true } });
-    if (!targetUser || targetUser.deleted_at) {
+    const targetUser = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, extra_roles: true, deleted_at: true } });
+    if (!targetUser || targetUser.deleted_at || targetUser.role === "CLIENT") {
       return res.status(404).json({ message: "User not found" });
     }
     // The super admin may edit his own account, but not his own role: moving himself off
@@ -538,10 +528,7 @@ export const updateUser = async (req: Request, res: Response) => {
     if (id === req.user!.id && role && role !== targetUser.role) {
       return res.status(400).json({ message: "You can't change your own role." });
     }
-    if (role && role !== targetUser.role) {
-      const lastHolder = await lastHolderBlock(id);
-      if (lastHolder) return res.status(409).json({ message: lastHolder });
-    }
+
     if (username && username !== targetUser.username && !req.user!.is_super_admin) {
       return res.status(403).json({ message: "Only the super administrator can change usernames." });
     }
@@ -562,6 +549,7 @@ export const updateUser = async (req: Request, res: Response) => {
           name,
           ...(username ? { username } : {}),
           role: role as any,
+          can_manage_client_logins: role === "ADMIN" || (extra_roles ?? targetUser.extra_roles).includes("ADMIN") ? parsed.data.can_manage_client_logins : false,
           ...(extra_roles !== undefined ? { extra_roles: extra_roles as any } : {}),
           phone,
           email,
@@ -585,6 +573,7 @@ export const updateUser = async (req: Request, res: Response) => {
 
     return res.status(200).json(updatedUser);
   } catch (err: any) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
     if (err.code === "P2025") {
       return res.status(404).json({ message: "User not found" });
@@ -601,7 +590,7 @@ export const updateUser = async (req: Request, res: Response) => {
  * their CSM code, so any screen can show "CSM name" beside an order number, or the short code
  * where space is tight. Deleted people stay listed so old orders keep a name.
  */
-export const getCsmDirectory = async (_req: Request, res: Response) => {
+export const getCsmDirectory = async (req: Request, res: Response) => {
   try {
     const users = await prisma.user.findMany({
       where: withAnyRole(["CSM", "ADMIN"]),
@@ -618,7 +607,7 @@ export const getCsmDirectory = async (_req: Request, res: Response) => {
       return { id: u.id, name: u.name, username: u.username, code };
     });
     res.set("Cache-Control", "private, max-age=300");
-    return res.json({ directory });
+    return res.json({ directory: req.user?.view_only ? directory.map(({ id, name }) => ({ id, name })) : directory });
   } catch (error) {
     console.error("getCsmDirectory error:", error);
     return res.status(500).json({ message: "Could not load the CSM list." });

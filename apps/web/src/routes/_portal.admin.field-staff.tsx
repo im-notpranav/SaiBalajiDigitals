@@ -66,7 +66,8 @@ function FieldStaffPage() {
   const queryClient = useQueryClient();
   // Every change to an account is the super admin's (2026-11-15). Admins and the Operation
   // Manager see the list read-only; the API refuses their writes too.
-  const isSuper = !!useAuth().user?.is_super_admin;
+  const {user} = useAuth();
+  const isSuper = user?.role === "ADMIN" && !!user.is_super_admin;
   const [q, setQ] = useState("");
   const [roleFilter, setRoleFilter] = useState<"ALL" | FieldRole>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
@@ -180,7 +181,7 @@ function FieldStaffPage() {
 
   const filtered = staff.filter(
     (s) =>
-      (roleFilter === "ALL" || s.role === roleFilter) &&
+      (roleFilter === "ALL" || (s.field_roles ?? [s.role]).includes(roleFilter)) &&
       `${s.name} ${s.username} ${s.emp_code ?? ""} ${s.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
 
@@ -268,7 +269,7 @@ function FieldStaffPage() {
                       <QuickPhoto
                         name={s.name}
                         src={photoSrc(s.photo_url)}
-                        editable={isSuper}
+                        editable={isSuper && s.primary_field !== false}
                         className="h-8 w-8"
                         fallbackClassName="text-[11px]"
                         onSave={async (picture) => {
@@ -282,7 +283,7 @@ function FieldStaffPage() {
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell><Badge variant="outline">{FIELD_ROLE_LABELS[s.role]}</Badge></TableCell>
+                  <TableCell><Badge variant="outline">{(s.field_roles ?? [s.role]).map(r => FIELD_ROLE_LABELS[r]).join(', ')}</Badge></TableCell>
                   <TableCell className="tabular-nums">{s.emp_code ?? "—"}</TableCell>
                   <TableCell className="tabular-nums">
                     <div>{s.phone ?? <span className="text-muted-foreground">Missing</span>}</div>
@@ -295,7 +296,7 @@ function FieldStaffPage() {
                       <Badge variant="secondary">Inactive</Badge>
                     )}
                   </TableCell>
-                  {isSuper && <TableCell className="whitespace-nowrap text-right">
+                  {isSuper && (s.primary_field === false ? <TableCell>Manage in Users</TableCell> : <TableCell className="whitespace-nowrap text-right">
                     <Button variant="ghost" size="sm" onClick={() => { setEditing({ ...s }); setEditPhoto(KEEP_PHOTO); }}>Edit</Button>
                     <Button variant="ghost" size="sm" onClick={() => { setPwTarget(s); setNewPassword(""); setConfirmPassword(""); }}>Password</Button>
                     <Button
@@ -310,7 +311,7 @@ function FieldStaffPage() {
                     <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setDeleteTarget(s)}>
                       Delete
                     </Button>
-                  </TableCell>}
+                  </TableCell>)}
                 </TableRow>
               ))}
             </TableBody>

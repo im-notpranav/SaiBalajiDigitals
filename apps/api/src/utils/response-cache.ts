@@ -37,7 +37,7 @@ export function cacheResponse(ttlMs: number, scope: CacheScope) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== "GET" || !req.user || !enabled()) return next();
 
-    const who = scope === "user" ? `u:${req.user.id}` : `r:${req.user.role}:${req.user.is_super_admin ? 1 : 0}`;
+    const who = scope === "user" ? `u:${req.user.id}:${req.user.role}:${Number(!!req.user.view_only)}` : `r:${req.user.role}:${Number(!!req.user.view_only)}:${req.user.is_super_admin ? 1 : 0}`;
     // The financial year changes most replies, and it travels in a header, not the URL.
     const key = `${version}|${who}|fy:${req.fy?.start_year ?? ""}|${req.originalUrl}`;
     const now = Date.now();

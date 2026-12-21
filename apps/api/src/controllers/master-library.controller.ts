@@ -137,6 +137,8 @@ const CLIENT_SELECT = {
   csm_name: true,
   csm_user_id: true,
   backup_csm_user_id: true,
+  backup_finance: true,
+  backup_conversion: true,
   csmUser: { select: { id: true, name: true } },
   backupCsm: { select: { id: true, name: true } },
   block_orders: true,
@@ -425,6 +427,8 @@ type EntryInput = {
   backup_csm_user_id?: number | null;
   is_house?: boolean;
   is_cash?: boolean;
+  backup_finance?: boolean;
+  backup_conversion?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
@@ -441,6 +445,8 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
         ...owners,
         ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}),
         ...(d.is_house !== undefined ? { is_house: d.is_house } : {}),
+        backup_finance: !!owners.backup_csm_user_id && !!d.backup_finance,
+        backup_conversion: !!owners.backup_csm_user_id && !!d.backup_conversion,
         ...(d.is_cash !== undefined ? { is_cash: d.is_cash } : {}),
       },
       select: CLIENT_SELECT,
@@ -529,6 +535,8 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             credit_days: d.credit_days,
             is_house: d.is_house,
             is_cash: d.is_cash,
+            backup_finance: d.backup_csm_user_id === null ? false : d.backup_finance ?? (d.backup_csm_user_id !== undefined ? false : undefined),
+            backup_conversion: d.backup_csm_user_id === null ? false : d.backup_conversion ?? (d.backup_csm_user_id !== undefined ? false : undefined),
           },
           select: CLIENT_SELECT,
         });

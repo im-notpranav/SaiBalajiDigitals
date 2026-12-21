@@ -1,3 +1,4 @@
+import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals } from "../utils/order-totals";
 import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
@@ -33,8 +34,8 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { hidesMoney, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
-import { BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
-import { billingFigures, installedLeftToBill, roomToBill, stampBillingComplete } from "../utils/order-billing";
+import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
+import { billingFigures, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -89,9 +90,8 @@ const notifyAdminsOfAdjustmentRequest = async (
     .catch((err) => console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err));
 };
 
-export const getOrders = async (req: Request, res: Response) => {
-  try {
-    const { section, order_no, client, store, status, q, creator, from, to, waiting, page = "1", limit = "50" } = req.query;
+function filteredOrders(req: Request, filters: Record<string, unknown>) {
+    const { section, order_no, client, store, status, q, creator, from, to, waiting } = filters;
     const user = req.user!;
 
     const where: any = {};
@@ -159,6 +159,14 @@ export const getOrders = async (req: Request, res: Response) => {
       where.items = { some: {} };
     }
 
+    return where;
+}
+
+export const getOrders = async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const { page = "1", limit = "50" } = req.query;
+    const where = filteredOrders(req, req.query);
     const take = Math.min(Math.max(1, Number(limit) || 50), MAX_ORDERS_PER_PAGE);
     const skip = (Math.max(1, Number(page) || 1) - 1) * take;
 
@@ -352,11 +360,15 @@ export const getOrder = async (req: Request, res: Response) => {
     const billing = {
       ...billingFigures({ items: order.items, adjustments: approved, invoices: order.invoices }),
       // Only installed work is billed (2026-12-20): the most the next bill may be.
+      installed_value: installedValue({ items: order.items, adjustments: approved, stores: order.stores }),
       installed_left_to_bill: installedLeftToBill({ items: order.items, adjustments: approved, stores: order.stores, invoices: order.invoices }),
     };
     const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing };
     // The Production Manager sees no money (D2).
-    return res.status(200).json(serializeDecimals(hidesMoney(req.user!.role) ? withoutMoney(detail) : detail));
+    const actor = req.user!;
+    const assisting = actor.role === "CSM" && actor.id !== order.created_by &&
+      !(await delegated(prisma, order.client_id, actor.id, "backup_finance"));
+    return res.status(200).json(serializeDecimals(hidesMoney(actor.role) || assisting ? withoutMoney(detail) : detail));
   } catch (err) {
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -394,7 +406,7 @@ export const startOrder = async (req: Request, res: Response) => {
     const order_no = typedNo ?? (await generateOrderId());
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const created = await tx.order.create({ data: { order_no, client_name, created_by: csm.id, creator_name: csm.name, status: "Active" } });
+      const created = await tx.order.create({ data: { order_no, client_name, client_id: await uniqueClientId(tx, client_name), created_by: csm.id, creator_name: csm.name, status: "Active" } });
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // The audit trigger only sees updates and deletes, and created_by names the CSM.
       await tx.auditLog.create({
@@ -510,6 +522,7 @@ export const createOrder = async (req: Request, res: Response) => {
         data: {
           order_no,
           client_name: clientName,
+          client_id: await uniqueClientId(tx, clientName),
           po_number,
           created_by: user.id,
           creator_name: user.name,
@@ -989,6 +1002,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
     const order = await prisma.order.findUnique({ where: { id } });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
+    if (!isAdmin && order.created_by !== user.id && ((client_name !== undefined && client_name !== order.client_name) || (order_remark !== undefined && order_remark !== order.order_remark) || remarks !== undefined || remarks_other_text !== undefined))
+      return res.status(403).json({message:"Only store, location and PO assistance is permitted."});
     // No creator check: any active CSM may correct a header field. If the CSM who raised
     // the order is on leave, the PO still has to get in.
     if (!isAdmin && !isHeaderEditable(order.status)) {
@@ -1033,7 +1048,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       const o = await tx.order.update({
         where: { id },
         data: {
-          client_name: clientName !== undefined ? clientName : undefined,
+          client_name: clientName,
+          client_id: clientName !== undefined && clientName !== order.client_name ? await uniqueClientId(tx, clientName) : undefined,
           po_number: po_number !== undefined ? po_number : undefined,
           remarks: remarks !== undefined ? remarks : undefined,
           remarks_other_text: remarks_other_text !== undefined ? remarks_other_text : undefined,
@@ -1048,7 +1064,7 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       await sendOrderEditEmail(order.order_no, user.name, changes as FieldChange[]);
     }
 
-    return res.status(200).json(serializeDecimals(updated));
+    return res.status(200).json(serializeDecimals(!isAdmin && user.id !== order.created_by ? withoutMoney(updated) : updated));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -1504,12 +1520,12 @@ export const createInvoice = async (req: Request, res: Response) => {
     }
     // Within the order value, only installed work is billed work is billed (owner, 2026-12-20). A bill naming no store is a partial
     // bill by amount: it may take up to the installed value not yet on a bill.
-    const installedRoom = installedLeftToBill(order);
+    const installedRoom = installedValue(order) + Number(order.advance_limit) - figures.billed;
     if (Number(bill_amount) > installedRoom + 0.005) {
       return res.status(400).json({
         message:
           installedRoom <= 0
-            ? "Nothing installed is left to bill on this order. Bill it once more work is marked installed."
+            ? "Nothing installed is left to bill. Mark more work installed or ask Admin for an advance limit."
             : `Only ₹${installedRoom.toFixed(2)} of installed work is left to bill on this order. Mark more installed first, or bill up to that amount.`,
       });
     }
@@ -1517,6 +1533,12 @@ export const createInvoice = async (req: Request, res: Response) => {
     const isMatch = leftAfter < 0.005;
 
     const invoice = await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, id);
+      const live = await currentFinance(tx, id);
+      if (live.status === "Completed" || live.status === "PaymentReceived" || (live.cash_review_at && !live.cash_reviewed_by))
+        throw new FinanceConflict("This order is closed or awaiting cash reconciliation.");
+      if (covered.some(c => !live.stores.find(s => s.id === c.id)?.installed_at))
+        throw new FinanceConflict("Installation changed. Reload before billing.");
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, billing_date } });
       // The stores were checked before the transaction; claim them only if they are still
@@ -1531,6 +1553,7 @@ export const createInvoice = async (req: Request, res: Response) => {
       if (Number(now._sum.bill_amount ?? 0) > figures.value + 0.005) {
         throw new InvoiceConflict("Another bill was just raised on this order. Reload and try again.");
       }
+      checkCoverage(await currentFinance(tx, id), user.id);
       await stampBillingComplete(tx, id);
       await recomputeOrderStatus(tx, id);
       return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
@@ -1540,6 +1563,7 @@ export const createInvoice = async (req: Request, res: Response) => {
 
     return res.status(201).json(serializeDecimals({ ...invoice, order_value: figures.value, left_to_bill: leftAfter }));
   } catch (err: any) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     if (err instanceof InvoiceConflict) return res.status(409).json({ message: err.message });
     if (err?.code === "P2002") return res.status(409).json({ message: "That invoice number already exists on this order." });
     console.error(err);
@@ -1625,6 +1649,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     }
 
     const { status } = await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, orderId);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await installLines(tx, storeId, null, user.id);
       return { status: await recomputeOrderStatus(tx, orderId) };
@@ -1638,6 +1663,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     });
     return res.status(200).json(serializeDecimals(fresh));
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1656,7 +1682,7 @@ export const undoAutoInstall = async (req: Request, res: Response) => {
     const user = req.user!;
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, created_by: true, stores: { where: { id: storeId }, select: { id: true, installed_auto: true, installed_at: true } }, _count: { select: { invoices: true } } },
+      select: { id: true, created_by: true, stores: { where: { id: storeId }, select: { id: true, installed_auto: true, installed_at: true, invoice_id: true } }, _count: { select: { invoices: true } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
     const store = order.stores[0];
@@ -1667,16 +1693,18 @@ export const undoAutoInstall = async (req: Request, res: Response) => {
     if (!store.installed_auto || !store.installed_at) {
       return res.status(400).json({ message: "Only an automatic installation can be undone." });
     }
-    if (order._count.invoices > 0) {
-      return res.status(400).json({ message: "This order has a bill already, so the installation stays." });
+    if (store.invoice_id != null) {
+      return res.status(400).json({ message: "This store has a bill already, so the installation stays." });
     }
     const status = await prisma.$transaction(async (tx) => {
+      await checkReversal(tx, orderId, storeId, true);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await uninstall(tx, storeId, null, null);
       return recomputeOrderStatus(tx, orderId);
     });
     return res.status(200).json({ status });
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1709,6 +1737,7 @@ export const markLineInstalled = async (req: Request, res: Response) => {
     if (blocker) return res.status(400).json({ message: blocker });
 
     const { storeDone, status } = await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, orderId);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const storeDone = await installLines(tx, item.orderStore.id, [item.id], user.id);
       return { storeDone, status: await recomputeOrderStatus(tx, orderId) };
@@ -1716,6 +1745,7 @@ export const markLineInstalled = async (req: Request, res: Response) => {
     if (status === "Installed") await announceInstalled(item.order, user);
     return res.status(200).json({ store_installed: storeDone, status });
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1757,6 +1787,7 @@ export const rejectInstall = async (req: Request, res: Response) => {
     if (!targets.some((i) => i.installed_at)) return res.status(400).json({ message: "Nothing here is marked installed." });
 
     await prisma.$transaction(async (tx) => {
+      await checkReversal(tx, orderId, storeId);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await uninstall(tx, storeId, line?.id ?? null, reason);
       await recomputeOrderStatus(tx, orderId);
@@ -1770,6 +1801,7 @@ export const rejectInstall = async (req: Request, res: Response) => {
     for (const id of markers) await notifyUser(id, title, body, "warning", orderId).catch(() => {});
     return res.status(200).json({ ok: true });
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1817,6 +1849,7 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
     const isFull = Number(amount_received).toFixed(2) === billed.toFixed(2);
 
     const updated = await prisma.$transaction(async (tx) => {
+      await checkInvoiceUpdate(tx, orderId, invoiceId, invoice.updated_at);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       // Recorded only if nobody recorded it since it was read; corrections go through
       // "edit payment" (GAP-F02).
@@ -1869,6 +1902,7 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     if (err instanceof InvoiceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -1925,29 +1959,8 @@ export const closeOrder = async (req: Request, res: Response) => {
 
 export const exportOrders = async (req: Request, res: Response) => {
   try {
-    const { section, status, q } = req.query;
-    const user = req.user!;
-    const where: any = {};
-    
-    if (user.role === "CSM") {
-      where.created_by = user.id;
-    }
-
-    // "Active" = still in flight (incl. installed / billed-but-unpaid); "completed" =
-    // closed either by payment received or by an admin closure.
-    if (section === "active") where.status = { in: OPEN_STATUSES };
-    if (section === "completed") where.status = { in: CLOSED_STATUSES };
-    if (status) where.status = status;
-
-    if (q) {
-      where.OR = [
-        { order_no: { contains: String(q), mode: "insensitive" } },
-        { client_name: { contains: String(q), mode: "insensitive" } },
-        { stores: { some: { store_name: { contains: String(q), mode: "insensitive" } } } },
-      ];
-    }
-
-    const { buffer } = await buildOrdersExport(where);
+    const where = filteredOrders(req,req.query);
+    const { buffer } = await buildOrdersExport(where, hidesMoney(req.user!.role), req.fy?.start_year, req.query);
 
     res.setHeader("Content-Disposition", `attachment; filename=orders_${new Date().toISOString().split("T")[0]}.xlsx`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -2055,6 +2068,12 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
     // All bills together may not pass the order's billable value (D13).
     const room = roomToBill({ items: order.stores.flatMap((s) => s.items), adjustments: order.adjustments, invoices: order.invoices }, invoiceId);
     const effectiveAmount = bill_amount !== undefined ? Number(bill_amount) : Number(invoice.bill_amount ?? 0);
+    if (effectiveAmount < Number(invoice.amount_received ?? 0))
+      return res.status(400).json({ message: "Account for excess collections with an approved correction, credit or refund before reducing this bill." });
+    const installed = installedValue({ stores: order.stores, items: order.stores.flatMap(s => s.items), adjustments: order.adjustments });
+    const others = order.invoices.reduce((sum, i) => sum + (i.id === invoiceId ? 0 : Number(i.bill_amount)), 0);
+    if (others + effectiveAmount > installed + Number(order.advance_limit) + 0.005)
+      return res.status(400).json({ message: "This edit exceeds installed work plus the approved advance." });
     if (effectiveAmount > room + 0.005) {
       return res.status(400).json({ message: `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order besides its other bills.` });
     }
@@ -2086,6 +2105,11 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await checkInvoiceUpdate(tx, orderId, invoiceId, invoice.updated_at);
+      const live = await currentFinance(tx, orderId);
+      if (store_ids !== undefined && covered.some(c => !live.stores.some(s =>
+        s.id === c.id && s.installed_at && (s.invoice_id == null || s.invoice_id === invoiceId))))
+        throw new FinanceConflict("One of the selected stores changed. Reload before editing.");
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
 
       await tx.orderChangeLog.createMany({
@@ -2116,6 +2140,7 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
         },
       });
       // Whether the bills add up to the order can change with the amount.
+      checkCoverage(await currentFinance(tx, orderId), effectiveAmount > Number(invoice.bill_amount) ? user.id : undefined);
       await stampBillingComplete(tx, orderId);
       await recomputeOrderStatus(tx, orderId);
       return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
@@ -2125,6 +2150,7 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -2150,11 +2176,18 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "No payment record to edit — record a payment first." });
     }
 
+    const reducing = amount_received !== undefined && Number(amount_received) < Number(invoice.amount_received);
+    const reason = typeof req.body?.correction_reason === "string" ? req.body.correction_reason.trim() : "";
+    if (reducing && user.role !== "ADMIN")
+      return res.status(403).json({ message: "Ask an Admin to record the approved correction, refund or credit first." });
+    if (reducing && (!reason || reason.length > 500))
+      return res.status(400).json({ message: "Give a correction, refund or credit reference (up to 500 characters)." });
     if (amount_received !== undefined && Number(amount_received) > Number(invoice.bill_amount ?? 0)) {
       return res.status(400).json({ message: "Amount received cannot exceed the billed amount." });
     }
 
     const changes: FieldChange[] = [];
+    if (reducing) changes.push({ field: "Collection adjustment " + invoice.invoice_no, oldValue: "", newValue: reason });
     if (amount_received !== undefined && Number(amount_received).toFixed(2) !== Number(invoice.amount_received ?? 0).toFixed(2)) {
       changes.push({ field: "Amount Received", oldValue: `₹${Number(invoice.amount_received ?? 0).toFixed(2)}`, newValue: `₹${Number(amount_received).toFixed(2)}` });
     }
@@ -2171,6 +2204,7 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await checkInvoiceUpdate(tx, orderId, invoiceId, invoice.updated_at);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
 
       await tx.orderChangeLog.createMany({
@@ -2198,6 +2232,7 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -2208,6 +2243,10 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
 export const getFollowUps = async (req: Request, res: Response) => {
   try {
     const orderId = parseInt(req.params.id as string, 10);
+    if (req.user!.role === "CSM") {
+      const o=await prisma.order.findUnique({where:{id:orderId},select:{created_by:true,client_id:true}});
+      if(!o || (o.created_by !== req.user!.id && !await delegated(prisma,o.client_id,req.user!.id,"backup_finance"))) return res.json([]);
+    }
     const followUps = await prisma.paymentFollowUp.findMany({
       where: { order_id: orderId },
       include: { author: { select: { id: true, name: true, role: true } } },
@@ -2232,6 +2271,8 @@ export const createFollowUp = async (req: Request, res: Response) => {
     const order = await prisma.order.findUnique({ where: { id: orderId }, include: { invoices: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
+    if (user.role==="CSM" && order.created_by !== user.id && !await delegated(prisma,order.client_id,user.id,"backup_finance"))
+      return res.status(403).json({message:"Only the owner or authorised financial backup may follow up."});
     if (!rollupOrder(order).billing_completed_at) {
       return res.status(400).json({ message: "Follow-ups can only be added after billing is completed." });
     }
@@ -2526,7 +2567,7 @@ export const getAssignSuggestions = async (req: Request, res: Response) => {
       take: 2000,
       select: {
         media: true,
-        assignments: { select: { user_id: true, user: { select: { role: true, is_active: true } } } },
+        assignments: { select: { user_id: true, user: { select: { role: true, extra_roles: true, is_active: true } } } },
       },
     });
 
@@ -2534,7 +2575,7 @@ export const getAssignSuggestions = async (req: Request, res: Response) => {
     const tally = new Map<string, Map<string, number>>();
     for (const h of history) {
       const ids = h.assignments
-        .filter((a) => a.user.role === "PRODUCTION" && a.user.is_active)
+        .filter((a) => holdsRole(a.user, "PRODUCTION") && a.user.is_active)
         .map((a) => a.user_id)
         .sort((a, b) => a - b);
       if (ids.length === 0) continue;
@@ -2573,7 +2614,9 @@ export const completeOrderItem = async (req: Request, res: Response) => {
   try {
     const parseResult = completeItemSchema.safeParse(req.body);
     if (!parseResult.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
-    const { production_completed } = parseResult.data;
+    const { production_completed, confirmation_reason } = parseResult.data;
+    const personal = req.user!.role === "PRODUCTION";
+    if (!personal && !confirmation_reason) return res.status(400).json({ message: "Give a reason for confirming on behalf of the assigned workers." });
     const orderId = parseInt(req.params.orderId as string, 10);
     const itemId = parseInt(req.params.itemId as string, 10);
     const user = req.user!;
@@ -2604,10 +2647,11 @@ export const completeOrderItem = async (req: Request, res: Response) => {
     const nowComplete = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await tx.orderItemAssignment.updateMany({
-        where: { id: { in: targets.map((t) => t.id) } },
-        data: production_completed
-          ? { completed: true, completed_at: new Date() }
-          : { completed: false, completed_at: null },
+        where: { id: { in: targets.map((t) => t.id) }, completed: !production_completed },
+        data: {
+          completed: production_completed, completed_at: production_completed ? new Date() : null,
+          confirmed_by: user.id, confirmation_reason: personal ? null : confirmation_reason,
+        },
       });
       return syncItemCompletion(tx, itemId);
     });
@@ -2631,7 +2675,8 @@ export const completeOrderItem = async (req: Request, res: Response) => {
       where: { id: itemId },
       include: { assignments: { include: { user: { select: { id: true, name: true } } } } },
     });
-    return res.status(200).json(serializeDecimals(fresh));
+    return res.status(200).json({id:itemId, production_completed:nowComplete,
+      assignments:fresh?.assignments.filter(a=>!personal || a.user_id===user.id)});
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -2640,8 +2685,8 @@ export const completeOrderItem = async (req: Request, res: Response) => {
 
 /**
  * The Production Manager marks work produced in bulk: whole orders, or chosen items on them.
- * Every open item counts, assigned or not; an item nobody had is recorded as made by the
- * Production Manager. Flagged items wait for the admin and are skipped, as are orders that
+ * Assigned workers retain credit. Unassigned work needs an explicit worker.
+ * Flagged items wait for the admin and are skipped, as are orders that
  * are past production.
  */
 export const completeProduction = async (req: Request, res: Response) => {
@@ -2649,7 +2694,11 @@ export const completeProduction = async (req: Request, res: Response) => {
     const parsed = completeProductionSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const user = req.user!;
-    const result = { orders: 0, items: 0, skipped_flagged: 0, skipped_orders: 0 };
+    const worker = parsed.data.unassigned_worker_id;
+    if (worker && !(await prisma.user.findFirst({ where: {id:worker, is_active:true, deleted_at:null, ...withRole("PRODUCTION")} })))
+      return res.status(400).json({message:"Choose an active operator for unassigned items."});
+    const confirmation = {confirmed_by:user.id, confirmation_reason:parsed.data.confirmation_reason};
+    const result = { orders: 0, items: 0, skipped_flagged: 0, skipped_orders: 0, skipped_unassigned: 0 };
 
     for (const entry of parsed.data.orders) {
       const order = await prisma.order.findUnique({ where: { id: entry.order_id } });
@@ -2666,7 +2715,8 @@ export const completeProduction = async (req: Request, res: Response) => {
         },
         include: { assignments: true },
       });
-      const todo = items.filter((i) => !i.is_flagged);
+      const todo = items.filter((i) => !i.is_flagged && (i.assignments.length || worker));
+      result.skipped_unassigned += items.filter(i=>!i.is_flagged && !i.assignments.length && !worker).length;
       result.skipped_flagged += items.length - todo.length;
       if (todo.length === 0) continue;
 
@@ -2676,12 +2726,12 @@ export const completeProduction = async (req: Request, res: Response) => {
         for (const item of todo) {
           if (item.assignments.length === 0) {
             await tx.orderItemAssignment.create({
-              data: { order_item_id: item.id, user_id: user.id, assigned_by: user.id, completed: true, completed_at: now },
+              data: { order_item_id: item.id, user_id: worker!, assigned_by: user.id, completed: true, completed_at: now, ...confirmation },
             });
           } else {
             await tx.orderItemAssignment.updateMany({
               where: { order_item_id: item.id, completed: false },
-              data: { completed: true, completed_at: now },
+              data: { completed: true, completed_at: now, ...confirmation },
             });
           }
           await tx.orderItem.update({ where: { id: item.id }, data: CLEAR_RETURN });
@@ -3235,21 +3285,8 @@ export const emailExport = async (req: Request, res: Response) => {
       }
     }
 
-    // Build the XLSX exactly like exportOrders
-    const where: any = {};
-    if (user.role === "CSM") where.created_by = user.id;
-    if (section === "active") where.status = { in: OPEN_STATUSES };
-    if (section === "completed") where.status = { in: CLOSED_STATUSES };
-    if (status) where.status = status;
-    if (q) {
-      where.OR = [
-        { order_no: { contains: String(q), mode: "insensitive" } },
-        { client_name: { contains: String(q), mode: "insensitive" } },
-        { stores: { some: { store_name: { contains: String(q), mode: "insensitive" } } } },
-      ];
-    }
-
-    const { buffer, orderCount, itemCount } = await buildOrdersExport(where);
+    const where = filteredOrders(req,req.body);
+    const { buffer, orderCount, itemCount } = await buildOrdersExport(where, hidesMoney(user.role), req.fy?.start_year, req.body);
 
     const filename = `orders_${new Date().toISOString().split("T")[0]}.xlsx`;
     const emailSubject = subject || `Orders Export — ${new Date().toLocaleDateString("en-IN")}`;

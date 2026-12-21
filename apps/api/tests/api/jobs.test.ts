@@ -52,6 +52,27 @@ const makeArea = (locality: "LOCAL" | "NON_LOCAL", over: { is_active?: boolean }
   prisma.area.create({ data: { name: uniq("Area "), locality, ...over } });
 
 describe("assigning a job", () => {
+  it("records oversight remarks without a job status change", async () => {
+    const head=await makeUser("OPERATIONS_HEAD");
+    const job=(await assign()).body;
+    const url="/api/work-jobs/"+job.id+"/remarks";
+    const note=await as(head).post(url).send({body:"Please confirm the site.",status:"COMPLETED"});
+    expect(note.status).toBe(201);
+    expect(note.body.author_role).toBe("OPERATIONS_HEAD");
+    expect((await as(om).get(url)).body[0].body).toBe("Please confirm the site.");
+    expect((await as(csm).post(url).send({body:"Test"})).status).toBe(403);
+    expect((await prisma.workJob.findUniqueOrThrow({where:{id:job.id}})).status).toBe(job.status);
+  });
+  it("schedules one employee in an extra role with a single shared calendar", async () => {
+    const p = await makeUser("CSM");
+    await prisma.user.update({ where: { id: p.id }, data: { extra_roles: ["PASTER", "HELPER"] } });
+    const staff = (await as(om).get("/api/field-staff")).body.staff;
+    expect(staff.filter((s: any) => s.id === p.id)).toHaveLength(1);
+    const slot = (role: string) => assign({ member_ids: [p.id], member_roles: { [p.id]: role } });
+    expect((await slot("DRIVER")).status).toBe(400);
+    expect((await slot("HELPER")).body.members[0].slot_role).toBe("HELPER");
+    expect((await slot("PASTER")).status).toBe(409);
+  });
   it("needs dates, a CSM and where: the team may come later", async () => {
     const res = await assign({ member_ids: [] });
     expect(res.status).toBe(201);

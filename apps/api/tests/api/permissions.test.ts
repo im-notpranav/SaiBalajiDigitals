@@ -1,3 +1,4 @@
+import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
 import { as, makeOrder, makeUser, onlyActiveCcm, prisma } from "./helpers";
 
@@ -62,6 +63,42 @@ describe("the last active Cost Control Manager stays (BR-30)", () => {
     // With a second one active, the first can go.
     await makeUser("COST_CONTROL_MANAGER");
     expect((await as(superAdmin).put(`/api/users/${ccm.id}/status`).send({ is_active: false })).status).toBe(200);
+  });
+});
+
+describe("Account decision regressions",()=>{
+  it("rejects staff-sheet client edits, protects an extra-only reviewer and accepts a batch replacement",async()=>{
+    const holder=await makeUser("HELPER");
+    await onlyActiveCcm(null);
+    await prisma.user.updateMany({where:{extra_roles:{has:"COST_CONTROL_MANAGER"}},data:{is_active:false}});
+    await prisma.user.update({where:{id:holder.id},data:{extra_roles:["COST_CONTROL_MANAGER"]}});
+    try {
+      const edit=await as(superAdmin).put("/api/users/"+holder.id).send({name:holder.name,role:"HELPER",username:holder.username,extra_roles:[],phone:"9999999999",email:"test@example.com"});
+      expect(edit.status,JSON.stringify(edit.body)).toBe(409);
+      expect((await as(superAdmin).put("/api/field-staff/"+holder.id+"/status").send({is_active:false})).status).toBe(409);
+      const client=await makeUser("CLIENT");
+      const post=(rows:string[][])=>{
+        const wb=xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(wb,xlsx.utils.aoa_to_sheet([["Employee Name","User Name","Role Name"],...rows]),"Employees");
+        return as(superAdmin).post("/api/users/import").set("Content-Type","application/octet-stream").send(xlsx.write(wb,{type:"buffer",bookType:"xlsx"}));
+      };
+      const clientAttempt=await post([[client.name,client.username,"Administrator"]]);
+      expect(clientAttempt.body.error_count).toBe(1);
+      await prisma.user.update({where:{id:holder.id},data:{role:"COST_CONTROL_MANAGER",extra_roles:[]}});
+      const remove=[holder.name,holder.username,"Helper"];
+      expect((await post([remove])).status).toBe(409);
+      const replacement=await makeUser("HELPER");
+      const bulk=await post([remove,[replacement.name,replacement.username,"Cost Control Manager"]]);
+      expect(bulk.status,JSON.stringify(bulk.body)).toBe(200);
+      expect(bulk.body.update).toBe(2);
+    }finally{
+      await prisma.user.update({where:{id:holder.id},data:{extra_roles:[]}});
+    }
+  });
+  it("does not carry the super flag into a Production Manager session",async()=>{
+    const person=await makeUser("OPERATION_MANAGER",{is_super_admin:true});
+    const resp=await as(person).post("/api/field-staff").send({});
+    expect(resp.status).toBe(403);
   });
 });
 

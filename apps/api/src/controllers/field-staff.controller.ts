@@ -1,10 +1,11 @@
+import { guardRoster, RosterConflict } from "../utils/roster";
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
 import { prisma } from "../utils/prisma";
 import { createFieldStaffSchema, updateFieldStaffSchema, resetPasswordSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { FIELD_ROLES, isFieldRole } from "../utils/roles";
+import { FIELD_ROLES, isFieldRole, withAnyRole, fieldPerson } from "../utils/roles";
 import { deactivationWarning, deleteUserPermanently, sendUserPhotoRemoval, sendUserPhotoUpload } from "./users.controller";
 
 /**
@@ -57,15 +58,19 @@ async function loadFieldStaff(req: Request, res: Response) {
   return target;
 }
 
-export const listFieldStaff = async (_req: Request, res: Response) => {
+export const listFieldStaff = async (req: Request, res: Response) => {
   try {
     const staff = await prisma.user.findMany({
-      where: { role: { in: [...FIELD_ROLES] }, deleted_at: null },
-      select: staffSelect,
+      where: { ...withAnyRole(FIELD_ROLES), deleted_at: null },
+      select: { ...staffSelect, extra_roles: true },
       orderBy: [{ is_active: "desc" }, { name: "asc" }],
     });
-    return res.status(200).json({ staff });
+    const rows = staff.map(fieldPerson);
+    return res.status(200).json({
+      staff: req.user?.view_only ? rows.map(({ id, name, role, field_roles }) => ({ id, name, role, field_roles })) : rows,
+    });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -133,10 +138,16 @@ export const setFieldStaffStatus = async (req: Request, res: Response) => {
     if (typeof is_active !== "boolean") {
       return res.status(400).json({ message: "is_active must be a boolean" });
     }
-    const user = await prisma.user.update({ where: { id: target.id }, data: { is_active }, select: staffSelect });
+    const user = await prisma.$transaction(async tx => {
+      const validate = await guardRoster(tx, req.user!.id);
+      const updated = await tx.user.update({ where: { id: target.id, role: target.role, deleted_at: null }, data: { is_active, ...(!is_active && { password_changed_at: new Date() }) }, select: staffSelect });
+      await validate();
+      return updated;
+    });
     const warning = is_active ? null : await deactivationWarning(user.id, user.name);
     return res.status(200).json(warning ? { ...user, warning } : user);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -159,6 +170,7 @@ export const resetFieldStaffPassword = async (req: Request, res: Response) => {
     });
     return res.status(200).json({ message: `Password reset for ${target.username}.` });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -171,6 +183,7 @@ export const uploadFieldStaffPhoto = async (req: Request, res: Response) => {
     if (!target) return;
     return sendUserPhotoUpload(req, res, target.id);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -182,6 +195,7 @@ export const removeFieldStaffPhoto = async (req: Request, res: Response) => {
     if (!target) return;
     return sendUserPhotoRemoval(res, target.id);
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -198,6 +212,7 @@ export const deleteFieldStaff = async (req: Request, res: Response) => {
     const result = await deleteUserPermanently(req.user!.id, target.id);
     return res.status(result.status).json({ message: result.message });
   } catch (err) {
+    if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }

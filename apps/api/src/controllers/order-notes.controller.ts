@@ -64,7 +64,7 @@ export const addOrderNote = async (req: Request, res: Response) => {
         body: parsed.data.body,
         author_id: user.id,
         author_name: author?.name ?? "Unknown",
-        author_role: (author?.role ?? user.role) as any,
+        author_role: (user.view_only ? "OPERATIONS_HEAD" : user.role) as any,
       },
       select: { id: true, body: true, author_id: true, author_name: true, author_role: true, created_at: true },
     });

@@ -102,6 +102,7 @@ export function RoutePlanForm() {
   const tomorrow = addDays(todayIST(), 1);
 
   const [date, setDate] = useState(tomorrow);
+  const [slots, setSlots] = useState<Record<number, FieldRole>>({});
   const [memberIds, setMemberIds] = useState<number[]>([]);
   const [required, setRequired] = useState<Record<FieldRole, boolean>>(NO_ROLES);
   const [blanks, setBlanksState] = useState<Record<FieldRole, number>>(NO_BLANKS);
@@ -150,7 +151,7 @@ export function RoutePlanForm() {
     return map;
   }, [leaveData]);
 
-  const staff = (staffData?.staff ?? []).filter((s) => s.is_active || memberIds.includes(s.id));
+  const staff = (staffData?.staff ?? []).filter((s) => s.is_active || memberIds.includes(s.id)).map(s => ({...s, role: slots[s.id] ?? s.role}));
   const chosen = staff.filter((s) => memberIds.includes(s.id));
   const roleCount = (r: FieldRole) => chosen.filter((s) => s.role === r).length;
   const requiredOf = (r: FieldRole) => required[r] || roleCount(r) > 0;
@@ -305,6 +306,7 @@ export function RoutePlanForm() {
       const body: RoutePlanInput = {
         date,
         member_ids: memberIds,
+        member_roles: slots,
         // Picking someone already booked is the go-ahead to book both, as on the job form.
         allow_double_booking: bookAnyway ?? clashing.length > 0,
         stops: stops.map((s) => ({
@@ -400,6 +402,7 @@ export function RoutePlanForm() {
             onLeave={onLeave}
             checking={checking}
             onChange={setTeam}
+            onPickRole={(id, role) => setSlots(old => ({...old, [id]: role}))}
             onRequired={setRoleRequired}
             onBlanks={setBlanks}
           />

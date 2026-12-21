@@ -51,6 +51,14 @@ describe("combined roles (D16)", () => {
     const switched = await as(person).post("/api/auth/switch-role").send({ role: "ACCOUNTS" });
     expect(switched.status).toBe(200);
     expect(switched.body.user).toMatchObject({ role: "ACCOUNTS", main_role: "CSM" });
+    expect(await prisma.auditLog.findFirst({
+      where: { table_name: "UserSession", action: "SWITCH_ROLE", changed_by: person.id },
+      orderBy: { id: "desc" },
+    })).toMatchObject({
+      record_id: person.id,
+      old_data: { active_role: "CSM" },
+      new_data: { active_role: "ACCOUNTS" },
+    });
     const accounts = withCookie(tokenOf(switched));
     expect((await accounts.get("/api/auth/me")).body.user.role).toBe("ACCOUNTS");
     expect((await accounts.get("/api/billing/overdue")).status).toBe(200);

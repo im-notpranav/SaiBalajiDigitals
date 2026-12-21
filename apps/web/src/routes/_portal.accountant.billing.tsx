@@ -65,7 +65,7 @@ function RequestBill() {
     <>
       <PageHeader
         title="Request Bill"
-        description="Orders with installed work not yet billed. Open one to raise its bill, by store or as a partial bill by amount."
+        description="Review cash orders with existing bills, installed work and approved advances."
         crumbs={[{ label: "Accountant" }, { label: "Request Bill" }]}
       />
       {isLoading ? (
@@ -152,6 +152,8 @@ function RequestBill() {
                           >
                             {r.order_no}
                           </Link>
+                          {r.cash_review ? <div className="text-xs font-medium text-orange-700">Reconcile cash</div> :
+                            r.advance_limit > 0 ? <div className="text-xs text-primary">Advance limit {formatCurrency(r.advance_limit)}</div> : null}
                           <CsmTag id={r.csm_id} name={r.csm_name} className="block" />
                         </td>
                         <td className="px-4 py-2.5 text-xs">{r.client_name}</td>

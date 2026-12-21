@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ClipboardList, Search } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -20,24 +20,16 @@ const done = (stage: string) => stage === "Installed" || stage === "Completed";
 
 /** The client dashboard (owner, 2026-12-16): this client's orders and where each line is. */
 function ClientDashboard() {
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["client-portal", "orders"],
-    queryFn: fetchClientOrders,
-    refetchInterval: 120_000,
-  });
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"all" | "open" | "done">("all");
-  const orders = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return (data?.orders ?? []).filter(
-      (o) =>
-        (show === "all" || (show === "done") === done(o.stage)) &&
-        (!t ||
-          o.order_no.toLowerCase().includes(t) ||
-          (o.po_number ?? "").toLowerCase().includes(t) ||
-          o.stores.some((s) => `${s.store_name} ${s.location}`.toLowerCase().includes(t))),
-    );
-  }, [data, q, show]);
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey:["client-portal","orders",page,q,show],
+    queryFn:()=>fetchClientOrders(page,q,show),
+    placeholderData: old=>old,
+    refetchInterval:120_000,
+  });
+  const orders = data?.orders ?? [];
 
   if (isLoading) return <LoadingState label="Loading your orders…" />;
   if (isError && !data)
@@ -80,7 +72,7 @@ function ClientDashboard() {
                 className="pl-8"
                 placeholder="Order no., PO or store"
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => {setQ(e.target.value);setPage(1)}}
               />
             </div>
             <div className="flex gap-1 rounded-md border p-1 text-sm">
@@ -88,7 +80,7 @@ function ClientDashboard() {
                 <button
                   key={k}
                   type="button"
-                  onClick={() => setShow(k)}
+                  onClick={() => {setShow(k);setPage(1)}}
                   className={cn(
                     "flex-1 rounded px-3 py-1",
                     show === k ? "bg-primary text-primary-foreground" : "hover:bg-muted",
@@ -99,6 +91,11 @@ function ClientDashboard() {
               ))}
             </div>
           </div>
+          {(data!.pages>1 || page>1) && <div className="flex items-center justify-between py-3 text-sm">
+            <button className="rounded border p-2 disabled:opacity-40" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button>
+            Page {page} of {data!.pages}
+            <button className="rounded border p-2 disabled:opacity-40" disabled={page>=data!.pages} onClick={()=>setPage(p=>p+1)}>Next</button>
+          </div>}
           {orders.length === 0 ? (
             <EmptyState
               icon={ClipboardList}

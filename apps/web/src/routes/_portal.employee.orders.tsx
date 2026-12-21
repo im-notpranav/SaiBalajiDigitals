@@ -30,9 +30,7 @@ function MyOrders() {
     queryFn: fetchWaitingOrderCount,
   });
 
-  const handleExport = async () => {
-    await exportOrders({ section, q: debouncedQ || undefined });
-  };
+
 
   const orders = data?.orders || [];
   const total = data?.pagination?.total || orders.length;
@@ -45,13 +43,8 @@ function MyOrders() {
         crumbs={[{ label: "Employee" }, { label: "My Orders" }]}
         actions={
           <div className="flex flex-wrap gap-2">
-            {section !== "all" && (
-              <Button variant="outline" className="rounded-xl" onClick={handleExport}>
-                <Download className="mr-2 h-4 w-4" /> Export {section === "active" ? "Active" : "Completed"}
-              </Button>
-            )}
-            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders({})}>
-              <Download className="mr-2 h-4 w-4" /> Export All
+            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
+              <Download className="mr-2 h-4 w-4" /> Export matching orders
             </Button>
           </div>
         }

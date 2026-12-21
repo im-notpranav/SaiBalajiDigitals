@@ -1,3 +1,5 @@
+import { assertNotBlocked, OrderBlockedError } from "../utils/order-blocks";
+import { uniqueClientId } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -26,6 +28,7 @@ class HttpError extends Error {
   }
 }
 const fail = (res: Response, err: any, what: string) => {
+  if (err instanceof OrderBlockedError) return res.status(409).json(err.body);
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
   if (err?.code === "P2002") return res.status(409).json({ message: "That order number is already used. Try again." });
   if (isOrderNumbersUsedUp(err)) return res.status(409).json({ message: err.message });
@@ -39,6 +42,7 @@ const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigi
 export const LUMP_SUM_MEDIA = "Lump sum";
 
 const askSchema = z.object({
+  reason: z.string().trim().min(1).max(500).optional(),
   client_name: z.string().trim().min(1, "Pick the client.").max(200),
   /** The CSM the order is for; a CSM asking for themself may leave it out. */
   csm_user_id: z.coerce.number().int().positive().optional(),
@@ -60,6 +64,8 @@ const include = {
 /** Makes the order for an approved request, inside the caller's transaction. */
 async function makeOrder(tx: any, r: { id: number; client_name: string; csm_user_id: number; store_name: string; location: string; description: string; amount: any; po_number: string | null }, adminId: number) {
   const csm = await tx.user.findUniqueOrThrow({ where: { id: r.csm_user_id }, select: { id: true, name: true } });
+  // Direct Admin orders and approved CSM requests both need an independent hold release.
+  const pass = await assertNotBlocked({ id: csm.id, role: "CSM" }, r.client_name);
   const order_no = await generateOrderId();
   const amount = Number(r.amount);
   const now = new Date();
@@ -67,6 +73,7 @@ async function makeOrder(tx: any, r: { id: number; client_name: string; csm_user
     data: {
       order_no,
       client_name: r.client_name,
+      client_id: await uniqueClientId(tx, r.client_name),
       po_number: r.po_number || null,
       created_by: csm.id,
       creator_name: csm.name,
@@ -77,6 +84,18 @@ async function makeOrder(tx: any, r: { id: number; client_name: string; csm_user
     },
     include: { stores: true },
   });
+  if (pass?.kind === "exception") {
+    const spent = await tx.orderBlockException.updateMany({
+      where: { id: pass.id, used_at: null }, data: { used_at: now, used_order_id: order.id },
+    });
+    if (!spent.count) throw new HttpError(409, "That hold exception has already been used.");
+  } else if (pass?.kind === "release" && pass.ordersLeft != null) {
+    const spent = await tx.client.updateMany({
+      where: { id: pass.clientId, hold_release_orders: { gt: 0 } },
+      data: { hold_release_orders: { decrement: 1 } },
+    });
+    if (!spent.count) throw new HttpError(409, "The hold release is used up.");
+  }
   await tx.orderItem.create({
     data: {
       order_id: order.id,
@@ -125,6 +144,7 @@ export const askLumpSum = async (req: Request, res: Response) => {
     const user = req.user!;
     const isAdmin = user.role === "ADMIN";
 
+    if (isAdmin && !d.reason) return res.status(400).json({ message: "Give a reason for direct approval." });
     const names = await checkMasterNames(prisma, [{ kind: "CLIENT", name: d.client_name }]);
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const client_name = names.spell("CLIENT", d.client_name);
@@ -148,7 +168,7 @@ export const askLumpSum = async (req: Request, res: Response) => {
           amount: d.amount,
           po_number: d.po_number || null,
           requested_by: user.id,
-          ...(isAdmin ? { status: "Approved", decided_by: user.id, decided_at: new Date() } : {}),
+          ...(isAdmin ? { status: "Approved", decision_note: d.reason, decided_by: user.id, decided_at: new Date() } : {}),
         },
       });
       if (!isAdmin) return { row, order: null };

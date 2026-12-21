@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth-store";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -41,6 +42,7 @@ function StatusTag({ s }: { s: ClientAccessStatus }) {
 /** One ask, with the buttons the viewer may use on it. */
 function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "history" }) {
   const qc = useQueryClient();
+  const self = a.requester.id === useAuth().user?.id;
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
   const done = () => {
@@ -85,7 +87,8 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {side === "decide" && a.status === "PENDING" && (
+        {side === "decide" && self && <span>Waiting for another reviewer</span>}
+        {side === "decide" && !self && a.status === "PENDING" && (
           <>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(true)}>
               <X className="mr-1 h-3.5 w-3.5" aria-hidden /> Turn down

@@ -52,7 +52,7 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
   const add = (userId: number, o: (typeof overdue)[number]) => lines.set(userId, [...(lines.get(userId) ?? []), o]);
   for (const o of overdue) {
     for (const u of reviewers) {
-      if (holdsRole(u, "ADMIN") || o.timer.owner === "COST_CONTROL_MANAGER") add(u.id, o);
+      if (u.id !== o.requested_by && (holdsRole(u, "ADMIN") || o.timer.owner === "COST_CONTROL_MANAGER")) add(u.id, o);
     }
     if (o.timer.owner === "REQUESTER") add(o.requested_by, o);
   }

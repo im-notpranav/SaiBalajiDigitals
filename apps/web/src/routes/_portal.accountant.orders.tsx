@@ -30,8 +30,8 @@ function AccountantOrders() {
         description="Every order in the company."
         crumbs={[{ label: "Accountant" }, { label: "All Orders" }]}
         actions={
-          <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders({})}>
-            <Download className="mr-2 h-4 w-4" /> Export All
+          <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
+            <Download className="mr-2 h-4 w-4" /> Export matching orders
           </Button>
         }
       />

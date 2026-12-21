@@ -36,7 +36,7 @@ export const listMachines = async (_req: Request, res: Response) => {
   try {
     const machines = await prisma.machine.findMany({
       orderBy: [{ sort_order: "asc" }, { name: "asc" }],
-      include: { _count: { select: { operators: { where: { is_active: true, role: "PRODUCTION" } }, media: true } } },
+      include: { _count: { select: { operators: { where: { is_active: true, ...withRole("PRODUCTION") } }, media: true } } },
     });
     return res.json({
       machines: machines.map((m) => ({

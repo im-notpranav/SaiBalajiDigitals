@@ -1,3 +1,4 @@
+import { financeDecision } from "../controllers/finance-controls.controller";
 import { Router } from "express";
 import { approveCloseRequest, getBills, getOverdueBills, getToBill, listCloseRequests, rejectCloseRequest } from "../controllers/billing.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -14,5 +15,8 @@ router.get("/bills", authorize("ACCOUNTS", "ADMIN"), getBills);
 router.get("/close-requests", authorize("ACCOUNTS", "ADMIN"), listCloseRequests);
 router.post("/close-requests/:id/approve", authorize("ADMIN"), approveCloseRequest);
 router.post("/close-requests/:id/reject", authorize("ADMIN"), rejectCloseRequest);
+
+router.post("/:id/advance", authorize("ADMIN"), financeDecision("advance"));
+router.post("/:id/cash-review", authorize("ACCOUNTS"), financeDecision("cash"));
 
 export default router;

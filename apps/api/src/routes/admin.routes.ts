@@ -17,7 +17,7 @@ router.get("/order-sequence", getOrderSequence);
 router.put("/order-sequence", updateOrderSequence);
 router.get("/loss-report", authorize("ADMIN"), getLossReport);
 router.get("/overdue", authorize("ADMIN"), getOverdueReport);
-router.get("/payment-settings", getPaymentSettings);
+router.get("/payment-settings", authorize("ADMIN"), getPaymentSettings);
 router.put("/payment-settings", authorize("ADMIN"), updatePaymentSettings);
 router.get("/delay-limits", getDelayLimits);
 router.put("/delay-limits", authorize("ADMIN"), updateDelayLimits);

@@ -25,6 +25,7 @@ export interface RoutePlanInput {
   /** YYYY-MM-DD. */
   date: string;
   member_ids: number[];
+  member_roles?: Record<number, import("./allocation").FieldRole>;
   /** Two to fifteen stops, in the order the team visits them. */
   stops: RouteStopInput[];
   /** Book the team even if they already have other work that day. */

@@ -25,6 +25,20 @@ describe("Operations Head reads (C2, C3)", () => {
     }
   });
 
+  it("allows report generation but keeps setup private", async()=>{
+    for (const path of ["users/check","users/production-staff","users/1/photo","whatsapp/messages","masters/areas","admin/payment-settings","machines/setup","master-library","client-portal/logins"]) {
+      expect((await as(head).get("/api/"+path)).status,path).toBe(403);
+    }
+    await makeUser("PASTER");
+    const field = await as(head).get("/api/field-staff");
+    expect(Object.keys(field.body.staff[0]).sort()).toEqual(["field_roles", "id", "name", "role"]);
+    const directory = await as(head).get("/api/users/csm-directory");
+    expect(Object.keys(directory.body.directory[0]).sort()).toEqual(["id", "name"]);
+    const staff=await as(head).get("/api/users");
+    expect(Object.keys(staff.body.users[0]).sort()).toEqual(["extra_roles","id","name","role"]);
+    for(const fmt of ["pdf","pptx","xlsx"]) expect((await as(head).post("/api/recces/export/"+fmt).send({})).status).toBe(400);
+  });
+
   it("sees an order with its money, like the Admin", async () => {
     const { order } = await makeOrder(csm);
     const res = await as(head).get(`/api/orders/${order.id}`);

@@ -9,6 +9,19 @@ import { prisma } from "./prisma";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
+export async function uniqueClientId(db: Db, name: string): Promise<number | null> {
+  if (!name.trim()) return null;
+  const rows = await db.$queryRaw<{id:number}[]>`SELECT id FROM "Client" WHERE lower(btrim(name)) = lower(btrim(${name}::text)) LIMIT 2`;
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
+export async function delegated(db: Db, clientId: number | null, userId: number, action: "backup_finance" | "backup_conversion") {
+  return !!clientId && !!await db.client.findFirst({
+    where: { id: clientId, is_active: true, backup_csm_user_id: userId, [action]: true },
+    select: { id: true },
+  });
+}
+
 export interface ClientOwners {
   name: string;
   csm: { id: number; name: string } | null;
@@ -80,12 +93,12 @@ export async function useBorrowedAccess(tx: Prisma.TransactionClient, accessId: 
 }
 
 /** The where-clause for clients a CSM may open orders for, borrowed ones included. */
-export const clientsOpenTo = (csmUserId: number): Prisma.ClientWhereInput => ({
+export const clientsOpenTo = (csmUserId: number, borrowed = false): Prisma.ClientWhereInput => ({
   OR: [
     { csm_user_id: null },
     { csm_user_id: csmUserId },
     { backup_csm_user_id: csmUserId },
-    { accessRequests: { some: { requester_id: csmUserId, status: "APPROVED" } } },
+    ...(borrowed ? [{ accessRequests: { some: { requester_id: csmUserId, status: "APPROVED" as const } } }] : []),
   ],
 });
 

@@ -4,7 +4,7 @@ import { prisma } from "../utils/prisma";
 import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
-import { billingFigures, installedLeftToBill } from "../utils/order-billing";
+import { billingFigures, authorisedRoom } from "../utils/order-billing";
 import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
 import { todayIST } from "../utils/work-allocation";
@@ -30,6 +30,9 @@ export const getDashboard = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const baseWhere: any = {};
+    if (user.role === "PRODUCTION") {
+      baseWhere.items = { some: { assignments: { some: { user_id: user.id } } } };
+    }
     if (user.role === "CSM") {
       baseWhere.created_by = user.id;
     }
@@ -41,7 +44,7 @@ export const getDashboard = async (req: Request, res: Response) => {
     const pending_orders = await prisma.order.count({ where: { ...baseWhere, status: "Pending" } });
     const completed_orders = await prisma.order.count({ where: { ...baseWhere, status: { in: CLOSED_STATUSES } } });
 
-    if (user.role === "PRODUCTION" || user.role === "CSM" || user.role === "PRODUCTION_MANAGER") {
+    if (user.role === "OPERATION_MANAGER" || user.role === "PRODUCTION" || user.role === "CSM" || user.role === "PRODUCTION_MANAGER") {
       return res.status(200).json({
         total_orders,
         active_orders,
@@ -562,7 +565,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const [installed, billedOpen, overdue, today, cashClients] = await Promise.all([
       // Anything installed and nothing billed: a part-installed order may be billed by amount.
       prisma.order.findMany({
-        where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, stores: { some: { installed_at: { not: null } } } },
+        where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, OR: [{ stores: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
         include,
       }),
       prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
@@ -597,14 +600,14 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const ready = installed
       .filter(
         (o) =>
-          !(cash.has(o.client_name.toLowerCase()) && o.stores.some((s) => !s.installed_at)) &&
-          installedLeftToBill(o) >= 0.005,
+          !(Number(o.advance_limit) === 0 && cash.has(o.client_name.toLowerCase()) && o.stores.some((s) => !s.installed_at)) &&
+          authorisedRoom(o) >= 0.005,
       )
       .map((o) => {
         const installedAt = rollupOrder(o).installed_at ?? o.stores.find((s) => s.installed_at)?.installed_at ?? null;
         const since = installedAt ?? o.created_at;
         // What may be billed now: the installed part of a part-installed order.
-        return { ...row(o), total_amount: installedLeftToBill(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
+        return { ...row(o), total_amount: authorisedRoom(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
       })
       .sort((a, b) => b.days_waiting - a.days_waiting);
 

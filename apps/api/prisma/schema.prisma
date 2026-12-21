@@ -108,6 +108,7 @@ enum RemarkType {
 }
 
 model User {
+  can_manage_client_logins Boolean @default(false)
   id                   Int                   @id @default(autoincrement())
   name                 String
   /// Always stored in capitals (CHECK constraint user_username_upper). Login ignores case.
@@ -268,6 +269,13 @@ model OrderSequence {
 /// The identity and numbering record for a job. Stores, line items and invoices hang off
 /// it; nothing about a particular store or a particular invoice lives here any more.
 model Order {
+  client_id Int?
+  linkedClient Client? @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  advance_limit Decimal @default(0) @db.Decimal(10,2)
+  advance_approved_by Int?
+  cash_review_at DateTime?
+  cash_reviewed_by Int?
+  @@index([client_id])
   id                  Int               @id @default(autoincrement())
   order_no            String            @unique
   client_name         String
@@ -503,6 +511,8 @@ model Invoice {
 }
 
 model OrderItemAssignment {
+  confirmed_by Int?
+  confirmation_reason String?
   id            Int       @id @default(autoincrement())
   order_item_id Int
   orderItem     OrderItem @relation(fields: [order_item_id], references: [id], onDelete: Cascade)
@@ -651,6 +661,9 @@ model EmailRecipient {
 
 /// Master Library: only the admin adds names. CSMs pick from the active ones.
 model Client {
+  linkedOrders Order[]
+  backup_finance Boolean @default(false)
+  backup_conversion Boolean @default(false)
   id                  Int         @id @default(autoincrement())
   name                String      @unique
   /// Tracking code, not used anywhere else. Optional until the business hands them out.
@@ -868,6 +881,7 @@ model Vehicle {
 /// One fuel fill entered by a driver (2026-12-20). Mileage is not stored: it is worked out from
 /// the fills of a vehicle in odometer order by the full-tank method (utils/fuel.ts).
 model FuelFill {
+  substitution_reason String?
   id          Int      @id @default(autoincrement())
   vehicle_id  Int
   vehicle     Vehicle  @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
@@ -891,6 +905,7 @@ model FuelFill {
 /// One field job: a team sent to work on an order over one or more days. Replaces a row
 /// of the old "Task Log" sheet; the weekly grid and the daily board are derived from these.
 model WorkJob {
+  remarksLog JobRemark[]
   id                   Int              @id @default(autoincrement())
   /// Legacy W00001… number, only on jobs made before 2026-10-29. A job is referred to by
   /// its order's number; new jobs leave this empty.
@@ -984,6 +999,18 @@ model RoutePlan {
 
 /// A person on a job. The job's dates are copied here so the database itself can refuse
 /// to book one person on two overlapping jobs (exclusion constraint in the migration).
+model JobRemark {
+  id Int @id @default(autoincrement())
+  job_id Int
+  job WorkJob @relation(fields: [job_id], references: [id], onDelete: Cascade)
+  author_id Int
+  author_name String
+  author_role Role
+  body String
+  created_at DateTime @default(now())
+  @@index([job_id, id])
+}
+
 model WorkJobMember {
   id              Int      @id @default(autoincrement())
   job_id          Int

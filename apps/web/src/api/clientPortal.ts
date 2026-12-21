@@ -33,11 +33,12 @@ export interface ClientOrder {
   stores: ClientStore[];
 }
 export interface ClientOrders {
+  page:number; pages:number;
   client: { id: number; name: string } | null;
   orders: ClientOrder[];
   summary: { orders: number; in_progress: number; installed: number; stores: number };
 }
-export const fetchClientOrders = () => apiFetch<ClientOrders>("/client-portal/orders");
+export const fetchClientOrders = (page:number, q:string, show:string) => apiFetch<ClientOrders>("/client-portal/orders",{params:{page,q,show}});
 
 export interface ClientLogin {
   id: number;
@@ -58,7 +59,7 @@ export interface ClientLoginInput {
   email?: string | null;
   is_active?: boolean;
 }
-export const fetchClientLogins = () => apiFetch<{ logins: ClientLogin[] }>("/client-portal/logins");
+export const fetchClientLogins = () => apiFetch<{ logins: ClientLogin[]; privileged:boolean }>("/client-portal/logins");
 export const saveClientLogin = (id: number | null, body: ClientLoginInput) =>
   apiFetch<{ ok: true }>(id ? `/client-portal/logins/${id}` : "/client-portal/logins", {
     method: id ? "PUT" : "POST",

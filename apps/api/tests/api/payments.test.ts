@@ -27,6 +27,25 @@ async function raise(opts: { amount?: number; bill?: boolean } = {}) {
   return { id: res.body.request.id as number, orderId: order.id };
 }
 
+it("alerts primary and additional reviewers once each and excludes the requester", async () => {
+  const backup = await makeUser("CSM");
+  const ids = [backup.id, csm.id];
+  try {
+    await prisma.user.updateMany({
+      where: { id: { in: ids } },
+      data: { extra_roles: ["COST_CONTROL_MANAGER"] },
+    });
+    const { id } = await raise({ bill: true });
+    const notices = await prisma.notification.findMany({
+      where: { link: `pr/${id}`, title: "New payment request", user_id: { in: [...ids, ccm.id] } },
+      select: { user_id: true },
+    });
+    expect(notices.map(n => n.user_id).sort()).toEqual([ccm.id, backup.id].sort());
+  } finally {
+    await prisma.user.updateMany({ where: { id: { in: ids } }, data: { extra_roles: [] } });
+  }
+});
+
 const statusOf = async (id: number) => (await prisma.paymentRequest.findUniqueOrThrow({ where: { id } })).status;
 
 const addFile = (requestId: number, orderId: number, by: number) =>
@@ -137,13 +156,16 @@ describe("once approved for payment (GAP-C07, GAP-D04)", () => {
 
 describe("with no active Cost Control Manager (D-05)", () => {
   it("the Admin approves, pays and closes in Cost Control's place", async () => {
+    const observer = await makeUser("OPERATIONS_HEAD");
     await onlyActiveCcm(null);
     const r = await raise();
     expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
     expect(await statusOf(r.id)).toBe("CCM_REVIEW");
-    expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
-    expect((await as(admin).post(`/api/payment-requests/${r.id}/mark-paid`).send({ payment_reference: "UTR999999" })).status).toBe(200);
-    expect((await as(admin).post(`/api/payment-requests/${r.id}/close`).send({})).status).toBe(200);
+    expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(400);
+    expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({ note: "Covering absence", })).status).toBe(200);
+    expect((await as(admin).post(`/api/payment-requests/${r.id}/mark-paid`).send({ note: "Covering absence",  payment_reference: "UTR999999" })).status).toBe(200);
+    expect((await as(admin).post(`/api/payment-requests/${r.id}/close`).send({ note: "Covering absence", })).status).toBe(200);
+    expect(await prisma.notification.count({where:{user_id:observer.id, title:"Cost Control fallback",link:`pr/${r.id}`}})).toBe(3);
     expect(await statusOf(r.id)).toBe("CLOSED");
   });
 

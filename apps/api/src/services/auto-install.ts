@@ -1,3 +1,4 @@
+import { lockFinance } from "../utils/finance-guard";
 /**
  * Auto-install (role review D18, 2026-12-11). When a field job has been completed for 48
  * hours and the CSM has still not marked its stores installed, the system marks them, flags
@@ -73,6 +74,7 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
   let marked = 0;
   for (const [orderId, list] of byOrder) {
     const status = await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, orderId);
       for (const s of list) if (await installLines(tx, s.id, null, null, { auto: true, at: now })) marked += 1;
       return recomputeOrderStatus(tx, orderId);
     });

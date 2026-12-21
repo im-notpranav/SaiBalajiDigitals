@@ -17,7 +17,7 @@ import { FIELD_ROLE_LABELS, type FieldRole } from "@/api/allocation";
 /** The rows of the team, in the order the old Task Log had them. */
 export const TEAM_ROLES: FieldRole[] = ["PASTER", "HELPER", "DRIVER"];
 
-type Person = { id: number; name: string; role: FieldRole; emp_code: string | null };
+type Person = { id: number; name: string; role: FieldRole; field_roles?: FieldRole[]; emp_code: string | null };
 
 /**
  * What is still missing from the team, for the save button's hint; null when it can be saved.
@@ -44,6 +44,7 @@ export function TeamPicker({
   onLeave,
   checking,
   onChange,
+  onPickRole,
   onRequired,
   onBlanks,
   driverAside,
@@ -59,6 +60,7 @@ export function TeamPicker({
   /** Who is busy or on leave over the dates is still loading. */
   checking?: boolean;
   onChange: (ids: number[]) => void;
+  onPickRole?: (id: number, role: FieldRole) => void;
   onRequired: (role: FieldRole, on: boolean) => void;
   onBlanks: (role: FieldRole, n: number) => void;
   /** Beside the Drivers on a wide screen, under them on a phone: the job's location. */
@@ -74,9 +76,10 @@ export function TeamPicker({
     // A required role always shows a dropdown, even before "+" is pressed.
     const implicit = on && ids.length === 0 && blanks[role] === 0;
     const blankCount = on ? (implicit ? 1 : blanks[role]) : 0;
-    const left = staff.filter((s) => s.role === role && !selected.includes(s.id));
+    const left = staff.filter((s) => (s.field_roles ?? [s.role]).includes(role) && !selected.includes(s.id));
 
     const pick = (slot: number, id: number | null) => {
+      if (id !== null) onPickRole?.(id, role);
       const filled = slot < ids.length;
       if (filled) {
         // Replace or take out a picked person; anyone below moves up.
@@ -137,7 +140,7 @@ export function TeamPicker({
                     label={label}
                     value={id}
                     people={staff.filter(
-                      (s) => s.role === role && (s.id === id || !selected.includes(s.id)),
+                      (s) => (s.field_roles ?? [s.role]).includes(role) && (s.id === id || !selected.includes(s.id)),
                     )}
                     busy={busy}
                     onLeave={onLeave}

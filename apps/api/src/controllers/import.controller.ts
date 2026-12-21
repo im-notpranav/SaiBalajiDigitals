@@ -9,7 +9,7 @@ import { bulkOrdersSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
-import { clientsOpenTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
+import { uniqueClientId, clientsOpenTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /**
  * GET /api/orders/template — the company's order sheet, ready to fill in. It carries pick-lists
@@ -141,6 +141,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
           data: {
             order_no: numbers[i]!,
             client_name: o.client_name,
+            client_id: await uniqueClientId(tx, o.client_name),
             date,
             created_at: date, // the sheet's date drives the turnaround clock
             created_by: ownerId,

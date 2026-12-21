@@ -47,9 +47,11 @@ function useRemove() {
 /** The driver's form for one fill. */
 function FillForm() {
   const qc = useQueryClient();
-  const { data: vehicles = [], isLoading } = useQuery({ queryKey: [...KEY, "vehicles"], queryFn: fetchFuelVehicles });
-  const [vehicleId, setVehicleId] = useState<string>("");
   const [date, setDate] = useState(todayIst());
+  const [reason, setReason] = useState("");
+  const { data: vehicles = [], isLoading } = useQuery({ queryKey: [...KEY, "vehicles", date], queryFn: () => fetchFuelVehicles(date) });
+  const [vehicleId, setVehicleId] = useState<string>("");
+  useEffect(() => { setVehicleId(""); setReason(""); }, [date]);
   const [odo, setOdo] = useState("");
   const [litres, setLitres] = useState("");
   const [amount, setAmount] = useState("");
@@ -60,11 +62,12 @@ function FillForm() {
     if (!vehicleId && vehicles.length) setVehicleId(String(vehicles[0].id));
   }, [vehicles, vehicleId]);
   const vehicle = vehicles.find((v) => String(v.id) === vehicleId);
+  const substitute = !!vehicle && !vehicle.mine && vehicles.some(v => v.mine);
   const since = vehicle?.last_km != null && Number(odo) > vehicle.last_km ? Number(odo) - vehicle.last_km : null;
 
   const save = useMutation({
     mutationFn: () =>
-      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full }),
+      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full, substitution_reason: substitute ? reason.trim() : undefined }),
     onSuccess: (r) => {
       if (r.kmpl !== null) {
         toast.success(`${r.kmpl} km per litre`, {
@@ -76,13 +79,14 @@ function FillForm() {
       setOdo("");
       setLitres("");
       setAmount("");
+      setReason("");
       setFull(true);
       qc.invalidateQueries({ queryKey: KEY });
     },
     onError: (e) => toast.error("Could not save the fill", { description: friendlyError(e) }),
   });
 
-  const ready = vehicleId && date && Number(odo) > 0 && Number(litres) > 0 && Number(amount) > 0;
+  const ready = (!substitute || !!reason.trim()) && vehicleId && date && Number(odo) > 0 && Number(litres) > 0 && Number(amount) > 0;
 
   if (isLoading) return <LoadingState label="Loading vehicles…" />;
   if (!vehicles.length) {
@@ -115,6 +119,7 @@ function FillForm() {
               ))}
             </SelectContent>
           </Select>
+          {substitute && <Label>Reason for using another vehicle<Input value={reason} maxLength={300} required onChange={e => setReason(e.target.value)} /></Label>}
           {vehicle?.last_km != null && <p className="text-xs text-muted-foreground">Last fill at {km(vehicle.last_km)}</p>}
         </div>
         <div className="space-y-1.5">
@@ -226,10 +231,10 @@ export function OfficeFuel() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-4">
+            {!data.hide_costs && <div className="rounded-xl border border-orange-500/30 bg-orange-500/5 p-4">
               <p className="text-xs text-muted-foreground">Spent on fuel</p>
               <p className="text-xl font-semibold tabular-nums text-orange-600">{inr(totals.amount)}</p>
-            </div>
+            </div>}
             <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-4">
               <p className="text-xs text-muted-foreground">Litres</p>
               <p className="text-xl font-semibold tabular-nums text-blue-600">{Math.round(totals.litres * 100) / 100}</p>
@@ -248,10 +253,10 @@ export function OfficeFuel() {
                   <TableHead className="text-right">Fills</TableHead>
                   <TableHead className="text-right">km</TableHead>
                   <TableHead className="text-right">Litres</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
+                  {!data.hide_costs && <TableHead className="text-right">Amount</TableHead>}
                   <TableHead className="text-right">km/l this month</TableHead>
                   <TableHead className="text-right">Usual km/l</TableHead>
-                  <TableHead className="text-right">₹ per km</TableHead>
+                  {!data.hide_costs && <TableHead className="text-right">₹ per km</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -264,10 +269,10 @@ export function OfficeFuel() {
                     <TableCell className="text-right tabular-nums">{v.fills}</TableCell>
                     <TableCell className="text-right tabular-nums">{v.km.toLocaleString("en-IN")}</TableCell>
                     <TableCell className="text-right tabular-nums">{v.litres}</TableCell>
-                    <TableCell className="text-right tabular-nums">{inr(v.amount)}</TableCell>
+                  {!data.hide_costs && <TableCell className="text-right tabular-nums">{inr(v.amount)}</TableCell>}
                     <TableCell className="text-right font-semibold tabular-nums">{v.kmpl ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">{v.average_kmpl ?? "—"}</TableCell>
-                    <TableCell className="text-right tabular-nums">{v.per_km != null ? `₹${v.per_km}` : "—"}</TableCell>
+                  {!data.hide_costs && <TableCell className="text-right tabular-nums">{v.per_km != null ? `₹${v.per_km}` : "—"}</TableCell>}
                   </TableRow>
                 ))}
               </TableBody>
@@ -284,7 +289,7 @@ export function OfficeFuel() {
                   <TableHead className="text-right">Meter</TableHead>
                   <TableHead className="text-right">km</TableHead>
                   <TableHead className="text-right">Litres</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
+                  {!data.hide_costs && <TableHead className="text-right">Amount</TableHead>}
                   <TableHead className="text-right">
                     <Gauge className="mr-1 inline h-3.5 w-3.5" aria-hidden />
                     Mileage
@@ -296,7 +301,7 @@ export function OfficeFuel() {
                 {data.fills.map((f) => (
                   <TableRow key={f.id} className={cn(f.low && "bg-destructive/5")}>
                     <TableCell>{day(f.filled_on)}</TableCell>
-                    <TableCell>{f.vehicle.reg_no}</TableCell>
+                    <TableCell>{f.vehicle.reg_no}{f.substitution_reason && <p className="text-xs">Substitution: {f.substitution_reason}</p>}</TableCell>
                     <TableCell>{f.driver?.name ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{f.odometer_km.toLocaleString("en-IN")}</TableCell>
                     <TableCell className="text-right tabular-nums">{f.km?.toLocaleString("en-IN") ?? "—"}</TableCell>
@@ -304,7 +309,7 @@ export function OfficeFuel() {
                       {f.litres}
                       {!f.full_tank && <span className="ml-1 text-xs text-muted-foreground">part</span>}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{inr(f.amount)}</TableCell>
+                  {!data.hide_costs && <TableCell className="text-right tabular-nums">{inr(f.amount)}</TableCell>}
                     <TableCell className="text-right">
                       <Mileage f={f} />
                     </TableCell>

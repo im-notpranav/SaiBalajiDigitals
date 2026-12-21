@@ -393,7 +393,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
 }
 
 /** An export of the matching orders, in the template's columns and nothing else. */
-export async function buildOrdersExport(where: Prisma.OrderWhereInput) {
+export async function buildOrdersExport(where: Prisma.OrderWhereInput, operational = false, year?: number, filters: Record<string, unknown> = {}) {
   const orders = await prisma.order.findMany({
     where,
     select: {
@@ -420,12 +420,12 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput) {
       },
     },
     orderBy: { order_no: "asc" },
-    take: 10000, // Cap to prevent memory exhaustion on large exports
+
   });
 
   let serial = 0;
   const rows = orders.flatMap((order) =>
-    order.items.map((item) => ({
+    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Client Name": order.client_name, "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
       "S.No": ++serial,
       "Date": order.date.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
       "Client Name": order.client_name,
@@ -449,10 +449,15 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput) {
     })),
   );
 
-  const ws = xlsx.utils.json_to_sheet(rows, { header: ORDER_EXPORT_HEADER });
-  ws["!cols"] = ORDER_EXPORT_HEADER.map((h) => ({ wch: Math.max(10, h.length + 3) }));
+  const header = operational ? ORDER_EXPORT_HEADER.slice(0,11) : [...ORDER_EXPORT_HEADER];
+  const ws = xlsx.utils.aoa_to_sheet([header, ...rows.map(row => header.map(key => (row as Record<string,unknown>)[key] ?? ""))]);
+  ws["!cols"] = header.map((h) => ({ wch: Math.max(10, h.length + 3) }));
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, "Orders");
+  xlsx.utils.book_append_sheet(wb,xlsx.utils.aoa_to_sheet([
+    ["FY starting", year ?? "All"], ["Matching orders",orders.length],
+    ...["section","status","q","order_no","client","store","creator","from","to","waiting"].filter(k=>filters[k]).map(k=>[k,String(filters[k])])
+  ]),"Selection");
   const buffer: Buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
-  return { buffer, orderCount: orders.length, itemCount: rows.length };
+  return { buffer, orderCount: orders.length, itemCount: orders.reduce((n,o)=>n+o.items.length,0) };
 }

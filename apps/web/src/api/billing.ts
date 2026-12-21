@@ -90,6 +90,8 @@ export async function fetchOverdueBills() {
 
 /** An order with installed work not yet on a bill. */
 export interface ToBillRow {
+  cash_review: boolean;
+  advance_limit: number;
   id: number;
   order_no: string;
   csm_id: number | null;

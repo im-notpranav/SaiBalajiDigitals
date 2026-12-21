@@ -69,6 +69,29 @@ export const Route = createFileRoute("/_portal/admin/approvals")({
  * Everything waiting on the admin in one place (change list 2026-12-20 E): the kinds with their
  * counts in a strip on top, the chosen kind's own screen below at full width.
  */
+function OversightInbox() {
+  const [section,setSection]=useState("waiting");
+  const [page,setPage]=useState(1);
+  type Entry={kind:string;id:number;reference:string;status:string;opened:string|null;decided:string|null;detail:string;actor:string|null};
+  const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,
+    queryFn:()=>apiFetch<{rows:Entry[];more:boolean}>(`/dashboard/oversight?section=${section}&page=${page}`)});
+  return <div className="space-y-4">
+    <PageHeader title="Approval oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} />
+    <div className="flex flex-wrap gap-2">{["waiting","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);setSection(k);}} className="capitalize">{k}</Button>)}</div>
+    {q.isLoading && <LoadingState/>}
+    {q.isError && <p role="alert">Unable to open the review. <button onClick={()=>q.refetch()}>Retry</button></p>}
+    {!q.data?.rows.length && q.isSuccess && <p>No records in this view.</p>}
+    {q.data?.rows.map(r=><article key={r.kind+r.id} className="rounded-xl border bg-card p-4 space-y-1">
+      <p className="text-sm text-muted-foreground">{r.kind} #{r.id} · {r.status}</p>
+      <h3 className="font-semibold">{r.reference}</h3>
+      <p className="text-sm break-words">{r.detail}</p>
+      <p className="text-xs text-muted-foreground">{r.actor} {r.decided ? new Date(r.decided).toLocaleString() : r.opened ? new Date(r.opened).toLocaleString() : ""}
+        {section==="waiting" && r.opened && " · Waiting "+Math.max(0,Math.floor((Date.now()-Date.parse(r.opened))/3600000))+" h"}</p>
+    </article>)}
+    <div className="flex items-center gap-3"><Button disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>Page {page}<Button disabled={!q.data?.more} onClick={()=>setPage(page+1)}>Next</Button></div>
+  </div>;
+}
+
 function ApprovalsPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -88,6 +111,7 @@ function ApprovalsPage() {
   useEffect(() => {
     activeChip.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [shownTab, isLoading]);
+  if (user?.role === "OPERATIONS_HEAD") return <OversightInbox />;
   if (!isAdmin)
     return (
       <PageHeader

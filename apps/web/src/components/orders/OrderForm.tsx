@@ -626,7 +626,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <Label htmlFor="clientName" className={fieldLabel}>Client *</Label>
-              <ClientCombobox id="clientName" value={clientName} onChange={setClientName} className="mt-1 h-9" />
+              <ClientCombobox standard={!defaultValues} id="clientName" value={clientName} onChange={setClientName} className="mt-1 h-9" />
             </div>
             {checkBlock && clientName.trim() && (
               <div className="sm:col-span-3">

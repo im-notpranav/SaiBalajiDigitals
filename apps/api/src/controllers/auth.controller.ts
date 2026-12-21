@@ -116,12 +116,22 @@ export const switchRole = async (req: Request, res: Response) => {
     const wanted = typeof req.body?.role === "string" ? req.body.role : "";
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
-      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true },
+      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true, password_changed_at: true },
     });
     if (!user) return res.status(404).json({ message: "User not found" });
     if (!rolesOf(user).includes(wanted)) return res.status(403).json({ message: "You do not hold that role." });
+    if (wanted !== req.user!.role) {
+      await prisma.auditLog.create({
+        data: {
+          table_name: "UserSession", record_id: user.id, action: "SWITCH_ROLE",
+          changed_by: user.id, user_name: user.name,
+          old_data: { active_role: req.user!.role },
+          new_data: { active_role: wanted },
+        },
+      });
+    }
     issueAuthCookie(res, { ...user, active_role: wanted === user.role ? null : wanted });
-    return res.status(200).json({ user: sessionUserOf(user, wanted) });
+    return res.status(200).json({ user: sessionUserOf((({password_changed_at, ...safe}) => safe)(user), wanted) });
   } catch (error) {
     console.error("Switch role error:", error);
     return res.status(500).json({ message: "Internal server error" });

@@ -21,6 +21,7 @@ export interface FuelFillRow {
   amount: number;
   full_tank: boolean;
   notes: string | null;
+  substitution_reason?: string | null;
   /** km since the last full fill, and the km per litre; null for a part fill or the first one. */
   km: number | null;
   kmpl: number | null;
@@ -44,6 +45,7 @@ export interface FuelVehicleLine {
 }
 
 export interface FuelReport {
+  hide_costs?: boolean;
   month: string | null;
   vehicles: FuelVehicleLine[];
   fills: FuelFillRow[];
@@ -57,9 +59,10 @@ export interface NewFuelFill {
   amount: number;
   full_tank: boolean;
   notes?: string;
+  substitution_reason?: string;
 }
 
-export const fetchFuelVehicles = () => apiFetch<FuelVehicle[]>("/fuel/vehicles");
+export const fetchFuelVehicles = (date: string) => apiFetch<FuelVehicle[]>("/fuel/vehicles?date=" + encodeURIComponent(date));
 export const fetchFuel = (q: { month?: string; vehicle_id?: number } = {}) => {
   const p = new URLSearchParams();
   if (q.month) p.set("month", q.month);

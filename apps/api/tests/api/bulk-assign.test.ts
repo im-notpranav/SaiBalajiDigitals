@@ -29,6 +29,28 @@ async function orderWithItems(n: number, media = "Flex") {
   return { order, items };
 }
 
+it("records who performed and who confirmed each assignment, with a reason", async () => {
+  const { order, items } = await orderWithItems(2);
+  const op = await makeUser("CSM");
+  await prisma.user.update({ where: { id: op.id }, data: { extra_roles: ["PRODUCTION"] } });
+  await prisma.orderItemAssignment.createMany({ data: [teamA.id, teamB.id].map(user_id => ({ order_item_id: items[0]!.id, user_id })) });
+  const uri = "/api/orders/" + order.id + "/items/" + items[0]!.id + "/complete";
+  expect((await as(manager).patch(uri).send({production_completed:true})).status).toBe(400);
+  const mine = await as(teamA).patch(uri).send({production_completed:true});
+  expect(mine.status).toBe(200);
+  expect(mine.body).not.toHaveProperty("rate");
+  expect((await prisma.orderItemAssignment.count({ where: {order_item_id:items[0]!.id,completed:true} }))).toBe(1);
+  const res = await as(manager).post("/api/orders/production/complete").send({
+    orders: [{order_id:order.id}], confirmation_reason:"Shift handover", unassigned_worker_id:op.id,
+  });
+  expect(res.status).toBe(200);
+  const records = await prisma.orderItemAssignment.findMany({ where: { order_item_id: { in: items.map(i => i.id) } } });
+  expect(records.find(a=>a.user_id===teamA.id)?.confirmed_by).toBe(teamA.id);
+  for (const id of [teamB.id,op.id]) expect(records.find(a=>a.user_id===id)).toMatchObject({
+    completed:true, confirmed_by:manager.id, confirmation_reason:"Shift handover",
+  });
+});
+
 const teamsOn = async (itemId: number) =>
   (await prisma.orderItemAssignment.findMany({ where: { order_item_id: itemId } })).map((a) => a.user_id).sort();
 

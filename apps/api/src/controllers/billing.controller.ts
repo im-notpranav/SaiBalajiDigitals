@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
-import { billingFigures, installedLeftToBill, installedValue, stampBillingComplete } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, installedValue, stampBillingComplete } from "../utils/order-billing";
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
@@ -79,9 +79,10 @@ export const requestCloseShort = async (req: Request, res: Response) => {
         include: requestInclude,
       });
     });
+    const alternate = await prisma.user.findFirst({where:{id:{not:user.id},is_active:true,deleted_at:null,OR:[{role:"ADMIN"},{extra_roles:{has:"ADMIN"}}]},select:{id:true}});
     await notifyRole(
       "ADMIN",
-      `Close short asked: ${order.order_no}`,
+      `${alternate ? "Close short asked" : "Independent reviewer needed"}: ${order.order_no}`,
       `${user.name} asks to close ${order.order_no} (${order.client_name}) with ${inr(f.short)} not received. Reason: ${parsed.data.reason}`,
       "warning",
       order.id,
@@ -119,6 +120,7 @@ export const approveCloseRequest = async (req: Request, res: Response) => {
     const { decided, order, short } = await prisma.$transaction(async (tx) => {
       await setActor(tx, user.id);
       const request = await tx.closeRequest.findUnique({ where: { id } });
+      if (request?.requested_by === user.id) throw new HttpError(403, "Another administrator must decide this request.");
       if (!request) throw new HttpError(404, "Request not found");
       if (request.status !== "Requested") throw new HttpError(409, "This request has already been decided.");
       const order = await tx.order.findUnique({ where: { id: request.order_id }, include: BILLING_INCLUDE });
@@ -163,6 +165,8 @@ export const rejectCloseRequest = async (req: Request, res: Response) => {
     const user = req.user!;
     const decided = await prisma.$transaction(async (tx) => {
       await setActor(tx, user.id);
+      const pending = await tx.closeRequest.findUnique({where:{id}});
+      if (pending?.requested_by === user.id) throw new HttpError(403, "Another administrator must decide this request.");
       const { count } = await tx.closeRequest.updateMany({
         where: { id, status: "Requested" },
         data: { status: "Rejected", decided_by: user.id, decided_at: new Date(), decision_note: note },
@@ -380,6 +384,8 @@ export async function todaysCollections(now = new Date()) {
 // ---------------------------------------------------------------------------
 
 export interface ToBillRow {
+  cash_review: boolean;
+  advance_limit: number;
   id: number;
   order_no: string;
   csm_id: number | null;
@@ -405,8 +411,11 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
   const orders = await prisma.order.findMany({
     where: {
       ...(fy ? { AND: [fyOrderWhere(fy)] } : {}),
-      status: { notIn: ["Completed", "PaymentReceived"] },
-      stores: { some: { installed_at: { not: null } } },
+      OR: [
+        { cash_review_at: { not: null }, cash_reviewed_by: null },
+        { status: { notIn: ["Completed", "PaymentReceived"] },
+          OR: [{ stores: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
+      ],
     },
     include: {
       items: true,
@@ -423,14 +432,16 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
     // A cash customer's order is billed by the system once every store is installed, so it waits
     // till then. One fully installed with no bill (installed before cash bills existed, or of no
     // value then) is listed, so the accountant can still bill it.
-    if (cash.has(o.client_name.toLowerCase()) && o.invoices.length === 0 && o.stores.some((s) => !s.installed_at)) continue;
-    const can = installedLeftToBill(o);
-    if (can < 0.005) continue;
+    const advance = Number(o.advance_limit);
+    if (!advance && cash.has(o.client_name.toLowerCase()) && o.invoices.length === 0 && o.stores.some((s) => !s.installed_at)) continue;
+    const review = !!o.cash_review_at && !o.cash_reviewed_by;
     const f = billingFigures(o);
+    const can = authorisedRoom(o);
+    if (!review && can < 0.005) continue;
     const waiting = o.stores
       .filter((s) => s.installed_at && s.invoice_id === null)
       .map((s) => s.installed_at!.getTime());
-    const since = new Date(waiting.length ? Math.min(...waiting) : Math.max(...o.stores.filter((s) => s.installed_at).map((s) => s.installed_at!.getTime())));
+    const since = review ? o.cash_review_at! : new Date(waiting.length ? Math.min(...waiting) : Math.max(o.date.getTime(), ...o.stores.filter((s) => s.installed_at).map((s) => s.installed_at!.getTime())));
     rows.push({
       id: o.id,
       order_no: o.order_no,
@@ -444,6 +455,8 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
       installed_value: installedValue(o),
       billed: f.billed,
       can_bill_now: can,
+      cash_review: review,
+      advance_limit: advance,
       days_waiting: businessDaysBetween(since, now),
       waiting_since: since.toISOString(),
     });

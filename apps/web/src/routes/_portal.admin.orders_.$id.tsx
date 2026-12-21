@@ -1,3 +1,4 @@
+import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -138,6 +139,7 @@ function OrderDetailAdmin() {
           ) : undefined
         }
       />
+      {user?.role === "ADMIN" && data.order.status !== "Completed" && <FinanceDecision key={id} order={data.order} />}
       <OrderDetail
         order={data.order}
         actions={actions}

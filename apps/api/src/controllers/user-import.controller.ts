@@ -1,3 +1,4 @@
+import { guardRoster } from "../utils/roster";
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import * as xlsx from "xlsx";
@@ -13,7 +14,7 @@ import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
  * the Password cell is filled. The download never carries passwords.
  */
 
-const HEADERS = ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine"];
+const HEADERS = ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine", "Additional roles (reference only)", "Status (reference only)"];
 
 const ROLE_LABEL: Record<string, string> = {
   ACCOUNTS: "Accountant",
@@ -94,13 +95,13 @@ export const userTemplate = async (_req: Request, res: Response) => {
 export const exportUsers = async (_req: Request, res: Response) => {
   try {
     const users = await prisma.user.findMany({
-      where: { deleted_at: null },
+      where: { deleted_at: null, role: { not: "CLIENT" } },
       orderBy: [{ role: "asc" }, { name: "asc" }],
       select: {
         emp_code: true,
         name: true,
         username: true,
-        role: true,
+        role: true, extra_roles: true, is_active: true,
         phone: true,
         email: true,
         machine: { select: { name: true } },
@@ -117,6 +118,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
       u.email ?? "",
       "",
       u.machine?.name ?? "",
+      u.extra_roles.map(r => ROLE_LABEL[r] ?? r).join(", "), u.is_active ? "Active" : "Inactive",
     ]);
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     return sendBook(res, [HEADERS, ...body], `Users_${day}.xlsx`);
@@ -188,6 +190,7 @@ export const importUsers = async (req: Request, res: Response) => {
       seen.add(username);
 
       const current = byUsername.get(username);
+      if (current?.role === "CLIENT") return err("Client logins cannot be edited in the staff sheet.");
       const roleText = get("role").toLowerCase();
       const role = roleText ? ROLE_WORDS[roleText] : undefined;
       if (roleText && !role) return err(`Role "${get("role")}" is not known.`);
@@ -269,7 +272,7 @@ export const importUsers = async (req: Request, res: Response) => {
       const me = req.user!.id;
       await prisma.$transaction(
         async (tx) => {
-          await tx.$executeRaw`SELECT set_config('app.current_user_id', ${me.toString()}, true)`;
+          const validate = await guardRoster(tx, me);
           for (const p of plans) {
             const pw = hashed.get(p.row);
             const id = p.userId
@@ -283,6 +286,7 @@ export const importUsers = async (req: Request, res: Response) => {
               : (await tx.user.create({ data: { ...(p.data as any), password: pw! }, select: { id: true } })).id;
             if (p.csmCode) await linkCsmCode(tx, id, p.csmCode);
           }
+          await validate();
         },
         { timeout: 120_000 },
       );

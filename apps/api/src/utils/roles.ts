@@ -23,6 +23,13 @@ export type FieldRole = (typeof FIELD_ROLES)[number];
 export const isFieldRole = (role: string | null | undefined): role is FieldRole =>
   (FIELD_ROLES as readonly string[]).includes(role ?? "");
 
+/** A single roster entry per person. Never expose unrelated office roles to field lists. */
+export function fieldPerson<T extends { role: string; extra_roles?: readonly string[] | null }>(user: T) {
+  const { extra_roles, role, ...person } = user;
+  const field_roles = Array.from(new Set([role, ...(extra_roles ?? [])].filter(isFieldRole)));
+  return { ...person, role: field_roles[0], field_roles, primary_field: isFieldRole(role) };
+}
+
 /** Who runs the work-allocation portal: staff, masters, and (from Phase C) jobs. */
 export const ALLOCATION_MANAGER_ROLES = ["ADMIN", "OPERATION_MANAGER"] as const;
 
@@ -60,5 +67,6 @@ export const withAnyRole = (roles: readonly Role[]): Prisma.UserWhereInput => ({
 export function sessionUserOf<T extends { role: string; extra_roles?: string[] | null }>(u: T, activeRole?: string | null) {
   const { extra_roles: _extra, ...rest } = u;
   const roles = rolesOf(u);
-  return { ...rest, role: activeRole && roles.includes(activeRole) ? activeRole : u.role, main_role: u.role, roles };
+  const role = activeRole && roles.includes(activeRole) ? activeRole : u.role;
+  return { ...rest, ...("is_super_admin" in u && role !== "ADMIN" ? { is_super_admin:false } : {}), role, main_role: u.role, roles };
 }

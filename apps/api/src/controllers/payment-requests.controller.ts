@@ -5,7 +5,7 @@ import { prisma } from "../utils/prisma";
 import { withRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { ownerFor, paymentTimers } from "../utils/payment-timers";
-import { queueWhatsApp, queueWhatsAppRole } from "../services/whatsapp/outbox";
+import { queueWhatsApp } from "../services/whatsapp/outbox";
 import type { WaEvent } from "../services/whatsapp/templates";
 import {
   paymentMarkPaidSchema,
@@ -173,6 +173,7 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
     closer: r.closer,
     created_at: r.created_at,
     is_mine: r.requested_by === actor.id,
+    fallback_reason_required: !actor.view_only && actor.role === "ADMIN" && ccmMissing && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status),
     actions: actor.view_only ? [] : availableActions(r, actor, ctx),
     /** Actions the viewer may take but that wait on something, with the reason. */
     blocked_actions: actor.view_only ? [] : blockedActions(r, actor, ctx),
@@ -251,11 +252,20 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
   CANCEL: "warning",
 };
 
-async function notifyRole(tx: Prisma.TransactionClient, role: Role | undefined, title: string, body: string, kind = "info", link: string | null = null) {
+async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, requester: number,
+  title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[]) {
   if (!role) return;
-  const users = await tx.user.findMany({ where: { role, is_active: true }, select: { id: true } });
-  if (users.length === 0) return;
-  await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title, body, kind, link })) });
+  const link = `pr/${id}`;
+  const users = await tx.user.findMany({ where: { ...withRole(role), is_active: true, deleted_at: null, id: { not: requester } }, select: { id: true } });
+  if (!users.length) {
+    const admins = await tx.user.findMany({where:{...withRole("ADMIN"),is_active:true,deleted_at:null},select:{id:true}});
+    if (admins.length) await tx.notification.createMany({data: admins.map(({id:user_id})=>({
+      user_id, title:"Reviewer needed", body:`Request #${id} needs an independent ${role} reviewer. Assign coverage.`, kind:"warning",link
+    }))});
+    return;
+  }
+  await tx.notification.createMany({data:users.map(({id:user_id})=>({user_id,title,body,kind,link}))});
+  await queueWhatsApp(tx,event,users.map(u=>u.id),params,{type:"payment_request",id});
 }
 
 async function notifyAfter(
@@ -283,8 +293,7 @@ async function notifyAfter(
   // Reviewers are named by stage; Cost Control's stage goes to the Admin while none is active.
   const toReviewers = async (stage: PaymentRequestStatus | null | undefined, title: string, body: string, wa: [WaEvent, unknown[]], k = "info") => {
     const role = await reviewerRoleFor(tx, stage);
-    await notifyRole(tx, role, title, body, k, `pr/${r.id}`);
-    await queueWhatsAppRole(tx, wa[0], role, wa[1], ref, actor.id);
+    await notifyReviewers(tx, role, r.requested_by, title, body, k, r.id, wa[0], wa[1]);
   };
   const who = [no, amount, r.requester.name];
 
@@ -470,18 +479,12 @@ export const createRequest = async (req: Request, res: Response) => {
         include: requestInclude,
       });
 
-      await notifyRole(
-        tx,
-        reviewerRole,
+      await notifyReviewers(
+        tx, reviewerRole, actor.id,
         "New payment request",
         `${order.order_no}: ${formatRupees(body.amount)} for ${row.requester.name}.`,
         "info",
-        `pr/${row.id}`,
-      );
-      await queueWhatsAppRole(
-        tx,
-        "PAYMENT_TO_REVIEW",
-        reviewerRole,
+        row.id, "PAYMENT_TO_REVIEW",
         [
           order.order_no,
           formatRupees(body.amount),
@@ -492,8 +495,6 @@ export const createRequest = async (req: Request, res: Response) => {
               ? "New request, details to be submitted"
               : "New request, no details to submit",
         ],
-        { type: "payment_request", id: row.id },
-        actor.id,
       );
       return row;
     });
@@ -590,7 +591,7 @@ export const listRequests = async (req: Request, res: Response) => {
 
     const ccmMissing = await noActiveCcm(prisma);
     const queue = reviewer && req.query.scope === "queue";
-    if (queue) and.push({ status: { in: queueFor(actor.role, ccmMissing) } });
+    if (queue) and.push({ requested_by: { not: actor.id }, status: { in: queueFor(actor.role, ccmMissing) } });
 
     const statuses = String(req.query.status ?? "")
       .split(",")
@@ -731,6 +732,13 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       }
       const check = checkTransition(r, action, actor, note, ctx);
       if (!check.ok) throw new HttpError(check.status, check.message);
+      if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status)) {
+        if (!note?.trim()) throw new HttpError(400, "Give a reason for acting for Cost Control.");
+        const heads = await tx.user.findMany({where:{...withRole("OPERATIONS_HEAD"),is_active:true,deleted_at:null},select:{id:true}});
+        if (heads.length) await tx.notification.createMany({data: heads.map(({id:user_id})=>({
+          user_id, title:"Cost Control fallback", body:`${actor.name} · ${action} · ${r.order.order_no} · ${note}`, kind:"warning",link:`pr/${r.id}`
+        }))});
+      }
 
       const now = new Date();
       const data: Prisma.PaymentRequestUncheckedUpdateManyInput = { status: check.to, status_changed_at: now };

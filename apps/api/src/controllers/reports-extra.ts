@@ -1,3 +1,4 @@
+import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
 import { computeTotals } from "../utils/order-totals";
 import { getSetting } from "../utils/app-settings";
@@ -63,18 +64,20 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       machine: { select: { name: true } },
       orderStore: { select: { store_name: true, location: true } },
       order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
-      assignments: { select: { user_id: true, completed_at: true, user: { select: { name: true } } } },
+      assignments: { select: { user_id: true, completed_at: true, confirmed_by:true, confirmation_reason:true, user: { select: { name: true } } } },
     },
     orderBy: [{ production_completed_at: "asc" }, { started_at: "asc" }],
     take: 20_000,
   });
-  const starterIds = [...new Set(lines.map((l) => l.started_by).filter((x): x is number => !!x))];
+  const starterIds = [...new Set(lines.flatMap((l) => [l.started_by, ...l.assignments.map(a => a.confirmed_by)]).filter((x): x is number => !!x))];
   const starters = new Map((await prisma.user.findMany({ where: { id: { in: starterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
 
   const rows = lines.map((l) => {
-    const names = new Set<string>();
-    if (l.started_by && starters.get(l.started_by)) names.add(starters.get(l.started_by)!);
-    for (const a of l.assignments) names.add(a.user.name);
+    const workers = new Map<number, string>();
+    if (l.started_by && (!operator || operator === l.started_by) && starters.get(l.started_by)) workers.set(l.started_by, starters.get(l.started_by)!);
+    for (const a of l.assignments) if (!operator || operator === a.user_id) workers.set(a.user_id, a.user.name);
+    const confirmations = viewer.role === "PRODUCTION" ? [] : l.assignments.filter(a=>a.confirmed_by && a.confirmation_reason)
+      .map(a => a.user.name + " confirmed by " + (starters.get(a.confirmed_by!) ?? a.confirmed_by) + " — " + a.confirmation_reason);
     const finished = l.assignments.map((a) => a.completed_at).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime());
     const done = l.production_completed_at ?? finished[0] ?? null;
     const day = done ?? l.started_at;
@@ -91,22 +94,24 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       size: sizeOf(l.width_inches, l.height_inches),
       qty: Number(l.qty),
       sft: round2(Number(l.total_sft)),
-      operators: [...names].join(", "),
+      operators: [...workers.values()].join(", "),
+      worker_entries: [...workers.entries()],
+      confirmations: confirmations.join("; "),
       started: l.started_at,
       completed: done,
       done: l.production_completed,
     };
   });
 
-  const byOperator = new Map<string, { operator: string; lines: number; sft: number; completed: number }>();
+  const byOperator = new Map<number, { operator: string; lines: number; sft: number; completed: number }>();
   const byMachine = new Map<string, { machine: string; lines: number; sft: number }>();
   for (const row of rows) {
-    for (const name of row.operators ? row.operators.split(", ") : ["Not recorded"]) {
-      const o = byOperator.get(name) ?? { operator: name, lines: 0, sft: 0, completed: 0 };
+    for (const [id, name] of row.worker_entries.length ? row.worker_entries : [[0,"Not recorded"] as const]) {
+      const o = byOperator.get(id) ?? { operator: name, lines: 0, sft: 0, completed: 0 };
       o.lines++;
       o.sft = round2(o.sft + row.sft);
       if (row.done) o.completed++;
-      byOperator.set(name, o);
+      byOperator.set(id, o);
     }
     const key = row.machine ?? "No machine";
     const m = byMachine.get(key) ?? { machine: key, lines: 0, sft: 0 };
@@ -118,13 +123,13 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
   const operators =
     viewer.role === "PRODUCTION"
       ? []
-      : await prisma.user.findMany({ where: { role: "PRODUCTION", deleted_at: null }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+      : await prisma.user.findMany({ where: { ...withRole("PRODUCTION"), is_active: true, deleted_at: null }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 
   const totals = { lines: rows.length, sft: round2(rows.reduce((s, x) => s + x.sft, 0)), completed: rows.filter((x) => x.done).length };
   const opRows = [...byOperator.values()].sort((a, b) => b.sft - a.sft);
   const machineRows = [...byMachine.values()].sort((a, b) => b.sft - a.sft);
   return {
-    data: { totals, rows: rows.slice(0, 2000), row_count: rows.length, by_operator: opRows, by_machine: machineRows, operators, operator: operator ?? null },
+    data: { totals, rows: rows.slice(0, 2000).map(({worker_entries, ...row})=>row), row_count: rows.length, by_operator: opRows, by_machine: machineRows, operators, operator: operator ?? null },
     sheets: [
       {
         name: "Printing",
@@ -140,6 +145,7 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
           Qty: x.qty,
           SFT: x.sft,
           Operator: x.operators,
+          ...(viewer.role === 'PRODUCTION' ? {} : { 'Supervisor confirmation': x.confirmations }),
           Started: ist(x.started),
           Completed: ist(x.completed),
         })),

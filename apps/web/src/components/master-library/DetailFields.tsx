@@ -27,6 +27,8 @@ export interface Details {
   /** Clients, admin dialog only: the owning CSM and backup CSM ids as text, "" for none. */
   csm_user_id: string;
   backup_csm_user_id: string;
+  backup_finance: boolean;
+  backup_conversion: boolean;
   /** Clients, admin dialog only: days after the billing date a bill falls due (D15), as text. */
   credit_days: string;
   /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
@@ -37,7 +39,7 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", credit_days: "30", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_id: "", state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -49,6 +51,8 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     gstin: s("gstin"),
     is_house: src?.is_house === true,
     is_cash: src?.is_cash === true,
+    backup_finance: src?.backup_finance === true,
+    backup_conversion: src?.backup_conversion === true,
     contact_person: s("contact_person"),
     contact_number: s("contact_number"),
     email: s("email"),
@@ -74,7 +78,7 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
@@ -202,7 +206,11 @@ export function DetailFields({
         {owners && (
           <div className="grid gap-2 sm:col-span-2">
             <Label>Backup CSM {opt}</Label>
-            <Select value={value.backup_csm_user_id || "NONE"} onValueChange={(v) => set("backup_csm_user_id", v === "NONE" ? "" : v)} disabled={!value.csm_user_id}>
+            {value.backup_csm_user_id && <>
+              <label className="flex gap-2"><Checkbox checked={value.backup_finance} onCheckedChange={v=>set("backup_finance",v===true)} />Allow viewing order financials</label>
+              <label className="flex gap-2"><Checkbox checked={value.backup_conversion} onCheckedChange={v=>set("backup_conversion",v===true)} />Allow quotation conversion</label>
+            </>}
+            <Select value={value.backup_csm_user_id || "NONE"} onValueChange={(v) => onChange({ ...value, backup_csm_user_id: v === "NONE" ? "" : v, backup_finance: false, backup_conversion: false })} disabled={!value.csm_user_id}>
               <SelectTrigger aria-label="Backup CSM"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="NONE">No backup</SelectItem>

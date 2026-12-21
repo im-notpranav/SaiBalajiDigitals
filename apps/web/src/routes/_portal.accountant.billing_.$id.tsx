@@ -1,3 +1,4 @@
+import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -169,7 +170,9 @@ function OrderDetailAccountant() {
   // work is billed (2026-12-20): a bill names the installed stores it covers, or none at all
   // (a partial bill by amount), up to the installed work not yet on a bill.
   const leftToBill: number = order.billing?.left_to_bill ?? 0;
-  const installedLeft: number = Math.min(leftToBill, order.billing?.installed_left_to_bill ?? leftToBill);
+  const review = !!order.cash_review_at && !order.cash_reviewed_by;
+  const capacity = Number(order.billing?.installed_value ?? 0) + Number(order.advance_limit ?? 0);
+  const installedLeft = review ? 0 : Math.max(0, Math.min(leftToBill, Math.round((capacity - Number(order.billing?.billed ?? 0)) * 100) / 100));
   const canInvoice = !orderClosed && stores.length > 0 && installedLeft >= 0.005;
 
   const coveredTotal = billable
@@ -189,7 +192,7 @@ function OrderDetailAccountant() {
     }
     const amt = Number(billAmount);
     if (amt > installedLeft + 0.005) {
-      toast.error(`Only ${inr(installedLeft)} of installed work is left to bill on this order.`);
+      toast.error(`Only ${inr(installedLeft)} including any approved advance is left to bill on this order.`);
       return;
     }
     setSubmitting(true);
@@ -242,6 +245,8 @@ function OrderDetailAccountant() {
   const submitPaymentEdit = (e: React.FormEvent, inv: any) => {
     e.preventDefault();
     const payload: any = {};
+    if (Number(editAmountReceived) < Number(inv.amount_received))
+      return toast.error("Ask an Admin to record an approved refund, credit or collection correction first.");
     if (editAmountReceived !== String(inv.amount_received ?? "")) payload.amount_received = Number(editAmountReceived);
     const prevDate = inv.payment_received_at ? format(new Date(inv.payment_received_at), "yyyy-MM-dd") : "";
     if (editPaymentDate && editPaymentDate !== prevDate) payload.payment_date = editPaymentDate;
@@ -266,6 +271,8 @@ function OrderDetailAccountant() {
         ]}
       />
 
+      {review && <FinanceDecision key={id} order={order} cash />}
+      {Number(order.advance_limit) > 0 && <p className="mb-3 text-sm">Approved advance limit {inr(Number(order.advance_limit))} above installed work.</p>}
       <OrderDetail
         order={order}
         userRole={user?.role}
@@ -330,8 +337,8 @@ function OrderDetailAccountant() {
                 </div>
                 <p className="mb-4 text-xs text-muted-foreground">
                   {partial
-                    ? `Enter only the amount: no store is picked, and it comes off what is left to bill. Up to ${inr(installedLeft)} of installed work can be billed now.`
-                    : `Tick the installed stores this bill covers, or none. Up to ${inr(installedLeft)} of installed work can be billed now.`}{" "}
+                    ? `Enter only the amount: no store is picked, and it comes off what is left to bill. Up to ${inr(installedLeft)} including any approved advance can be billed now.`
+                    : `Tick the installed stores this bill covers, or none. Up to ${inr(installedLeft)} including any approved advance can be billed now.`}{" "}
                   All bills on the order together may not pass its value: {inr(leftToBill)} is left to bill.
                   {order.loss_amount ? ` Confirmed losses of ${inr(order.loss_amount)} are excluded.` : ""}
                   {order.adjustment_amount

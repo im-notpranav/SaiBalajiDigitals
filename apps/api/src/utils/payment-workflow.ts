@@ -166,7 +166,7 @@ const actsForCcm = (a: Actor, ctx: TransitionContext) =>
   a.role === "COST_CONTROL_MANAGER" || (a.role === "ADMIN" && !!ctx.noActiveCcm);
 
 const isStageReviewer = (r: WorkflowRequest, a: Actor, ctx: TransitionContext) =>
-  STAGE_REVIEWER[r.status] === a.role || (r.status === "CCM_REVIEW" && actsForCcm(a, ctx));
+  r.requested_by !== a.id && (STAGE_REVIEWER[r.status] === a.role || (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
 const isRequester = (r: WorkflowRequest, a: Actor) => r.requested_by === a.id;
 
 /**
@@ -196,7 +196,7 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | 
     // Once approved for payment, Cost Control can still reject until it is marked paid.
     // After that the money has gone, and payout errors are handled outside the app (D-09).
     from: ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"],
-    allowed: (r, a, ctx) => (r.status === "PAYMENT_PENDING" ? actsForCcm(a, ctx) : isStageReviewer(r, a, ctx)),
+    allowed: (r, a, ctx) => (r.status === "PAYMENT_PENDING" ? !isRequester(r, a) && actsForCcm(a, ctx) : isStageReviewer(r, a, ctx)),
     to: () => "REJECTED",
     noteRequired: () => true,
     who: "the reviewer for this stage",
@@ -229,13 +229,13 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | 
   },
   MARK_PAID: {
     from: ["PAYMENT_PENDING"],
-    allowed: (_r, a, ctx) => actsForCcm(a, ctx),
+    allowed: (r, a, ctx) => !isRequester(r, a) && actsForCcm(a, ctx),
     to: () => "PAID",
     who: "the Cost Control Manager",
   },
   CLOSE: {
     from: ["PAID"],
-    allowed: (_r, a, ctx) => actsForCcm(a, ctx),
+    allowed: (r, a, ctx) => !isRequester(r, a) && actsForCcm(a, ctx),
     to: () => "CLOSED",
     who: "the Cost Control Manager",
     // A request raised with bill details cannot close until a bill is attached.

@@ -136,7 +136,7 @@ describe("quotations", () => {
     await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "APPROVED" });
     const { order } = await makeOrder(csm);
     expect((await as(csm).post(`/api/quotations/${q.id}/converted`).send({ order_id: order.id, item_ids: [q.items[0].id] })).status).toBe(400);
-    await prisma.order.update({ where: { id: order.id }, data: { client_name: clientName } });
+    await prisma.order.update({ where: { id: order.id }, data: { client_name: clientName, client_id: clientId } });
     const done = await as(csm).post(`/api/quotations/${q.id}/converted`).send({ order_id: order.id, item_ids: [q.items[0].id] });
     expect(done.status).toBe(200);
     expect(done.body.status).toBe("CONVERTED");

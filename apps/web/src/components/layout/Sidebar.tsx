@@ -273,6 +273,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   // The Operations Head (change list 2026-12-12 C) sees every admin page, money included, except
   // set-up, where only the users list is theirs (C6). Nothing on these pages can be changed by them.
   OPERATIONS_HEAD: [
+    { to: "/admin/approvals", label: "Approvals & exceptions", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     ...ORDERS_MODULE,

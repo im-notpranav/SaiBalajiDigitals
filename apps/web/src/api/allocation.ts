@@ -12,6 +12,8 @@ export interface FieldStaff {
   name: string;
   username: string;
   role: FieldRole;
+  field_roles?: FieldRole[];
+  primary_field?: boolean;
   phone: string | null;
   email: string | null;
   emp_code: string | null;
@@ -295,6 +297,7 @@ export interface WorkJobInput {
   instructions?: string | null;
   allow_double_booking: boolean;
   member_ids: number[];
+  member_roles?: Record<number, FieldRole>;
 }
 
 export interface OrderOption {

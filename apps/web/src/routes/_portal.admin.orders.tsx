@@ -84,15 +84,10 @@ function AdminOrders() {
                 <Plus className="mr-2 h-4 w-4" /> Allot Order
               </Button>
             )}
-            {section !== "all" && (
-              <Button variant="outline" className="rounded-xl shadow-soft" onClick={() => exportOrders({ section })}>
-                <Download className="mr-2 h-4 w-4" /> Export {section === "active" ? "Active" : "Completed"}
-              </Button>
-            )}
-            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders({})}>
-              <Download className="mr-2 h-4 w-4" /> Export All
+            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
+              <Download className="mr-2 h-4 w-4" /> Export matching orders
             </Button>
-            <EmailExportDialog section={section} q={debouncedQ || undefined} />
+            <EmailExportDialog filters={params} section={section} q={debouncedQ || undefined} />
           </div>
         }
       />

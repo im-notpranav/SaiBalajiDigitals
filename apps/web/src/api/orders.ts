@@ -403,16 +403,17 @@ export interface CompleteProductionResult {
   items: number;
   skipped_flagged: number;
   skipped_orders: number;
+  skipped_unassigned: number;
 }
 
 /**
  * Production Manager: mark orders produced. Each entry is a whole order, or only the items
  * listed for it. Unassigned items count too; flagged ones are skipped.
  */
-export async function completeProduction(orders: { order_id: number; item_ids?: number[] }[]) {
+export async function completeProduction(orders: { order_id: number; item_ids?: number[] }[], confirmation_reason: string, unassigned_worker_id?: number) {
   return apiFetch<CompleteProductionResult>("/orders/production/complete", {
     method: "POST",
-    data: { orders },
+    data: { orders, confirmation_reason, unassigned_worker_id },
   });
 }
 

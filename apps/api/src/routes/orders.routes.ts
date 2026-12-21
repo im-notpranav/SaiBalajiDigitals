@@ -111,7 +111,7 @@ router.post("/:id/invoices", authorize("ACCOUNTS", "ADMIN"), createInvoice);
 router.put("/:orderId/invoices/:invoiceId/payment", authorize("ACCOUNTS", "ADMIN"), recordInvoicePayment);
 router.patch("/:orderId/invoices/:invoiceId/billing", authorize("ACCOUNTS", "ADMIN"), editInvoiceBilling);
 router.patch("/:orderId/invoices/:invoiceId/payment-edit", authorize("ACCOUNTS", "ADMIN"), editInvoicePayment);
-router.get("/:id/follow-ups", getFollowUps);
+router.get("/:id/follow-ups", authorize("ADMIN","ACCOUNTS","CSM"), getFollowUps);
 router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceDetails);
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
 router.put("/:id/close", authorize("ADMIN"), closeOrder);
@@ -126,7 +126,7 @@ router.put("/:orderId/items/:itemId/remark", authorize("ADMIN"), setItemLossRema
 router.post("/:orderId/items/:itemId/adjustment-request", authorize("CSM"), requestItemAdjustment);
 router.post("/:id/adjustments", authorize("CSM", "ADMIN"), createOrderAdjustment);
 // Request Change: essential edits, combining orders, anything else — the admin decides.
-router.get("/:id/change-requests", listOrderChangeRequests);
+router.get("/:id/change-requests", authorize("ADMIN","ACCOUNTS","CSM"), listOrderChangeRequests);
 router.get("/:id/combine-options", authorize("CSM", "ADMIN"), combineOptions);
 router.post("/:id/change-requests", authorize("CSM", "ADMIN"), createChangeRequest);
 router.patch("/:orderId/adjustments/:adjustmentId", authorize("ADMIN"), decideOrderAdjustment);

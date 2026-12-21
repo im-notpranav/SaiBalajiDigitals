@@ -63,10 +63,22 @@ describe("lump-sum orders (D17)", () => {
     const client = uniq("Lump admin ");
     await addMasters({ clients: [client] });
     expect((await ask(admin, client)).status).toBe(400); // no CSM picked
-    const res = await ask(admin, client, { csm_user_id: csm.id });
+    expect((await ask(admin, client, { csm_user_id: csm.id })).status).toBe(400);
+    const res = await ask(admin, client, { csm_user_id: csm.id, reason: "Completed at site" });
     expect(res.status).toBe(201);
     expect(res.body.request.status).toBe("Approved");
     expect(res.body.request.order.order_no).toMatch(/^ORD/);
+  });
+
+  it("requires a separate hold release even for direct Admin creation", async () => {
+    const client = await prisma.client.create({ data: { name: uniq("Hold lump "), block_orders: true, pending_block_days: 1 } });
+    const { order } = await makeOrder(csm);
+    await prisma.order.update({ where: { id: order.id }, data: { client_name: client.name, date: new Date(Date.now() - 96 * HOUR) } });
+    const create = () => ask(admin, client.name, { csm_user_id: csm.id, reason: "Earlier work" });
+    expect((await create()).status).toBe(409);
+    await prisma.client.update({ where: { id: client.id }, data: { hold_release_orders: 1 } });
+    expect((await create()).status).toBe(201);
+    expect((await create()).status).toBe(409);
   });
 
   it("a rejection needs a note and makes no order", async () => {
@@ -207,11 +219,11 @@ describe("auto-install after 48 hours (D18)", () => {
     expect((await storeOf(due.store.id)).installed_at).toBeNull();
   });
 
-  it("cannot be undone once the order has a bill, and a hand install is not undoable", async () => {
+  it("cannot be undone if bills lose coverage, and a hand install is not undoable", async () => {
     const { order, store } = await producedWithJob(50);
     await autoInstallDue();
     await prisma.invoice.create({ data: { order_id: order.id, invoice_no: uniq("INV-"), bill_amount: 100 } });
-    expect((await as(csm).post(`/api/orders/${order.id}/stores/${store.id}/undo-auto-install`).send({})).status).toBe(400);
+    expect((await as(csm).post(`/api/orders/${order.id}/stores/${store.id}/undo-auto-install`).send({})).status).toBe(409);
 
     const hand = await producedWithJob(1);
     expect((await as(csm).put(`/api/orders/${hand.order.id}/stores/${hand.store.id}/install`).send({})).status).toBe(200);

@@ -3,7 +3,7 @@ import type { LeaveStatus, Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { leaveSchema, leaveCancelSchema, leaveRequestSchema, leaveDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { isFieldRole } from "../utils/roles";
+import { fieldPerson } from "../utils/roles";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { addDays, dayKey, daysBetween, findLeaveClashes, isLeaveOverlapViolation, lockPeople, lockRows, parseDay, todayIST } from "../utils/work-allocation";
 
@@ -49,7 +49,7 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 }
 
 const leaveInclude = {
-  user: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
+  user: { select: { id: true, name: true, role: true, extra_roles: true, phone: true, emp_code: true } },
   creator: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
   canceller: { select: { id: true, name: true } },
@@ -62,7 +62,7 @@ export function serializeLeave(l: LeaveRow, today = todayIST()) {
   const to = dayKey(l.to_date);
   return {
     id: l.id,
-    user: l.user,
+    user: fieldPerson(l.user),
     from_date: from,
     to_date: to,
     days: daysBetween(from, to) + 1,
@@ -163,8 +163,8 @@ async function resolveLeaveInput(tx: Prisma.TransactionClient, body: unknown, ex
   const to = input.to_date || input.from_date;
   checkLength(from, to);
 
-  const person = await tx.user.findUnique({ where: { id: input.user_id }, select: { id: true, name: true, role: true, is_active: true } });
-  if (!person || !isFieldRole(person.role)) throw new HttpError(400, "Leave is recorded for Pasters, Helpers and Drivers only.");
+  const person = await tx.user.findUnique({ where: { id: input.user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
+  if (!person || !fieldPerson(person).role) throw new HttpError(400, "Leave is recorded for Pasters, Helpers and Drivers only.");
   if (!person.is_active) throw new HttpError(400, `${person.name} is deactivated.`);
 
   await lockPeople(tx, [person.id]);

@@ -120,8 +120,9 @@ export const askClientAccess = async (req: Request, res: Response) => {
     await notifyUser(client.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, LINK).catch(() => {});
     // An admin may answer in the CSM's place, as when the CSM is on leave.
     if (!client.csmUser?.is_active) {
-      const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN", "OPERATIONS_HEAD"]), is_active: true }, select: { id: true } });
+      const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN"]), is_active: true }, select: { id: true } });
       for (const a of admins) {
+        if (a.id === user.id) { await notifyUser(a.id,"Reviewer needed","Your client access request is waiting for another reviewer.","warning",null,LINK); continue; }
         await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, `Its CSM is not active. Approve or reject it in Approvals.${why}`, "warning", null, LINK).catch(() => {});
       }
     }
@@ -146,6 +147,7 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
       select: { id: true, status: true, owner_id: true, requester_id: true, client: { select: { name: true } } },
     });
     if (!row) return res.status(404).json({ message: "That ask was not found." });
+    if (row.requester_id === user.id) return res.status(403).json({message:"Another reviewer must decide your request."});
     if (row.owner_id !== user.id && !isAdmin(user)) {
       return res.status(403).json({ message: "Only the client's CSM or an admin can answer this ask." });
     }

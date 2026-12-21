@@ -3,7 +3,7 @@ import type { OvertimeStatus, Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { overtimeSchema, overtimeUpdateSchema, overtimeDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { isFieldRole } from "../utils/roles";
+import { fieldPerson } from "../utils/roles";
 import { notifyUser } from "../services/notifications.service";
 import {
   addDays,
@@ -54,7 +54,7 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 }
 
 const otInclude = {
-  user: { select: { id: true, name: true, role: true, emp_code: true } },
+  user: { select: { id: true, name: true, role: true, extra_roles: true, emp_code: true } },
   workJob: { select: { id: true, work_details: true, order: { select: { order_no: true } } } },
   csmCode: { select: { id: true, code: true } },
   creator: { select: { id: true, name: true } },
@@ -66,7 +66,7 @@ type OtRow = Prisma.OvertimeEntryGetPayload<{ include: typeof otInclude }>;
 export function serializeOvertime(o: OtRow) {
   return {
     id: o.id,
-    user: o.user,
+    user: fieldPerson(o.user),
     work_date: dayKey(o.work_date),
     start_time: o.start_time,
     end_time: o.end_time,
@@ -104,9 +104,9 @@ interface OtInput {
 async function resolveOvertime(tx: Prisma.TransactionClient, input: OtInput, userIds: number[], excludeId?: number) {
   const span = overtimeSpan(input.work_date, input.start_time, input.end_time);
 
-  const people = await tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true, is_active: true } });
+  const people = await tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
   if (people.length !== userIds.length) throw new HttpError(400, "One of the chosen people does not exist.");
-  const notField = people.filter((p) => !isFieldRole(p.role));
+  const notField = people.filter((p) => !fieldPerson(p).role);
   if (notField.length) throw new HttpError(400, `${notField.map((p) => p.name).join(", ")} is not a Paster, Helper or Driver.`);
   const inactive = people.filter((p) => !p.is_active);
   if (inactive.length) throw new HttpError(400, `${inactive.map((p) => p.name).join(", ")} is deactivated.`);

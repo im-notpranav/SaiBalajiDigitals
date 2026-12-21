@@ -364,7 +364,7 @@ function ActionDialog({
   if (!action) return null;
   const paid = Number(paidAmount);
   const paysShort = action === "MARK_PAID" && Number.isFinite(paid) && paid > 0 && paid < request.amount - 0.005;
-  const reasonRequired =
+  const reasonRequired = request.fallback_reason_required ||
     action === "REJECT" ||
     action === "RETURN" ||
     (action === "CANCEL" && !request.is_mine) ||
@@ -390,6 +390,7 @@ function ActionDialog({
         return setError(`Cannot pay more than the ${formatRupees(request.amount)} asked for.`);
       if (reference.trim() && reference.trim().length < 4)
         return setError("Enter the full UTR or bank reference, or leave it blank.");
+      if (request.fallback_reason_required && !note.trim()) return setError("Give a reason for covering Cost Control.");
       if (paysShort && !note.trim())
         return setError(`Say why ${formatRupees(request.amount - paid)} less than asked is being paid.`);
       return run.mutate({

@@ -12,6 +12,7 @@ export type UserRow = AppUser & {
   emp_code?: string | null;
   /** More roles the person holds besides the main one (D16). */
   extra_roles?: string[];
+  can_manage_client_logins?: boolean;
 };
 
 /** Every account except permanently deleted ones. */
@@ -34,6 +35,7 @@ export async function createUser(data: {
   role: UserRole;
   /** More roles the person holds (D16). */
   extra_roles?: string[];
+  can_manage_client_logins?: boolean;
   phone: string;
   email: string;
   /** Required when the role is CSM; separate from the employee code. */
@@ -100,6 +102,7 @@ export async function updateUser(
     role: string;
     /** More roles the person holds (D16). An empty list removes them. */
     extra_roles?: string[];
+  can_manage_client_logins?: boolean;
     phone: string;
     email: string;
     whatsapp_opt_out?: boolean;

@@ -1686,6 +1686,22 @@ async function run(req: Request, res: Response): Promise<(Built & { range: Repor
     throw e;
   }
   const built = await tab.build(range, parseFilters(req.query), req.user!);
+  if (req.user!.role === "OPERATION_MANAGER" && ["orders","csm","allocation"].includes(String(req.params.tab))) {
+    // Rebuild spreadsheets from the same operational projection as JSON.
+    const forbidden = new Set(["value","open_value","created_value","avg_value","loss_value","net_adjustment","amount","share","loss","loss_pct","outstanding","paid","requested"]);
+    const project = (v: unknown): any => {
+      if (Array.isArray(v)) return v.map(project);
+      if (!v || typeof v !== "object" || v instanceof Date) return v;
+      return Object.fromEntries(Object.entries(v).filter(([key])=>!forbidden.has(key)).map(([key,x])=>[key,project(x)]));
+    };
+    const data = project(built.data);
+    const sheets: Sheet[] = [{name:"Summary",rows:[data.kpis]}];
+    for (const [name,rows] of Object.entries(data)) {
+      if (Array.isArray(rows) && rows[0] && typeof rows[0] === "object")
+        sheets.push({name,rows:rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k, v && typeof v==="object" ? JSON.stringify(v):v])))});
+    }
+    return {data,sheets,range};
+  }
   return { ...built, range };
 }
 

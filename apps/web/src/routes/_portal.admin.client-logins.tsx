@@ -1,3 +1,4 @@
+import { apiFetch, apiDownload } from "@/api/client";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -56,6 +57,7 @@ function ClientLoginsPage() {
           )
         }
       />
+      {canEdit && <AccountTools privileged={!!data?.privileged} refresh={()=>void refetch()} />}
       {isLoading ? (
         <LoadingState />
       ) : isError && !data ? (
@@ -94,13 +96,13 @@ function ClientLoginsPage() {
         </div>
       )}
       {editing && (
-        <LoginDialog login={editing === "new" ? null : editing} onClose={() => setEditing(null)} />
+        <LoginDialog privileged={!!data?.privileged} login={editing === "new" ? null : editing} onClose={() => setEditing(null)} />
       )}
     </>
   );
 }
 
-function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: () => void }) {
+function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login: ClientLogin | null; onClose: () => void }) {
   const qc = useQueryClient();
   const { data: opts } = useQuery({
     queryKey: ["quotation-options"],
@@ -151,7 +153,7 @@ function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: (
           <div className="grid gap-1.5">
             <Label htmlFor="cl-client">Client</Label>
             <select
-              id="cl-client"
+              id="cl-client" disabled={!!login}
               className="h-10 rounded-md border bg-background px-3 text-sm"
               value={clientId}
               onChange={(e) => setClientId(Number(e.target.value))}
@@ -180,7 +182,8 @@ function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: (
               required
             />
           </div>
-          <div className="grid gap-1.5">
+          {login && <p className="text-sm text-muted-foreground">Changing company? Switch off this login and create a new one.</p>}
+          {(!login || privileged) && <div className="grid gap-1.5">
             <Label htmlFor="cl-pass">
               {login ? "New password (leave empty to keep)" : "Password"}
             </Label>
@@ -192,7 +195,7 @@ function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: (
               required={!login}
               autoComplete="new-password"
             />
-          </div>
+          </div>}
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="cl-phone">Phone</Label>
@@ -227,4 +230,54 @@ function LoginDialog({ login, onClose }: { login: ClientLogin | null; onClose: (
       </DialogContent>
     </Dialog>
   );
+}
+
+
+function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}) {
+  const [open,setOpen]=useState(false);
+  const {data,refetch,isError}=useQuery({
+    queryKey:["client-logins","unlinked"],
+    queryFn:()=>apiFetch<{orders:{id:number;client_name:string;order_no:string}[]}>("/client-portal/unlinked")
+  });
+  const {data:opts}=useQuery({queryKey:["quotation-options"],queryFn:fetchQuotationOptions,enabled:open});
+  const bulk=useMutation({
+    mutationFn:(file:File)=>apiFetch<{count:number}>("/client-portal/import",{method:"POST",data:file,headers:{"Content-Type":"application/octet-stream"}}),
+    onSuccess:({count})=>{toast.success(count+" logins created."); refresh()},
+    onError:e=>toast.error(friendlyError(e)),
+  });
+  const link=useMutation({
+    mutationFn:({id,client_id,client_name}:{id:number;client_id:number;client_name:string})=>apiFetch("/client-portal/unlinked/"+id,{method:"POST",data:{client_id,client_name}}),
+    onSuccess:()=>{toast.success("Company confirmed.");void refetch()},
+    onError:e=>toast.error(friendlyError(e)),
+  });
+  return <section className="surface-panel mb-4 space-y-3 p-4 text-sm">
+    <div className="flex flex-wrap gap-3">
+      <Button variant="outline" size="sm" onClick={()=>apiDownload("/client-portal/export").catch(e=>toast.error(friendlyError(e)))}>Export client logins</Button>
+      {!!data?.orders.length && <Button size="sm" variant="outline" onClick={()=>setOpen(!open)}>{open?"Hide review":"Review unlinked orders"}</Button>}
+      {isError && <Button size="sm" onClick={()=>refetch()}>Retry unlinked orders</Button>}
+    </div>
+    {privileged && <label className="block space-y-2">
+      <span>To create up to 500 logins, export the workbook, replace all data rows with new logins and enter initial passwords. Existing usernames will be refused.</span>
+      <Input type="file" accept=".xlsx" disabled={bulk.isPending} onChange={e=>{
+        const file=e.target.files?.[0]; e.target.value="";
+        if(file && window.confirm("Create the new logins from "+file.name+"?")) bulk.mutate(file);
+      }}/>
+      {bulk.isPending && <span>Creating logins…</span>}
+    </label>}
+    {open && <div>
+      <p>Orders without a confirmed company stay hidden from clients. Review up to 50 at a time.</p>
+      {data?.orders.map(o=><form key={o.id} className="flex flex-wrap items-center gap-2 border-t py-2" onSubmit={e=>{
+        e.preventDefault();
+        const select=e.currentTarget.elements.namedItem("company") as HTMLSelectElement;
+        if(window.confirm("Show "+o.order_no+" to "+select.selectedOptions[0].text+"?")) link.mutate({id:o.id,client_id:Number(select.value),client_name:o.client_name});
+      }}>
+        <span>{o.order_no} · {o.client_name}</span>
+        <select required name="company" aria-label={"Company for "+o.order_no} className="max-w-full rounded border bg-background p-2">
+          <option value="">Confirm company</option>
+          {opts?.clients.map(c=><option key={c.id} value={c.id}>{c.name} (#{c.id})</option>)}
+        </select>
+        <Button size="sm" disabled={link.isPending}>Link order</Button>
+      </form>)}
+    </div>}
+  </section>
 }

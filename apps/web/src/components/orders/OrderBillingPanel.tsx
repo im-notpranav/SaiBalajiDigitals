@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth-store";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -29,6 +30,7 @@ import { friendlyError } from "@/lib/friendly-error";
  */
 export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: string }) {
   const queryClient = useQueryClient();
+  const viewer = useAuth().user;
   const billing: BillingFigures | undefined = order.billing;
   const requests: CloseRequest[] = order.closeRequests ?? [];
   const [asking, setAsking] = useState(false);
@@ -106,7 +108,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
           </p>
           <p className="mt-1 text-muted-foreground">“{waiting.reason}”</p>
           <p className="mt-1 text-xs text-muted-foreground">Asked {format(new Date(waiting.created_at), "dd MMM yyyy, h:mm a")}</p>
-          {isAdmin ? (
+          {isAdmin && waiting.requested_by !== viewer?.id ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setDeciding("approve")}>
                 <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Approve and close

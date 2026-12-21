@@ -1,3 +1,4 @@
+import { delegated } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -254,6 +255,10 @@ export const listOrderChangeRequests = async (req: Request, res: Response) => {
     const orderId = Number(req.params.id);
     // Requests carry proposed rates and amounts: none for the Production Manager (D2).
     if (hidesMoney(req.user?.role)) return res.json({ requests: [] });
+    if(req.user!.role==="CSM") {
+      const o=await prisma.order.findUnique({where:{id:orderId},select:{created_by:true,client_id:true}});
+      if(!o || (o.created_by!==req.user!.id && !await delegated(prisma,o.client_id,req.user!.id,"backup_finance"))) return res.json({requests:[]});
+    }
     const requests = await prisma.changeRequest.findMany({ where: { order_id: orderId }, include: requestInclude, orderBy: { created_at: "desc" } });
     return res.json({ requests: serializeDecimals(requests) });
   } catch (err) {

@@ -72,6 +72,7 @@ interface Form {
   csm_user_id: number | null;
   csm2_code_id: number | null;
   member_ids: number[];
+  member_roles?: Record<number, FieldRole>;
   /** Roles marked Required; a role with people on it counts as required anyway. */
   required: Record<FieldRole, boolean>;
   /** Empty dropdowns opened with "+" under each role. */
@@ -120,6 +121,7 @@ const formFromJob = (job: WorkJob): Form => ({
   csm_user_id: job.csm?.id ?? null,
   csm2_code_id: job.csm2_code?.id ?? null,
   member_ids: job.members.map((m) => m.user_id),
+  member_roles: Object.fromEntries(job.members.map((m) => [m.user_id, m.slot_role])),
   // The roles the job already has show as Required with their people.
   required: {
     PASTER: job.members.some((m) => m.slot_role === "PASTER"),
@@ -282,7 +284,7 @@ export function JobDialog({
       .sort((a, b) => a.localeCompare(b));
   const staff = (staffData?.staff ?? []).filter(
     (s) => s.is_active || form.member_ids.includes(s.id),
-  );
+  ).map(s => ({ ...s, role: form.member_roles?.[s.id] ?? s.role }));
   const chosen = staff.filter((s) => form.member_ids.includes(s.id));
   const roleCount = (r: FieldRole) => chosen.filter((s) => s.role === r).length;
   const clashing = chosen.filter((s) => busy.has(s.id));
@@ -300,6 +302,7 @@ export function JobDialog({
         const made = await createRoutePlan({
           date: form.start_date,
           member_ids: form.member_ids,
+          member_roles: form.member_roles,
           allow_double_booking: allowOverride ?? clashing.length > 0,
           stops: [
             {
@@ -332,6 +335,7 @@ export function JobDialog({
         // Picking someone already booked is the go-ahead to book both jobs.
         allow_double_booking: allowOverride ?? clashing.length > 0,
         member_ids: form.member_ids,
+          member_roles: form.member_roles,
       };
       return job ? updateWorkJob(job.id, body) : createWorkJob(body);
     },
@@ -628,6 +632,7 @@ export function JobDialog({
               onLeave={onLeave}
               checking={checking}
               onChange={setTeam}
+              onPickRole={(id, role) => setForm(f => ({ ...f, member_roles: { ...f.member_roles, [id]: role } }))}
               onRequired={setRoleRequired}
               onBlanks={setBlanks}
               driverAside={

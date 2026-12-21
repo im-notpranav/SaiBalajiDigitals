@@ -87,6 +87,7 @@ export interface PaymentRequest {
   closer: { id: number; name: string } | null;
   created_at: string;
   is_mine: boolean;
+  fallback_reason_required?: boolean;
   actions: PaymentActionName[];
   /** Actions you may take but that are held up for now, with the reason (e.g. no bill yet). */
   blocked_actions?: Partial<Record<PaymentActionName, string>>;

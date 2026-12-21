@@ -1,3 +1,4 @@
+import { searchClientNames as orderClients } from "@/api/nameRequests";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, ExternalLink, Loader2, Plus } from "lucide-react";
@@ -35,12 +36,13 @@ interface PickProps {
   onChange: (v: string) => void;
   className?: string;
   id?: string;
+  standard?: boolean;
   disabled?: boolean;
 }
 
 const pickKey = (kind: MasterKind, search: string) => ["master-pick", kind, search.trim().toLowerCase()] as const;
 
-function MasterCombobox({ kind, value, onChange, className, id, disabled, placeholder }: PickProps & { kind: MasterKind; placeholder: string }) {
+function MasterCombobox({ standard, kind, value, onChange, className, id, disabled, placeholder }: PickProps & { kind: MasterKind; placeholder: string }) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
@@ -54,8 +56,8 @@ function MasterCombobox({ kind, value, onChange, className, id, disabled, placeh
   const debounced = useDebounce(search, 250);
 
   const { data: options = [], isFetching } = useQuery({
-    queryKey: pickKey(kind, debounced),
-    queryFn: () => searchNames[kind](debounced),
+    queryKey: [...pickKey(kind, debounced), !!standard],
+    queryFn: () => standard ? orderClients(debounced,true) : searchNames[kind](debounced),
     // Fetched when the list opens, not for every line of a long order at once.
     enabled: open,
     staleTime: 60_000,
@@ -72,7 +74,7 @@ function MasterCombobox({ kind, value, onChange, className, id, disabled, placeh
 
   /** Warms the list on focus or touch, so it is there when it opens. */
   const prefetch = () =>
-    void qc.prefetchQuery({ queryKey: pickKey(kind, ""), queryFn: () => searchNames[kind](""), staleTime: 60_000 });
+    void qc.prefetchQuery({ queryKey: [...pickKey(kind, ""), !!standard], queryFn: () => standard ? orderClients("",true) : searchNames[kind](""), staleTime: 60_000 });
 
   const changeOpen = (next: boolean) => {
     setOpen(next);

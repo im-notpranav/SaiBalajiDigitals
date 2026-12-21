@@ -3,7 +3,7 @@ import type { Prisma, WorkJobStatus } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { csmJobSchema, routePlanSchema, workJobSchema, workJobStatusSchema, myJobStatusSchema, sendBackJobSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { FIELD_ROLES, holdsRole, isFieldRole, withRole } from "../utils/roles";
+import { FIELD_ROLES, holdsRole, withAnyRole, fieldPerson, withRole } from "../utils/roles";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { queueWhatsAppAfter } from "../services/whatsapp/outbox";
 import {
@@ -225,13 +225,15 @@ async function resolveJobInput(
     if (code.id === ownCode?.id) throw new HttpError(400, "The second CSM code must differ from the first CSM's.");
   }
 
-  const people = await tx.user.findMany({
+  const people = (await tx.user.findMany({
     where: { id: { in: input.member_ids } },
-    select: { id: true, name: true, role: true, is_active: true },
+    select: { id: true, name: true, role: true, extra_roles: true, is_active: true },
+  })).map(fieldPerson).map((person) => {
+    const role = input.member_roles?.[person.id] ?? person.role;
+    if (!role || !person.field_roles.includes(role)) throw new HttpError(400, person.name + " is not eligible for the selected field role.");
+    return { ...person, role };
   });
   if (people.length !== input.member_ids.length) throw new HttpError(400, "One of the chosen people does not exist.");
-  const notField = people.filter((p) => !isFieldRole(p.role));
-  if (notField.length) throw new HttpError(400, `${notField.map((p) => p.name).join(", ")} is not a Paster, Helper or Driver.`);
   const inactive = people.filter((p) => !p.is_active);
   if (inactive.length) throw new HttpError(400, `${inactive.map((p) => p.name).join(", ")} is deactivated.`);
   // Any mix of roles is fine, nobody included (Q17/Q18): there is no team rule left to check.
@@ -446,6 +448,7 @@ export const createRoutePlan = async (req: Request, res: Response) => {
             start_date: plan.date,
             end_date: plan.date,
             member_ids: plan.member_ids,
+            member_roles: plan.member_roles,
             allow_double_booking: i === 0 ? plan.allow_double_booking : true,
           });
         } catch (err) {
@@ -622,6 +625,9 @@ export const updateJob = async (req: Request, res: Response) => {
       const added = [...after].filter((u) => !before.has(u));
 
       if (removed.length) await tx.workJobMember.deleteMany({ where: { job_id: id, user_id: { in: removed } } });
+      for (const person of r.people.filter((p) => before.has(p.id) && req.body.member_roles?.[p.id])) {
+        await tx.workJobMember.updateMany({ where: { job_id: id, user_id: person.id }, data: { slot_role: person.role } });
+      }
       // Kept members take the new dates and booking state.
       await tx.workJobMember.updateMany({
         where: { job_id: id },
@@ -821,7 +827,7 @@ export const orderOptions = async (req: Request, res: Response) => {
   }
 };
 
-const staffSelect = { id: true, name: true, role: true, phone: true, emp_code: true } as const;
+const staffSelect = { id: true, name: true, role: true, extra_roles: true, phone: true, emp_code: true } as const;
 
 /** Active CSMs, for the job form's dropdown. */
 export const csmOptions = async (_req: Request, res: Response) => {
@@ -844,7 +850,7 @@ export const overview = async (req: Request, res: Response) => {
     const to = dayQuery.safeParse(req.query.to).success && String(req.query.to) >= from ? String(req.query.to) : from;
     const area = String(req.query.area ?? "").trim().toLowerCase();
     const [staff, jobs, leave] = await Promise.all([
-      prisma.user.findMany({ where: { role: { in: [...FIELD_ROLES] }, is_active: true }, select: { id: true, name: true, role: true, emp_code: true }, orderBy: { name: "asc" } }),
+      prisma.user.findMany({ where: { ...withAnyRole(FIELD_ROLES), is_active: true, deleted_at: null }, select: { id: true, name: true, role: true, extra_roles: true, emp_code: true }, orderBy: { name: "asc" } }),
       prisma.workJob.findMany({
         where: { status: { not: "CANCELLED" }, start_date: { lte: parseDay(to) }, end_date: { gte: parseDay(from) } },
         select: { locality: true, area: { select: { name: true } }, members: { select: { user_id: true } } },
@@ -855,7 +861,7 @@ export const overview = async (req: Request, res: Response) => {
       }),
     ]);
     const unavailable = new Set([...leave.map((l) => l.user_id), ...jobs.flatMap((j) => j.members.map((m) => m.user_id))]);
-    const free = (role: string) => staff.filter((s) => s.role === role && !unavailable.has(s.id));
+    const free = (role: string) => staff.map(fieldPerson).filter((s) => s.role === role && !unavailable.has(s.id));
     const shown = area ? jobs.filter((j) => j.area?.name.toLowerCase() === area) : jobs;
     return res.status(200).json({
       from,
@@ -938,7 +944,7 @@ async function boardFor(viewer: Exclude<Viewer, { role: "field" }>, rawDate: unk
   const date = dayQuery.safeParse(rawDate).success ? String(rawDate) : todayIST();
   const day = parseDay(date);
   const [staff, jobs, leave] = await Promise.all([
-    prisma.user.findMany({ where: { role: { in: [...FIELD_ROLES] }, is_active: true }, select: staffSelect, orderBy: { name: "asc" } }),
+    prisma.user.findMany({ where: { ...withAnyRole(FIELD_ROLES), is_active: true, deleted_at: null }, select: staffSelect, orderBy: { name: "asc" } }),
     prisma.workJob.findMany({
       where: { status: { not: "CANCELLED" }, start_date: { lte: day }, end_date: { gte: day } },
       include: jobInclude,
@@ -961,7 +967,7 @@ async function boardFor(viewer: Exclude<Viewer, { role: "field" }>, rawDate: unk
       jobsByUser.set(m.user_id, list);
     }
   }
-  const people = staff.map((s) => ({ ...s, jobs: jobsByUser.get(s.id) ?? [], leave: leaveByUser.get(s.id) ?? null }));
+  const people = staff.map(fieldPerson).map((s) => ({ ...s, jobs: jobsByUser.get(s.id) ?? [], leave: leaveByUser.get(s.id) ?? null }));
   const free = (role: string) => people.filter((p) => p.role === role && p.jobs.length === 0 && !p.leave);
   return {
     date,
@@ -1001,7 +1007,7 @@ async function gridFor(viewer: Viewer, query: Request["query"]) {
 
   const [staff, jobs, leave] = await Promise.all([
     prisma.user.findMany({
-      where: self ? { id: self } : { role: { in: [...FIELD_ROLES] }, is_active: true },
+      where: self ? { id: self } : { ...withAnyRole(FIELD_ROLES), is_active: true, deleted_at: null },
       select: staffSelect,
       orderBy: { name: "asc" },
     }),
@@ -1059,7 +1065,7 @@ async function gridFor(viewer: Viewer, query: Request["query"]) {
   }
 
   const roleOrder = { PASTER: 0, HELPER: 1, DRIVER: 2 } as Record<string, number>;
-  const rows = staff
+  const rows = staff.map(fieldPerson)
     .sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || a.name.localeCompare(b.name))
     .map((s) => ({
       ...s,

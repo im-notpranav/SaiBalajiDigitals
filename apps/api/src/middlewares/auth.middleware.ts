@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "../utils/prisma";
-import { JWT_SECRET, NODE_ENV } from "../utils/config";
+import { JWT_SECRET } from "../utils/config";
 import { rolesOf } from "../utils/roles";
 
 export interface AuthUser {
@@ -30,17 +30,6 @@ declare global {
   }
 }
 
-/**
- * Every request re-reads its user, and that one query is a real share of the small CPU allowance
- * with 150 staff. So a user is remembered briefly: a deactivation or role change takes effect
- * within this time rather than instantly. Tests expect it at once.
- */
-const USER_CACHE_MS = NODE_ENV === "test" ? 0 : 15_000;
-const recentUsers = new Map<number, {
-  user: { id: number; username: string; name: string; role: string; extra_roles: string[]; is_active: boolean; is_super_admin: boolean; password_changed_at: Date | null };
-  until: number;
-}>();
-
 export async function authenticate(req: Request, res: Response, next: NextFunction) {
   const token = req.cookies?.token;
   if (!token) {
@@ -48,28 +37,21 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
   }
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { id: number; active_role?: string; iat?: number };
+    const payload = jwt.verify(token, JWT_SECRET) as { id: number; active_role?: string; iat?: number; pwdVersion?: number };
 
     // Re-validate against the database: ensure user is still active and role hasn't changed
-    const recent = recentUsers.get(payload.id);
-    let dbUser = recent && recent.until > Date.now() ? recent.user : null;
-    if (!dbUser) {
-      dbUser = await prisma.user.findUnique({
+    const dbUser = await prisma.user.findUnique({
         where: { id: payload.id },
         select: { id: true, username: true, name: true, role: true, extra_roles: true, is_active: true, is_super_admin: true, password_changed_at: true },
       });
-      if (dbUser && USER_CACHE_MS > 0) recentUsers.set(payload.id, { user: dbUser, until: Date.now() + USER_CACHE_MS });
-    }
 
     if (!dbUser || !dbUser.is_active) {
       res.clearCookie("token");
       return res.status(401).json({ message: "Account is inactive or no longer exists. Please contact the administrator." });
     }
 
-    // Tokens minted before the password last changed are stale: a password change or admin
-    // reset revokes existing sessions. A 1s allowance covers the token's whole-second `iat`
-    // against the millisecond timestamp so a freshly re-issued cookie is never rejected.
-    if (dbUser.password_changed_at && payload.iat && payload.iat * 1000 + 1000 < dbUser.password_changed_at.getTime()) {
+    // Compare the credential epoch exactly, even when reset and login occur in the same second.
+    if ((payload.pwdVersion ?? 0) !== (dbUser.password_changed_at?.getTime() ?? 0)) {
       res.clearCookie("token");
       return res.status(401).json({ message: "Session expired. Please log in again." });
     }
@@ -78,7 +60,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     // person's roles they switched to (D16); a role since taken away falls back to the main one.
     const roles = rolesOf(dbUser);
     const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
-    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: dbUser.is_super_admin };
+    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: role === "ADMIN" && dbUser.is_super_admin };
     if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, next);
     if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
       return res.status(403).json({ message: "This page is not part of the client dashboard." });
@@ -114,6 +96,8 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["PUT", /^\/api\/notifications\/(read-all|[^/]+\/read)$/],
   ["POST", /^\/api\/notifications\/push\/(subscribe|unsubscribe)$/],
   ["POST", /^\/api\/orders\/\d+\/notes$/],
+  ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
+  ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
   ["POST", /^\/api\/orders\/export\/email$/],
 ];
 
@@ -125,6 +109,7 @@ export const OPS_HEAD_DENIED = "Operations Head access is view-only. You cannot 
 function opsHeadGate(req: Request, res: Response, next: NextFunction) {
   const path = req.originalUrl.split("?")[0];
   const read = req.method === "GET" || req.method === "HEAD";
+  if (read && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|machines\/setup|client-portal|admin\/(payment-settings|delay-limits|order-sequence)|recces\/settings|quotations\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
   if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
     return res.status(403).json({ message: OPS_HEAD_DENIED });
   }
@@ -164,12 +149,24 @@ export async function requireSuperAdmin(req: Request, res: Response, next: NextF
   if (!req.user) {
     return res.status(401).json({ message: "Not authenticated" });
   }
+  try {
   const dbUser = await prisma.user.findUnique({
     where: { id: req.user.id },
     select: { is_super_admin: true },
   });
-  if (!dbUser?.is_super_admin) {
+  if (req.user.role !== "ADMIN" || req.user.view_only || !dbUser?.is_super_admin) {
     return res.status(403).json({ message: "Only the super administrator can perform this action." });
+  }
+  // Persist authorisation before the controller runs. The ordinary change audit captures the outcome.
+  if (!["GET","HEAD"].includes(req.method)) {
+    await prisma.auditLog.create({data:{
+      table_name:"SuperAdminAccess",record_id:req.user.id,action:"AUTHORIZED",
+      changed_by:req.user.id,user_name:req.user.name,
+      new_data:{active_role:req.user.role,method:req.method,path:req.originalUrl.split("?")[0]},
+    }});
+  }
+  } catch(err) {
+    return next(err);
   }
   next();
 }

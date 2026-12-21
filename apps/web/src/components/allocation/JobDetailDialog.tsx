@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { apiFetch } from "@/api/client";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
@@ -23,6 +25,26 @@ import {
   type WorkJob,
 } from "@/api/allocation";
 import { JobStatusBadge, JobStatusMenu, LocalityTag, MineTag, jobOwnerName } from "./JobBits";
+
+function JobRemarks({id}:{id:number}) {
+  const [body,setBody]=useState("");
+  const [saving,setSaving]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const url="/work-jobs/"+id+"/remarks";
+  const q=useQuery({queryKey:["job-remarks",id],queryFn:()=>apiFetch<{id:number;body:string;author_name:string;created_at:string}[]>(url)});
+  return <section className="space-y-2 border-t pt-3">
+    <h3 className="font-medium">Job remarks</h3>
+    <textarea aria-label="Job remark" maxLength={1000} className="w-full rounded-md border bg-background p-2" value={body} onChange={e=>setBody(e.target.value)} />
+    <Button type="button" disabled={saving||!body.trim()} onClick={async()=>{
+      setSaving(true);setFailed(false);
+      try{await apiFetch(url,{method:"POST",data:{body}});setBody("");await q.refetch();}
+      catch{setFailed(true);}finally{setSaving(false);}
+    }}>Add remark</Button>
+    {failed && <p role="alert">Could not save remark. Please retry.</p>}
+    {q.isError && <p>Could not load remarks.</p>}
+    {q.data?.map(r=><div className="text-sm break-words" key={r.id}><strong>{r.author_name}</strong> · {new Date(r.created_at).toLocaleString()}<p>{r.body}</p></div>)}
+  </section>
+}
 
 const ROLES: FieldRole[] = ["PASTER", "HELPER", "DRIVER"];
 
@@ -117,6 +139,7 @@ export function JobDetailDialog({
               {job.route && <Row label="Route">{job.route}</Row>}
               {job.instructions && <Row label="Instructions">{job.instructions}</Row>}
             </dl>
+            {!csm && <JobRemarks key={job.id} id={job.id} />}
 
             {data!.order_stores.length > 0 && (
               <section className="grid gap-3">

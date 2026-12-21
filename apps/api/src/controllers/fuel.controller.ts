@@ -22,6 +22,19 @@ const DRIVER_BACKDATE_DAYS = 30;
 /** A reading this far above the last one is almost surely a typing slip. */
 const MAX_JUMP_KM = 5000;
 
+// Prefer vehicles booked on the actual fill date. When no trip is recorded,
+// fall back to the driver's usual active vehicle. Multiple assignments are valid.
+async function driverVehicles(id: number, day: string) {
+  const date = new Date(day + "T00:00:00Z");
+  const jobs = await prisma.workJob.findMany({
+    where: { members: { some: { user_id: id, slot_role: "DRIVER" } }, status: { not: "CANCELLED" },
+      start_date: { lte: date }, end_date: { gte: date }, vehicle: { is_active: true } },
+    select: { vehicle_id: true },
+  });
+  if (jobs.length) return new Set(jobs.map(j => j.vehicle_id));
+  return new Set((await prisma.vehicle.findMany({where: {is_active:true, usual_driver_id:id}, select:{id:true}})).map(v=>v.id));
+}
+
 /** GET /api/fuel/vehicles — active vehicles, each with its last odometer reading. */
 export const listFuelVehicles = async (req: Request, res: Response) => {
   try {
@@ -34,10 +47,12 @@ export const listFuelVehicles = async (req: Request, res: Response) => {
       prisma.fuelFill.groupBy({ by: ["vehicle_id"], _max: { odometer_km: true } }),
     ]);
     const lastKm = new Map(last.map((l) => [l.vehicle_id, l._max.odometer_km]));
-    const me = req.user!.id;
+    const day = typeof req.query.date === "string" ? req.query.date : todayIst();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day))) return res.status(400).json({ message: "Invalid date." });
+    const assigned = await driverVehicles(req.user!.id, day);
     return res.json(
       vehicles
-        .map((v) => ({ ...v, last_km: lastKm.get(v.id) ?? null, mine: v.usual_driver_id === me }))
+        .map((v) => ({ ...v, last_km: lastKm.get(v.id) ?? null, mine: assigned.has(v.id) }))
         // The driver's own vehicle first.
         .sort((a, b) => Number(b.mine) - Number(a.mine)),
     );
@@ -80,6 +95,7 @@ export const listFuel = async (req: Request, res: Response) => {
         amount: true,
         full_tank: true,
         notes: true,
+        substitution_reason: true,
         created_at: true,
         driver_id: true,
         vehicle: { select: { id: true, reg_no: true, type: true } },
@@ -119,6 +135,7 @@ export const listFuel = async (req: Request, res: Response) => {
         amount: num(f.amount),
         full_tank: f.full_tank,
         notes: f.notes,
+        substitution_reason: f.substitution_reason,
         km: m?.km ?? null,
         kmpl: m?.kmpl ?? null,
         low: m?.low ?? false,
@@ -152,6 +169,12 @@ export const listFuel = async (req: Request, res: Response) => {
       }))
       .sort((a, b) => a.reg_no.localeCompare(b.reg_no));
 
+    if (user.role === "OPERATION_MANAGER") {
+      return res.json({ month, hide_costs: true,
+        vehicles: vehicles.map(({amount, per_km, ...v}) => v),
+        fills: fills.map(({amount, notes, ...f}) => f),
+      });
+    }
     return res.json({ month: driver ? null : month, vehicles, fills });
   } catch (err) {
     console.error("listFuel", err);
@@ -167,6 +190,7 @@ const fillSchema = z.object({
   amount: z.number().positive().max(100_000),
   full_tank: z.boolean().default(true),
   notes: z.string().trim().max(300).optional(),
+  substitution_reason: z.string().trim().max(300).optional(),
   /** The office may enter a fill for a driver. */
   driver_id: z.number().int().positive().optional(),
 });
@@ -190,6 +214,10 @@ export const createFuelFill = async (req: Request, res: Response) => {
     const vehicle = await prisma.vehicle.findUnique({ where: { id: d.vehicle_id }, select: { id: true, reg_no: true, is_active: true } });
     if (!vehicle || !vehicle.is_active) return res.status(404).json({ message: "That vehicle is not in the list." });
 
+    const worker = driver ? user.id : d.driver_id;
+    const preferred = worker ? await driverVehicles(worker, d.filled_on) : null;
+    const substitute = preferred && preferred.size > 0 && !preferred.has(d.vehicle_id);
+    if (substitute && !d.substitution_reason) return res.status(400).json({ message: "Give a reason for using a different vehicle." });
     const last = await prisma.fuelFill.findFirst({
       where: { vehicle_id: d.vehicle_id },
       orderBy: { odometer_km: "desc" },
@@ -216,6 +244,7 @@ export const createFuelFill = async (req: Request, res: Response) => {
         amount: d.amount,
         full_tank: d.full_tank,
         notes: d.notes || null,
+        substitution_reason: substitute ? d.substitution_reason : null,
         created_by: user.id,
       },
       select: { id: true, vehicle_id: true },

@@ -171,6 +171,7 @@ function UsersPage() {
         name: data.name,
         username: data.username.trim().toUpperCase(),
         role: data.role,
+        can_manage_client_logins: !!data.can_manage_client_logins,
         extra_roles: (data.extra_roles ?? []).filter((r) => r !== data.role),
         phone: (data.phone ?? "").trim(),
         email: (data.email ?? "").trim(),
@@ -232,6 +233,13 @@ function UsersPage() {
   });
 
   const users = usersData?.users || [];
+  if (currentUser?.role === "OPERATIONS_HEAD") return <>
+    <PageHeader title="Staff roles" description="Names and assigned roles" />
+    {isLoading ? <p>Loading staff…</p> : error ? <button onClick={()=>refetch()}>Retry</button> :
+    <div className="surface-panel divide-y">{users.map(u=><div className="flex justify-between gap-3 p-3" key={u.id}>
+      <span>{u.name}</span><span>{[u.role,...(u.extra_roles??[])].map(r=>roleLabel(r as UserRow["role"])).join(", ")}</span>
+    </div>)}</div>}
+  </>;
   const missingDetails = (u: any) => u.is_active && (!u.phone || !u.email);
   const missingCount = users.filter(missingDetails).length;
   const needle = q.trim().toLowerCase();
@@ -411,6 +419,13 @@ function UsersPage() {
                   value={editUser.extra_roles ?? []}
                   onChange={(extra_roles) => setEditUser({ ...editUser, extra_roles })}
                 />
+              {(editUser.role === "ADMIN" || editUser.extra_roles?.includes("ADMIN")) && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={!!editUser.can_manage_client_logins}
+                    onChange={e=>setEditUser({...editUser,can_manage_client_logins:e.target.checked})}/>
+                  Allow client password resets and client account imports
+                </label>
+              )}
               {isCsmUser(editUser) && (
                 <div className="grid gap-2">
                   <Label htmlFor="eu-csm-code">CSM code</Label>

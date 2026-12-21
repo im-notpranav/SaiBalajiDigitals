@@ -24,6 +24,8 @@ beforeAll(async () => {
 describe("client dashboard", () => {
   it("lists the client's own orders without rates or amounts", async () => {
     const { order } = await makeOrder(csm);
+    const company = await prisma.client.findUniqueOrThrow({ where: { name: "Test client" } });
+    await prisma.order.update({ where: { id: order.id }, data: { client_id: company.id, client_name: "Historical spelling" } });
     const res = await as(clientLogin).get("/api/client-portal/orders");
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const mine = res.body.orders.find((o: { id: number }) => o.id === order.id);
@@ -35,8 +37,44 @@ describe("client dashboard", () => {
 
   it("does not show another client's order", async () => {
     const { order } = await makeOrder(csm);
-    await prisma.order.update({ where: { id: order.id }, data: { client_name: uniq("Other ") } });
+    await prisma.order.update({ where: { id: order.id }, data: { client_id: null, client_name: "Test client" } });
     expect((await as(clientLogin).get(`/api/client-portal/orders/${order.id}`)).status).toBe(404);
+  });
+
+  it("locks the company and restricts password reset, including staff endpoints", async () => {
+    const company = await prisma.client.create({data:{name:uniq("Other")}});
+    const payload = {name:clientLogin.name, username:clientLogin.username, client_id:company.id};
+    const path = "/api/client-portal/logins/" + clientLogin.id;
+    expect((await as(admin).put(path).send(payload)).status).toBe(409);
+    expect((await as(admin).put(path).send({...payload,password:"a-new-secret"})).status).toBe(403);
+    const elevated = await makeUser("ADMIN",{is_super_admin:true});
+    expect((await as(elevated).put("/api/users/"+clientLogin.id+"/password").send({new_password:"a-new-secret"})).status).toBe(404);
+  });
+
+  it("shows true line progress and counts paged history by permanent company",async()=>{
+    const company=await prisma.client.create({data:{name:uniq("Paged ")}});
+    const account=await makeUser("CLIENT");
+    await prisma.user.update({where:{id:account.id},data:{client_id:company.id}});
+    const {order}=await makeOrder(csm);
+    await prisma.order.update({where:{id:order.id},data:{client_id:company.id}});
+    await prisma.orderItem.updateMany({where:{order_id:order.id},data:{installed_at:new Date()}});
+    const detail=await as(account).get("/api/client-portal/orders/"+order.id);
+    expect(detail.body.stores[0].items[0].stage).toBe("Installed");
+    await prisma.order.createMany({data:Array.from({length:500},()=>({creator_name:csm.name,client_name:company.name,client_id:company.id,order_no:uniq("T")}))});
+    const page=await as(account).get("/api/client-portal/orders?page=21");
+    expect(page.body.summary.orders).toBe(501);
+    expect(page.body.orders).toHaveLength(1);
+  });
+
+  it("rejects a prior session after retirement even if the account is reactivated", async()=>{
+    const company=await prisma.client.create({data:{name:uniq("Creds ")}});
+    const account=await makeUser("CLIENT");
+    await prisma.user.update({where:{id:account.id},data:{client_id:company.id}});
+    const payload={client_id:company.id,username:account.username,name:account.name};
+    const session=as(account);
+    const path="/api/client-portal/logins/"+account.id;
+    for(const is_active of [false,true]) expect((await as(admin).put(path).send({...payload,is_active})).status).toBe(200);
+    expect((await session.get("/api/client-portal/orders")).status).toBe(401);
   });
 
   it("is refused every other route", async () => {
