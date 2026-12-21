@@ -4,7 +4,7 @@ import { deriveYY, ensureOrderSequence, firstFreeNumber, isOrderNumbersUsedUp, R
 import { SETTINGS, getSetting, setSetting } from "../utils/app-settings";
 
 // GET /admin/settings/order-sequence
-export const getOrderSequence = async (req: Request, res: Response) => {
+export const getOrderSequence = async (_req: Request, res: Response) => {
   try {
     await ensureOrderSequence();
     const seq = await prisma.orderSequence.findUnique({
@@ -15,7 +15,7 @@ export const getOrderSequence = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "OrderSequence not initialized" });
     }
 
-    const { last_number, year_code, is_locked } = seq as any;
+    const { last_number, year_code } = seq as any;
     
     // Check if the FY is still matching current, for display purpose
     const currentYY = deriveYY();

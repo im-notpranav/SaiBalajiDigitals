@@ -24,9 +24,6 @@ export const MAX_EXPORT_PDF = 30;
 
 /* ------------------------------------------------------------------ who */
 
-/** Office roles that see recces. The client's CSM sees their own clients' recces. */
-export const RECCE_OFFICE_ROLES = ["ADMIN", "CSM"] as const;
-
 export interface RecceActor {
   id: number;
   role: string;
@@ -70,27 +67,10 @@ export async function nextRecceNo(tx: Prisma.TransactionClient = prisma, now = n
 /** SFT = W (in) x H (in) / 144 x Qty, to 2 decimals: the same rule as order lines. */
 export const sftOf = (w: number, h: number, qty: number) => Math.round(((w * h) / 144) * qty * 100) / 100;
 
-/** 120 -> "10 ft", 30 -> "2 ft 6 in", 7.5 -> "7.5 in". */
-export function feetText(inches: number): string {
-  const f = Math.floor(inches / 12);
-  const r = Math.round((inches - f * 12) * 100) / 100;
-  if (!f) return `${r} in`;
-  return r ? `${f} ft ${r} in` : `${f} ft`;
-}
-
 /** 120 -> "120", 7.5 -> "7.5". */
 export const num = (v: number) => String(Math.round(v * 100) / 100);
 
 /* ------------------------------------------------------------------ names */
-
-/** Spaces become "-"; characters Windows refuses in a file name go. */
-export function namePart(s: string): string {
-  return s
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .slice(0, 60);
-}
 
 /** The client's short name, or the first word of its name in capitals. */
 /**

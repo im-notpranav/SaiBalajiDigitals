@@ -11,8 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { inr } from "@/lib/format";
 import { remarkLabel } from "@/lib/constants";
-import { createOrderAdjustment, decideOrderAdjustment, requestItemAdjustment } from "@/api/orders";
-import type { OrderAdjustment, OrderItem } from "@sb-oms/shared-types";
+import { createOrderAdjustment, decideOrderAdjustment } from "@/api/orders";
+import type { OrderAdjustment } from "@sb-oms/shared-types";
 import { friendlyError } from "@/lib/friendly-error";
 
 type AmountType = "ExtraAmount" | "LessAmount";
@@ -78,75 +78,6 @@ export const figureOf = (type: AmountType, base: number, value: string, mode: Le
   const typed = Number(value) || 0;
   return type === "LessAmount" && mode === "newAmount" ? Math.max(0, base - typed) : typed;
 };
-
-/** CSM: ask an admin for an Extra / Less Amount on one saved line. */
-export function RequestLineAdjustmentDialog({ orderId, item }: { orderId: number; item: OrderItem }) {
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [type, setType] = useState<AmountType>("ExtraAmount");
-  const [mode, setMode] = useState<LessMode>("discount");
-  const [value, setValue] = useState("");
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const base = Number(item.amount) || 0;
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const amount = figureOf(type, base, value, mode);
-    if (!(amount > 0)) return toast.error("Enter the amount.");
-    if (type === "LessAmount" && amount > base) return toast.error("A Less Amount cannot be more than the line.");
-    if (!reason.trim()) return toast.error("A reason is required.");
-    setBusy(true);
-    try {
-      await requestItemAdjustment(orderId, item.id!, { type, amount: Number(amount.toFixed(2)), reason: reason.trim() });
-      toast.success("Request sent", { description: "An admin will set the final figure." });
-      qc.invalidateQueries({ queryKey: ["order", orderId.toString()] });
-      setOpen(false);
-    } catch (err) {
-      toast.error("Couldn't send the request", { description: errText(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (o) { setValue(""); setReason(""); } }}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="icon" className="h-7 w-7" title="Ask for an amount change">
-          <BadgeIndianRupee className="h-3.5 w-3.5" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Ask for an amount change</DialogTitle>
-          <DialogDescription>
-            Item #{item.s_no} · {item.media}. An admin approves it and can change the figure. The line is billed at {inr(base)} until then.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="space-y-4 pt-2">
-          <div className="space-y-2">
-            <Label>Change</Label>
-            <Select value={type} onValueChange={(v) => setType(v as AmountType)}>
-              <SelectTrigger aria-label="Change"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ExtraAmount">Extra Amount</SelectItem>
-                <SelectItem value="LessAmount">Less Amount</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <AdjustmentFigure type={type} base={base} value={value} onChange={setValue} mode={mode} onModeChange={setMode} idPrefix={`req-${item.id}`} />
-          <div className="space-y-2">
-            <Label htmlFor={`req-${item.id}-reason`}>Reason *</Label>
-            <Textarea id={`req-${item.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why the amount should change" />
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={busy}>Send to admin</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 const STATUS_STYLE: Record<string, string> = {
   Requested: "bg-blue-500/10 text-blue-600 dark:text-blue-400",

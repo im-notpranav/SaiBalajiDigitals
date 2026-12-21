@@ -1,17 +1,16 @@
 # Recce report format
 
-Status: built into the app on 12-12-2026 (round 3). The PPT is the reference layout and the PDF
-matches it page for page (both 16:9). Earlier versions are kept in `samples/v1/` and `samples/v2/`
-only for comparison.
+The app uses the round 3 layout from 12-12-2026. The PDF matches the reference PowerPoint deck page for page. Both use a 16:9 page size.
 
-Samples (dummy data, real layout):
+## Reference samples
 
-- `samples/RCE260042 Celekt Mobiles Hanumakonda.pptx`: 16:9, 8 slides (2 + one per measurement + all measurements + contact page)
-- `samples/RCE260042 Celekt Mobiles Hanumakonda.pdf`: the same 8 pages as a PDF
-- `samples/v1/`, `samples/v2/`: earlier versions, kept for comparison.
-  - v1 review: pages looked forced (text placed on top of the theme pictures).
-  - v2 review: the navy cover and closing pages were too dark, "what happens next" on the last page was not needed, and there were too many pages.
-  - Round 2 (plain A4 PDF + separate PPT) was replaced on 12-12-2026: the owner asked for the PDF to be the PPT converted, with a bigger logo, brand lines and a watermark.
+The [PowerPoint sample](samples/RCE260042%20Celekt%20Mobiles%20Hanumakonda.pptx) and [PDF sample](samples/RCE260042%20Celekt%20Mobiles%20Hanumakonda.pdf) use dummy data to show the same eight pages.
+
+## Earlier design decisions
+
+- In v1, text over the theme pictures made the pages hard to read.
+- In v2, the navy cover and closing pages were too dark. The review called for fewer pages and removal of the closing instructions.
+- On 12-12-2026, the owner requested a single layout for both formats, a larger logo, brand lines and a watermark. This replaced the separate A4 PDF.
 
 Decided on 12-12-2026: the PPT and the PDF are the same 16:9 pages. One work per page with a Before and an After box. Sizes are shown in inches only; feet, SFT, rates and amounts are not (13-12-2026).
 

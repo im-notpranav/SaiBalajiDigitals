@@ -1,5 +1,5 @@
 import { apiFetch, apiDownload, apiClient } from "./client";
-import type { CreateOrderInput, Invoice, Order, OrderStore, ProductionOrder } from "@sb-oms/shared-types";
+import type { CreateOrderInput, Invoice, Order, OrderStore } from "@sb-oms/shared-types";
 
 export interface BulkItem {
   media: string;
@@ -105,11 +105,6 @@ export async function fetchOrders(params: OrdersQuery = {}) {
 export async function fetchWaitingOrderCount(): Promise<number> {
   const res = await fetchOrders({ waiting: "1", section: "active", limit: 1 });
   return Number(res.pagination.total) || 0;
-}
-
-export async function fetchProductionOrders() {
-  const res = await fetchOrders({ status: "Active", limit: 50 });
-  return { orders: res.orders as unknown as ProductionOrder[] };
 }
 
 export async function fetchOrder(id: number) {
@@ -247,30 +242,6 @@ export async function editInvoicePayment(
   return apiFetch<Invoice>(`/orders/${orderId}/invoices/${invoiceId}/payment-edit`, { method: "PATCH", data });
 }
 
-export async function submitInvoice(id: number, invoice_no: string, bill_amount: number, billing_date: string) {
-  const res = await apiFetch<Order>(`/orders/${id}/invoice`, {
-    method: "PUT",
-    data: { invoice_no, bill_amount, billing_date },
-  });
-  return { order: res };
-}
-
-export async function editBilling(id: number, data: { invoice_no?: string; bill_amount?: number; billing_date?: string }) {
-  const res = await apiFetch<Order>(`/orders/${id}/billing`, {
-    method: "PATCH",
-    data,
-  });
-  return { order: res };
-}
-
-export async function editPaymentDetails(id: number, data: { amount_received?: number; payment_date?: string }) {
-  const res = await apiFetch<Order>(`/orders/${id}/payment-edit`, {
-    method: "PATCH",
-    data,
-  });
-  return { order: res };
-}
-
 export async function getFollowUps(id: number) {
   return apiFetch<any[]>(`/orders/${id}/follow-ups`);
 }
@@ -318,15 +289,6 @@ export interface ItemRemarkPayload {
 /** Admin: set and confirm a line remark, or clear it (which rejects a CSM's proposal). */
 export async function setItemLossRemark(orderId: number, itemId: number, payload: ItemRemarkPayload) {
   return apiFetch<any>(`/orders/${orderId}/items/${itemId}/remark`, { method: "PUT", data: payload });
-}
-
-/** CSM: ask an admin for an Extra / Less Amount on a saved line. */
-export async function requestItemAdjustment(
-  orderId: number,
-  itemId: number,
-  data: { type: "ExtraAmount" | "LessAmount"; amount: number; reason: string },
-) {
-  return apiFetch<any>(`/orders/${orderId}/items/${itemId}/adjustment-request`, { method: "POST", data });
 }
 
 /** A whole-order Extra / Less Amount on one store: a request from a CSM, approved at once from an admin. */
@@ -380,14 +342,6 @@ export async function fetchAssignSuggestions(orderId: number) {
 
 export async function markOrderInstalled(id: number) {
   const res = await apiFetch<Order>(`/orders/${id}/install`, { method: "PUT", data: {} });
-  return { order: res };
-}
-
-export async function recordPayment(id: number, amount_received: number, payment_date: string) {
-  const res = await apiFetch<Order>(`/orders/${id}/payment`, {
-    method: "PUT",
-    data: { amount_received, payment_date },
-  });
   return { order: res };
 }
 

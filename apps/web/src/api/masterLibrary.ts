@@ -208,12 +208,6 @@ export const approveNameRequest = (
 export const rejectNameRequest = (id: number, reason: string) =>
   apiFetch<{ request: NameRequest }>(`${BASE}/requests/${id}/reject`, { method: "POST", data: { reason } });
 
-/** The existing spelling from a 409 on requestMasterName or a save, if the server sent one. */
-export function existingNameFrom(err: unknown): string | null {
-  const data = (err as { response?: { status?: number; data?: { existing?: string } } })?.response;
-  return data?.status === 409 && typeof data.data?.existing === "string" ? data.data.existing : null;
-}
-
 /** React Query keys, so the page and the order forms refresh together. */
 export const masterKeys = {
   all: ["master-library"] as const,

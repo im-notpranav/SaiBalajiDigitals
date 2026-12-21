@@ -20,9 +20,6 @@ export function currentYearCode(now: Date = new Date()): string {
   return String(ist.getUTCMonth() < 3 ? year - 1 : year).slice(-2);
 }
 
-/** The year code inside a number like ORD260123, or undefined. */
-export const yearCodeOf = (orderNo?: string | null) => (orderNo && /^ORD\d{6}$/.test(orderNo) ? orderNo.slice(3, 5) : undefined);
-
 export function checkOrderNo(raw: string, yy: string = currentYearCode()): OrderNoCheck {
   const order_no = raw.trim().toUpperCase();
   const match = /^ORD(\d{2})(\d{4})$/.exec(order_no);

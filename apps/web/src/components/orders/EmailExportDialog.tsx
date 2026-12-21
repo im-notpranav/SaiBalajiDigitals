@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Mail, Loader2, Send, X } from "lucide-react";
+import { Mail, Loader2, Send } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +16,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { emailExport, getRecentRecipients, type EmailExportPayload } from "@/api/orders";
 import { useDebounce } from "@/hooks/use-debounce";
-import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/friendly-error";
 
 interface EmailExportDialogProps {

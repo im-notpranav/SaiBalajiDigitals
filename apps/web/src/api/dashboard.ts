@@ -1,10 +1,6 @@
 import { apiFetch } from "./client";
 import type { OverdueBill } from "./billing";
-import type { DashboardData, AuditLogEntry } from "@sb-oms/shared-types";
-
-export async function fetchDashboard() {
-  return apiFetch<DashboardData>("/dashboard");
-}
+import type { AuditLogEntry } from "@sb-oms/shared-types";
 
 export interface AdminDashboardData {
   pendingAmount: number;

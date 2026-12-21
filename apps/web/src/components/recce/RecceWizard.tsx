@@ -1,11 +1,5 @@
 import { ClientName } from "@/components/common/ClientName";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -16,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
-  Eraser,
   ImageIcon,
   Loader2,
   MapPin,
@@ -25,9 +18,7 @@ import {
   Plus,
   Search,
   Send,
-  Square,
   Trash2,
-  Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -57,10 +48,8 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import {
-  drawMarks,
   finishPhoto,
   loadPhoto,
-  MARK_COLOR,
   takeLocation,
   type Mark,
   type PhotoTag,

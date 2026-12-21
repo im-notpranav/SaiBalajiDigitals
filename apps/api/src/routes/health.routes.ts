@@ -5,7 +5,7 @@ const router = Router();
 
 // Health responses must never be cached by Cloudflare or the monitor, or a dead
 // instance could keep reporting "ok".
-router.use((req, res, next) => {
+router.use((_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
@@ -13,7 +13,7 @@ router.use((req, res, next) => {
 // Liveness: the process is up and serving. Cheap enough to ping every few minutes
 // to keep the Render instance from spinning down. Express answers HEAD on GET routes,
 // so monitors that default to HEAD work too.
-router.get("/", (req, res) => {
+router.get("/", (_req, res) => {
   res.status(200).json({
     status: "ok",
     uptime: Math.round(process.uptime()),
@@ -23,7 +23,7 @@ router.get("/", (req, res) => {
 
 // Readiness: the process can also reach the database. Returns 503 when it can't,
 // so an uptime bot pointed here alerts on a broken DB connection, not just a crash.
-router.get("/ready", async (req, res) => {
+router.get("/ready", async (_req, res) => {
   const started = Date.now();
   try {
     await prisma.$queryRaw`SELECT 1`;

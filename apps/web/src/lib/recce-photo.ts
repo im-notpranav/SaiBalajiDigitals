@@ -168,7 +168,7 @@ export function tagShare(photoW: number, photoH: number): number {
 }
 
 function drawTag(ctx: CanvasRenderingContext2D, tag: PhotoTag, w: number, h: number) {
-  const { base, big, small, pad, gap, lines, stripH } = tagSizes(w, h);
+  const { base, big, small, pad, gap, stripH } = tagSizes(w, h);
   const y0 = h - stripH;
   ctx.save();
   ctx.fillStyle = "rgba(20, 24, 62, 0.74)";

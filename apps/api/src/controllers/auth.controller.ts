@@ -77,7 +77,7 @@ export const login = async (req: Request, res: Response) => {
   }
 };
 
-export const logout = (req: Request, res: Response) => {
+export const logout = (_req: Request, res: Response) => {
   clearAuthCookie(res);
   return res.status(200).json({ message: "Logged out successfully" });
 };

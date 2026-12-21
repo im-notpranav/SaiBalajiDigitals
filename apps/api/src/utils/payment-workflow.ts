@@ -78,7 +78,6 @@ export const REQUESTER_ROLES = ["CSM", ...FIELD_ROLES] as const;
 export const REVIEWER_ROLES = ["ADMIN", "COST_CONTROL_MANAGER"] as const;
 export const PAYMENT_ROLES = [...REQUESTER_ROLES, ...REVIEWER_ROLES] as const;
 
-export const isRequesterRole = (role: string) => (REQUESTER_ROLES as readonly string[]).includes(role);
 export const isReviewerRole = (role: string) => (REVIEWER_ROLES as readonly string[]).includes(role);
 
 export const routeFor = (billDetailsRequired: boolean): PaymentRoute =>

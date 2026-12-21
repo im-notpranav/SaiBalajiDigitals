@@ -10,11 +10,6 @@ import { clientLabel, readShot, reportBaseName, sftOf } from "../../utils/recce"
 export const ASSETS = path.resolve(__dirname, "../../../assets/recce");
 export const asset = (name: string) => path.join(ASSETS, name);
 
-export const COMPANY = {
-  email: "saibalajidigitals@gmail.com",
-  website: "www.saibalajidigitals.com",
-};
-
 export interface Photo {
   data: Buffer;
   width: number;

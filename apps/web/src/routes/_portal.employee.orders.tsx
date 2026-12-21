@@ -18,7 +18,7 @@ export const Route = createFileRoute("/_portal/employee/orders")({
 
 function MyOrders() {
   const filters = useOrdersFilters(Route.useSearch());
-  const { section, debouncedQ, params } = filters;
+  const { params } = filters;
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["orders", "employee", params],

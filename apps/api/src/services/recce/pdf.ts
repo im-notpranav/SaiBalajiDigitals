@@ -15,11 +15,6 @@ const hex = (c: string) => `#${c}`;
 type Img = Buffer;
 const openImage = (doc: PDFKit.PDFDocument, data: Buffer): Img => (doc as unknown as { openImage(b: Buffer): Img }).openImage(data);
 
-/** Width and height of a photo shown whole inside a box. */
-export function fit(aspect: number, bw: number, bh: number): [number, number] {
-  return bw / aspect <= bh ? [bw, bw / aspect] : [bh * aspect, bh];
-}
-
 export async function makePdf(deck: Deck, title: string): Promise<Buffer> {
   const doc = new PDFDocument({
     size: [SW * PT, SH * PT],

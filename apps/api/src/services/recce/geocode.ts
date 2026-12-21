@@ -23,9 +23,6 @@ type Result = { formatted_address: string; types: string[]; address_components: 
 const cache = new Map<string, FoundAddress | null>();
 const CACHE_MAX = 500;
 
-/** Read at call time, so the key can be added to .env without a code change. */
-export const addressLookupOn = () => !!process.env.GOOGLE_MAPS_API_KEY;
-
 const AREA_TYPES = ["sublocality_level_1", "sublocality", "neighborhood", "locality"];
 
 function areaOf(results: Result[]): string | null {

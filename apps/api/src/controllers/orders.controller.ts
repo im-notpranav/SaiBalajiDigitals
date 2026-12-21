@@ -439,7 +439,7 @@ export const createOrder = async (req: Request, res: Response) => {
     if (!parseResult.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
-    const { client_name, po_number, stores, remarks, remarks_other_text, order_remark } = parseResult.data;
+    const { po_number, stores, remarks, remarks_other_text, order_remark } = parseResult.data;
     const user = req.user!;
     const isAdmin = user.role === "ADMIN";
 
@@ -3269,9 +3269,8 @@ export const decideOrderAdjustment = async (req: Request, res: Response) => {
  */
 export const emailExport = async (req: Request, res: Response) => {
   try {
-    const { to, subject, message, section, status, q } = req.body as {
+    const { to, subject, message } = req.body as {
       to: string; subject?: string; message?: string;
-      section?: string; status?: string; q?: string;
     };
     const user = req.user!;
 

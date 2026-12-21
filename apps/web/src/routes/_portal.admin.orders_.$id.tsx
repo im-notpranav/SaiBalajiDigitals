@@ -1,5 +1,5 @@
 import { FinanceDecision } from "@/components/orders/FinanceDecision";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrderDetail } from "@/components/orders/OrderDetail";
@@ -21,7 +21,6 @@ export const Route = createFileRoute("/_portal/admin/orders_/$id")({
 function OrderDetailAdmin() {
   const { id } = Route.useParams();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { user } = useAuth();
 
   const { data, isLoading, error } = useQuery({

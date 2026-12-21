@@ -133,13 +133,13 @@ The route is fixed when the request is submitted. A request can also end as `REJ
 
 | Layer | Technology |
 |:------|:-----------|
-| **Web** | React 19, Vite, TanStack Router and Query, Tailwind CSS 4, shadcn/ui (Radix), Recharts, React Hook Form with Zod, Sonner |
+| **Web** | React 19, Vite, TanStack Router and Query, Tailwind CSS 4, shadcn/ui (Radix), Recharts, Sonner |
 | **API** | Node.js, Express, Prisma, PostgreSQL, Zod, Helmet, express-rate-limit |
 | **Auth** | JWT in an httpOnly cookie, bcrypt, role-based middleware |
 | **Files** | Cloudflare R2 (S3-compatible, signed with `aws4fetch`) |
 | **Messaging** | Brevo (email API), WhatsApp through AskEva |
 | **Excel** | SheetJS (`xlsx`) |
-| **Hosting** | Web on Cloudflare Workers with static assets; API on Render |
+| **Hosting** | Cloudflare Worker with static assets and Oracle server deployment scripts |
 | **Monorepo** | npm workspaces: `apps/api`, `apps/web`, `packages/shared-types` |
 
 ---
@@ -152,7 +152,7 @@ The route is fixed when the request is submitted. A request can also end as `REJ
 │   ├── api/                       Express + Prisma backend
 │   │   ├── prisma/
 │   │   │   ├── schema.prisma      Database schema
-│   │   │   ├── migrations/        SQL migrations (applied by hand in production)
+│   │   │   ├── migrations/        SQL migrations applied by the Oracle deploy script
 │   │   │   ├── seed.ts            Office logins
 │   │   │   └── seed-test-data.ts  Sample orders across every stage
 │   │   ├── src/
@@ -183,7 +183,7 @@ The route is fixed when the request is submitted. A request can also end as `REJ
 
 ## Getting started
 
-**Requirements:** Node.js 18 or newer, npm 9 or newer, PostgreSQL 14 or newer.
+Use Node.js 20.19.x or a compatible release from 22.12 onward, npm 9 or newer, and PostgreSQL 14 or newer.
 
 ```bash
 # 1. Install
@@ -272,17 +272,10 @@ The API tests cover orders, assignments, dashboards, payment requests, jobs, lea
 | Part | Host | How |
 |:-----|:-----|:----|
 | Web | Cloudflare Workers | `wrangler.json` serves `apps/web/dist` as a single-page app. `worker/index.js` proxies `/api/*` to `API_ORIGIN`. |
-| API | Render | `npm run build`, then `node dist/server.js` in `apps/api` |
-| Database | PostgreSQL | Migrations are **not** run on deploy |
+| API | Oracle server | [The deployment script](deploy/oracle/deploy.sh) installs from the root lockfile, builds the API, restarts `sbd-api` and checks `/health`. |
+| Database | PostgreSQL | The same script runs Prisma migrations before the API build. |
 
-**Apply migrations by hand before each release:**
-
-```bash
-cd apps/api
-DATABASE_URL="<production url>" npx prisma migrate deploy
-```
-
-Back up production first. The full checklist is in [`docs/release-runbook.md`](docs/release-runbook.md): backup, migrations, Render variables, deploy, keeping the API awake, and WhatsApp go-live.
+Confirm the target revision, environment and recoverable backup before a release. The Oracle script also builds and publishes the web app when the configured web root exists. Check the active hosting configuration before choosing a deployment path.
 
 ---
 
@@ -354,9 +347,12 @@ Other models are `OrderChangeLog`, `AuditLog`, `PaymentFollowUp`, `OrderSequence
 
 | File | Contents |
 |:-----|:---------|
-| [`docs/release-runbook.md`](docs/release-runbook.md) | Step-by-step production release |
+| [Oracle migration plan](docs/oracle-migration.md) | Infrastructure design and migration history |
+| [November release runbook](docs/release-runbook.md) | Historical Render and Neon workflow |
 | [`docs/analysis/`](docs/analysis) | Project analysis and gap review |
-| [`ROADMAP_V2.md`](ROADMAP_V2.md) | Roadmap of the V2 build |
+| [V2 roadmap](docs/planning/ROADMAP_V2.md) | Phase plans and dependencies |
+| [Portal discovery](docs/planning/PORTALS_DISCOVERY.md) | Work allocation and payment request decisions |
+| [Phase 2 and 3 brief](docs/planning/PHASE_2_3_BUILD_PROMPT.md) | Line-item loss accounting and employee flag emails |
 | [`AGENTS.md`](AGENTS.md) | Conventions for working in this repo |
 
 ---

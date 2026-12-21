@@ -51,5 +51,3 @@ export function installedAt(order: Pick<Order, "stores">): string | null {
 export function storeRef(store: Pick<OrderStore, "s_no" | "store_name">): string {
   return `S${String(store.s_no).padStart(2, "0")} — ${store.store_name}`;
 }
-
-export const isStoreInstalled = (store: Pick<OrderStore, "installed_at">) => store.installed_at != null;

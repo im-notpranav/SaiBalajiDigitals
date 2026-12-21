@@ -57,13 +57,6 @@ export function fyOf(startYear: number, now: Date = new Date()): Fy {
   };
 }
 
-/** Every FY the picker offers, newest first: from FIRST_FY to the current one. */
-export function fyChoices(now: Date = new Date()): Fy[] {
-  const out: Fy[] = [];
-  for (let y = currentFyStartYear(now); y >= FIRST_FY; y--) out.push(fyOf(y, now));
-  return out;
-}
-
 /** "2025" → FY 2025-26. Anything else, or a year outside the picker's list, is null. */
 export function parseFy(raw: unknown, now: Date = new Date()): Fy | null {
   const s = Array.isArray(raw) ? raw[0] : raw;
@@ -127,10 +120,4 @@ export const inFy = (d: Date | string | null | undefined, fy: Fy): boolean => {
   if (d == null) return false;
   const t = new Date(d).getTime();
   return t >= fy.start.getTime() && t < fy.end.getTime();
-};
-
-/** Whether a @db.Date (UTC midnight) or a YYYY-MM-DD day falls in the FY. */
-export const dayInFy = (d: Date | string, fy: Fy): boolean => {
-  const day = typeof d === "string" ? d.slice(0, 10) : d.toISOString().slice(0, 10);
-  return day >= fy.from && day <= fy.to;
 };

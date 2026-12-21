@@ -19,7 +19,6 @@ import {
   Bell,
   UserCircle,
   Workflow,
-  MessageSquare,
   MessageCircle,
   Wallet,
   Receipt,

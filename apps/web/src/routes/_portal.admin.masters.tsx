@@ -28,7 +28,6 @@ import {
   updateCsmCode,
   updateVehicle,
   type AreaLocality,
-  type CsmCode,
   type CsmCodeKind,
   type Vehicle,
 } from "@/api/allocation";

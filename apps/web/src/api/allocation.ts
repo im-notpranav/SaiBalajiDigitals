@@ -380,15 +380,6 @@ export interface MyJob extends Omit<WorkJob, "order" | "csm"> {
   csm: { id: number; name: string; phone: string | null } | null;
 }
 
-/** The Operation Manager's dashboard over a date range. */
-export interface JobOverview {
-  from: string;
-  to: string;
-  jobs: { total: number; LOCAL: number; NON_LOCAL: number; NOT_SET: number };
-  free: Record<FieldRole, Pick<StaffBrief, "id" | "name" | "role" | "emp_code">[]>;
-  areas: string[];
-}
-
 /** A job and what its order asks for. Rates and amounts are not sent. */
 export interface JobDetails {
   job: WorkJob;
@@ -449,8 +440,6 @@ export const fetchWeeklyGrid = (from?: string, days = 7) =>
   apiFetch<WeeklyGrid>(`/work-jobs/grid${qs({ from, days: String(days) })}`);
 export const fetchCsmOptions = () =>
   apiFetch<{ csms: { id: number; name: string }[] }>("/work-jobs/csm-options");
-export const fetchJobOverview = (filters: { from: string; to: string; area?: string }) =>
-  apiFetch<JobOverview>(`/work-jobs/overview${qs(filters)}`);
 export const fetchJobDetails = (id: number) => apiFetch<JobDetails>(`/work-jobs/${id}/details`);
 /** A CSM's own jobs: the ones they are the CSM for. */
 export const fetchCsmJobs = () => apiFetch<{ jobs: WorkJob[] }>("/csm-jobs");

@@ -7,8 +7,6 @@ import { rollupOrder } from "./order-derive";
  * Requires the order loaded with items and each item's assignments.
  */
 
-const DAY = 86400000;
-
 /** Count business days between two dates, excluding Sundays. */
 export function businessDaysBetween(from: Date, to: Date): number {
   const start = new Date(from);

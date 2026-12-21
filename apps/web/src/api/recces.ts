@@ -10,11 +10,6 @@ export type RecceStatus = "DRAFT" | "SUBMITTED";
 export type ReportKind = "pdf" | "pptx";
 export type PhotoSlot = "outside" | "inside1" | "inside2" | `work-${number}`;
 
-export const RECCE_STATUS_LABELS: Record<RecceStatus, string> = {
-  DRAFT: "Not submitted",
-  SUBMITTED: "Submitted",
-};
-
 export interface PhotoRef {
   id: number;
   width: number;

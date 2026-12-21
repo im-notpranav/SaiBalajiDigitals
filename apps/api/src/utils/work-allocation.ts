@@ -24,14 +24,7 @@ export const daysBetween = (from: string, to: string): number =>
 // ---------------------------------------------------------------------------
 
 /**
- * The roles a job's team is made of. Since 2026-11-15 (Q17/Q18) any mix is valid: any number
- * of each, or nobody at all, since work can be booked before the team is known.
- */
-export const SLOT_ROLES = ["PASTER", "HELPER", "DRIVER"] as const;
-export type SlotRole = (typeof SLOT_ROLES)[number];
-
-/**
- * @deprecated The old Task Log's 2 / 2 / 1 columns. No longer enforced (see SLOT_ROLES); kept
+ * @deprecated The old Task Log's 2 / 2 / 1 columns. No longer enforced; kept
  * only until tests/unit/helpers.test.ts drops its cases for teamLimitErrors.
  */
 export const TEAM_LIMITS = { PASTER: 2, HELPER: 2, DRIVER: 1 } as const;

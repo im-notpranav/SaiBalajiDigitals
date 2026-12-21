@@ -3,9 +3,8 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ArrowDown, ArrowUp, HardHat, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { apiFetch } from "@/api/client";
-import { fetchWorkJobs } from "@/api/allocation";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useRowLink } from "@/hooks/useRowLink";
@@ -352,74 +351,5 @@ function SortTh({
         {on && (sort.desc ? <ArrowDown className="h-3 w-3" aria-hidden /> : <ArrowUp className="h-3 w-3" aria-hidden />)}
       </button>
     </th>
-  );
-}
-
-const IST_MS = 330 * 60_000;
-const todayIst = () => new Date(Date.now() + IST_MS).toISOString().slice(0, 10);
-const JOB_STATUS: Record<string, string> = {
-  ASSIGNED: "text-muted-foreground",
-  IN_PROGRESS: "text-info",
-  COMPLETED: "text-success",
-  HOLD: "text-warning",
-  CANCELLED: "text-destructive",
-};
-
-/** OMS-WAS today: every field job on today's date, one dense row each. */
-export function OmsWasToday() {
-  const day = todayIst();
-  const { data, isLoading } = useQuery({ queryKey: ["work-jobs", "today-rows", day], queryFn: () => fetchWorkJobs({ from: day, to: day }), refetchInterval: 120_000 });
-  const link = useRowLink();
-  const jobs = data?.jobs ?? [];
-  return (
-    <section className="surface-panel p-4 sm:p-5" aria-labelledby="oms-was-today">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h2 id="oms-was-today" className="flex items-center gap-2 text-base font-semibold">
-          <HardHat className="h-4 w-4 text-primary" /> OMS-WAS today
-        </h2>
-        <Link to="/admin/board" className="text-xs font-medium text-primary hover:underline">Open the board</Link>
-      </div>
-      {isLoading ? (
-        <div className="h-24 animate-pulse rounded-lg bg-muted/40" />
-      ) : jobs.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">No field jobs booked for today.</p>
-      ) : (
-        <div className="-mx-4 overflow-x-auto sm:-mx-5">
-          <table className="w-full text-xs">
-            <thead className="bg-muted/40 text-left text-muted-foreground">
-              <tr>
-                <th className="px-3 py-1.5 font-medium">Order</th>
-                <th className="px-2 py-1.5 font-medium">Client</th>
-                <th className="px-2 py-1.5 font-medium">Area</th>
-                <th className="px-2 py-1.5 font-medium">Team</th>
-                <th className="px-2 py-1.5 font-medium">CSM</th>
-                <th className="px-3 py-1.5 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((j) => {
-                const { className, ...handlers } = link(j.order ? { to: "/admin/orders/$id", params: { id: String(j.order.id) } } : null);
-                return (
-                  <tr key={j.id} {...handlers} className={cn("border-t", className)}>
-                    <td className="whitespace-nowrap px-3 py-1 font-mono font-semibold text-primary">{j.order?.order_no ?? j.label}</td>
-                    <td className="max-w-[12rem] truncate px-2 py-1">{j.order?.client_name ?? "—"}</td>
-                    <td className="whitespace-nowrap px-2 py-1">
-                      {j.area?.name ?? "—"}
-                      {j.locality === "NON_LOCAL" && <span className="ml-1 text-muted-foreground">(NL)</span>}
-                    </td>
-                    <td className="max-w-[14rem] truncate px-2 py-1" title={j.members.map((m) => m.name).join(", ")}>{j.members.map((m) => m.name).join(", ") || "—"}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{j.csm?.name ?? j.order?.creator_name ?? "—"}</td>
-                    <td className={cn("whitespace-nowrap px-3 py-1 font-medium", JOB_STATUS[j.status] ?? "")}>
-                      {j.status.charAt(0) + j.status.slice(1).toLowerCase().replace(/_/g, " ")}
-                      {j.field_flag && <span className="ml-1 text-warning">· {j.field_flag.toLowerCase()}</span>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
   );
 }

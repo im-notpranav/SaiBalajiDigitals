@@ -1,5 +1,7 @@
 # Release runbook: November 2026 changes
 
+> **Historical reference only.** The branch names, hosting providers and manual migration steps below describe the November release. For the Oracle deployment workflow, see the [deployment overview](../README.md#deployment) and [deployment script](../deploy/oracle/deploy.sh).
+
 Nothing here has been run against production. Each step changes the live site or its data, so
 each needs a separate decision. Production is still on `feat/operator-billing-split` at `a297321`.
 

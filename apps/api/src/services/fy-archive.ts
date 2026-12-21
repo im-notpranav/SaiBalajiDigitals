@@ -72,7 +72,6 @@ async function saveRecord(year: number, patch: Partial<FyArchiveRecord>, userId:
 
 /** Years already removed, so the FY picker stops offering them. Loaded once at start. */
 const purgedYears = new Set<number>();
-export const isPurgedYear = (y: number) => purgedYears.has(y);
 export async function loadPurgedYears() {
   const state = await readArchiveState();
   for (const [y, r] of Object.entries(state)) if (r.purged_at) purgedYears.add(Number(y));
