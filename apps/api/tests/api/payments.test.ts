@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, testBill, uniq } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let ccm: Awaited<ReturnType<typeof makeUser>>;
@@ -25,7 +25,7 @@ async function raise(opts: { amount?: number; bill?: boolean } = {}) {
   const { order } = await makeOrder(csm);
   const res = await as(csm)
     .post("/api/payment-requests")
-    .send({ ...UPI, order_id: order.id, amount: opts.amount ?? 500, bill_details_required: !!opts.bill, idempotency_key: uniq("idem-key-") });
+    .send({ ...UPI, order_id: order.id, amount: opts.amount ?? 500, bill_details_required: !!opts.bill, ...(opts.bill ? {} : { bill: testBill() }), idempotency_key: uniq("idem-key-") });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return { id: res.body.request.id as number, orderId: order.id };
 }
@@ -93,12 +93,13 @@ describe("bill requests (GAP-D01) and the Admin threshold (D-07)", () => {
   });
 });
 
-describe("resubmitting a returned request (GAP-D02)", () => {
+/** Reviewers stopped returning requests on 2026-12-23; ones returned before that are still answered. */
+describe("resubmitting a request returned earlier (GAP-D02)", () => {
   async function returnedByCcm() {
     const r = await raise();
     await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({});
-    expect((await as(ccm).post(`/api/payment-requests/${r.id}/return`).send({ note: "Which store?" })).status).toBe(200);
-    expect(await statusOf(r.id)).toBe("INFO_REQUESTED");
+    expect((await as(ccm).post(`/api/payment-requests/${r.id}/return`).send({ note: "Which store?" })).status).toBe(404);
+    await prisma.paymentRequest.update({ where: { id: r.id }, data: { status: "INFO_REQUESTED", returned_from: "CCM_REVIEW" } });
     return r;
   }
 
@@ -139,7 +140,9 @@ describe("once approved for payment (GAP-C07, GAP-D04)", () => {
     expect((await as(ccm).post(`/api/payment-requests/${r.id}/mark-paid`).send({ payment_reference: "12" })).status).toBe(400);
     expect((await as(ccm).post(`/api/payment-requests/${r.id}/mark-paid`).send({ payment_reference: " " })).status).toBe(200);
     const row = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.id } });
-    expect(row.status).toBe("PAID");
+    // Its bill came with it, so paying finishes it (2026-12-23).
+    expect(row.status).toBe("CLOSED");
+    expect(row.closed_by).toBe(ccm.id);
     expect(row.payment_reference).toBeNull();
     expect((await as(ccm).post(`/api/payment-requests/${r.id}/reject`).send({ note: "Too late" })).status).toBe(409);
   });
@@ -155,7 +158,7 @@ describe("once approved for payment (GAP-C07, GAP-D04)", () => {
       .send({ paid_amount: 400, payment_reference: "UTR123456", note: "₹100 advance already given" });
     expect(ok.status).toBe(200);
     const row = await prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.id } });
-    expect(row.status).toBe("PAID");
+    expect(row.status).toBe("CLOSED");
     expect(Number(row.paid_amount)).toBe(400);
   });
 });
@@ -170,8 +173,7 @@ describe("with no active Cost Control Manager (D-05)", () => {
     expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(400);
     expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({ note: "Covering absence", bank_id })).status).toBe(200);
     expect((await as(admin).post(`/api/payment-requests/${r.id}/mark-paid`).send({ note: "Covering absence",  payment_reference: "UTR999999" })).status).toBe(200);
-    expect((await as(admin).post(`/api/payment-requests/${r.id}/close`).send({ note: "Covering absence", })).status).toBe(200);
-    expect(await prisma.notification.count({where:{user_id:observer.id, title:"Cost Control fallback",link:`pr/${r.id}`}})).toBe(3);
+    expect(await prisma.notification.count({where:{user_id:observer.id, title:"Cost Control fallback",link:`pr/${r.id}`}})).toBe(2);
     expect(await statusOf(r.id)).toBe("CLOSED");
   });
 

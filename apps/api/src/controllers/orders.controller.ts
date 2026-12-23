@@ -14,6 +14,18 @@ import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "..
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
 import { installLines, lineInstallBlocker, uninstall } from "../utils/install";
+import {
+  CLEAR_RETURN,
+  lineMachinesInclude,
+  losesRunningWork,
+  machinesChange,
+  machinesOf,
+  markParts,
+  partSelect,
+  sendLineBack,
+  setLineMachines,
+  syncItemCompletion,
+} from "../utils/line-machines";
 
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
@@ -35,6 +47,7 @@ import {
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { hidesMoney, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
+import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
 import { billingFigures, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
@@ -47,16 +60,17 @@ const REASON_REMARKS = new Set(["Other", "Revised", "ExtraAmount", "LessAmount"]
 /** Line remarks that carry a rupee figure. */
 const AMOUNT_REMARKS = new Set(["ExtraAmount", "LessAmount"]);
 
-/** A CSM's essential change on an order that has lines goes to the admin as a Request Change. */
+/** A CSM's essential change on an order that has lines goes to the admin as a Change Request. */
 const NEEDS_APPROVAL_MESSAGE =
-  "This change needs admin approval. Use Request Change on the order (the edit page sends it for you).";
+  "This change needs admin approval. Use Change Request on the order (the edit page sends it for you).";
 const WHOLE_ORDER_AMOUNT_MESSAGE =
-  "Extra and Less Amount apply to the whole order, not a line. Use Request Change → Extra / Less Amount on the order.";
+  "Extra and Less Amount apply to the whole order, not a line. Use Change Request → Extra / Less Amount on the order.";
 
 /** The remark columns a submitted line stores: reason and figure only where they apply. */
 const remarkColumns = (item: any) => ({
   remarks: item.remarks ?? null,
-  remarks_other_text: item.remarks && REASON_REMARKS.has(item.remarks) ? String(item.remarks_other_text ?? "").trim() : null,
+  // The reason is kept for every remark, so the admin reads why without calling (2026-12-23).
+  remarks_other_text: item.remarks ? String(item.remarks_other_text ?? "").trim() || (REASON_REMARKS.has(item.remarks) ? "" : null) : null,
   adjustment_amount: item.remarks && AMOUNT_REMARKS.has(item.remarks) ? Number(item.adjustment_amount) : null,
 });
 
@@ -70,6 +84,12 @@ const lineRemarkProblem = (item: any, lineAmount: number, isNew: boolean): strin
   }
   return null;
 };
+
+/** A CSM's remark on a line needs its reason: the admin decides on it without calling them. */
+const missingReason = (item: any): string | null =>
+  item.remarks && String(item.remarks_other_text ?? "").trim().length < 3
+    ? `Write the reason for ${remarkName(item.remarks)} on ${item.media}. The admin reads it to approve.`
+    : null;
 
 const inr2 = (n: number) => `₹${Number(n).toFixed(2)}`;
 /** "Extra Amount ₹500.00 on 2 lines" — the request summary admins read. */
@@ -87,7 +107,7 @@ const notifyAdminsOfAdjustmentRequest = async (
   requester: { id: number; name: string },
   what: string,
 ) => {
-  await notifyRole("ADMIN", `Amount change requested on ${order.order_no}`, `${requester.name} asked for ${what}. Review it on the order.`, "warning", order.id, "reviews");
+  await notifyRole("ADMIN", `Amount change requested on ${order.order_no}`, `${requester.name} asked for ${what}.`, "warning", order.id, `review/order/${order.id}`);
   await queueWhatsAppRole(prisma, "ORDER_UPDATE", "ADMIN", [order.order_no, order.client_name, `${requester.name} asked for ${what}`], { type: "order", id: order.id }, requester.id)
     .catch((err) => console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err));
 };
@@ -199,7 +219,7 @@ export const getOrders = async (req: Request, res: Response) => {
                 include: {
                   assignments: { include: { user: { select: { id: true, name: true } } } },
                   returner: { select: { id: true, name: true } },
-                  machine: { select: { id: true, name: true } },
+                  ...machineInclude,
                 },
                 orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
               }
@@ -241,6 +261,8 @@ export const getOrders = async (req: Request, res: Response) => {
             qty: i.qty,
             total_sft: i.total_sft,
             assignments: i.assignments,
+            machine: i.machine,
+            parts: i.parts,
             // This production user's own completion state, for their queue.
             my_assignment_completed: i.assignments.find((a: any) => a.user_id === user.id)?.completed ?? false,
             production_completed: i.production_completed,
@@ -283,6 +305,12 @@ export const getOrders = async (req: Request, res: Response) => {
   }
 };
 
+/** A line's machine, and every machine when it is on several. */
+const machineInclude = {
+  machine: { select: { id: true, name: true } },
+  parts: { select: partSelect, orderBy: { machine_id: "asc" as const } },
+};
+
 export const getOrder = async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id as string, 10);
@@ -291,12 +319,12 @@ export const getOrder = async (req: Request, res: Response) => {
       include: {
         // The flat item list stays: the export, dashboards and production queue all read it.
         items: {
-          include: { assignments: { include: { user: { select: { id: true, name: true } } } } },
+          include: { assignments: { include: { user: { select: { id: true, name: true } } } }, ...machineInclude },
           orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
         },
         stores: {
           include: {
-            items: { include: { assignments: { include: { user: { select: { id: true, name: true } } } } }, orderBy: { s_no: "asc" } },
+            items: { include: { assignments: { include: { user: { select: { id: true, name: true } } } }, ...machineInclude }, orderBy: { s_no: "asc" } },
             installer: { select: { id: true, name: true } },
           },
           orderBy: { s_no: "asc" },
@@ -341,8 +369,13 @@ export const getOrder = async (req: Request, res: Response) => {
         return res.status(403).json({ message: "Forbidden" });
       }
 
-      const myItems = order.items.filter((i: any) => i.assignments.some((a: any) => a.user_id === req.user!.id));
-      if (myItems.length === 0) {
+      // An operator sees the whole order (2026-12-23) once any line of it is theirs or on one of
+      // their machines; `mine` marks the lines they are on, and only those can they act on.
+      const me = req.user!.id;
+      const myMachines = new Set((await prisma.operatorMachine.findMany({ where: { user_id: me }, select: { machine_id: true } })).map((m) => m.machine_id));
+      const isMine = (i: any) => i.assignments.some((a: any) => a.user_id === me);
+      const onMyMachine = (i: any) => machinesOf(i).some((m) => myMachines.has(m));
+      if (!order.items.some((i: any) => isMine(i) || onMyMachine(i))) {
         return res.status(403).json({ message: "Forbidden" });
       }
 
@@ -359,7 +392,15 @@ export const getOrder = async (req: Request, res: Response) => {
         status: order.status,
         date: order.date,
         design_path: order.design_path,
-        items: myItems.map((i: any) => ({
+        items: order.items.map((i: any) => ({
+          mine: isMine(i),
+          on_my_machine: onMyMachine(i),
+          machine_id: i.machine_id,
+          machine: i.machine,
+          parts: i.parts,
+          started_at: i.started_at,
+          returned_at: i.returned_at,
+          installed_at: i.installed_at,
           id: i.id,
           order_store_id: i.order_store_id,
           s_no: i.s_no,
@@ -412,7 +453,7 @@ export const getOrder = async (req: Request, res: Response) => {
   }
 };
 
-import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, paymentSchema } from "../utils/validators";
+import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
 
 /**
  * POST /api/orders/start — Allot Order: an admin opens an order with its number, client and CSM.
@@ -489,7 +530,7 @@ export const createOrder = async (req: Request, res: Response) => {
     for (const st of stores) {
       for (const item of st.items as any[]) {
         const lineAmount = Number((((Number(item.width_inches) * Number(item.height_inches)) / 144) * Number(item.qty) * Number(item.rate)).toFixed(2));
-        const problem = lineRemarkProblem(item, lineAmount, true);
+        const problem = lineRemarkProblem(item, lineAmount, true) ?? (isAdmin ? null : missingReason(item));
         if (problem) return res.status(400).json({ message: problem });
       }
     }
@@ -628,7 +669,8 @@ export const createOrder = async (req: Request, res: Response) => {
         `Loss remark proposed on ${order.order_no}`,
         `${user.name} proposed a loss on one or more line items. Review and confirm to write it off.`,
         "warning",
-        order.id
+        order.id,
+        `review/order/${order.id}`,
       );
     }
     if (proposedAmountChanges.length > 0) {
@@ -717,7 +759,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     }
 
     // A CSM adds new lines straight onto their order. Changing or removing a saved line is
-    // refused below: that goes to the admin as a Request Change.
+    // refused below: that goes to the admin as a Change Request.
 
     // Header fields have their own endpoints. Rejected loudly rather than ignored:
     // silently dropping a header edit is how these changes get lost.
@@ -803,7 +845,7 @@ export const updateOrder = async (req: Request, res: Response) => {
           return res.status(403).json({ message: "Only an administrator can revise a line." });
         }
         const lineAmount = Number((((Number(newItem.width_inches) * Number(newItem.height_inches)) / 144) * Number(newItem.qty) * Number(newItem.rate)).toFixed(2));
-        const problem = lineRemarkProblem(newItem, lineAmount, isNew);
+        const problem = lineRemarkProblem(newItem, lineAmount, isNew) ?? (isNew && !isAdmin ? missingReason(newItem) : null);
         if (problem) return res.status(400).json({ message: problem });
       }
     }
@@ -973,7 +1015,8 @@ export const updateOrder = async (req: Request, res: Response) => {
         `Loss remark proposed on ${existingOrder.order_no}`,
         `${user.name} proposed a loss on a line item. Review and confirm to write it off.`,
         "warning",
-        id
+        id,
+        `review/order/${id}`,
       );
     }
     if (proposedAmountChanges.length > 0) {
@@ -2144,6 +2187,30 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
   }
 };
 
+/** POST /api/orders/:id/reopen: admin only. A CSM asks for it with a Change Request instead. */
+export const reopenClosedOrder = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id as string, 10);
+    const parsed = reopenOrderSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    const user = req.user!;
+    const order = await prisma.order.findUnique({ where: { id }, select: { id: true, order_no: true, created_by: true } });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      return reopenOrder(tx, id, user.id, parsed.data.reason);
+    });
+    if ("problem" in result) return res.status(409).json({ message: result.problem });
+    if (order.created_by && order.created_by !== user.id) {
+      await notifyUser(order.created_by, `${order.order_no} is open again`, `${user.name} reopened it: ${parsed.data.reason}`.slice(0, 300), "info", id).catch(() => {});
+    }
+    return res.status(200).json({ status: result.status });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 import { flagItemSchema, itemLossRemarkSchema, itemAdjustmentRequestSchema, orderAdjustmentSchema, decideAdjustmentSchema, itemsMachineSchema, completeItemSchema, completeProductionSchema, returnItemSchema, invoiceReminderSchema, editBillingSchema, editPaymentSchema, followUpSchema } from "../utils/validators";
 
 /** PATCH /api/orders/:orderId/invoices/:invoiceId/billing */
@@ -2437,9 +2504,6 @@ export const createFollowUp = async (req: Request, res: Response) => {
   }
 };
 
-/** Clears an item's "sent back by production" note. */
-const CLEAR_RETURN = { returned_reason: null, returned_at: null, returned_by: null };
-
 /**
  * Once no item given to production (on a machine, or taken by an operator) is left to make, the employee who raised it is asked to
  * confirm installation (in-app, WhatsApp and email). Billing opens after that confirmation.
@@ -2489,38 +2553,18 @@ const itemLabelOf = (i: any) =>
   `#${i.s_no} — ${i.media} (${Number(i.width_inches)}x${Number(i.height_inches)} in, qty ${Number(i.qty)})`;
 
 /**
- * Recompute an item's rollup flag: it is production-complete only when every
- * assignment on it is complete (and at least one assignment exists).
- */
-async function syncItemCompletion(tx: any, itemId: number) {
-  const assignments = await tx.orderItemAssignment.findMany({ where: { order_item_id: itemId } });
-  const allDone = assignments.length > 0 && assignments.every((a: any) => a.completed);
-  const latest = assignments
-    .map((a: any) => a.completed_at)
-    .filter(Boolean)
-    .sort((x: Date, y: Date) => y.getTime() - x.getTime())[0] ?? null;
-
-  await tx.orderItem.update({
-    where: { id: itemId },
-    data: {
-      production_completed: allDone,
-      production_completed_at: allDone ? latest ?? new Date() : null,
-    },
-  });
-  return allDone;
-}
-
-/**
- * Gives line items of one order to a machine (owner, 2026-12-22: work goes to machines, never to a
- * named operator). Every operator on the machine then sees the lines, and the first to start one
- * takes it. Finished lines are skipped. A line an operator already has stays with them unless
- * `release` is sent, which the page does only when that one line is moved on purpose.
+ * Gives line items of one order to a machine, or to several at once (owner, 2026-12-22 and 23: work
+ * goes to machines, never to a named operator). Every operator on the machine then sees the lines,
+ * and the first to start one takes it. Finished lines are skipped. A line an operator has already
+ * started on a machine being taken away stays as it is unless `release` is sent, which the page
+ * does only when that one line is moved on purpose.
  */
 export const setItemsMachine = async (req: Request, res: Response) => {
   try {
     const parsed = itemsMachineSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
-    const { machine_id, release } = parsed.data;
+    const { release } = parsed.data;
+    const machineIds = [...new Set(parsed.data.machine_ids ?? [parsed.data.machine_id!])];
     const itemIds = [...new Set(parsed.data.item_ids)];
     const orderId = parseInt(req.params.orderId as string, 10);
     const user = req.user!;
@@ -2530,15 +2574,15 @@ export const setItemsMachine = async (req: Request, res: Response) => {
     if (order.status === "Completed" || order.status === "PaymentReceived") {
       return res.status(400).json({ message: "Work on a closed order cannot be moved." });
     }
-    const machine = await prisma.machine.findFirst({
-      where: { id: machine_id, is_active: true },
+    const machines = await prisma.machine.findMany({
+      where: { id: { in: machineIds }, is_active: true },
       include: { workedBy: { where: { user: { is_active: true, deleted_at: null, ...withRole("PRODUCTION") } }, select: { user_id: true } } },
     });
-    if (!machine) return res.status(400).json({ message: "Pick an active machine." });
+    if (machines.length !== machineIds.length) return res.status(400).json({ message: "Pick an active machine." });
 
     const items = await prisma.orderItem.findMany({
       where: { id: { in: itemIds }, order_id: orderId },
-      include: { assignments: { where: { completed: false } }, orderStore: { select: { no_printing: true, store_name: true } } },
+      include: { ...lineMachinesInclude, orderStore: { select: { no_printing: true, store_name: true } } },
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
     // A direct-install store has nothing to print (2026-12-13).
@@ -2546,27 +2590,27 @@ export const setItemsMachine = async (req: Request, res: Response) => {
     if (direct) return res.status(400).json({ message: directInstallMessage(direct.orderStore.store_name) });
 
     const open = items.filter((i) => !i.production_completed);
-    const held = release ? [] : open.filter((i) => i.assignments.length > 0);
+    const held = release ? [] : open.filter((i) => losesRunningWork(i, machineIds));
     const free = open.filter((i) => !held.includes(i));
     // A line sent back to the Production Executive returns to the queue even on the same machine.
-    const changes = free.filter((i) => i.machine_id !== machine_id || i.returned_at || i.assignments.length > 0);
+    const changes = free.filter((i) => machinesChange(i, machineIds) || (release && i.assignments.some((a) => !a.completed)));
+    /** Which of the picked machines each line is new on, for the operators' notices. */
+    const newOn = new Map(changes.map((i) => [i.id, i.returned_at || !machinesChange(i, machineIds) ? machineIds : machineIds.filter((m) => !machinesOf(i).includes(m))]));
 
     if (changes.length > 0) {
       await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-        for (const item of changes) {
-          await tx.orderItemAssignment.deleteMany({ where: { order_item_id: item.id, completed: false } });
-          await tx.orderItem.update({
-            where: { id: item.id },
-            data: { machine_id, started_at: null, started_by: null, ...CLEAR_RETURN },
-          });
+        for (const item of changes) await setLineMachines(tx, item, machineIds);
+      }, { timeout: 60_000 });
+      for (const machine of machines) {
+        const added = changes.filter((i) => newOn.get(i.id)!.includes(machine.id));
+        if (added.length === 0) continue;
+        const shown = added.slice(0, 3).map(itemLabelOf).join("; ");
+        const more = added.length > 3 ? ` and ${added.length - 3} more` : "";
+        const lines = `${added.length} line${added.length === 1 ? "" : "s"}`;
+        for (const { user_id } of machine.workedBy) {
+          await notifyUser(user_id, `${lines} on ${machine.name} for ${order.order_no}`, `Waiting in the ${machine.name} queue: ${shown}${more}.`, "info", order.id).catch(() => {});
         }
-      });
-      const shown = changes.slice(0, 3).map(itemLabelOf).join("; ");
-      const more = changes.length > 3 ? ` and ${changes.length - 3} more` : "";
-      const lines = `${changes.length} line${changes.length === 1 ? "" : "s"}`;
-      for (const { user_id } of machine.workedBy) {
-        await notifyUser(user_id, `${lines} on ${machine.name} for ${order.order_no}`, `Waiting in the ${machine.name} queue: ${shown}${more}.`, "info", order.id).catch(() => {});
       }
     }
     return res.status(200).json({ updated: changes.length, held: held.length, finished: items.length - open.length });
@@ -2624,6 +2668,8 @@ export const completeOrderItem = async (req: Request, res: Response) => {
           confirmed_by: user.id, confirmation_reason: personal ? null : confirmation_reason,
         },
       });
+      // On a line with several machines an operator finishes their own machine's part only.
+      await markParts(tx, itemId, personal ? [user.id] : null, production_completed);
       return syncItemCompletion(tx, itemId);
     });
 
@@ -2705,6 +2751,7 @@ export const completeProduction = async (req: Request, res: Response) => {
               data: { completed: true, completed_at: now, ...confirmation },
             });
           }
+          await markParts(tx, item.id, null, true, now);
           await tx.orderItem.update({ where: { id: item.id }, data: CLEAR_RETURN });
           await syncItemCompletion(tx, item.id);
         }
@@ -2746,7 +2793,7 @@ export const returnOrderItem = async (req: Request, res: Response) => {
 
     const item = await prisma.orderItem.findUnique({
       where: { id: itemId },
-      include: { assignments: true, order: { select: { id: true, order_no: true } } },
+      include: { assignments: true, parts: true, order: { select: { id: true, order_no: true } } },
     });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Line item not found" });
     const mine = item.assignments.find((a) => a.user_id === user.id);
@@ -2757,12 +2804,7 @@ export const returnOrderItem = async (req: Request, res: Response) => {
 
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      await tx.orderItemAssignment.delete({ where: { id: mine.id } });
-      await tx.orderItem.update({
-        where: { id: itemId },
-        data: { returned_reason: reason, returned_at: new Date(), returned_by: user.id },
-      });
-      await syncItemCompletion(tx, itemId);
+      await sendLineBack(tx, item, user.id, reason, item.parts.find((p) => p.started_by === user.id && !p.completed_at));
     });
 
     await notifyRole(
@@ -2981,6 +3023,8 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
     const keepsProposal = wasProposal && remarks === existing.remarks;
     const before = existing.order.status;
     const cols = remarkColumns(parseResult.data);
+    // Approving as asked keeps the CSM's reason, unless the admin wrote another.
+    if (keepsProposal && !cols.remarks_other_text) cols.remarks_other_text = existing.remarks_other_text;
 
     const { item, after } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;

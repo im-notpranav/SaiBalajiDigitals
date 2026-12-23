@@ -31,7 +31,7 @@ export function AdminWaitingStrip() {
 
   return (
     <>
-      <section className="surface-panel p-4 sm:p-6" aria-labelledby="waiting-heading">
+      <section className="surface-panel p-3 sm:p-4" aria-labelledby="waiting-heading">
         <SectionHeading
           id="waiting-heading"
           title="Waiting on you"
@@ -94,7 +94,7 @@ export function AdminWaitingStrip() {
       </div>
 
       {closeShort.length > 0 && (
-        <section id={CLOSE_SHORT_SECTION} className="surface-panel mt-6 scroll-mt-20 p-4 sm:p-6" aria-labelledby="close-short-heading">
+        <section id={CLOSE_SHORT_SECTION} className="surface-panel mt-6 scroll-mt-20 p-3 sm:p-4" aria-labelledby="close-short-heading">
           <SectionHeading id="close-short-heading" title="Close-short requests" description="Accounts asks to close these orders below their value. Open one to approve or refuse." />
           <ul className="grid gap-2">
             {closeShort.map((r) => (

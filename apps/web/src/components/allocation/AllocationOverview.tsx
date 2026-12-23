@@ -42,7 +42,7 @@ export function AllocationOverviewCard() {
     : null;
 
   return (
-    <section className="surface-panel p-4 sm:p-5">
+    <section className="surface-panel p-3 sm:p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <CalendarRange className="h-4 w-4 text-primary" /> Work allocation

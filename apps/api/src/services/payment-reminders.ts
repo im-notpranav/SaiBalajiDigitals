@@ -26,6 +26,7 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
     select: {
       amount: true,
       requested_by: true,
+      payee_id: true,
       order: { select: { order_no: true } },
       status: true,
       bill_details_required: true,
@@ -36,10 +37,10 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
   });
 
   // A request goes by its order's number; the amount tells two on one order apart.
-  const overdue: { ref: string; requested_by: number; timer: PaymentTimer }[] = [];
+  const overdue: { ref: string; requested_by: number; payee_id: number | null; timer: PaymentTimer }[] = [];
   for (const r of open) {
     for (const t of paymentTimers(r, r._count.attachments, threshold, now)) {
-      if (t.overdue) overdue.push({ ref: `${r.order.order_no} ${formatRupees(Number(r.amount))}`, requested_by: r.requested_by, timer: t });
+      if (t.overdue) overdue.push({ ref: `${r.order.order_no} ${formatRupees(Number(r.amount))}`, requested_by: r.requested_by, payee_id: r.payee_id, timer: t });
     }
   }
   if (!overdue.length) return 0;
@@ -52,9 +53,13 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
   const add = (userId: number, o: (typeof overdue)[number]) => lines.set(userId, [...(lines.get(userId) ?? []), o]);
   for (const o of overdue) {
     for (const u of reviewers) {
-      if (u.id !== o.requested_by && (holdsRole(u, "ADMIN") || o.timer.owner === "COST_CONTROL_MANAGER")) add(u.id, o);
+      if (u.id !== o.requested_by && u.id !== o.payee_id && (holdsRole(u, "ADMIN") || o.timer.owner === "COST_CONTROL_MANAGER")) add(u.id, o);
     }
-    if (o.timer.owner === "REQUESTER") add(o.requested_by, o);
+    if (o.timer.owner === "REQUESTER") {
+      add(o.requested_by, o);
+      // Either of them may bring the bill (owner, 2026-12-23).
+      if (o.payee_id && o.timer.kind === "BILL") add(o.payee_id, o);
+    }
   }
 
   // One note per person per day, however often this runs or however many servers run it.
@@ -82,7 +87,7 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
         title: DIGEST_TITLE,
         body: `${n} ${n === 1 ? "item has" : "items have"} waited more than ${threshold} working days: ${listed}${more}.`,
         kind: "warning",
-        link: "payments",
+        link: "payments/overdue",
       };
     });
   if (notes.length) await prisma.notification.createMany({ data: notes });

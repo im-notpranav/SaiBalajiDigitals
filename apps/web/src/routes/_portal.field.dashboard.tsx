@@ -275,6 +275,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
   const team = job.members.filter((m) => m.user_id !== user?.id);
   return (
     <article
+      data-focus={job.id}
       className={cn(
         "surface-panel grid gap-3 p-4",
         highlight && "ring-1 ring-primary/30",

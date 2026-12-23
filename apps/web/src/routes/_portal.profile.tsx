@@ -71,7 +71,7 @@ function ProfilePage() {
       <PageHeader title="My Profile" crumbs={[{ label: "Profile" }]} />
       <div className="grid gap-6 lg:grid-cols-3">
         {/* A row on a phone so the form starts on the first screen; a card from `lg` up. */}
-        <div className="surface-panel flex items-center gap-4 p-5 lg:flex-col lg:p-8 lg:text-center">
+        <div className="surface-panel flex items-center gap-4 p-4 lg:flex-col lg:p-8 lg:text-center">
           <Avatar className="h-16 w-16 shrink-0 lg:h-24 lg:w-24">
             {user?.photo_url && <AvatarImage src={photoSrc(user.photo_url)} alt={user.name} className="object-cover" />}
             <AvatarFallback className="bg-gradient-to-br from-primary to-primary-deep text-xl font-bold text-primary-foreground lg:text-2xl">
@@ -94,7 +94,7 @@ function ProfilePage() {
           </div>
         </div>
         <form
-          className="surface-panel space-y-4 p-5 sm:p-6 lg:col-span-2"
+          className="surface-panel space-y-4 p-4 sm:p-5 lg:col-span-2"
           onSubmit={(e) => {
             e.preventDefault();
             handleSave();

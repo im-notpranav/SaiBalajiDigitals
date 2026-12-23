@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Notification } from "@sb-oms/shared-types";
-import { markNotificationRead } from "@/api/notifications";
+import { fetchMyNotifications, markNotificationRead } from "@/api/notifications";
 import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 
 /** This person's page listing all their notifications. Every role's sits beside their home page. */
@@ -37,11 +37,14 @@ function paymentsPage(role: UserRole): string | null {
  * Also (2026-12-20): "review/<source>/<id>" (one waiting request), "reviews" (the queue),
  * "rates/waiting/<client>", "rates/card/<client>", "rates/changes" (the admin's daily summary), and older notifications that stored a
  * page path ("/admin/rate-cards").
+ * A last number names one item in a list ("leave/12"): ?focus=12 scrolls to it and opens it
+ * (components/notifications/FocusTarget.tsx). "review/order/30" is what waits on one order.
  */
 export function destinationFor(role: UserRole, link: string): string {
   if (link.startsWith("/")) return pathFor(role, link);
   const [kind, a, b] = link.split("/");
   const id = (s?: string) => (s && /^\d+$/.test(s) ? s : null);
+  const focus = (v?: string, join = "?") => (id(v) ? `${join}focus=${v}` : "");
   const isField = FIELD_ROLES.includes(role);
   const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
   const isAdminView = role === "ADMIN" || role === "OPERATIONS_HEAD";
@@ -55,6 +58,7 @@ export function destinationFor(role: UserRole, link: string): string {
   ) {
     return `/admin/change-requests/${a}/${b}`;
   }
+  if (kind === "review" && a === "order" && id(b) && isAdminView) return `/admin/change-requests?order=${b}`;
   if ((kind === "review" || kind === "reviews") && isAdminView) return "/admin/change-requests";
   // Rate cards: the admin's waiting list for that client; the CSM's card for that client.
   if (kind === "rates") {
@@ -72,14 +76,14 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   if (kind === "payments") {
     const page = paymentsPage(role);
-    if (page) return page;
+    if (page) return a === "overdue" && !isField && role !== "CSM" ? `${page}?overdue=1` : page;
   }
   if (kind === "job" && id(a)) {
-    if (isField) return "/field/dashboard";
-    if (isManager) return "/admin/jobs";
+    if (isField) return `/field/dashboard${focus(a)}`;
+    if (isManager) return `/admin/jobs${focus(a)}`;
     const page = id(b) && orderPage(role, b!);
     if (page) return page;
-    if (role === "CSM") return "/employee/jobs";
+    if (role === "CSM") return `/employee/jobs${focus(a)}`;
   }
   if (kind === "jobs") {
     if (isField) return "/field/dashboard";
@@ -91,30 +95,40 @@ export function destinationFor(role: UserRole, link: string): string {
     if (page) return page;
   }
   if (kind === "leave") {
-    if (isManager) return "/admin/leave";
-    if (isField) return "/field/leave";
+    if (isManager) return `/admin/leave${focus(a)}`;
+    if (isField) return `/field/leave${focus(a)}`;
   }
   if (kind === "overtime") {
-    if (isManager) return "/admin/overtime";
-    if (isField) return "/field/leave";
+    if (isManager) return `/admin/overtime${focus(a)}`;
+    if (isField) return id(a) ? `/field/leave?focus=ot${a}` : "/field/leave";
   }
   // The Master Library is the Admin's alone; the Production Manager does not open it (D2).
-  if (kind === "library" && role === "ADMIN") return "/admin/master-library?tab=requests";
+  if (kind === "library" && role === "ADMIN") return `/admin/master-library?tab=requests${focus(b, "&")}`;
+  // A name decided: the one who asked was filling in an order.
+  if (kind === "library" && role === "CSM") return "/employee/new-order";
+  if (kind === "lump-sum") {
+    if (isAdminView) return `/admin/lump-sum${focus(a)}`;
+    if (role === "CSM") return `/employee/lump-sum${focus(a)}`;
+  }
+  // A CSM asking for one order on a client on hold.
+  if (kind === "holds" && isAdminView) return `/admin/order-blocks${focus(a)}`;
+  // Bills Accounts has waited on too long.
+  if (kind === "bills-overdue" && isManager) return "/admin/overdue-bills";
   // Recces (owner, 2026-12-12): the paster's own list, or the office list.
   if (kind === "recces") {
-    if (role === "PASTER" || role === "HELPER") return "/field/recce";
-    if (role === "CSM") return "/employee/recces";
-    if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/recces";
+    if (role === "PASTER" || role === "HELPER") return `/field/recce${focus(a)}`;
+    if (role === "CSM") return `/employee/recces${focus(a)}`;
+    if (role === "ADMIN" || role === "OPERATIONS_HEAD") return `/admin/recces${focus(a)}`;
   }
   // A bank waiting for the Admin, or decided (2026-12-22).
   if (kind === "banks") {
-    if (role === "ADMIN") return "/admin/master-library?tab=banks";
-    if (role === "COST_CONTROL_MANAGER") return "/cost-control/banks";
+    if (role === "ADMIN") return `/admin/master-library?tab=banks${focus(a, "&")}`;
+    if (role === "COST_CONTROL_MANAGER") return `/cost-control/banks${focus(a)}`;
   }
   // An upload waiting for a name, or ready to create (2026-12-22).
   if (kind === "drafts") {
-    if (role === "CSM") return "/employee/drafts";
-    if (role === "ADMIN") return "/admin/drafts";
+    if (role === "CSM") return `/employee/drafts${focus(a)}`;
+    if (role === "ADMIN") return `/admin/drafts${focus(a)}`;
   }
   // A missed logout, or one Cost Control entered (2026-12-22).
   if (kind === "attendance") {
@@ -123,13 +137,13 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   // A bill asked of a CSM, or sent back to Accounts (2026-12-22).
   if (kind === "bill-requests") {
-    if (role === "CSM") return "/employee/bill-requests";
-    if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "open" ? "open" : "submitted"}`;
+    if (role === "CSM") return `/employee/bill-requests${focus(b)}`;
+    if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "open" ? "open" : "submitted"}${focus(b, "&")}`;
   }
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {
-    if (role === "CSM") return "/employee/client-access";
-    if (isAdminView) return "/admin/approvals?tab=client_access";
+    if (role === "CSM") return `/employee/client-access${focus(a)}`;
+    if (isAdminView) return `/admin/approvals?tab=client_access${focus(a, "&")}`;
   }
   // A push alert with nowhere more particular to go opens the person's notifications.
   if (kind === "notifications") return notificationsPath(role);
@@ -166,6 +180,12 @@ const LEGACY_TITLES: [RegExp, string][] = [
   [/^(New )?payment request|^Overdue payment requests/i, "payments"],
   [/\bjob\b|^Work details updated/i, "jobs"],
 ];
+
+/** Opened from a push alert: the newest unread notification with that link is read. */
+export async function readFromAlert(link: string) {
+  const n = (await fetchMyNotifications()).find((x) => !x.read && linkOf(x) === link);
+  if (n) await markNotificationRead(n.id);
+}
 
 /** The link a notification carries; older ones name only an order, or nothing but a title. */
 const linkOf = (n: Pick<Notification, "link" | "order_id"> & { title?: string }) =>
@@ -206,7 +226,9 @@ export function notificationLinkLabel(
   if (kind === "library") return "Open requests →";
   if (kind === "client-access") return "Open client access →";
   if (kind === "review")
-    return href.includes("/change-requests/") ? "Review request →" : "View order →";
+    return href.includes("/change-requests") ? "Review request →" : "View order →";
+  if (kind === "lump-sum") return "Open lump-sum →";
+  if (kind === "holds") return "Open holds →";
   if (kind === "reviews")
     return href.includes("/change-requests") ? "Open requests →" : "View order →";
   if (kind === "rates")
@@ -228,14 +250,13 @@ export function useOpenNotification() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
-  return async (n: Notification) => {
+  return (n: Notification) => {
     if (!n.read) {
-      try {
-        await markNotificationRead(n.id);
-        queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      } catch {
-        /* non-blocking — still navigate */
-      }
+      // Reads at once on screen; the page opens without waiting for the server.
+      queryClient.setQueryData<Notification[]>(["notifications"], (list) => list?.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+      markNotificationRead(n.id)
+        .catch(() => {})
+        .finally(() => queryClient.invalidateQueries({ queryKey: ["notifications"] }));
     }
     const href = notificationHref(user?.role, n);
     if (href) navigate({ href });

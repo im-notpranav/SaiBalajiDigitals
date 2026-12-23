@@ -34,7 +34,7 @@ export function FyArchiveCard() {
   const { data, isLoading } = useQuery({ queryKey: ["fy-archive"], queryFn: fetchFyArchive });
 
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
         <Archive className="h-4 w-4 text-muted-foreground" aria-hidden /> Financial year archive
       </h3>

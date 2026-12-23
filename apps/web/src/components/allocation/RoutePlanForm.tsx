@@ -364,7 +364,7 @@ export function RoutePlanForm() {
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="grid min-w-0 content-start gap-4">
         {/* Day and team */}
-        <section className="surface-panel grid gap-4 p-4 sm:p-5">
+        <section className="surface-panel grid gap-4 p-3 sm:p-4">
           <div className="grid gap-1">
             <h2 className="text-base font-semibold">Day and team</h2>
             <p className="text-sm text-muted-foreground">The same team goes to every stop on this day.</p>
@@ -423,7 +423,7 @@ export function RoutePlanForm() {
         </section>
 
         {/* Stops */}
-        <section className="surface-panel grid gap-4 p-4 sm:p-5">
+        <section className="surface-panel grid gap-4 p-3 sm:p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="grid gap-1">
               <h2 className="text-base font-semibold">Stops</h2>
@@ -465,7 +465,7 @@ export function RoutePlanForm() {
       </div>
 
       {/* Nearby open orders */}
-      <aside className="surface-panel grid min-w-0 content-start gap-3 p-4 sm:p-5 lg:sticky lg:top-4 lg:row-span-2 lg:self-start">
+      <aside className="surface-panel grid min-w-0 content-start gap-3 p-3 sm:p-4 lg:sticky lg:top-4 lg:row-span-2 lg:self-start">
         <div className="grid gap-1">
           <h2 className="flex items-center gap-2 text-base font-semibold">
             <MapPin className="h-4 w-4 text-primary" /> Nearby open orders

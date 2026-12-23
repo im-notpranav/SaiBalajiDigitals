@@ -4,10 +4,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { CheckCheck, CheckCircle2, Cog, Flag, ListChecks, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
-import { setItemsMachine } from "@/api/orders";
+import { setItemsMachines } from "@/api/orders";
 import type { Machine } from "@/api/machines";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { MachineParts, MachinePicker, machineIdsOf } from "@/components/production/MachinePicker";
+import { Size } from "@/components/common/Size";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CsmTag } from "@/components/orders/CsmTag";
@@ -46,7 +47,8 @@ const ITEM_VIEWS: { key: ItemView; label: string }[] = [
 /**
  * One order on the Assign Work page. Work goes to machines, never to a named operator (owner,
  * 2026-12-22): every operator on the machine sees the line and the first to start it takes it.
- * Pick a machine per item, or tick items (shift-click ticks a range) and pick one for them all.
+ * Pick a machine per item, or tick items (shift-click ticks a range) and pick for them all. An item
+ * may be on several machines at once; it is finished when each of them is (2026-12-23).
  */
 export function AssignOrderSection({
   order,
@@ -103,10 +105,10 @@ export function AssignOrderSection({
 
   const [ticked, setSelected] = useState<Set<number>>(new Set());
   const selected = active ? ticked : NONE;
-  const [bulkMachine, setBulkMachine] = useState("");
+  const [bulkMachines, setBulkMachines] = useState<number[]>([]);
   /** A line an operator already has, waiting for a yes before it is moved. */
-  const [taking, setTaking] = useState<{ item: OrderItem; machineId: number } | null>(null);
-  const machineName = (id?: number | null) => machines.find((m) => m.id === id)?.name;
+  const [taking, setTaking] = useState<{ item: OrderItem; machineIds: number[] } | null>(null);
+  const namesOf = (ids: number[] = []) => ids.map((id) => machines.find((m) => m.id === id)?.name ?? "the machine").join(" and ");
   const lastClicked = useRef<number | null>(null);
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -114,19 +116,19 @@ export function AssignOrderSection({
   };
 
   const move = useMutation({
-    mutationFn: (v: { itemIds: number[]; machineId: number; release?: boolean }) =>
-      setItemsMachine(order.id, v.itemIds, v.machineId, v.release),
+    mutationFn: (v: { itemIds: number[]; machineIds: number[]; release?: boolean }) =>
+      setItemsMachines(order.id, v.itemIds, v.machineIds, v.release),
     onSuccess: (res, v) => {
       refresh();
       setSelected(new Set());
-      setBulkMachine("");
+      setBulkMachines([]);
       setTaking(null);
       const left = [
         res.held > 0 ? `${plural(res.held, "item")} already with an operator stayed with them.` : "",
         res.finished > 0 ? `${plural(res.finished, "finished item")} left as they were.` : "",
       ].filter(Boolean);
       toast.success(
-        res.updated === 0 ? "Nothing to change." : `${plural(res.updated, "item")} sent to ${machineName(v.machineId) ?? "the machine"}.`,
+        res.updated === 0 ? "Nothing to change." : `${plural(res.updated, "item")} sent to ${namesOf(v.machineIds)}.`,
         { description: left.join(" ") || undefined },
       );
     },
@@ -134,9 +136,16 @@ export function AssignOrderSection({
   });
   const busy = move.isPending;
 
-  const pickMachine = (item: OrderItem, machineId: number) => {
-    if (holders(item).length > 0) setTaking({ item, machineId });
-    else move.mutate({ itemIds: [item.id!], machineId });
+  const pickMachines = (item: OrderItem, machineIds: number[]) => {
+    // Machines that stay keep their operator, so only work being taken away is asked about.
+    const now = machineIdsOf(item);
+    const same = now.length === machineIds.length && machineIds.every((id) => now.includes(id));
+    const loses = item.parts?.length
+      ? item.parts.some((p) => p.started_at && !p.completed_at && !machineIds.includes(p.machine_id))
+      : holders(item).length > 0 && !machineIds.includes(item.machine_id ?? -1);
+    if (same) return;
+    if (loses) setTaking({ item, machineIds });
+    else move.mutate({ itemIds: [item.id!], machineIds });
   };
 
   /** Tick one item; with shift held, tick or untick everything since the last click. */
@@ -213,29 +222,21 @@ export function AssignOrderSection({
 
   const assignFor = (item: OrderItem) => (
     <>
-      <Select
-        // A line sent back shows no machine, so picking the same one again puts it back in its queue.
-        value={item.machine_id && !item.returned_at ? String(item.machine_id) : ""}
-        onValueChange={(v) => pickMachine(item, Number(v))}
+      {/* A machine that sent the line back is not shown, so picking it again puts it back in its queue. */}
+      <MachinePicker
+        machines={machines}
+        value={machineIdsOf(item)}
+        onPick={(ids) => pickMachines(item, ids)}
         disabled={busy || closed || item.production_completed}
-      >
-        <SelectTrigger className="h-9 text-xs md:h-8" aria-label={`Machine for item ${item.s_no}, ${item.media}`}>
-          <SelectValue placeholder="Pick a machine" />
-        </SelectTrigger>
-        <SelectContent>
-          {machines.map((m) => (
-            <SelectItem key={m.id} value={String(m.id)}>
-              {m.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        label={`Machines for item ${item.s_no}, ${item.media}`}
+      />
+      <MachineParts parts={item.parts} className="mt-1" />
       {item.returned_reason && !item.production_completed && (
         <p className="mt-1 text-[11px] leading-snug text-orange-700 dark:text-orange-300">
           Sent back{item.returner ? ` by ${item.returner.name}` : ""}: {item.returned_reason}
         </p>
       )}
-      {(item.assignments?.length ?? 0) > 0 ? (
+      {item.parts?.length ? null : (item.assignments?.length ?? 0) > 0 ? (
         <div className="mt-1 flex flex-wrap gap-1">
           {item.assignments!.map((a) => (
             <span
@@ -259,7 +260,7 @@ export function AssignOrderSection({
 
   return (
     <section className="surface-panel p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3 sm:p-4">
         <div>
           <div className="flex items-center gap-2">
             {onPick && canComplete && (
@@ -354,7 +355,7 @@ export function AssignOrderSection({
                   <span className="text-muted-foreground">{item.s_no}. </span>
                   <span className="font-medium">{item.media}</span>
                   <div className="text-xs tabular-nums text-muted-foreground">
-                    {item.width_inches} x {item.height_inches} in · Qty {item.qty} ·{" "}
+                    <Size w={item.width_inches} h={item.height_inches} unit="in" /> · Qty {item.qty} ·{" "}
                     {(item.total_sft || 0).toFixed(2)} sft
                   </div>
                 </div>
@@ -396,7 +397,7 @@ export function AssignOrderSection({
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
                 <TableCell className="font-medium">{item.media}</TableCell>
                 <TableCell className="text-right">
-                  {item.width_inches} x {item.height_inches}
+                  <Size w={item.width_inches} h={item.height_inches} />
                 </TableCell>
                 <TableCell className="text-right">{item.qty}</TableCell>
                 <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
@@ -419,19 +420,13 @@ export function AssignOrderSection({
           <span className="w-full px-1 text-sm font-medium sm:w-auto">
             {order.order_no}: {plural(selected.size, "item")} selected
           </span>
-          <Select value={bulkMachine} onValueChange={setBulkMachine}>
-            <SelectTrigger className="h-9 w-full sm:w-56" aria-label="Machine for the selected items">
-              <SelectValue placeholder="Pick a machine" />
-            </SelectTrigger>
-            <SelectContent>
-              {machines.map((m) => (
-                <SelectItem key={m.id} value={String(m.id)}>
-                  {m.name}
-                  {m.operator_count === 0 ? " (no operator)" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MachinePicker
+            machines={machines}
+            value={bulkMachines}
+            onPick={setBulkMachines}
+            label="Machines for the selected items"
+            className="h-9 w-full sm:w-56 md:h-9"
+          />
           <div className="ml-auto flex items-center gap-1.5">
             {order.status === "Active" && (
               <Button
@@ -451,8 +446,8 @@ export function AssignOrderSection({
             )}
             <Button
               size="sm"
-              disabled={busy || !bulkMachine}
-              onClick={() => move.mutate({ itemIds: Array.from(selected), machineId: Number(bulkMachine) })}
+              disabled={busy || bulkMachines.length === 0}
+              onClick={() => move.mutate({ itemIds: Array.from(selected), machineIds: bulkMachines })}
               title="Items an operator already has stay with them"
             >
               <Cog className="mr-1 h-3.5 w-3.5" aria-hidden /> Assign to machine
@@ -463,7 +458,7 @@ export function AssignOrderSection({
               className="h-8 w-8"
               onClick={() => {
                 setSelected(new Set());
-                setBulkMachine("");
+                setBulkMachines([]);
               }}
               aria-label="Clear selection"
             >
@@ -476,10 +471,10 @@ export function AssignOrderSection({
       {selected.size > 0 && <div className="h-28 md:h-20" aria-hidden />}
       <TakeBackDialog
         taking={taking}
-        machine={machineName(taking?.machineId)}
+        machine={namesOf(taking?.machineIds)}
         busy={busy}
         onClose={() => setTaking(null)}
-        onMove={() => taking && move.mutate({ itemIds: [taking.item.id!], machineId: taking.machineId, release: true })}
+        onMove={() => taking && move.mutate({ itemIds: [taking.item.id!], machineIds: taking.machineIds, release: true })}
       />
       <ProductionCompleteDialog
         request={completing?.request ?? null}
@@ -487,7 +482,7 @@ export function AssignOrderSection({
         onClose={() => setCompleting(null)}
         onDone={() => {
           setSelected(new Set());
-          setBulkMachine("");
+          setBulkMachines([]);
         }}
       />
     </section>
@@ -556,7 +551,7 @@ function TakeBackDialog({
   onClose,
   onMove,
 }: {
-  taking: { item: OrderItem; machineId: number } | null;
+  taking: { item: OrderItem; machineIds: number[] } | null;
   machine?: string;
   busy: boolean;
   onClose: () => void;

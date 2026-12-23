@@ -23,7 +23,6 @@ import {
   NotificationIcon,
   newFirst,
   useNotifications,
-  useSeenWhileShown,
 } from "@/components/notifications/notification-ui";
 import { photoSrc } from "@/api/users";
 import {
@@ -62,15 +61,14 @@ export function TopHeader() {
   const install = useInstallApp();
   const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.read).length;
-  // The bell shows the newest unread first. What it shows counts as read once opened (owner,
-  // 2026-12-20), but keeps its New look and its place until the bell closes.
+  // The bell shows the newest unread first. One is read only when it is clicked, or by
+  // Mark All Read (owner, 2026-12-23). Each keeps its place until the bell closes.
   const [bellOpen, setBellOpen] = useState(false);
   const [bellIds, setBellIds] = useState<string[]>([]);
   const bellList = useMemo(() => {
     const byId = new Map(notifications.map((n) => [String(n.id), n]));
     return bellIds.map((id) => byId.get(id)).filter((n): n is Notification => !!n);
   }, [notifications, bellIds]);
-  const isNewInBell = useSeenWhileShown(bellList, bellOpen);
   const onBellOpen = (open: boolean) => {
     if (open)
       setBellIds(
@@ -207,7 +205,7 @@ export function TopHeader() {
                   disabled={markAllRead.isPending}
                   className="rounded-md px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
-                  Mark all read
+                  Mark All Read
                 </button>
               )}
             </DropdownMenuLabel>
@@ -219,14 +217,14 @@ export function TopHeader() {
             )}
             {bellList.map((n) => {
               const href = notificationHref(user?.role, n);
-              const fresh = isNewInBell(n);
+              const fresh = !n.read;
               return (
                 <DropdownMenuItem
                   key={n.id}
                   onSelect={() => openNotification(n)}
                   className={cn(
                     "flex-col items-start gap-1 py-3",
-                    href && "cursor-pointer",
+                    "cursor-pointer",
                     fresh ? "bg-primary/5" : "opacity-75",
                   )}
                 >

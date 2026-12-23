@@ -170,7 +170,7 @@ export function BillRequestTable({ view, as, csm, onClearCsm }: { view: BillRequ
                 </tr>
               )}
               {t.rows.map((r) => (
-                <tr key={r.id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-orange-500/5`}>
+                <tr key={r.id} data-focus={r.order_id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-orange-500/5`}>
                   {chase && (
                     <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
                       <Checkbox checked={picked.has(r.id)} onCheckedChange={() => toggle(r.id)} aria-label={`Pick ${r.order_no} to remind its CSM`} />

@@ -51,6 +51,7 @@ export function StoreCards({
   meta,
   actions,
   items,
+  viewToggle,
 }: {
   stores: OrderStore[];
   canInstall: boolean;
@@ -60,6 +61,8 @@ export function StoreCards({
   meta: (store: OrderStore) => ReactNode;
   actions: (store: OrderStore) => ReactNode;
   items: (store: OrderStore) => ReactNode;
+  /** Simple or Detailed, shown beside the search. */
+  viewToggle?: ReactNode;
 }) {
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
@@ -93,8 +96,9 @@ export function StoreCards({
 
   return (
     <div className="border-t">
+      {stores.length === 1 && viewToggle && <div className="flex px-3 pt-2.5 sm:px-4">{viewToggle}</div>}
       {stores.length > 1 && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
           <ViewTabs
             label="Stores"
             views={VIEWS}
@@ -105,6 +109,8 @@ export function StoreCards({
               setLimit(PAGE);
             }}
           />
+          {/* The view buttons stay right beside the search, whatever the width. */}
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
           <TableSearch
             value={query}
             onChange={(v) => {
@@ -112,8 +118,10 @@ export function StoreCards({
               setLimit(PAGE);
             }}
             placeholder="Search store, area, PO or item"
-            className="max-w-xs"
+            className="sm:w-72"
           />
+          {viewToggle}
+          </div>
           {readyFound.length > 0 && (
             <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm sm:ml-auto">
               <Checkbox checked={allReady} onCheckedChange={(v) => setTicked((t) => flip(t, readyFound.map((r) => r.s.id), v === true))} />
@@ -123,7 +131,7 @@ export function StoreCards({
         </div>
       )}
 
-      <ul className="grid gap-3 px-3 pb-4 pt-3 sm:px-6">
+      <ul className="grid gap-2 px-3 pb-3 pt-2 sm:px-4">
         {shown.map((r) => {
           const { s, state } = r;
           const open = opened.has(s.id);
@@ -147,8 +155,8 @@ export function StoreCards({
                   aria-expanded={open}
                   onClick={() => setOpened((o) => flip(o, [s.id], !open))}
                   className={cn(
-                    "flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-3 pr-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    !canInstall && "pl-4",
+                    "flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    !canInstall && "pl-3",
                   )}
                 >
                   <span className="rounded-md bg-primary/10 px-2 py-1 font-mono text-xs font-semibold text-primary">S{String(s.s_no).padStart(2, "0")}</span>
@@ -170,7 +178,7 @@ export function StoreCards({
               )}
               {open && (
                 <div className="border-t">
-                  <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/20 px-4 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/20 px-3 py-2">
                     {meta(s)}
                     <div className="flex flex-wrap items-center gap-2">
                       {actions(s)}

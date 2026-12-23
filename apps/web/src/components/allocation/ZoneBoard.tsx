@@ -359,7 +359,7 @@ function ZoneTiles({ data, onPick }: { data: ZoneBoard; onPick: (z: Zone) => voi
               type="button"
               onClick={() => onPick(t.zone)}
               aria-label={`${ZONES[t.zone].label}: ${counts(t.count)}. ${t.cta}.`}
-              className="surface-panel group relative flex min-h-40 flex-col justify-between overflow-hidden p-5 text-left transition-[box-shadow,transform] hover:shadow-md active:scale-[0.99] sm:min-h-48 sm:p-6"
+              className="surface-panel group relative flex min-h-40 flex-col justify-between overflow-hidden p-4 text-left transition-[box-shadow,transform] hover:shadow-md active:scale-[0.99] sm:min-h-48 sm:p-6"
             >
               <div
                 className={cn(
@@ -595,7 +595,7 @@ function ZoneSkeleton({ level }: { level: "tiles" | "districts" | "areas" }) {
               {[0, 1].map((i) => (
                 <div
                   key={i}
-                  className="surface-panel flex min-h-40 flex-col justify-between p-5 sm:min-h-48 sm:p-6"
+                  className="surface-panel flex min-h-40 flex-col justify-between p-4 sm:min-h-48 sm:p-6"
                 >
                   <div className="flex items-center gap-2.5">
                     <Skeleton className="h-10 w-10 rounded-2xl" />

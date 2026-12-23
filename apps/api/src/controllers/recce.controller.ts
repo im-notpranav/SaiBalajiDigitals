@@ -679,10 +679,10 @@ export async function linkOrder(req: Request, res: Response) {
       // A paster may type an area that is not in the Locations list; an order needs it approved (owner, 2026-12-12).
       const pending = await prisma.masterNameRequest.findMany({ where: { kind: "LOCATION", status: "PENDING" }, select: { name: true } });
       if (!pending.some((p) => nameKey(p.name) === nameKey(r.area_name))) {
-        await prisma.masterNameRequest.create({
+        const asked = await prisma.masterNameRequest.create({
           data: { kind: "LOCATION", name: r.area_name.trim(), note: `From recce ${r.recce_no} (${r.store_name}), before linking order ${parsed.data.order_no.toUpperCase()}.`, requested_by: req.user!.id },
         });
-        await notifyNameRequested("Location", r.area_name.trim(), req.user!.name).catch(() => {});
+        await notifyNameRequested(asked.id, "Location", r.area_name.trim(), req.user!.name).catch(() => {});
       }
       return fail(res, 409, `The area "${r.area_name}" is new. It has been sent to the Admin for approval in the Master Library. Link the order once it is approved.`);
     }

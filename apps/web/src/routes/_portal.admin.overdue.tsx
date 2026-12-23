@@ -57,8 +57,8 @@ function OverduePage() {
         crumbs={[{ label: "Money" }, { label: "Reports" }, { label: "Overdue" }]}
       />
 
-      <div className="space-y-6">
-        <section className="surface-panel p-4 sm:p-6">
+      <div className="space-y-4">
+        <section className="surface-panel p-3 sm:p-4">
           <form onSubmit={apply} className="flex flex-col sm:flex-row gap-4 items-end">
             <div className="flex-1 w-full space-y-2 max-w-xs">
               <label htmlFor="overdue-days" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
@@ -83,7 +83,7 @@ function OverduePage() {
         ) : (
           <div className="grid gap-6 lg:grid-cols-3">
             <section className="lg:col-span-2 surface-panel p-0 overflow-hidden">
-              <div className="p-6 border-b flex items-center justify-between">
+              <div className="p-4 border-b flex items-center justify-between">
                 <h3 className="text-sm font-semibold uppercase tracking-wider">Stuck Orders</h3>
                 <span className="text-xs text-muted-foreground">{data?.count} overdue</span>
               </div>
@@ -134,14 +134,14 @@ function OverduePage() {
               </Table>
             </section>
 
-            <section className="space-y-6">
-              <div className="surface-panel p-6">
+            <section className="space-y-4">
+              <div className="surface-panel p-4">
                 <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-1">Overdue</div>
                 <div className="text-4xl font-bold text-destructive">{data?.count}</div>
                 <div className="mt-2 text-xs text-muted-foreground">stuck &gt; {data?.threshold} days</div>
               </div>
 
-              <div className="surface-panel p-6">
+              <div className="surface-panel p-4">
                 <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-4">By Stage</div>
                 <div className="space-y-3">
                   {byStage.map(([stage, count]) => (

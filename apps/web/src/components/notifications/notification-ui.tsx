@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Bell,
@@ -17,11 +16,12 @@ import {
 } from "lucide-react";
 import { isToday, isYesterday } from "date-fns";
 import type { Notification } from "@sb-oms/shared-types";
-import { fetchMyNotifications, markNotificationsSeen } from "@/api/notifications";
+import { fetchMyNotifications } from "@/api/notifications";
 
 /**
- * Notifications as the owner asked (2026-12-20): unread ones on top, marked read once seen in the
- * list, read ones kept 30 days, an icon by what each is about, and grouped by day.
+ * Notifications as the owner asked (2026-12-20): unread ones on top, read ones kept 30 days, an
+ * icon by what each is about, and grouped by day. One is read only when it is opened, or by Mark
+ * All Read (2026-12-23).
  */
 
 /** Everyone's bell and list; checks every minute so a laptop without push alerts still updates. */
@@ -32,36 +32,6 @@ export function useNotifications() {
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   });
-}
-
-/**
- * Marks what is shown as read, but keeps it looking new (and on top) while it is on screen, so the
- * list does not jump under the reader. `active` is false while the bell is closed.
- */
-export function useSeenWhileShown(shown: Notification[], active = true) {
-  const queryClient = useQueryClient();
-  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
-  const sent = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    if (!active) {
-      // Keep the same Set when already empty: a new one each run would render forever.
-      setFresh((prev) => (prev.size ? new Set() : prev));
-      return;
-    }
-    const unseen = shown.filter((n) => !n.read && !sent.current.has(String(n.id)));
-    if (!unseen.length) return;
-    for (const n of unseen) sent.current.add(String(n.id));
-    setFresh((prev) => new Set([...prev, ...unseen.map((n) => String(n.id))]));
-    markNotificationsSeen(unseen.map((n) => n.id))
-      .then(() => queryClient.invalidateQueries({ queryKey: ["notifications"] }))
-      .catch(() => {
-        /* Stays unread; it is marked next time it is shown. */
-        for (const n of unseen) sent.current.delete(String(n.id));
-      });
-  }, [shown, active, queryClient]);
-
-  return (n: Notification) => !n.read || fresh.has(String(n.id));
 }
 
 /** New ones first, then the rest, each newest first. */

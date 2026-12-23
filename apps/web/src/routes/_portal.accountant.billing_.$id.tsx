@@ -272,7 +272,7 @@ function OrderDetailAccountant() {
 
             {/* Stores that cannot be billed yet */}
             {notReady.length > 0 && (
-              <div className="mb-4 rounded-xl border bg-muted/30 p-6 text-sm text-muted-foreground">
+              <div className="mb-4 rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
                 Waiting on {notReady.length} store{notReady.length === 1 ? "" : "s"}:{" "}
                 {notReady.map((s) => s.store_name).join(", ")}. Each must finish production and be
                 installation-confirmed before it can go on an invoice.
@@ -281,7 +281,7 @@ function OrderDetailAccountant() {
 
             {/* The CSM sends the bill (owner, 2026-12-22). */}
             {canInvoice && order.csm_active && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
                 <div>
                   <h3 className="flex items-center gap-2 text-lg font-semibold">
                     <Receipt className="h-5 w-5 text-primary" /> {order.bill_request?.status === "SUBMITTED" ? "Bill sent by the CSM" : order.bill_request ? "Waiting for the CSM's bill" : "Bill needed"}
@@ -300,7 +300,7 @@ function OrderDetailAccountant() {
 
             {/* No active CSM to ask: the accountant raises the bill over a set of stores. */}
             {canInvoice && !order.csm_active && (
-              <div className="rounded-xl border bg-card p-6">
+              <div className="rounded-xl border bg-card p-4">
                 <h3 className="mb-2 flex items-center gap-2 text-lg font-semibold">
                   <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
                 </h3>
@@ -398,7 +398,7 @@ function OrderDetailAccountant() {
               const paid = inv.amount_received != null;
               const paidInFull = paid && Number(inv.amount_received) === Number(inv.bill_amount);
               return (
-                <div key={inv.id} className="mt-4 rounded-xl border bg-card p-6">
+                <div key={inv.id} className="mt-4 rounded-xl border bg-card p-4">
                   <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -464,7 +464,7 @@ function OrderDetailAccountant() {
             })}
 
             {orderClosed && invoices.length > 0 && (
-              <div className="mt-4 rounded-xl border border-success/30 bg-success/5 p-6 text-sm">
+              <div className="mt-4 rounded-xl border border-success/30 bg-success/5 p-4 text-sm">
                 <div className="flex items-center gap-2 font-semibold text-success">
                   <CheckCircle2 className="h-5 w-5" /> Order settled
                 </div>
@@ -479,7 +479,7 @@ function OrderDetailAccountant() {
 
             {/* Follow-up notes */}
             {billingDone && (
-              <div className="mt-4 rounded-xl border bg-card p-6">
+              <div className="mt-4 rounded-xl border bg-card p-4">
                 <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold">
                   <MessageSquarePlus className="h-4 w-4 text-primary" /> Payment Follow-Up Notes
                 </h3>

@@ -273,6 +273,10 @@ export async function forceCloseOrder(id: number, payload: { remarks: string, re
   return { order: res };
 }
 
+/** Admin only: a closed order that is not fully paid goes back to where it stands. */
+export const reopenOrder = (id: number, reason: string) =>
+  apiFetch<{ status: string }>(`/orders/${id}/reopen`, { method: "POST", data: { reason } });
+
 export async function flagOrderItem(orderId: number, itemId: number, is_flagged: boolean, flag_reason?: string | null) {
   const res = await apiFetch<any>(`/orders/${orderId}/items/${itemId}/flag`, {
     method: "PATCH",
@@ -312,11 +316,11 @@ export async function decideOrderAdjustment(
   return apiFetch<any>(`/orders/${orderId}/adjustments/${adjustmentId}`, { method: "PATCH", data });
 }
 
-/** Line items of one order given to a machine; `release` also takes back a line an operator has. */
-export const setItemsMachine = (orderId: number, item_ids: number[], machine_id: number, release = false) =>
+/** Line items of one order given to one or more machines; `release` also takes back a line an operator has. */
+export const setItemsMachines = (orderId: number, item_ids: number[], machine_ids: number[], release = false) =>
   apiFetch<{ updated: number; held: number; finished: number }>(`/orders/${orderId}/items/machine`, {
     method: "PATCH",
-    data: { item_ids, machine_id, release },
+    data: { item_ids, machine_ids, release },
   });
 
 /** The one place on the office network that holds the order's design files; null clears it. */
@@ -325,11 +329,6 @@ export const setDesignPath = (orderId: number, path: string | null) =>
     method: "PUT",
     data: { path },
   });
-
-export async function markOrderInstalled(id: number) {
-  const res = await apiFetch<Order>(`/orders/${id}/install`, { method: "PUT", data: {} });
-  return { order: res };
-}
 
 export async function completeOrderItem(orderId: number, itemId: number, production_completed: boolean) {
   return apiFetch<any>(`/orders/${orderId}/items/${itemId}/complete`, {

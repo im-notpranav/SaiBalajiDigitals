@@ -1,13 +1,11 @@
-import { Link } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth-store";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Copy, Loader2 } from "lucide-react";
+import { AlertTriangle, ClipboardList, Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -26,6 +24,7 @@ import {
   formatRupees,
   formatWhen,
   nextStepFor,
+  payeeName,
   roleLabel,
   paymentAction,
   type PaymentActionName,
@@ -43,6 +42,8 @@ import {
 } from "./PaymentBits";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { BankSelect } from "./Banks";
+import { OrderPeek } from "./OrderPeek";
+import { PayPanel } from "./PayPanel";
 import { ExpensePanel } from "./ExpensePanel";
 import { overdueText } from "./PaymentTimers";
 
@@ -52,11 +53,10 @@ import { overdueText } from "./PaymentTimers";
  */
 
 const ACTION_LABELS: Record<PaymentActionName, string> = {
-  APPROVE: "Approve",
+  APPROVE: "Accept",
   REJECT: "Reject",
-  RETURN: "Return for info",
-  RESUBMIT: "Correct and resubmit",
-  CANCEL: "Cancel request",
+  RESUBMIT: "Correct and Send Again",
+  CANCEL: "Withdraw Request",
   MARK_PAID: "Mark paid",
   CLOSE: "Close",
 };
@@ -66,8 +66,8 @@ const EVENT_LABELS: Record<PaymentEvent["action"], string> = {
   APPROVE: "Approved",
   REJECT: "Rejected",
   RETURN: "Returned for info",
-  RESUBMIT: "Resubmitted",
-  CANCEL: "Cancelled",
+  RESUBMIT: "Sent again",
+  CANCEL: "Withdrawn",
   MARK_PAID: "Marked paid",
   CLOSE: "Closed",
   ATTACH: "File added",
@@ -83,7 +83,6 @@ const ACTION_ORDER: PaymentActionName[] = [
   "MARK_PAID",
   "CLOSE",
   "RESUBMIT",
-  "RETURN",
   "REJECT",
   "CANCEL",
 ];
@@ -96,15 +95,19 @@ export function PaymentRequestSheet({
   onClose: () => void;
 }) {
   const [action, setAction] = useState<PaymentActionName | null>(null);
-  const isCostControl = useAuth().user?.role === "COST_CONTROL_MANAGER";
+  const role = useAuth().user?.role;
+  const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || role === "OPERATIONS_HEAD";
+  const [peek, setPeek] = useState(false);
   const { data, isLoading } = useQuery({
     queryKey: ["payment-requests", "detail", requestId],
     queryFn: () => fetchPaymentRequest(requestId!),
     enabled: requestId != null,
   });
   const r = data?.request;
-  const returned = [...(data?.events ?? [])].reverse().find((e) => e.action === "RETURN");
-  const actions = ACTION_ORDER.filter((a) => r?.actions.includes(a));
+  const returned = [...(data?.events ?? [])].reverse().find((e) => e.action === (r?.status === "REJECTED" ? "REJECT" : "RETURN"));
+  const canPay = !!r?.actions.includes("MARK_PAID") && !r.blocked_actions?.MARK_PAID;
+  // Paying has its own panel, with its own buttons.
+  const actions = canPay ? [] : ACTION_ORDER.filter((a) => r?.actions.includes(a));
   // Held-up actions show disabled with the reason beside them; the API refuses them too.
   const blocked = r?.blocked_actions ?? {};
   const blockedReasons = [...new Set(actions.map((a) => blocked[a]).filter(Boolean))] as string[];
@@ -118,17 +121,23 @@ export function PaymentRequestSheet({
     mutationFn: () => paymentAction(r!.id, "APPROVE", { bank_id: bank }),
     onSuccess: (res) => {
       toast.success(`Request on ${res.request.order.order_no}: ${PAYMENT_STATUS_LABELS[res.request.status]}`);
+      // Straight on to paying it, when that is this person's to do (owner, 2026-12-23).
+      const payNow = res.request.actions.includes("MARK_PAID");
+      if (payNow) qc.setQueryData(["payment-requests", "detail", res.request.id], (old: typeof data) => (old ? { ...old, request: res.request } : old));
       qc.invalidateQueries({ queryKey: ["payment-requests"] });
-      onClose();
+      if (!payNow) onClose();
     },
     onError: (err) => toast.error("Not approved", { description: apiErrorMessage(err, "That did not work") }),
   });
-  useEffect(() => setBank(null), [requestId]);
+  useEffect(() => {
+    setBank(null);
+    setPeek(false);
+  }, [requestId]);
   const act = (a: PaymentActionName) => (a === "APPROVE" && !r?.fallback_reason_required ? approve.mutate() : setAction(a));
 
   return (
     <Dialog open={requestId != null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-h-[94dvh] max-w-xl gap-3 overflow-y-auto p-4 sm:p-5">
         {isLoading || !r ? (
           <>
             <DialogTitle className="sr-only">Payment request</DialogTitle>
@@ -149,31 +158,37 @@ export function PaymentRequestSheet({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-blue-500/5 p-4">
+            <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-blue-500/5 p-3">
               <div className="min-w-0">
                 <div className="text-3xl font-bold tabular-nums">{formatRupees(r.amount)}</div>
                 <div className="mt-0.5 text-sm">{expenseText(r)}</div>
               </div>
               <div className="min-w-0 text-sm sm:text-right">
-                <div className="font-medium">{r.requester.name}</div>
-                <button
+                <div className="font-medium">{payeeName(r)}</div>
+                {r.payee && <div className="text-xs text-muted-foreground">Asked by {r.requester.name}</div>}
+                {r.upi_id ? <button
                   type="button"
                   aria-label={`Copy ${UPI_METHOD_LABELS[r.upi_method]}`}
                   className="inline-flex max-w-full items-center gap-1.5 rounded font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(r.upi_id);
+                    void navigator.clipboard?.writeText(r.upi_id!);
                     toast.success(`${UPI_METHOD_LABELS[r.upi_method]} copied`);
                   }}
                 >
                   <span className="break-all">{payeeText(r)}</span>
                   <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                </button>
+                </button> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
               </div>
             </div>
+            {reviewer && (
+              <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setPeek(true)}>
+                <ClipboardList className="mr-1.5 h-4 w-4" aria-hidden /> View Order Details
+              </Button>
+            )}
 
-            {r.status === "INFO_REQUESTED" && returned?.note && (
+            {(r.status === "INFO_REQUESTED" || r.status === "REJECTED") && returned?.note && (
               <p className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
-                <span className="font-medium">{returned.actor?.name ?? "A reviewer"} asked:</span> {returned.note}
+                <span className="font-medium">{returned.actor?.name ?? "A reviewer"} {r.status === "REJECTED" ? "rejected it" : "asked"}:</span> {returned.note}
               </p>
             )}
             {r.order_money?.over_value && (
@@ -190,16 +205,9 @@ export function PaymentRequestSheet({
               <div className="grid gap-4 border-t p-4">
                 {r.order_money && <OrderMoneyPanel request={r} />}
                 <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                  {isCostControl && (
-                    <Row label="Order">
-                      <Link to="/cost-control/orders/$id" params={{ id: String(r.order.id) }} className="font-medium text-primary hover:underline">
-                        View Order
-                      </Link>
-                    </Row>
-                  )}
                   {r.work_job && <Row label="Field job">{r.work_job.work_details} · {formatJobDates(r.work_job.start_date, r.work_job.start_date)}</Row>}
                   <Row label="Requested by">{r.requester.name} · {roleLabel(r.requester.role)}{r.requester.phone ? ` · ${r.requester.phone}` : ""}</Row>
-                  <Row label="Details">{r.bill_details_required ? "Bill and expenses needed before closing" : "Not needed"}</Row>
+                  <Row label="Details">{r.bill_details_required ? "Bill and expenses needed before closing" : "Not needed, the bill came with the request"}</Row>
                   {r.remarks && <Row label="Notes">{r.remarks}</Row>}
                   {r.bank && <Row label="Paid from">{r.bank.short_name}</Row>}
                   {r.paid_at && <Row label="Paid">{formatRupees(r.paid_amount)}{r.payment_reference ? ` · ref ${r.payment_reference}` : ""} · {r.payer?.name} · {formatWhen(r.paid_at)}</Row>}
@@ -217,7 +225,9 @@ export function PaymentRequestSheet({
               </div>
             </details>
 
-            {actions.length > 0 ? (
+            {canPay ? (
+              <PayPanel key={r.id} request={r} onPaid={onClose} onReject={r.actions.includes("REJECT") ? () => setAction("REJECT") : undefined} />
+            ) : actions.length > 0 ? (
               <div className="space-y-3 border-t pt-4">
                 {picksBank && !r.fallback_reason_required && (
                   <div className="grid gap-1.5">
@@ -252,6 +262,7 @@ export function PaymentRequestSheet({
               onClose={() => setAction(null)}
               onReject={actions.includes("REJECT") && !blocked.REJECT ? () => setAction("REJECT") : undefined}
             />
+            <OrderPeek order={peek ? r.order : null} onClose={() => setPeek(false)} />
           </>
         )}
       </DialogContent>
@@ -301,7 +312,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Confirm an action, collecting what it needs: a reason, the payment reference, or corrections. */
+/** Confirm an action, collecting what it needs: a reason, the bank, or corrections. */
 function ActionDialog({
   request,
   action,
@@ -316,8 +327,6 @@ function ActionDialog({
 }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
-  const [reference, setReference] = useState("");
-  const [paidAmount, setPaidAmount] = useState("");
   const [bank, setBank] = useState<number | null>(null);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(request));
   const [error, setError] = useState<string | null>(null);
@@ -325,9 +334,7 @@ function ActionDialog({
   useEffect(() => {
     if (!action) return;
     setNote("");
-    setReference("");
     setBank(null);
-    setPaidAmount(String(request.amount));
     setDraft(draftFrom(request));
     setError(null);
   }, [action, request]);
@@ -345,19 +352,17 @@ function ActionDialog({
   });
 
   if (!action) return null;
-  const paid = Number(paidAmount);
-  const paysShort = action === "MARK_PAID" && Number.isFinite(paid) && paid > 0 && paid < request.amount - 0.005;
   const picksBank = action === "APPROVE" && request.status === "CCM_REVIEW";
   /** Money left over, or overspent: closing says how it was settled. */
   const balance = action === "CLOSE" ? (request.expense.balance ?? 0) : 0;
   const reasonRequired = request.fallback_reason_required || balance !== 0 ||
-    action === "REJECT" ||
-    action === "RETURN" ||
-    (action === "CANCEL" && !request.is_mine) ||
-    paysShort;
+    action === "REJECT";
+  /** Someone given by name may still have no number: Cost Control enters it when paying. */
+  const numberOptional = !!request.payee && request.payee.id == null;
   // Asking for more, or a new payee, sends a returned request back to the start (GAP-D02).
-  const read = action === "RESUBMIT" ? readDraft(draft) : null;
+  const read = action === "RESUBMIT" ? readDraft(draft, numberOptional) : null;
   const restartsReview =
+    request.status !== "REJECTED" &&
     !!read &&
     "input" in read &&
     (read.input.amount > request.amount + 0.005 ||
@@ -369,21 +374,6 @@ function ActionDialog({
     if (action === "RESUBMIT" && read) {
       if ("error" in read) return setError(read.error);
       return run.mutate({ ...read.input, note: note.trim() || null });
-    }
-    if (action === "MARK_PAID") {
-      if (!Number.isFinite(paid) || paid <= 0) return setError("Enter the amount paid.");
-      if (paid > request.amount)
-        return setError(`Cannot pay more than the ${formatRupees(request.amount)} asked for.`);
-      if (reference.trim() && reference.trim().length < 4)
-        return setError("Enter the full UTR or bank reference, or leave it blank.");
-      if (request.fallback_reason_required && !note.trim()) return setError("Give a reason for covering Cost Control.");
-      if (paysShort && !note.trim())
-        return setError(`Say why ${formatRupees(request.amount - paid)} less than asked is being paid.`);
-      return run.mutate({
-        paid_amount: paid,
-        payment_reference: reference.trim() || null,
-        note: note.trim() || null,
-      });
     }
     if (picksBank && !bank) return setError("Choose the bank this is paid from.");
     if (reasonRequired && !note.trim()) return setError(balance ? "Say how the balance was settled." : "Give a reason.");
@@ -397,12 +387,12 @@ function ActionDialog({
         : "It moves to payment pending. Pay it, then mark it paid here.",
     REJECT:
       request.status === "PAYMENT_PENDING"
-        ? "Reject this approved request. Only do this if the money has not been sent. The requester is told why, and it cannot be reopened."
-        : "The requester is told why. A rejected request cannot be reopened.",
-    RETURN: "It goes back to the requester to correct and resubmit. Say what is missing.",
-    RESUBMIT:
-      "Correct the details and send it back to the same reviewer. Asking for more, or changing where it is paid, starts review again from the beginning.",
-    CANCEL: request.is_mine ? "Withdraw this request." : "Cancel this request. The requester is told why.",
+        ? "Only do this if the money has not been sent. The requester is told why, and can correct it and send it again."
+        : "The requester is told why, and can correct it and send it again.",
+    RESUBMIT: request.status === "REJECTED"
+      ? "Correct the details and send it again. Review starts from the beginning. Files can be changed on the request itself."
+      : "Correct the details and send it back to the same reviewer. Asking for more, or changing where it is paid, starts review again from the beginning.",
+    CANCEL: "Withdraw this request. Nobody has approved it yet.",
     MARK_PAID: `Record the payment to ${payeeText(request)}.`,
     CLOSE: "Close the request once the payment and paperwork are settled.",
   };
@@ -424,7 +414,7 @@ function ActionDialog({
               <BankSelect id="pr-act-bank" value={bank} onChange={setBank} />
             </div>
           )}
-          {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} />}
+          {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} numberOptional={numberOptional} />}
           {restartsReview && (
             <div className="flex items-start gap-1.5 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -432,35 +422,9 @@ function ActionDialog({
               beginning.
             </div>
           )}
-          {action === "MARK_PAID" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label htmlFor="pr-paid">Amount paid (₹)</Label>
-                <Input
-                  id="pr-paid"
-                  inputMode="decimal"
-                  value={paidAmount}
-                  onChange={(e) => setPaidAmount(e.target.value.replace(/[^\d.]/g, ""))}
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="pr-ref">
-                  UTR / reference <span className="font-normal text-muted-foreground">(optional)</span>
-                </Label>
-                <Input
-                  id="pr-ref"
-                  value={reference}
-                  maxLength={64}
-                  onChange={(e) => setReference(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
           <div className="grid gap-1.5">
             <Label htmlFor="pr-note">
-              {paysShort
-                ? `Why ${formatRupees(request.amount - paid)} less is paid`
-                : balance
+              {balance
                   ? `How the ${formatRupees(Math.abs(balance))} ${balance > 0 ? "left over" : "overspent"} was settled`
                 : reasonRequired
                   ? "Reason"

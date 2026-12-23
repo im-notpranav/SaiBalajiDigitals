@@ -7,10 +7,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { format, formatDistanceToNow, isToday } from "date-fns";
 import { markAllNotificationsRead } from "@/api/notifications";
+import type { Notification } from "@sb-oms/shared-types";
 import { useAuth } from "@/lib/auth-store";
 import { PushBanner } from "./PushAlerts";
 import { notificationHref, notificationLinkLabel, useOpenNotification } from "@/lib/use-order-nav";
-import { NotificationIcon, groupOf, newFirst, useNotifications, useSeenWhileShown } from "./notification-ui";
+import { NotificationIcon, groupOf, newFirst, useNotifications } from "./notification-ui";
+
+const isNew = (n: Notification) => !n.read;
 
 interface NotificationsListProps {
   title?: string;
@@ -18,9 +21,8 @@ interface NotificationsListProps {
 }
 
 /**
- * Every notification this person has: new ones on top, then Today, Yesterday and Earlier. What
- * is on screen counts as read (owner, 2026-12-20); it stays marked New until the page is left.
- * Read ones are kept 30 days.
+ * Every notification this person has: new ones on top, then Today, Yesterday and Earlier. One is
+ * read only when it is opened, or by Mark All Read (owner, 2026-12-23). Read ones are kept 30 days.
  */
 export function NotificationsList({ title = "Notifications", crumbs = [{ label: "Notifications" }] }: NotificationsListProps) {
   const queryClient = useQueryClient();
@@ -28,8 +30,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
   const { user } = useAuth();
 
   const { data: notifications = [], isLoading, isError, error, refetch } = useNotifications();
-  const isNew = useSeenWhileShown(notifications);
-  const sorted = useMemo(() => newFirst(notifications, isNew), [notifications, isNew]);
+  const sorted = useMemo(() => newFirst(notifications, isNew), [notifications]);
 
   const markReadMutation = useMutation({
     mutationFn: markAllNotificationsRead,
@@ -45,7 +46,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
       <PageHeader
         title={title}
         crumbs={crumbs}
-        description="New ones are on top. What you see here counts as read; read ones are kept for 30 days."
+        description="New ones are on top. Opening one marks it read; read ones are kept for 30 days and still open."
         actions={
           <Button
             variant="outline"
@@ -58,7 +59,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
             ) : (
               <BellOff className="mr-2 h-4 w-4" />
             )}
-            Mark all read
+            Mark All Read
           </Button>
         }
       />
@@ -95,11 +96,11 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                   </div>
                 )}
                 <div
-                  role={href ? "button" : undefined}
-                  tabIndex={href ? 0 : undefined}
-                  onClick={() => href && openNotification(n)}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openNotification(n)}
                   onKeyDown={(e) => {
-                    if (href && (e.key === "Enter" || e.key === " ")) {
+                    if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       openNotification(n);
                     }
@@ -107,7 +108,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                   className={cn(
                     "flex items-start gap-3 border-b p-4 transition last:border-b-0",
                     fresh ? "bg-primary/5" : "opacity-80",
-                    href && "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   )}
                 >
                   <div className="relative mt-0.5 rounded-lg border bg-card p-2">

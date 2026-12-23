@@ -1,3 +1,4 @@
+import type { OrderItemPart } from "@sb-oms/shared-types";
 import { apiFetch } from "./client";
 
 export interface Machine {
@@ -29,6 +30,8 @@ export interface MachineLine {
   orderStore: { s_no: number; store_name: string; location: string } | null;
   order: { id: number; order_no: string; client_name: string; date: string; created_by: number | null; creator_name: string; design_path: string | null };
   assignments: { user_id: number; completed: boolean; assigned_at: string; user: { id: number; name: string } }[];
+  /** Every machine when the line is on more than one; empty for one machine. */
+  parts: OrderItemPart[];
 }
 
 export interface MachineSetup {
@@ -55,12 +58,14 @@ export const setOperatorMachines = (userId: number, machine_ids: number[]) =>
   apiFetch(`/machines/operators/${userId}`, { method: "PUT", data: { machine_ids } });
 
 export const fetchMyMachineQueue = () => apiFetch<{ machines: Machine[]; lines: MachineLine[] }>("/production/machine-queue");
-export const startLine = (id: number) => apiFetch<{ ok: true; taken: boolean }>(`/production/lines/${id}/start`, { method: "POST" });
-export const rejectLine = (id: number, reason: string) =>
-  apiFetch<{ ok: true }>(`/production/lines/${id}/reject`, { method: "POST", data: { reason } });
+/** `machine_id` says which machine's part, on a line that is on several. */
+export const startLine = (id: number, machine_id?: number) =>
+  apiFetch<{ ok: true; taken: boolean }>(`/production/lines/${id}/start`, { method: "POST", data: { machine_id } });
+export const rejectLine = (id: number, reason: string, machine_id?: number) =>
+  apiFetch<{ ok: true }>(`/production/lines/${id}/reject`, { method: "POST", data: { reason, machine_id } });
 export const fetchMachineBoard = () => apiFetch<MachineBoardData>("/production/board");
-export const changeLineMachine = (id: number, machine_id: number | null) =>
-  apiFetch<{ line: MachineLine }>(`/production/lines/${id}/machine`, { method: "PATCH", data: { machine_id } });
+export const changeLineMachines = (id: number, machine_ids: number[]) =>
+  apiFetch<{ line: MachineLine }>(`/production/lines/${id}/machine`, { method: "PATCH", data: { machine_ids } });
 
 /** Whole days since the order date: the line's age on the floor. */
 export const ageDays = (date: string) => Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000));
@@ -74,4 +79,4 @@ export const ageTone = (days: number) =>
       ? "bg-orange-500/15 text-orange-700 dark:text-orange-300"
       : "bg-red-500/15 text-red-700 dark:text-red-300";
 export const lineSize = (l: Pick<MachineLine, "width_inches" | "height_inches" | "qty">) =>
-  `${Number(l.width_inches)}×${Number(l.height_inches)} ×${Number(l.qty)}`;
+  `${Number(l.width_inches)} × ${Number(l.height_inches)} × ${Number(l.qty)}`;

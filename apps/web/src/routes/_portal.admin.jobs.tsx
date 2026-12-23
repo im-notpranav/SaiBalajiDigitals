@@ -206,7 +206,7 @@ function JobsPage() {
               />
             ) : (
               t.rows.map((j) => (
-                <TableRow key={j.id} {...(!viewOnly && JOB_EDITABLE.includes(j.status) ? rowOpen(() => setDialog({ job: j })) : { className: j.status === "CANCELLED" ? "opacity-60" : "" })}>
+                <TableRow key={j.id} data-focus={j.id} {...(!viewOnly && JOB_EDITABLE.includes(j.status) ? rowOpen(() => setDialog({ job: j })) : { className: j.status === "CANCELLED" ? "opacity-60" : "" })}>
                   <TableCell>
                     <div className="whitespace-nowrap font-mono font-semibold">
                       {j.order?.order_no ?? "No order"}

@@ -39,7 +39,7 @@ export function ModuleShortcuts({ role, counts = {} }: { role: UserRole; counts?
 
 function Panel({ title, total, children }: { title: string; total?: string; children: ReactNode }) {
   return (
-    <section className="surface-panel flex flex-col p-5">
+    <section className="surface-panel flex flex-col p-4">
       <h2 className="mb-3 flex items-baseline justify-between gap-2 text-sm font-semibold">
         {title}
         {total && <span className="tabular-nums text-muted-foreground">{total}</span>}

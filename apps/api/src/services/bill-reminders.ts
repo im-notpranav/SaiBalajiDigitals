@@ -60,7 +60,7 @@ export async function sendBillNudges(now = new Date()): Promise<number> {
     for (const r of forAdmin) byName.set(r.csm?.name ?? "No CSM", (byName.get(r.csm?.name ?? "No CSM") ?? 0) + 1);
     const n = forAdmin.length;
     const body = `${n} ${n === 1 ? "bill has" : "bills have"} waited ${TELL_ADMIN_DAYS} working days or more. ${[...byName].map(([name, c]) => `${name}: ${c}`).join(", ")}. ${listBills(forAdmin)}.`;
-    for (const a of admins) if (!done.has(`${ADMIN_TITLE}:${a.id}`)) notes.push({ user_id: a.id, title: ADMIN_TITLE, body, kind: "warning", link: "notifications" });
+    for (const a of admins) if (!done.has(`${ADMIN_TITLE}:${a.id}`)) notes.push({ user_id: a.id, title: ADMIN_TITLE, body, kind: "warning", link: "bills-overdue" });
   }
   if (!notes.length) return 0;
   await prisma.$transaction([

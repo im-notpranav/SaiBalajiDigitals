@@ -17,6 +17,8 @@ import {
 import { useAuth } from "@/lib/auth-store";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { DesignPath } from "@/components/production/DesignPath";
+import { MachineParts } from "@/components/production/MachinePicker";
+import { Size } from "@/components/common/Size";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -107,6 +109,7 @@ function ProductionQueue() {
   /** The on-hold badge for a flagged item; shared by the phone list and the table. */
   const flagFor = (item: OrderItem) => (
     <>
+      <MachineParts parts={item.parts} className="mt-1" />
       {item.is_flagged && (
         <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
           <Flag className="h-3 w-3" /> Flagged — on hold
@@ -203,7 +206,7 @@ function ProductionQueue() {
           title={totalItems > 0 && anyFilter(filters) ? "No item matches your search and filters" : QUEUE_FILTERS.find((f) => f.key === filter)!.empty}
         />
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {orders.map((order) => {
             const allItems = order.items ?? [];
             const items = allItems.filter(shows);
@@ -212,7 +215,7 @@ function ProductionQueue() {
 
             return (
               <section key={order.id} className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3 sm:p-4">
                   <div>
                     <h3 className="font-semibold">
                       <Link
@@ -245,7 +248,7 @@ function ProductionQueue() {
                         <span className="text-muted-foreground">{item.s_no}. </span>
                         <span className="font-medium">{item.media}</span>
                         <div className="text-xs text-muted-foreground tabular-nums">
-                          {item.width_inches} x {item.height_inches} in · Qty {item.qty} · {(item.total_sft || 0).toFixed(2)} sft
+                          <Size w={item.width_inches} h={item.height_inches} unit="in" /> · Qty {item.qty} · {(item.total_sft || 0).toFixed(2)} sft
                         </div>
                         <AssignedAt at={assignedAt(item, user?.id)} />
                         {flagFor(item)}
@@ -275,7 +278,7 @@ function ProductionQueue() {
                             {item.media}
                             {flagFor(item)}
                           </TableCell>
-                          <TableCell className="text-right">{item.width_inches} x {item.height_inches}</TableCell>
+                          <TableCell className="text-right"><Size w={item.width_inches} h={item.height_inches} /></TableCell>
                           <TableCell className="text-right">{item.qty}</TableCell>
                           <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">

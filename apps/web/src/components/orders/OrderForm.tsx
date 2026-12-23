@@ -512,6 +512,10 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
     reader.readAsArrayBuffer(file);
   };
 
+  /** A CSM's remark on a new line always carries its reason: the admin decides from it. */
+  const reasonNeeded = (l: { remarks?: string | null; originalId?: number }) =>
+    remarkNeedsReason(l.remarks) || (!isAdmin && !!l.remarks && !l.originalId);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim()) throw new Error("Client Name is required");
@@ -526,8 +530,8 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
       throw new Error("Every line item needs valid media, dimensions, quantity, and rate.");
     }
     for (const l of allLines) {
-      if (remarkNeedsReason(l.remarks) && !(l.remarks_other_text ?? "").trim()) {
-        throw new Error(`Give a reason for every line marked ${l.remarks === "Other" ? "Other" : "Revised, Extra Amount or Less Amount"}.`);
+      if (reasonNeeded(l) && (l.remarks_other_text ?? "").trim().length < 3) {
+        throw new Error("Write the reason for every line with a remark.");
       }
       if (isAmountRemark(l.remarks)) {
         if (!(getAdjustment(l) > 0)) throw new Error("Enter the amount for every Extra Amount or Less Amount line.");
@@ -557,7 +561,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           qty: l.qty,
           rate: numOf(l.rate),
           remarks: (l.remarks ?? null) as CreateOrderItemInput["remarks"],
-          remarks_other_text: remarkNeedsReason(l.remarks) ? (l.remarks_other_text ?? "").trim() : null,
+          remarks_other_text: l.remarks ? (l.remarks_other_text ?? "").trim() || null : null,
           adjustment_amount: isAmountRemark(l.remarks) ? Number(getAdjustment(l).toFixed(2)) : null,
         })),
       })),
@@ -592,7 +596,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
         <motion.section
           initial={false}
           animate={{ opacity: 1, y: 0 }}
-          className="surface-panel p-4 sm:p-5"
+          className="surface-panel p-3 sm:p-4"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className={sectionTitle}>Order</h2>
@@ -673,7 +677,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           initial={false}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.05 }}
-          className="surface-panel p-4 sm:p-5"
+          className="surface-panel p-3 sm:p-4"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className={sectionTitle}>
@@ -754,7 +758,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           <div className="space-y-2">
             {store.lines.map((line, idx) => {
               const isReadOnlyItem = lineItemsLocked || (userRole === "CSM" && !!line.originalId && !requestMode);
-              // Line remarks are asked for from Request Change on the order page, not here.
+              // Line remarks are asked for from Change Request on the order page, not here.
               const showLoss = !requestMode && (!line.originalId || isAdmin);
               const lossLabel = isAdmin ? "Remark (optional)" : "Propose a remark (needs admin approval)";
               const lineTotal = getLineTotal(line);
@@ -954,10 +958,10 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                   </div>
                 </div>
 
-                {showLoss && remarkNeedsReason(line.remarks) && (
+                {line.remarks && (showLoss || reasonNeeded(line)) && (
                   <Textarea
                     className="mt-2 min-h-[60px] text-xs sm:ml-8 sm:w-[calc(100%-2rem)]"
-                    placeholder="Reason (required)"
+                    placeholder={reasonNeeded(line) ? "Reason (required)" : "Reason (optional)"}
                     aria-label="Remark reason"
                     value={line.remarks_other_text ?? ""}
                     onChange={(e) => update(store.id, line.id, { remarks_other_text: e.target.value })}

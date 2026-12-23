@@ -29,6 +29,8 @@ import { FIELD_ROLES } from "./roles";
 
 export interface EligibilityOrder {
   status: OrderStatus;
+  /** Closed by itself because there was nothing to bill. */
+  closed_auto?: boolean;
   items: (GivenLine & { production_completed?: boolean | null; order_store_id?: number | null })[];
   stores?: { id?: number; no_printing?: boolean | null; invoice_id: number | null }[];
   invoices?: unknown[];
@@ -51,6 +53,10 @@ export interface Eligibility {
 export function paymentEligibility(order: EligibilityOrder): Eligibility {
   const invoiced =
     (order.invoices?.length ?? 0) > 0 || (order.stores ?? []).some((s) => s.invoice_id != null);
+  // A free order closes by itself at installation, which is when its paster and driver ask to be paid.
+  if (order.status === "Completed" && order.closed_auto && !invoiced) {
+    return { eligible: true, reason: "Nothing to bill on this order, so requests stay open." };
+  }
   if (isBillingStarted(order.status) || invoiced) {
     return { eligible: false, reason: "Billing has started on this order, so it no longer takes new payment requests." };
   }
@@ -120,6 +126,8 @@ export interface WorkflowRequest {
   status: PaymentRequestStatus;
   route: PaymentRoute;
   requested_by: number;
+  /** Someone else the CSM asked for; they and the requester never approve or pay it. */
+  payee_id?: number | null;
   returned_from: PaymentRequestStatus | null;
   bill_details_required: boolean;
 }
@@ -171,8 +179,9 @@ const actsForCcm = (a: Actor, ctx: TransitionContext) =>
   a.role === "COST_CONTROL_MANAGER" || (a.role === "ADMIN" && !!ctx.noActiveCcm);
 
 const isStageReviewer = (r: WorkflowRequest, a: Actor, ctx: TransitionContext) =>
-  r.requested_by !== a.id && (STAGE_REVIEWER[r.status] === a.role || (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
+  !isParty(r, a) && (STAGE_REVIEWER[r.status] === a.role || (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
 const isRequester = (r: WorkflowRequest, a: Actor) => r.requested_by === a.id;
+const isParty = (r: WorkflowRequest, a: Actor) => isRequester(r, a) || (r.payee_id != null && r.payee_id === a.id);
 
 /**
  * Whether anyone has approved the request yet. Approval at Admin review is recorded in its
@@ -190,7 +199,7 @@ const approvedYet = (r: WorkflowRequest, ctx: TransitionContext) => {
  * Every move a payment request can make: the one table the API consults. A rule passes
  * only when the request is in a `from` status and `allowed` holds for the actor.
  */
-export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED">, Rule> = {
+export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED">, Rule> = {
   APPROVE: {
     from: ["ADMIN_REVIEW", "CCM_REVIEW"],
     allowed: isStageReviewer,
@@ -201,46 +210,40 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | 
     // Once approved for payment, Cost Control can still reject until it is marked paid.
     // After that the money has gone, and payout errors are handled outside the app (D-09).
     from: ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"],
-    allowed: (r, a, ctx) => (r.status === "PAYMENT_PENDING" ? !isRequester(r, a) && actsForCcm(a, ctx) : isStageReviewer(r, a, ctx)),
+    allowed: (r, a, ctx) => (r.status === "PAYMENT_PENDING" ? !isParty(r, a) && actsForCcm(a, ctx) : isStageReviewer(r, a, ctx)),
     to: () => "REJECTED",
     noteRequired: () => true,
     who: "the reviewer for this stage",
   },
-  RETURN: {
-    from: ["ADMIN_REVIEW", "CCM_REVIEW"],
-    allowed: isStageReviewer,
-    to: () => "INFO_REQUESTED",
-    noteRequired: () => true,
-    who: "the reviewer for this stage",
-  },
   RESUBMIT: {
-    from: ["INFO_REQUESTED"],
+    // Reviewers only accept or reject (owner, 2026-12-23), so a rejected request is corrected and
+    // sent again, from the start of its review. INFO_REQUESTED is left from before that.
+    from: ["REJECTED", "INFO_REQUESTED"],
     allowed: isRequester,
     // Asking for more, or to be paid somewhere else, is reviewed again from the start
     // (GAP-D02); other corrections go back to whoever returned it.
     to: (r, _a, ctx) =>
-      ctx.materialChange ? (ctx.entryStage ?? firstStage(r.route)) : (r.returned_from ?? firstStage(r.route)),
+      ctx.materialChange || r.status === "REJECTED" ? (ctx.entryStage ?? firstStage(r.route)) : (r.returned_from ?? firstStage(r.route)),
     who: "the requester",
+    blockedBy: (r, ctx) => (!r.bill_details_required && ctx.billCount === 0 ? "Add the bill photo before sending it again." : null),
   },
   CANCEL: {
-    // The requester may withdraw before anyone has approved it. The Admin may cancel while
-    // it is under review, with a reason. Once approved for payment nobody cancels: Cost
-    // Control, who may already be sending the money, rejects it instead (GAP-C07).
+    // The requester may withdraw before anyone has approved it. Reviewers reject instead.
     from: ["ADMIN_REVIEW", "CCM_REVIEW", "INFO_REQUESTED"],
-    allowed: (r, a, ctx) => a.role === "ADMIN" || (isRequester(r, a) && !approvedYet(r, ctx)),
+    allowed: (r, a, ctx) => isRequester(r, a) && !approvedYet(r, ctx),
     to: () => "CANCELLED",
-    noteRequired: (r, a) => !isRequester(r, a),
-    who: "the requester before approval, or the Admin during review",
+    who: "the requester, before it is approved,",
   },
   MARK_PAID: {
     from: ["PAYMENT_PENDING"],
-    allowed: (r, a, ctx) => !isRequester(r, a) && actsForCcm(a, ctx),
-    to: () => "PAID",
+    allowed: (r, a, ctx) => !isParty(r, a) && actsForCcm(a, ctx),
+    // With its bill already in, nothing is left to do once the money is sent.
+    to: (r) => (r.bill_details_required ? "PAID" : "CLOSED"),
     who: "the Cost Control Manager",
   },
   CLOSE: {
     from: ["PAID"],
-    allowed: (r, a, ctx) => !isRequester(r, a) && actsForCcm(a, ctx),
+    allowed: (r, a, ctx) => !isParty(r, a) && actsForCcm(a, ctx),
     to: () => "CLOSED",
     who: "the Cost Control Manager",
     // A request raised with bill details cannot close until a bill is attached.
@@ -314,8 +317,8 @@ export function blockedActions(r: WorkflowRequest, a: Actor, ctx: TransitionCont
  * payee. Lowering the amount, or editing the purpose, category or remarks, is not.
  */
 export function isMaterialChange(
-  before: { amount: number; upi_method: string; upi_id: string },
-  after: { amount: number; upi_method: string; upi_id: string },
+  before: { amount: number; upi_method: string; upi_id?: string | null },
+  after: { amount: number; upi_method: string; upi_id?: string | null },
 ): boolean {
   return after.amount > before.amount + 0.005 || after.upi_method !== before.upi_method || after.upi_id !== before.upi_id;
 }
@@ -324,8 +327,7 @@ function pastTense(action: WorkflowAction): string {
   return {
     APPROVE: "approved",
     REJECT: "rejected",
-    RETURN: "returned",
-    RESUBMIT: "resubmitted",
+    RESUBMIT: "sent again",
     CANCEL: "cancelled",
     MARK_PAID: "marked paid",
     CLOSE: "closed",

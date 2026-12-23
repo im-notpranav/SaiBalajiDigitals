@@ -44,7 +44,6 @@ router.post("/", authorize(...REQUESTER_ROLES), createRequest);
 router.get("/:id", getRequest);
 router.post("/:id/approve", transition("APPROVE"));
 router.post("/:id/reject", transition("REJECT"));
-router.post("/:id/return", transition("RETURN"));
 router.post("/:id/resubmit", transition("RESUBMIT"));
 router.post("/:id/cancel", transition("CANCEL"));
 router.post("/:id/mark-paid", transition("MARK_PAID"));

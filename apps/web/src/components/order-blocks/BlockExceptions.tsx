@@ -69,7 +69,7 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
       {rows.map((r) => {
         const { className: openClass, ...open } = rowOpen(!viewOnly && r.status === "PENDING" && (() => setDeciding({ row: r, approve: true })));
         return (
-        <div key={r.id} data-row="" {...open} className={cn("surface-panel border-l-4 p-4 transition-colors", CARD_EDGE[r.status], openClass && "hover:bg-primary/[0.03]", openClass)}>
+        <div key={r.id} data-focus={r.id} data-row="" {...open} className={cn("surface-panel border-l-4 p-4 transition-colors", CARD_EDGE[r.status], openClass && "hover:bg-primary/[0.03]", openClass)}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">

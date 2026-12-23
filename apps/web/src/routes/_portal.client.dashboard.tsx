@@ -172,7 +172,7 @@ function OrderCard({ order: o }: { order: ClientOrder }) {
                     <div className="min-w-0 flex-1">
                       <p className="truncate">{i.media}</p>
                       <p className="text-xs text-muted-foreground">
-                        {num(i.width_in)} × {num(i.height_in)} in × {num(i.qty)} ={" "}
+                        <span className="whitespace-nowrap">{num(i.width_in)} × {num(i.height_in)} in</span> × {num(i.qty)} ={" "}
                         {num(i.total_sft)} sft
                       </p>
                     </div>

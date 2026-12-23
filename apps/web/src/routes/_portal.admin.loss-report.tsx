@@ -71,8 +71,8 @@ function LossReportPage() {
         crumbs={[{ label: "Money" }, { label: "Loss Report" }]}
       />
       
-      <div className="space-y-6">
-        <section className="surface-panel p-4 sm:p-6">
+      <div className="space-y-4">
+        <section className="surface-panel p-3 sm:p-4">
           <form onSubmit={handleFilter} className="grid grid-cols-2 gap-3 sm:flex sm:flex-row sm:gap-4 sm:items-end">
             <div className="flex-1 w-full space-y-2">
               <label htmlFor="loss-from" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
@@ -101,7 +101,7 @@ function LossReportPage() {
           {data?.items?.length > 0 && (
           <div className="grid gap-6 lg:grid-cols-3">
             <section className="lg:col-span-2 surface-panel p-0 overflow-hidden">
-              <div className="p-6 border-b">
+              <div className="p-4 border-b">
                 <h3 className="text-sm font-semibold uppercase tracking-wider">Itemized Loss</h3>
                 <div className="mt-3">{t.bar}</div>
               </div>
@@ -124,7 +124,7 @@ function LossReportPage() {
                       </TableCell>
                       <TableCell>
                         {item.media}
-                        <div className="text-xs text-muted-foreground mt-0.5">{item.width_inches}x{item.height_inches} • {item.qty} qty</div>
+                        <div className="text-xs text-muted-foreground mt-0.5"><span className="whitespace-nowrap">{item.width_inches} × {item.height_inches}</span> • {item.qty} qty</div>
                       </TableCell>
                       <TableCell>
                         <span className="text-amber-600 dark:text-amber-500 font-medium">{remarkLabel(item.remarks)}</span>
@@ -139,14 +139,14 @@ function LossReportPage() {
               </Table>
             </section>
             
-            <section className="space-y-6">
-              <div className="surface-panel p-6">
+            <section className="space-y-4">
+              <div className="surface-panel p-4">
                 <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-4">Total Loss Value</div>
                 <div className="text-4xl font-bold text-destructive">{inr(totalLoss)}</div>
                 <div className="mt-2 text-xs text-muted-foreground">From {data?.items?.length} items</div>
               </div>
               
-              <div className="surface-panel p-6">
+              <div className="surface-panel p-4">
                 <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-4">By Reason</div>
                 <div className="space-y-4">
                   {byReason.map((r: any) => (
@@ -193,7 +193,7 @@ function AdjustmentsSection({ data }: { data: any }) {
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <section className="lg:col-span-2 surface-panel p-0 overflow-hidden">
-        <div className="p-6 border-b">
+        <div className="p-4 border-b">
           <h3 className="text-sm font-semibold uppercase tracking-wider">Adjustments</h3>
           <p className="mt-1 text-xs text-muted-foreground">Revised, Extra Amount and Less Amount. Not part of the loss total.</p>
           <div className="mt-3">{t.bar}</div>
@@ -236,13 +236,13 @@ function AdjustmentsSection({ data }: { data: any }) {
         </Table>
       </section>
 
-      <section className="space-y-6">
-        <div className="surface-panel p-6">
+      <section className="space-y-4">
+        <div className="surface-panel p-4">
           <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-4">Net adjustment</div>
           <div className={`text-4xl font-bold ${net < 0 ? "text-destructive" : net > 0 ? "text-success" : ""}`}>{signed(net)}</div>
           <div className="mt-2 text-xs text-muted-foreground">From {rows.length} change{rows.length === 1 ? "" : "s"}</div>
         </div>
-        <div className="surface-panel p-6">
+        <div className="surface-panel p-4">
           <div className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-4">By Type</div>
           <div className="space-y-3">
             {byType.map(([type, t]) => (

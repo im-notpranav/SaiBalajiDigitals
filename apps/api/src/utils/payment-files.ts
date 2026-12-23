@@ -50,23 +50,27 @@ export function detectFileType(buf: Buffer): AllowedMime | null {
 /* ------------------------------------------------------------------ who */
 
 /** Statuses after which a request's files are frozen. */
-const FROZEN: PaymentRequestStatus[] = ["CLOSED", "REJECTED", "CANCELLED"];
+const FROZEN: PaymentRequestStatus[] = ["CLOSED", "CANCELLED"];
 
 interface FileRequest {
   status: PaymentRequestStatus;
   requested_by: number;
+  /** Someone else who is paid; they may bring the bill as well as the requester. */
+  payee_id?: number | null;
 }
+const isParty = (r: FileRequest, a: Actor) => r.requested_by === a.id || (r.payee_id != null && r.payee_id === a.id);
 
 /**
  * The kinds of file this actor may add to this request now. Requesters add bills and
  * photos to their own request; the Admin and Cost Control can add bills and photos too,
- * and Cost Control alone adds the payment receipt. Nothing is added once it is closed,
- * rejected or cancelled.
+ * and Cost Control alone adds the payment receipt. Nothing is added once it is closed or
+ * cancelled; on a rejected one only the requester adds, to correct it and send it again.
  */
 export function attachKindsFor(r: FileRequest, a: Actor): PaymentAttachmentKind[] {
   if (FROZEN.includes(r.status)) return [];
+  if (r.status === "REJECTED") return isParty(r, a) ? ["BILL", "PHOTO"] : [];
   if (a.role === "COST_CONTROL_MANAGER") return ["BILL", "PHOTO", "RECEIPT"];
-  if (a.role === "ADMIN" || r.requested_by === a.id) return ["BILL", "PHOTO"];
+  if (a.role === "ADMIN" || isParty(r, a)) return ["BILL", "PHOTO"];
   return [];
 }
 
@@ -82,7 +86,7 @@ export function canRemoveFile(
   opts: { approvedOnce?: boolean } = {},
 ): boolean {
   if (FROZEN.includes(r.status)) return false;
-  if (isReviewerRole(String(a.role))) return true;
+  if (isReviewerRole(String(a.role))) return r.status !== "REJECTED";
   return file.uploaded_by === a.id && !opts.approvedOnce;
 }
 
@@ -94,7 +98,7 @@ export interface FileStore {
    * Runs before the database transaction, so a slow upload holds no connection. Returns the
    * storage key, if the store uses one.
    */
-  prepare(requestId: number, data: Buffer, mime: string): Promise<string | null>;
+  prepare(requestId: number | "new", data: Buffer, mime: string): Promise<string | null>;
   /** Save the bytes for an attachment row, inside the transaction, if `prepare` did not. */
   put(tx: Prisma.TransactionClient, attachmentId: number, data: Buffer): Promise<void>;
   get(file: { id: number; storage_key: string | null }): Promise<Buffer | null>;

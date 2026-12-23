@@ -76,6 +76,11 @@ export function DecideDialog({
           </DialogTitle>
           <DialogDescription className="whitespace-pre-wrap">{row.summary}</DialogDescription>
         </DialogHeader>
+        {row.reason && row.kind !== "OTHER" && (
+          <p className="whitespace-pre-wrap rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+            <span className="font-semibold">Reason{row.requester ? ` from ${row.requester.name}` : ""}:</span> {row.reason}
+          </p>
+        )}
         <form
           className="space-y-4"
           onSubmit={(e) => {

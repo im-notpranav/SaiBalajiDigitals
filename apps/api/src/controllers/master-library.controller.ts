@@ -964,7 +964,7 @@ export const createNameRequest = async (req: Request, res: Response) => {
       },
       include: requestInclude,
     });
-    await notifyNameRequested(KIND_LABELS[kind], name, user.name).catch((e) => console.error("Name request notification failed:", e));
+    await notifyNameRequested(request.id, KIND_LABELS[kind], name, user.name).catch((e) => console.error("Name request notification failed:", e));
     // Drafts show the name as asked for.
     await refreshDrafts();
     return res.status(201).json({ request });

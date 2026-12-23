@@ -1,8 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
-import { destinationFor } from "@/lib/use-order-nav";
+import { destinationFor, readFromAlert } from "@/lib/use-order-nav";
 
 /**
  * Landing page for the "Open in app" button on WhatsApp messages: /go/pr/28, /go/job/12/30
@@ -20,15 +21,20 @@ function GoLink() {
   const link = String(_splat ?? "").replace(/^\/+|\/+$/g, "");
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (isLoading) return;
     if (user) {
+      if (new URLSearchParams(window.location.search).has("alert"))
+        readFromAlert(link)
+          .then(() => queryClient.invalidateQueries({ queryKey: ["notifications"] }))
+          .catch(() => {});
       navigate({ href: destinationFor(user.role, link), replace: true });
       return;
     }
     navigate({ href: `/login?redirect=${encodeURIComponent(`/go/${link}`)}`, replace: true });
-  }, [user, isLoading, link, navigate]);
+  }, [user, isLoading, link, navigate, queryClient]);
 
   return (
     <div className="flex min-h-screen items-center justify-center gap-2 bg-background text-sm text-muted-foreground">

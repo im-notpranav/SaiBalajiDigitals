@@ -338,7 +338,7 @@ function AdminDashboardBody() {
             </section>
           )}
 
-          <section className="surface-panel mt-8 p-6" aria-labelledby="trend-heading">
+          <section className="surface-panel mt-8 p-4" aria-labelledby="trend-heading">
             <SectionHeading
               id="trend-heading"
               title="Invoiced in the last 7 days"

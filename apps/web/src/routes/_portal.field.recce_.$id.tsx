@@ -127,7 +127,7 @@ function RecceDone({ recce: r }: { recce: Recce }) {
                 </div>
               </div>
               <div className="text-right text-xs">
-                <div>
+                <div className="whitespace-nowrap">
                   H {w.height_in} × W {w.width_in} in × {w.qty}
                 </div>
                 <div className="font-semibold">{w.sft.toFixed(2)} SFT</div>

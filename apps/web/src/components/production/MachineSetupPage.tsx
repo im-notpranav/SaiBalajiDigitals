@@ -90,7 +90,7 @@ export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEdit
         crumbs={[{ label: "Production" }, { label: "Machines" }]}
       />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <section className="surface-panel space-y-3 p-4 sm:p-5">
+        <section className="surface-panel space-y-3 p-3 sm:p-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Cog className="h-4 w-4 text-primary" aria-hidden /> Machines
           </h2>
@@ -175,7 +175,7 @@ export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEdit
           )}
         </section>
 
-        <section className="surface-panel space-y-3 p-4 sm:p-5">
+        <section className="surface-panel space-y-3 p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">
               Line items <span className="font-normal text-muted-foreground">· {unset} without a machine</span>

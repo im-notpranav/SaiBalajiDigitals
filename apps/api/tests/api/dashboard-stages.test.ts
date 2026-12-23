@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, onlyActiveCcm, prisma, uniq, testBill } from "./helpers";
 
 let csm: Awaited<ReturnType<typeof makeUser>>;
 let production: Awaited<ReturnType<typeof makeUser>>;
@@ -45,7 +45,7 @@ describe("GET /api/payment-requests?paid=month", () => {
         purpose: "Travel to the site",
         order_id: order.id,
         amount: 300,
-        bill_details_required: false,
+        bill_details_required: false, bill: testBill(),
         idempotency_key: uniq("idem-key-"),
       });
     expect(res.status, JSON.stringify(res.body)).toBe(201);

@@ -4,7 +4,7 @@ import request from "supertest";
 import app from "../../src/app";
 import { objectStore } from "../../src/utils/object-store";
 import { PASSWORD_HASH_ROUNDS } from "../../src/utils/passwords";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, testBill } from "./helpers";
 
 let csm: Awaited<ReturnType<typeof makeUser>>;
 let manager: Awaited<ReturnType<typeof makeUser>>;
@@ -110,12 +110,12 @@ describe("payment files", () => {
     const { order } = await makeOrder(csm);
     const res = await as(csm)
       .post("/api/payment-requests")
-      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel to the site", order_id: order.id, amount: 500, bill_details_required: false, idempotency_key: uniq("idem-key-") });
+      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel to the site", order_id: order.id, amount: 500, bill_details_required: false, bill: testBill(), idempotency_key: uniq("idem-key-") });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     return res.body.request.id as number;
   }
   const upload = (id: number, data: Buffer, by = csm) =>
-    as(by).post(`/api/payment-requests/${id}/attachments?kind=BILL&name=bill.jpg`).set("Content-Type", "image/jpeg").send(data);
+    as(by).post(`/api/payment-requests/${id}/attachments?kind=PHOTO&name=site.jpg`).set("Content-Type", "image/jpeg").send(data);
 
   it("go to object storage, not the database, and come back the same", async () => {
     const id = await raise();
@@ -123,7 +123,7 @@ describe("payment files", () => {
     const res = await upload(id, data);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
 
-    const row = await prisma.paymentAttachment.findFirstOrThrow({ where: { request_id: id } });
+    const row = await prisma.paymentAttachment.findFirstOrThrow({ where: { request_id: id, kind: "PHOTO" } });
     expect(row.storage).toBe("r2");
     expect(row.storage_key).toMatch(new RegExp(`^payments/${id}/`));
     expect(await prisma.paymentAttachmentBlob.count({ where: { attachment_id: row.id } })).toBe(0);
@@ -152,7 +152,7 @@ describe("payment files", () => {
     const data = JPEG();
     expect((await upload(id, data)).status).toBe(201);
     expect((await upload(id, data)).status).toBe(409);
-    expect(await prisma.paymentAttachment.count({ where: { request_id: id } })).toBe(1);
+    expect(await prisma.paymentAttachment.count({ where: { request_id: id, kind: "PHOTO" } })).toBe(1);
 
     const stranger = await makeUser("CSM");
     const before = await prisma.paymentAttachment.count();

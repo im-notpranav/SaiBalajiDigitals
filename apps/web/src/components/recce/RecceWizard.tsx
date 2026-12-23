@@ -1392,7 +1392,7 @@ function ReviewStep({
                 </div>
               </div>
               <div className="text-right text-xs">
-                <div>
+                <div className="whitespace-nowrap">
                   {w.width_in} × {w.height_in} in × {w.qty}
                 </div>
                 <div className="font-semibold">{w.sft.toFixed(2)} SFT</div>

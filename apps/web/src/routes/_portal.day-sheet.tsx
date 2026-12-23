@@ -138,7 +138,7 @@ function SheetBody({ sheet, orderBase }: { sheet: Sheet; orderBase: "/employee/o
   const isField = FIELD.has(sheet.person.role);
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-      <section className="surface-panel p-4 sm:p-5">
+      <section className="surface-panel p-3 sm:p-4">
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
           {isField ? "Jobs that day" : "Orders that day"}
           <span className="rounded-full bg-muted px-2 text-xs font-medium tabular-nums text-muted-foreground">
@@ -215,7 +215,7 @@ function Rows({ sheet, isField }: { sheet: Sheet; isField: boolean }) {
   });
 
   return (
-    <section className="surface-panel p-4 sm:p-5">
+    <section className="surface-panel p-3 sm:p-4">
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
         {isField ? "Work done" : "Other work"}
         <span className="rounded-full bg-muted px-2 text-xs font-medium tabular-nums text-muted-foreground">{sheet.entries.length}</span>

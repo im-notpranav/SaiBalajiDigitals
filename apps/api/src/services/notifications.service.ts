@@ -44,14 +44,14 @@ export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTIO
 };
 
 /** Master Library: someone asked for a name missing from a pick-list. Every active admin is told. */
-export const notifyNameRequested = (kindLabel: string, name: string, requesterName: string) =>
+export const notifyNameRequested = (id: number, kindLabel: string, name: string, requesterName: string) =>
   notifyRole(
     "ADMIN",
     "New name request",
     `${requesterName} asked to add the ${kindLabel} "${name}". Add or reject it in the Master Library.`,
     "info",
     null,
-    "library/requests",
+    `library/requests/${id}`,
   );
 
 /** Master Library: tells the person who asked what the admin decided. */
@@ -67,10 +67,14 @@ export const notifyNameRequestDecided = (
           ? `The ${decision.kindLabel} "${decision.added}" is now in the list.`
           : `The ${decision.kindLabel} you asked for is in the list as "${decision.added}".`,
         "success",
+        null,
+        "library/decided",
       )
     : notifyUser(
         userId,
         "Name not added",
         `The ${decision.kindLabel} "${decision.asked}" was not added: ${decision.reason}`,
         "warning",
+        null,
+        "library/decided",
       );

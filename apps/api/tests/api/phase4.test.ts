@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { addMasters, as, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, onlyActiveCcm, prisma, uniq, testBill } from "./helpers";
 import { autoInstallDue } from "../../src/services/auto-install";
 
 /**
@@ -129,7 +129,7 @@ describe("payment bill block (D11)", () => {
     const { order } = await makeOrder(by);
     return as(by)
       .post("/api/payment-requests")
-      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel", order_id: order.id, amount: 200, bill_details_required: false, idempotency_key: uniq("idem-key-") });
+      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel", order_id: order.id, amount: 200, bill_details_required: false, bill: testBill(), idempotency_key: uniq("idem-key-") });
   };
 
   it("blocks at three paid requests waiting on bills; the admin can allow one more", async () => {

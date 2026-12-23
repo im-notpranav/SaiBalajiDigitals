@@ -67,11 +67,20 @@ describe("approve", () => {
   });
 });
 
-describe("reject and return", () => {
+describe("reject", () => {
   it("needs a reason", () => {
     expect(checkTransition(req(), "REJECT", ADMIN, "")).toMatchObject({ ok: false, status: 400 });
-    expect(checkTransition(req(), "RETURN", ADMIN, " ")).toMatchObject({ ok: false, status: 400 });
-    expect(checkTransition(req(), "RETURN", ADMIN, "Which store?")).toEqual({ ok: true, to: "INFO_REQUESTED" });
+  });
+
+  it("and accept are all a reviewer is offered (2026-12-23)", () => {
+    expect(availableActions(req(), ADMIN)).toEqual(["APPROVE", "REJECT"]);
+    expect(availableActions(req({ status: "CCM_REVIEW" }), CCM)).toEqual(["APPROVE", "REJECT"]);
+  });
+
+  it("keeps the person paid from approving or paying it", () => {
+    const forCcm = req({ status: "CCM_REVIEW", payee_id: CCM.id });
+    expect(availableActions(forCcm, CCM)).toEqual([]);
+    expect(availableActions({ ...forCcm, status: "PAYMENT_PENDING" }, CCM)).toEqual([]);
   });
 
   it("refuses from a closed status with 409", () => {
@@ -85,6 +94,15 @@ describe("reject and return", () => {
     expect(checkTransition(pending, "REJECT", ADMIN, "Duplicate")).toMatchObject({ ok: false, status: 403 });
     expect(checkTransition(pending, "REJECT", REQUESTER, "Duplicate")).toMatchObject({ ok: false, status: 403 });
     expect(checkTransition(req({ status: "PAID" }), "REJECT", CCM, "Too late")).toMatchObject({ ok: false, status: 409 });
+  });
+});
+
+describe("sending a rejected request again", () => {
+  const rejected = req({ status: "REJECTED" });
+  it("starts its review from the beginning, with its bill on file", () => {
+    expect(checkTransition(rejected, "RESUBMIT", REQUESTER, null, { billCount: 1, entryStage: "ADMIN_REVIEW" })).toEqual({ ok: true, to: "ADMIN_REVIEW" });
+    expect(checkTransition(rejected, "RESUBMIT", REQUESTER, null, { billCount: 0 })).toMatchObject({ ok: false, status: 409 });
+    expect(checkTransition(rejected, "RESUBMIT", ADMIN)).toMatchObject({ ok: false, status: 403 });
   });
 });
 
@@ -132,9 +150,8 @@ describe("cancel", () => {
     expect(checkTransition(billRoute, "CANCEL", REQUESTER, null, { adminApproved: true })).toMatchObject({ ok: false, status: 403 });
   });
 
-  it("asks the Admin for a reason during review", () => {
-    expect(checkTransition(req(), "CANCEL", ADMIN)).toMatchObject({ ok: false, status: 400 });
-    expect(checkTransition(req(), "CANCEL", ADMIN, "Duplicate")).toEqual({ ok: true, to: "CANCELLED" });
+  it("is not a reviewer's: they reject", () => {
+    expect(checkTransition(req(), "CANCEL", ADMIN, "Duplicate")).toMatchObject({ ok: false, status: 403 });
   });
 
   it("is not open to anyone once approved for payment (GAP-C07)", () => {
@@ -147,7 +164,9 @@ describe("cancel", () => {
 
 describe("paid and close", () => {
   it("marks paid and closes as Cost Control", () => {
-    expect(checkTransition(req({ status: "PAYMENT_PENDING" }), "MARK_PAID", CCM)).toEqual({ ok: true, to: "PAID" });
+    expect(checkTransition(req({ status: "PAYMENT_PENDING", bill_details_required: true }), "MARK_PAID", CCM)).toEqual({ ok: true, to: "PAID" });
+    // The bill came with the request, so nothing is left once it is paid.
+    expect(checkTransition(req({ status: "PAYMENT_PENDING" }), "MARK_PAID", CCM)).toEqual({ ok: true, to: "CLOSED" });
     expect(checkTransition(req({ status: "PAID" }), "CLOSE", CCM)).toEqual({ ok: true, to: "CLOSED" });
     expect(checkTransition(req({ status: "PAID" }), "CLOSE", ADMIN)).toMatchObject({ ok: false, status: 403 });
   });

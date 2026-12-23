@@ -17,7 +17,7 @@ export type PaymentCategory =
   // On older requests only.
   | "TRAVEL" | "MATERIAL" | "LABOUR" | "FOOD" | "ADVANCE";
 export type PaymentActionName =
-  "APPROVE" | "REJECT" | "RETURN" | "RESUBMIT" | "CANCEL" | "MARK_PAID" | "CLOSE";
+  "APPROVE" | "REJECT" | "RESUBMIT" | "CANCEL" | "MARK_PAID" | "CLOSE";
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   ADMIN_REVIEW: "Admin review",
@@ -60,6 +60,9 @@ export const EXPENSE_OPTIONS: PaymentCategory[] = [
 export const expenseText = (r: { category: PaymentCategory | null; purpose: string }) =>
   r.category && CATEGORY_LABELS[r.category] !== r.purpose ? `${CATEGORY_LABELS[r.category]} · ${r.purpose}` : r.purpose;
 
+/** Who the money is for: the person asked for, else the one who asked. */
+export const payeeName = (r: { payee?: { name: string } | null; requester: { name: string } }) => r.payee?.name ?? r.requester.name;
+
 export const OPEN_PAYMENT_STATUSES: PaymentStatus[] = [
   "ADMIN_REVIEW",
   "CCM_REVIEW",
@@ -91,10 +94,12 @@ export interface PaymentRequest {
     phone: string | null;
     emp_code: string | null;
   };
+  /** Who is paid when a CSM asked for someone else; id is null for a name typed in. */
+  payee: { id: number | null; name: string; role: string | null; phone: string | null } | null;
   amount: number;
   upi_method: UpiMethod;
-  /** The UPI ID or the 10-digit mobile number, per upi_method. */
-  upi_id: string;
+  /** The UPI ID or the 10-digit mobile number, per upi_method. Null until Cost Control enters it. */
+  upi_id: string | null;
   category: PaymentCategory | null;
   purpose: string;
   remarks: string | null;
@@ -194,7 +199,7 @@ export interface PaymentAttachment {
 
 export interface PaymentEvent {
   id: number;
-  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | PaymentActionName;
+  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "RETURN" | PaymentActionName;
   from_status: PaymentStatus | null;
   to_status: PaymentStatus;
   actor: { id: number; name: string } | null;
@@ -203,7 +208,23 @@ export interface PaymentEvent {
   created_at: string;
 }
 
+/** Where someone is paid, filled in for the form. */
+export interface PayTo {
+  upi_method: UpiMethod;
+  upi_id: string;
+}
+
+/** A paster, helper or driver on the order, whom its CSM may ask for. */
+export interface PaymentPerson {
+  id: number;
+  name: string;
+  slot_role: string;
+  work_job_id: number;
+  pay_to: PayTo | null;
+}
+
 export interface PaymentOrderOption {
+  people: PaymentPerson[];
   id: number;
   order_no: string;
   client_name: string;
@@ -243,6 +264,7 @@ export interface OverdueItem {
   amount: number;
   status: PaymentStatus;
   requester: { id: number; name: string; role: string };
+  payee_name: string | null;
   order: { id: number; order_no: string; client_name: string; created_by?: number | null; creator_name?: string };
   timer: PaymentTimer;
 }
@@ -291,12 +313,12 @@ export const fetchPaymentRequest = (id: number) =>
   );
 
 export const fetchPaymentOrderOptions = (q: string) =>
-  apiFetch<{ orders: PaymentOrderOption[] }>("/payment-requests/order-options", { params: { q } });
+  apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null }>("/payment-requests/order-options", { params: { q } });
 
 export interface PaymentRequestInput {
   amount: number;
   upi_method: UpiMethod;
-  upi_id: string;
+  upi_id: string | null;
   category: PaymentCategory | null;
   purpose: string;
   remarks: string | null;
@@ -307,6 +329,10 @@ export const createPaymentRequest = (
     order_id: number;
     work_job_id: number | null;
     bill_details_required: boolean;
+    payee_id: number | null;
+    payee_name: string | null;
+    /** With "No need to submit details" the bill goes in the same call. */
+    bill: { name: string; data: string } | null;
     idempotency_key: string;
   },
 ) =>
@@ -321,7 +347,6 @@ export const createPaymentRequest = (
 const ACTION_PATHS: Record<PaymentActionName, string> = {
   APPROVE: "approve",
   REJECT: "reject",
-  RETURN: "return",
   RESUBMIT: "resubmit",
   CANCEL: "cancel",
   MARK_PAID: "mark-paid",
@@ -359,7 +384,7 @@ export const formatWhen = (iso: string | null | undefined) =>
     : "—";
 
 /** Who acts next, in plain words, for a requester reading their own list. */
-export function nextStepFor(r: Pick<PaymentRequest, "status" | "route">): string {
+export function nextStepFor(r: Pick<PaymentRequest, "status" | "route"> & { is_mine?: boolean }): string {
   switch (r.status) {
     case "ADMIN_REVIEW":
       return "Waiting for the Admin to approve";
@@ -374,7 +399,7 @@ export function nextStepFor(r: Pick<PaymentRequest, "status" | "route">): string
     case "CLOSED":
       return "Done";
     case "REJECTED":
-      return "Rejected";
+      return r.is_mine ? "Rejected: correct it and send it again" : "Rejected";
     case "CANCELLED":
       return "Cancelled";
   }
@@ -429,6 +454,19 @@ export async function prepareUpload(file: File): Promise<{ data: Blob; name: str
   } catch {
     return asIs;
   }
+}
+
+/** A bill to send inside a new request, as base64. */
+export async function billForRequest(file: File): Promise<{ name: string; data: string }> {
+  const { data, name } = await prepareUpload(file);
+  if (data.size > MAX_FILE_BYTES) throw new Error(`${file.name} is over 5 MB.`);
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(data);
+  });
+  return { name, data: url.slice(url.indexOf(",") + 1) };
 }
 
 /** Upload one file to a request. The body is the file itself. */

@@ -194,7 +194,7 @@ function ProdManagerAssignPage() {
           description={narrowed ? "Clear the search or filters above to see every order." : undefined}
         />
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {orders.map((order) => (
             <AssignOrderSection
               key={order.id}

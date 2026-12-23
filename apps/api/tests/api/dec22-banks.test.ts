@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, testBill, uniq } from "./helpers";
 
 /**
  * Change list 2026-12-22, Cost Control: a bank is picked before a payment is approved, a bank
@@ -24,7 +24,7 @@ describe("banks", () => {
     expect(made.body.bank).toMatchObject({ status: "PENDING" });
     expect(made.body.bank).not.toHaveProperty("account_number");
     expect((await as(ccm).post(`/api/banks/${made.body.bank.id}/approve`).send({})).status).toBe(403);
-    expect(await prisma.notification.count({ where: { user_id: admin.id, link: "banks" } })).toBeGreaterThan(0);
+    expect(await prisma.notification.count({ where: { user_id: admin.id, link: { startsWith: "banks/" } } })).toBeGreaterThan(0);
 
     expect((await as(admin).post(`/api/banks/${made.body.bank.id}/approve`).send({})).body.bank.status).toBe("ACTIVE");
     const list = await as(ccm).get("/api/banks");
@@ -46,7 +46,7 @@ describe("banks", () => {
 
 async function raise(bill: boolean, amount = 500) {
   const { order } = await makeOrder(csm);
-  const res = await as(csm).post("/api/payment-requests").send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Site work", order_id: order.id, amount, bill_details_required: bill, idempotency_key: uniq("idem-key-") });
+  const res = await as(csm).post("/api/payment-requests").send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Site work", order_id: order.id, amount, bill_details_required: bill, ...(bill ? {} : { bill: testBill() }), idempotency_key: uniq("idem-key-") });
   expect(res.status).toBe(201);
   return { id: res.body.request.id as number, orderId: order.id };
 }
@@ -97,7 +97,7 @@ describe("approving and closing a payment", () => {
     const { id } = await raise(false);
     await step(admin, id, "approve");
     await step(ccm, id, "approve", { bank_id: (await makeBank()).id });
-    await step(ccm, id, "mark-paid");
-    expect((await step(ccm, id, "close")).status).toBe(200);
+    // Paying it finishes it (2026-12-23).
+    expect((await step(ccm, id, "mark-paid")).body.request.status).toBe("CLOSED");
   });
 });

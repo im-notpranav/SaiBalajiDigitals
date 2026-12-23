@@ -86,7 +86,7 @@ export function RequestsTab() {
           {shown.map((r) => {
             const { className: openClass, ...open } = rowOpen(r.status === "PENDING" && (() => setApproving(r)));
             return (
-            <div key={r.id} data-row="" {...open} className={cn("surface-panel flex flex-col gap-3 p-3 transition-colors sm:flex-row sm:items-center sm:p-4", openClass && "hover:border-primary/40 hover:bg-primary/[0.03]", openClass)}>
+            <div key={r.id} data-focus={r.id} data-row="" {...open} className={cn("surface-panel flex flex-col gap-3 p-3 transition-colors sm:flex-row sm:items-center sm:p-4", openClass && "hover:border-primary/40 hover:bg-primary/[0.03]", openClass)}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>

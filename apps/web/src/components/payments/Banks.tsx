@@ -95,7 +95,7 @@ export function BanksPanel({ admin }: { admin: boolean }) {
                 </tr>
               )}
               {t.rows.map((b) => (
-                <tr key={b.id} {...rowOpen(admin && (() => setOpen(b)))} className={cn("border-b last:border-0", admin && ROW_CLASS, admin && "hover:bg-blue-500/5")}>
+                <tr key={b.id} data-focus={b.id} {...rowOpen(admin && (() => setOpen(b)))} className={cn("border-b last:border-0", admin && ROW_CLASS, admin && "hover:bg-blue-500/5")}>
                   <td className={cn(TD, "font-medium")}>
                     {admin ? (
                       <button type="button" className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{b.short_name}</button>

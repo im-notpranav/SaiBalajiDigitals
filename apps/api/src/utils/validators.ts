@@ -213,6 +213,7 @@ const closeShape = z.object({
 });
 export const closeOrderSchema = closeShape;
 export const forceCloseOrderSchema = closeShape;
+export const reopenOrderSchema = z.object({ reason: z.string().trim().min(3, "Write why you are reopening this order.").max(500) });
 
 /**
  * Admin sets, confirms or clears a line remark. Clearing a CSM's proposal rejects it, and
@@ -227,13 +228,13 @@ export const itemLossRemarkSchema = z.object({
 
 /**
  * A CSM asks for Reprint, Sample, Under Warranty, Free of Cost or Other on a saved line (via
- * Request Change). Extra / Less are still accepted by the schema only so the handler can
+ * Change Request). Extra / Less are still accepted by the schema only so the handler can
  * answer that they belong to the whole order.
  */
 export const itemAdjustmentRequestSchema = z.object({
   type: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other", "ExtraAmount", "LessAmount"]),
   amount: z.coerce.number().positive().optional().nullable(),
-  reason: z.string().trim().min(1, "A reason is required.").max(500),
+  reason: z.string().trim().min(3, "Write the reason, so the admin can decide without calling you.").max(500),
 });
 
 /** A whole-order Extra / Less Amount, placed on one store so its invoice carries it. */
@@ -241,7 +242,7 @@ export const orderAdjustmentSchema = z.object({
   order_store_id: z.number().int().positive(),
   type: amountAdjustmentEnum,
   amount: z.coerce.number().positive(),
-  reason: z.string().trim().min(1, "A reason is required.").max(500),
+  reason: z.string().trim().min(3, "Write the reason, so the admin can decide without calling you.").max(500),
 });
 
 /** Admin approves (optionally with an edited figure) or rejects (with a note) a request. */
@@ -262,12 +263,16 @@ export const flagItemSchema = z.object({
   { message: "A reason is required when flagging an item.", path: ["flag_reason"] }
 );
 
-/** Line items of one order given to a machine. `release` also takes back a line an operator has. */
+/**
+ * Line items of one order given to a machine, or to several at once (`machine_ids`). `release`
+ * also takes back a line an operator has.
+ */
 export const itemsMachineSchema = z.object({
   item_ids: z.array(z.number().int().positive()).min(1).max(500),
-  machine_id: z.number().int().positive(),
+  machine_id: z.number().int().positive().optional(),
+  machine_ids: z.array(z.number().int().positive()).min(1).max(10).optional(),
   release: z.boolean().optional(),
-});
+}).refine((v) => v.machine_id || v.machine_ids, { message: "Pick a machine.", path: ["machine_id"] });
 
 /**
  * Where an order's design files sit on the office network, e.g. \\\\SERVER\\Designs\\ORD-12.
@@ -723,7 +728,9 @@ export function normaliseUpi(method: "UPI_ID" | "MOBILE", raw: string): { ok: tr
 }
 
 /** Checks upi_id against the chosen method and stores it in its normal form. */
-function withUpi<T extends { upi_method: "UPI_ID" | "MOBILE"; upi_id: string }>(v: T, ctx: z.RefinementCtx): T {
+function withUpi<T extends { upi_method: "UPI_ID" | "MOBILE"; upi_id?: string | null }>(v: T, ctx: z.RefinementCtx): T {
+  // Left blank only for someone named by the CSM; the handler checks whose request it is.
+  if (!v.upi_id) return { ...v, upi_id: null };
   const r = normaliseUpi(v.upi_method, v.upi_id);
   if (!r.ok) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["upi_id"], message: r.error });
@@ -737,7 +744,7 @@ const paymentRequestFields = {
   amount: rupees,
   /** Older clients send only upi_id, which was always a UPI ID. */
   upi_method: z.enum(["UPI_ID", "MOBILE"]).default("UPI_ID"),
-  upi_id: z.string({ required_error: "Enter where to pay" }).trim().min(1, "Enter where to pay").max(300),
+  upi_id: z.string().trim().max(300).optional().nullable(),
   category: z.enum([
     "GENERAL", "SCAFFOLDING", "TRANSPORTATION", "TRAVELING", "SALARY_ADVANCE", "SALARY_AMOUNT", "OTHER",
     // Not offered since 2026-12-22, still on older requests.
@@ -752,9 +759,14 @@ export const paymentRequestSchema = z.object({
   order_id: z.number().int().positive(),
   work_job_id: optionalId,
   bill_details_required: z.boolean(),
+  /** A CSM asking for the paster, helper or driver on the order, or for someone else by name. */
+  payee_id: optionalId,
+  payee_name: z.string().trim().min(2, "Enter the person's name").max(100).optional().nullable(),
+  /** "No need to submit details": the bill comes with the request. The file as base64. */
+  bill: z.object({ name: z.string().max(300), data: z.string().min(1).max(7_000_000) }).optional().nullable(),
   /** A fresh value per form, so a double click or a retry creates one request. */
   idempotency_key: z.string().trim().min(8).max(100),
-}).transform(withUpi);
+}).refine((v) => !(v.payee_id && v.payee_name), { message: "Pick one person to pay.", path: ["payee_name"] }).transform(withUpi);
 
 export const paymentNoteSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
@@ -785,7 +797,7 @@ export const bankSchema = z.object({
   short_name: z.string().trim().min(2, "Enter a short name").max(30, "Keep the short name under 30 letters"),
 });
 
-/** Resubmitting a returned request: the requester may correct the details (not the route). */
+/** Sending a rejected request again: the requester may correct the details (not the route or who is paid). */
 export const paymentResubmitSchema = z.object({
   ...paymentRequestFields,
   note: z.string().trim().max(500).optional().nullable(),
@@ -799,5 +811,8 @@ export const paymentMarkPaidSchema = z.object({
     (v) => (typeof v === "string" && !v.trim() ? null : v),
     z.string().trim().min(4, "Enter the full UTR or bank reference, or leave it blank").max(64).optional().nullable(),
   ),
+  /** Where it was sent, when the request came without a number. */
+  upi_method: z.enum(["UPI_ID", "MOBILE"]).default("MOBILE"),
+  upi_id: z.string().trim().max(300).optional().nullable(),
   note: z.string().trim().max(500).optional().nullable(),
-});
+}).transform(withUpi);

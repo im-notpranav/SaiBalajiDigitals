@@ -143,6 +143,8 @@ export type HeldOrder = TemplateOrder & { missing: MasterName[] };
 export function parseOrderTemplate(
   file: Buffer,
   masters?: MasterLookup,
+  /** A CSM's sheet: every remark needs its Reason, which the admin reads to approve (2026-12-23). */
+  reasons = false,
 ): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string } {
   let rows: unknown[][];
   let firstRowNumber = 1;
@@ -233,16 +235,16 @@ export function parseOrderTemplate(
     if (!(q > 0) || !Number.isInteger(q)) return fail("Qty must be a whole number above 0.");
     if (!(rate > 0)) return fail("Rate must be a number above 0.");
 
-    // The optional Remark column (D20). Other needs its Reason.
+    // The optional Remark column (D20). Other needs its Reason; a CSM's remark always does.
     let remark: { remarks: string; remarks_other_text: string | null } | null = null;
     const rawRemark = at.remark! >= 0 ? text("remark") : "";
     if (rawRemark) {
-      const said = rawRemark.toLowerCase().replace(/s+/g, " ");
+      const said = rawRemark.toLowerCase().replace(/\s+/g, " ");
       const key = UPLOAD_REMARKS[said];
       if (key) {
         const reason = at.reason! >= 0 ? text("reason").slice(0, 500) : "";
-        if (key === "Other" && !reason) return fail('Write the Reason for the "Other" remark.');
-        remark = { remarks: key, remarks_other_text: key === "Other" ? reason : null };
+        if ((key === "Other" || reasons) && reason.length < (reasons ? 3 : 1)) return fail(`Write the Reason for the "${rawRemark}" remark.`);
+        remark = { remarks: key, remarks_other_text: reason || null };
       } else if (!EXPORT_ONLY_REMARKS.has(said)) {
         return fail(`Remark "${rawRemark}" is not one we know. Use ${UPLOAD_REMARK_LABELS.join(", ")}, or leave it empty.`);
       }
@@ -369,7 +371,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     ["Each Client Name becomes one order. The first date on that client's rows is the order date."],
     ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
     ["A name not in the list shows a warning, and you may keep it. The upload then keeps that client's whole order as a draft until the admin approves the name."],
-    ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Other needs a Reason. A CSM's remark goes to the admin to confirm."],
+    ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Write the Reason beside it: a CSM's remark goes to the admin, who decides from the reason."],
     ["Rows with the same Store Name and Location are one store."],
     [`Limits: ${MAX_ROWS} rows per file, ${MAX_STORES} stores per order.`],
     ["You will see every order on a review screen before anything is saved."],

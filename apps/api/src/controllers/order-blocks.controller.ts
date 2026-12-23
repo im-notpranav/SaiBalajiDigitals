@@ -49,7 +49,7 @@ export const requestException = async (req: Request, res: Response) => {
       `${user.name} needs a new order for ${client.name}, which is on hold. Reason: ${parsed.data.reason}`,
       "warning",
       null,
-      "/admin/order-blocks",
+      `holds/${created.id}`,
     ).catch(() => {});
     return res.status(201).json({ exception: created });
   } catch (err) {
@@ -133,7 +133,7 @@ async function decide(req: Request, res: Response, approve: boolean) {
           : `Reason: ${note}`,
         approve ? "success" : "warning",
         null,
-        approve ? "/employee/new-order" : null,
+        "/employee/new-order",
       ).catch(() => {});
     return res.json({ exception: row });
   } catch (err) {

@@ -312,7 +312,7 @@ function OvertimePage() {
               />
             ) : (
               entries.map((e) => (
-                <TableRow key={e.id} {...(openEntry(e) ? rowOpen(openEntry(e)) : { className: e.status === "REJECTED" ? "opacity-60" : "" })}>
+                <TableRow key={e.id} data-focus={e.id} {...(openEntry(e) ? rowOpen(openEntry(e)) : { className: e.status === "REJECTED" ? "opacity-60" : "" })}>
                   {isAdmin && (
                     <TableCell>
                       <Checkbox

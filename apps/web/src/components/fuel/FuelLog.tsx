@@ -219,7 +219,7 @@ export function OfficeFuel() {
   }, [data]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="fuel-month">Month</Label>

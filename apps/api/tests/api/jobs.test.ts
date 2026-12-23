@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, testBill } from "./helpers";
 
 /** Dates far ahead, one per test, so jobs here never overlap anything else in the test database. */
 let dayNo = 0;
@@ -208,7 +208,7 @@ describe("assigning a job", () => {
       order_id: order.id,
       work_job_id: job.id,
       amount: 500,
-      bill_details_required: false,
+      bill_details_required: false, bill: testBill(),
       idempotency_key: uniq("idem-key-"),
     });
     expect(raised.status, JSON.stringify(raised.body)).toBe(201);

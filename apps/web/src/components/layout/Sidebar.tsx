@@ -89,14 +89,15 @@ const DASHBOARD: NavItem[] = [
 
 const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) => ({ ...i, group }));
 
+/** The same order as the CSM's menu: orders, lump-sum, recce, quotes, then the rest. */
 const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
-  { to: "/admin/drafts", label: "Drafts", icon: FileClock },
+  { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
+  { to: "/admin/recces", label: "Recce", icon: ScanSearch },
+  { to: "/admin/quotations", label: "Quotes", icon: FileSignature },
   { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
-  { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
-  { to: "/admin/recces", label: "Recces", icon: ScanSearch },
-  { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
+  { to: "/admin/drafts", label: "Drafts", icon: FileClock },
   { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
 ]);
 
@@ -199,14 +200,15 @@ export const isFieldRole = (role: UserRole) => FIELD_ROLES.includes(role);
 const NAV: Record<UserRole, NavItem[]> = {
   CSM: [
     { to: "/employee/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    // The first seven in this order (owner, 2026-12-23).
+    { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
     { to: "/employee/new-order", label: "New Order", icon: PlusCircle },
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
-    { to: "/employee/drafts", label: "Drafts", icon: FileClock },
-    { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
-    { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
-    { to: "/employee/recces", label: "Recces", icon: ScanSearch },
-    { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
+    { to: "/employee/recces", label: "Recce", icon: ScanSearch },
+    { to: "/employee/quotations", label: "Quotes", icon: FileSignature },
+    { to: "/employee/drafts", label: "Drafts", icon: FileClock },
+    { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     // One order on another CSM's client, with their approval (2026-12-20).
     { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
@@ -292,9 +294,9 @@ const NAV: Record<UserRole, NavItem[]> = {
   // The Operations Head (change list 2026-12-12 C) sees every admin page, money included, except
   // set-up, where only the users list is theirs (C6). Nothing on these pages can be changed by them.
   OPERATIONS_HEAD: [
+    { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     { to: "/admin/approvals", label: "Approvals & exceptions", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
-    { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     ...ORDERS_MODULE,
     ...PRODUCTION_MODULE.filter((i) => i.to !== "/admin/machines"),
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
@@ -443,7 +445,7 @@ function SidebarBody({
   const { user, logout } = useAuth();
   const items = useNavItems(role);
   const home = items[0]!.to;
-  // The admin's waiting Request Change asks, shown as a count on their nav item.
+  // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
     queryKey: ["change-requests", "count"],
     queryFn: fetchChangeQueueCount,

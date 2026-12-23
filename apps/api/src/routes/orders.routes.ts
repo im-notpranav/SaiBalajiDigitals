@@ -20,6 +20,7 @@ import {
   closeOrder,
   exportOrders,
   forceCloseOrder,
+  reopenClosedOrder,
   flagOrderItem,
   setItemLossRemark,
   requestItemAdjustment,
@@ -130,6 +131,7 @@ router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceD
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
 router.put("/:id/close", authorize("ADMIN"), closeOrder);
 router.put("/:id/force-close", authorize("ADMIN"), forceCloseOrder);
+router.post("/:id/reopen", authorize("ADMIN"), reopenClosedOrder);
 // Accounts asks to close a billed order short; the admin decides under /api/billing (D14 b).
 router.post("/:id/close-requests", authorize("ACCOUNTS", "ADMIN"), requestCloseShort);
 // The admin sets what the order is worth (D14 c).
@@ -139,7 +141,7 @@ router.put("/:orderId/items/:itemId/remark", authorize("ADMIN"), setItemLossRema
 // Extra / Less Amount: the order's CSM requests, an admin decides. Whole-order ones sit on a store.
 router.post("/:orderId/items/:itemId/adjustment-request", authorize("CSM"), requestItemAdjustment);
 router.post("/:id/adjustments", authorize("CSM", "ADMIN"), createOrderAdjustment);
-// Request Change: essential edits, combining orders, anything else — the admin decides.
+// Change Request: essential edits, combining orders, anything else — the admin decides.
 router.get("/:id/change-requests", authorize("ADMIN","ACCOUNTS","CSM"), listOrderChangeRequests);
 router.get("/:id/combine-options", authorize("CSM", "ADMIN"), combineOptions);
 router.post("/:id/change-requests", authorize("CSM", "ADMIN"), createChangeRequest);

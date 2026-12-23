@@ -53,7 +53,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
   };
 
   return (
-    <section className="surface-panel p-4 sm:p-6" aria-labelledby={`billing-${order.id}`}>
+    <section className="surface-panel p-3 sm:p-4" aria-labelledby={`billing-${order.id}`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id={`billing-${order.id}`} className="text-sm font-semibold">
           Billing against the order value

@@ -539,7 +539,7 @@ export function QuotationEditor({
       }}
     >
       {/* ------------------------------------------------ the client and the header */}
-      <section className="surface-panel space-y-4 p-4 sm:p-5">
+      <section className="surface-panel space-y-4 p-3 sm:p-4">
         <div className="grid gap-1.5">
           <Label htmlFor="q-client">Client</Label>
           <ClientPicker

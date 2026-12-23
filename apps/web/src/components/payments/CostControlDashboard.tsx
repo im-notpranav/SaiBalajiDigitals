@@ -20,8 +20,10 @@ import {
   fetchPaymentRequests,
   formatRupees,
   nextStepFor,
+  payeeName,
   type PaymentRequest,
 } from "@/api/payments";
+import { useOpenFromUrl } from "@/lib/use-open-from-url";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
 
 /**
@@ -62,23 +64,6 @@ function listFromUrl(): ListKey {
   const status = search.get("status");
   if (!status) return "mine";
   return status in PAYMENT_STATUS_LABELS && status in LISTS ? (status as ListKey) : "all";
-}
-
-/** A request to open straight away, from ?open=<id> (notification and WhatsApp links land here). */
-function openFromUrl(): number | null {
-  if (typeof window === "undefined") return null;
-  const n = Number(new URLSearchParams(window.location.search).get("open"));
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-/** Once that request is closed, drop ?open= so a reload doesn't bring it back. */
-function clearOpenFromUrl() {
-  if (typeof window === "undefined") return;
-  const search = new URLSearchParams(window.location.search);
-  if (!search.has("open")) return;
-  search.delete("open");
-  const rest = search.toString();
-  window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
 }
 
 /** The timer for the request's current step; the bill has its own. */
@@ -126,7 +111,7 @@ const TH = "whitespace-nowrap px-3 py-2.5 font-medium text-muted-foreground";
 
 export function CostControlDashboard() {
   const [list, setList] = useState<ListKey>(listFromUrl);
-  const [openId, setOpenId] = useState<number | null>(openFromUrl);
+  const [openId, setOpenId] = useOpenFromUrl();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -151,7 +136,7 @@ export function CostControlDashboard() {
   }, [listQuery.data, def]);
   // The columns of the payment sheet the office kept by hand (owner, 2026-12-22).
   const t = useTableTools(rows, {
-    Person: (r) => r.requester.name,
+    Person: payeeName,
     Company: (r) => r.order.client_name,
     CSM: (r) => r.order.creator_name ?? "",
     Through: (r) => r.bank?.short_name ?? "",
@@ -168,14 +153,14 @@ export function CostControlDashboard() {
       t.rows.map((r, i) => ({
         "S.No": i + 1,
         Date: format(new Date(r.created_at), "dd-MM-yyyy"),
-        "Person Name": r.requester.name,
+        "Person Name": payeeName(r),
         "Company Name": r.order.client_name,
         "Store Name": r.store_names.join(", "),
         "Work Details": expenseText(r),
         "Order Number": r.order.order_no,
         Through: r.bank?.short_name ?? "",
         Amount: r.amount,
-        "UPI Number": r.upi_id,
+        "UPI Number": r.upi_id ?? "",
         CSM: r.order.creator_name ?? "",
         Accepted: acceptedText(r),
         Paid: r.paid_amount,
@@ -296,7 +281,10 @@ export function CostControlDashboard() {
                       <tr key={r.id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-blue-500/5`}>
                         <td className="px-3 py-2.5 tabular-nums text-muted-foreground">{i + 1}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-xs">{format(new Date(r.created_at), "dd MMM yyyy")}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 font-medium">{r.requester.name}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-medium">
+                          {payeeName(r)}
+                          {r.payee && <div className="text-xs font-normal text-muted-foreground">Asked by {r.requester.name}</div>}
+                        </td>
                         <td className="max-w-[14rem] px-3 py-2.5">
                           <div className="truncate"><ClientName name={r.order.client_name} /></div>
                           <div className="truncate text-xs text-muted-foreground" title={r.store_names.join(", ")}>{r.store_names.join(", ")}</div>
@@ -306,14 +294,14 @@ export function CostControlDashboard() {
                           <button
                             type="button"
                             className="whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            aria-label={`Open request on ${r.order.order_no} from ${r.requester.name}, ${formatRupees(r.amount)}`}
+                            aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
                           >
                             {r.order.order_no}
                           </button>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.order.creator_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupees(r.amount)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">{r.upi_id}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">{r.upi_id ?? "–"}</td>
                         <td className="px-3 py-2.5">{acceptedText(r)}</td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.bank?.short_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{r.expense.amount == null ? "–" : formatRupees(r.expense.amount)}</td>
@@ -342,10 +330,7 @@ export function CostControlDashboard() {
 
       <PaymentRequestSheet
         requestId={openId}
-        onClose={() => {
-          setOpenId(null);
-          clearOpenFromUrl();
-        }}
+        onClose={() => setOpenId(null)}
       />
     </>
   );

@@ -184,3 +184,23 @@ CREATE TRIGGER trg_order_payment_audit AFTER UPDATE OR DELETE ON "OrderPayment" 
 CREATE TRIGGER trg_bill_request_audit AFTER UPDATE OR DELETE ON "BillRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_bank_account_audit AFTER UPDATE OR DELETE ON "BankAccount" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_attendance_audit AFTER UPDATE OR DELETE ON "Attendance" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+
+-- 20270101000000_machine_parts_payees_reopen
+CREATE OR REPLACE FUNCTION order_item_drop_stale_parts() RETURNS trigger AS $$
+BEGIN
+  IF NEW.machine_id IS DISTINCT FROM OLD.machine_id AND NOT EXISTS (
+    SELECT 1 FROM "OrderItemMachine" p WHERE p.order_item_id = NEW.id AND p.machine_id = NEW.machine_id
+  ) THEN
+    DELETE FROM "OrderItemMachine" WHERE order_item_id = NEW.id;
+  END IF;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER order_item_drop_stale_parts
+  AFTER UPDATE ON "OrderItem"
+  FOR EACH ROW EXECUTE FUNCTION order_item_drop_stale_parts();
+ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_payee_check"
+    CHECK ("payee_id" IS NULL OR "payee_name" IS NULL);
+-- Only a payee given by name may be without a number, and never once the money is sent.
+ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_upi_check"
+    CHECK ("upi_id" IS NOT NULL OR ("payee_name" IS NOT NULL AND "status" NOT IN ('PAID', 'CLOSED')));

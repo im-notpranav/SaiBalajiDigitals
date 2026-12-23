@@ -6,12 +6,13 @@
  * Call `recomputeOrderStatus` at the end of every transaction that touches a store, a line
  * item or an invoice.
  *
- * The one exception is `Completed`, which an admin sets explicitly via closeOrder /
- * forceCloseOrder. Derivation never overwrites it.
+ * The exception is `Completed`: an admin sets it via closeOrder / forceCloseOrder, and an order
+ * with nothing to bill gets it by itself once installed (closeIfFree). Derivation never
+ * overwrites it; only a reopening does (order-reopen.ts).
  */
 
 import type { OrderStatus } from "@prisma/client";
-import { computeTotals } from "./order-totals";
+import { computeTotals, isConfirmedLoss } from "./order-totals";
 import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 import { applyAdvance } from "./order-payments";
 
@@ -78,6 +79,58 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
   return "BillingCompleted";
 }
 
+/** Every line approved as not billed, and nothing else to charge: Free of Cost, Under Warranty, Sample ... */
+const nothingToBill = (order: any) =>
+  order.items.length > 0 &&
+  order.items.every((i: any) => isConfirmedLoss(i)) &&
+  order.invoices.length === 0 &&
+  Math.abs(computeTotals(order.items, order.adjustments).total_amount) < EPSILON;
+
+const REMARK_NAME: Record<string, string> = {
+  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce", Other: "Other",
+};
+
+/**
+ * An installed order with nothing to bill closes by itself (owner, 2026-12-23): once the work is
+ * done, or at the approval if the work was done before it. Money on the order, an open request, or
+ * an admin's reopening holds it open.
+ */
+async function closeIfFree(tx: any, order: any): Promise<boolean> {
+  const [payments, changes, amounts] = await Promise.all([
+    tx.orderPayment.count({ where: { order_id: order.id } }),
+    tx.changeRequest.count({ where: { order_id: order.id, status: "PENDING" } }),
+    tx.orderAdjustment.count({ where: { order_id: order.id, status: "Requested" } }),
+  ]);
+  if (payments + changes + amounts > 0) return false;
+  const kinds = [...new Set(order.items.map((i: any) => i.remarks as string))] as string[];
+  const names = kinds.map((k) => REMARK_NAME[k] ?? k).join(", ");
+  const { count } = await tx.order.updateMany({
+    where: { id: order.id, status: { not: "Completed" } },
+    data: {
+      status: "Completed",
+      remarks: kinds.length === 1 ? kinds[0] : "Other",
+      remarks_other_text: `Nothing to bill (${names}). Closed by itself.`,
+      closed_auto: true,
+      closed_at: new Date(),
+      closed_by: null,
+      write_off_amount: 0,
+    },
+  });
+  if (count && order.created_by) {
+    await tx.notification.create({
+      data: {
+        user_id: order.created_by,
+        title: `${order.order_no} is closed`,
+        body: `Every line is ${names} and the work is done, so there is nothing to bill. Ask the admin if it must be reopened.`,
+        kind: "success",
+        order_id: order.id,
+        link: `order/${order.id}`,
+      },
+    });
+  }
+  return true;
+}
+
 /**
  * Reload the order, derive its status, and persist it if it moved. Returns the status the
  * order now has, so the caller can decide whether the transition is worth notifying about
@@ -109,8 +162,12 @@ export async function recomputeOrderStatus(tx: any, orderId: number): Promise<Or
       && order.stores.length && order.stores.every((s: any) => s.installed_at)) {
     await reviewPriorCashBills(tx, order);
   }
-  if (next !== order.status) {
-    await tx.order.update({ where: { id: orderId }, data: { status: next } });
+  const free = next === "Installed" && nothingToBill(order);
+  if (free && !order.hold_auto_close && (await closeIfFree(tx, order))) return "Completed";
+  // A reopened free order is held open only until something on it changes.
+  const release = order.hold_auto_close && !free && next !== "Completed";
+  if (next !== order.status || release) {
+    await tx.order.update({ where: { id: orderId }, data: { status: next, ...(release ? { hold_auto_close: false } : {}) } });
   }
   return next;
 }

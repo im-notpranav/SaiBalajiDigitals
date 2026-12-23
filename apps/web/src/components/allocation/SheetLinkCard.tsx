@@ -37,7 +37,7 @@ export function SheetLinkCard() {
   });
 
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Google Sheet (GS-WAS)</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         The team's sheet that Work Allocation shows as GS-WAS, for everyone in the app, field

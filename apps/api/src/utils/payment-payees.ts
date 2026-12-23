@@ -1,0 +1,81 @@
+import type { Prisma, Role } from "@prisma/client";
+import { normaliseUpi } from "./validators";
+
+/**
+ * Who a payment request is paid to (owner, 2026-12-23): the requester, or, when a CSM asks for
+ * someone else, the paster, helper or driver on the order (`payee_id`) or a typed name
+ * (`payee_name`). Their number fills itself in.
+ */
+
+type Db = Prisma.TransactionClient;
+export interface PayTo {
+  upi_method: "UPI_ID" | "MOBILE";
+  upi_id: string;
+}
+
+/**
+ * Where each person is paid: the mobile on their profile, else what they were last paid on.
+ * People with neither are left out, and the form asks.
+ */
+export async function defaultPayTo(db: Db, userIds: number[]): Promise<Map<number, PayTo>> {
+  const ids = [...new Set(userIds)];
+  const out = new Map<number, PayTo>();
+  if (!ids.length) return out;
+  const people = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, phone: true } });
+  for (const p of people) {
+    const mobile = p.phone ? normaliseUpi("MOBILE", p.phone) : null;
+    if (mobile?.ok) out.set(p.id, { upi_method: "MOBILE", upi_id: mobile.value });
+  }
+  const rest = ids.filter((id) => !out.has(id));
+  if (rest.length) {
+    const last = await db.paymentRequest.findMany({
+      where: {
+        upi_id: { not: null },
+        OR: [{ payee_id: { in: rest } }, { requested_by: { in: rest }, payee_id: null, payee_name: null }],
+      },
+      select: { requested_by: true, payee_id: true, upi_method: true, upi_id: true },
+      orderBy: { id: "desc" },
+      take: 500,
+    });
+    for (const r of last) {
+      const who = r.payee_id ?? r.requested_by;
+      if (!out.has(who)) out.set(who, { upi_method: r.upi_method, upi_id: r.upi_id! });
+    }
+  }
+  return out;
+}
+
+export interface OrderPerson {
+  id: number;
+  name: string;
+  slot_role: Role;
+  work_job_id: number;
+}
+
+/** The pasters, helpers and drivers on an order's jobs, each once, the latest job first. */
+export async function peopleOnOrders(db: Db, orderIds: number[]): Promise<Map<number, OrderPerson[]>> {
+  const out = new Map<number, OrderPerson[]>();
+  if (!orderIds.length) return out;
+  const rows = await db.workJobMember.findMany({
+    where: { job: { order_id: { in: orderIds }, status: { not: "CANCELLED" } }, user: { is_active: true, deleted_at: null } },
+    select: { slot_role: true, job_id: true, job: { select: { order_id: true } }, user: { select: { id: true, name: true } } },
+    orderBy: { job_id: "desc" },
+  });
+  for (const m of rows) {
+    const list = out.get(m.job.order_id!) ?? [];
+    if (!list.some((p) => p.id === m.user.id)) list.push({ id: m.user.id, name: m.user.name, slot_role: m.slot_role, work_job_id: m.job_id });
+    out.set(m.job.order_id!, list);
+  }
+  return out;
+}
+
+/** The requester and, when someone else is paid, that person: neither may approve or pay it. */
+export const partiesOf = (r: { requested_by: number; payee_id?: number | null }): number[] =>
+  r.payee_id && r.payee_id !== r.requested_by ? [r.requested_by, r.payee_id] : [r.requested_by];
+
+type Named = { requester: { name: string }; payee?: { name: string } | null; payee_name?: string | null };
+/** Who the money is for. */
+export const payeeName = (r: Named): string => r.payee?.name ?? r.payee_name ?? r.requester.name;
+/** "Ravi (asked by Anita)", or just "Anita" when it is for the one who asked. */
+export const payeeAndAsker = (r: Named): string =>
+  r.payee || r.payee_name ? `${payeeName(r)} (asked by ${r.requester.name})` : r.requester.name;

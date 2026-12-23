@@ -41,7 +41,7 @@ describe("borrowing a client for one order", () => {
     const ask = await as(borrower).post("/api/client-access").send({ client_id: client.id, reason: "Owner on leave" });
     expect(ask.status, JSON.stringify(ask.body)).toBe(201);
     expect((await as(borrower).post("/api/client-access").send({ client_id: client.id })).status).toBe(409);
-    expect(await prisma.notification.count({ where: { user_id: owner.id, link: "client-access" } })).toBeGreaterThan(0);
+    expect(await prisma.notification.count({ where: { user_id: owner.id, link: { startsWith: "client-access/" } } })).toBeGreaterThan(0);
 
     expect((await as(other).post(`/api/client-access/${ask.body.id}/approve`).send({})).status).toBe(403);
     const ok = await as(owner).post(`/api/client-access/${ask.body.id}/approve`).send({});

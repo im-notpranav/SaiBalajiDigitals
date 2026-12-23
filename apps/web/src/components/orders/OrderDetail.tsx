@@ -27,6 +27,11 @@ import { ChangeRequestsPanel } from "./RequestChange";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { Link } from "@tanstack/react-router";
 import { StoreCards } from "./StoreCards";
+import { OrderViewToggle, SimpleOrder, storeNo } from "./SimpleOrder";
+import { Size } from "@/components/common/Size";
+import { useOrderView } from "@/lib/use-order-view";
+import { startLine } from "@/api/machines";
+import { MachineParts } from "@/components/production/MachinePicker";
 import { useQueryClient } from "@tanstack/react-query";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -46,9 +51,18 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["order", order.id.toString()] });
 
   const isAdmin = userRole === "ADMIN";
-  /** The operator sees only their own lines here, and finishes them here (owner, 2026-12-22). */
+  const [view, setView] = useOrderView(userRole);
+  const simple = view === "simple";
+  /**
+   * The operator sees the whole order (owner, 2026-12-23) with their own lines marked, and starts
+   * and finishes only those here.
+   */
   const isOperator = userRole === "PRODUCTION" && order.status === "Active";
-  const mineLeft = isOperator ? (order.items ?? []).filter((i: OrderItem) => !isMineDone(i) && !i.is_flagged) : [];
+  const myLines: OrderItem[] = isOperator ? (order.items ?? []).filter((i: OrderItem) => i.mine) : [];
+  const mineLeft = myLines.filter((i) => !isMineDone(i) && !i.is_flagged);
+  /** Waiting on one of the operator's machines, for whoever starts it first. */
+  const canStart = (i: OrderItem) => isOperator && !!i.on_my_machine && !i.production_completed && !i.installed_at && (!i.mine || isMineDone(i));
+  const isMyLine = (i: OrderItem) => userRole === "PRODUCTION" && (!!i.mine || canStart(i));
   const isCreator = currentUserId != null && order.created_by === currentUserId;
   /**
    * Installation, store by store or line by line (owner, 2026-12-20): the order's CSM, the
@@ -85,6 +99,21 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       setIsSubmitting(false);
       refresh();
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+    }
+  };
+
+  const handleStart = async (item: OrderItem) => {
+    setIsSubmitting(true);
+    try {
+      await startLine(item.id!);
+      toast.success("Line is yours", { description: "Mark it complete when it is made." });
+    } catch (err: unknown) {
+      toast.error("Not started", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["machine-queue"] });
     }
   };
 
@@ -280,7 +309,12 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     const store = storeOf(item);
     return (
     <div className="flex items-center justify-end space-x-2">
-      {isOperator &&
+      {canStart(item) && (
+        <Button size="sm" variant="outline" disabled={isSubmitting || item.is_flagged} onClick={() => handleStart(item)}>
+          Start
+        </Button>
+      )}
+      {isOperator && item.mine && !canStart(item) &&
         (isMineDone(item) ? (
           <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
@@ -378,11 +412,17 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
    * The items, shared by the grouped and flat layouts: a stacked list on phones (nine
    * columns don't fit 375px) and the full table from `md` up.
    */
-  const ItemsTable = ({ items }: { items: OrderItem[] }) => (
+  const ItemsTable = ({ items, withStore }: { items: OrderItem[]; withStore?: boolean }) => (
     <>
       <ul className="divide-y md:hidden">
         {items?.map((item: OrderItem) => (
-          <li key={item.id} className="grid gap-1.5 px-1 py-3 text-sm">
+          <li key={item.id} className={cn("grid gap-1 px-1.5 py-2.5 text-sm", isMyLine(item) && "border-l-4 border-l-primary bg-primary/5")}>
+            {withStore && storeOf(item) && (
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <StoreNo store={storeOf(item)!} />
+                <span className="truncate text-muted-foreground">{storeOf(item)!.store_name}, {storeOf(item)!.location}</span>
+              </div>
+            )}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-muted-foreground">{item.s_no}. </span>
@@ -393,7 +433,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               )}
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-              <span>{item.width_inches} x {item.height_inches} in</span>
+              <Size w={item.width_inches} h={item.height_inches} unit="in" />
               <span>Qty {item.qty}</span>
               <span>{(item.total_sft || 0).toFixed(2)} sft</span>
               {hasFinancials && <span>@ ₹{item.rate}</span>}
@@ -407,25 +447,34 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       <div className="hidden md:block">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead className="w-12 text-center">#</TableHead>
+            <TableRow className="[&>th]:h-9 [&>th]:px-2">
+              {withStore && <TableHead className="whitespace-nowrap">Store No.</TableHead>}
+              {withStore && <TableHead>Store</TableHead>}
+              <TableHead className="w-10 text-center">#</TableHead>
               <TableHead>Media</TableHead>
-              <TableHead className="text-right">Size (in)</TableHead>
+              <TableHead className="whitespace-nowrap text-right">Size (in)</TableHead>
               <TableHead className="text-right">Qty</TableHead>
-              <TableHead className="text-right">Total Sft</TableHead>
+              <TableHead className="whitespace-nowrap text-right">Total Sft</TableHead>
               {hasFinancials && <TableHead className="text-right">Rate (₹)</TableHead>}
               {hasFinancials && <TableHead className="text-right">Amount (₹)</TableHead>}
               {showProduction && <TableHead>Production</TableHead>}
               <TableHead>Remarks / Flags</TableHead>
-              {userRole && userRole !== "DESIGNER" && <TableHead className="text-right">Actions</TableHead>}
+              {userRole && userRole !== "DESIGNER" && <TableHead className="sticky right-0 bg-card text-right">Actions</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {items?.map((item: OrderItem) => (
-              <TableRow key={item.id}>
+              <TableRow key={item.id} className={cn("[&>td]:px-2 [&>td]:py-1.5", isMyLine(item) && "bg-primary/5 shadow-[inset_4px_0_0_var(--primary)]")}>
+                {withStore && <TableCell>{storeOf(item) ? <StoreNo store={storeOf(item)!} /> : "—"}</TableCell>}
+                {withStore && (
+                  <TableCell className="min-w-32 max-w-48">
+                    <span className="block truncate font-medium" title={storeOf(item)?.store_name}>{storeOf(item)?.store_name ?? "—"}</span>
+                    <span className="block truncate text-xs text-muted-foreground" title={storeOf(item)?.location}>{storeOf(item)?.location}</span>
+                  </TableCell>
+                )}
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
-                <TableCell className="font-medium">{item.media}</TableCell>
-                <TableCell className="text-right">{item.width_inches} x {item.height_inches}</TableCell>
+                <TableCell className="min-w-36 font-medium">{item.media}</TableCell>
+                <TableCell className="text-right"><Size w={item.width_inches} h={item.height_inches} /></TableCell>
                 <TableCell className="text-right">{item.qty}</TableCell>
                 <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
                 {hasFinancials && <TableCell className="text-right">{item.rate}</TableCell>}
@@ -439,7 +488,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                   {remarksFor(item)}
                 </TableCell>
                 {userRole && userRole !== "DESIGNER" && (
-                  <TableCell className="text-right">
+                  // Stays in sight when a narrow screen scrolls the table sideways.
+                  <TableCell className="sticky right-0 bg-card text-right">
                     {actionsFor(item)}
                   </TableCell>
                 )}
@@ -537,9 +587,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   );
 
   return (
-    <div className="space-y-6">
-      {isOperator && (
-        <div className={cn("surface-panel flex flex-wrap items-center justify-between gap-3 p-4", lateEdge(order.date, mineLeft.length === 0))}>
+    <div className="space-y-4">
+      {isOperator && myLines.length > 0 && (
+        <div className={cn("surface-panel flex flex-wrap items-center justify-between gap-3 p-3 sm:px-4", lateEdge(order.date, mineLeft.length === 0))}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <AssignedAt at={orderAssignedAt(order, currentUserId)} />
             {mineLeft.length > 0 && <AgeBadge date={order.date} />}
@@ -547,11 +597,11 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           {mineLeft.length > 0 ? (
             <Button disabled={isSubmitting} onClick={() => completeMine(mineLeft)}>
               <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden />
-              {mineLeft.length === 1 ? "Mark Order Complete" : `Mark Order Complete (${mineLeft.length} items)`}
+              {mineLeft.length === 1 ? "Mark My Line Complete" : `Mark My ${mineLeft.length} Lines Complete`}
             </Button>
           ) : (
             <span className="text-sm font-medium text-success">
-              {(order.items ?? []).every(isMineDone) ? "Your work on this order is complete" : "Only flagged items are left"}
+              {myLines.every(isMineDone) ? "Your work on this order is complete" : "Only flagged items are left"}
             </span>
           )}
         </div>
@@ -574,18 +624,18 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       <motion.section
         initial={false}
         animate={{ opacity: 1, y: 0 }}
-        className="surface-panel p-4 sm:p-6"
+        className="surface-panel p-3 sm:p-4"
       >
         {/* Wraps on a narrow phone: the notes button and the stage badge drop under the title
             rather than squeezing it onto two lines beside them. */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Order Details</h2>
           <div className="flex flex-wrap items-center gap-2">
             <OrderNotesButton orderId={order.id} orderNo={order.order_no} count={order.notes_count} size="sm" />
             <OrderStageBadge order={order} />
           </div>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm lg:grid-cols-4 [&>div]:min-w-0 [&>div]:break-words">
           <div>
             <div className="text-xs text-muted-foreground uppercase">Order No</div>
             <div className="font-semibold">{order.order_no}</div>
@@ -635,13 +685,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             </div>
           )}
           {(order.design_path || userRole === "DESIGNER" || isAdmin) && userRole !== "ACCOUNTS" && (
-            <div className="sm:col-span-2 lg:col-span-4">
+            <div className="col-span-2 lg:col-span-4">
               <div className="mb-1 text-xs text-muted-foreground uppercase">Design files</div>
               {userRole === "DESIGNER" || isAdmin ? <DesignPathEditor order={order} /> : <DesignPath path={order.design_path} />}
             </div>
           )}
           {order.order_remark && (
-            <div className="sm:col-span-2 lg:col-span-4">
+            <div className="col-span-2 lg:col-span-4">
               <div className="text-xs text-muted-foreground uppercase">Order Remark</div>
               <div className="mt-1 whitespace-pre-wrap text-sm">{order.order_remark}</div>
             </div>
@@ -653,7 +703,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             </div>
           )}
           {order.remarks_other_text && (
-            <div className="sm:col-span-2 lg:col-span-4">
+            <div className="col-span-2 lg:col-span-4">
               <div className="text-xs text-muted-foreground uppercase">Custom Remarks</div>
               <div className="font-semibold text-muted-foreground mt-1 whitespace-pre-wrap">{order.remarks_other_text}</div>
             </div>
@@ -667,8 +717,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         transition={{ delay: 0.05 }}
         className="surface-panel p-0"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 p-6 pb-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{grouped ? "Stores" : "Line Items"}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{grouped && !simple ? "Stores" : "Line Items"}</h2>
           {showProduction && (
             <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${allProduced ? "bg-success/15 text-success" : "bg-info/15 text-info"}`}>
               {allProduced ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Factory className="h-3.5 w-3.5" />}
@@ -677,8 +727,16 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           )}
         </div>
 
-        {grouped ? (
+        {simple ? (
+          <SimpleOrder
+            items={order.items ?? []}
+            storeOf={storeOf}
+            toggle={<OrderViewToggle value={view} onChange={setView} />}
+            table={(rows) => <ItemsTable items={rows} withStore={stores.length > 0} />}
+          />
+        ) : grouped ? (
           <StoreCards
+            viewToggle={<OrderViewToggle value={view} onChange={setView} />}
             stores={stores}
             canInstall={canInstall}
             busy={isSubmitting}
@@ -689,7 +747,10 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             items={(store) => <ItemsTable items={store.items ?? []} />}
           />
         ) : (
-          <ItemsTable items={order.items ?? []} />
+          <>
+            <div className="flex px-3 pb-2 sm:px-4"><OrderViewToggle value={view} onChange={setView} /></div>
+            <ItemsTable items={order.items ?? []} />
+          </>
         )}
 
         {hasFinancials && (
@@ -697,7 +758,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         )}
 
         {hasFinancials && order.total_amount !== undefined && (
-          <div className="bg-muted/30 p-6 flex flex-wrap justify-end gap-8">
+          <div className="bg-muted/30 px-4 py-3 flex flex-wrap justify-end gap-x-8 gap-y-3">
             {order.loss_amount ? (
               <div className="text-right">
                 <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Loss (written off)</div>
@@ -716,7 +777,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               <div className="text-xs text-muted-foreground uppercase tracking-wider mb-1">
                 {order.loss_amount || order.adjustment_amount ? "Billable Total" : "Total Order Value"}
               </div>
-              <div className="text-3xl font-bold text-primary">{inr(order.total_amount)}</div>
+              <div className="text-2xl font-bold text-primary">{inr(order.total_amount)}</div>
             </div>
           </div>
         )}
@@ -743,7 +804,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           initial={false}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
-          className="surface-panel p-4 sm:p-6"
+          className="surface-panel p-3 sm:p-4"
         >
           {actions}
         </motion.section>
@@ -843,9 +904,14 @@ function PoDialog({
   );
 }
 
+const StoreNo = ({ store }: { store: OrderStore }) => (
+  <span className="whitespace-nowrap rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-xs font-semibold text-primary">{storeNo(store)}</span>
+);
+
 function ProductionCell({ item }: { item: OrderItem }) {
   const assignments = item.assignments ?? [];
   if (assignments.length === 0) {
+    if (item.parts?.length) return <MachineParts parts={item.parts} />;
     return <span className="text-xs text-muted-foreground">{item.machine && !item.returned_at ? `Queued on ${item.machine.name}` : "—"}</span>;
   }
   return (
@@ -859,6 +925,7 @@ function ProductionCell({ item }: { item: OrderItem }) {
           {assignments.filter((a) => a.completed).length} of {assignments.length} operators done
         </span>
       )}
+      <MachineParts parts={item.parts} />
       <div className="flex flex-wrap gap-1">
         {assignments.map((a) => (
           <span
@@ -943,10 +1010,8 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
 
   const save = (r: string | null) => {
     const payload: ItemRemarkPayload = { remarks: r, decision_note: note.trim() || null };
-    if (r && remarkNeedsReason(r)) {
-      if (!reason.trim()) return toast.error("A reason is required.");
-      payload.remarks_other_text = reason.trim();
-    }
+    if (r && remarkNeedsReason(r) && !reason.trim()) return toast.error("A reason is required.");
+    if (r) payload.remarks_other_text = reason.trim() || null;
     if (isAmountRemark(r)) {
       const amount = figureOf(r as "ExtraAmount" | "LessAmount", base, figure, mode);
       if (!(amount > 0)) return toast.error("Enter the amount.");
@@ -986,7 +1051,8 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
           {isProposed && (
             <div className="rounded-md bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
               The CSM asked for <strong>{remarkLabel(item.remarks)}</strong>
-              {isAmountRemark(item.remarks) && <> of <strong>{inr(Number(item.adjustment_amount) || 0)}</strong></>}.
+              {isAmountRemark(item.remarks) && <> of <strong>{inr(Number(item.adjustment_amount) || 0)}</strong></>}
+              {item.remarks_other_text && <> because: <strong className="whitespace-pre-wrap">{item.remarks_other_text}</strong></>}.
               Approve it as it is, change it, or reject it. The line is billed at {inr(base)} until you decide.
             </div>
           )}
@@ -1020,9 +1086,9 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
               idPrefix={`remark-${item.id}`}
             />
           )}
-          {remarkNeedsReason(picked) && (
+          {picked && (
             <div className="space-y-2">
-              <Label htmlFor={`remark-${item.id}-reason`}>Reason *</Label>
+              <Label htmlFor={`remark-${item.id}-reason`}>{remarkNeedsReason(picked) ? "Reason *" : "Reason"}</Label>
               <Textarea id={`remark-${item.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why" />
             </div>
           )}

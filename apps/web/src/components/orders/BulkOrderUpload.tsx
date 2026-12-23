@@ -170,8 +170,8 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   };
 
   return (
-    <div className="space-y-6">
-      <section className="surface-panel p-6">
+    <div className="space-y-4">
+      <section className="surface-panel p-4">
         <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">How it works</h3>
         <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
           <li>One row is one item. Each <strong>Client Name</strong> becomes one order.</li>

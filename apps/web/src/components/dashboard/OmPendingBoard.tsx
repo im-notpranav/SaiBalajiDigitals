@@ -140,7 +140,7 @@ export function OmPendingBoard() {
   if (!data) return null;
 
   return (
-    <section className="surface-panel p-4 sm:p-5" aria-labelledby="pending-orders">
+    <section className="surface-panel p-3 sm:p-4" aria-labelledby="pending-orders">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="pending-orders" className="text-base font-semibold">
           Pending orders

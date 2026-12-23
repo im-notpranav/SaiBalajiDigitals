@@ -201,7 +201,7 @@ async function openWorkOf(id: number, withOrders = false): Promise<string[]> {
         OR: [{ members: { some: { user_id: id } } }, { csm_user_id: id }],
       },
     }),
-    prisma.paymentRequest.count({ where: { requested_by: id, status: { in: OPEN_PAYMENT_STATUSES } } }),
+    prisma.paymentRequest.count({ where: { OR: [{ requested_by: id }, { payee_id: id }], status: { in: OPEN_PAYMENT_STATUSES } } }),
     prisma.leaveRecord.count({ where: { user_id: id, status: "PENDING", cancelled_at: null } }),
     withOrders ? prisma.order.count({ where: { created_by: id, status: { in: OPEN_STATUSES } } }) : 0,
   ]);

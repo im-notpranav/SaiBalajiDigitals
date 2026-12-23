@@ -262,8 +262,8 @@ function ComparePage() {
             </div>
             <p className="whitespace-pre-wrap text-sm">{row.summary}</p>
             {row.reason && row.kind !== "OTHER" && (
-              <p className="text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">Reason:</span> {row.reason}
+              <p className="whitespace-pre-wrap rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+                <span className="font-semibold">Reason{row.requester ? ` from ${row.requester.name}` : ""}:</span> {row.reason}
               </p>
             )}
             {row.decided_at && (
@@ -435,7 +435,7 @@ function StoreTable({ store, onlyChanges }: { store: DiffStore; onlyChanges: boo
                 const base = (l.now ?? l.after)!;
                 // Only a saved line that changes shows old beside new; a new line is all new.
                 const next = <K extends keyof Figures>(k: K) => (l.now && l.after && l.after[k] !== l.now[k] ? l.after[k] : undefined);
-                const size = (f: Figures) => `${f.width}×${f.height}`;
+                const size = (f: Figures) => `${f.width} × ${f.height}`;
                 const nextSize = l.now && l.after && size(l.after) !== size(l.now) ? size(l.after) : undefined;
                 return (
                   <tr key={l.key} className={cn("border-b border-l-4 last:border-b-0", ROW_TONE[l.state], ROW_MARK[l.state])}>
@@ -448,7 +448,7 @@ function StoreTable({ store, onlyChanges }: { store: DiffStore; onlyChanges: boo
                       {l.state === "new" && <span className="ml-2 text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">new</span>}
                       {l.note && <div className="text-[11px] text-muted-foreground">{l.note}</div>}
                     </td>
-                    <td className="px-2 py-1.5 text-right align-top tabular-nums">
+                    <td className="px-2 py-1.5 text-right align-top whitespace-nowrap tabular-nums">
                       <Changed now={size(base)} after={nextSize} />
                     </td>
                     <td className="px-2 py-1.5 text-right align-top tabular-nums">

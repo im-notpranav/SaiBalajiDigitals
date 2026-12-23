@@ -42,6 +42,18 @@ export interface AuthUser {
   initials: string;
 }
 
+/** One machine's part of a line that several machines work on. */
+export interface OrderItemPart {
+  machine_id: number;
+  assigned_at: string;
+  started_at: string | null;
+  started_by: number | null;
+  completed_at: string | null;
+  returned_at: string | null;
+  machine: { id: number; name: string };
+  starter: { id: number; name: string } | null;
+}
+
 export interface OrderItem {
   id?: number;
   s_no?: number;
@@ -88,6 +100,11 @@ export interface OrderItem {
   machine_id?: number | null;
   machine?: { id: number; name: string } | null;
   machine_assigned_at?: string | null;
+  /** Every machine, when the line is on more than one at once (2026-12-23); empty otherwise. */
+  parts?: OrderItemPart[];
+  /** Operator's view of an order: a line they are on, and one that is on their machines. */
+  mine?: boolean;
+  on_my_machine?: boolean;
 }
 
 /** One physical store within an order, with its own items, PO, installation and invoice. */

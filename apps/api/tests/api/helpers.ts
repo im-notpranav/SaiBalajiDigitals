@@ -10,6 +10,12 @@ let seq = 0;
 /** Unique per run and per call, so files sharing the test database never collide. */
 export const uniq = (prefix: string) => `${prefix}${Date.now().toString(36)}${++seq}`;
 
+/** The bill photo a "No need to submit details" request carries: a tiny JPEG, different each time. */
+export const testBill = () => ({
+  name: "bill.jpg",
+  data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(uniq("bill-photo-"))]).toString("base64"),
+});
+
 export async function makeUser(role: Role, over: { is_super_admin?: boolean; is_active?: boolean } = {}) {
   // Usernames are stored in capitals (CHECK user_username_upper).
   const username = uniq(role.slice(0, 6)).toUpperCase();

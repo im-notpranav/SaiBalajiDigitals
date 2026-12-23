@@ -105,7 +105,7 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
 
   const orderPath = admin ? "/admin/orders/$id" : "/employee/orders/$id";
   const card = (r: LumpSumRequest) => (
-    <div key={r.id} className="surface-panel grid gap-1 p-4">
+    <div key={r.id} data-focus={r.id} className="surface-panel grid gap-1 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold"><ClientName name={r.client_name} /></span>

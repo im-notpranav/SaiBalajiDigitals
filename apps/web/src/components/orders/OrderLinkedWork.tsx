@@ -64,7 +64,7 @@ export function OrderLinkedWork({
 
   return (
     <div className={showPayments ? "grid gap-4 lg:grid-cols-2" : "grid gap-4"}>
-      <section id="field-work" className="surface-panel min-w-0 scroll-mt-20 p-4 sm:p-5">
+      <section id="field-work" className="surface-panel min-w-0 scroll-mt-20 p-3 sm:p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <HardHat className="h-4 w-4 text-primary" /> Field work
@@ -132,7 +132,7 @@ export function OrderLinkedWork({
       </section>
 
       {showPayments && (
-        <section className="surface-panel min-w-0 p-4 sm:p-5">
+        <section className="surface-panel min-w-0 p-3 sm:p-4">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
             <Wallet className="h-4 w-4 text-primary" /> Payment requests
             <span className="text-xs font-normal text-muted-foreground">{payments.length}</span>
@@ -157,7 +157,7 @@ export function OrderLinkedWork({
                       <PaymentStatusBadge status={r.status} />
                     </div>
                     <div className="break-words text-sm">{r.purpose}</div>
-                    <div className="truncate text-xs text-muted-foreground">{r.requester.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">{r.payee?.name ?? r.requester.name}</div>
                   </button>
                 </li>
               ))}

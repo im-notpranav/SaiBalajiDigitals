@@ -107,7 +107,7 @@ async function sendAfterSubmit(id: number) {
   // The client's CSM, or for a client with none (CSM "Sai Balaji Digitals") the Admin picked in Settings.
   const owner = r.client?.csm_user_id ?? (await houseAdmin())?.id ?? null;
   if (owner && owner !== r.created_by) {
-    await notifyUser(owner, "New Recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, "recces").catch(
+    await notifyUser(owner, "New Recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, `recces/${id}`).catch(
       () => {},
     );
   }

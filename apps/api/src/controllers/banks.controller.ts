@@ -71,7 +71,7 @@ export const createBank = async (req: Request, res: Response) => {
         include,
       }),
     );
-    if (!admin) await notifyRole("ADMIN", "New bank to approve", `${actor.name} added ${bank.short_name}. It can be used once you approve it.`, "info", null, "banks").catch(() => {});
+    if (!admin) await notifyRole("ADMIN", "New bank to approve", `${actor.name} added ${bank.short_name}. It can be used once you approve it.`, "info", null, `banks/${bank.id}`).catch(() => {});
     return res.status(201).json({ bank: admin ? full(bank) : short(bank) });
   } catch (err) {
     return failed(res, err);
@@ -116,7 +116,7 @@ const move = (from: BankAccount["status"][], to: BankAccount["status"]) => async
         to === "ACTIVE" ? `${bank.short_name} can now be picked when you approve a payment.` : `${bank.short_name}: ${reason}`,
         to === "ACTIVE" ? "success" : "warning",
         null,
-        "banks",
+        `banks/${bank.id}`,
       ).catch(() => {});
     }
     return res.json({ bank: full(bank) });

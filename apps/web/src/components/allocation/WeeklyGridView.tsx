@@ -546,7 +546,7 @@ function DayPanel({
   const freeRoles = role === "ALL" ? ROLES : [role];
 
   return (
-    <section className="surface-panel p-4 sm:p-5" aria-labelledby="day-title">
+    <section className="surface-panel p-3 sm:p-4" aria-labelledby="day-title">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="day-title" className="text-lg font-semibold">
@@ -695,7 +695,7 @@ function FieldDayPanel({
   const waiting = loading || i < 0;
 
   return (
-    <section className="surface-panel p-4 sm:p-5" aria-labelledby="day-title">
+    <section className="surface-panel p-3 sm:p-4" aria-labelledby="day-title">
       <div className="mb-4 min-w-0">
         <h2 id="day-title" className="text-lg font-semibold">
           {fmt(date, { weekday: "long", day: "numeric", month: "long" })}

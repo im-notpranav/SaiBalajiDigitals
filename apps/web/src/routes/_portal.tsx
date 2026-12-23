@@ -1,3 +1,4 @@
+import { FocusTarget } from "@/components/notifications/FocusTarget";
 import { createFileRoute, Outlet, useNavigate, useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { FieldTabBar, PreloadNavPages, Sidebar, isFieldRole } from "@/components/layout/Sidebar";
@@ -133,6 +134,7 @@ function PortalLayout() {
           >
             {!sheet && <PushBanner placement="app" />}
             {!field && <OldFyBanner />}
+            <FocusTarget />
             <Outlet />
           </div>
         </main>

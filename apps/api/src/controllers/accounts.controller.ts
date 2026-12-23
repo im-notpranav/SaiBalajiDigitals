@@ -371,7 +371,7 @@ export const askForBills = async (req: Request, res: Response) => {
         });
         if (!count) { out.skipped_recent++; continue; }
         await prisma.billRequest.updateMany({ where: { id: open.id }, data: { reminded_at: now, remind_count: { increment: 1 } } });
-        await notifyUser(o.creator.id, `Reminder: bill needed for ${o.order_no}`, `${user.name} (Accounts) is waiting for the bill of ${o.order_no} (${o.client_name}).`, "warning", o.id, "bill-requests");
+        await notifyUser(o.creator.id, `Reminder: bill needed for ${o.order_no}`, `${user.name} (Accounts) is waiting for the bill of ${o.order_no} (${o.client_name}).`, "warning", o.id, `bill-requests/open/${o.id}`);
         out.reminded++;
         continue;
       }
@@ -387,7 +387,7 @@ export const askForBills = async (req: Request, res: Response) => {
         if (err?.code === "P2002") { out.skipped_recent++; continue; }
         throw err;
       }
-      await notifyUser(o.creator.id, `Bill needed for ${o.order_no}`, `${user.name} (Accounts) asks for the bill of ${o.order_no} (${o.client_name}).${note ? ` Note: ${note}` : ""}`, "warning", o.id, "bill-requests");
+      await notifyUser(o.creator.id, `Bill needed for ${o.order_no}`, `${user.name} (Accounts) asks for the bill of ${o.order_no} (${o.client_name}).${note ? ` Note: ${note}` : ""}`, "warning", o.id, `bill-requests/open/${o.id}`);
       out.asked++;
     }
     return res.status(201).json(out);
@@ -433,7 +433,7 @@ export const remindCsms = async (req: Request, res: Response) => {
         `${req.user!.name} (Accounts) is waiting for ${listBills(bills.map((b) => b.order))}. Send ${n === 1 ? "it" : "them"}, or say when ${n === 1 ? "it" : "they"} will come.`,
         "warning",
         n === 1 ? bills[0].order_id : null,
-        "bill-requests",
+        n === 1 ? `bill-requests/open/${bills[0].order_id}` : "bill-requests",
       );
       await prisma.billRequest.updateMany({ where: { id: { in: bills.map((b) => b.id) } }, data: { reminded_at: now, remind_count: { increment: 1 } } });
       out.reminded += n;
@@ -468,7 +468,7 @@ export const promiseBill = async (req: Request, res: Response) => {
       if (!count) throw new HttpError(409, "This bill was already sent, or is no longer needed.");
     });
     const on = new Date(`${expected_on}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-    await notifyRole("ACCOUNTS", `Bill for ${r.order.order_no} expected ${on}`, `${user.name}: ${reason} (${r.order.client_name})`, "info", r.order_id, "bill-requests/open").catch(() => {});
+    await notifyRole("ACCOUNTS", `Bill for ${r.order.order_no} expected ${on}`, `${user.name}: ${reason} (${r.order.client_name})`, "info", r.order_id, `bill-requests/open/${r.order_id}`).catch(() => {});
     return res.json({ ok: true });
   } catch (err) {
     return fail(res, err, "promiseBill");
@@ -597,7 +597,7 @@ export const submitBill = async (req: Request, res: Response) => {
       });
       if (!count) throw new HttpError(409, "This bill was already sent.");
     });
-    await notifyRole("ACCOUNTS", `Bill to confirm: ${r.order.order_no}`, `${user.name} sent bill ${b.invoice_no} for ${inr(b.bill_amount)} (${r.order.client_name}).`, "info", r.order_id, "bill-requests").catch(() => {});
+    await notifyRole("ACCOUNTS", `Bill to confirm: ${r.order.order_no}`, `${user.name} sent bill ${b.invoice_no} for ${inr(b.bill_amount)} (${r.order.client_name}).`, "info", r.order_id, `bill-requests/submitted/${r.order_id}`).catch(() => {});
     return res.json({ ok: true });
   } catch (err) {
     return fail(res, err, "submitBill");
@@ -655,7 +655,7 @@ export const settleBillRequest = (to: "RETURNED" | "CANCELLED") => async (req: R
         to === "RETURNED" ? `${user.name}: ${reason}` : `${user.name} withdrew the request.`,
         to === "RETURNED" ? "warning" : "info",
         r.order_id,
-        "bill-requests",
+        `bill-requests/open/${r.order_id}`,
       ).catch(() => {});
     return res.json({ ok: true });
   } catch (err) {

@@ -81,7 +81,7 @@ function SettingsPage() {
       <PageHeader title="System Configuration" description="Order numbers and reference data." crumbs={[{ label: "Setup" }, { label: "Settings" }]} />
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="surface-panel p-6">
+        <div className="surface-panel p-4">
           <h3 className="mb-4 text-sm font-semibold">Order Number Sequence</h3>
           <div className="grid gap-3">
             <div><Label htmlFor="seq-prefix">Current prefix</Label><Input id="seq-prefix" readOnly value={seq ? `ORD${seq.year_code}` : ""} className="mt-1.5 font-mono" /></div>
@@ -147,7 +147,7 @@ function SettingsPage() {
           </div>
         </div>
 
-        <div className="surface-panel p-6">
+        <div className="surface-panel p-4">
           <h3 className="mb-4 text-sm font-semibold">Reference data</h3>
           <div className="space-y-4">
             <div>
@@ -207,7 +207,7 @@ function DelayLimitsCard() {
     onError: (err) => toast.error(friendlyError(err, "Could not save")),
   });
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Stage delay limits</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         Calendar days an order may spend in each stage. Reports → Delay shows an order red in a stage it stayed in longer.
@@ -273,7 +273,7 @@ function PaymentOverdueCard() {
   });
 
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Payment request overdue limit</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         Each thing a request waits on (Admin approval, Cost Control review, a returned request, payment,
@@ -340,7 +340,7 @@ function PaymentThresholdCard() {
   });
 
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Admin review limit for payment requests</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         A request that needs details submitted normally goes straight to Cost Control. Above this

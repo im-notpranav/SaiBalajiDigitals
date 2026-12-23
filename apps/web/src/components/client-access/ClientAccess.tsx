@@ -72,7 +72,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
   const { className: openClass, ...open } = rowOpen(side === "decide" && !self && a.status === "PENDING" && (() => setReviewing(true)));
 
   return (
-    <li {...open} className={cn("flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3 last:border-0", openClass && "transition-colors hover:bg-muted/40", openClass)}>
+    <li data-focus={a.id} {...open} className={cn("flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3 last:border-0", openClass && "transition-colors hover:bg-muted/40", openClass)}>
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm font-medium">
           <ClientName name={a.client.name} />
@@ -239,7 +239,7 @@ export function CsmClientAccess() {
   if (isLoading || !data) return <LoadingState label="Loading…" />;
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <div className="space-y-6">
+      <div className="space-y-4">
         <Section title="Asked of you" hint="Other CSMs asking for one order on your clients.">
           {data.asked_of_me.length === 0 ? (
             <p className="p-6 text-center text-sm text-muted-foreground">Nobody has asked for your clients.</p>
@@ -248,7 +248,7 @@ export function CsmClientAccess() {
           )}
         </Section>
       </div>
-      <div className="space-y-6">
+      <div className="space-y-4">
         <AskForm />
         <Section title="Your asks">
           {data.my_asks.length === 0 ? (
@@ -267,7 +267,7 @@ export function AdminClientAccess() {
   const { data, isLoading } = useQuery({ queryKey: KEY, queryFn: fetchClientAccess });
   if (isLoading || !data) return <LoadingState label="Loading…" />;
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {data.asked_of_me.length === 0 ? (
         <EmptyState icon={KeyRound} title="No ask is waiting" description="CSMs asking for one order on another CSM's client show here." />
       ) : (

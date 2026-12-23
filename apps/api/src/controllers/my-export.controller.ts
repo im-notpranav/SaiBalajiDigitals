@@ -53,7 +53,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
         orderBy: { work_date: "asc" },
       }),
       prisma.paymentRequest.findMany({
-        where: { requested_by: user.id, created_at: { gte: from, lt: end } },
+        where: { OR: [{ requested_by: user.id }, { payee_id: user.id }], created_at: { gte: from, lt: end } },
         select: {
           request_no: true,
           created_at: true,

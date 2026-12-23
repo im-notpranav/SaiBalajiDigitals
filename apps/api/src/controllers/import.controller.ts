@@ -48,7 +48,7 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
-    const { orders, held, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma));
+    const { orders, held, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN");
     if (fileError) return res.status(400).json({ message: fileError });
     const numbers = await previewOrderNumbers(orders.length);
     // Each client's CSM: an admin's screen picks them by default; a CSM sees a client that is not theirs.
@@ -118,6 +118,10 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       if (notTheirs) return res.status(isAdmin ? 400 : 403).json({ message: notTheirs });
     }
 
+    if (!isAdmin && parsed.data.orders.some((o) => o.stores.some((s) => s.items.some((i) => i.remarks && (i.remarks_other_text ?? "").length < 3)))) {
+      return res.status(400).json({ message: "Write the Reason beside every remark. The admin reads it to approve." });
+    }
+
     // A CSM's sheet: a client on hold stops the upload. An allowed exception covers one order;
     // the admin's release covers as many orders as it has left (any number when date-only).
     const spend = new Map<string, HoldPass>();
@@ -176,7 +180,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
                 ...(it.remarks
                   ? {
                       remarks: it.remarks,
-                      remarks_other_text: it.remarks === "Other" ? it.remarks_other_text ?? null : null,
+                      remarks_other_text: it.remarks_other_text || null,
                       remarks_set_at: new Date(),
                       remarks_set_by: user.id,
                       remarks_confirmed: isAdmin,
@@ -211,7 +215,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
       await notifyRole("PRODUCTION", `New order ${o.order_no} created`, `Client: ${o.client_name}`, "info", o.id);
       if (!isAdmin && o.remarks > 0) {
-        await notifyRole("ADMIN", `Loss remark proposed on ${o.order_no}`, `${user.name} marked ${o.remarks} line${o.remarks === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${o.remarks === 1 ? "it" : "them"} off.`, "warning", o.id);
+        await notifyRole("ADMIN", `Loss remark proposed on ${o.order_no}`, `${user.name} marked ${o.remarks} line${o.remarks === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${o.remarks === 1 ? "it" : "them"} off.`, "warning", o.id, `review/order/${o.id}`);
       }
       if (o.created_by !== user.id) {
         await notifyUser(o.created_by, `New order ${o.order_no} for you`, `Client: ${o.client_name}. Uploaded by ${user.username}.`, "info", o.id).catch(() => {});

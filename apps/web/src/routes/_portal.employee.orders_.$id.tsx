@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrderDetail } from "@/components/orders/OrderDetail";
-import { fetchOrder, markOrderInstalled, getFollowUps, createFollowUp } from "@/api/orders";
+import { fetchOrder, markStoresInstalled, getFollowUps, createFollowUp } from "@/api/orders";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Store, PackageCheck, CheckCircle2, MessageSquarePlus, Clock, Pencil, Plus } from "lucide-react";
@@ -15,6 +15,7 @@ import type { OrderItem } from "@sb-oms/shared-types";
 import { billingRollup, installedAt } from "@/lib/stores";
 import { friendlyError } from "@/lib/friendly-error";
 import { RequestChangeButton } from "@/components/orders/RequestChange";
+import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 
 /** Statuses the edit page opens for (header always; line items only while Active or Installed). */
 const EDITABLE = ["Active", "Installed", "BillingCompleted", "Pending"];
@@ -38,7 +39,11 @@ function OrderDetailEmployee() {
   });
 
   const installMutation = useMutation({
-    mutationFn: () => markOrderInstalled(Number(id)),
+    mutationFn: async () => {
+      const stores: { id: number; installed_at?: string | null }[] = data?.order?.stores ?? [];
+      const { installed, skipped } = await markStoresInstalled(Number(id), stores.filter((s) => !s.installed_at).map((s) => s.id));
+      if (!installed) throw new Error(skipped.map((s) => s.reason).join(" ") || "Nothing is left to install.");
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["order", id] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -92,7 +97,7 @@ function OrderDetailEmployee() {
 
   const actions =
     order.status === "Installed" ? (
-      <div className="rounded-xl border border-success/30 bg-success/5 p-6 text-sm">
+      <div className="rounded-xl border border-success/30 bg-success/5 p-4 text-sm">
         <div className="flex items-center gap-2 font-semibold text-success">
           <CheckCircle2 className="h-5 w-5" /> Installation confirmed
         </div>
@@ -101,7 +106,7 @@ function OrderDetailEmployee() {
         </p>
       </div>
     ) : canInstall ? (
-      <div className="rounded-xl border border-primary/30 bg-primary/5 p-6">
+      <div className="rounded-xl border border-primary/30 bg-primary/5 p-4">
         <h3 className="mb-1 text-lg font-semibold flex items-center gap-2">
           <PackageCheck className="h-5 w-5 text-primary" /> Confirm Installation
         </h3>
@@ -114,18 +119,18 @@ function OrderDetailEmployee() {
         </Button>
       </div>
     ) : hasProduction && order.status === "Active" && storeCount > 1 ? (
-      <div className="rounded-xl border bg-muted/30 p-6 text-sm text-muted-foreground">
+      <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
         This order covers {storeCount} stores. Tick the installed ones above and mark them together.
         Accounts is told once the last store is installed.
       </div>
     ) : hasProduction && order.status === "Active" ? (
-      <div className="rounded-xl border bg-muted/30 p-6 text-sm text-muted-foreground">
+      <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
         Installation can be confirmed once all assigned items are produced.
       </div>
     ) : null;
 
   const followUpSection = billingRollup(order).billing_completed_at ? (
-    <div className="rounded-xl border bg-card p-6">
+    <div className="rounded-xl border bg-card p-4">
       <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold">
         <MessageSquarePlus className="h-4 w-4 text-primary" /> Payment Follow-Up Notes
       </h3>
@@ -205,6 +210,8 @@ function OrderDetailEmployee() {
               </Button>
               )}
             </div>
+          ) : order.created_by === user?.id ? (
+            <ReopenOrderButton order={order as any} ask />
           ) : undefined
         }
       />

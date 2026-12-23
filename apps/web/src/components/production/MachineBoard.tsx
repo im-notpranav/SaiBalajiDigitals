@@ -4,9 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNowStrict } from "date-fns";
 import { AlertTriangle, CheckCircle2, Cog, Hourglass, Layers, PlayCircle, Unplug } from "lucide-react";
 import { toast } from "sonner";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { MachineParts, MachinePicker, machineIdsOf } from "@/components/production/MachinePicker";
 import { CsmTag } from "@/components/orders/CsmTag";
-import { ageDays, ageTone, changeLineMachine, fetchMachineBoard, lineSize, type Machine, type MachineLine } from "@/api/machines";
+import { ageDays, ageTone, changeLineMachines, fetchMachineBoard, lineSize, type Machine, type MachineLine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
@@ -16,17 +16,18 @@ const SHOWN = 6;
 /**
  * The Production Manager's machine board: one lane per machine with what waits and what runs,
  * and a "needs you" lane for rejected lines and lines with no machine. Any line can be moved to
- * another machine from here; its unfinished work leaves the operator and queues there.
+ * other machines from here; unfinished work on a machine it leaves goes back to the queue. A line
+ * on several machines shows in each one's lane.
  */
 export function MachineBoard() {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ["machine-board"], queryFn: fetchMachineBoard, refetchInterval: 30_000 });
   const move = useMutation({
-    mutationFn: (v: { id: number; machine_id: number }) => changeLineMachine(v.id, v.machine_id),
+    mutationFn: (v: { id: number; machine_ids: number[] }) => changeLineMachines(v.id, v.machine_ids),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["machine-board"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
-      toast.success("Line moved", { description: "It now waits in that machine's queue." });
+      toast.success("Machines saved", { description: "The line waits in the queue of each new machine." });
     },
     onError: (e) => toast.error("Not moved", { description: friendlyError(e) }),
   });
@@ -35,14 +36,21 @@ export function MachineBoard() {
     if (!data) return null;
     const open = data.lines.filter((l) => !l.production_completed);
     const running = (l: MachineLine) => l.assignments.some((a) => !a.completed);
-    const rejected = open.filter((l) => l.returned_at && !running(l));
+    // On a line with several machines, one that sent it back needs an answer while the rest carry on.
+    const rejected = open.filter((l) => l.returned_at && (l.parts.length > 0 || !running(l)));
+    const waitsOn = (l: MachineLine, id: number) =>
+      l.parts.length
+        ? l.parts.some((p) => p.machine_id === id && !p.started_at && !p.completed_at && !p.returned_at)
+        : l.machine_id === id && !l.returned_at && l.assignments.length === 0;
+    const runsOn = (l: MachineLine, id: number) =>
+      l.parts.length ? l.parts.some((p) => p.machine_id === id && !!p.started_at && !p.completed_at) : l.machine_id === id && running(l);
     const unrouted = open.filter((l) => !l.machine_id && !l.returned_at && l.assignments.length === 0);
     const lanes: Lane[] = data.machines.map((m) => ({
       key: String(m.id),
       title: m.name,
       machine: m,
-      queued: open.filter((l) => l.machine_id === m.id && !l.returned_at && l.assignments.length === 0),
-      running: open.filter((l) => l.machine_id === m.id && running(l)),
+      queued: open.filter((l) => waitsOn(l, m.id)),
+      running: open.filter((l) => runsOn(l, m.id)),
     }));
     // Lines a team was given straight away, with no machine: shown so nothing running hides.
     const teamOnly = open.filter((l) => !l.machine_id && running(l));
@@ -54,7 +62,7 @@ export function MachineBoard() {
       unrouted,
       teamOnly,
       load,
-      waiting: lanes.reduce((s, l) => s + l.queued.length, 0),
+      waiting: new Set(lanes.flatMap((l) => l.queued.map((x) => x.id))).size,
       runningCount: open.filter(running).length,
     };
   }, [data]);
@@ -62,18 +70,14 @@ export function MachineBoard() {
   if (isLoading || !data || !view) return null;
 
   const machineSelect = (l: MachineLine) => (
-    <Select value={l.machine_id ? String(l.machine_id) : ""} onValueChange={(v) => move.mutate({ id: l.id, machine_id: Number(v) })}>
-      <SelectTrigger aria-label={`Machine for ${l.media} on ${l.order.order_no}`} className="h-7 w-[118px] text-[11px]">
-        <SelectValue placeholder="Machine" />
-      </SelectTrigger>
-      <SelectContent>
-        {data.machines.map((m) => (
-          <SelectItem key={m.id} value={String(m.id)}>
-            {m.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <MachinePicker
+      machines={data.machines}
+      value={machineIdsOf(l)}
+      onPick={(machine_ids) => move.mutate({ id: l.id, machine_ids })}
+      disabled={move.isPending}
+      label={`Machines for ${l.media} on ${l.order.order_no}`}
+      className="h-7 w-[132px] shrink-0 px-2 text-[11px] md:h-7"
+    />
   );
 
   const stats = [
@@ -181,8 +185,9 @@ function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
         <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", ageTone(days))}>{days}d</span>
       </div>
       <div className="truncate" title={`${l.media} · ${l.order.client_name}`}>
-        <span className="font-medium">{l.media}</span> <span className="text-muted-foreground">{lineSize(l)}</span>
+        <span className="font-medium">{l.media}</span> <span className="whitespace-nowrap text-muted-foreground">{lineSize(l)}</span>
       </div>
+      <MachineParts parts={l.parts} />
       <div className="flex items-center justify-between gap-2 text-muted-foreground">
         <span className="flex min-w-0 items-center gap-1 truncate">
           <CsmTag id={l.order.created_by} name={l.order.creator_name} compact />

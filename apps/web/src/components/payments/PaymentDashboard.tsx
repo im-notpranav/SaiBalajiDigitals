@@ -110,7 +110,7 @@ function OverdueRow({ item, onOpen }: { item: OverdueRequest; onOpen: (id: numbe
           <TimerChips timers={item.timers} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
-          {item.requester.name} · <ClientName name={item.order.client_name} />
+          {item.payee_name ?? item.requester.name} · <ClientName name={item.order.client_name} />
         </div>
       </div>
       <div className="text-sm font-semibold tabular-nums sm:text-right">

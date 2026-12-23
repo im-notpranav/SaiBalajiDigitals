@@ -471,7 +471,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
             )}
           </div>
 
-          <div className="surface-panel grid gap-3 p-5 text-sm md:grid-cols-2">
+          <div className="surface-panel grid gap-3 p-4 text-sm md:grid-cols-2">
             <div>
               <p className="text-xs text-muted-foreground">To</p>
               <p className="font-medium">M/s. {d.client_name}</p>
@@ -603,7 +603,7 @@ function QuoteLinesMobile({ base, quotation: d }: { base: QuoteBase; quotation: 
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{i.description}</p>
                   <p className="text-xs text-muted-foreground">
-                    {num(i.width_in)} × {num(i.height_in)} in × {num(i.qty)} = {num(i.total_sft)}{" "}
+                    <span className="whitespace-nowrap">{num(i.width_in)} × {num(i.height_in)} in</span> × {num(i.qty)} = {num(i.total_sft)}{" "}
                     sft @ {inr(i.rate)}
                   </p>
                   {(i.measurement_no || i.order_id) && (
@@ -973,7 +973,7 @@ export function QuotationTextCard() {
   const daysOk = Number.isInteger(daysNum) && daysNum >= 1 && daysNum <= 365;
   const changed = !!draft || (days !== null && daysNum !== data?.validity_days);
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Quotation PDF text</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         Printed on every quotation. The CSM&rsquo;s name and number go under &ldquo;Yours

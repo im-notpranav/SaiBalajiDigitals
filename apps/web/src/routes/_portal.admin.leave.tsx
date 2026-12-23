@@ -177,6 +177,7 @@ function LeavePage() {
               return (
               <li
                 key={l.id}
+                data-focus={l.id}
                 {...open}
                 className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/40", openClass)}
               >
@@ -280,6 +281,7 @@ function LeavePage() {
               rows.map((l) => (
                 <TableRow
                   key={l.id}
+                  data-focus={l.id}
                   {...(openLeave(l) ? rowOpen(openLeave(l)) : { className: "opacity-60" })}
                 >
                   <TableCell>

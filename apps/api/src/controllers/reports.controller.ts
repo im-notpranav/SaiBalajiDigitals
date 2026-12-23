@@ -931,7 +931,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
     }),
     prisma.paymentRequest.findMany({
       where: { paid_at: { gte: r.start, lt: r.end }, status: { in: ["PAID", "CLOSED"] } },
-      select: { requested_by: true, amount: true, paid_amount: true },
+      select: { requested_by: true, payee_id: true, payee_name: true, amount: true, paid_amount: true },
     }),
   ]);
 
@@ -1014,7 +1014,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
       utilisation: available > 0 ? Math.min(100, Math.round((jobWorking / available) * 100)) : null,
       ot_hours: round1(ot.filter((o) => o.status === "APPROVED").reduce((s, o) => s + o.minutes, 0) / 60),
       ot_pending_hours: round1(ot.filter((o) => o.status === "PENDING").reduce((s, o) => s + o.minutes, 0) / 60),
-      paid: sum(paid.filter((p) => p.requested_by === u.id), (p) => num(p.paid_amount ?? p.amount)),
+      paid: sum(paid.filter((p) => !p.payee_name && (p.payee_id ?? p.requested_by) === u.id), (p) => num(p.paid_amount ?? p.amount)),
     };
   });
 

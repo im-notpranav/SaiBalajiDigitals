@@ -192,7 +192,7 @@ function DraftDialog({ id, orderLink, onClose }: { id: number | null; orderLink:
                             )}
                           </TableCell>
                           <TableCell>{it.media}</TableCell>
-                          <TableCell className="text-right tabular-nums">{it.width_inches} × {it.height_inches}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums">{it.width_inches} × {it.height_inches}</TableCell>
                           <TableCell className="text-right tabular-nums">{it.qty}</TableCell>
                           <TableCell className="text-right tabular-nums">{it.rate}</TableCell>
                         </TableRow>
@@ -268,7 +268,7 @@ export function DraftsPage({ admin }: { admin?: boolean }) {
               </TableHeader>
               <TableBody>
                 {t.rows.map((d) => (
-                  <TableRow key={d.id} {...rowOpen(() => setShown(d.id))} className={ROW_CLASS}>
+                  <TableRow key={d.id} data-focus={d.id} {...rowOpen(() => setShown(d.id))} className={ROW_CLASS}>
                     <TableCell>
                       <button type="button" className="text-left font-medium text-primary hover:underline" onClick={(e) => { e.stopPropagation(); setShown(d.id); }}>
                         <ClientName name={d.title} />

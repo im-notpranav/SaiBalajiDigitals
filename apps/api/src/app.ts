@@ -40,8 +40,11 @@ app.use(
     exposedHeaders: ["Content-Disposition", "X-Recce-Skipped"],
   })
 );
-app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+// A payment request with "No need to submit details" carries its bill photo with it (up to 5 MB,
+// a third more as text), so only signed-in people may send a body that large, and only there.
+app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
+app.use(express.json({ limit: "1mb" }));
 
 // AskEva's delivery reports arrive in bursts from a few addresses, so the webhook sits ahead
 // of the per-IP limiter. It needs no login; a shared secret guards it instead.
@@ -91,6 +94,7 @@ import csmJobsRoutes from "./routes/csm-jobs.routes";
 import myRoutes from "./routes/my.routes";
 import leaveRoutes from "./routes/leave.routes";
 import overtimeRoutes from "./routes/overtime.routes";
+import { authenticate } from "./middlewares/auth.middleware";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
 import banksRoutes from "./routes/banks.routes";
 import masterLibraryRoutes from "./routes/master-library.routes";

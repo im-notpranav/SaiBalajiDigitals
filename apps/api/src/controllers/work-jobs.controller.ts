@@ -390,7 +390,7 @@ async function announceNewJob(job: JobRow, title = `New job${onOrder(job)}`) {
   const csm = csmUserOf(job);
   if (csm) {
     const team = job.members.map((m) => m.user.name).join(", ");
-    await notifyUser(csm, `Team assigned${job.order ? ` for ${job.order.order_no}` : ""}`, `${jobSummary(job)} — ${team}`, "info", job.order?.id ?? null).catch(() => {});
+    await notifyUser(csm, `Team assigned${job.order ? ` for ${job.order.order_no}` : ""}`, `${jobSummary(job)} — ${team}`, "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
     await queueWhatsAppAfter(
       "JOB_UPDATE",
       [csm],
@@ -724,7 +724,7 @@ export const setJobStatus = async (req: Request, res: Response) => {
     }
     const csm = csmUserOf(job);
     if (csm && (status === "COMPLETED" || status === "HOLD" || status === "CANCELLED" || (status === "STARTED" && from === "ASSIGNED"))) {
-      await notifyUser(csm, `Job${onOrder(job)} ${status === "HOLD" ? "on hold" : status.toLowerCase()}`, jobSummary(job), status === "COMPLETED" ? "success" : "info", job.order?.id ?? null).catch(() => {});
+      await notifyUser(csm, `Job${onOrder(job)} ${status === "HOLD" ? "on hold" : status.toLowerCase()}`, jobSummary(job), status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
       await queueWhatsAppAfter(
         "JOB_UPDATE",
         [csm],
@@ -1231,7 +1231,7 @@ export const myJobStatus = async (req: Request, res: Response) => {
     const title = `Job${onOrder(job)} ${status === "STARTED" ? "started" : "completed"} by ${who}`;
     const body = `${jobSummary(job)}${status === "COMPLETED" && note ? ` — "${note}"` : ""}`;
     const tell = [...new Set([csmUserOf(job), job.created_by].filter((u): u is number => !!u && u !== me))];
-    await Promise.all(tell.map((u) => notifyUser(u, title, body, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null).catch(() => {})));
+    await Promise.all(tell.map((u) => notifyUser(u, title, body, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {})));
     await queueWhatsAppAfter(
       "JOB_UPDATE",
       tell,

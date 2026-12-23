@@ -60,7 +60,7 @@ function CsmJobsPage() {
 
 function JobCard({ job, onEdit }: { job: WorkJob; onEdit: () => void }) {
   return (
-    <article className="surface-panel grid content-start gap-2 p-4">
+    <article data-focus={job.id} className="surface-panel grid content-start gap-2 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="font-mono font-semibold">{job.order?.order_no ?? "No order yet"}</div>

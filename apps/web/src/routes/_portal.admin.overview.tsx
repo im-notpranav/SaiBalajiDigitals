@@ -81,7 +81,7 @@ function OpsHeadOverview() {
   const people = data.field_today.people_out;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {header}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -117,7 +117,7 @@ function OpsHeadOverview() {
         />
       </div>
 
-      <section className="surface-panel p-4 sm:p-6" aria-labelledby="pipeline-heading">
+      <section className="surface-panel p-3 sm:p-4" aria-labelledby="pipeline-heading">
         <SectionHeading
           id="pipeline-heading"
           title="Order pipeline"
@@ -151,7 +151,7 @@ function OpsHeadOverview() {
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="surface-panel p-4 sm:p-6" aria-labelledby="field-heading">
+        <section className="surface-panel p-3 sm:p-4" aria-labelledby="field-heading">
           <SectionHeading
             id="field-heading"
             title="Field work today"
@@ -200,7 +200,7 @@ function OpsHeadOverview() {
           </div>
         </section>
 
-        <section className="surface-panel p-4 sm:p-6" aria-labelledby="waiting-heading">
+        <section className="surface-panel p-3 sm:p-4" aria-labelledby="waiting-heading">
           <SectionHeading
             id="waiting-heading"
             title="Waiting"

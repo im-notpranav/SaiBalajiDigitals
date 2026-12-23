@@ -48,6 +48,7 @@ import {
   detectFileType,
   storeFor,
 } from "../utils/payment-files";
+import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders } from "../utils/payment-payees";
 import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
 import { notifyUser as notifyUserNow } from "../services/notifications.service";
 
@@ -56,7 +57,7 @@ import { notifyUser as notifyUserNow } from "../services/notifications.service";
  * Every status change goes through checkTransition() in utils/payment-workflow.ts, is
  * guarded against a concurrent change of the same request, and leaves a history row.
  *
- * Who sees what: a requester sees only their own requests; the Admin and the Cost Control
+ * Who sees what: a requester sees only their own requests, and those a CSM raised for them; the Admin and the Cost Control
  * Manager see all of them. Notifications carry no order link, because field staff and the
  * Cost Control Manager cannot open orders.
  */
@@ -107,12 +108,13 @@ const requestInclude = {
   bank: { select: { id: true, short_name: true } },
   expenseAccepter: { select: { id: true, name: true } },
   requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
+  payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
   payer: { select: { id: true, name: true } },
   closer: { select: { id: true, name: true } },
   // Only the kinds, for the counts and the "bill missing" flag; never the files themselves.
   attachments: { where: { deleted_at: null }, select: { kind: true } },
   // Approvals so far: who may still cancel, and whether a requester's files are frozen.
-  events: { where: { action: "APPROVE" }, select: { action: true, from_status: true, actor: { select: { id: true, name: true } } } },
+  events: { where: { action: { in: ["APPROVE", "RESUBMIT"] } }, select: { action: true, from_status: true, actor: { select: { id: true, name: true } } }, orderBy: { id: "asc" } },
 } satisfies Prisma.PaymentRequestInclude;
 
 type RequestRow = Prisma.PaymentRequestGetPayload<{ include: typeof requestInclude }>;
@@ -146,14 +148,25 @@ async function reviewerRoleFor(db: Db, status: PaymentRequestStatus | null | und
 }
 
 type ApprovalEvent = { action: string; from_status: PaymentRequestStatus | null };
+/** The approvals that still stand: a rejected request sent again starts its review afresh. */
+const standing = <E extends ApprovalEvent>(events: E[]): E[] =>
+  events.slice(events.map((e) => e.action === "RESUBMIT" && e.from_status === "REJECTED").lastIndexOf(true) + 1);
 const adminApprovedIn = (events: ApprovalEvent[]) =>
-  events.some((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW");
+  standing(events).some((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW");
 /** Where a request's expenses stand, for the closing rule. */
 const expenseCtx = (r: { expense_sent_at: Date | null; expense_accepted_at: Date | null }) => ({
   expenseAccepted: !!r.expense_accepted_at,
   expenseWaiting: !!r.expense_sent_at && !r.expense_accepted_at,
 });
-const approvedOnceIn = (events: ApprovalEvent[]) => events.some((e) => e.action === "APPROVE");
+const approvedOnceIn = (events: ApprovalEvent[]) => standing(events).some((e) => e.action === "APPROVE");
+const approvedOnceOn = async (tx: Prisma.TransactionClient, id: number) =>
+  approvedOnceIn(
+    await tx.paymentRequestEvent.findMany({
+      where: { request_id: id, action: { in: ["APPROVE", "RESUBMIT"] } },
+      select: { action: true, from_status: true },
+      orderBy: { id: "asc" },
+    }),
+  );
 
 function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undefined, threshold: number, ccmMissing = false) {
   const files: Record<PaymentAttachmentKind, number> = { BILL: 0, PHOTO: 0, RECEIPT: 0 };
@@ -165,14 +178,15 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
   const reviewer = isReviewerRole(actor.role);
   const paidOut = r.paid_amount == null ? null : Number(r.paid_amount);
   const spent = r.expense_amount == null ? null : Number(r.expense_amount);
-  const actsForCcm = !actor.view_only && r.requested_by !== actor.id && (actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && ccmMissing));
+  const party = partiesOf(r).includes(actor.id);
+  const actsForCcm = !actor.view_only && !party && (actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && ccmMissing));
   return {
     id: r.id,
     order,
     store_names: jobStores.length ? jobStores : stores.map((s) => s.store_name),
     ...(reviewer ? { bank: r.bank } : {}),
     /** Who approved it for payment at Cost Control's stage. */
-    approved_by: r.events.filter((e) => e.from_status === "CCM_REVIEW").at(-1)?.actor ?? null,
+    approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && e.from_status === "CCM_REVIEW").at(-1)?.actor ?? null,
     expense: {
       amount: spent,
       note: r.expense_note,
@@ -182,11 +196,13 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
       /** Paid less spent: above zero is money still with the requester. */
       balance: paidOut == null || spent == null ? null : Math.round((paidOut - spent) * 100) / 100,
       balance_note: r.balance_note,
-      can_send: !actor.view_only && r.requested_by === actor.id && r.status === "PAID" && !r.expense_accepted_at,
+      can_send: !actor.view_only && party && r.status === "PAID" && !r.expense_accepted_at,
       can_check: actsForCcm && r.status === "PAID" && !!r.expense_sent_at && !r.expense_accepted_at,
     },
     work_job: r.workJob && { id: r.workJob.id, work_details: r.workJob.work_details, start_date: r.workJob.start_date.toISOString().slice(0, 10) },
     requester: r.requester,
+    /** Set when a CSM asked for someone else: a person on the order, or a name typed in. */
+    payee: r.payee ?? (r.payee_name ? { id: null, name: r.payee_name, role: null, phone: null, emp_code: null } : null),
     amount: Number(r.amount),
     upi_method: r.upi_method,
     upi_id: r.upi_id,
@@ -222,11 +238,11 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
 }
 
 /** "name@bank", or "UPI mobile 9876543210": where the money goes, for messages. */
-const payeeLabel = (r: { upi_method: string; upi_id: string }) =>
-  r.upi_method === "MOBILE" ? `UPI mobile ${r.upi_id}` : r.upi_id;
+const payeeLabel = (r: { upi_method: string; upi_id?: string | null }) =>
+  !r.upi_id ? "a number to be entered" : r.upi_method === "MOBILE" ? `UPI mobile ${r.upi_id}` : r.upi_id;
 
-const canSee = (r: { requested_by: number }, actor: Actor) =>
-  isReviewerRole(actor.role) || r.requested_by === actor.id;
+const canSee = (r: { requested_by: number; payee_id: number | null }, actor: Actor) =>
+  isReviewerRole(actor.role) || partiesOf(r).includes(actor.id);
 
 /** Orders this requester may raise requests on: a CSM's own, or field staff's job orders. */
 function requesterOrderWhere(actor: Actor): Prisma.OrderWhereInput {
@@ -281,15 +297,14 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
   APPROVE: "success",
   MARK_PAID: "success",
   REJECT: "warning",
-  RETURN: "warning",
   CANCEL: "warning",
 };
 
-async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, requester: number, orderNo: string,
+async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, parties: number[], orderNo: string,
   title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[]) {
   if (!role) return;
   const link = `pr/${id}`;
-  const users = await tx.user.findMany({ where: { ...withRole(role), is_active: true, deleted_at: null, id: { not: requester } }, select: { id: true } });
+  const users = await tx.user.findMany({ where: { ...withRole(role), is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
   if (!users.length) {
     const admins = await tx.user.findMany({where:{...withRole("ADMIN"),is_active:true,deleted_at:null},select:{id:true}});
     if (admins.length) await tx.notification.createMany({data: admins.map(({id:user_id})=>({
@@ -308,27 +323,32 @@ async function notifyAfter(
   to: PaymentRequestStatus,
   actor: Actor,
   note: string | null,
-  paid?: { amount: number; reference: string | null; shortBy: number },
+  paid?: { amount: number; reference: string | null; shortBy: number; to: string },
 ) {
   // A request goes by its order's number; the amount tells two on one order apart.
   const no = r.order.order_no;
   const amount = formatRupees(Number(r.amount));
-  const about = `${no}: ${amount} for ${r.requester.name}.`;
+  const forWhom = payeeAndAsker(r);
+  const about = `${no}: ${amount} for ${forWhom}.`;
   const payTo = payeeLabel(r);
   const kind = kindFor[action] ?? "info";
   const ref = { type: "payment_request" as const, id: r.id };
   // In-app and WhatsApp go out together, in this transaction: no change, no message.
-  const toRequester = async (title: string, body: string, wa: [WaEvent, unknown[]]) => {
-    if (r.requested_by === actor.id) return;
-    await tx.notification.create({ data: { user_id: r.requested_by, title, body, kind, link: `pr/${r.id}` } });
-    await queueWhatsApp(tx, wa[0], [r.requested_by], wa[1], ref);
+  const toPeople = async (ids: number[], title: string, body: string, wa: [WaEvent, unknown[]]) => {
+    const told = ids.filter((id) => id !== actor.id);
+    if (!told.length) return;
+    await tx.notification.createMany({ data: told.map((user_id) => ({ user_id, title, body, kind, link: `pr/${r.id}` })) });
+    await queueWhatsApp(tx, wa[0], told, wa[1], ref);
   };
+  const toRequester = (title: string, body: string, wa: [WaEvent, unknown[]]) => toPeople([r.requested_by], title, body, wa);
+  /** The requester and, when someone else is paid, that person too. */
+  const toBoth = (title: string, body: string, wa: [WaEvent, unknown[]]) => toPeople(partiesOf(r), title, body, wa);
   // Reviewers are named by stage; Cost Control's stage goes to the Admin while none is active.
   const toReviewers = async (stage: PaymentRequestStatus | null | undefined, title: string, body: string, wa: [WaEvent, unknown[]], k = "info") => {
     const role = await reviewerRoleFor(tx, stage);
-    await notifyReviewers(tx, role, r.requested_by, no, title, body, k, r.id, wa[0], wa[1]);
+    await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1]);
   };
-  const who = [no, amount, r.requester.name];
+  const who = [no, amount, forWhom];
 
   switch (action) {
     case "APPROVE":
@@ -342,42 +362,31 @@ async function notifyAfter(
           [no, amount, "approved by the Admin", "It is now with Cost Control for review"],
         ]);
       } else {
-        await toRequester("Payment request approved", `${no}: ${amount} will be paid to ${payTo}.`, [
+        await toBoth("Payment request approved", `${no}: ${amount} will be paid to ${payTo}.`, [
           "PAYMENT_UPDATE",
           [no, amount, "approved", `It will be paid to ${payTo}`],
         ]);
       }
       break;
     case "REJECT":
-      await toRequester("Payment request rejected", `${no}: ${note}`, ["PAYMENT_UPDATE", [no, amount, "rejected", note]]);
-      break;
-    case "RETURN":
-      await toRequester("Payment request returned", `${no} needs more information: ${note}`, [
-        "PAYMENT_UPDATE",
-        [no, amount, "returned for more information", note],
-      ]);
+      await toBoth("Payment request rejected", `${no}: ${note}`, ["PAYMENT_UPDATE", [no, amount, "rejected", note]]);
       break;
     case "RESUBMIT":
-      await toReviewers(to, "Payment request resubmitted", about, [
+      await toReviewers(to, "Payment request corrected and sent again", about, [
         "PAYMENT_TO_REVIEW",
-        [...who, "Resubmitted with the information asked for"],
+        [...who, "Corrected and sent again"],
       ]);
       break;
     case "CANCEL":
-      if (r.requested_by === actor.id) {
-        const stage = r.status === "INFO_REQUESTED" ? r.returned_from : r.status;
-        await toReviewers(stage, "Payment request withdrawn", about, ["PAYMENT_WITHDRAWN", who]);
-      } else {
-        await toRequester("Payment request cancelled", `${no}: ${note}`, ["PAYMENT_UPDATE", [no, amount, "cancelled", note]]);
-      }
+      await toReviewers(r.status === "INFO_REQUESTED" ? r.returned_from : r.status, "Payment request withdrawn", about, ["PAYMENT_WITHDRAWN", who]);
       break;
     case "MARK_PAID":
-      await toRequester(
+      await toBoth(
         "Payment sent",
-        `${no}: ${formatRupees(paid!.amount)} paid to ${payTo}.` +
+        `${no}: ${formatRupees(paid!.amount)} paid to ${paid!.to}.` +
           (paid!.reference ? ` Reference ${paid!.reference}.` : "") +
           (paid!.shortBy ? ` ${formatRupees(paid!.shortBy)} less than asked: ${note}` : ""),
-        ["PAYMENT_PAID", [formatRupees(paid!.amount), payTo, no, paid!.reference ?? "not recorded"]],
+        ["PAYMENT_PAID", [formatRupees(paid!.amount), paid!.to, no, paid!.reference ?? "not recorded"]],
       );
       break;
     case "CLOSE":
@@ -416,24 +425,42 @@ export const orderOptions = async (req: Request, res: Response) => {
       take: 30,
     });
 
+    // Who a CSM can ask for, and the number each is paid on (owner, 2026-12-23).
+    const people = actor.role === "CSM" ? await peopleOnOrders(prisma, orders.map((o) => o.id)) : new Map();
+    const payTo = await defaultPayTo(prisma, [actor.id, ...[...people.values()].flat().map((p) => p.id)]);
     const options = orders.map((o) => ({
       id: o.id,
       order_no: o.order_no,
       client_name: o.client_name,
       status: o.status,
       eligibility: paymentEligibility(o),
+      people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null })),
       jobs: o.workJobs.map((j) => ({ ...j, start_date: j.start_date.toISOString().slice(0, 10) })),
     }));
     // Open orders first; newest first within each group.
     options.sort((a, b) => Number(b.eligibility.eligible) - Number(a.eligibility.eligible));
-    return res.json({ orders: options });
+    return res.json({ orders: options, my_pay_to: payTo.get(actor.id) ?? null });
   } catch (err) {
     return sendError(res, err);
   }
 };
 
-/** POST / — raise a request. A repeated idempotency key returns the first request. */
+/** The bill sent with a request, checked and ready to store. */
+function readBill(bill: { name: string; data: string } | null | undefined) {
+  if (!bill) return null;
+  const data = Buffer.from(bill.data, "base64");
+  if (data.length > MAX_FILE_BYTES) throw new HttpError(413, `Files can be up to ${MAX_FILE_LABEL}.`);
+  const mime = detectFileType(data);
+  if (!mime) throw new HttpError(415, "Only photos (JPG, PNG, WEBP, HEIC) and PDF files can be attached.");
+  return { data, mime, name: cleanFileName(bill.name), sha256: createHash("sha256").update(data).digest("hex") };
+}
+
+/**
+ * POST / — raise a request. A repeated idempotency key returns the first request. With "No need to
+ * submit details" the bill comes in the same call, so no such request exists without one.
+ */
 export const createRequest = async (req: Request, res: Response) => {
+  let storedBill: string | null = null;
   try {
     const actor = req.user!;
     const body = parseBody(paymentRequestSchema, req.body);
@@ -450,6 +477,14 @@ export const createRequest = async (req: Request, res: Response) => {
     // Too many paid requests still waiting on bills (D11): blocked unless the admin allowed one more.
     const block = await billBlockOf(actor.id);
     if (block.blocked && !block.pass) throw new HttpError(409, block.reason!, { bill_block: block });
+
+    const forOther = !!body.payee_name || (!!body.payee_id && body.payee_id !== actor.id);
+    if (forOther && actor.role !== "CSM") throw new HttpError(403, "Only a CSM can ask for someone else.");
+    if (!body.upi_id && !body.payee_name) throw new HttpError(400, "Enter the number or UPI ID to pay.");
+    const bill = body.bill_details_required ? null : readBill(body.bill);
+    if (!body.bill_details_required && !bill) throw new HttpError(400, "Add the bill photo. It is needed when no details are to be submitted later.");
+    const store = currentStore();
+    if (bill) storedBill = await store.prepare("new", bill.data, bill.mime);
 
     const created = await withAudit(actor.id, async (tx) => {
       // The admin's one extra request is spent by this one.
@@ -472,6 +507,14 @@ export const createRequest = async (req: Request, res: Response) => {
         if (!job) throw new HttpError(400, "That job is not on this order, or you are not on it.");
       }
 
+      let jobId = body.work_job_id ?? null;
+      const payeeId = forOther ? (body.payee_id ?? null) : null;
+      if (payeeId) {
+        const person = (await peopleOnOrders(tx, [order.id])).get(order.id)?.find((p) => p.id === payeeId);
+        if (!person) throw new HttpError(400, "That person is not on this order's team. Pick someone on it, or use Other.");
+        jobId ??= person.work_job_id;
+      }
+
       const route = routeFor(body.bill_details_required);
       const adminThreshold = await getSetting("payment_admin_threshold");
       const status = entryStage(route, body.amount, adminThreshold);
@@ -481,11 +524,13 @@ export const createRequest = async (req: Request, res: Response) => {
       const row = await tx.paymentRequest.create({
         data: {
           order_id: order.id,
-          work_job_id: body.work_job_id ?? null,
+          work_job_id: jobId,
           requested_by: actor.id,
+          payee_id: payeeId,
+          payee_name: body.payee_name ?? null,
           amount: body.amount,
           upi_method: body.upi_method,
-          upi_id: body.upi_id,
+          upi_id: body.upi_id ?? null,
           category: body.category ?? null,
           purpose: body.purpose,
           remarks: body.remarks || null,
@@ -512,25 +557,58 @@ export const createRequest = async (req: Request, res: Response) => {
         include: requestInclude,
       });
 
+      if (bill) {
+        const file = await tx.paymentAttachment.create({
+          data: {
+            request_id: row.id,
+            order_id: order.id,
+            kind: "BILL",
+            original_name: bill.name,
+            mime: bill.mime,
+            size_bytes: bill.data.length,
+            sha256: bill.sha256,
+            storage: store.name,
+            storage_key: storedBill,
+            uploaded_by: actor.id,
+          },
+        });
+        await store.put(tx, file.id, bill.data);
+        await tx.paymentRequestEvent.create({
+          data: { request_id: row.id, action: "ATTACH", from_status: status, to_status: status, actor_id: actor.id, actor_role: actor.role as Role, note: `${ATTACHMENT_KIND_LABELS.BILL}: ${bill.name}` },
+        });
+      }
+      if (payeeId) {
+        await tx.notification.create({
+          data: {
+            user_id: payeeId,
+            title: "Payment asked for you",
+            body: `${actor.name} asked for ${formatRupees(body.amount)} for you on ${order.order_no}.${body.bill_details_required ? " Either of you can add the bill." : ""}`,
+            kind: "info",
+            link: `pr/${row.id}`,
+          },
+        });
+      }
+
       await notifyReviewers(
-        tx, reviewerRole, actor.id, order.order_no,
+        tx, reviewerRole, partiesOf(row), order.order_no,
         "New payment request",
-        `${order.order_no}: ${formatRupees(body.amount)} for ${row.requester.name}.`,
+        `${order.order_no}: ${formatRupees(body.amount)} for ${payeeAndAsker(row)}.`,
         "info",
         row.id, "PAYMENT_TO_REVIEW",
         [
           order.order_no,
           formatRupees(body.amount),
-          row.requester.name,
+          payeeAndAsker(row),
           overLimit
             ? "New request over the Admin review limit"
             : body.bill_details_required
               ? "New request, details to be submitted"
-              : "New request, no details to submit",
+              : "New request, bill attached",
         ],
       );
-      return row;
+      return tx.paymentRequest.findUniqueOrThrow({ where: { id: row.id }, include: requestInclude });
     });
+    storedBill = null;
 
     // Warn only: there is no cap, but the requester should know the order is over.
     const money = (await orderMoney(prisma, [created.order_id])).get(created.order_id);
@@ -539,6 +617,7 @@ export const createRequest = async (req: Request, res: Response) => {
       : null;
     return res.status(201).json({ request: serializeRequest(created, actor, undefined, await overdueDays()), warning });
   } catch (err: any) {
+    if (storedBill) await currentStore().discard(storedBill).catch(() => {});
     // Two submits with the same key racing: hand back the one that won.
     if (err?.code === "P2002" && String(err?.meta?.target ?? "").includes("idempotency_key")) {
       const again = await prisma.paymentRequest.findUnique({
@@ -610,7 +689,7 @@ export const listRequests = async (req: Request, res: Response) => {
   try {
     const actor = req.user!;
     const reviewer = isReviewerRole(actor.role);
-    const own: Prisma.PaymentRequestWhereInput = reviewer ? {} : { requested_by: actor.id };
+    const own: Prisma.PaymentRequestWhereInput = reviewer ? {} : { OR: [{ requested_by: actor.id }, { payee_id: actor.id }] };
     // The financial year picked in the top bar (change list 2026-12-12 B): requests raised in it,
     // and in the current FY also every one still open, which carries forward.
     const fy = req.fy;
@@ -624,7 +703,9 @@ export const listRequests = async (req: Request, res: Response) => {
 
     const ccmMissing = await noActiveCcm(prisma);
     const queue = reviewer && req.query.scope === "queue";
-    if (queue) and.push({ requested_by: { not: actor.id }, status: { in: queueFor(actor.role, ccmMissing) } });
+    if (queue) {
+      and.push({ requested_by: { not: actor.id }, OR: [{ payee_id: null }, { payee_id: { not: actor.id } }], status: { in: queueFor(actor.role, ccmMissing) } });
+    }
 
     const statuses = String(req.query.status ?? "")
       .split(",")
@@ -649,6 +730,8 @@ export const listRequests = async (req: Request, res: Response) => {
           { order: { order_no: { contains: q, mode: "insensitive" } } },
           { order: { client_name: { contains: q, mode: "insensitive" } } },
           { requester: { name: { contains: q, mode: "insensitive" } } },
+          { payee: { name: { contains: q, mode: "insensitive" } } },
+          { payee_name: { contains: q, mode: "insensitive" } },
         ],
       });
     }
@@ -766,6 +849,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         );
         ctx.entryStage = entryStage(r.route, resubmit.amount, await getSetting("payment_admin_threshold"));
       }
+      if (resubmit && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number or UPI ID to pay.");
       const check = checkTransition(r, action, actor, note, ctx);
       if (!check.ok) throw new HttpError(check.status, check.message);
       if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status)) {
@@ -795,15 +879,15 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         data.balance_note = settled;
         if (settled) changes.push(`balance ${formatRupees(balance)}: ${settled}`);
       }
-      let paid: { amount: number; reference: string | null; shortBy: number } | undefined;
+      let paid: { amount: number; reference: string | null; shortBy: number; to: string } | undefined;
 
-      if (action === "RETURN") data.returned_from = r.status;
       if (action === "RESUBMIT" && resubmit) {
         data.returned_from = null;
+        data.bank_id = null;
         if (Number(r.amount) !== resubmit.amount) {
           changes.push(`amount ${formatRupees(Number(r.amount))} → ${formatRupees(resubmit.amount)}`);
         }
-        if (r.upi_id !== resubmit.upi_id || r.upi_method !== resubmit.upi_method) {
+        if (r.upi_id !== (resubmit.upi_id ?? null) || r.upi_method !== resubmit.upi_method) {
           changes.push(`pay to ${payeeLabel(r)} → ${payeeLabel(resubmit)}`);
         }
         if (r.purpose !== resubmit.purpose) changes.push("purpose");
@@ -812,7 +896,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         Object.assign(data, {
           amount: resubmit.amount,
           upi_method: resubmit.upi_method,
-          upi_id: resubmit.upi_id,
+          upi_id: resubmit.upi_id ?? null,
           purpose: resubmit.purpose,
           category: resubmit.category ?? null,
           remarks: resubmit.remarks || null,
@@ -828,8 +912,15 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         if (shortBy > 0.005 && !note?.trim()) {
           throw new HttpError(400, `Say why ${formatRupees(shortBy)} less than asked is being paid.`);
         }
+        // A payee given only by name has no number until the money is sent (owner, 2026-12-23).
+        const payTo = r.upi_id ? r : paidBody;
+        if (!payTo.upi_id) throw new HttpError(400, `Enter the number you paid ${payeeName(r)} on.`);
+        if (!r.upi_id) {
+          Object.assign(data, { upi_method: paidBody.upi_method, upi_id: paidBody.upi_id });
+          changes.push(`pay to ${payeeLabel(paidBody)}`);
+        }
         const reference = paidBody.payment_reference ?? null;
-        paid = { amount, reference, shortBy: shortBy > 0.005 ? shortBy : 0 };
+        paid = { amount, reference, shortBy: shortBy > 0.005 ? shortBy : 0, to: payeeLabel(payTo) };
         Object.assign(data, {
           paid_amount: amount,
           paid_at: now,
@@ -837,7 +928,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           paid_by: actor.id,
         });
       }
-      if (action === "CLOSE") Object.assign(data, { closed_at: now, closed_by: actor.id });
+      if (check.to === "CLOSED") Object.assign(data, { closed_at: now, closed_by: actor.id });
 
       const { count } = await tx.paymentRequest.updateMany({ where: { id, status: r.status }, data });
       if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
@@ -857,12 +948,17 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           request_id: id,
           action,
           from_status: r.status,
-          to_status: check.to,
+          to_status: action === "MARK_PAID" ? "PAID" : check.to,
           actor_id: actor.id,
           actor_role: actor.role as Role,
           note: eventNote || null,
         },
       });
+      if (action === "MARK_PAID" && check.to === "CLOSED") {
+        await tx.paymentRequestEvent.create({
+          data: { request_id: id, action: "CLOSE", from_status: "PAID", to_status: "CLOSED", actor_id: actor.id, actor_role: actor.role as Role, note: "No details to submit" },
+        });
+      }
       await notifyAfter(tx, action, r, check.to, actor, note, paid);
 
       return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
@@ -899,7 +995,7 @@ async function expenseStep(req: Request, res: Response, step: ExpenseStep) {
       const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
       if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
       if (r.status !== "PAID") throw new HttpError(409, r.status === "CLOSED" ? "This request is closed." : "Expenses are entered once the money is paid.");
-      const mine = r.requested_by === actor.id;
+      const mine = partiesOf(r).includes(actor.id);
       if (step === "EXPENSE_SENT" ? !mine : mine || !(actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && (await noActiveCcm(tx))))) {
         throw new HttpError(403, step === "EXPENSE_SENT" ? "Only the person who was paid enters the expenses." : "Only the Cost Control Manager can do that.");
       }
@@ -923,10 +1019,10 @@ async function expenseStep(req: Request, res: Response, step: ExpenseStep) {
       });
       if (step === "EXPENSE_SENT") {
         const role = await reviewerRoleFor(tx, "CCM_REVIEW");
-        const users = await tx.user.findMany({ where: { ...withRole(role!), is_active: true, deleted_at: null, id: { not: actor.id } }, select: { id: true } });
-        if (users.length) await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title: "Expenses to check", body: `${r.order.order_no}: ${r.requester.name} spent ${spent} of ${formatRupees(Number(r.paid_amount ?? 0))}.`, kind: "info", link: `pr/${id}` })) });
+        const users = await tx.user.findMany({ where: { ...withRole(role!), is_active: true, deleted_at: null, id: { notIn: partiesOf(r) } }, select: { id: true } });
+        if (users.length) await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title: "Expenses to check", body: `${r.order.order_no}: ${payeeName(r)} spent ${spent} of ${formatRupees(Number(r.paid_amount ?? 0))}.`, kind: "info", link: `pr/${id}` })) });
       } else if (step === "EXPENSE_RETURNED") {
-        await tx.notification.create({ data: { user_id: r.requested_by, title: "Expenses sent back", body: `${r.order.order_no}: ${note}`, kind: "warning", link: `pr/${id}` } });
+        await tx.notification.createMany({ data: partiesOf(r).map((user_id) => ({ user_id, title: "Expenses sent back", body: `${r.order.order_no}: ${note}`, kind: "warning", link: `pr/${id}` })) });
       }
       return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     });
@@ -953,7 +1049,7 @@ type FileRow = Prisma.PaymentAttachmentGetPayload<{ include: typeof fileInclude 
 
 function serializeFile(
   f: FileRow,
-  r: { id: number; status: PaymentRequestStatus; requested_by: number },
+  r: { id: number; status: PaymentRequestStatus; requested_by: number; payee_id: number | null },
   actor: Actor,
   approvedOnce = false,
 ) {
@@ -1000,7 +1096,7 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     const checkAllowed = async (db: Pick<Prisma.TransactionClient, "paymentRequest" | "paymentAttachment">) => {
       const r = await db.paymentRequest.findUnique({
         where: { id },
-        select: { id: true, order_id: true, status: true, requested_by: true },
+        select: { id: true, order_id: true, status: true, requested_by: true, payee_id: true },
       });
       if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
 
@@ -1061,7 +1157,7 @@ export const uploadAttachment = async (req: Request, res: Response) => {
           },
         });
         const file = await tx.paymentAttachment.findUniqueOrThrow({ where: { id: row.id }, include: fileInclude });
-        const approvedOnce = (await tx.paymentRequestEvent.count({ where: { request_id: id, action: "APPROVE" } })) > 0;
+        const approvedOnce = await approvedOnceOn(tx, id);
         return { file, r, approvedOnce };
       });
     } catch (err) {
@@ -1084,7 +1180,7 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     const fileId = parseId(req.params.fileId);
     const file = await prisma.paymentAttachment.findFirst({
       where: { id: fileId, request_id: id, deleted_at: null },
-      include: { request: { select: { requested_by: true } } },
+      include: { request: { select: { requested_by: true, payee_id: true } } },
     });
     if (!file || !canSee(file.request, actor)) throw new HttpError(404, "File not found");
 
@@ -1116,10 +1212,10 @@ export const removeAttachment = async (req: Request, res: Response) => {
     await withAudit(actor.id, async (tx) => {
       const file = await tx.paymentAttachment.findFirst({
         where: { id: fileId, request_id: id, deleted_at: null },
-        include: { request: { select: { id: true, status: true, requested_by: true } } },
+        include: { request: { select: { id: true, status: true, requested_by: true, payee_id: true, bill_details_required: true } } },
       });
       if (!file || !canSee(file.request, actor)) throw new HttpError(404, "File not found");
-      const approvedOnce = (await tx.paymentRequestEvent.count({ where: { request_id: id, action: "APPROVE" } })) > 0;
+      const approvedOnce = await approvedOnceOn(tx, id);
       if (!canRemoveFile(file.request, file, actor, { approvedOnce })) {
         throw new HttpError(
           403,
@@ -1127,6 +1223,11 @@ export const removeAttachment = async (req: Request, res: Response) => {
             ? "This request has been approved, so its files stay. You can still add more."
             : "Only whoever added this file, or a reviewer, can remove it while the request is open.",
         );
+      }
+      // "No need to submit details" stands on its bill: a new one goes on before the old comes off.
+      if (file.kind === "BILL" && !file.request.bill_details_required && file.request.status !== "REJECTED") {
+        const others = await tx.paymentAttachment.count({ where: { request_id: id, kind: "BILL", deleted_at: null, id: { not: fileId } } });
+        if (others === 0) throw new HttpError(409, "This request needs its bill. Add the new one first, then remove this.");
       }
       if (file.uploaded_by !== actor.id && !note) {
         throw new HttpError(400, "Say why you are removing a file someone else added.");
@@ -1188,6 +1289,8 @@ export const dashboard = async (req: Request, res: Response) => {
           status_changed_at: true,
           created_at: true,
           requester: { select: { id: true, name: true, role: true } },
+          payee: { select: { name: true } },
+          payee_name: true,
           order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true } },
           _count: { select: { attachments: { where: { deleted_at: null, kind: "BILL" } } } },
         },
@@ -1220,7 +1323,7 @@ export const dashboard = async (req: Request, res: Response) => {
         if (!t.overdue) continue;
         if (t.kind !== "BILL") stage.overdue++;
         byKind[t.kind] = (byKind[t.kind] ?? 0) + 1;
-        overdueItems.push({ id: r.id, amount, status: r.status, requester: r.requester, order: r.order, timer: t } as never);
+        overdueItems.push({ id: r.id, amount, status: r.status, requester: r.requester, payee_name: r.payee?.name ?? r.payee_name, order: r.order, timer: t } as never);
       }
       const onYou = timers.filter((t) => t.owner === mine);
       if (onYou.length) {

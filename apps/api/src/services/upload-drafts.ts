@@ -206,7 +206,7 @@ async function refreshOne(draft: UploadDraft) {
   });
   if (!count) return;
   const what = whatOf(draft.kind);
-  const tell = (title: string, body: string, kind: string, orderId?: number | null) => notifyUser(draft.owner_id, title, body, kind, orderId ?? null, orderId ? null : LINK).catch(() => {});
+  const tell = (title: string, body: string, kind: string, orderId?: number | null) => notifyUser(draft.owner_id, title, body, kind, orderId ?? null, orderId ? null : `${LINK}/${draft.id}`).catch(() => {});
   if (rejectedNow.length) {
     await tell(`Draft ${what} needs a change`, `${titleOf(payload)}: ${rejectedNow.map((g) => `"${g.name}" was not added${g.reason ? ` (${g.reason})` : ""}`).join(", ")}. Pick another name in the draft.`, "warning");
   }

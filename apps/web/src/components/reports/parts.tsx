@@ -43,7 +43,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("surface-panel min-w-0 break-inside-avoid p-4 sm:p-5", className)}>
+    <section className={cn("surface-panel min-w-0 break-inside-avoid p-3 sm:p-4", className)}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{title}</h3>

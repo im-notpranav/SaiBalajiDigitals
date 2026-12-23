@@ -38,10 +38,13 @@ import {
   EXPENSE_OPTIONS,
   PAYMENT_STATUS_LABELS,
   FILE_ACCEPT,
+  billForRequest,
   createPaymentRequest,
+  roleLabel,
   uploadPaymentFile,
   type AttachmentKind,
   fetchPaymentOrderOptions,
+  type PayTo,
   type PaymentCategory,
   type PaymentOrderOption,
   type PaymentRequestInput,
@@ -49,6 +52,7 @@ import {
   type UpiMethod,
 } from "@/api/payments";
 import { formatJobDates } from "@/api/allocation";
+import { useAuth } from "@/lib/auth-store";
 
 /** Shared pieces of the payment-request pages: status badge, request form, new-request dialog. */
 
@@ -88,6 +92,8 @@ export function PaymentStatusBadge({
 export const UPI_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$/;
 const UPI_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 const NONE = "__none__";
+const SELF = "__self__";
+const OTHER = "__other__";
 
 /** "+91 98765 43210", "098765-43210" → "9876543210". */
 const mobileDigits = (raw: string) =>
@@ -104,8 +110,10 @@ export function upiProblem(method: UpiMethod, raw: string): string | null {
 }
 
 /** "name@bank", or "98765 43210" for a UPI-linked mobile number. */
-export const payeeText = (p: { upi_method: UpiMethod; upi_id: string }) =>
-  p.upi_method === "MOBILE" && p.upi_id.length === 10
+export const payeeText = (p: { upi_method: UpiMethod; upi_id: string | null }) =>
+  !p.upi_id
+    ? "Number not given yet"
+    : p.upi_method === "MOBILE" && p.upi_id.length === 10
     ? `${p.upi_id.slice(0, 5)} ${p.upi_id.slice(5)}`
     : p.upi_id;
 
@@ -130,46 +138,55 @@ export interface RequestDraft {
   remarks: string;
 }
 
-type Payee = { upi_method: UpiMethod; upi_id: string };
-
-/** A draft from an existing request, or a blank one that reuses the last payee. */
+/** A draft from an existing request, or a blank one. */
 export const draftFrom = (
   r?: Partial<PaymentRequestInput> | null,
-  lastPayee?: Payee | null,
 ): RequestDraft => {
-  const payee: Payee | null | undefined = r?.upi_id
-    ? { upi_method: r.upi_method ?? "UPI_ID", upi_id: r.upi_id }
-    : lastPayee;
-  const method = payee?.upi_method ?? "UPI_ID";
+  const payee = payToDraft(r?.upi_id ? { upi_method: r.upi_method ?? "UPI_ID", upi_id: r.upi_id } : null);
   // A request from before the current list keeps what it says, as Others.
   const category: PaymentCategory = !r?.purpose ? "GENERAL" : r.category && EXPENSE_OPTIONS.includes(r.category) ? r.category : "OTHER";
   return {
     amount: r?.amount != null ? String(r.amount) : "",
-    upi_method: method,
-    upi_id: method === "UPI_ID" ? (payee?.upi_id ?? "") : "",
-    upi_mobile: method === "MOBILE" ? (payee?.upi_id ?? "") : "",
+    ...payee,
     category,
     purpose: category === "OTHER" ? (r?.purpose ?? "") : "",
     remarks: r?.remarks ?? "",
   };
 };
 
-/** Check a draft; returns the API body or a message to show. */
-export function readDraft(d: RequestDraft): { input: PaymentRequestInput } | { error: string } {
+/** Where to pay, as the form holds it; a mobile number to type when nothing is known. */
+const payToDraft = (p: PayTo | null | undefined) => ({
+  upi_method: p?.upi_method ?? ("MOBILE" as UpiMethod),
+  upi_id: p?.upi_method === "UPI_ID" ? p.upi_id : "",
+  upi_mobile: p?.upi_method === "MOBILE" ? p.upi_id : "",
+});
+
+/** Check a typed UPI ID or mobile number; returns it in the form the API stores. */
+export function readPayTo(d: Pick<RequestDraft, "upi_method" | "upi_id" | "upi_mobile">): { value: PayTo } | { error: string } {
+  const raw = d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id;
+  const problem = upiProblem(d.upi_method, raw);
+  if (problem) return { error: problem };
+  return { value: { upi_method: d.upi_method, upi_id: d.upi_method === "MOBILE" ? mobileDigits(raw) : raw.trim().toLowerCase() } };
+}
+
+/**
+ * Check a draft; returns the API body or a message to show. The number may stay blank only for
+ * someone given by name, whom Cost Control pays on the number they enter.
+ */
+export function readDraft(d: RequestDraft, numberOptional = false): { input: PaymentRequestInput } | { error: string } {
   const amount = Number(d.amount);
   if (!d.amount.trim() || !Number.isFinite(amount) || amount <= 0)
     return { error: "Enter an amount above zero." };
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)
     return { error: "Use at most 2 decimals in the amount." };
-  const raw = d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id;
-  const problem = upiProblem(d.upi_method, raw);
-  if (problem) return { error: problem };
+  const blank = !(d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id).trim();
+  const payTo = numberOptional && blank ? { value: { upi_method: d.upi_method, upi_id: null } } : readPayTo(d);
+  if ("error" in payTo) return payTo;
   if (d.category === "OTHER" && d.purpose.trim().length < 3) return { error: "Enter the remarks for Others." };
   return {
     input: {
       amount,
-      upi_method: d.upi_method,
-      upi_id: d.upi_method === "MOBILE" ? mobileDigits(raw) : raw.trim().toLowerCase(),
+      ...payTo.value,
       category: d.category,
       purpose: d.category === "OTHER" ? d.purpose.trim() : CATEGORY_LABELS[d.category],
       remarks: d.remarks.trim() || null,
@@ -180,19 +197,98 @@ export function readDraft(d: RequestDraft): { input: PaymentRequestInput } | { e
 const QUICK_AMOUNTS = [1000, 2000, 3000, 5000];
 const AMOUNT_STEP = 100;
 
-/** Amount, where to pay, what it is for, notes: used to raise and to correct a request. */
-export function RequestFields({
+/** A UPI-linked mobile number or a UPI ID, with a switch between the two. */
+export function PayToField({
   draft,
   onChange,
+  optional,
 }: {
-  draft: RequestDraft;
-  onChange: (d: RequestDraft) => void;
+  draft: Pick<RequestDraft, "upi_method" | "upi_id" | "upi_mobile">;
+  onChange: (patch: Partial<RequestDraft>) => void;
+  optional?: boolean;
 }) {
-  const set = (patch: Partial<RequestDraft>) => onChange({ ...draft, ...patch });
   const [touched, setTouched] = useState(false);
   const mobile = draft.upi_method === "MOBILE";
   const value = mobile ? draft.upi_mobile : draft.upi_id;
   const problem = touched && value.trim() ? upiProblem(draft.upi_method, value) : null;
+  return (
+    <div className="grid content-start gap-1.5">
+      <Label id="pr-payto-label">UPI Number{optional && <span className="font-normal text-muted-foreground"> (Optional)</span>}</Label>
+        {mobile ? (
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
+              +91
+            </span>
+            <Input
+              id="pr-upi"
+              aria-label="UPI mobile number"
+              type="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              maxLength={16}
+              value={draft.upi_mobile}
+              onChange={(e) => onChange({ upi_mobile: e.target.value.replace(/[^\d\s+()-]/g, "") })}
+              onBlur={() => setTouched(true)}
+              aria-invalid={!!problem}
+              placeholder="98765 43210"
+            />
+          </div>
+        ) : (
+          <Input
+            id="pr-upi"
+            aria-label="UPI ID"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={draft.upi_id}
+            onChange={(e) => onChange({ upi_id: e.target.value.trim() })}
+            onBlur={() => setTouched(true)}
+            aria-invalid={!!problem}
+            placeholder="name@bank"
+          />
+        )}
+        <div
+          role="radiogroup"
+          aria-labelledby="pr-payto-label"
+          className="grid grid-cols-2 gap-1.5"
+        >
+          {(["MOBILE", "UPI_ID"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={draft.upi_method === m}
+              onClick={() => {
+                onChange({ upi_method: m });
+                setTouched(false);
+              }}
+              className={cn(
+                "min-h-8 rounded-lg border px-2 text-xs font-medium transition-colors",
+                draft.upi_method === m
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:bg-muted/60",
+              )}
+            >
+              {m === "UPI_ID" ? "UPI ID" : "Mobile Number"}
+            </button>
+          ))}
+        </div>
+        {problem && <p className="text-xs text-destructive">{problem}</p>}
+    </div>
+  );
+}
+
+/** Amount, where to pay, what it is for, notes: used to raise and to correct a request. */
+export function RequestFields({
+  draft,
+  onChange,
+  numberOptional,
+}: {
+  draft: RequestDraft;
+  onChange: (d: RequestDraft) => void;
+  numberOptional?: boolean;
+}) {
+  const set = (patch: Partial<RequestDraft>) => onChange({ ...draft, ...patch });
   const amount = Number(draft.amount) || 0;
   const step = (by: number) => {
     const next = Math.max(0, Math.round((amount + by) * 100) / 100);
@@ -250,69 +346,7 @@ export function RequestFields({
           ))}
         </div>
       </div>
-      <div className="grid content-start gap-1.5">
-        <Label id="pr-payto-label">Pay To</Label>
-        {mobile ? (
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
-              +91
-            </span>
-            <Input
-              id="pr-upi"
-              aria-label="UPI mobile number"
-              type="tel"
-              inputMode="numeric"
-              autoComplete="tel-national"
-              maxLength={16}
-              value={draft.upi_mobile}
-              onChange={(e) => set({ upi_mobile: e.target.value.replace(/[^\d\s+()-]/g, "") })}
-              onBlur={() => setTouched(true)}
-              aria-invalid={!!problem}
-              placeholder="98765 43210"
-            />
-          </div>
-        ) : (
-          <Input
-            id="pr-upi"
-            aria-label="UPI ID"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={draft.upi_id}
-            onChange={(e) => set({ upi_id: e.target.value.trim() })}
-            onBlur={() => setTouched(true)}
-            aria-invalid={!!problem}
-            placeholder="name@bank"
-          />
-        )}
-        <div
-          role="radiogroup"
-          aria-labelledby="pr-payto-label"
-          className="grid grid-cols-2 gap-1.5"
-        >
-          {(["UPI_ID", "MOBILE"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={draft.upi_method === m}
-              onClick={() => {
-                set({ upi_method: m });
-                setTouched(false);
-              }}
-              className={cn(
-                "min-h-8 rounded-lg border px-2 text-xs font-medium transition-colors",
-                draft.upi_method === m
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted/60",
-              )}
-            >
-              {m === "UPI_ID" ? "UPI ID" : "Mobile Number"}
-            </button>
-          ))}
-        </div>
-        {problem && <p className="text-xs text-destructive">{problem}</p>}
-      </div>
+      <PayToField draft={draft} onChange={set} optional={numberOptional} />
       <div className="grid content-start gap-1.5">
         <Label>Details for Expenses</Label>
         <Select value={draft.category} onValueChange={(v) => set({ category: v as PaymentCategory })}>
@@ -357,18 +391,26 @@ export function RequestFields({
 export function NewPaymentRequestDialog({
   open,
   onClose,
-  lastPayee,
 }: {
   open: boolean;
   onClose: () => void;
-  /** Where this person's last request was paid, to save retyping it. */
-  lastPayee?: { upi_method: UpiMethod; upi_id: string } | null;
 }) {
   const qc = useQueryClient();
+  const isCsm = useAuth().user?.role === "CSM";
+  /** Who is paid: the one asking, someone on the order's team, or a name typed in. */
+  const [person, setPerson] = useState(SELF);
+  const [otherName, setOtherName] = useState("");
+  // The form's first order list also says what number this person is paid on.
+  const { data: options } = useQuery({
+    queryKey: ["payment-requests", "order-options", ""],
+    queryFn: () => fetchPaymentOrderOptions(""),
+    enabled: open,
+  });
+  const myPayTo = options?.my_pay_to;
   const [order, setOrder] = useState<PaymentOrderOption | null>(null);
   const [jobId, setJobId] = useState(NONE);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(null));
-  const [bill, setBill] = useState<boolean | null>(null);
+  const [bill, setBill] = useState(true);
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<{ kind: AttachmentKind; file: File }[]>([]);
@@ -380,21 +422,40 @@ export function NewPaymentRequestDialog({
     setUploading(null);
     setOrder(null);
     setJobId(NONE);
-    setDraft(draftFrom(null, lastPayee));
-    setBill(null);
+    setPerson(SELF);
+    setOtherName("");
+    setDraft({ ...draftFrom(null), ...payToDraft(myPayTo) });
+    setBill(true);
     setError(null);
     // One key per form: a double click or a retry after a timeout cannot create two.
     setKey(crypto.randomUUID());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog opens
   }, [open]);
+  // The number arrives after the form opens: fill it in unless something was typed already.
+  useEffect(() => {
+    if (open && myPayTo) setDraft((d) => (person === SELF && !d.upi_id && !d.upi_mobile ? { ...d, ...payToDraft(myPayTo) } : d));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the number arrives
+  }, [open, myPayTo]);
+
+  const pickPerson = (value: string, from = order) => {
+    setPerson(value);
+    const p = from?.people.find((x) => String(x.id) === value);
+    setDraft((d) => ({ ...d, ...payToDraft(value === SELF ? myPayTo : p?.pay_to) }));
+    if (p && from?.jobs.some((j) => j.id === p.work_job_id)) setJobId(String(p.work_job_id));
+  };
+
+  const billFile = files.find((f) => f.kind === "BILL");
+  /** The bill that goes inside the request; the rest are added after it. */
+  const inline = bill ? undefined : billFile;
 
   const save = useMutation({
-    mutationFn: createPaymentRequest,
+    mutationFn: async (data: Omit<Parameters<typeof createPaymentRequest>[0], "bill">) =>
+      createPaymentRequest({ ...data, bill: inline ? await billForRequest(inline.file) : null }),
     onSuccess: async (res) => {
       // The request exists now; files go up one by one. One failing does not undo it:
       // the requester can add it again from the request.
       const failed: string[] = [];
-      for (const f of files) {
+      for (const f of files.filter((x) => x !== inline)) {
         setUploading(f.file.name);
         try {
           await uploadPaymentFile(res.request.id, f.kind, f.file);
@@ -416,21 +477,24 @@ export function NewPaymentRequestDialog({
       qc.invalidateQueries({ queryKey: ["payment-requests"] });
       onClose();
     },
-    onError: (err) => setError(apiErrorMessage(err, "Could not send the request")),
+    onError: (err) => setError(err instanceof Error && !("response" in err) ? err.message : apiErrorMessage(err, "Could not send the request")),
   });
 
   const submit = () => {
     setError(null);
     if (!order) return setError("Pick the order this is for.");
     if (!order.eligibility.eligible) return setError(order.eligibility.reason);
-    const read = readDraft(draft);
+    if (person === OTHER && otherName.trim().length < 2) return setError("Enter the name of the person to pay.");
+    const read = readDraft(draft, person === OTHER);
     if ("error" in read) return setError(read.error);
-    if (bill === null) return setError("Choose whether there is a bill to submit.");
+    if (!bill && !billFile) return setError("Add the bill photo. It is needed when no details are to be submitted later.");
     save.mutate({
       ...read.input,
       order_id: order.id,
       work_job_id: jobId === NONE ? null : Number(jobId),
       bill_details_required: bill,
+      payee_id: person === SELF || person === OTHER ? null : Number(person),
+      payee_name: person === OTHER ? otherName.trim() : null,
       idempotency_key: key,
     });
   };
@@ -451,6 +515,8 @@ export function NewPaymentRequestDialog({
               onChange={(o) => {
                 setOrder(o);
                 setJobId(o.jobs.length === 1 ? String(o.jobs[0].id) : NONE);
+                // Someone from another order's team does not carry over.
+                if (person !== SELF && person !== OTHER) pickPerson(SELF, o);
               }}
             />
             {order && !order.eligibility.eligible && (
@@ -480,22 +546,52 @@ export function NewPaymentRequestDialog({
             </div>
           )}
 
-          <RequestFields draft={draft} onChange={setDraft} />
+          {isCsm && order && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid content-start gap-1.5">
+                <Label>Request For</Label>
+                <Select value={person} onValueChange={(v) => pickPerson(v)}>
+                  <SelectTrigger aria-label="Request for">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={SELF}>Myself</SelectItem>
+                    {order.people.map((p) => (
+                      <SelectItem key={p.id} value={String(p.id)}>
+                        {p.name} · {roleLabel(p.slot_role)}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value={OTHER}>Other</SelectItem>
+                  </SelectContent>
+                </Select>
+                {order.people.length === 0 && <p className="text-xs text-muted-foreground">No paster, helper or driver is assigned to this order yet.</p>}
+              </div>
+              {person === OTHER && (
+                <div className="grid content-start gap-1.5">
+                  <Label htmlFor="pr-other">Person's Name</Label>
+                  <Input id="pr-other" value={otherName} maxLength={100} onChange={(e) => setOtherName(e.target.value)} />
+                  <p className="text-xs text-muted-foreground">Leave the number blank for Cost Control to enter when paying.</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <RequestFields draft={draft} onChange={setDraft} numberOptional={person === OTHER} />
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid content-start gap-1.5">
               <Label>Bill Details</Label>
               <div className="grid grid-cols-2 gap-1.5">
                 {[
-                  { v: true, label: "Bill To Submit" },
-                  { v: false, label: "No Bill" },
+                  { v: true, label: "Need to submit details" },
+                  { v: false, label: "No need to submit details" },
                 ].map((o) => (
                   <button
                     key={String(o.v)}
                     type="button"
                     onClick={() => setBill(o.v)}
                     className={cn(
-                      "min-h-10 rounded-lg border px-2 text-sm font-medium transition-colors",
+                      "min-h-11 rounded-lg border px-2 py-1 text-sm font-medium leading-tight transition-colors",
                       bill === o.v ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted/60",
                     )}
                     aria-pressed={bill === o.v}
@@ -504,17 +600,24 @@ export function NewPaymentRequestDialog({
                   </button>
                 ))}
               </div>
+              <p className="text-xs text-muted-foreground">
+                {bill ? "Give the bill and what was spent after it is paid." : "Add the bill photo now. It goes to the Admin, then Cost Control."}
+              </p>
             </div>
-            <div className="grid content-start gap-1.5">
-              <Label>Attach (Optional)</Label>
+            <div
+              className={cn(
+                "grid content-start gap-1.5",
+                !bill && !billFile && "rounded-xl border border-orange-400/60 bg-orange-500/10 p-2",
+              )}
+            >
+              <Label>{bill ? "Attach (Optional)" : "Bill Photo (Required)"}</Label>
               <div className="flex flex-wrap gap-1.5">
-                {bill && (
-                  <FilePickButton
-                    label="Add Bill"
-                    kind="BILL"
-                    onPick={(f) => setFiles((x) => [...x, ...f])}
-                  />
-                )}
+                <FilePickButton
+                  label="Add Bill"
+                  kind="BILL"
+                  primary={!bill && !billFile}
+                  onPick={(f) => setFiles((x) => [...x, ...f])}
+                />
                 <FilePickButton
                   label="Add Photos"
                   kind="PHOTO"
@@ -654,17 +757,19 @@ function FilePickButton({
   label,
   kind,
   multiple,
+  primary,
   onPick,
 }: {
   label: string;
   kind: AttachmentKind;
   multiple?: boolean;
+  primary?: boolean;
   onPick: (files: { kind: AttachmentKind; file: File }[]) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button type="button" size="sm" variant="outline" onClick={() => ref.current?.click()}>
+      <Button type="button" size="sm" variant={primary ? "default" : "outline"} onClick={() => ref.current?.click()}>
         {label}
       </Button>
       <input

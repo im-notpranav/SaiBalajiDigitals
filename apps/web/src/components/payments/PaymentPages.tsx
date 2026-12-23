@@ -31,6 +31,7 @@ import { expenseText,
   formatRupees,
   formatWhen,
   nextStepFor,
+  payeeName,
   roleLabel,
   type PaymentRequest,
   type PaymentStatus,
@@ -41,16 +42,10 @@ import { PaymentDashboard } from "./PaymentDashboard";
 import { FilterChip } from "@/components/dashboard/DashboardBits";
 import { TimerChips, overdueText } from "./PaymentTimers";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
+import { useOpenFromUrl } from "@/lib/use-open-from-url";
 import { MyBillBlockBanner, useMyBillBlock } from "./BillBlock";
 
 type Crumbs = { label: string; to?: string }[];
-
-/** A request to open straight away, from ?open=<id> (WhatsApp "Open in app" links land here). */
-function openFromUrl(): number | null {
-  if (typeof window === "undefined") return null;
-  const n = Number(new URLSearchParams(window.location.search).get("open"));
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
 
 /** The list a dashboard number links to: ?status=<status>, ?overdue=1 or ?paid=month. */
 function listFromUrl(): { status: string | null; overdue: boolean; paidMonth: boolean } {
@@ -64,19 +59,13 @@ function listFromUrl(): { status: string | null; overdue: boolean; paidMonth: bo
   };
 }
 
-/** Once that request is closed, drop ?open= so a reload doesn't bring it back. */
-function clearOpenFromUrl() {
-  if (typeof window === "undefined" || !window.location.search.includes("open=")) return;
-  window.history.replaceState(window.history.state, "", window.location.pathname);
-}
-
 /* ------------------------------------------------------------------ requester */
 
 /** A CSM's or field staff member's own requests, newest first, with a button to raise one. */
 export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
   const [show, setShow] = useState<"open" | "all">("open");
   const [creating, setCreating] = useState(false);
-  const [openId, setOpenId] = useState<number | null>(openFromUrl);
+  const [openId, setOpenId] = useOpenFromUrl();
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["payment-requests", "mine"],
     queryFn: () => fetchPaymentRequests(),
@@ -172,6 +161,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
               </div>
               <div className="text-sm">{expenseText(r)}</div>
               <div className="text-xs text-muted-foreground">
+                {r.payee && `${r.is_mine ? `For ${r.payee.name}` : `Asked by ${r.requester.name}`} · `}
                 <ClientName name={r.order.client_name} /> · {formatWhen(r.created_at)}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -187,14 +177,10 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
       <NewPaymentRequestDialog
         open={creating}
         onClose={() => setCreating(false)}
-        lastPayee={all[0]}
       />
       <PaymentRequestSheet
         requestId={openId}
-        onClose={() => {
-          setOpenId(null);
-          clearOpenFromUrl();
-        }}
+        onClose={() => setOpenId(null)}
       />
     </>
   );
@@ -207,7 +193,7 @@ const ALL = "__all__";
 const PAID_OR_CLOSED = "PAID,CLOSED";
 
 const QUEUE_HINTS: Partial<Record<PaymentStatus, string>> = {
-  ADMIN_REVIEW: "No-bill requests waiting for the Admin",
+  ADMIN_REVIEW: "Waiting for the Admin",
   CCM_REVIEW: "Waiting for your approval",
   PAYMENT_PENDING: "Approved, to be paid",
   PAID: "Paid, to be closed",
@@ -234,7 +220,7 @@ export function PaymentReviewQueue({
   const [status, setStatus] = useState<string>(linked.status ?? ALL);
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
-  const [openId, setOpenId] = useState<number | null>(openFromUrl);
+  const [openId, setOpenId] = useOpenFromUrl();
   const [overdueOnly, setOverdueOnly] = useState(linked.overdue);
   /** Only requests paid out since the start of this month, as the "Paid this month" tile counts them. */
   const [paidMonth, setPaidMonth] = useState(linked.paidMonth);
@@ -430,7 +416,7 @@ export function PaymentReviewQueue({
                 </div>
                 <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
                 <div className="text-xs text-muted-foreground">
-                  {r.requester.name} · {roleLabel(r.requester.role)} · {formatWhen(r.created_at)}
+                  {r.payee ? `${payeeName(r)} · asked by ${r.requester.name}` : `${r.requester.name} · ${roleLabel(r.requester.role)}`} · {formatWhen(r.created_at)}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {r.order_money?.over_value && (
@@ -498,7 +484,7 @@ export function PaymentReviewQueue({
                   )}
                   tabIndex={0}
                   data-row-open=""
-                  aria-label={`Open request on ${r.order.order_no} from ${r.requester.name}, ${formatRupees(r.amount)}`}
+                  aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
                   onClick={() => setOpenId(r.id)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -528,9 +514,9 @@ export function PaymentReviewQueue({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div className="whitespace-nowrap">{r.requester.name}</div>
+                    <div className="whitespace-nowrap">{payeeName(r)}</div>
                     <div className="text-xs text-muted-foreground">
-                      {roleLabel(r.requester.role)}
+                      {r.payee ? `Asked by ${r.requester.name}` : roleLabel(r.requester.role)}
                     </div>
                   </TableCell>
                   <TableCell className="max-w-[16rem]">
@@ -574,10 +560,7 @@ export function PaymentReviewQueue({
 
       <PaymentRequestSheet
         requestId={openId}
-        onClose={() => {
-          setOpenId(null);
-          clearOpenFromUrl();
-        }}
+        onClose={() => setOpenId(null)}
       />
     </>
   );

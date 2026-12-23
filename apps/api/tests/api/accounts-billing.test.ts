@@ -18,7 +18,8 @@ beforeAll(async () => {
   superAdmin = await makeUser("ADMIN", { is_super_admin: true });
 });
 
-const today = () => new Date().toISOString().slice(0, 10);
+// The app's day is IST; the UTC day is yesterday until 5:30 AM.
+const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
 const statusOf = async (id: number) => (await prisma.order.findUniqueOrThrow({ where: { id } })).status;
 const bill = (orderId: number, bill_amount: number, store_ids: number[] = []) =>

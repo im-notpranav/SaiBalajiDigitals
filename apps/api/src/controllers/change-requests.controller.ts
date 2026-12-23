@@ -6,6 +6,7 @@ import { notifyRole, notifyUser } from "../services/notifications.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
+import { loadForReopen, reopenOrder, reopenProblem } from "../utils/order-reopen";
 import { serializeDecimals } from "../utils/serialize";
 import { hidesMoney } from "../utils/money-visibility";
 import { invokeHandler } from "../utils/invoke-handler";
@@ -61,6 +62,7 @@ export type LineEditPayload = z.infer<typeof lineEditPayloadSchema>;
 const createSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("LINE_EDIT"), reason: z.string().trim().min(3, "Give a reason.").max(1000), payload: lineEditPayloadSchema }),
   z.object({ kind: z.literal("COMBINE_ORDERS"), reason: z.string().trim().min(3, "Give a reason.").max(1000), other_order_id: z.number().int().positive() }),
+  z.object({ kind: z.literal("REOPEN"), reason: z.string().trim().min(3, "Say why it must be reopened.").max(1000) }),
   z.object({ kind: z.literal("OTHER"), reason: z.string().trim().min(3, "Say what you need.").max(1000) }),
 ]);
 
@@ -86,6 +88,7 @@ export const KIND_LABEL: Record<string, string> = {
   LINE_EDIT: "Order change",
   COMBINE_ORDERS: "Combine orders",
   RATE_CHANGE: "Rate change",
+  REOPEN: "Reopen order",
   OTHER: "Other request",
 };
 
@@ -197,7 +200,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
     const user = req.user!;
     const order = await orderForRequest(orderId);
     if (!order) throw new HttpError(404, "Order not found");
-    if (order.status === "Completed") throw new HttpError(409, "This order is closed.");
+    if (input.kind !== "REOPEN" && order.status === "Completed") throw new HttpError(409, "This order is closed. Ask for it to be reopened first.");
     if (user.role === "CSM" && order.created_by !== user.id) throw new HttpError(403, "Only the order's CSM can request changes on it.");
 
     let summary: string;
@@ -216,6 +219,13 @@ export const createChangeRequest = async (req: Request, res: Response) => {
       checkCombinable(order, other);
       summary = `Combine ${other.order_no} into ${order.order_no}: its ${other.stores.length} store${other.stores.length === 1 ? "" : "s"} and ${other.items.length} line${other.items.length === 1 ? "" : "s"} move here; ${other.order_no} closes as merged.`;
       otherOrderId = other.id;
+    } else if (input.kind === "REOPEN") {
+      const problem = reopenProblem((await loadForReopen(prisma, order.id))!);
+      if (problem) throw new HttpError(409, problem);
+      if (await prisma.changeRequest.count({ where: { order_id: order.id, kind: "REOPEN", status: "PENDING" } })) {
+        throw new HttpError(409, "The admin has already been asked to reopen this order.");
+      }
+      summary = `Reopen ${order.order_no}. It was closed with: ${order.remarks_other_text || order.remarks || "no remark"}`;
     } else {
       summary = input.reason;
     }
@@ -294,6 +304,7 @@ export const cancelChangeRequest = async (req: Request, res: Response) => {
     if (cr.status !== "PENDING") throw new HttpError(409, "This request is already decided.");
     const updated = await prisma.changeRequest.update({ where: { id }, data: { status: "CANCELLED", decided_at: new Date() }, include: requestInclude });
     if (cr.kind === "RATE_CHANGE") await rejectRateChange(cr.payload as any);
+    await settleOrder(cr.order_id, req.user!.id);
     return res.json({ request: serializeDecimals(updated) });
   } catch (err) {
     return fail(res, err, "cancelChangeRequest");
@@ -470,6 +481,12 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
         await combineOrders(order, other, admin, cr.reason);
       } else if (cr.kind === "RATE_CHANGE") {
         await applyRateChange(cr.payload as any, admin);
+      } else if (cr.kind === "REOPEN") {
+        const result = await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
+          return reopenOrder(tx, order.id, admin.id, `CSM request: ${cr.reason}`);
+        });
+        if ("problem" in result) throw new HttpError(409, result.problem);
       }
       // OTHER carries no automatic edit: approving records the decision.
     } catch (applyErr) {
@@ -482,6 +499,7 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
       data: { status: "APPROVED", decided_by: admin.id, decided_at: new Date(), decision_note: parsed.data.note || null },
       include: requestInclude,
     });
+    await settleOrder(cr.order_id, admin.id);
     if (cr.requested_by) {
       await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} approved on ${order.order_no}`, parsed.data.note || cr.summary.split("\n")[0]!, "success", order.id).catch(() => {});
     }
@@ -506,6 +524,7 @@ export const rejectChangeRequest = async (req: Request, res: Response) => {
       include: requestInclude,
     });
     if (cr.kind === "RATE_CHANGE") await rejectRateChange(cr.payload as any);
+    await settleOrder(cr.order_id, req.user!.id);
     if (cr.requested_by) {
       await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} rejected on ${cr.order.order_no}`, parsed.data.note, "warning", cr.order_id).catch(() => {});
     }
@@ -518,6 +537,18 @@ export const rejectChangeRequest = async (req: Request, res: Response) => {
 /* ------------------------------------------------------------------ appliers */
 
 type Actor = NonNullable<Request["user"]>;
+
+/**
+ * An open request holds a free order open, so once it is answered the order's status is worked
+ * out again. The answer itself is already saved: a failure here is logged, not returned.
+ */
+const settleOrder = (orderId: number, userId: number) =>
+  prisma
+    .$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
+      await recomputeOrderStatus(tx, orderId);
+    })
+    .catch((err) => console.error(`Order ${orderId} could not be settled after its request:`, err));
 
 /** Applies an approved essential edit through the admin's own edit handlers. */
 async function applyLineEdit(order: OrderForRequest, p: LineEditPayload, admin: Actor, reason: string) {

@@ -117,14 +117,14 @@ export const askClientAccess = async (req: Request, res: Response) => {
       select: SELECT,
     });
     const why = parsed.data.reason ? ` Reason: ${parsed.data.reason}` : "";
-    await notifyUser(client.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, LINK).catch(() => {});
+    await notifyUser(client.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
     // An admin may answer in the CSM's place, as when the CSM is on leave. The Operations Head
     // is told too (2026-12-12), to watch only.
     if (!client.csmUser?.is_active) {
       const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN", "OPERATIONS_HEAD"]), is_active: true }, select: { id: true, role: true, extra_roles: true } });
       for (const a of admins) {
-        if (a.id === user.id) { await notifyUser(a.id,"Reviewer needed","Your client access request is waiting for another reviewer.","warning",null,LINK); continue; }
-        await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, holdsRole(a, "ADMIN") ? `Its CSM is not active. Approve or reject it in Approvals.${why}` : `Its CSM is not active, so an Admin will answer. For your information.${why}`, "warning", null, LINK).catch(() => {});
+        if (a.id === user.id) { await notifyUser(a.id,"Reviewer needed","Your client access request is waiting for another reviewer.","warning",null, `${LINK}/${row.id}`); continue; }
+        await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, holdsRole(a, "ADMIN") ? `Its CSM is not active. Approve or reject it in Approvals.${why}` : `Its CSM is not active, so an Admin will answer. For your information.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
       }
     }
     return res.status(201).json(row);
@@ -166,7 +166,7 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
         : `${user.name}: ${parsed.data.note}`,
       approve ? "success" : "warning",
       null,
-      LINK,
+      `${LINK}/${row.id}`,
     ).catch(() => {});
     const updated = await prisma.clientAccessRequest.findUniqueOrThrow({ where: { id }, select: SELECT });
     return res.json(updated);

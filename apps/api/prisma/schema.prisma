@@ -67,6 +67,8 @@ enum ChangeRequestKind {
   RATE_CHANGE
   /// Anything else, in words; the admin acts on it by hand.
   OTHER
+  /// Open a closed order again (2026-12-23). Approving it reopens the order.
+  REOPEN
 }
 
 enum ChangeRequestStatus {
@@ -216,6 +218,8 @@ model User {
   overtimeEntered      OvertimeEntry[]       @relation("OvertimeCreator")
   overtimeDecided      OvertimeEntry[]       @relation("OvertimeDecider")
   paymentRequests      PaymentRequest[]      @relation("PaymentRequester")
+  paymentsFor          PaymentRequest[]      @relation("PaymentPayee")
+  machineParts         OrderItemMachine[]    @relation("PartStarter")
   paymentsPaid         PaymentRequest[]      @relation("PaymentPayer")
   paymentsClosed       PaymentRequest[]      @relation("PaymentCloser")
   paymentEvents        PaymentRequestEvent[]
@@ -334,6 +338,11 @@ model Order {
   closed_by           Int?
   closer              User?             @relation("OrderCloser", fields: [closed_by], references: [id], onDelete: SetNull)
   write_off_amount    Decimal?          @db.Decimal(10, 2)
+  /// Closed by the system because nothing on it is billed (2026-12-23). closed_by is then empty.
+  closed_auto         Boolean           @default(false)
+  /// Set when an admin reopens the order: it is not closed by itself again until something
+  /// on it needs billing or installing once more.
+  hold_auto_close     Boolean           @default(false)
   /// A lump-sum order (D17): one line, amount only, no production or installation; made
   /// when the admin approves its LumpSumRequest.
   is_lump_sum         Boolean           @default(false)
@@ -496,6 +505,9 @@ model OrderItem {
   // A line item may be split across several production teams. It is only
   // production-complete once every assignment on it is complete.
   assignments             OrderItemAssignment[]
+  /// Every machine of the line when it needs more than one (2026-12-23); empty for one machine.
+  /// machine_id is always one of them.
+  parts                   OrderItemMachine[]
   production_completed    Boolean               @default(false)
   production_completed_at DateTime?
   /// A production team member sent the item back as wrongly given to them. Shown to the
@@ -639,6 +651,27 @@ model OrderItemAssignment {
 
   @@unique([order_item_id, user_id])
   @@index([user_id])
+}
+
+/// One machine's part of a line that several machines work on at once (2026-12-23). The line
+/// shows in each machine's queue, an operator on each takes that part, and the line is produced
+/// once every part is. Lines on one machine have no rows here.
+model OrderItemMachine {
+  order_item_id Int
+  orderItem     OrderItem @relation(fields: [order_item_id], references: [id], onDelete: Cascade)
+  machine_id    Int
+  machine       Machine   @relation(fields: [machine_id], references: [id], onDelete: Restrict)
+  assigned_at   DateTime  @default(now())
+  started_at    DateTime?
+  started_by    Int?
+  starter       User?     @relation("PartStarter", fields: [started_by], references: [id], onDelete: SetNull)
+  completed_at  DateTime?
+  /// The operator could not do it: it waits for the Production Executive, not in the queue.
+  returned_at   DateTime?
+
+  @@id([order_item_id, machine_id])
+  @@index([machine_id])
+  @@index([started_by])
 }
 
 model OrderChangeLog {
@@ -868,6 +901,7 @@ model Machine {
   operators  User[]      @relation("OperatorMachine")
   workedBy   OperatorMachine[]
   lines      OrderItem[] @relation("LineMachine")
+  parts      OrderItemMachine[]
 }
 
 /// The machines an operator works: any number each.
@@ -1448,7 +1482,8 @@ model UploadDraft {
   @@index([status])
 }
 
-/// Money the company pays out to the requester by UPI. Never order revenue.
+/// Money the company pays out by UPI, to the requester or to someone a CSM asked for. Never
+/// order revenue.
 model PaymentRequest {
   id                    Int                   @id @default(autoincrement())
   /// Legacy PR-YYMM-0001 number, only on requests made before 2026-10-29. A request is
@@ -1458,13 +1493,20 @@ model PaymentRequest {
   order                 Order                 @relation(fields: [order_id], references: [id], onDelete: Restrict)
   work_job_id           Int?
   workJob               WorkJob?              @relation(fields: [work_job_id], references: [id], onDelete: SetNull)
-  /// The requester is also the payee.
+  /// The requester is also the payee, unless payee_id or payee_name says otherwise.
   requested_by          Int
   requester             User                  @relation("PaymentRequester", fields: [requested_by], references: [id], onDelete: Restrict)
+  /// A CSM asking for the paster, helper or driver on the order (2026-12-23).
+  payee_id              Int?
+  payee                 User?                 @relation("PaymentPayee", fields: [payee_id], references: [id], onDelete: Restrict)
+  /// A CSM asking for someone else, by name.
+  payee_name            String?
   amount                Decimal               @db.Decimal(10, 2)
   /// Whether upi_id holds a UPI ID (name@bank) or a 10-digit UPI-linked mobile number.
   upi_method            PaymentUpiMethod      @default(UPI_ID)
-  upi_id                String
+  /// Empty only for a payee given by name whose number is not known yet; Cost Control enters it
+  /// when paying.
+  upi_id                String?
   category              PaymentCategory?
   purpose               String
   remarks               String?
@@ -1505,6 +1547,7 @@ model PaymentRequest {
 
   @@index([order_id])
   @@index([requested_by])
+  @@index([payee_id])
   @@index([status])
 }
 

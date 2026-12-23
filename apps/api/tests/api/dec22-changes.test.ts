@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, prisma, uniq, testBill } from "./helpers";
 
 /** The owner's list of 2026-12-22: locations, expenses, the Loss report, Cost Control's order view. */
 
@@ -34,7 +34,7 @@ describe("Details for Expenses", () => {
     const { order } = await makeOrder(csm);
     return as(csm)
       .post("/api/payment-requests")
-      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Scaffolding", category, remarks: "Two days", order_id: order.id, amount: 1000, bill_details_required: false, idempotency_key: uniq("idem-key-") });
+      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Scaffolding", category, remarks: "Two days", order_id: order.id, amount: 1000, bill_details_required: false, bill: testBill(), idempotency_key: uniq("idem-key-") });
   };
 
   it("takes the seven options, and a new one not on the list is refused", async () => {

@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrderDetail } from "@/components/orders/OrderDetail";
+import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
 import { fetchOrder, forceCloseOrder, closeOrder } from "@/api/orders";
 import { Loader2, AlertOctagon, Lock, Pencil, Plus } from "lucide-react";
@@ -61,8 +62,8 @@ function OrderDetailAdmin() {
   }
 
   const actions = !isReadOnlyRole(user?.role) && data.order.status !== "Completed" && (
-    <div className="space-y-6 mt-6">
-      <div className="surface-panel p-6 border-warning/20 bg-warning/5">
+    <div className="space-y-4 mt-6">
+      <div className="surface-panel p-4 border-warning/20 bg-warning/5">
         <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
           <Lock className="w-4 h-4 text-warning" /> Close Order
         </h3>
@@ -83,7 +84,7 @@ function OrderDetailAdmin() {
         )}
       </div>
 
-      <div className="surface-panel p-6 border-destructive/20 bg-destructive/5">
+      <div className="surface-panel p-4 border-destructive/20 bg-destructive/5">
         <h3 className="text-sm font-semibold text-destructive mb-2 flex items-center gap-2">
           <AlertOctagon className="w-4 h-4" /> Danger Zone
         </h3>
@@ -135,6 +136,8 @@ function OrderDetailAdmin() {
                 <Pencil className="mr-2 h-4 w-4" aria-hidden /> Edit order
               </Link>
             </div>
+          ) : user?.role === "ADMIN" ? (
+            <ReopenOrderButton order={data.order as any} />
           ) : undefined
         }
       />

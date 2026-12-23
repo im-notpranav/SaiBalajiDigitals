@@ -185,7 +185,7 @@ export const askLumpSum = async (req: Request, res: Response) => {
         `${user.name} asks for a lump-sum order of ${inr(d.amount)}: ${d.description}`,
         "warning",
         null,
-        "/admin/lump-sum",
+        `lump-sum/${result.row.id}`,
       ).catch(() => {});
     const out = await prisma.lumpSumRequest.findUniqueOrThrow({ where: { id: result.row.id }, include });
     return res.status(201).json(serializeDecimals({ request: out }));
@@ -251,7 +251,7 @@ export const rejectLumpSum = async (req: Request, res: Response) => {
     const row = await prisma.lumpSumRequest.findUniqueOrThrow({ where: { id }, include });
     const told = new Set([row.csm_user_id, row.requested_by].filter((x): x is number => !!x));
     for (const uid of told)
-      await notifyUser(uid, `Lump-sum order refused: ${row.client_name}`, `The admin said: ${note}`, "warning", null, "/employee/lump-sum").catch(() => {});
+      await notifyUser(uid, `Lump-sum order refused: ${row.client_name}`, `The admin said: ${note}`, "warning", null, `lump-sum/${row.id}`).catch(() => {});
     return res.json(serializeDecimals({ request: row }));
   } catch (err) {
     return fail(res, err, "rejectLumpSum");

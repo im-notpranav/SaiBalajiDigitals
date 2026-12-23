@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-export type ChangeRequestKind = "LINE_EDIT" | "COMBINE_ORDERS" | "RATE_CHANGE" | "OTHER";
+export type ChangeRequestKind = "LINE_EDIT" | "COMBINE_ORDERS" | "RATE_CHANGE" | "REOPEN" | "OTHER";
 export type ChangeRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 
 export interface ChangeRequest {
@@ -69,6 +69,7 @@ export interface LineEditPayload {
 export type NewChangeRequest =
   | { kind: "LINE_EDIT"; reason: string; payload: LineEditPayload }
   | { kind: "COMBINE_ORDERS"; reason: string; other_order_id: number }
+  | { kind: "REOPEN"; reason: string }
   | { kind: "OTHER"; reason: string };
 
 export const createChangeRequest = (orderId: number, data: NewChangeRequest) =>

@@ -1,7 +1,7 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format, formatDistanceToNowStrict } from "date-fns";
 import { Check, ChevronRight, GitPullRequestArrow, Search, X } from "lucide-react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 type Tab = "pending" | "decided";
 
 /**
- * Everything a CSM has asked to change, in one queue: Request Change edits and combines,
+ * Everything a CSM has asked to change, in one queue: Change Request edits and combines,
  * whole-order Extra / Less Amounts, and line remarks (Reprint, Sample, Under Warranty, Free of Cost).
  * A click anywhere on a request opens it beside the order, to compare before deciding. Shown on
  * the Change Requests page and in the Approvals inbox.
@@ -39,6 +39,19 @@ export function ChangeQueue() {
   const all = data?.requests ?? [];
   const canDecide = user?.role === "ADMIN";
 
+  // A notification about one order lands on ?order=<id>: straight to its request when there is
+  // one, else only that order's requests show.
+  const navigate = useNavigate();
+  const onlyOrder = Number(useRouterState({ select: (s) => new URLSearchParams(s.location.searchStr).get("order") })) || null;
+  const clearOrder = () => navigate({ to: "/admin/change-requests", replace: true });
+  useEffect(() => {
+    if (!onlyOrder || !data) return;
+    const hits = data.requests.filter((r) => r.order.id === onlyOrder);
+    if (hits.length === 1)
+      navigate({ to: "/admin/change-requests/$source/$id", params: { source: hits[0]!.source, id: String(hits[0]!.id) }, replace: true });
+    else if (!hits.length && tab === "pending") setTab("decided");
+  }, [onlyOrder, data, tab, navigate]);
+
   const kinds = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of all) m.set(r.label, (m.get(r.label) ?? 0) + 1);
@@ -49,6 +62,7 @@ export function ChangeQueue() {
     const needle = q.trim().toLowerCase();
     return all.filter(
       (r) =>
+        (!onlyOrder || r.order.id === onlyOrder) &&
         (kind === "all" || r.label === kind) &&
         (!needle ||
           r.order.order_no.toLowerCase().includes(needle) ||
@@ -56,7 +70,7 @@ export function ChangeQueue() {
           short(r.order.client_name).toLowerCase().includes(needle) ||
           (r.requester?.name ?? "").toLowerCase().includes(needle)),
     );
-  }, [all, kind, q]);
+  }, [all, kind, q, onlyOrder]);
 
   return (
     <>
@@ -104,6 +118,12 @@ export function ChangeQueue() {
           />
         </div>
       </div>
+      {onlyOrder && (
+        <Button variant="outline" size="sm" className="mb-4" onClick={clearOrder}>
+          Only {all.find((r) => r.order.id === onlyOrder)?.order.order_no ?? "one order"} <X className="ml-1.5 h-3.5 w-3.5" aria-hidden />
+          <span className="sr-only">Show every order</span>
+        </Button>
+      )}
       {kinds.length > 1 && (
         <div className="mb-4 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Request type">
           {[["all", all.length] as [string, number], ...kinds].map(([k, n]) => (
@@ -191,7 +211,7 @@ export function ChangeQueue() {
                   </div>
                   <p className="line-clamp-3 whitespace-pre-wrap text-sm">{r.summary}</p>
                   {r.reason && r.kind !== "OTHER" && (
-                    <p className="line-clamp-2 text-xs text-muted-foreground">Reason: {r.reason}</p>
+                    <p className="line-clamp-3 rounded-md bg-amber-500/10 px-2 py-1 text-xs text-foreground"><span className="font-semibold">Reason:</span> {r.reason}</p>
                   )}
                   <p className="text-[11px] text-muted-foreground">
                     {r.requester?.name ?? "—"} ·{" "}

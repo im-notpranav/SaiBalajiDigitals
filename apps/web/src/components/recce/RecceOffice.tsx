@@ -409,6 +409,7 @@ export function RecceOffice() {
               {rows.map((r) => (
                 <TableRow
                   key={r.id}
+                  data-focus={r.id}
                   data-state={picked.has(r.id) ? "selected" : undefined}
                   {...rowOpen(() => setOpen(r.id))}
                 >
@@ -642,7 +643,7 @@ function RecceDialog({
                     </div>
                   </div>
                   <div className="text-right text-xs">
-                    <div>
+                    <div className="whitespace-nowrap">
                       {w.width_in} × {w.height_in} in × {w.qty}
                     </div>
                     <div className="font-semibold">{w.sft.toFixed(2)} SFT</div>
@@ -752,7 +753,7 @@ export function RecceCopyEmailCard() {
     onError: (e) => toast.error(friendlyError(e)),
   });
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Recce copy email</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         The PDF of every submitted Recce is also emailed here, and on the 1st of each month the
@@ -843,7 +844,7 @@ export function RecceHouseAdminCard() {
   const current = data?.house_admin_id ?? 0;
   const admins = data?.admins ?? [];
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Recce contact for clients without a CSM</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         For clients whose CSM is &ldquo;Sai Balaji Digitals&rdquo; (no CSM of their own), this Admin
@@ -928,7 +929,7 @@ export function RecceContactsCard() {
     onError: (e) => toast.error(friendlyError(e)),
   });
   return (
-    <div className="surface-panel p-6">
+    <div className="surface-panel p-4">
       <h3 className="mb-1 text-sm font-semibold">Recce report contact details</h3>
       <p className="mb-4 text-xs text-muted-foreground">
         Shown on the &ldquo;Thank you&rdquo; page at the end of every Recce PDF and PPT. Empty

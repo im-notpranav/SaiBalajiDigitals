@@ -75,7 +75,7 @@ const GROUPS: { key: Group; title: string }[] = [
 ];
 
 /**
- * Request Change: the CSM's one place to ask the admin for anything on an order. Saved lines
+ * Change Request: the CSM's one place to ask the admin for anything on an order. Saved lines
  * (rate, size, qty, line item, removal) are changed on the order form, which sends them for
  * approval; money, line remarks, combining and anything else are asked for right here. New
  * lines need no approval, so they are not here: the order page and the edit form add them.
@@ -93,7 +93,7 @@ export function RequestChangeButton({ order, onEditHere }: { order: any; onEditH
   return (
     <>
       <Button onClick={() => setOpen(true)} className="gap-2">
-        <Sparkles className="h-4 w-4" aria-hidden /> Request Change
+        <Sparkles className="h-4 w-4" aria-hidden /> Change Request
       </Button>
       <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
         <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
@@ -104,7 +104,7 @@ export function RequestChangeButton({ order, onEditHere }: { order: any; onEditH
                   <ArrowLeft className="h-4 w-4" />
                 </button>
               )}
-              {picked ? picked.label : `Request Change · ${order.order_no}`}
+              {picked ? picked.label : `Change Request · ${order.order_no}`}
             </DialogTitle>
             <DialogDescription>
               {picked ? "The admin approves or rejects it. You are told either way." : "What do you need changed? The admin approves it before it applies."}
@@ -190,7 +190,7 @@ function ReasonBox({
   value,
   onChange,
   label = "Reason *",
-  placeholder = "Why is this needed?",
+  placeholder = "Why is this needed? The admin decides from this.",
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -457,10 +457,11 @@ export const CHANGE_KIND_LABEL: Record<string, string> = {
   LINE_EDIT: "Order change",
   COMBINE_ORDERS: "Combine orders",
   RATE_CHANGE: "Rate change",
+  REOPEN: "Reopen order",
   OTHER: "Other request",
 };
 
-/** The order's Request Change history: what was asked, and what the admin decided. */
+/** The order's change requests: what was asked, and what the admin decided. */
 export function ChangeRequestsPanel({ orderId, currentUserId }: { orderId: number; currentUserId?: number }) {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["change-requests", orderId], queryFn: () => fetchOrderChangeRequests(orderId) });
@@ -475,7 +476,7 @@ export function ChangeRequestsPanel({ orderId, currentUserId }: { orderId: numbe
   const requests: ChangeRequest[] = data?.requests ?? [];
   if (requests.length === 0) return null;
   return (
-    <section className="surface-panel p-4 sm:p-6">
+    <section className="surface-panel p-3 sm:p-4">
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
         <GitPullRequestArrow className="h-4 w-4" aria-hidden /> Change requests
       </h2>

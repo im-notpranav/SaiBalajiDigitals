@@ -1,4 +1,5 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { MachineParts } from "@/components/production/MachinePicker";
 import { DesignPath } from "@/components/production/DesignPath";
 import { AgeBadge, AssignedAt, NO_FILTERS, ageMatches, lateEdge, whoMatches, type WorkFilters } from "@/components/production/my-work";
 import { useState } from "react";
@@ -32,7 +33,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
     qc.invalidateQueries({ queryKey: ["production"] });
   };
   const start = useMutation({
-    mutationFn: (id: number) => startLine(id),
+    mutationFn: (l: MachineLine) => startLine(l.id, l.machine_id ?? undefined),
     onSuccess: () => {
       refresh();
       toast.success("Line is yours", { description: "It is now in your queue. Mark it finished there." });
@@ -43,7 +44,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
     },
   });
   const reject = useMutation({
-    mutationFn: (v: { id: number; reason: string }) => rejectLine(v.id, v.reason),
+    mutationFn: (v: { line: MachineLine; reason: string }) => rejectLine(v.line.id, v.reason, v.line.machine_id ?? undefined),
     onSuccess: () => {
       refresh();
       setRejecting(null);
@@ -75,7 +76,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
   );
   const lines = machineId ? matching.filter((l) => l.machine_id === machineId) : matching;
   return (
-    <section className="surface-panel mb-6 p-4 sm:p-5">
+    <section className="surface-panel mb-6 p-3 sm:p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Cog className="h-4 w-4 text-primary" aria-hidden /> {machines.length === 1 ? `${machines[0]!.name} queue` : "Machine queue"}
@@ -108,7 +109,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
         <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {lines.map((l) => {
             return (
-              <li key={l.id} className={cn("grid gap-2 rounded-xl border bg-card p-3", lateEdge(l.order.date, false))}>
+              <li key={`${l.id}-${l.machine_id}`} className={cn("grid gap-2 rounded-xl border bg-card p-3", lateEdge(l.order.date, false))}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -124,16 +125,17 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
                 </div>
                 <div className="text-sm">
                   <span className="font-medium">{l.media}</span>{" "}
-                  <span className="tabular-nums text-muted-foreground">
-                    {lineSize(l)} · {Number(l.total_sft).toFixed(2)} sft
+                  <span className="whitespace-nowrap tabular-nums text-muted-foreground">
+                    <span className="whitespace-nowrap">{lineSize(l)}</span> · {Number(l.total_sft).toFixed(2)} sft
                   </span>
                   {machines.length > 1 && <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">{machineName(l.machine_id)}</span>}
                 </div>
+                <MachineParts parts={l.parts} />
                 <AssignedAt at={l.machine_assigned_at} />
                 <DesignPath path={l.order.design_path} />
                 <div data-actions="" className="flex gap-2">
-                  <Button size="sm" className="flex-1" disabled={start.isPending} onClick={() => start.mutate(l.id)}>
-                    {start.isPending && start.variables === l.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <PlayCircle className="mr-1.5 h-4 w-4" />}
+                  <Button size="sm" className="flex-1" disabled={start.isPending} onClick={() => start.mutate(l)}>
+                    {start.isPending && start.variables === l ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <PlayCircle className="mr-1.5 h-4 w-4" />}
                     Start
                   </Button>
                   <Button
@@ -169,7 +171,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
             <Button
               variant="destructive"
               disabled={reject.isPending || reason.trim().length < 3}
-              onClick={() => rejecting && reject.mutate({ id: rejecting.id, reason: reason.trim() })}
+              onClick={() => rejecting && reject.mutate({ line: rejecting, reason: reason.trim() })}
             >
               {reject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Reject
             </Button>
