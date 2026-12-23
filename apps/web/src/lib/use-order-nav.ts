@@ -124,7 +124,7 @@ export function destinationFor(role: UserRole, link: string): string {
   // A bill asked of a CSM, or sent back to Accounts (2026-12-22).
   if (kind === "bill-requests") {
     if (role === "CSM") return "/employee/bill-requests";
-    if (role === "ACCOUNTS") return "/accountant/billing?view=submitted";
+    if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "open" ? "open" : "submitted"}`;
   }
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {

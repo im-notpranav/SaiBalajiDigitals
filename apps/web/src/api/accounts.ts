@@ -80,6 +80,12 @@ export interface BillRequest {
   file_name: string | null;
   file_size: number | null;
   invoice: { id: number; invoice_no: string } | null;
+  reminded_at: string | null;
+  remind_count: number;
+  /** When the CSM says the bill will come (yyyy-mm-dd), and why not now. */
+  expected_on: string | null;
+  delay_reason: string | null;
+  promise_missed: boolean;
   days_waiting: number;
   order_value: number;
   can_bill_now: number;
@@ -98,6 +104,19 @@ export interface AskResult {
   nothing_to_bill: string[];
 }
 export const askForBills = (order_ids: number[]) => apiFetch<AskResult>("/billing/requests", { method: "POST", data: { order_ids } });
+
+export interface RemindResult {
+  reminded: number;
+  csms: number;
+  skipped_recent: number;
+  promised: number;
+  no_csm: string[];
+}
+/** One reminder per CSM. Without `ids`, every CSM who owes a bill. */
+export const remindCsms = (ids?: number[]) => apiFetch<RemindResult>("/billing/requests/remind", { method: "POST", data: ids ? { ids } : {} });
+
+export const promiseBill = (id: number, data: { expected_on: string; reason: string }) =>
+  apiFetch<{ ok: true }>(`/billing/requests/${id}/promise`, { method: "POST", data });
 
 export const uploadBillFile = (id: number, file: File) =>
   apiFetch<{ file_name: string }>(`/billing/requests/${id}/file`, {

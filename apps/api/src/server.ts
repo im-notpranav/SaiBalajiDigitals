@@ -5,6 +5,7 @@ import app from "./app";
 import { initEmailService } from "./services/email.service";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
+import { startBillReminders } from "./services/bill-reminders";
 import { startAttendanceTimer } from "./services/attendance";
 import { startAutoInstall } from "./services/auto-install";
 import { startRateCardDigest } from "./services/rate-card-digest";
@@ -20,6 +21,7 @@ app.listen(PORT, async () => {
   await initEmailService();
   startWhatsAppSender();
   startPaymentReminders();
+  startBillReminders();
   startAutoInstall();
   startAttendanceTimer();
   startRateCardDigest();

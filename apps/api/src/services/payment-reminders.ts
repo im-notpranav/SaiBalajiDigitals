@@ -16,7 +16,7 @@ const IST_MS = 330 * 60_000;
 const SHOWN = 5;
 
 /** Midnight at the start of today, India time. */
-const istDayStart = (now: Date) => new Date(Math.floor((now.getTime() + IST_MS) / 86_400_000) * 86_400_000 - IST_MS);
+export const istDayStart = (now: Date) => new Date(Math.floor((now.getTime() + IST_MS) / 86_400_000) * 86_400_000 - IST_MS);
 
 /** Writes today's notes; returns how many people got one. */
 export async function sendOverdueDigests(now = new Date()): Promise<number> {
@@ -89,15 +89,19 @@ export async function sendOverdueDigests(now = new Date()): Promise<number> {
   return notes.length;
 }
 
+/** Past 09:30 India time, and not a Sunday. */
+export function reminderTimeReached(now: Date): boolean {
+  const ist = new Date(now.getTime() + IST_MS);
+  return ist.getUTCDay() !== 0 && ist.getUTCHours() * 60 + ist.getUTCMinutes() >= SEND_FROM_IST_MINUTE;
+}
+
 let timer: NodeJS.Timeout | null = null;
 
 /** Checks every 15 minutes; sends once the day's 09:30 has passed (India time), Sundays off. */
 export function startPaymentReminders() {
   if (timer) return;
   const tick = () => {
-    const ist = new Date(Date.now() + IST_MS);
-    const minute = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-    if (ist.getUTCDay() === 0 || minute < SEND_FROM_IST_MINUTE) return;
+    if (!reminderTimeReached(new Date())) return;
     sendOverdueDigests().catch((err) => console.error("Overdue payment reminders failed:", err?.message ?? err));
   };
   timer = setInterval(tick, 15 * 60_000);

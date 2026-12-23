@@ -1,7 +1,7 @@
 import { financeDecision } from "../controllers/finance-controls.controller";
 import { Router } from "express";
 import { approveCloseRequest, getBills, getOverdueBills, getToBill, listCloseRequests, rejectCloseRequest } from "../controllers/billing.controller";
-import { askForBills, BILL_FILE_MAX, confirmBill, getBillFile, listBillRequests, listPaymentOrders, settleBillRequest, submitBill, uploadBillFile } from "../controllers/accounts.controller";
+import { askForBills, BILL_FILE_MAX, confirmBill, getBillFile, listBillRequests, listPaymentOrders, promiseBill, remindCsms, settleBillRequest, submitBill, uploadBillFile } from "../controllers/accounts.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -19,6 +19,9 @@ router.get("/payment-orders", authorize("ACCOUNTS", "ADMIN"), listPaymentOrders)
 // Bills asked of the CSM, sent by them and confirmed by Accounts (2026-12-22).
 router.get("/requests", authorize("ACCOUNTS", "ADMIN", "CSM"), listBillRequests);
 router.post("/requests", authorize("ACCOUNTS", "ADMIN"), askForBills);
+// Chasing them: one reminder per CSM, and the CSM's date and reason (2026-12-23).
+router.post("/requests/remind", authorize("ACCOUNTS", "ADMIN"), remindCsms);
+router.post("/requests/:id/promise", authorize("CSM"), promiseBill);
 router.get("/requests/:id/file", authorize("ACCOUNTS", "ADMIN", "CSM"), getBillFile);
 router.post("/requests/:id/file", authorize("CSM"), rawUpload(BILL_FILE_MAX, "5 MB"), uploadBillFile);
 router.post("/requests/:id/submit", authorize("CSM"), submitBill);

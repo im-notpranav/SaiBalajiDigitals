@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { BellRing } from "lucide-react";
+import { useRemindCsms } from "@/components/billing/BillRequests";
+import { Button } from "@/components/ui/button";
 import type { UserRole } from "@/lib/auth-store";
 import type { AccountantDashboardData } from "@/api/dashboard";
 import { ClientName } from "@/components/common/ClientName";
@@ -87,6 +90,7 @@ export function AgeingPanel({ ageing }: { ageing: AccountantDashboardData["agein
 }
 
 export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["waiting_on_csm"] }) {
+  const remind = useRemindCsms();
   return (
     <Panel title="Bills waiting on CSMs" total={rows.length ? String(rows.reduce((s, r) => s + r.count, 0)) : undefined}>
       {rows.length === 0 ? (
@@ -95,7 +99,7 @@ export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["wait
         <ul className="max-h-56 divide-y overflow-y-auto text-sm">
           {rows.map((r) => (
             <li key={r.csm_id}>
-              <Link to="/accountant/billing" search={{ view: "open" }} className="flex items-center gap-2 rounded-md px-1 py-2 hover:bg-muted/40">
+              <Link to="/accountant/billing" search={{ view: "open", csm: r.csm_id }} className="flex items-center gap-2 rounded-md px-1 py-2 hover:bg-muted/40">
                 <span className="min-w-0 flex-1 truncate font-medium">{r.csm_name}</span>
                 <span className="tabular-nums">{r.count} {r.count === 1 ? "bill" : "bills"}</span>
                 <span className={cn("w-20 text-right text-xs tabular-nums", r.oldest_days > 3 ? "font-semibold text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>
@@ -105,6 +109,11 @@ export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["wait
             </li>
           ))}
         </ul>
+      )}
+      {rows.length > 0 && (
+        <Button size="sm" variant="outline" className="mt-3 self-start" disabled={remind.isPending} onClick={() => remind.mutate(undefined)}>
+          <BellRing aria-hidden /> Remind all CSMs
+        </Button>
       )}
     </Panel>
   );

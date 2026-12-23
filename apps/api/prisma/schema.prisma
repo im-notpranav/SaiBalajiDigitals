@@ -410,6 +410,13 @@ model BillRequest {
   store_ids     Int[]             @default([])
   submitted_at  DateTime?
   return_reason String?
+  returned_at   DateTime?
+  /// The last reminder to the CSM, by hand or the daily one, and how many so far (2026-12-23).
+  reminded_at   DateTime?
+  remind_count  Int               @default(0)
+  /// When the CSM says the bill will come, and why not now. Pauses the daily reminder.
+  expected_on   DateTime?         @db.Date
+  delay_reason  String?
   decided_by    Int?
   decided_at    DateTime?
   /// The invoice raised from it.

@@ -1,3 +1,4 @@
+import { sendBillNudges } from "../../src/services/bill-reminders";
 import { beforeAll, describe, expect, it } from "vitest";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 
@@ -141,6 +142,90 @@ describe("bill requests", () => {
     const gone = await makeUser("CSM", { is_active: false });
     const { order: orphan } = await makeOrder(gone, { installed: true });
     expect((await ask(orphan.id)).body.no_csm).toEqual([orphan.order_no]);
+  });
+
+  // Lets a bill be reminded again without waiting out the hour.
+  const hourPasses = (order_id: number) => prisma.order.update({ where: { id: order_id }, data: { invoice_reminded_at: new Date(Date.now() - 2 * 3_600_000) } });
+  const inDays = (n: number) => new Date(Date.now() + 330 * 60_000 + n * 86_400_000).toISOString().slice(0, 10);
+  const promise = (u: U, id: number, expected_on: string, reason = "Client PO pending") => as(u).post(`/api/billing/requests/${id}/promise`).send({ expected_on, reason });
+  const asked = async (u: U) => {
+    const { order } = await makeOrder(u, { installed: true });
+    await ask(order.id);
+    await hourPasses(order.id);
+    return { order, r: await openFor(order.id) };
+  };
+
+  it("reminds every CSM with one note each, and leaves out a bill promised for later", async () => {
+    const [x, y] = [await makeUser("CSM"), await makeUser("CSM")];
+    const [a, b, later, c] = [await asked(x), await asked(x), await asked(x), await asked(y)];
+    expect((await promise(x, later.r.id, inDays(3))).status).toBe(200);
+    expect((await as(x).post("/api/billing/requests/remind").send({})).status).toBe(403);
+
+    const res = await as(accounts).post("/api/billing/requests/remind").send({});
+    expect(res.status).toBe(200);
+    expect(res.body.promised).toBeGreaterThanOrEqual(1);
+    const notes = (u: U) => prisma.notification.findMany({ where: { user_id: u.id, title: { startsWith: "Reminder" } } });
+    const forX = await notes(x);
+    expect(forX).toHaveLength(1);
+    expect(forX[0].title).toBe("Reminder: 2 bills needed");
+    for (const o of [a, b]) expect(forX[0].body).toContain(o.order.order_no);
+    expect(forX[0].body).not.toContain(later.order.order_no);
+    expect(await notes(y)).toHaveLength(1);
+    expect(await openFor(c.order.id)).toMatchObject({ remind_count: 1 });
+
+    // Within the hour nothing goes out again; a promised bill still can be picked by hand.
+    expect((await as(accounts).post("/api/billing/requests/remind").send({ ids: [a.r.id] })).body).toMatchObject({ reminded: 0, skipped_recent: 1 });
+    expect((await as(accounts).post("/api/billing/requests/remind").send({ ids: [later.r.id] })).body).toMatchObject({ reminded: 1, csms: 1 });
+  });
+
+  it("takes a real date and reason from the CSM only, and forgets it when the bill is sent back", async () => {
+    const { r } = await asked(csm);
+    expect((await promise(other, r.id, inDays(1))).status).toBe(404);
+    for (const bad of [inDays(-1), inDays(31), "2027-02-31", "soon"]) expect((await promise(csm, r.id, bad)).status).toBe(400);
+    expect((await promise(csm, r.id, inDays(1), "")).status).toBe(400);
+    expect((await promise(csm, r.id, inDays(0))).status).toBe(200);
+    const seen = async () => (await as(accounts).get("/api/billing/requests")).body.requests.find((x: any) => x.id === r.id);
+    expect(await seen()).toMatchObject({ expected_on: inDays(0), delay_reason: "Client PO pending", promise_missed: false });
+    await prisma.billRequest.update({ where: { id: r.id }, data: { expected_on: new Date(inDays(-1)) } });
+    expect((await seen()).promise_missed).toBe(true);
+    await file(csm, r.id);
+    await submit(r.id, 1000);
+    expect((await promise(csm, r.id, inDays(1))).status).toBe(409);
+    await as(accounts).post(`/api/billing/requests/${r.id}/return`).send({ reason: "Amount is wrong" });
+    expect(await seen()).toMatchObject({ status: "RETURNED", expected_on: null, promise_missed: false });
+  });
+
+  it("shows a client's bills to its finance backup, and to no other backup", async () => {
+    const { order, r } = await asked(csm);
+    const client = await prisma.client.create({ data: { name: uniq("Client "), csm_user_id: csm.id, backup_csm_user_id: other.id } });
+    await prisma.order.update({ where: { id: order.id }, data: { client_id: client.id } });
+    const sees = async () => (await as(other).get("/api/billing/requests")).body.requests.some((x: any) => x.id === r.id);
+    expect(await sees()).toBe(false);
+    await prisma.client.update({ where: { id: client.id }, data: { backup_finance: true } });
+    expect(await sees()).toBe(true);
+    expect((await file(other, r.id)).status).toBe(201);
+  });
+
+  it("nudges the CSM after two working days and the admin after five, once a day, unless a date is promised", async () => {
+    const [x, y] = [await makeUser("CSM"), await makeUser("CSM")];
+    const [old, fresh, promised] = [await asked(x), await asked(y), await asked(y)];
+    const ago = (n: number) => new Date(Date.now() - n * 86_400_000);
+    await prisma.billRequest.update({ where: { id: old.r.id }, data: { created_at: ago(10) } });
+    await prisma.billRequest.update({ where: { id: promised.r.id }, data: { created_at: ago(10) } });
+    await promise(y, promised.r.id, inDays(2));
+    await sendBillNudges();
+    await sendBillNudges();
+    const notes = (u: U, title: string) => prisma.notification.findMany({ where: { user_id: u.id, title } });
+    const mine = await notes(x, "Bills Accounts is waiting for");
+    expect(mine).toHaveLength(1);
+    expect(mine[0].body).toContain(old.order.order_no);
+    expect(await notes(y, "Bills Accounts is waiting for")).toHaveLength(0);
+    const told = await notes(admin, "Bills held up with CSMs");
+    expect(told).toHaveLength(1);
+    expect(told[0].body).toContain(`${x.name}: 1`);
+    expect(told[0].body).not.toContain(`${y.name}:`);
+    expect(await openFor(fresh.order.id)).toMatchObject({ remind_count: 0 });
+    expect(await openFor(old.order.id)).toMatchObject({ remind_count: 1 });
   });
 
   it("closes the request when the accountant enters the bill", async () => {

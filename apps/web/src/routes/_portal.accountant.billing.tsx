@@ -29,7 +29,10 @@ const VIEWS: { key: View; label: string }[] = [
 ];
 
 export const Route = createFileRoute("/_portal/accountant/billing")({
-  validateSearch: (s: Record<string, unknown>): { view?: View } => (VIEWS.some((v) => v.key === s.view) ? { view: s.view as View } : {}),
+  validateSearch: (s: Record<string, unknown>): { view?: View; csm?: number } => ({
+    ...(VIEWS.some((v) => v.key === s.view) ? { view: s.view as View } : {}),
+    ...(Number.isSafeInteger(Number(s.csm)) && Number(s.csm) > 0 ? { csm: Number(s.csm) } : {}),
+  }),
   head: () => ({ meta: [{ title: "Pending Invoicing — SBD CRM" }] }),
   component: PendingInvoicing,
 });
@@ -42,7 +45,7 @@ const TH = "px-4 py-2.5 font-medium text-muted-foreground";
  * sends it, and it is raised once confirmed here; the order then moves to Receivables. A cash customer's order never shows here: the system bills it when installed.
  */
 function PendingInvoicing() {
-  const { view = "ask" } = Route.useSearch();
+  const { view = "ask", csm } = Route.useSearch();
   const navigate = Route.useNavigate();
   const qc = useQueryClient();
   const asked = useBillRequests("open");
@@ -112,7 +115,7 @@ function PendingInvoicing() {
         className="mb-4"
       />
       {view !== "ask" ? (
-        <BillRequestTable view={view} as="accounts" />
+        <BillRequestTable key={view} view={view} as="accounts" csm={view === "open" ? csm : undefined} onClearCsm={() => navigate({ search: { view }, replace: true })} />
       ) : isLoading ? (
         <LoadingState label="Loading orders to bill…" />
       ) : !data ? (
