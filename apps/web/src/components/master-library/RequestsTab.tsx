@@ -29,6 +29,7 @@ import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMi
 import { FilterPill } from "./shared";
 import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
+import { LibrarySearch } from "./LibrarySearch";
 import { StoredNames } from "./StoredNames";
 
 export const requestsQuery = {
@@ -362,6 +363,7 @@ function RejectDialog({ request, onClose }: { request: NameRequest | null; onClo
               rows={3}
               autoFocus
             />
+            <div><LibrarySearch size="sm" /></div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={reject.isPending}>Cancel</Button>

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { TableSearch } from "@/components/common/TableTools";
 import type { MasterEntry, MasterKind } from "@/api/masterLibrary";
 import { cn } from "@/lib/utils";
-import { byName, lookalikes } from "./names";
+import { byName, entryMatches, lookalikes } from "./names";
 
 const TITLES: Record<MasterKind, string> = { CLIENT: "Stored clients", MEDIA: "Stored line items", LOCATION: "Stored locations" };
 const MAX = 300;
@@ -31,12 +31,8 @@ export function StoredNames({
   const [query, setQuery] = useState("");
   const all = useMemo(() => (entries ?? []).filter((e) => e.id !== exceptId).sort(byName), [entries, exceptId]);
   const close = useMemo(() => lookalikes(all, name), [all, name]);
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const closeIds = new Set(close.map((e) => e.id));
-  const match = (e: MasterEntry) => {
-    const text = `${e.name} ${e.district ?? ""} ${e.state ?? ""} ${e.code ?? ""}`.toLowerCase();
-    return terms.every((t) => text.includes(t));
-  };
+  const match = (e: MasterEntry) => entryMatches(e, query);
   const near = close.filter(match);
   const others = all.filter((e) => !closeIds.has(e.id) && match(e));
 

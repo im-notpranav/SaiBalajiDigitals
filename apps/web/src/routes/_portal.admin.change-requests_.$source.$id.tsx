@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { ArrowLeft, ArrowRight, Check, ExternalLink, X } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { CsmTag } from "@/components/orders/CsmTag";
@@ -221,6 +222,7 @@ function ComparePage() {
         crumbs={[{ label: "Orders" }, { label: "Change Requests", to: "/admin/change-requests" }, { label: row.order.order_no }]}
         actions={
           <>
+            <LibrarySearch />
             <Button variant="ghost" asChild>
               <Link to="/admin/change-requests">
                 <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden /> Queue

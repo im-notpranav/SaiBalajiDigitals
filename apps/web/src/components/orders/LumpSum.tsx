@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
+import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -165,9 +166,12 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
         crumbs={[{ label: "Orders" }, { label: "Lump sum" }]}
         actions={
           viewOnly ? undefined : (
-            <Button className="rounded-xl" onClick={() => setAsking(true)}>
-              <Plus className="mr-2 h-4 w-4" /> {admin ? "New lump-sum order" : "Ask for one"}
-            </Button>
+            <>
+              {admin && <LibrarySearch />}
+              <Button className="rounded-xl" onClick={() => setAsking(true)}>
+                <Plus className="mr-2 h-4 w-4" /> {admin ? "New lump-sum order" : "Ask for one"}
+              </Button>
+            </>
           )
         }
       />

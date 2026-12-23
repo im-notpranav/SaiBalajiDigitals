@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Inbox } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { ClientName } from "@/components/common/ClientName";
 import { ChangeQueue } from "@/components/change-requests/ChangeQueue";
@@ -143,6 +144,7 @@ function ApprovalsPage() {
             : "Nothing waits for your decision."
         }
         crumbs={[{ label: "Approvals" }]}
+        actions={<LibrarySearch />}
       />
       {isLoading ? (
         <LoadingState />

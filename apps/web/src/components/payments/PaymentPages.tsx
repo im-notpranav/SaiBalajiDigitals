@@ -4,6 +4,7 @@ import { CsmTag } from "@/components/orders/CsmTag";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Paperclip, Plus, Search, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -279,7 +280,7 @@ export function PaymentReviewQueue({
 
   return (
     <>
-      <PageHeader title={title} description={description} crumbs={crumbs} />
+      <PageHeader title={title} description={description} crumbs={crumbs} actions={<LibrarySearch />} />
       {guide}
 
       <PaymentDashboard

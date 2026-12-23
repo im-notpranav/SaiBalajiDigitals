@@ -34,6 +34,17 @@ export function clashOf(entries: MasterEntry[], name: string, exceptId?: number)
   );
 }
 
+/**
+ * True when every word typed is in the entry's name, code or other details. "BigC" finds "Big C".
+ */
+export function entryMatches(e: MasterEntry, query: string): boolean {
+  const terms = lowerKey(query).split(" ").filter(Boolean);
+  if (!terms.length) return true;
+  const text = [e.name, e.code, e.short_name, e.gstin, e.contact_person, e.csmUser?.name, e.backupCsm?.name, e.hsn_code, e.district, e.state]
+    .filter(Boolean).join(" ").toLowerCase();
+  return terms.every((t) => text.includes(t)) || nameKey(e.name).includes(nameKey(query));
+}
+
 /** How many single-letter changes turn one text into the other, up to `max` + 1. */
 function slips(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
