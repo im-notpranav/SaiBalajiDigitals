@@ -10,6 +10,8 @@ import rateLimit from "express-rate-limit";
 import { userOrIpKey } from "./utils/rate-limit";
 import { invalidateOnWrite } from "./utils/response-cache";
 import { fyContext } from "./utils/fy";
+// Here, not with the routes below: the compiled build loads imports in the order written.
+import { authenticate } from "./middlewares/auth.middleware";
 
 /**
  * The Express app, without listening or background workers, so tests can drive it
@@ -94,7 +96,6 @@ import csmJobsRoutes from "./routes/csm-jobs.routes";
 import myRoutes from "./routes/my.routes";
 import leaveRoutes from "./routes/leave.routes";
 import overtimeRoutes from "./routes/overtime.routes";
-import { authenticate } from "./middlewares/auth.middleware";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
 import banksRoutes from "./routes/banks.routes";
 import masterLibraryRoutes from "./routes/master-library.routes";
