@@ -3,9 +3,11 @@ import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
+import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures, authorisedRoom } from "../utils/order-billing";
-import { overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
+import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
+import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
 import { todayIST } from "../utils/work-allocation";
 
@@ -256,7 +258,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
 
     for (const order of openOrders) {
       const items = order.items ?? [];
-      const assignedItems = items.filter((i: any) => (i.assignments?.length ?? 0) > 0);
+      const assignedItems = givenLines(order);
       const hasProduction = assignedItems.length > 0;
       const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
       const totalQty = items.reduce((s: number, i: any) => s + Number(i.qty), 0);
@@ -284,8 +286,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
         } else {
           stageKey = "production";
           const times = assignedItems
-            .flatMap((i: any) => i.assignments ?? [])
-            .map((a: any) => a.assigned_at)
+            .flatMap((i: any) => [i.machine_assigned_at, ...(i.assignments ?? []).map((a: any) => a.assigned_at)])
             .filter(Boolean)
             .map((d: any) => new Date(d).getTime());
           stageSince = times.length ? new Date(Math.max(...times)) : order.created_at;
@@ -407,6 +408,8 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
             assignments: {
               include: { user: { select: { id: true, name: true } } },
             },
+            machine: { select: { name: true } },
+            orderStore: { select: { no_printing: true } },
           },
         },
       },
@@ -427,10 +430,10 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
         if (item.production_completed) {
           totalSftCompleted += sft;
           totalItemsCompleted++;
-        } else if (item.assignments.length > 0) {
+        } else if (item.assignments.length > 0 || (item.machine_id && !item.returned_at)) {
           totalSftPending += sft;
           totalItemsPending++;
-        } else {
+        } else if (!item.orderStore.no_printing) {
           totalItemsUnassigned++;
         }
         for (const assignment of item.assignments) {
@@ -481,14 +484,16 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
         : 0,
     })).sort((a, b) => b.pending_sft - a.pending_sft);
 
-    // Pending items (assigned but not production-complete)
+    // Pending items: on a machine or with an operator, and not made yet
     const pendingItems: any[] = [];
     for (const order of orders) {
       for (const item of order.items) {
-        if (item.production_completed || item.assignments.length === 0) continue;
+        if (item.production_completed) continue;
+        if (item.assignments.length === 0 && (!item.machine_id || item.returned_at || item.orderStore.no_printing)) continue;
         const earliestAssigned = item.assignments
           .map((a: any) => new Date(a.assigned_at).getTime())
           .reduce((min: number, t: number) => Math.min(min, t), Infinity);
+        const since = item.machine_assigned_at ?? (Number.isFinite(earliestAssigned) ? new Date(earliestAssigned) : order.created_at);
 
         pendingItems.push({
           order_id: order.id,
@@ -505,7 +510,9 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
             name: a.user?.name ?? `#${a.user_id}`,
             completed: a.completed,
           })),
-          days_since_assigned: businessDaysBetween(new Date(earliestAssigned), now),
+          machine: item.machine?.name ?? null,
+          assigned_at: since,
+          days_since_assigned: businessDaysBetween(since, now),
         });
       }
     }
@@ -562,7 +569,9 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       stores: { select: { id: true, store_name: true, installed_at: true, installed_by: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
       invoices: true,
     };
-    const [installed, billedOpen, overdue, today, cashClients] = await Promise.all([
+    const monthStart = istMonthStart(now);
+    const lastMonthStart = istMonthStart(new Date(monthStart.getTime() - 86_400_000));
+    const [installed, billedOpen, overdue, today, cashClients, extras, thisMonth, lastMonth, unpaid, credit] = await Promise.all([
       // Anything installed and nothing billed: a part-installed order may be billed by amount.
       prisma.order.findMany({
         where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, OR: [{ stores: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
@@ -572,6 +581,11 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       overdueBills(now).then((bills) => overdueInFy(bills, req.fy)),
       todaysCollections(now),
       prisma.client.findMany({ where: { is_cash: true }, select: { name: true } }),
+      accountsExtras(now),
+      collectedBetween(monthStart, new Date(now.getTime() + 86_400_000)),
+      collectedBetween(lastMonthStart, monthStart),
+      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, order: { select: { client_name: true } } } }),
+      prisma.client.findMany({ select: { name: true, credit_days: true } }),
     ]);
     const cash = new Set(cashClients.map((c) => c.name.toLowerCase()));
 
@@ -624,8 +638,28 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       .sort((a, b) => b.left_to_bill - a.left_to_bill);
 
     const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+
+    // What clients owe on bills, by how late it is (owner, 2026-12-22).
+    const creditOf = new Map(credit.map((c) => [c.name.toLowerCase(), c.credit_days]));
+    const ageing = { not_due: 0, d30: 0, d60: 0, over60: 0 };
+    for (const i of unpaid) {
+      const due = Number(i.bill_amount ?? 0) - Number(i.amount_received ?? 0);
+      if (due < 0.005) continue;
+      const days = i.is_cash ? 0 : (creditOf.get(i.order.client_name.toLowerCase()) ?? 30);
+      const late = Math.floor((now.getTime() + IST_OFFSET_MS) / 86_400_000) - Math.floor(((i.billing_date ?? i.created_at).getTime() + IST_OFFSET_MS) / 86_400_000) - days;
+      ageing[late <= 0 ? "not_due" : late <= 30 ? "d30" : late <= 60 ? "d60" : "over60"] += due;
+    }
+    for (const k of Object.keys(ageing) as (keyof typeof ageing)[]) ageing[k] = Math.round(ageing[k] * 100) / 100;
+
     return res.status(200).json({
+      ageing,
+      collected: { today: sum(today.map((t) => t.amount)), month: thisMonth, last_month: lastMonth },
+      ...extras,
       summary: {
+        overdue_orders: new Set(overdue.map((b) => b.order_id)).size,
+        advance_count: extras.advances.length,
+        advance_amount: sum(extras.advances.map((a) => a.amount)),
+        to_confirm: extras.to_confirm,
         ready_count: ready.length,
         ready_amount: sum(ready.map((r) => r.total_amount)),
         short_count: short.length,
@@ -682,7 +716,7 @@ async function adminWaitingData() {
     prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
     prisma.closeRequest.count({ where: { status: "Requested" } }),
     prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
-    prisma.invoice.aggregate({ where: { payment_received_at: { gte: monthStart } }, _sum: { amount_received: true } }),
+    collectedBetween(monthStart, new Date(Date.now() + 86_400_000)),
     overdueBills(),
     prisma.masterNameRequest.count({ where: { status: "PENDING" } }),
     prisma.area.count({ where: { is_active: true, needs_confirmation: true } }),
@@ -711,7 +745,7 @@ async function adminWaitingData() {
     ],
     money: {
       billed_month: round(Number(billed._sum.bill_amount ?? 0)),
-      collected_month: round(Number(collected._sum.amount_received ?? 0)),
+      collected_month: round(collected),
       overdue_count: overdue.length,
       overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),
       overdue_clients: new Set(overdue.map((b) => b.client_name)).size,

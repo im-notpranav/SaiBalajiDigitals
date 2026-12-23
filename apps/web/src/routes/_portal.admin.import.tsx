@@ -28,7 +28,7 @@ function ImportPage() {
     <>
       <PageHeader
         title="Bulk Import"
-        description="Create orders from a sheet and pick each CSM. Rows with names not in Master Library are left out."
+        description="Create orders from a sheet and pick each CSM. An order with a name not in Master Library is kept as a draft."
         crumbs={[{ label: "Setup" }, { label: "Bulk Import" }]}
       />
       <BulkOrderUpload pickCsm ordersLink="/admin/orders" />

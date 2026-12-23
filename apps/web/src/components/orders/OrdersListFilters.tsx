@@ -53,7 +53,7 @@ export function parseOrdersSearch(search: Record<string, unknown>): OrdersSearch
   };
 }
 
-export function useOrdersFilters(search: OrdersSearch) {
+export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SIZE) {
   const navigate = useNavigate();
   const [section, setSection] = useState<OrdersSection>(search.section ?? "active");
   const [q, setQ] = useState(search.q ?? "");
@@ -89,7 +89,7 @@ export function useOrdersFilters(search: OrdersSearch) {
     to: search.to,
     creator: search.creator,
     waiting: search.waiting ? "1" : undefined,
-    limit: String(ORDERS_PAGE_SIZE),
+    limit: String(pageSize),
     page: page > 1 ? String(page) : undefined,
   };
   if (debouncedQ) params[field === "any" ? "q" : field] = debouncedQ;
@@ -104,7 +104,7 @@ export function useOrdersFilters(search: OrdersSearch) {
     });
   };
 
-  return { search, section, setSection, q, setQ, field, setField, debouncedQ, params, page, setPage, setWaiting };
+  return { search, section, setSection, q, setQ, field, setField, debouncedQ, params, page, pageSize, setPage, setWaiting };
 }
 
 const showDay = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM yyyy");
@@ -190,7 +190,7 @@ export function OrdersFilterBar({
           {total} {total === 1 ? "order" : "orders"} found
           {total > shown && shown > 0 && (
             <>
-              {" · "}showing {(page - 1) * ORDERS_PAGE_SIZE + 1}–{(page - 1) * ORDERS_PAGE_SIZE + shown}
+              {" · "}showing {(page - 1) * filters.pageSize + 1}–{(page - 1) * filters.pageSize + shown}
             </>
           )}
           {debouncedQ && other && (
@@ -250,7 +250,7 @@ export function OrdersFilterBar({
 /** Previous and Next under an order list, when it runs past one page. */
 export function OrdersPager({ filters, total }: { filters: ReturnType<typeof useOrdersFilters>; total: number }) {
   const { page, setPage } = filters;
-  const pages = Math.max(1, Math.ceil(total / ORDERS_PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(total / filters.pageSize));
   if (pages <= 1 && page <= 1) return null;
   return (
     <nav aria-label="Pages of orders" className="mt-4 flex items-center justify-between gap-3">

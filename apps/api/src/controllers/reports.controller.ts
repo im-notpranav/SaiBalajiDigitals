@@ -1,3 +1,4 @@
+import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
@@ -14,7 +15,7 @@ import {
 import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
-import { delayReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
+import { delayReport, lossReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
 import {
   RangeError400,
   ageBucket,
@@ -354,7 +355,7 @@ async function ordersReport(r: ReportRange, f: Filters): Promise<Built> {
 async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const base = orderWhere(f);
   const orderSelect = { select: { id: true, order_no: true, client_name: true, creator_name: true, status: true } };
-  const [invoices, unbilledStores, pendingOrders, lossItems, adjustedItems, orderAdjustments, paidOut] = await Promise.all([
+  const [invoices, unbilledStores, pendingOrders, lossItems, adjustedItems, orderAdjustments, paidOut, received] = await Promise.all([
     prisma.invoice.findMany({ where: { order: base }, include: { order: orderSelect } }),
     prisma.orderStore.findMany({
       where: { installed_at: { not: null }, invoice_id: null, order: { ...base, status: { in: OPEN_STATUSES } } },
@@ -383,6 +384,8 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
       where: { status: { in: ["PAID", "CLOSED"] }, paid_at: { gte: r.start, lt: r.end }, order: base },
       select: { amount: true, paid_amount: true },
     }),
+    // Money received is the payment ledger, on its own dates: advances and part payments too.
+    prisma.orderPayment.findMany({ where: { paid_on: { gte: r.start, lt: r.end }, order: base }, select: { amount: true, paid_on: true } }),
   ]);
 
   type Inv = (typeof invoices)[number];
@@ -390,7 +393,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const due = (i: Inv) => round2(num(i.bill_amount) - num(i.amount_received));
 
   const billed = invoices.filter((i) => inRange(billedAt(i), r));
-  const received = invoices.filter((i) => i.amount_received != null && inRange(i.payment_received_at, r));
+  const collected = invoices.filter((i) => i.amount_received != null && inRange(i.payment_received_at, r));
   // An order an admin closed by hand is finished: what it still shows as due is written off.
   const outstanding = invoices.filter((i) => i.order.status !== "Completed" && due(i) > 0.005);
   const writtenOff = invoices.filter((i) => i.order.status === "Completed" && due(i) > 0.005);
@@ -427,9 +430,9 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
     const row = byMonth.get(istMonth(billedAt(i)));
     if (row) row.billed = round2(row.billed + num(i.bill_amount));
   }
-  for (const i of received) {
-    const row = byMonth.get(istMonth(i.payment_received_at!));
-    if (row) row.received = round2(row.received + num(i.amount_received));
+  for (const p of received) {
+    const row = byMonth.get(istMonth(p.paid_on));
+    if (row) row.received = round2(row.received + num(p.amount));
   }
 
   const unbilled = unbilledStores
@@ -469,13 +472,13 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   for (const i of adjustedItems) tally(adjByType, String(i.remarks), itemAdjustment(i));
   for (const a of orderAdjustments) tally(adjByType, String(a.type), orderAdjustmentValue(a));
 
-  const collectionDays = received.map((i) => calendarDays(billedAt(i), i.payment_received_at!));
+  const collectionDays = collected.map((i) => calendarDays(billedAt(i), i.payment_received_at!));
 
   const kpis = {
     billed: sum(billed, (i) => num(i.bill_amount)),
     invoices_raised: billed.length,
-    received: sum(received, (i) => num(i.amount_received)),
-    payments: received.length,
+    received: sum(received, (p) => num(p.amount)),
+    payments: received.filter((p) => num(p.amount) > 0).length,
     outstanding: sum(outstanding, due),
     outstanding_invoices: outstanding.length,
     overdue_90: aging.get(labels[labels.length - 1]!)!.due,
@@ -750,8 +753,8 @@ async function productionReport(r: ReportRange): Promise<Built> {
       orderBy: { flagged_at: "asc" },
     }),
     prisma.orderItem.findMany({
-      // Lines on a direct-install store (no printing) never go to an operator.
-      where: { production_completed: false, assignments: { none: {} }, orderStore: { no_printing: false }, order: { status: "Active" } },
+      // Not on a machine. Lines on a direct-install store (no printing) never go to one.
+      where: { production_completed: false, assignments: { none: {} }, OR: [{ machine_id: null }, { returned_at: { not: null } }], orderStore: { no_printing: false }, order: { status: "Active" } },
       select: {
         total_sft: true,
         order: { select: { id: true, order_no: true, client_name: true, created_at: true, creator_name: true } },
@@ -1327,7 +1330,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
         Order: p.order_no,
         Client: p.client_name,
         Requester: p.requester,
-        Category: p.category,
+        "Details for Expenses": expenseLabel(p.category),
         "Amount (₹)": p.amount,
         Status: p.status,
         "Days in this step": p.days,
@@ -1632,6 +1635,8 @@ export const REPORT_TABS: Record<string, { roles: Role[]; build: Builder }> = {
   masters: { roles: ["ADMIN", "OPERATION_MANAGER"], build: (r) => mastersReport(r) },
   system: { roles: ["ADMIN", "OPERATION_MANAGER"], build: (r) => systemReport(r) },
   printing: { roles: ["ADMIN", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION"], build: printingReport },
+  // Loss amounts are money, so not for the Production Manager.
+  loss: { roles: ["ADMIN"], build: lossReport },
   turnover: { roles: ["ADMIN", "ACCOUNTS"], build: turnoverReport },
   delay: { roles: ["ADMIN", "OPERATION_MANAGER"], build: delayReport },
 };

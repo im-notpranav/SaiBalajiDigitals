@@ -5,16 +5,20 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { addDraft } from "../services/upload-drafts";
+import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { serializeDecimals } from "../utils/serialize";
 import { todayIST } from "../utils/work-allocation";
 import { cardRatesFor, dayOf, managesCard, rateCardClientWhere } from "../utils/rate-card";
 import {
   CardError,
+  VARIES,
   approveClientCard,
-  hasLiveCard,
+  byStandard,
   liveChanges,
   noticeCardWaiting,
+  rateGate,
   rejectClientCard,
   undoLiveChange,
   waitingCards,
@@ -31,6 +35,8 @@ import {
  * 2026-12-20 (owner): the admin approves a client's card once, as one item (its first card, or a
  * whole new card a CSM uploads). After that a CSM's single rates go live at once, and the admin
  * gets a daily summary with an Undo on each (utils/rate-card-approval.ts).
+ *
+ * 2026-12-22 (owner): with a standard rate on the line item, only a rate below it waits.
  */
 
 const isoDay = z
@@ -196,6 +202,21 @@ export const rateCardCount = async (_req: Request, res: Response) => {
   }
 };
 
+/** GET /api/rate-cards/standards — the standard rate per line item, and those that vary by job. */
+export const listStandards = async (_req: Request, res: Response) => {
+  try {
+    const media = await prisma.media.findMany({
+      where: { is_active: true, OR: [{ standard_rate: { not: null } }, { rate_varies: true }] },
+      select: { name: true, standard_rate: true, rate_varies: true },
+      orderBy: { name: "asc" },
+    });
+    return res.json({ items: media.map((m) => ({ media: m.name, standard: m.standard_rate == null ? null : Number(m.standard_rate), varies: m.rate_varies })) });
+  } catch (err) {
+    console.error("listStandards", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 /** GET /api/rate-cards/lookup?client=&date= — the rates an order line takes, by line item. */
 export const lookupRates = async (req: Request, res: Response) => {
   try {
@@ -254,9 +275,12 @@ export const createRateCard = async (req: Request, res: Response) => {
         .status(403)
         .json({ message: `${client.name}'s rate card is managed by its CSM or the admin.` });
     }
+    if (item.rate_varies) return res.status(400).json({ message: `${item.name}: ${VARIES} Type it on each order.` });
     const from = parsed.data.effective_from ?? todayIST();
-    // A CSM's rate on a client with a live card goes live at once (owner, 2026-12-20).
-    const live = isAdmin || (await hasLiveCard(prisma, client.id));
+    // Only a rate below the standard waits; without a standard, a first card does.
+    const gate = await rateGate(client.id);
+    const standard = gate.standard(item.id);
+    const live = isAdmin || gate.goesLive(item.id, parsed.data.rate);
     if (!live) {
       const wasWaiting = (await waitingCount(prisma, client.id)) > 0;
       const same = await prisma.rateCard.findFirst({
@@ -285,10 +309,21 @@ export const createRateCard = async (req: Request, res: Response) => {
             },
             include,
           });
-      await noticeCardWaiting(client, user, wasWaiting);
-      return res.status(201).json({ rate: out(saved), live: false });
+      await noticeCardWaiting(
+        client,
+        user,
+        wasWaiting,
+        standard != null ? `${user.name} asks for ${item.name} at ₹${parsed.data.rate}, below the standard ₹${standard}.` : undefined,
+      );
+      return res.status(201).json({ rate: out(saved), live: false, standard });
     }
-    const created = await prisma.rateCard.create({
+    const [, created] = await prisma.$transaction([
+      // This rate takes the place of one still waiting for the same line item.
+      prisma.rateCard.updateMany({
+        where: { client_id: client.id, media_id: item.id, status: "PENDING", batch: null },
+        data: { status: "REJECTED", decided_at: new Date(), decision_note: "Replaced by a newer rate." },
+      }),
+      prisma.rateCard.create({
       data: {
         client_id: client.id,
         media_id: item.id,
@@ -298,10 +333,11 @@ export const createRateCard = async (req: Request, res: Response) => {
         status: "ACTIVE",
         created_by: user.id,
         // A CSM's live change has no decider: it shows in the admin's daily summary.
-        ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : {}),
+        ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : standard != null ? byStandard() : {}),
       },
       include,
-    });
+      }),
+    ]);
     return res.status(201).json({ rate: out(created), live: true });
   } catch (err) {
     console.error("createRateCard", err);
@@ -571,7 +607,7 @@ export const importRateCards = async (req: Request, res: Response) => {
     const [clients, mine, media] = await Promise.all([
       prisma.client.findMany({ where: { is_active: true }, select: { id: true, name: true } }),
       prisma.client.findMany({ where: rateCardClientWhere(user), select: { id: true } }),
-      prisma.media.findMany({ where: { is_active: true }, select: { id: true, name: true } }),
+      prisma.media.findMany({ where: { is_active: true }, select: { id: true, name: true, rate_varies: true } }),
     ]);
     const clientBy = new Map(clients.map((c) => [c.name.toLowerCase(), c]));
     const mayUse = new Set(mine.map((c) => c.id));
@@ -587,7 +623,13 @@ export const importRateCards = async (req: Request, res: Response) => {
       media: string;
     }[] = [];
     const errors: { row: number; message: string }[] = [];
+    /** Rows left off the card because the rate varies by job. */
+    const skipped: { row: number; message: string }[] = [];
     const seen = new Map<string, number>();
+    // Uploaded with ?drafts=1, a client with a name not in the Master Library waits whole as a draft.
+    const toDrafts = req.query.drafts === "1";
+    const rowsOf = new Map<string, unknown[][]>();
+    const gaps = new Map<string, MasterName[]>();
     rows.slice(1).forEach((r, i) => {
       const row = i + 2;
       const cName = String(r[cClient] ?? "").trim();
@@ -598,6 +640,17 @@ export const importRateCards = async (req: Request, res: Response) => {
       const m = mediaBy.get(mName.toLowerCase());
       const rate = Number(String(r[cRate] ?? "").replace(/[₹,\s]/g, ""));
       const from = cFrom >= 0 ? cellDay(r[cFrom]) : todayIST();
+      if (toDrafts && cName && mName && (!c || mayUse.has(c.id))) {
+        const key = cName.toLowerCase();
+        rowsOf.set(key, [...(rowsOf.get(key) ?? []), r]);
+        const missing: MasterName[] = [...(c ? [] : [{ kind: "CLIENT" as const, name: cName }]), ...(m ? [] : [{ kind: "MEDIA" as const, name: mName }])];
+        if (missing.length) {
+          gaps.set(key, [...(gaps.get(key) ?? []), ...missing]);
+          if (!(rate > 0)) errors.push({ row, message: "Rate must be a number more than zero." });
+          else if (!from) errors.push({ row, message: "Effective from must be a date like 2026-11-22." });
+          return;
+        }
+      }
       if (!c)
         return void errors.push({
           row,
@@ -613,6 +666,7 @@ export const importRateCards = async (req: Request, res: Response) => {
           row,
           message: `Line item "${mName}" is not in the Master Library.`,
         });
+      if (m.rate_varies) return void skipped.push({ row, message: `${m.name}: ${VARIES}` });
       if (!(rate > 0))
         return void errors.push({ row, message: "Rate must be a number more than zero." });
       if (!from)
@@ -638,6 +692,12 @@ export const importRateCards = async (req: Request, res: Response) => {
 
     // Per client: how many new rows, and how many live rows the upload retires.
     const byClient = new Map<number, typeof good>();
+    if (gaps.size) good.splice(0, good.length, ...good.filter((g) => !gaps.has(g.client.toLowerCase())));
+    const held = [...gaps].map(([key, names]) => ({
+      client: String(rowsOf.get(key)![0]![cClient]).trim(),
+      rows: rowsOf.get(key)!.length,
+      missing: missingFrom(emptyLookup(), names),
+    }));
     for (const g of good) byClient.set(g.client_id, [...(byClient.get(g.client_id) ?? []), g]);
     const live = await prisma.rateCard.groupBy({
       by: ["client_id"],
@@ -645,10 +705,19 @@ export const importRateCards = async (req: Request, res: Response) => {
       _count: { _all: true },
     });
     const liveOf = new Map(live.map((l) => [l.client_id, l._count._all]));
+    // The rows the admin has to approve: those below the standard, or with none set.
+    const waits = new Set<number>();
+    if (!isAdmin) {
+      for (const [id, list] of byClient) {
+        const gate = await rateGate(id);
+        for (const g of list) if (!gate.goesLive(g.media_id, g.rate, true)) waits.add(g.row);
+      }
+    }
     const summary = [...byClient.entries()].map(([id, list]) => ({
       client: list[0]!.client,
       rows: list.length,
       replaces: liveOf.get(id) ?? 0,
+      waits: list.filter((g) => waits.has(g.row)).length,
     }));
 
     const preview = req.query.preview === "1" || req.query.preview === "true";
@@ -661,19 +730,40 @@ export const importRateCards = async (req: Request, res: Response) => {
           error_count: errors.length,
         });
     }
-    if (!preview && good.length === 0)
+    if (!preview && good.length === 0 && !held.length)
       return res.status(400).json({ message: "The sheet has no rates." });
 
     let added = 0;
     let replaced = 0;
+    const drafts: number[] = [];
     if (!preview) {
+      for (const key of gaps.keys()) {
+        const payload = { source: "rates" as const, client_col: cClient, media_col: cMedia, rows: [rows[0]!, ...rowsOf.get(key)!] };
+        const d = await addDraft({ kind: "RATE_CARD", payload, owner_id: user.id, owner_role: user.role, auto_create: req.query.auto !== "0", file_name: typeof req.query.name === "string" ? req.query.name : null });
+        drafts.push(d.id);
+      }
+    }
+    if (!preview && good.length > 0) {
       await prisma.$transaction(
         async (tx) => {
           for (const [clientId, list] of byClient) {
             const batch = randomUUID();
-            if (isAdmin) {
+            const anyWaits = list.some((g) => waits.has(g.row));
+            // With nothing to approve, the new card is live whole. Otherwise only the line items
+            // that passed change now; the rest of the old card stays until the admin decides.
+            if (!anyWaits) {
               replaced += await retireCard(tx, clientId, batch);
             } else {
+              const passed = list.filter((g) => !waits.has(g.row)).map((g) => g.media_id);
+              if (passed.length) {
+                const r = await tx.rateCard.updateMany({
+                  where: { client_id: clientId, media_id: { in: passed }, status: "ACTIVE" },
+                  data: { status: "REPLACED", replaced_at: new Date() },
+                });
+                replaced += r.count;
+              }
+            }
+            if (!isAdmin) {
               // A newer upload for this client takes the place of one still waiting.
               await tx.rateCard.updateMany({
                 where: { client_id: clientId, status: "PENDING", batch: { not: null } },
@@ -690,9 +780,9 @@ export const importRateCards = async (req: Request, res: Response) => {
                 media_id: g.media_id,
                 rate: g.rate,
                 effective_from: dayOf(g.from),
-                status: isAdmin ? ("ACTIVE" as const) : ("PENDING" as const),
+                status: waits.has(g.row) ? ("PENDING" as const) : ("ACTIVE" as const),
                 created_by: user.id,
-                ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : {}),
+                ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : waits.has(g.row) ? {} : byStandard()),
                 note: isAdmin
                   ? "Uploaded: new rate card"
                   : `New rate card uploaded by ${user.name}`,
@@ -705,22 +795,33 @@ export const importRateCards = async (req: Request, res: Response) => {
         { timeout: 120000 },
       );
       if (!isAdmin) {
-        const names = summary.map((s) => `${s.client} (${s.rows} rates)`).join(", ");
+        const asks = summary.filter((s) => s.waits > 0);
+        const names = (asks.length ? asks : summary)
+          .map((s) => `${s.client} (${asks.length ? `${s.waits} of ${s.rows}` : s.rows} rates)`)
+          .join(", ");
         await notifyRole(
           "ADMIN",
-          "New rate card uploaded",
-          `${user.name} uploaded a new rate card for ${names}. Approve it to replace the old card.`,
+          asks.length ? "New rate card uploaded" : "Rate card changed",
+          asks.length
+            ? `${user.name} uploaded a new rate card. Rates to approve: ${names}.`
+            : `${user.name} uploaded a new rate card for ${names}. Every rate is at or above the standard, so it is live.`,
           "info",
           null,
-          summary.length === 1
-            ? `rates/waiting/${encodeURIComponent(summary[0]!.client)}`
-            : "rates/waiting",
+          !asks.length
+            ? "rates/card"
+            : asks.length === 1
+              ? `rates/waiting/${encodeURIComponent(asks[0]!.client)}`
+              : "rates/waiting",
         ).catch(() => {});
       }
     }
     return res.json({
       applied: !preview,
-      waiting: !preview && !isAdmin,
+      held,
+      drafts,
+      waiting: !preview && waits.size > 0,
+      wait_count: waits.size,
+      skipped: skipped.slice(0, 200),
       rows: good
         .slice(0, 300)
         .map(({ row, client, media, rate, from }) => ({

@@ -22,7 +22,8 @@ describe("order lists", () => {
     const row = res.body.data.find((o: { id: number }) => o.id === order.id);
     expect(row.total_amount).toBe(1000);
     expect(row.items).toHaveLength(1);
-    expect(Object.keys(row.items[0]).sort()).toEqual(["assignments", "id", "production_completed"]);
+    // Only what the stage is worked out from (utils/given-lines.ts): no media, sizes or rates.
+    expect(Object.keys(row.items[0]).sort()).toEqual(["assignments", "id", "installed_at", "machine_id", "order_store_id", "production_completed", "returned_at"]);
   });
 
   it("give production and the Assign Work page the whole rows", async () => {

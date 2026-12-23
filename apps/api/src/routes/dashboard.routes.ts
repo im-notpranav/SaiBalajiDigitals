@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { oversight } from "../controllers/oversight.controller";
 import { getDashboard, getAdminDashboard, getAdminWaiting, getCsmDashboard, getProdManagerDashboard, getAccountantDashboard, getOpsHeadOverview } from "../controllers/dashboard.controller";
+import { getDesignerDashboard } from "../controllers/design.controller";
 import { getPendingByCsm } from "../controllers/day-sheets.controller";
 import { authenticate, authorize , denyReadOnlyMutations } from "../middlewares/auth.middleware";
 import { cacheResponse } from "../utils/response-cache";
@@ -22,6 +23,7 @@ router.get("/pending-by-csm", authorize("ADMIN", "OPERATION_MANAGER"), dashboard
 // Order values: not for the Production Manager (D2).
 router.get("/csm", authorize("CSM", "ADMIN"), dashboardCache, getCsmDashboard);
 router.get("/prod-manager", authorize("PRODUCTION_MANAGER", "ADMIN"), dashboardCache, getProdManagerDashboard);
+router.get("/designer", authorize("DESIGNER", "ADMIN"), getDesignerDashboard);
 router.get("/accountant", authorize("ACCOUNTS", "ADMIN"), dashboardCache, getAccountantDashboard);
 router.get("/", authorize("ADMIN", "OPERATION_MANAGER", "CSM", "ACCOUNTS", "PRODUCTION", "PRODUCTION_MANAGER"), dashboardCache, getDashboard);
 

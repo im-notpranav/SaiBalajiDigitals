@@ -4,7 +4,7 @@ import { OrdersFilterBar, OrdersPager, parseOrdersSearch, useOrdersFilters } fro
 import { OrdersTable } from "@/components/orders/OrdersTable";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { fetchOrders, exportOrders } from "@/api/orders";
-import { Globe, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_portal/accountant/orders")({
@@ -26,8 +26,8 @@ function AccountantOrders() {
   return (
     <>
       <PageHeader
-        title="Company-Wide Orders"
-        description="Every order in the company."
+        title="All Orders"
+        description="Orders with at least one store installed, billed or paid. Open Payment Update to find any other order."
         crumbs={[{ label: "Accountant" }, { label: "All Orders" }]}
         actions={
           <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
@@ -35,11 +35,6 @@ function AccountantOrders() {
           </Button>
         }
       />
-      
-      <div className="mb-4 rounded-xl border border-info/40 bg-info/10 p-3 text-sm text-info-foreground">
-        <Globe className="mr-2 inline h-4 w-4" />
-        <span className="font-semibold">Global View:</span> You have read-only access to all orders across the company. To reconcile pending orders, please use Request Bill and Requested Bills.
-      </div>
       
       <OrdersFilterBar
         filters={filters}

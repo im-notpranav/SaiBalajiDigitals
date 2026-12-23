@@ -1,4 +1,6 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { DesignPath } from "@/components/production/DesignPath";
+import { AgeBadge, AssignedAt, NO_FILTERS, ageMatches, lateEdge, whoMatches, type WorkFilters } from "@/components/production/my-work";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Cog, Loader2, PlayCircle } from "lucide-react";
@@ -8,15 +10,18 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CsmTag } from "@/components/orders/CsmTag";
-import { ageDays, ageTone, fetchMyMachineQueue, lineSize, rejectLine, startLine, type MachineLine } from "@/api/machines";
+import { fetchMyMachineQueue, lineSize, rejectLine, startLine, type MachineLine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
 /**
- * The operator's machine queue: lines waiting on their machine. Starting one takes it (it joins
+ * The operator's machine queue: lines waiting on any of their machines. Starting one takes it (it joins
  * "my queue"); rejecting sends it to the Production Manager with the reason.
  */
-export function MachineQueuePanel() {
+export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilters }) {
+  const short = useShortClient();
+  /** One of the operator's machines, or all of them. */
+  const [machineId, setMachineId] = useState<number | null>(null);
   const qc = useQueryClient();
   const [rejecting, setRejecting] = useState<MachineLine | null>(null);
   const [reason, setReason] = useState("");
@@ -48,31 +53,62 @@ export function MachineQueuePanel() {
   });
 
   if (isLoading) return null;
-  if (!data?.machine) {
+  if (!data?.machines?.length) {
     return (
       <section className="surface-panel mb-6 flex items-center gap-3 p-4 text-sm text-muted-foreground">
-        <Cog className="h-5 w-5" aria-hidden /> You have no machine yet. The Production Executive gives each operator a machine; lines for it then wait here.
+        <Cog className="h-5 w-5" aria-hidden /> You have no machine yet. The Production Executive gives each operator their machines; lines for them then wait here.
       </section>
     );
   }
-  const lines = data.lines;
+  const machines = data.machines;
+  const machineName = (id: number | null) => machines.find((m) => m.id === id)?.name ?? "machine";
+  const needle = filters.q.trim().toLowerCase();
+  const matching = data.lines.filter(
+    (l) =>
+      (filters.media === "all" || l.media === filters.media) &&
+      ageMatches(filters.age, l.order.date) &&
+      whoMatches(filters, l.order) &&
+      (!needle ||
+        [l.order.order_no, l.order.client_name, short(l.order.client_name), l.order.creator_name, l.media, l.orderStore?.store_name, l.orderStore?.location].some((v) =>
+          (v ?? "").toLowerCase().includes(needle),
+        )),
+  );
+  const lines = machineId ? matching.filter((l) => l.machine_id === machineId) : matching;
   return (
     <section className="surface-panel mb-6 p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Cog className="h-4 w-4 text-primary" aria-hidden /> {data.machine.name} queue
+          <Cog className="h-4 w-4 text-primary" aria-hidden /> {machines.length === 1 ? `${machines[0]!.name} queue` : "Machine queue"}
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary">{lines.length}</span>
         </h2>
-        <p className="text-xs text-muted-foreground">Waiting for any {data.machine.name} operator. The first to start takes it.</p>
+        <p className="text-xs text-muted-foreground">The first operator to start a line takes it.</p>
       </div>
+      {machines.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Machine">
+          {[null, ...machines.map((m) => m.id)].map((id) => (
+            <button
+              key={id ?? "all"}
+              type="button"
+              aria-pressed={machineId === id}
+              onClick={() => setMachineId(id)}
+              className={cn(
+                "min-h-8 rounded-full border px-3 text-xs font-medium transition-colors",
+                machineId === id ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {id ? machineName(id) : "All machines"}{" "}
+              <span className="tabular-nums">({id ? matching.filter((l) => l.machine_id === id).length : matching.length})</span>
+            </button>
+          ))}
+        </div>
+      )}
       {lines.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing waiting on {data.machine.name}.</p>
+        <p className="text-sm text-muted-foreground">{data.lines.length > lines.length ? "No waiting line matches." : "Nothing waiting on your machines."}</p>
       ) : (
         <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {lines.map((l) => {
-            const days = ageDays(l.order.date);
             return (
-              <li key={l.id} className="grid gap-2 rounded-xl border bg-card p-3">
+              <li key={l.id} className={cn("grid gap-2 rounded-xl border bg-card p-3", lateEdge(l.order.date, false))}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -84,15 +120,18 @@ export function MachineQueuePanel() {
                       {l.orderStore ? ` · ${l.orderStore.store_name}` : ""}
                     </div>
                   </div>
-                  <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold", ageTone(days))}>{days}d</span>
+                  <AgeBadge date={l.order.date} />
                 </div>
                 <div className="text-sm">
                   <span className="font-medium">{l.media}</span>{" "}
                   <span className="tabular-nums text-muted-foreground">
                     {lineSize(l)} · {Number(l.total_sft).toFixed(2)} sft
                   </span>
+                  {machines.length > 1 && <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">{machineName(l.machine_id)}</span>}
                 </div>
-                <div className="flex gap-2">
+                <AssignedAt at={l.machine_assigned_at} />
+                <DesignPath path={l.order.design_path} />
+                <div data-actions="" className="flex gap-2">
                   <Button size="sm" className="flex-1" disabled={start.isPending} onClick={() => start.mutate(l.id)}>
                     {start.isPending && start.variables === l.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <PlayCircle className="mr-1.5 h-4 w-4" />}
                     Start
@@ -117,7 +156,7 @@ export function MachineQueuePanel() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Reject {rejecting?.media} on {rejecting?.order.order_no}?</DialogTitle>
-            <DialogDescription>It leaves the {data.machine.name} queue and goes to the Production Executive.</DialogDescription>
+            <DialogDescription>It leaves the {machineName(rejecting?.machine_id ?? null)} queue and goes to the Production Executive.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="reject-line-reason">Reason *</Label>

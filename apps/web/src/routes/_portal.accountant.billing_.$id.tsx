@@ -1,5 +1,5 @@
 import { FinanceDecision } from "@/components/orders/FinanceDecision";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -8,12 +8,11 @@ import { OrderDetail } from "@/components/orders/OrderDetail";
 import {
   fetchOrder,
   createInvoice,
-  recordInvoicePayment,
   editInvoiceBilling,
-  editInvoicePayment,
   getFollowUps,
   createFollowUp,
 } from "@/api/orders";
+import { askForBills } from "@/api/accounts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,19 +54,11 @@ function OrderDetailAccountant() {
   const [partial, setPartial] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Per-invoice payment and edit forms, keyed by invoice id.
-  const [payingId, setPayingId] = useState<number | null>(null);
-  const [amountReceived, setAmountReceived] = useState("");
-  const [paymentDate, setPaymentDate] = useState(format(new Date(), "yyyy-MM-dd"));
-
+  // The bill edit form, keyed by invoice id.
   const [editingBillingId, setEditingBillingId] = useState<number | null>(null);
   const [editInvoiceNo, setEditInvoiceNo] = useState("");
   const [editBillAmount, setEditBillAmount] = useState("");
   const [editBillingDate, setEditBillingDate] = useState("");
-
-  const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
-  const [editAmountReceived, setEditAmountReceived] = useState("");
-  const [editPaymentDate, setEditPaymentDate] = useState("");
 
   const [followUpNote, setFollowUpNote] = useState("");
 
@@ -87,17 +78,16 @@ function OrderDetailAccountant() {
     queryClient.invalidateQueries({ queryKey: ["orders"] });
   };
 
-  const payMutation = useMutation({
-    mutationFn: ({ invoiceId, amount, date }: { invoiceId: number; amount: number; date: string }) =>
-      recordInvoicePayment(Number(id), invoiceId, amount, date),
-    onSuccess: () => {
+  const askMutation = useMutation({
+    mutationFn: () => askForBills([Number(id)]),
+    onSuccess: (res) => {
       refetchAll();
-      setPayingId(null);
-      setAmountReceived("");
-      toast.success("Payment recorded");
+      queryClient.invalidateQueries({ queryKey: ["bill-requests"] });
+      if (res.asked) toast.success("Bill requested from the CSM");
+      else if (res.reminded) toast.success("CSM reminded");
+      else toast.info("No request sent", { description: res.skipped_recent ? "Reminded in the last hour." : "Nothing can be billed now." });
     },
-    onError: (err: any) =>
-      toast.error("Failed to record payment", { description: friendlyError(err) }),
+    onError: (err: any) => toast.error("Could not send the request", { description: friendlyError(err) }),
   });
 
   const editBillingMutation = useMutation({
@@ -107,18 +97,6 @@ function OrderDetailAccountant() {
       refetchAll();
       setEditingBillingId(null);
       toast.success("Billing details updated");
-    },
-    onError: (err: any) =>
-      toast.error("Failed to update", { description: friendlyError(err) }),
-  });
-
-  const editPaymentMutation = useMutation({
-    mutationFn: ({ invoiceId, payload }: { invoiceId: number; payload: any }) =>
-      editInvoicePayment(Number(id), invoiceId, payload),
-    onSuccess: () => {
-      refetchAll();
-      setEditingPaymentId(null);
-      toast.success("Payment details updated");
     },
     onError: (err: any) =>
       toast.error("Failed to update", { description: friendlyError(err) }),
@@ -225,12 +203,6 @@ function OrderDetailAccountant() {
     setEditingBillingId(inv.id);
   };
 
-  const openPaymentEdit = (inv: any) => {
-    setEditAmountReceived(String(inv.amount_received ?? ""));
-    setEditPaymentDate(inv.payment_received_at ? format(new Date(inv.payment_received_at), "yyyy-MM-dd") : "");
-    setEditingPaymentId(inv.id);
-  };
-
   const submitBillingEdit = (e: React.FormEvent, inv: any) => {
     e.preventDefault();
     const payload: any = {};
@@ -240,18 +212,6 @@ function OrderDetailAccountant() {
     if (editBillingDate && editBillingDate !== prevDate) payload.billing_date = editBillingDate;
     if (Object.keys(payload).length === 0) return toast.info("No changes to save.");
     editBillingMutation.mutate({ invoiceId: inv.id, payload });
-  };
-
-  const submitPaymentEdit = (e: React.FormEvent, inv: any) => {
-    e.preventDefault();
-    const payload: any = {};
-    if (Number(editAmountReceived) < Number(inv.amount_received))
-      return toast.error("Ask an Admin to record an approved refund, credit or collection correction first.");
-    if (editAmountReceived !== String(inv.amount_received ?? "")) payload.amount_received = Number(editAmountReceived);
-    const prevDate = inv.payment_received_at ? format(new Date(inv.payment_received_at), "yyyy-MM-dd") : "";
-    if (editPaymentDate && editPaymentDate !== prevDate) payload.payment_date = editPaymentDate;
-    if (Object.keys(payload).length === 0) return toast.info("No changes to save.");
-    editPaymentMutation.mutate({ invoiceId: inv.id, payload });
   };
 
   const totalBilled = invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0), 0);
@@ -266,9 +226,16 @@ function OrderDetailAccountant() {
         description="Check the order before billing."
         crumbs={[
           { label: "Accountant" },
-          { label: "Request Bill", to: "/accountant/billing" },
+          { label: "Pending Invoicing", to: "/accountant/billing" },
           { label: "Details" },
         ]}
+        actions={
+          <Button asChild className="rounded-xl">
+            <Link to="/accountant/payments/$id" params={{ id }}>
+              <IndianRupee className="mr-2 h-4 w-4" aria-hidden /> Payment Update
+            </Link>
+          </Button>
+        }
       />
 
       {review && <FinanceDecision key={id} order={order} cash />}
@@ -312,8 +279,27 @@ function OrderDetailAccountant() {
               </div>
             )}
 
-            {/* Raise an invoice over a set of stores */}
-            {canInvoice && (
+            {/* The CSM sends the bill (owner, 2026-12-22). */}
+            {canInvoice && order.csm_active && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-6">
+                <div>
+                  <h3 className="flex items-center gap-2 text-lg font-semibold">
+                    <Receipt className="h-5 w-5 text-primary" /> {order.bill_request?.status === "SUBMITTED" ? "Bill sent by the CSM" : order.bill_request ? "Waiting for the CSM's bill" : "Bill needed"}
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">{inr(installedLeft)} can be billed now.</p>
+                </div>
+                {order.bill_request?.status === "SUBMITTED" ? (
+                  <Button asChild><Link to="/accountant/billing" search={{ view: "submitted" }}>Check and confirm</Link></Button>
+                ) : (
+                  <Button variant={order.bill_request ? "outline" : "default"} disabled={askMutation.isPending} onClick={() => askMutation.mutate()}>
+                    {order.bill_request ? "Remind the CSM" : "Request bill"}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* No active CSM to ask: the accountant raises the bill over a set of stores. */}
+            {canInvoice && !order.csm_active && (
               <div className="rounded-xl border bg-card p-6">
                 <h3 className="mb-2 flex items-center gap-2 text-lg font-semibold">
                   <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
@@ -432,11 +418,6 @@ function OrderDetailAccountant() {
                         <Button variant="ghost" size="sm" onClick={() => openBillingEdit(inv)}>
                           <Pencil className="mr-1 h-3.5 w-3.5" /> Billing
                         </Button>
-                        {paid && (
-                          <Button variant="ghost" size="sm" onClick={() => openPaymentEdit(inv)}>
-                            <Pencil className="mr-1 h-3.5 w-3.5" /> Payment
-                          </Button>
-                        )}
                       </div>
                     )}
                   </div>
@@ -478,68 +459,6 @@ function OrderDetailAccountant() {
                     </div>
                   )}
 
-                  {/* Edit payment */}
-                  {editingPaymentId === inv.id && (
-                    <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4">
-                      <div className="mb-2 flex items-center justify-between">
-                        <h4 className="text-sm font-semibold">Edit payment</h4>
-                        <Button variant="ghost" size="icon" onClick={() => setEditingPaymentId(null)}><X className="h-4 w-4" /></Button>
-                      </div>
-                      <form onSubmit={(e) => submitPaymentEdit(e, inv)} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                        <div className="w-full flex-1 space-y-1">
-                          <label className="text-xs font-medium">Amount Received (₹)</label>
-                          <Input aria-label="Amount Received (₹)" type="number" step="0.01" min="0" max={inv.bill_amount ?? undefined} value={editAmountReceived} onChange={(e) => setEditAmountReceived(e.target.value)} />
-                        </div>
-                        <div className="w-full flex-1 space-y-1">
-                          <label className="text-xs font-medium">Payment Date</label>
-                          <Input aria-label="Payment Date" type="date" value={editPaymentDate} max={format(new Date(), "yyyy-MM-dd")} onChange={(e) => setEditPaymentDate(e.target.value)} />
-                        </div>
-                        <Button type="submit" disabled={editPaymentMutation.isPending} className="h-10 w-full sm:w-auto">
-                          {editPaymentMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Save"}
-                        </Button>
-                      </form>
-                    </div>
-                  )}
-
-                  {/* Record payment */}
-                  {!paid && order.status !== "Completed" && (
-                    payingId === inv.id ? (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const amt = Number(amountReceived);
-                          if (!amountReceived || amt < 0) return toast.error("Enter the amount received.");
-                          if (amt > Number(inv.bill_amount ?? 0)) return toast.error("Amount received cannot exceed the billed amount.");
-                          payMutation.mutate({ invoiceId: inv.id, amount: amt, date: paymentDate });
-                        }}
-                        className="mt-4 flex flex-col gap-3 rounded-lg border bg-background/60 p-4 sm:flex-row sm:items-end"
-                      >
-                        <div className="w-full flex-1 space-y-1">
-                          <label className="text-xs font-medium">Amount Received (₹)</label>
-                          <Input aria-label="Amount Received (₹)"
-                            type="number" step="0.01" min="0" max={inv.bill_amount ?? undefined}
-                            placeholder={String(inv.bill_amount ?? "")}
-                            value={amountReceived} onChange={(e) => setAmountReceived(e.target.value)} required autoFocus
-                          />
-                        </div>
-                        <div className="w-full flex-1 space-y-1">
-                          <label className="text-xs font-medium">Payment Date</label>
-                          <Input aria-label="Payment Date" type="date" value={paymentDate} max={format(new Date(), "yyyy-MM-dd")} onChange={(e) => setPaymentDate(e.target.value)} required />
-                        </div>
-                        <Button type="submit" disabled={payMutation.isPending} className="h-10 w-full sm:w-auto">
-                          {payMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Record"}
-                        </Button>
-                        <Button type="button" variant="ghost" onClick={() => setPayingId(null)} className="h-10">Cancel</Button>
-                      </form>
-                    ) : (
-                      <Button
-                        variant="outline" size="sm" className="mt-4"
-                        onClick={() => { setPayingId(inv.id); setAmountReceived(String(inv.bill_amount ?? "")); }}
-                      >
-                        <IndianRupee className="mr-1 h-3.5 w-3.5" /> Record payment
-                      </Button>
-                    )
-                  )}
                 </div>
               );
             })}

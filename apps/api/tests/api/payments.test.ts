@@ -1,14 +1,17 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let ccm: Awaited<ReturnType<typeof makeUser>>;
 let csm: Awaited<ReturnType<typeof makeUser>>;
+/** Cost Control picks a bank before approving (2026-12-22). */
+let bank_id: number;
 
 beforeAll(async () => {
   admin = await makeUser("ADMIN");
   ccm = await makeUser("COST_CONTROL_MANAGER");
   csm = await makeUser("CSM");
+  bank_id = (await makeBank()).id;
 });
 
 beforeEach(async () => {
@@ -57,7 +60,7 @@ const addFile = (requestId: number, orderId: number, by: number) =>
 async function pendingPayment() {
   const r = await raise();
   expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
-  expect((await as(ccm).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
+  expect((await as(ccm).post(`/api/payment-requests/${r.id}/approve`).send({ bank_id })).status).toBe(200);
   expect(await statusOf(r.id)).toBe("PAYMENT_PENDING");
   return r;
 }
@@ -67,7 +70,7 @@ describe("bill requests (GAP-D01) and the Admin threshold (D-07)", () => {
     const r = await raise({ bill: true });
     expect(await statusOf(r.id)).toBe("CCM_REVIEW");
 
-    expect((await as(ccm).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
+    expect((await as(ccm).post(`/api/payment-requests/${r.id}/approve`).send({ bank_id })).status).toBe(200);
     expect(await statusOf(r.id)).toBe("PAYMENT_PENDING");
     expect((await as(ccm).post(`/api/payment-requests/${r.id}/mark-paid`).send({})).status).toBe(200);
 
@@ -77,6 +80,9 @@ describe("bill requests (GAP-D01) and the Admin threshold (D-07)", () => {
     expect(await statusOf(r.id)).toBe("PAID");
 
     await addFile(r.id, r.orderId, csm.id);
+    // What was spent is entered and accepted before closing (2026-12-22).
+    await as(csm).post(`/api/payment-requests/${r.id}/expense`).send({ amount: 500 });
+    expect((await as(ccm).post(`/api/payment-requests/${r.id}/expense/accept`).send({})).status).toBe(200);
     expect((await as(ccm).post(`/api/payment-requests/${r.id}/close`).send({})).status).toBe(200);
     expect(await statusOf(r.id)).toBe("CLOSED");
   });
@@ -162,7 +168,7 @@ describe("with no active Cost Control Manager (D-05)", () => {
     expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(200);
     expect(await statusOf(r.id)).toBe("CCM_REVIEW");
     expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({})).status).toBe(400);
-    expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({ note: "Covering absence", })).status).toBe(200);
+    expect((await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({ note: "Covering absence", bank_id })).status).toBe(200);
     expect((await as(admin).post(`/api/payment-requests/${r.id}/mark-paid`).send({ note: "Covering absence",  payment_reference: "UTR999999" })).status).toBe(200);
     expect((await as(admin).post(`/api/payment-requests/${r.id}/close`).send({ note: "Covering absence", })).status).toBe(200);
     expect(await prisma.notification.count({where:{user_id:observer.id, title:"Cost Control fallback",link:`pr/${r.id}`}})).toBe(3);

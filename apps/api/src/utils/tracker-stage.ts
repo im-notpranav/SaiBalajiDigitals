@@ -4,6 +4,8 @@
  * store not yet installed.
  */
 
+import { isGiven, type GivenLine } from "./given-lines";
+
 export const TRACKER_STAGES = ["WAITING", "IN_PRODUCTION", "READY", "OUT_FOR_INSTALL", "AWAITING_CSM"] as const;
 export type TrackerStage = (typeof TRACKER_STAGES)[number];
 
@@ -15,7 +17,7 @@ export const STAGE_LABELS: Record<TrackerStage, string> = {
   AWAITING_CSM: "Installed, awaiting CSM",
 };
 
-export interface StageItem {
+export interface StageItem extends Omit<GivenLine, "assignments"> {
   production_completed: boolean;
   production_completed_at: Date | null;
   assignments: { assigned_at: Date; completed: boolean; user: { name: string } }[];
@@ -55,12 +57,13 @@ export function storeStage(
   const assigned = items.filter((i) => i.assignments.length > 0);
   if (assigned.length === 0 && !noPrinting) return { stage: "WAITING", since: orderDate, holder: "Production Executive", on_hold: false };
 
-  const open = assigned.filter((i) => !i.production_completed);
+  // Once a store has started, its lines still queued on a machine keep it in production.
+  const open = items.filter((i) => isGiven(i) && !i.production_completed);
   if (open.length > 0 && !noPrinting) {
     return {
       stage: "IN_PRODUCTION",
       since: earliest(assigned.flatMap((i) => i.assignments.map((a) => a.assigned_at))),
-      holder: names(open.flatMap((i) => i.assignments.filter((a) => !a.completed).map((a) => a.user.name))) || "Operators",
+      holder: names(open.flatMap((i) => i.assignments.filter((a) => !a.completed).map((a) => a.user.name))) || (open.some((i) => i.assignments.length > 0) ? "Operators" : "Machine queue"),
       on_hold: false,
     };
   }
@@ -86,13 +89,14 @@ export function storeStage(
 
 /**
  * Whether a store's printing is done: the same test that moves it past "In production" above.
- * At least one line has been given to an operator, and every line given out is finished.
+ * At least one line has been given to production, and every line given out is finished: a line
+ * still queued on its machine is not.
  * A field team may only be booked on stores that pass (owner, 2026-12-12).
  */
-export function isProduced(items: { production_completed: boolean; assignments: readonly unknown[] }[], noPrinting = false): boolean {
+export function isProduced(items: (GivenLine & { production_completed: boolean })[], noPrinting = false): boolean {
   // A direct-install store has nothing to print (2026-12-13).
   if (noPrinting) return true;
-  const assigned = items.filter((i) => i.assignments.length > 0);
+  const assigned = items.filter(isGiven);
   return assigned.length > 0 && assigned.every((i) => i.production_completed);
 }
 

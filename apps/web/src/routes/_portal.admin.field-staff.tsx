@@ -26,6 +26,7 @@ import {
 } from "@/components/users/UserBits";
 import { photoSrc } from "@/api/users";
 import { useAuth } from "@/lib/auth-store";
+import { rowOpen } from "@/hooks/useRowLink";
 import {
   FIELD_ROLE_LABELS,
   apiErrorMessage,
@@ -263,7 +264,7 @@ function FieldStaffPage() {
             </TableHeader>
             <TableBody>
               {filtered.map((s) => (
-                <TableRow key={s.id} className={s.is_active ? "" : "opacity-60"}>
+                <TableRow key={s.id} {...(isSuper && s.primary_field !== false ? rowOpen(() => { setEditing({ ...s }); setEditPhoto(KEEP_PHOTO); }) : { className: s.is_active ? "" : "opacity-60" })}>
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <QuickPhoto

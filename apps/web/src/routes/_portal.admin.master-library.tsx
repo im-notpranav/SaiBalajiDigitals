@@ -13,9 +13,11 @@ import { MasterListTab, entriesQuery } from "@/components/master-library/MasterL
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
 import { ImportDialog } from "@/components/master-library/ImportDialog";
+import { BanksPanel } from "@/components/payments/Banks";
+import { banksQuery } from "@/api/banks";
 import { CountBubble } from "@/components/master-library/shared";
 
-const TABS = ["clients", "media", "locations", "requests", "duplicates"] as const;
+const TABS = ["clients", "media", "locations", "banks", "requests", "duplicates"] as const;
 type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
@@ -58,6 +60,7 @@ function Library() {
     };
   }, [qc]);
   const { data: requests } = useQuery(requestsQuery);
+  const { data: banks } = useQuery(banksQuery);
   const { data: locations } = useQuery(entriesQuery("LOCATION"));
   const review = (locations?.entries ?? []).filter((e) => e.is_active && e.needs_confirmation).length;
 
@@ -71,7 +74,7 @@ function Library() {
     <>
       <PageHeader
         title="Master Library"
-        description="The official names for clients, media and locations. Order forms pick from these lists."
+        description="The official names for clients, media, locations and banks. Order forms pick from these lists."
         crumbs={CRUMBS}
         actions={
           <>
@@ -98,6 +101,10 @@ function Library() {
             Locations
             <CountBubble n={review} tone="warning" />
           </TabsTrigger>
+          <TabsTrigger value="banks">
+            Banks
+            <CountBubble n={(banks ?? []).filter((b) => b.status === "PENDING").length} tone="warning" />
+          </TabsTrigger>
           <TabsTrigger value="requests">
             Requests
             <CountBubble n={requests?.pending ?? 0} />
@@ -107,6 +114,7 @@ function Library() {
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
+        <TabsContent value="banks"><BanksPanel admin /></TabsContent>
         <TabsContent value="requests"><RequestsTab /></TabsContent>
         <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
       </Tabs>

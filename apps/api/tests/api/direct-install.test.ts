@@ -112,20 +112,15 @@ describe("booking a team on a direct-install store", () => {
 });
 
 describe("the printing queue leaves direct-install lines out", () => {
-  it("refuses giving its lines to an operator, one at a time or in bulk", async () => {
+  it("refuses giving its lines to a machine", async () => {
     const { order, store } = await makeOrder(csm);
     await mark(csm, order.id, store.id, true);
     const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
 
-    const one = await as(executive).patch(`/api/orders/${order.id}/items/${item.id}/assign`).send({ assigned_to: [operator.id] });
-    expect(one.status).toBe(400);
-    expect(one.body.message).toContain("direct install");
-
-    const bulk = await as(executive)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: [{ item_id: item.id, user_ids: [operator.id] }] });
-    expect(bulk.status).toBe(400);
-    expect(await prisma.orderItemAssignment.count({ where: { order_item_id: item.id } })).toBe(0);
+    const machine = await prisma.machine.findFirstOrThrow({ where: { is_active: true } });
+    const res = await as(executive).patch(`/api/orders/${order.id}/items/machine`).send({ item_ids: [item.id], machine_id: machine.id });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain("direct install");
   });
 
   it("lets the CSM mark it installed with no production work", async () => {

@@ -1,15 +1,17 @@
+import { useShortClient } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { fetchOrders } from "@/api/orders";
-import { fetchProductionStaff } from "@/api/users";
+import { fetchMachines } from "@/api/machines";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { CheckCheck, CheckCircle2, Search, X } from "lucide-react";
 import { FilterChip } from "@/components/dashboard/DashboardBits";
 import type { Order, OrderItem } from "@sb-oms/shared-types";
-import { AssignOrderSection } from "@/components/orders/AssignOrderSection";
+import { AssignOrderSection, isPlaced } from "@/components/orders/AssignOrderSection";
 import { ProductionCompleteDialog } from "@/components/orders/ProductionCompleteDialog";
 import { Button } from "@/components/ui/button";
 
@@ -45,18 +47,16 @@ function ProdManagerAssignPage() {
     queryFn: () => fetchOrders({ limit: ORDER_LIMIT, items: "full" }),
   });
 
-  const { data: staffData } = useQuery({
-    queryKey: ["production-staff"],
-    queryFn: fetchProductionStaff,
-  });
-
-  const staff = staffData?.users ?? [];
+  const { data: machineData } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines });
+  const machines = (machineData?.machines ?? []).filter((m) => m.is_active);
+  const [machine, setMachine] = useState("all");
 
   const allOrders: Order[] = data?.orders ?? [];
+  const short = useShortClient();
   const term = q.trim().toLowerCase();
   const itemShows = (item: OrderItem) =>
     filter === "unassigned"
-      ? !item.production_completed && (item.assignments?.length ?? 0) === 0
+      ? !item.production_completed && !isPlaced(item)
       : filter === "flagged"
         ? !!item.is_flagged
         : true;
@@ -65,9 +65,18 @@ function ProdManagerAssignPage() {
       (!orderId || o.id === orderId) &&
       // Active only, the same orders the dashboard counted when it linked here.
       (!filter || (o.status === "Active" && (o.items ?? []).some(itemShows))) &&
-      (!term || o.order_no.toLowerCase().includes(term) || o.client_name.toLowerCase().includes(term)),
+      (machine === "all" || (o.items ?? []).some((i) => String(i.machine_id) === machine && !i.production_completed)) &&
+      (!term ||
+        [
+          o.order_no,
+          o.client_name,
+          short(o.client_name),
+          o.creator_name,
+          ...(o.stores ?? []).flatMap((s) => [s.store_name, s.location]),
+          ...(o.items ?? []).map((i) => i.media),
+        ].some((v) => (v ?? "").toLowerCase().includes(term))),
   );
-  const narrowed = !!orderId || !!filter || !!term;
+  const narrowed = !!orderId || !!filter || !!term || machine !== "all";
   /** Orders that can still be marked complete: Active, with an open item that isn't flagged. */
   const completable = orders.filter(
     (o) => o.status === "Active" && (o.items ?? []).some((i) => !i.production_completed && !i.is_flagged),
@@ -87,7 +96,7 @@ function ProdManagerAssignPage() {
     <>
       <PageHeader
         title="Assign Work"
-        description="Tick items, pick operators, assign in one go."
+        description="Tick items and pick a machine. Every operator on it sees the work."
         crumbs={[{ label: "Production Executive", to: "/prod-manager/dashboard" }, { label: "Assign Work" }]}
       />
 
@@ -97,11 +106,24 @@ function ProdManagerAssignPage() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            aria-label="Search by order number or client"
-            placeholder="Order number or client"
+            aria-label="Search by order number, client, CSM, store or media"
+            placeholder="Order, client, CSM, store or media"
             className="pl-9"
           />
         </div>
+        <Select value={machine} onValueChange={setMachine}>
+          <SelectTrigger className="h-9 w-full sm:w-44" aria-label="Machine">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Every machine</SelectItem>
+            {machines.map((m) => (
+              <SelectItem key={m.id} value={String(m.id)}>
+                {m.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Show orders with">
           {(["unassigned", "flagged"] as const).map((f) => (
             <button
@@ -117,7 +139,7 @@ function ProdManagerAssignPage() {
                   : "h-9 rounded-md border px-3 text-xs font-medium text-muted-foreground hover:bg-muted/50"
               }
             >
-              {f === "unassigned" ? "Unassigned items" : "Flagged items"}
+              {f === "unassigned" ? "Items with no machine" : "Flagged items"}
             </button>
           ))}
           {orderId && (
@@ -177,7 +199,7 @@ function ProdManagerAssignPage() {
             <AssignOrderSection
               key={order.id}
               order={order}
-              staff={staff}
+              machines={machines}
               active={activeOrder === order.id}
               onActivate={() => setActiveOrder(order.id)}
               picked={picked.has(order.id)}

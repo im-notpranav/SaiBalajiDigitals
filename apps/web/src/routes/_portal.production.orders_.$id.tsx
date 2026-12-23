@@ -35,7 +35,7 @@ function OrderDetailProduction() {
         description="Line items and specs."
         crumbs={[{ label: "Production" }, { label: "Queue", to: "/production/queue" }, { label: "Details" }]}
       />
-      <OrderDetail order={data.order} userRole={user?.role} />
+      <OrderDetail order={data.order} userRole={user?.role} currentUserId={user?.id} />
     </>
   );
 }

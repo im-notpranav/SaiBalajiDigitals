@@ -24,7 +24,7 @@ const istDay = (d: Date | number) => Math.floor((new Date(d).getTime() + IST_MS)
 /** Midnight IST that starts the given IST day, as a Date. */
 const istMidnight = (day: number) => new Date(day * DAY_MS - IST_MS);
 
-const BILLING_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true };
+const BILLING_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true, payments: true };
 
 class HttpError extends Error {
   constructor(
@@ -354,33 +354,39 @@ export const getOverdueBills = async (req: Request, res: Response) => {
 export async function todaysCollections(now = new Date()) {
   const start = istMidnight(istDay(now));
   const end = new Date(start.getTime() + DAY_MS);
-  const rows = await prisma.invoice.findMany({
-    where: { payment_received_at: { gte: start, lt: end }, amount_received: { not: null } },
+  const rows = await prisma.orderPayment.findMany({
+    where: { paid_on: { gte: start, lt: end } },
     select: {
       id: true,
-      invoice_no: true,
-      amount_received: true,
-      payment_received_at: true,
+      amount: true,
+      paid_on: true,
+      method: true,
       order: { select: { id: true, order_no: true, client_name: true } },
-      paymentReceiver: { select: { name: true } },
+      recorder: { select: { name: true } },
     },
-    orderBy: { payment_received_at: "desc" },
+    orderBy: [{ paid_on: "desc" }, { id: "desc" }],
   });
   return rows.map((r) => ({
-    invoice_id: r.id,
-    invoice_no: r.invoice_no,
+    payment_id: r.id,
     order_id: r.order.id,
     order_no: r.order.order_no,
     client_name: r.order.client_name,
-    amount: Number(r.amount_received ?? 0),
-    received_at: r.payment_received_at!.toISOString(),
-    recorded_by: r.paymentReceiver?.name ?? null,
+    amount: Number(r.amount),
+    method: r.method,
+    received_at: r.paid_on.toISOString(),
+    recorded_by: r.recorder?.name ?? null,
   }));
+}
+
+/** Everything received from `start` up to `end`. */
+export async function collectedBetween(start: Date, end: Date): Promise<number> {
+  const sum = await prisma.orderPayment.aggregate({ where: { paid_on: { gte: start, lt: end } }, _sum: { amount: true } });
+  return Number(sum._sum.amount ?? 0);
 }
 
 
 // ---------------------------------------------------------------------------
-// Accountant: Request Bill and Requested Bills (change list 2026-12-20 H)
+// Accountant: Pending Invoicing and Receivables (change list 2026-12-20 H, renamed 2026-12-22)
 // ---------------------------------------------------------------------------
 
 export interface ToBillRow {
@@ -464,7 +470,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
   return rows.sort((a, b) => b.days_waiting - a.days_waiting || b.can_bill_now - a.can_bill_now);
 }
 
-/** GET /api/billing/to-bill — the Request Bill list. */
+/** GET /api/billing/to-bill — the Pending Invoicing list. */
 export const getToBill = async (req: Request, res: Response) => {
   try {
     const rows = await toBillRows(req.fy);
@@ -500,7 +506,7 @@ const BILL_VIEWS = ["collect", "overdue", "paid", "all"] as const;
 type BillView = (typeof BILL_VIEWS)[number];
 
 /**
- * GET /api/billing/bills?view=collect|overdue|paid|all — the Requested Bills list: every bill
+ * GET /api/billing/bills?view=collect|overdue|paid|all — the Receivables list: every bill
  * raised, with what is still to collect. Bills of the picked FY; in the current FY an unpaid
  * bill from before carries forward.
  */

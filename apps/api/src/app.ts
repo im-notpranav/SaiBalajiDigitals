@@ -92,6 +92,7 @@ import myRoutes from "./routes/my.routes";
 import leaveRoutes from "./routes/leave.routes";
 import overtimeRoutes from "./routes/overtime.routes";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
+import banksRoutes from "./routes/banks.routes";
 import masterLibraryRoutes from "./routes/master-library.routes";
 import allocationSheetRoutes from "./routes/allocation-sheet.routes";
 import zoneBoardRoutes from "./routes/zone-board.routes";
@@ -100,6 +101,8 @@ import recceRoutes from "./routes/recce.routes";
 import quotationRoutes from "./routes/quotations.routes";
 import clientPortalRoutes from "./routes/client-portal.routes";
 import clientAccessRoutes from "./routes/client-access.routes";
+import attendanceRoutes from "./routes/attendance.routes";
+import draftsRoutes from "./routes/drafts.routes";
 import fuelRoutes from "./routes/fuel.routes";
 import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
@@ -118,6 +121,7 @@ app.use("/api/csm-jobs", csmJobsRoutes);
 app.use("/api/leave", leaveRoutes);
 app.use("/api/overtime", overtimeRoutes);
 app.use("/api/payment-requests", paymentRequestsRoutes);
+app.use("/api/banks", banksRoutes);
 app.use("/api/master-library", masterLibraryRoutes);
 app.use("/api/fy-archive", fyArchiveRoutes);
 app.use("/api/allocation-sheet", allocationSheetRoutes);
@@ -139,6 +143,8 @@ app.use("/api/quotations", quotationRoutes);
 app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/client-access", clientAccessRoutes);
 app.use("/api/fuel", fuelRoutes);
+app.use("/api/attendance", attendanceRoutes);
+app.use("/api/drafts", draftsRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
 app.get("/api/recce-share/:token", recceShareFile);
 

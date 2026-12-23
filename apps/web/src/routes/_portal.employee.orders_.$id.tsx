@@ -1,3 +1,4 @@
+import { givenLines } from "@/lib/order-stage";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -75,8 +76,7 @@ function OrderDetailEmployee() {
 
   const order = data.order;
 
-  const items = order.items ?? [];
-  const assignedItems = items.filter((i: OrderItem) => (i.assignments?.length ?? 0) > 0);
+  const assignedItems: OrderItem[] = givenLines(order);
   const hasProduction = assignedItems.length > 0;
   const allProduced = hasProduction && assignedItems.every((i: OrderItem) => i.production_completed);
 
@@ -115,8 +115,8 @@ function OrderDetailEmployee() {
       </div>
     ) : hasProduction && order.status === "Active" && storeCount > 1 ? (
       <div className="rounded-xl border bg-muted/30 p-6 text-sm text-muted-foreground">
-        This order covers {storeCount} stores. Confirm each one from its heading above as it goes in —
-        accounts is told once the last store is installed.
+        This order covers {storeCount} stores. Tick the installed ones above and mark them together.
+        Accounts is told once the last store is installed.
       </div>
     ) : hasProduction && order.status === "Active" ? (
       <div className="rounded-xl border bg-muted/30 p-6 text-sm text-muted-foreground">

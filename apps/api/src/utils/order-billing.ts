@@ -16,8 +16,10 @@ export interface BillingFigures {
   value: number;
   /** All bills raised so far. */
   billed: number;
-  /** All payments recorded so far. */
+  /** All money received so far, the advance included. */
   received: number;
+  /** Received with no bill to set it against yet (owner, 2026-12-22). */
+  advance: number;
   /** Value not yet on a bill (never below 0). */
   left_to_bill: number;
   /** Billed but not yet received. */
@@ -35,17 +37,22 @@ export function billingFigures(order: {
   /** Approved whole-order adjustments only (unapproved rows are ignored anyway). */
   adjustments?: any[] | null;
   invoices?: { bill_amount: any; amount_received?: any }[] | null;
+  /** The order's payments. Left out, only what is on its bills counts as received. */
+  payments?: { amount: any }[] | null;
 }): BillingFigures {
   const value = computeTotals(order.items, order.adjustments).total_amount;
   const invoices = order.invoices ?? [];
   const billed = round2(invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0), 0));
-  const received = round2(invoices.reduce((s, i) => s + Number(i.amount_received ?? 0), 0));
+  const applied = round2(invoices.reduce((s, i) => s + Number(i.amount_received ?? 0), 0));
+  const ledger = round2((order.payments ?? []).reduce((s, p) => s + Number(p.amount ?? 0), 0));
+  const received = Math.max(applied, ledger);
   return {
     value,
     billed,
     received,
+    advance: round2(received - applied),
     left_to_bill: round2(Math.max(0, value - billed)),
-    outstanding: round2(Math.max(0, billed - received)),
+    outstanding: round2(Math.max(0, billed - applied)),
     short: round2(Math.max(0, value - received)),
     fully_billed: invoices.length > 0 && Math.abs(billed - value) < EPSILON,
     over_billed: round2(Math.max(0, billed - value)),

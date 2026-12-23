@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -134,6 +134,7 @@ function DaySheetPage() {
 }
 
 function SheetBody({ sheet, orderBase }: { sheet: Sheet; orderBase: "/employee/orders/$id" | "/admin/orders/$id" }) {
+  const short = useShortClient();
   const isField = FIELD.has(sheet.person.role);
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
@@ -155,7 +156,7 @@ function SheetBody({ sheet, orderBase }: { sheet: Sheet; orderBase: "/employee/o
                     <span className="font-mono text-xs font-semibold text-primary">{j.order_no ?? `Job ${j.id}`}</span>
                     <span className="text-xs text-muted-foreground">{j.status.charAt(0) + j.status.slice(1).toLowerCase().replace(/_/g, " ")}</span>
                   </div>
-                  <div>{[j.client_name, j.area].filter(Boolean).join(" · ") || "—"}</div>
+                  <div>{[short(j.client_name), j.area].filter(Boolean).join(" · ") || "—"}</div>
                   {(j.work_details || j.completion_note) && <div className="text-xs text-muted-foreground">{j.completion_note || j.work_details}</div>}
                 </li>
               ))}

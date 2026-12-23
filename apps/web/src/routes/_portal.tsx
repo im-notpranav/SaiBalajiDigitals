@@ -6,6 +6,7 @@ import { TopHeader } from "@/components/layout/TopHeader";
 import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
+import { useKeyboardNav } from "@/hooks/useKeyboardNav";
 import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal")({
@@ -14,6 +15,8 @@ export const Route = createFileRoute("/_portal")({
 
 /** Admin pages the Production Manager is sent away from, to the Production Tracker. */
 const PRODUCTION_MANAGER_BLOCKED = new Set([
+  "attendance",
+  "drafts",
   "dashboard",
   "rate-cards",
   "overdue",
@@ -42,6 +45,7 @@ function PortalLayout() {
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  useKeyboardNav();
 
   useEffect(() => {
     // On a reload the store starts empty; wait for /auth/me before deciding.
@@ -67,6 +71,7 @@ function PortalLayout() {
       admin: ["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"],
       "prod-manager": ["PRODUCTION_MANAGER"],
       "cost-control": ["COST_CONTROL_MANAGER"],
+      designer: ["DESIGNER"],
       field: ["PASTER", "HELPER", "DRIVER"],
       client: ["CLIENT"],
     };

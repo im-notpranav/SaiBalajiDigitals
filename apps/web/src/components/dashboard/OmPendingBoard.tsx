@@ -1,5 +1,6 @@
-import { ClientName } from "@/components/common/ClientName";
-import { useMemo, useState } from "react";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { useColumnFilters } from "@/components/common/ColumnFilter";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -55,6 +56,7 @@ export function OmPendingBoard() {
     refetchInterval: 120_000,
   });
   const link = useRowLink();
+  const short = useShortClient();
   const [q, setQ] = useState("");
   const [tone, setTone] = useState<Tone | "all">("all");
   const [area, setArea] = useState<"all" | "local" | "non_local">("all");
@@ -83,11 +85,11 @@ export function OmPendingBoard() {
       (skip === "area" || area === "all" || r.area === area) &&
       (skip === "stage" || stage === "all" || r.stage === stage) &&
       (skip === "csm" || csm === "all" || r.csmKey === csm) &&
-      (!needle || r.order_no.toLowerCase().includes(needle) || r.client_name.toLowerCase().includes(needle) || r.locations.toLowerCase().includes(needle))
+      (!needle || r.order_no.toLowerCase().includes(needle) || r.client_name.toLowerCase().includes(needle) || short(r.client_name).toLowerCase().includes(needle) || r.locations.toLowerCase().includes(needle))
     );
   };
 
-  const filtered = useMemo(() => {
+  const sorted = useMemo(() => {
     const out = rows.filter((r) => matches(r));
     const dir = sort.desc ? -1 : 1;
     const by: Record<SortKey, (a: Row, b: Row) => number> = {
@@ -101,6 +103,16 @@ export function OmPendingBoard() {
     return out.sort((a, b) => dir * by[sort.key](a, b) || b.days - a.days);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, q, tone, area, stage, csm, sort]);
+  const cols = useColumnFilters(sorted, {
+    order: (r) => r.order_no,
+    client: (r) => short(r.client_name),
+    csm: (r) => r.csm,
+    area: (r) => (r.area === "local" ? "BC" : "OBC"),
+    stage: (r) => STAGE_STYLES[r.stage]?.label ?? r.status,
+    value: (r) => inr(r.value),
+    days: (r) => `${r.days} ${r.days === 1 ? "day" : "days"}`,
+  });
+  const filtered = cols.filtered;
 
   const toneCount = (t: Tone) => rows.filter((r) => r.tone === t && matches(r, "tone")).length;
   const areaCount = (a: Row["area"]) => rows.filter((r) => r.area === a && matches(r, "area")).length;
@@ -113,13 +125,14 @@ export function OmPendingBoard() {
         .sort((a, b) => a.name.localeCompare(b.name)),
     [data],
   );
-  const anyFilter = q.trim() !== "" || tone !== "all" || area !== "all" || stage !== "all" || csm !== "all";
+  const anyFilter = q.trim() !== "" || tone !== "all" || area !== "all" || stage !== "all" || csm !== "all" || cols.active > 0;
   const clear = () => {
     setQ("");
     setTone("all");
     setArea("all");
     setStage("all");
     setCsm("all");
+    cols.clear();
   };
   const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key === "days" || key === "value" }));
 
@@ -227,13 +240,13 @@ export function OmPendingBoard() {
           <table className="w-full text-xs sm:min-w-[52rem]">
             <thead className="bg-muted/40 text-left text-muted-foreground">
               <tr>
-                <SortTh label="Order" k="order" sort={sort} onSort={sortBy} className="pl-4 sm:pl-3" />
-                <SortTh label="Client" k="client" sort={sort} onSort={sortBy} />
-                <SortTh label="CSM" k="csm" sort={sort} onSort={sortBy} className="hidden sm:table-cell" />
-                <th className="hidden px-2 py-2 font-medium sm:table-cell">Area</th>
-                <SortTh label="Stage" k="stage" sort={sort} onSort={sortBy} />
-                <SortTh label="Value" k="value" sort={sort} onSort={sortBy} align="right" className="hidden sm:table-cell" />
-                <SortTh label="Age" k="days" sort={sort} onSort={sortBy} align="right" />
+                <SortTh label="Order" k="order" sort={sort} onSort={sortBy} className="pl-4 sm:pl-3" filter={cols.filter("order", "Order")} />
+                <SortTh label="Client" k="client" sort={sort} onSort={sortBy} filter={cols.filter("client", "Client")} />
+                <SortTh label="CSM" k="csm" sort={sort} onSort={sortBy} className="hidden sm:table-cell" filter={cols.filter("csm", "CSM")} />
+                <th className="hidden px-2 py-2 font-medium sm:table-cell">Area{cols.filter("area", "Area")}</th>
+                <SortTh label="Stage" k="stage" sort={sort} onSort={sortBy} filter={cols.filter("stage", "Stage")} />
+                <SortTh label="Value" k="value" sort={sort} onSort={sortBy} align="right" className="hidden sm:table-cell" filter={cols.filter("value", "Value")} />
+                <SortTh label="Age" k="days" sort={sort} onSort={sortBy} align="right" filter={cols.filter("days", "Age")} />
                 <th className="hidden px-3 py-2 sm:table-cell">
                   <span className="sr-only">Assign</span>
                 </th>
@@ -335,6 +348,7 @@ function SortTh({
   onSort,
   align,
   className,
+  filter,
 }: {
   label: string;
   k: SortKey;
@@ -342,14 +356,16 @@ function SortTh({
   onSort: (k: SortKey) => void;
   align?: "right";
   className?: string;
+  filter?: ReactNode;
 }) {
   const on = sort.key === k;
   return (
-    <th className={cn("px-2 py-2 font-medium", align === "right" && "text-right", className)} aria-sort={on ? (sort.desc ? "descending" : "ascending") : "none"}>
+    <th className={cn("whitespace-nowrap px-2 py-2 font-medium", align === "right" && "text-right", className)} aria-sort={on ? (sort.desc ? "descending" : "ascending") : "none"}>
       <button type="button" onClick={() => onSort(k)} className={cn("inline-flex items-center gap-0.5 hover:text-foreground", on && "text-foreground")}>
         {label}
         {on && (sort.desc ? <ArrowDown className="h-3 w-3" aria-hidden /> : <ArrowUp className="h-3 w-3" aria-hidden />)}
       </button>
+      {filter}
     </th>
   );
 }

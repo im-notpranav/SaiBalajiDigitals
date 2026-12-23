@@ -626,7 +626,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <Label htmlFor="clientName" className={fieldLabel}>Client *</Label>
-              <ClientCombobox standard={!defaultValues} id="clientName" value={clientName} onChange={setClientName} className="mt-1 h-9" />
+              <ClientCombobox keepAsked={!defaultValues} standard={!defaultValues} id="clientName" value={clientName} onChange={setClientName} className="mt-1 h-9" />
             </div>
             {checkBlock && clientName.trim() && (
               <div className="sm:col-span-3">
@@ -700,6 +700,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
             <div>
               <Label htmlFor={`location-${store.id}`} className={fieldLabel}>Location *</Label>
               <LocationCombobox
+                keepAsked={!defaultValues}
                 id={`location-${store.id}`}
                 value={store.location}
                 onChange={(v) => patchStore(store.id, { location: v })}
@@ -789,6 +790,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                   <div className={`col-span-4 sm:col-span-1 ${isReadOnlyItem ? "pointer-events-none opacity-50" : ""}`}>
                     <Label htmlFor={`media-${line.id}`} className="sr-only">Media, item {idx + 1}</Label>
                     <MediaCombobox
+                      keepAsked={!defaultValues}
                       id={`media-${line.id}`}
                       value={line.media}
                       onChange={(val) => {
@@ -874,10 +876,10 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                           {choice(
                             true,
                             "Update rate card",
-                            isAdmin ? "Bill this rate and make it the card rate from today." : "Bill this rate and send it to the admin to become the card rate.",
+                            isAdmin ? "Bill this rate and make it the card rate from today." : "Bill this rate and put it on the rate card. The admin approves it if it is below the standard rate.",
                           )}
                         </span>
-                        {line.updateCard && <span className="text-[10px]">{isAdmin ? "card changes from today" : "goes to the admin"}</span>}
+                        {line.updateCard && <span className="text-[10px]">{isAdmin ? "card changes from today" : "card changes, or waits if below the standard"}</span>}
                       </span>
                     );
                   })()}

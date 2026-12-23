@@ -2,11 +2,13 @@ import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { retireVaryingRates } from "../utils/rate-card-approval";
 import { holdsRole, withRole } from "../utils/roles";
 import { clientsOnHold } from "../utils/order-blocks";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { matchCsm } from "../utils/client-owner";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
+import { refreshDrafts } from "../services/upload-drafts";
 import { sendClientWelcomeEmail } from "../services/email.service";
 import {
   KIND_LABELS,
@@ -37,6 +39,7 @@ import {
   notSameSchema,
   rejectRequestSchema,
   newClientProblem,
+  newLocationProblem,
 } from "../utils/validators-master";
 
 /**
@@ -147,7 +150,7 @@ const CLIENT_SELECT = {
   credit_days: true,
   created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, default_machine_id: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, default_machine_id: true, hsn_code: true, standard_rate: true, rate_varies: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBD001, SBD002, ...: the next free ones after the highest in use. */
@@ -309,6 +312,12 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   if (e.locality !== undefined) out.locality = e.locality;
   if (e.district !== undefined) out.district = e.district;
   if (e.needs_confirmation !== undefined) out.needs_confirmation = e.needs_confirmation;
+  if ("standard_rate" in e) {
+    const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean };
+    out.hsn_code = m.hsn_code;
+    out.standard_rate = m.standard_rate == null ? null : String(m.standard_rate);
+    out.rate_varies = m.rate_varies;
+  }
   return out;
 }
 
@@ -326,6 +335,10 @@ function present(e: Entry, uses: Uses) {
       // No CSM and not a Sai Balaji Digitals company: the admin should assign one.
       needs_csm: !c.csm_user_id && !c.is_house,
     };
+  }
+  if ("standard_rate" in e) {
+    const std = (e as unknown as { standard_rate: unknown }).standard_rate;
+    return { ...e, standard_rate: std == null ? null : Number(std), usage: total(uses), uses };
   }
   return { ...e, usage: total(uses), uses };
 }
@@ -419,6 +432,9 @@ type EntryInput = {
   state?: string | null;
   is_active?: boolean;
   default_machine_id?: number | null;
+  hsn_code?: string | null;
+  standard_rate?: number | null;
+  rate_varies?: boolean;
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
@@ -430,6 +446,14 @@ type EntryInput = {
   backup_finance?: boolean;
   backup_conversion?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
+
+/** A line item's columns from a body. A rate that varies by job has no standard. */
+const mediaColumns = (d: Pick<EntryInput, "default_machine_id" | "hsn_code" | "standard_rate" | "rate_varies">) => ({
+  default_machine_id: d.default_machine_id,
+  hsn_code: d.hsn_code,
+  standard_rate: d.rate_varies ? null : d.standard_rate,
+  rate_varies: d.rate_varies,
+});
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
   const is_active = d.is_active ?? true;
@@ -453,7 +477,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
     });
   }
   if (kind === "MEDIA") {
-    return tx.media.create({ data: { name: d.name, is_active, default_machine_id: d.default_machine_id ?? null }, select: MEDIA_SELECT });
+    return tx.media.create({ data: { name: d.name, is_active, ...mediaColumns(d) }, select: MEDIA_SELECT });
   }
   return tx.area.create({
     data: {
@@ -484,10 +508,15 @@ export const createMasterEntry = async (req: Request, res: Response) => {
         if (problem) throw new HttpError(400, problem);
         await assertCodeFree(tx, d.code);
       }
+      if (kind === "LOCATION") {
+        const problem = newLocationProblem(d);
+        if (problem) throw new HttpError(400, problem);
+      }
       const created = await createEntry(tx, kind, { ...d, needs_confirmation: false });
       await audit(tx, user, kind, created.id, "INSERT", null, snapshot(created));
       return created;
     });
+    await refreshDrafts();
     const usage = await usageOf(prisma, kind);
     return res.status(201).json({ entry: present(entry, usage(entry)) });
   } catch (err) {
@@ -543,9 +572,10 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
       } else if (kind === "MEDIA") {
         updated = await tx.media.update({
           where: { id },
-          data: { name: d.name, is_active: d.is_active, default_machine_id: d.default_machine_id },
+          data: { name: d.name, is_active: d.is_active, ...mediaColumns(d) },
           select: MEDIA_SELECT,
         });
+        if (d.rate_varies) await retireVaryingRates(tx, [id], user.id);
       } else {
         updated = await tx.area.update({
           where: { id },
@@ -570,13 +600,14 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
           kind,
           id,
           renamed ? "RENAME" : "UPDATE",
-          { name: current.name, code: current.code ?? null, is_active: current.is_active },
-          { name: updated.name, code: updated.code ?? null, is_active: updated.is_active, ...(renamed ? { rows_renamed: moved } : {}) },
+          snapshot(current),
+          { ...snapshot(updated), ...(renamed ? { rows_renamed: moved } : {}) },
         );
       }
       return { updated, moved };
     });
     const usage = await usageOf(prisma, kind);
+    await refreshDrafts();
     return res.status(200).json({ entry: present(result.updated, usage(result.updated)), moved: result.moved });
   } catch (err) {
     return fail(res, err);
@@ -738,12 +769,12 @@ export const masterExport = async (_req: Request, res: Response) => {
       prisma.client.findMany({
         select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
-      prisma.media.findMany({ select: { name: true, is_active: true, defaultMachine: { select: { name: true } } } }),
+      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, defaultMachine: { select: { name: true } } } }),
       prisma.area.findMany({ select: { name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true } }),
     ]);
     const buffer = buildMasterWorkbook({
       clients: clients.sort(byName),
-      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: m.defaultMachine?.name ?? null })).sort(byName),
+      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: m.defaultMachine?.name ?? null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies })).sort(byName),
       locations: locations.sort(byName),
     });
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -835,7 +866,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
             data: adds.map((a) => ({ name: a.name, code: a.code || fresh.shift()!, is_active: a.is_active, ...clientExtras(a) })),
           });
         } else if (kind === "MEDIA") {
-          await tx.media.createMany({ data: adds.map((a) => ({ name: a.name, is_active: a.is_active, default_machine_id: a.default_machine_id ?? null })) });
+          await tx.media.createMany({ data: adds.map((a) => ({ name: a.name, is_active: a.is_active, ...mediaColumns(a) })) });
         }
         else {
           await tx.area.createMany({
@@ -851,9 +882,10 @@ export const applyMasterImport = async (req: Request, res: Response) => {
         }
         for (const u of p.updates) {
           if (kind === "CLIENT") await tx.client.update({ where: { id: u.id }, data: { code: u.data.code, is_active: u.data.is_active, ...clientExtras(u.data) } });
-          else if (kind === "MEDIA") await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, default_machine_id: u.data.default_machine_id } });
+          else if (kind === "MEDIA") await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, ...mediaColumns(u.data) } });
           else await tx.area.update({ where: { id: u.id }, data: u.data });
         }
+        if (kind === "MEDIA") await retireVaryingRates(tx, p.updates.filter((u) => u.data.rate_varies).map((u) => u.id), user.id);
         // Client sheet: link each client's CSM name to a CSM user (D8).
         if (kind === "CLIENT") csmLink = await linkCsmNames(tx, { name: { in: [...p.adds.map((a) => a.name), ...p.updates.map((u) => u.name)] } });
         await audit(tx, user, kind, 0, "IMPORT", null, {
@@ -864,6 +896,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
       }
       return plan;
     });
+    await refreshDrafts();
     return res.status(200).json({ applied: true, sheets: importSummary(plan), csm_link: csmLink });
   } catch (err) {
     return fail(res, err);
@@ -902,6 +935,10 @@ export const createNameRequest = async (req: Request, res: Response) => {
       const problem = newClientProblem(details.data);
       if (problem) return res.status(400).json({ message: problem });
     }
+    if (kind === "LOCATION") {
+      const problem = newLocationProblem(details.data);
+      if (problem) return res.status(400).json({ message: problem });
+    }
 
     const match = matchOf(await loadEntries(prisma, kind), name);
     // An archived name may be asked for: approving it brings it back.
@@ -928,6 +965,8 @@ export const createNameRequest = async (req: Request, res: Response) => {
       include: requestInclude,
     });
     await notifyNameRequested(KIND_LABELS[kind], name, user.name).catch((e) => console.error("Name request notification failed:", e));
+    // Drafts show the name as asked for.
+    await refreshDrafts();
     return res.status(201).json({ request });
   } catch (err) {
     return fail(res, err);
@@ -1003,6 +1042,14 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           });
           if (problem) throw new HttpError(400, problem);
         }
+        if (kind === "LOCATION") {
+          const problem = newLocationProblem({
+            locality: pick("locality") as string | null,
+            district: pick("district") as string | null,
+            state: pick("state") as string | null,
+          });
+          if (problem) throw new HttpError(400, problem);
+        }
         entry = await createEntry(tx, kind, {
           name,
           code: d.code,
@@ -1010,6 +1057,9 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           district: pick("district") as string | null | undefined,
           state: pick("state") as string | null | undefined,
           default_machine_id: pick("machine_id") as number | null | undefined,
+          hsn_code: pick("hsn_code") as string | null | undefined,
+          standard_rate: d.standard_rate,
+          rate_varies: d.rate_varies,
           short_name: pick("short_name") as string | null | undefined,
           address: pick("address") as string | null | undefined,
           gstin: pick("gstin") as string | null | undefined,
@@ -1041,6 +1091,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
         added: result.entry.name,
       }).catch((e) => console.error("Name request notification failed:", e));
     }
+    // Uploads that waited for this name go on (2026-12-22).
+    await refreshDrafts();
     return res.status(200).json(result);
   } catch (err) {
     return fail(res, err);
@@ -1085,6 +1137,7 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
         reason: parsed.data.reason,
       }).catch((e) => console.error("Name request notification failed:", e));
     }
+    await refreshDrafts();
     return res.status(200).json({ request });
   } catch (err) {
     return fail(res, err);
@@ -1101,7 +1154,8 @@ const confirmLocationsSchema = z.object({
 /**
  * POST /api/master-library/locations/confirm {ids, locality, district?, state?} — the admin
  * confirms many flagged locations at once (Approvals inbox, 2026-12-20). District and state are
- * set only where given; a location keeps its own otherwise.
+ * set only where given; a location keeps its own otherwise. None is confirmed without both
+ * (owner, 2026-12-22).
  */
 export const confirmLocations = async (req: Request, res: Response) => {
   const parsed = confirmLocationsSchema.safeParse(req.body ?? {});
@@ -1112,6 +1166,8 @@ export const confirmLocations = async (req: Request, res: Response) => {
     const done = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const rows = await tx.area.findMany({ where: { id: { in: ids }, needs_confirmation: true }, select: AREA_SELECT });
+      const bare = rows.find((a) => !(district || a.district) || !(state || a.state));
+      if (bare) throw new HttpError(400, `Enter the district and state for ${bare.name}.`);
       for (const a of rows) {
         const data = { locality, needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
         await tx.area.update({ where: { id: a.id }, data });
@@ -1121,7 +1177,6 @@ export const confirmLocations = async (req: Request, res: Response) => {
     });
     return res.json({ confirmed: done });
   } catch (err) {
-    console.error("confirmLocations", err);
-    return res.status(500).json({ message: "Internal server error" });
+    return fail(res, err);
   }
 };

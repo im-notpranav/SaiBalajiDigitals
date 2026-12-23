@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { apiFetch, apiDownload } from "@/api/client";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -271,7 +272,7 @@ function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}
         const select=e.currentTarget.elements.namedItem("company") as HTMLSelectElement;
         if(window.confirm("Show "+o.order_no+" to "+select.selectedOptions[0].text+"?")) link.mutate({id:o.id,client_id:Number(select.value),client_name:o.client_name});
       }}>
-        <span>{o.order_no} · {o.client_name}</span>
+        <span>{o.order_no} · <ClientName name={o.client_name} /></span>
         <select required name="company" aria-label={"Company for "+o.order_no} className="max-w-full rounded border bg-background p-2">
           <option value="">Confirm company</option>
           {opts?.clients.map(c=><option key={c.id} value={c.id}>{c.name} (#{c.id})</option>)}

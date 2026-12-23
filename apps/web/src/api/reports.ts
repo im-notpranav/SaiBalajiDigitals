@@ -1,7 +1,7 @@
 import { apiDownload, apiFetch } from "./client";
 
 /** The Reports page's tabs, as the API names them. */
-export type ReportTab = "orders" | "money" | "csm" | "production" | "allocation" | "payments" | "masters" | "system" | "printing" | "turnover" | "delay";
+export type ReportTab = "orders" | "money" | "csm" | "production" | "allocation" | "payments" | "masters" | "system" | "printing" | "turnover" | "delay" | "loss";
 
 export interface ReportQuery {
   /** YYYY-MM-DD, India time, included. */

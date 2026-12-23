@@ -4,6 +4,7 @@ import { prisma } from "../utils/prisma";
 import { computeTotals } from "../utils/order-totals";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { awaitsDirectInstall } from "../utils/order-stage";
+import { givenLines, type GivenLine } from "../utils/given-lines";
 
 /**
  * Day sheets and the Operation Manager's pending board.
@@ -172,12 +173,12 @@ export const daySheetPeople = async (req: Request, res: Response) => {
 /** Where an open order is stuck. Same rule as the web app's orderStage (apps/web/src/lib/order-stage.ts). */
 function stageOf(o: {
   status: string;
-  items: { production_completed: boolean; assignments: unknown[] }[];
-  stores: { no_printing: boolean; installed_at: Date | null }[];
+  items: (GivenLine & { production_completed: boolean; order_store_id: number })[];
+  stores: { id: number; no_printing: boolean; installed_at: Date | null }[];
 }) {
   if (o.status === "BillingCompleted" || o.status === "Pending") return "payment";
   if (o.status === "Installed") return "billing";
-  const assigned = o.items.filter((i) => i.assignments.length > 0);
+  const assigned = givenLines(o);
   // A direct-install store (no printing) waits on installation, not on production.
   if (assigned.length === 0 && !awaitsDirectInstall(o)) return "unassigned";
   return assigned.every((i) => i.production_completed) ? "installation" : "production";
@@ -199,7 +200,7 @@ export const getPendingByCsm = async (req: Request, res: Response) => {
           status: true,
           created_by: true,
           creator_name: true,
-          stores: { select: { location: true, no_printing: true, installed_at: true } },
+          stores: { select: { id: true, location: true, no_printing: true, installed_at: true } },
           items: { include: { assignments: { select: { id: true } } } },
           adjustments: { where: { status: "Approved" } },
         },

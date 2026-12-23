@@ -36,10 +36,14 @@ export interface Details {
   is_cash: boolean;
   /** Line items: the machine id as text, "" for none. */
   machine_id: string;
+  hsn_code: string;
+  /** Line items, admin only: the standard rate as text, and whether the rate varies by job. */
+  standard_rate: string;
+  rate_varies: boolean;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_id: "", state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_id: "", hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -61,6 +65,9 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     backup_csm_user_id: typeof src?.backup_csm_user_id === "number" ? String(src.backup_csm_user_id) : "",
     credit_days: typeof src?.credit_days === "number" ? String(src.credit_days) : "30",
     machine_id: typeof machine === "number" ? String(machine) : "",
+    hsn_code: s("hsn_code"),
+    standard_rate: typeof src?.standard_rate === "number" ? String(src.standard_rate) : "",
+    rate_varies: src?.rate_varies === true,
     state: s("state"),
   };
 }
@@ -81,9 +88,20 @@ export function detailsBody(
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
-  if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null };
+  if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
   return { state: v(d.state) };
 }
+
+/** What only the admin sets on a line item. */
+export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, standard_rate: d.rate_varies || !d.standard_rate.trim() ? null : Number(d.standard_rate) });
+
+/** What is wrong with a line item's HSN code or standard rate, or null. */
+export const mediaProblem = (d: Details): string | null =>
+  d.hsn_code && d.hsn_code.length !== 8
+    ? "An HSN code is exactly 8 digits."
+    : !d.rate_varies && d.standard_rate.trim() && !(Number(d.standard_rate) > 0)
+      ? "The standard rate must be more than zero."
+      : null;
 
 /** Credit days must be a whole number from 0 to 365; blank keeps what is saved. */
 export const creditDaysBad = (d: Details) => {
@@ -117,6 +135,15 @@ export function clientMissing(d: Details): string[] {
   return need.filter(([k]) => !String(d[k]).trim()).map(([, label]) => label);
 }
 
+/** What a new location still lacks, by label: every detail is needed (owner, 2026-12-22). */
+export function locationMissing(locality: string, district: string, d: Details): string[] {
+  return [
+    ...(locality ? [] : ["BC or OBC"]),
+    ...(district.trim() ? [] : ["district"]),
+    ...(d.state.trim() ? [] : ["state"]),
+  ];
+}
+
 /** True when a client's details can be saved: every field filled when `required`, formats right. */
 export const clientDetailsOk = (d: Details, required: boolean) =>
   !emailBad(d) && !gstinBad(d) && (!required || (clientMissing(d).length === 0 && !phoneBad(d)));
@@ -130,6 +157,7 @@ export function DetailFields({
   onChange,
   idPrefix,
   owners = false,
+  rates = false,
   required = false,
 }: {
   kind: MasterKind;
@@ -138,7 +166,10 @@ export function DetailFields({
   idPrefix: string;
   /** The admin's dialog: pick the CSM and backup CSM who own the client, not a typed name. */
   owners?: boolean;
-  /** A new client: short name, address, GSTIN, contact person, phone and email are required. */
+  /** The admin's dialogs: a line item's standard rate, and whether it varies by job. */
+  rates?: boolean;
+  /** A new client: short name, address, GSTIN, contact person, phone and email are required.
+   *  A new location: the state is. */
   required?: boolean;
 }) {
   const mark = required ? req : opt;
@@ -241,7 +272,7 @@ export function DetailFields({
             <div className="grid gap-0.5">
               <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
               <p className="text-xs text-muted-foreground">
-                Pays on installation. When its order is installed, a cash bill (CASH/26-27/0001 and on) is raised by itself and waits in Requested Bills for the payment.
+                Pays on installation. When its order is installed, a cash bill (CASH/26-27/0001 and on) is raised by itself and waits in Receivables for the payment.
               </p>
             </div>
           </div>
@@ -292,12 +323,43 @@ export function DetailFields({
           </SelectContent>
         </Select>
         <p className="text-xs text-muted-foreground">New order lines of this item queue on this machine.</p>
+        <Label htmlFor={`${idPrefix}-hsn`} className="mt-2">HSN code <span className="font-normal text-muted-foreground">(optional)</span></Label>
+        <Input
+          id={`${idPrefix}-hsn`}
+          value={value.hsn_code}
+          onChange={(e) => set("hsn_code", e.target.value.replace(/\D/g, "").slice(0, 8))}
+          inputMode="numeric"
+          maxLength={8}
+          placeholder="8 digits"
+          className="font-mono"
+          aria-invalid={value.hsn_code !== "" && value.hsn_code.length !== 8}
+        />
+        {value.hsn_code !== "" && value.hsn_code.length !== 8 && <p className="text-xs text-destructive">{value.hsn_code.length} of 8 digits.</p>}
+        {rates && (
+          <>
+            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Standard rate (₹ per sft) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Input
+              id={`${idPrefix}-std`}
+              value={value.rate_varies ? "" : value.standard_rate}
+              onChange={(e) => set("standard_rate", e.target.value.replace(/[^\d.]/g, ""))}
+              inputMode="decimal"
+              disabled={value.rate_varies}
+              placeholder={value.rate_varies ? "Not used" : "e.g. 12.50"}
+            />
+            <p className="text-xs text-muted-foreground">A CSM&rsquo;s rate at or above it goes live by itself. Only a lower one waits for you.</p>
+            <label className="mt-1 flex items-center gap-2 text-sm">
+              <Checkbox checked={value.rate_varies} onCheckedChange={(v) => set("rate_varies", v === true)} />
+              The rate varies by job, such as transportation
+            </label>
+            {value.rate_varies && <p className="text-xs text-muted-foreground">It is typed on each order and never kept on a rate card.</p>}
+          </>
+        )}
       </div>
     );
 
   return (
     <div className="grid gap-2">
-      <Label htmlFor={`${idPrefix}-state`}>State {opt}</Label>
+      <Label htmlFor={`${idPrefix}-state`}>State {mark}</Label>
       <Input id={`${idPrefix}-state`} value={value.state} onChange={(e) => set("state", e.target.value)} maxLength={60} placeholder="e.g. Telangana" />
     </div>
   );

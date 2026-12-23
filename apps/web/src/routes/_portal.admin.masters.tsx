@@ -15,6 +15,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchUsers } from "@/api/users";
 import { useAuth } from "@/lib/auth-store";
+import { useTableTools } from "@/components/common/TableTools";
+import { rowOpen } from "@/hooks/useRowLink";
 import {
   CSM_CODE_KIND_LABELS,
   LOCALITY_LABELS,
@@ -173,6 +175,13 @@ function CsmCodesTab() {
   const codes = (data?.codes ?? []).filter((c) =>
     `${c.code} ${c.label ?? ""} ${c.user?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
+  const t = useTableTools(codes, {
+    Type: (c) => CSM_CODE_KIND_LABELS[c.kind],
+    "Belongs to": (c) => c.user?.name ?? c.label ?? "",
+    Status: (c) => (c.is_active ? "Active" : "Inactive"),
+  });
+  const editCode = (c: (typeof codes)[number]) =>
+    setForm({ id: c.id, code: c.code, kind: c.kind, label: c.label ?? "", user_id: c.user_id, is_active: c.is_active });
   const unconfirmed = (data?.codes ?? []).filter((c) => c.kind === "UNKNOWN" && c.is_active).length;
 
   return (
@@ -183,21 +192,21 @@ function CsmCodesTab() {
         </div>
       )}
       <Toolbar q={q} setQ={setQ} placeholder="Search codes" addLabel="Add code"
-        onAdd={() => setForm({ code: "", kind: "CSM", label: "", user_id: null, is_active: true })} />
+        onAdd={() => setForm({ code: "", kind: "CSM", label: "", user_id: null, is_active: true })}>{t.clearFilters}</Toolbar>
       <div className="surface-panel overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead>Code</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Belongs to</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Type{t.filter("Type")}</TableHead>
+              <TableHead>Belongs to{t.filter("Belongs to")}</TableHead>
+              <TableHead>Status{t.filter("Status")}</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <EmptyRow cols={5} text="Loading…" /> : codes.length === 0 ? <EmptyRow cols={5} text="No codes yet." /> : codes.map((c) => (
-              <TableRow key={c.id} className={c.is_active ? "" : "opacity-60"}>
+            {isLoading ? <EmptyRow cols={5} text="Loading…" /> : t.rows.length === 0 ? <EmptyRow cols={5} text={data?.codes.length ? "No code matches." : "No codes yet."} /> : t.rows.map((c) => (
+              <TableRow key={c.id} {...rowOpen(() => editCode(c))}>
                 <TableCell className="font-mono font-semibold">{c.code}</TableCell>
                 <TableCell>
                   <Badge variant="outline" className={c.kind === "UNKNOWN" ? "border-amber-500/40 text-amber-600" : ""}>
@@ -207,7 +216,7 @@ function CsmCodesTab() {
                 <TableCell>{c.user?.name ?? c.label ?? <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell><ActiveBadge active={c.is_active} /></TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" onClick={() => setForm({ id: c.id, code: c.code, kind: c.kind, label: c.label ?? "", user_id: c.user_id, is_active: c.is_active })}>
+                  <Button variant="ghost" size="sm" onClick={() => editCode(c)}>
                     Edit
                   </Button>
                 </TableCell>
@@ -382,31 +391,38 @@ function VehiclesTab() {
   const vehicles = (data?.vehicles ?? []).filter((v) =>
     `${v.reg_no} ${v.type} ${v.usualDriver?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
+  const t = useTableTools(vehicles, {
+    Type: (v) => v.type,
+    "Usual driver": (v) => v.usualDriver?.name ?? "",
+    Status: (v) => (v.is_active ? "Active" : "Inactive"),
+  });
+  const editVehicle = (v: (typeof vehicles)[number]) =>
+    setForm({ id: v.id, reg_no: v.reg_no, type: v.type, usual_driver_id: v.usual_driver_id, notes: v.notes ?? "", is_active: v.is_active });
 
   return (
     <>
       <Toolbar q={q} setQ={setQ} placeholder="Search vehicles" addLabel="Add vehicle"
-        onAdd={() => setForm({ reg_no: "", type: "Auto / Tempo", usual_driver_id: null, notes: "", is_active: true })} />
+        onAdd={() => setForm({ reg_no: "", type: "Auto / Tempo", usual_driver_id: null, notes: "", is_active: true })}>{t.clearFilters}</Toolbar>
       <div className="surface-panel overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead>Registration</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Usual driver</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Type{t.filter("Type")}</TableHead>
+              <TableHead>Usual driver{t.filter("Usual driver")}</TableHead>
+              <TableHead>Status{t.filter("Status")}</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <EmptyRow cols={5} text="Loading…" /> : vehicles.length === 0 ? <EmptyRow cols={5} text="No vehicles yet. Add each vehicle once, with its real number plate." /> : vehicles.map((v) => (
-              <TableRow key={v.id} className={v.is_active ? "" : "opacity-60"}>
+            {isLoading ? <EmptyRow cols={5} text="Loading…" /> : t.rows.length === 0 ? <EmptyRow cols={5} text={data?.vehicles.length ? "No vehicle matches." : "No vehicles yet. Add each vehicle once, with its real number plate."} /> : t.rows.map((v) => (
+              <TableRow key={v.id} {...rowOpen(() => editVehicle(v))}>
                 <TableCell className="font-mono font-semibold">{v.reg_no}</TableCell>
                 <TableCell>{v.type}</TableCell>
                 <TableCell>{v.usualDriver?.name ?? <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell><ActiveBadge active={v.is_active} /></TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" onClick={() => setForm({ id: v.id, reg_no: v.reg_no, type: v.type, usual_driver_id: v.usual_driver_id, notes: v.notes ?? "", is_active: v.is_active })}>
+                  <Button variant="ghost" size="sm" onClick={() => editVehicle(v)}>
                     Edit
                   </Button>
                 </TableCell>

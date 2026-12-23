@@ -1,3 +1,5 @@
+import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -46,6 +48,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AutoCreateBox } from "@/components/drafts/Drafts";
 import { MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
 import {
   LiveChanges,
@@ -60,11 +63,13 @@ import {
   downloadRateTemplate,
   fetchRateCardClients,
   fetchRateCards,
+  fetchRateStandards,
   importRateCards,
   updateRateCard,
   type RateCard,
   type RateImportResult,
 } from "@/api/rateCards";
+import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -119,6 +124,39 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         : all,
     [all, view],
   );
+  const statusOf = (r: RateCard) =>
+    r.status === "ACTIVE"
+      ? r.in_force
+        ? "in force"
+        : r.effective_from > today()
+          ? "upcoming"
+          : "older"
+      : r.status === "PENDING"
+        ? "waiting"
+        : r.status.toLowerCase();
+  const t = useTableTools(
+    rows,
+    {
+      Client: (r) => r.client.name,
+      "Line item": (r) => r.media.name,
+      From: (r) => format(new Date(r.effective_from), "dd MMM yyyy"),
+      Status: statusOf,
+      By: (r) => r.creator?.name ?? "",
+    },
+    { more: (r) => `${r.client.code ?? ""} ${r.rate} ${r.note ?? ""}`, placeholder: "Search client, line item or rate" },
+  );
+  /** What a click on a rate opens: the waiting card, or the admin's edit window. */
+  const openRate = (r: RateCard) =>
+    mode === "view"
+      ? null
+      : r.status === "PENDING"
+        ? () => {
+            setClient(r.client.name);
+            setView("waiting");
+          }
+        : isAdmin && r.status === "ACTIVE"
+          ? () => setEditing(r)
+          : null;
   // One per client card waiting (2026-12-20).
   const waiting = useWaitingCards(mode !== "view");
   const waitingCount = waiting.data?.cards.length ?? 0;
@@ -146,7 +184,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
           isAdmin
             ? "The agreed rate per client and line item. Order lines take the rate in force on the order date."
             : mode === "csm"
-              ? "The agreed rate per line item for the clients you manage. A new client's first card, or a whole new uploaded card, goes to the admin once; after that your changes are live at once."
+              ? "The agreed rate per line item for the clients you manage. A rate at or above the standard is live at once; a lower one waits for the admin."
               : "The agreed rate per client and line item."
         }
         crumbs={[{ label: isAdmin ? "Money" : "Orders" }, { label: "Rate Cards" }]}
@@ -253,23 +291,25 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         />
       ) : (
         <div className="surface-panel overflow-x-auto">
+          <div className="border-b p-3">{t.bar}</div>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead>Line item</TableHead>
+                <TableHead>Client{t.filter("Client")}</TableHead>
+                <TableHead>Line item{t.filter("Line item")}</TableHead>
                 <TableHead className="text-right">Rate (₹/sft)</TableHead>
-                <TableHead>From</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>By</TableHead>
+                <TableHead>From{t.filter("From")}</TableHead>
+                <TableHead>Status{t.filter("Status")}</TableHead>
+                <TableHead>By{t.filter("By")}</TableHead>
                 {mode !== "view" && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.id}>
+              {t.rows.length === 0 && <NoMatch cols={7} />}
+              {t.rows.map((r) => (
+                <TableRow key={r.id} {...rowOpen(openRate(r))}>
                   <TableCell className="font-medium">
-                    {r.client.name}
+                    <ClientName name={r.client.name} />
                     {r.client.code && (
                       <span className="ml-1 text-xs text-muted-foreground">{r.client.code}</span>
                     )}
@@ -288,15 +328,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
                         STATUS_STYLE[r.status],
                       )}
                     >
-                      {r.status === "ACTIVE"
-                        ? r.in_force
-                          ? "in force"
-                          : r.effective_from > today()
-                            ? "upcoming"
-                            : "older"
-                        : r.status === "PENDING"
-                          ? "waiting"
-                          : r.status.toLowerCase()}
+                      {statusOf(r)}
                     </span>
                     {r.decision_note && (
                       <div
@@ -403,6 +435,9 @@ function RateDialog({
   const [value, setValue] = useState(rate ? String(rate.rate) : "");
   const [from, setFrom] = useState(rate?.effective_from ?? today());
   const [note, setNote] = useState(rate?.note ?? "");
+  const { data: standards } = useQuery({ queryKey: ["rate-standards"], queryFn: fetchRateStandards, staleTime: 60_000 });
+  const std = standards?.items.find((i) => i.media.toLowerCase() === media.trim().toLowerCase());
+  const below = std?.standard != null && Number(value) > 0 && Number(value) < std.standard;
   const save = useMutation({
     mutationFn: () =>
       rate
@@ -430,7 +465,9 @@ function RateDialog({
         !rate && !isAdmin && r.live === false
           ? {
               description:
-                "The client has no live card yet. The admin approves the whole card once.",
+                std?.standard != null
+                  ? `It is below the standard ${inr(std.standard)}, so the admin approves it.`
+                  : "This line item has no standard rate yet, so the admin approves it once.",
             }
           : undefined,
       );
@@ -448,7 +485,7 @@ function RateDialog({
           <DialogDescription>
             {isAdmin
               ? "It prices order lines from the date you give."
-              : "Live at once when the client's card is approved; for a client with no card yet, it joins the card the admin approves once."}
+              : "Live at once at or above the standard rate. A lower rate waits for the admin."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -457,6 +494,8 @@ function RateDialog({
             e.preventDefault();
             if (!rate && (!client.trim() || !media.trim()))
               return void toast.error("Pick the client and the line item.");
+            if (!rate && std?.varies)
+              return void toast.error(`${std.media} varies by job. Type its rate on each order.`);
             if (!(Number(value) > 0)) return void toast.error("Enter the rate.");
             save.mutate();
           }}
@@ -476,6 +515,9 @@ function RateDialog({
               <div className="space-y-1.5">
                 <Label htmlFor="rate-media">Line item *</Label>
                 <MediaCombobox id="rate-media" value={media} onChange={setMedia} className="h-9" />
+                {std?.varies && (
+                  <p className="text-xs text-warning">This rate varies by job, so it is not kept on a rate card.</p>
+                )}
               </div>
             </>
           )}
@@ -488,6 +530,12 @@ function RateDialog({
                 value={value}
                 onChange={(e) => setValue(e.target.value.replace(/[^\d.]/g, ""))}
               />
+              {std?.standard != null && (
+                <p className={cn("text-xs", below ? "text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>
+                  Standard {inr(std.standard)}
+                  {below && !isAdmin ? ". Below it, the admin approves." : ""}
+                </p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="rate-from">From</Label>
@@ -627,15 +675,18 @@ function UploadDialog({
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<RateImportResult | null>(null);
+  const [auto, setAuto] = useState(true);
   const run = useMutation({
-    mutationFn: (v: { file: File; preview: boolean }) => importRateCards(v.file, v.preview),
+    mutationFn: (v: { file: File; preview: boolean }) => importRateCards(v.file, v.preview, auto),
     onSuccess: (r) => {
       setResult(r);
       if (r.applied) {
         onSaved();
+        if (r.drafts.length) toast.success(`${r.drafts.length} rate card${r.drafts.length === 1 ? "" : "s"} saved as a draft`, { description: "Request the new names on the Drafts page." });
+        if (r.added === 0) return onClose();
         if (r.waiting)
           toast.success("Sent to the admin", {
-            description: `${r.added} rate${r.added === 1 ? "" : "s"}. The old card stays until the admin approves.`,
+            description: `${r.wait_count} of ${r.added} rate${r.added === 1 ? "" : "s"} wait for approval. The rest are live.`,
           });
         else
           toast.success("Rate card replaced", {
@@ -655,7 +706,7 @@ function UploadDialog({
             Columns: Client, Line item, Rate, Effective from (blank means today). Each client in the
             sheet gets these rows as its whole new card; its old rates are kept as history. Tip:
             download the client first, change it, upload it back.
-            {!isAdmin && " The admin approves it before it is used."}
+            {!isAdmin && " Only rates below the standard wait for the admin."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
@@ -707,6 +758,28 @@ function UploadDialog({
                     {c.replaces > 0
                       ? `, replacing ${c.replaces} current rate${c.replaces === 1 ? "" : "s"}`
                       : ", no card yet"}
+                    {!isAdmin && (c.waits > 0 ? `. ${c.waits} need approval` : ". All live at once")}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {result.held.length > 0 && (
+              <div className="rounded-lg border border-orange-500/30 bg-orange-500/5 p-2 text-xs">
+                <ul>
+                  {result.held.map((h) => (
+                    <li key={h.client}>
+                      <strong>{h.client}</strong>: {h.rows} rate{h.rows === 1 ? "" : "s"} saved as a draft until the admin approves {h.missing.map((m) => m.name).join(", ")}
+                    </li>
+                  ))}
+                </ul>
+                <AutoCreateBox what="rate card" value={auto} onChange={setAuto} />
+              </div>
+            )}
+            {result.skipped.length > 0 && (
+              <ul className="max-h-32 overflow-y-auto rounded-lg border border-orange-500/30 bg-orange-500/5 p-2 text-xs">
+                {result.skipped.map((e) => (
+                  <li key={e.row}>
+                    Row {e.row} left out. {e.message}
                   </li>
                 ))}
               </ul>
@@ -737,13 +810,13 @@ function UploadDialog({
           </Button>
           <Button
             disabled={
-              !file || !result || result.row_count === 0 || result.error_count > 0 || run.isPending
+              !file || !result || (result.row_count === 0 && result.held.length === 0) || result.error_count > 0 || run.isPending
             }
             onClick={() => file && run.mutate({ file, preview: false })}
           >
-            {isAdmin ? "Replace" : "Send"} {result?.row_count ?? 0} row
-            {result?.row_count === 1 ? "" : "s"}
-            {isAdmin ? "" : " to the admin"}
+            {result && result.row_count === 0 && result.held.length > 0
+              ? "Save as draft"
+              : `${isAdmin ? "Replace" : "Send"} ${result?.row_count ?? 0} row${result?.row_count === 1 ? "" : "s"}${isAdmin || !result?.wait_count ? "" : ` (${result.wait_count} to approve)`}`}
           </Button>
         </DialogFooter>
       </DialogContent>

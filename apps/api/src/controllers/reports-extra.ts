@@ -1,6 +1,7 @@
 import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
-import { computeTotals } from "../utils/order-totals";
+import { computeTotals, LOSS_REMARKS } from "../utils/order-totals";
+import { shortNames } from "../utils/client-short-names";
 import { getSetting } from "../utils/app-settings";
 import { istDay, istMonth, mean1, monthLabel, monthsOf, round1, round2, type ReportRange } from "../utils/report-range";
 
@@ -30,7 +31,8 @@ export interface ExtraFilters {
 
 const DAY_MS = 86_400_000;
 const daysBetween = (a: Date, b: Date) => round1((b.getTime() - a.getTime()) / DAY_MS);
-const sizeOf = (w: unknown, h: unknown) => `${Number(w)} x ${Number(h)} in`;
+/** 2026-12-22 as 22/12/2026, the way the printing sheet writes it. */
+const slashDay = (day: string | null) => (day ? day.split("-").reverse().join("/") : "");
 const ist = (d: Date | null) => (d ? d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "");
 
 // ---------------------------------------------------------------------------------------
@@ -72,6 +74,7 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
   const starterIds = [...new Set(lines.flatMap((l) => [l.started_by, ...l.assignments.map(a => a.confirmed_by)]).filter((x): x is number => !!x))];
   const starters = new Map((await prisma.user.findMany({ where: { id: { in: starterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
 
+  const short = await shortNames();
   const rows = lines.map((l) => {
     const workers = new Map<number, string>();
     if (l.started_by && (!operator || operator === l.started_by) && starters.get(l.started_by)) workers.set(l.started_by, starters.get(l.started_by)!);
@@ -88,10 +91,12 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       order_no: l.order.order_no,
       csm: l.order.creator_name,
       client: l.order.client_name,
+      client_short: short(l.order.client_name),
       store: l.orderStore ? `${l.orderStore.store_name} (${l.orderStore.location})` : "",
       line_item: l.media,
       machine: l.machine?.name ?? null,
-      size: sizeOf(l.width_inches, l.height_inches),
+      width: Number(l.width_inches),
+      height: Number(l.height_inches),
       qty: Number(l.qty),
       sft: round2(Number(l.total_sft)),
       operators: [...workers.values()].join(", "),
@@ -133,25 +138,180 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
     sheets: [
       {
         name: "Printing",
-        rows: rows.map((x) => ({
-          Date: x.date,
-          "Order no": x.order_no,
-          CSM: x.csm,
-          Client: x.client,
-          Store: x.store,
-          "Line item": x.line_item,
-          Machine: x.machine ?? "",
-          Size: x.size,
+        // The owner's printing sheet, column for column (2026-12-22).
+        rows: rows.map((x, i) => ({
+          "#": i + 1,
+          Date: slashDay(x.date),
+          "Customer Name": x.client_short,
+          "Order No": x.order_no,
+          "Media Name": x.line_item,
+          "Size (W)": x.width,
+          "Size (H)": x.height,
           Qty: x.qty,
-          SFT: x.sft,
-          Operator: x.operators,
-          ...(viewer.role === 'PRODUCTION' ? {} : { 'Supervisor confirmation': x.confirmations }),
+          SFT: round1(x.sft),
+          Print: x.machine ?? "",
+          "Printed By": x.operators,
+        })),
+      },
+      {
+        name: "Details",
+        rows: rows.map((x, i) => ({
+          "#": i + 1,
+          "Order No": x.order_no,
+          CSM: x.csm,
+          Store: x.store,
           Started: ist(x.started),
           Completed: ist(x.completed),
+          ...(viewer.role === "PRODUCTION" ? {} : { "Supervisor confirmation": x.confirmations }),
         })),
       },
       { name: "By operator", rows: opRows.map((o) => ({ Operator: o.operator, Lines: o.lines, Completed: o.completed, SFT: o.sft })) },
       { name: "By machine", rows: machineRows.map((m) => ({ Machine: m.machine, Lines: m.lines, SFT: m.sft })) },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Loss: every order line, and every whole order, marked with a loss remark in the range
+// ---------------------------------------------------------------------------------------
+
+/** How each loss remark reads. */
+const LOSS_LABEL: Record<string, string> = {
+  Reprint: "Reprint",
+  Sample: "Sample",
+  UnderWarranty: "Under Warranty",
+  FreeOfCost: "Free of Cost",
+  Recce: "Recce",
+  Other: "Other",
+};
+
+export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built> {
+  const inWindow = { gte: r.start, lt: r.end };
+  const lossTypes = [...LOSS_REMARKS] as any[];
+  const orderWhere = { ...(f.client ? { client_name: f.client } : {}), ...(f.csm ? { created_by: f.csm } : {}) };
+  // A remark set before its date was kept falls back to the order's own date.
+  const [lines, orders, short] = await Promise.all([
+    prisma.orderItem.findMany({
+      where: {
+        remarks: { in: lossTypes },
+        OR: [{ remarks_set_at: inWindow }, { remarks_set_at: null, order: { created_at: inWindow } }],
+        order: orderWhere,
+      },
+      select: {
+        id: true,
+        media: true,
+        width_inches: true,
+        height_inches: true,
+        qty: true,
+        total_sft: true,
+        amount: true,
+        remarks: true,
+        remarks_other_text: true,
+        remarks_confirmed: true,
+        remarks_set_at: true,
+        orderStore: { select: { store_name: true, location: true } },
+        order: { select: { id: true, order_no: true, client_name: true, creator_name: true, created_at: true } },
+      },
+    }),
+    prisma.order.findMany({
+      where: {
+        remarks: { in: lossTypes },
+        OR: [{ closed_at: inWindow }, { closed_at: null, created_at: inWindow }],
+        ...orderWhere,
+      },
+      select: { id: true, order_no: true, client_name: true, creator_name: true, created_at: true, closed_at: true, remarks: true, remarks_other_text: true },
+    }),
+    shortNames(),
+  ]);
+
+  const rows = [
+    ...lines.map((l) => ({
+      key: `line-${l.id}`,
+      order_id: l.order.id,
+      at: l.remarks_set_at ?? l.order.created_at,
+      order_no: l.order.order_no,
+      client: l.order.client_name,
+      client_short: short(l.order.client_name),
+      csm: l.order.creator_name,
+      reason: LOSS_LABEL[l.remarks!] ?? String(l.remarks),
+      note: l.remarks_other_text ?? "",
+      store: l.orderStore ? `${l.orderStore.store_name} (${l.orderStore.location})` : "",
+      line_item: l.media as string,
+      width: Number(l.width_inches) as number | null,
+      height: Number(l.height_inches) as number | null,
+      qty: Number(l.qty) as number | null,
+      sft: round2(Number(l.total_sft)) as number | null,
+      amount: round2(Number(l.amount)) as number | null,
+      status: l.remarks_confirmed ? "Confirmed" : "Waiting for approval",
+    })),
+    // A remark on the whole order carries no amount of its own: only line losses are money.
+    ...orders.map((o) => ({
+      key: `order-${o.id}`,
+      order_id: o.id,
+      at: o.closed_at ?? o.created_at,
+      order_no: o.order_no,
+      client: o.client_name,
+      client_short: short(o.client_name),
+      csm: o.creator_name,
+      reason: LOSS_LABEL[o.remarks!] ?? String(o.remarks),
+      note: o.remarks_other_text ?? "",
+      store: "",
+      line_item: "Whole order",
+      width: null as number | null,
+      height: null as number | null,
+      qty: null as number | null,
+      sft: null as number | null,
+      amount: null as number | null,
+      status: "Order remark",
+    })),
+  ]
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .map(({ at, ...row }) => ({ ...row, date: istDay(at) }));
+
+  // Only confirmed losses are money lost; one waiting for approval may still be refused.
+  const byReason = new Map<string, { reason: string; lines: number; sft: number; amount: number }>();
+  for (const row of rows) {
+    if (row.status !== "Confirmed") continue;
+    const g = byReason.get(row.reason) ?? { reason: row.reason, lines: 0, sft: 0, amount: 0 };
+    g.lines++;
+    g.sft = round2(g.sft + (row.sft ?? 0));
+    g.amount = round2(g.amount + (row.amount ?? 0));
+    byReason.set(row.reason, g);
+  }
+  const reasons = [...byReason.values()].sort((a, b) => b.amount - a.amount);
+  return {
+    data: {
+      totals: {
+        orders: new Set(rows.map((x) => x.order_id)).size,
+        lines: lines.length,
+        amount: round2(reasons.reduce((s, x) => s + x.amount, 0)),
+        waiting: rows.filter((x) => x.status === "Waiting for approval").length,
+      },
+      by_reason: reasons,
+      rows,
+    },
+    sheets: [
+      {
+        name: "Loss",
+        rows: rows.map((x, i) => ({
+          "#": i + 1,
+          Date: slashDay(x.date),
+          "Order No": x.order_no,
+          "Customer Name": x.client_short,
+          CSM: x.csm,
+          "Loss Reason": x.reason,
+          Remarks: x.note,
+          Store: x.store,
+          "Media Name": x.line_item,
+          "Size (W)": x.width ?? "",
+          "Size (H)": x.height ?? "",
+          Qty: x.qty ?? "",
+          SFT: x.sft ?? "",
+          "Loss Amount": x.amount ?? "",
+          Status: x.status,
+        })),
+      },
+      { name: "By reason", rows: reasons.map((x) => ({ "Loss Reason": x.reason, Lines: x.lines, SFT: x.sft, "Loss Amount": x.amount })) },
     ],
   };
 }
@@ -272,9 +432,10 @@ export async function turnoverReport(r: ReportRange, f: ExtraFilters): Promise<B
       where: { billing_date: { gte: r.start, lt: r.end }, order: scope },
       select: { billing_date: true, bill_amount: true, order: { select: { created_by: true, creator_name: true } } },
     }),
-    prisma.invoice.findMany({
-      where: { payment_received_at: { gte: r.start, lt: r.end }, order: scope },
-      select: { payment_received_at: true, amount_received: true, bill_amount: true, order: { select: { created_by: true, creator_name: true } } },
+    // The payment ledger, so advances and part payments count on the day they came in.
+    prisma.orderPayment.findMany({
+      where: { paid_on: { gte: r.start, lt: r.end }, order: scope },
+      select: { paid_on: true, amount: true, order: { select: { created_by: true, creator_name: true } } },
     }),
   ]);
   type Figures = { orders: number; raised: number; billed: number; received: number };
@@ -305,8 +466,8 @@ export async function turnoverReport(r: ReportRange, f: ExtraFilters): Promise<B
     c.billed = round2(c.billed + v);
   }
   for (const i of received) {
-    const v = Number(i.amount_received ?? i.bill_amount);
-    const m = months.get(istMonth(i.payment_received_at!));
+    const v = Number(i.amount);
+    const m = months.get(istMonth(i.paid_on));
     if (m) m.received = round2(m.received + v);
     const c = csmRow(i.order.created_by, i.order.creator_name);
     c.received = round2(c.received + v);

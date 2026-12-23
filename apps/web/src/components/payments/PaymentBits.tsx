@@ -1,7 +1,7 @@
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Loader2, Lock } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, Lock, Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,7 @@ import {
 import { apiErrorMessage } from "@/api/allocation";
 import {
   CATEGORY_LABELS,
+  EXPENSE_OPTIONS,
   PAYMENT_STATUS_LABELS,
   FILE_ACCEPT,
   createPaymentRequest,
@@ -122,8 +123,10 @@ export interface RequestDraft {
   upi_method: UpiMethod;
   upi_id: string;
   upi_mobile: string;
-  category: string;
+  category: PaymentCategory;
+  /** Asked for only with Others; the other expenses say what they are for themselves. */
   purpose: string;
+  /** Optional notes. */
   remarks: string;
 }
 
@@ -138,13 +141,15 @@ export const draftFrom = (
     ? { upi_method: r.upi_method ?? "UPI_ID", upi_id: r.upi_id }
     : lastPayee;
   const method = payee?.upi_method ?? "UPI_ID";
+  // A request from before the current list keeps what it says, as Others.
+  const category: PaymentCategory = !r?.purpose ? "GENERAL" : r.category && EXPENSE_OPTIONS.includes(r.category) ? r.category : "OTHER";
   return {
     amount: r?.amount != null ? String(r.amount) : "",
     upi_method: method,
     upi_id: method === "UPI_ID" ? (payee?.upi_id ?? "") : "",
     upi_mobile: method === "MOBILE" ? (payee?.upi_id ?? "") : "",
-    category: r?.category ?? NONE,
-    purpose: r?.purpose ?? "",
+    category,
+    purpose: category === "OTHER" ? (r?.purpose ?? "") : "",
     remarks: r?.remarks ?? "",
   };
 };
@@ -159,20 +164,23 @@ export function readDraft(d: RequestDraft): { input: PaymentRequestInput } | { e
   const raw = d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id;
   const problem = upiProblem(d.upi_method, raw);
   if (problem) return { error: problem };
-  if (d.purpose.trim().length < 3) return { error: "Say what the money is for." };
+  if (d.category === "OTHER" && d.purpose.trim().length < 3) return { error: "Enter the remarks for Others." };
   return {
     input: {
       amount,
       upi_method: d.upi_method,
       upi_id: d.upi_method === "MOBILE" ? mobileDigits(raw) : raw.trim().toLowerCase(),
-      category: d.category === NONE ? null : (d.category as PaymentCategory),
-      purpose: d.purpose.trim(),
+      category: d.category,
+      purpose: d.category === "OTHER" ? d.purpose.trim() : CATEGORY_LABELS[d.category],
       remarks: d.remarks.trim() || null,
     },
   };
 }
 
-/** Amount, where to pay, category, purpose, remarks: used to raise and to correct a request. */
+const QUICK_AMOUNTS = [1000, 2000, 3000, 5000];
+const AMOUNT_STEP = 100;
+
+/** Amount, where to pay, what it is for, notes: used to raise and to correct a request. */
 export function RequestFields({
   draft,
   onChange,
@@ -185,46 +193,65 @@ export function RequestFields({
   const mobile = draft.upi_method === "MOBILE";
   const value = mobile ? draft.upi_mobile : draft.upi_id;
   const problem = touched && value.trim() ? upiProblem(draft.upi_method, value) : null;
+  const amount = Number(draft.amount) || 0;
+  const step = (by: number) => {
+    const next = Math.max(0, Math.round((amount + by) * 100) / 100);
+    set({ amount: next ? String(next) : "" });
+  };
   return (
-    <>
-      <div className="grid gap-1.5 sm:max-w-[12rem]">
-        <Label htmlFor="pr-amount">Amount (₹)</Label>
-        <Input
-          id="pr-amount"
-          inputMode="decimal"
-          value={draft.amount}
-          onChange={(e) => set({ amount: e.target.value.replace(/[^\d.]/g, "") })}
-          placeholder="0"
-        />
-      </div>
-      <div className="grid gap-1.5">
-        <Label id="pr-payto-label">Pay to</Label>
-        <div
-          role="radiogroup"
-          aria-labelledby="pr-payto-label"
-          className="grid grid-cols-2 gap-1 rounded-xl border bg-muted/40 p-1"
-        >
-          {(["UPI_ID", "MOBILE"] as const).map((m) => (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid content-start gap-1.5">
+        <Label htmlFor="pr-amount">Amount Requested (₹)</Label>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="shrink-0"
+            aria-label={`Take ${AMOUNT_STEP} off`}
+            disabled={amount <= 0}
+            onClick={() => step(-AMOUNT_STEP)}
+          >
+            <Minus className="h-4 w-4" />
+          </Button>
+          <Input
+            id="pr-amount"
+            inputMode="decimal"
+            className="text-center font-semibold tabular-nums"
+            value={draft.amount}
+            onChange={(e) => set({ amount: e.target.value.replace(/[^\d.]/g, "") })}
+            placeholder="0"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="shrink-0"
+            aria-label={`Add ${AMOUNT_STEP}`}
+            onClick={() => step(AMOUNT_STEP)}
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {QUICK_AMOUNTS.map((a) => (
             <button
-              key={m}
+              key={a}
               type="button"
-              role="radio"
-              aria-checked={draft.upi_method === m}
-              onClick={() => {
-                set({ upi_method: m });
-                setTouched(false);
-              }}
+              aria-pressed={amount === a}
+              onClick={() => set({ amount: String(a) })}
               className={cn(
-                "min-h-9 rounded-lg px-2 text-sm font-medium transition-colors",
-                draft.upi_method === m
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                "min-h-8 rounded-lg border text-xs font-medium tabular-nums transition-colors",
+                amount === a ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted/60",
               )}
             >
-              {UPI_METHOD_LABELS[m]}
+              {a.toLocaleString("en-IN")}
             </button>
           ))}
         </div>
+      </div>
+      <div className="grid content-start gap-1.5">
+        <Label id="pr-payto-label">Pay To</Label>
         {mobile ? (
           <div className="flex items-center gap-2">
             <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
@@ -258,52 +285,71 @@ export function RequestFields({
             placeholder="name@bank"
           />
         )}
-        <p className={cn("text-xs", problem ? "text-destructive" : "text-muted-foreground")}>
-          {problem ??
-            (mobile
-              ? "The mobile number your UPI app is registered on."
-              : "Shown in your UPI app, e.g. ravi.kumar@okaxis.")}
-        </p>
+        <div
+          role="radiogroup"
+          aria-labelledby="pr-payto-label"
+          className="grid grid-cols-2 gap-1.5"
+        >
+          {(["UPI_ID", "MOBILE"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={draft.upi_method === m}
+              onClick={() => {
+                set({ upi_method: m });
+                setTouched(false);
+              }}
+              className={cn(
+                "min-h-8 rounded-lg border px-2 text-xs font-medium transition-colors",
+                draft.upi_method === m
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:bg-muted/60",
+              )}
+            >
+              {m === "UPI_ID" ? "UPI ID" : "Mobile Number"}
+            </button>
+          ))}
+        </div>
+        {problem && <p className="text-xs text-destructive">{problem}</p>}
       </div>
-      <div className="grid gap-1.5">
-        <Label>Category</Label>
-        <Select value={draft.category} onValueChange={(v) => set({ category: v })}>
-          <SelectTrigger>
+      <div className="grid content-start gap-1.5">
+        <Label>Details for Expenses</Label>
+        <Select value={draft.category} onValueChange={(v) => set({ category: v as PaymentCategory })}>
+          <SelectTrigger aria-label="Details for Expenses">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={NONE}>Not set</SelectItem>
-            {(Object.keys(CATEGORY_LABELS) as PaymentCategory[])
-              .sort((a, b) => CATEGORY_LABELS[a].localeCompare(CATEGORY_LABELS[b]))
-              .map((c) => (
+            {EXPENSE_OPTIONS.map((c) => (
               <SelectItem key={c} value={c}>
                 {CATEGORY_LABELS[c]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+        {draft.category === "OTHER" && (
+          <Input
+            id="pr-purpose"
+            aria-label="Remarks"
+            value={draft.purpose}
+            maxLength={300}
+            onChange={(e) => set({ purpose: e.target.value })}
+            placeholder="Remarks *"
+          />
+        )}
       </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor="pr-purpose">What is it for?</Label>
-        <Input
-          id="pr-purpose"
-          value={draft.purpose}
-          maxLength={300}
-          onChange={(e) => set({ purpose: e.target.value })}
-          placeholder="Auto fare to site, glue and tape…"
-        />
-      </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor="pr-remarks">Remarks (optional)</Label>
+      <div className="grid content-start gap-1.5">
+        <Label htmlFor="pr-remarks">Notes (Optional)</Label>
         <Textarea
           id="pr-remarks"
-          rows={2}
+          rows={1}
+          className="min-h-10"
           maxLength={1000}
           value={draft.remarks}
           onChange={(e) => set({ remarks: e.target.value })}
         />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -379,7 +425,7 @@ export function NewPaymentRequestDialog({
     if (!order.eligibility.eligible) return setError(order.eligibility.reason);
     const read = readDraft(draft);
     if ("error" in read) return setError(read.error);
-    if (bill === null) return setError("Choose whether you need to submit details.");
+    if (bill === null) return setError("Choose whether there is a bill to submit.");
     save.mutate({
       ...read.input,
       order_id: order.id,
@@ -391,16 +437,13 @@ export function NewPaymentRequestDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[96dvh] gap-3 overflow-y-auto p-4 sm:max-w-2xl sm:p-6">
         <DialogHeader>
-          <DialogTitle>New payment request</DialogTitle>
-          <DialogDescription>
-            The company pays this to your UPI ID or UPI mobile number once it is approved. Orders
-            open for requests once production is finished, and close when billing starts.
-          </DialogDescription>
+          <DialogTitle>New Payment Request</DialogTitle>
+          <DialogDescription className="sr-only">Ask for money spent on one of your orders.</DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4">
+        <div className="grid gap-3">
           <div className="grid gap-1.5">
             <Label>Order</Label>
             <PaymentOrderPicker
@@ -417,9 +460,9 @@ export function NewPaymentRequestDialog({
             )}
           </div>
 
-          {order && order.jobs.length > 0 && (
+          {order && order.jobs.length > 1 && (
             <div className="grid gap-1.5">
-              <Label>Field job (optional)</Label>
+              <Label>Field Job (Optional)</Label>
               <Select value={jobId} onValueChange={setJobId}>
                 <SelectTrigger>
                   <SelectValue />
@@ -439,55 +482,48 @@ export function NewPaymentRequestDialog({
 
           <RequestFields draft={draft} onChange={setDraft} />
 
-          <div className="grid gap-1.5">
-            <Label>Bill details</Label>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                {
-                  v: true,
-                  label: "Need to submit details",
-                  hint: "Goes to Cost Control. The bill must be attached before the request is closed. Large amounts go to the Admin first.",
-                },
-                {
-                  v: false,
-                  label: "No need to submit details",
-                  hint: "The Admin approves first, then Cost Control.",
-                },
-              ].map((o) => (
-                <button
-                  key={String(o.v)}
-                  type="button"
-                  onClick={() => setBill(o.v)}
-                  className={cn(
-                    "rounded-xl border p-3 text-left transition-colors",
-                    bill === o.v ? "border-primary bg-primary/10" : "hover:bg-muted/60",
-                  )}
-                  aria-pressed={bill === o.v}
-                >
-                  <div className="text-sm font-medium">{o.label}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">{o.hint}</div>
-                </button>
-              ))}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid content-start gap-1.5">
+              <Label>Bill Details</Label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  { v: true, label: "Bill To Submit" },
+                  { v: false, label: "No Bill" },
+                ].map((o) => (
+                  <button
+                    key={String(o.v)}
+                    type="button"
+                    onClick={() => setBill(o.v)}
+                    className={cn(
+                      "min-h-10 rounded-lg border px-2 text-sm font-medium transition-colors",
+                      bill === o.v ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted/60",
+                    )}
+                    aria-pressed={bill === o.v}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-
-          <div className="grid gap-1.5">
-            <Label>Attach now (optional)</Label>
-            <div className="flex flex-wrap gap-2">
-              {bill && (
+            <div className="grid content-start gap-1.5">
+              <Label>Attach (Optional)</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {bill && (
+                  <FilePickButton
+                    label="Add Bill"
+                    kind="BILL"
+                    onPick={(f) => setFiles((x) => [...x, ...f])}
+                  />
+                )}
                 <FilePickButton
-                  label="Add bill"
-                  kind="BILL"
+                  label="Add Photos"
+                  kind="PHOTO"
+                  multiple
                   onPick={(f) => setFiles((x) => [...x, ...f])}
                 />
-              )}
-              <FilePickButton
-                label="Add photos"
-                kind="PHOTO"
-                multiple
-                onPick={(f) => setFiles((x) => [...x, ...f])}
-              />
+              </div>
             </div>
+          </div>
             {files.length > 0 && (
               <ul className="grid gap-1 text-xs">
                 {files.map((f, i) => (
@@ -509,10 +545,6 @@ export function NewPaymentRequestDialog({
                 ))}
               </ul>
             )}
-            <p className="text-xs text-muted-foreground">
-              Photos or PDF, up to 5 MB each. You can also add them later from the request.
-            </p>
-          </div>
 
           {error && (
             <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -527,7 +559,7 @@ export function NewPaymentRequestDialog({
           </Button>
           <Button onClick={submit} disabled={save.isPending}>
             {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {uploading ? `Adding ${uploading}…` : "Send request"}
+            {uploading ? `Adding ${uploading}…` : "Send Request"}
           </Button>
         </DialogFooter>
       </DialogContent>

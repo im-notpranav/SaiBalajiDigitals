@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { apiFetch } from "@/api/client";
 import type { ReactNode } from "react";
@@ -95,7 +96,7 @@ export function JobDetailDialog({
             {job ? (job.order?.order_no ?? "No order yet") : "Job details"}
           </DialogTitle>
           <DialogDescription className="break-words">
-            {job?.order?.client_name ?? "This job has not been linked to an order."}
+            {job?.order ? <ClientName name={job.order.client_name} /> : "This job has not been linked to an order."}
           </DialogDescription>
         </DialogHeader>
 

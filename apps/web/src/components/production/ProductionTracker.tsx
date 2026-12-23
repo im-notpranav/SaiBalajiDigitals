@@ -1,4 +1,5 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -152,7 +153,8 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
   const canAssign = !isViewOnly(useAuth().user?.role);
   usePrefetchJobLookups(canAssign);
 
-  const shown = useMemo(() => {
+  const short = useShortClient();
+  const searched = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (data?.orders ?? []).filter(
       (o) =>
@@ -160,9 +162,23 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
         (!needle ||
           o.order_no.toLowerCase().includes(needle) ||
           o.client_name.toLowerCase().includes(needle) ||
+          short(o.client_name).toLowerCase().includes(needle) ||
           (o.csm.name ?? "").toLowerCase().includes(needle)),
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- short changes only as names load
   }, [data, stage, q]);
+  const cols = useColumnFilters(searched, {
+    order: (o) => o.order_no,
+    client: (o) => short(o.client_name),
+    csm: (o) => o.csm.name ?? "",
+    stage: (o) => [o.stage_label, ...(o.on_hold ? ["On hold"] : [])],
+    stores: (o) => `${o.stores_installed} of ${o.stores_total} installed`,
+    locations: (o) => o.locations || "",
+    days: (o) => (o.days == null ? "Not known" : `${o.days} ${o.days === 1 ? "day" : "days"}`),
+    holder: (o) => o.holder,
+    team: (o) => (o.open_jobs > 0 ? `${o.open_jobs} booked` : canAssign && !ASSIGNABLE.includes(o.stage) ? "After printing" : "No team yet"),
+  });
+  const shown = cols.filtered;
 
   const stageLabel = (key: TrackerStage) => data?.stages.find((s) => s.key === key)?.label ?? key;
 
@@ -249,6 +265,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                 className="pl-9"
               />
             </div>
+            <ClearColumnFilters active={cols.active} onClear={cols.clear} />
             {stage && <FilterChip label={stageLabel(stage)} onClear={() => setStage(null)} />}
             <p className="text-xs text-muted-foreground sm:ml-auto">
               Days in stage: amber after {STAGE_AGING.warn}, red after {STAGE_AGING.severe}.
@@ -257,21 +274,23 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
 
           <div className="mt-4 overflow-hidden rounded-xl border">
             {shown.length === 0 ? (
-              <EmptyState bare title="No orders match" description="Try another search, or clear the stage filter." />
+              <EmptyState bare title="No orders match" description="Try another search, or clear the filters." />
             ) : (
               <ScrollTable label="Orders in progress">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b bg-muted/30">
-                      <th scope="col" className={cn(TH, "text-left")}>Order</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Client</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Stage</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Order{cols.filter("order", "Order")}</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>
+                        Client{cols.filter("client", "Client")} <span className="ml-2">CSM</span>{cols.filter("csm", "CSM")}
+                      </th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Stage{cols.filter("stage", "Stage")}</th>
                       {/* A phone shows Order, Client, Stage, In stage and Team; stores move under Stage. */}
-                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Stores</th>
-                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Locations</th>
-                      <th scope="col" className={cn(TH, "text-right")}>In stage</th>
-                      <th scope="col" className={cn(TH, "hidden text-left sm:table-cell")}>Waiting on</th>
-                      <th scope="col" className={cn(TH, "text-right")}>Team</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap hidden text-left sm:table-cell")}>Stores{cols.filter("stores", "Stores")}</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap hidden text-left sm:table-cell")}>Locations{cols.filter("locations", "Locations")}</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>In stage{cols.filter("days", "In stage")}</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap hidden text-left sm:table-cell")}>Waiting on{cols.filter("holder", "Waiting on")}</th>
+                      <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Team{cols.filter("team", "Team")}</th>
                     </tr>
                   </thead>
                   <tbody>

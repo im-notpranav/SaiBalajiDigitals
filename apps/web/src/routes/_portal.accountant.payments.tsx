@@ -1,0 +1,130 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { useEffect, useState } from "react";
+import { fetchPaymentOrders, type PayFilter } from "@/api/accounts";
+import { ClientName } from "@/components/common/ClientName";
+import { useTableTools, TableSearch } from "@/components/common/TableTools";
+import { ViewTabs } from "@/components/common/ViewTabs";
+import { ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { LinkRow } from "@/components/orders/LinkRow";
+import { useDebounce } from "@/hooks/use-debounce";
+import { cn } from "@/lib/utils";
+
+const VIEWS: { key: PayFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "none", label: "Not paid" },
+  { key: "part", label: "Part paid" },
+  { key: "advance", label: "Advance held" },
+  { key: "paid", label: "Paid in full" },
+];
+
+export const Route = createFileRoute("/_portal/accountant/payments")({
+  validateSearch: (s: Record<string, unknown>): { state?: PayFilter; q?: string } => ({
+    ...(VIEWS.some((v) => v.key === s.state) ? { state: s.state as PayFilter } : {}),
+    ...(typeof s.q === "string" && s.q ? { q: s.q } : typeof s.q === "number" ? { q: String(s.q) } : {}),
+  }),
+  head: () => ({ meta: [{ title: "Payment Update — SBD CRM" }] }),
+  component: PaymentUpdate,
+});
+
+const TH = "px-4 py-2.5 font-medium text-muted-foreground";
+const NUM = "whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums";
+const STATE = {
+  none: { label: "Not paid", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
+  part: { label: "Part paid", cls: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400" },
+  paid: { label: "Paid in full", cls: "border-success/30 bg-success/10 text-success" },
+} as const;
+
+/** Payment Update (owner, 2026-12-22): find any order, then record what the client paid on it. */
+function PaymentUpdate() {
+  const { state = "all", q = "" } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [text, setText] = useState(q);
+  const term = useDebounce(text.trim(), 300);
+  useEffect(() => {
+    if (term !== q) navigate({ search: { state, q: term || undefined }, replace: true });
+  }, [term]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ["payment-orders", q, state],
+    queryFn: () => fetchPaymentOrders(q, state),
+    placeholderData: keepPreviousData,
+  });
+  const t = useTableTools(data?.orders, {
+    Client: (r) => r.client_name,
+    CSM: (r) => r.csm_name,
+    Payment: (r) => STATE[r.state].label,
+  });
+
+  return (
+    <>
+      <PageHeader
+        title="Payment Update"
+        description="Search for an order, open it, and record an advance, a part payment or the full amount."
+        crumbs={[{ label: "Accountant" }, { label: "Payment Update" }]}
+      />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <TableSearch value={text} onChange={setText} placeholder="Order number, client, store, CSM or bill number" className="max-w-md" />
+        <ViewTabs label="Payment state" views={VIEWS} value={state} counts={data?.counts} onChange={(key) => navigate({ search: { q: q || undefined, state: key }, replace: true })} />
+      </div>
+      {isLoading ? (
+        <LoadingState label="Loading orders…" />
+      ) : !data ? (
+        <ErrorState title="Couldn't load orders" error={error} onRetry={() => refetch()} />
+      ) : (
+        <div className="overflow-hidden rounded-xl border">
+          <ScrollTable label="Orders and their payments">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b bg-blue-500/5">
+                  <th scope="col" className={cn(TH, "text-left")}>Order</th>
+                  <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
+                  <th scope="col" className={cn(TH, "text-left")}>CSM {t.filter("CSM")}</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Order value</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Billed</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Received</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Balance</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Payment {t.filter("Payment")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {t.rows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-sm text-muted-foreground">
+                      {q || t.narrowed ? "No order matches." : "No orders here."}
+                    </td>
+                  </tr>
+                )}
+                {t.rows.map((r) => (
+                  <LinkRow key={r.id} to="/accountant/payments/$id" params={{ id: String(r.id) }} className="border-b transition-colors last:border-0 hover:bg-blue-500/5">
+                    <td className="whitespace-nowrap px-4 py-2.5">
+                      <Link to="/accountant/payments/$id" params={{ id: String(r.id) }} className="font-mono text-xs font-medium text-primary hover:underline">
+                        {r.order_no}
+                      </Link>
+                      <div className="text-[11px] text-muted-foreground">{format(new Date(r.date), "dd MMM yyyy")}</div>
+                    </td>
+                    <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
+                    <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>
+                    <td className={NUM}>{formatCurrency(r.value)}</td>
+                    <td className={cn(NUM, "text-muted-foreground")}>{r.billed > 0 ? formatCurrency(r.billed) : "–"}</td>
+                    <td className={NUM}>
+                      {r.paid > 0 ? formatCurrency(r.paid) : "–"}
+                      {r.advance > 0 && <span className="block text-[11px] text-blue-700 dark:text-blue-400">{formatCurrency(r.advance)} advance</span>}
+                    </td>
+                    <td className={cn(NUM, "text-sm font-semibold", r.balance > 0 && "text-orange-600 dark:text-orange-400")}>{formatCurrency(r.balance)}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATE[r.state].cls)}>{STATE[r.state].label}</span>
+                    </td>
+                  </LinkRow>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
+          {data.more > 0 && <p className="border-t px-4 py-2 text-center text-xs text-muted-foreground">Showing the newest 300. Search to find an older order.</p>}
+        </div>
+      )}
+    </>
+  );
+}

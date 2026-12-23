@@ -1,22 +1,24 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cog, Plus } from "lucide-react";
+import { ChevronsUpDown, Cog, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { createMachine, fetchMachineSetup, setMediaMachine, setOperatorMachine, updateMachine } from "@/api/machines";
+import { createMachine, fetchMachineSetup, setMediaMachine, setOperatorMachines, updateMachine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
 
 const NONE = "none";
 
 /**
- * Machines: the six machines, which machine each line item is made on, and which machine each
- * operator works. The super admin keeps the machines and line items; the Production Manager
- * (and the super admin) give operators their machine.
+ * Machines: the six machines, which machine each line item is made on, and which machines each
+ * operator works (any number). The super admin keeps the machines and line items; the Production Manager
+ * (and the super admin) give operators their machines.
  */
 export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEditMasters: boolean; canEditOperators: boolean }) {
   const qc = useQueryClient();
@@ -47,10 +49,10 @@ export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEdit
     onError: onErr,
   });
   const operatorMachine = useMutation({
-    mutationFn: (v: { id: number; machine_id: number | null }) => setOperatorMachine(v.id, v.machine_id),
+    mutationFn: (v: { id: number; machine_ids: number[] }) => setOperatorMachines(v.id, v.machine_ids),
     onSuccess: () => {
       refresh();
-      toast.success("Operator's machine saved");
+      toast.success("Operator's machines saved");
     },
     onError: onErr,
   });
@@ -94,7 +96,7 @@ export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEdit
           </h2>
           <ul className="divide-y rounded-lg border">
             {data.machines.map((m) => {
-              const ops = data.operators.filter((o) => o.machine_id === m.id && o.is_active).length;
+              const ops = data.operators.filter((o) => o.machine_ids.includes(m.id) && o.is_active).length;
               const items = data.media.filter((x) => x.default_machine_id === m.id).length;
               return (
                 <li key={m.id} className="flex items-center justify-between gap-3 p-3 text-sm">
@@ -137,7 +139,36 @@ export function MachineSetupPage({ canEditMasters, canEditOperators }: { canEdit
                   <div className={o.is_active ? "" : "text-muted-foreground line-through"}>
                     {o.name} <span className="text-xs text-muted-foreground">@{o.username}</span>
                   </div>
-                  {pick(o.machine_id, (id) => operatorMachine.mutate({ id: o.id, machine_id: id }), `Machine for ${o.name}`, !canEditOperators)}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-auto min-h-8 w-52 justify-between gap-2 whitespace-normal py-1 text-left text-xs font-normal"
+                        aria-label={`Machines for ${o.name}`}
+                        disabled={!canEditOperators}
+                      >
+                        <span className={o.machine_ids.length ? "" : "text-muted-foreground"}>
+                          {data.machines.filter((m) => o.machine_ids.includes(m.id)).map((m) => m.name).join(", ") || "No machine"}
+                        </span>
+                        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-50" aria-hidden />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-56 p-1.5">
+                      {data.machines.filter((m) => m.is_active || o.machine_ids.includes(m.id)).map((m) => (
+                        <label key={m.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted">
+                          <Checkbox
+                            checked={o.machine_ids.includes(m.id)}
+                            disabled={operatorMachine.isPending}
+                            onCheckedChange={(on) =>
+                              operatorMachine.mutate({ id: o.id, machine_ids: on ? [...o.machine_ids, m.id] : o.machine_ids.filter((x) => x !== m.id) })
+                            }
+                          />
+                          {m.name}
+                        </label>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
                 </li>
               ))}
             </ul>

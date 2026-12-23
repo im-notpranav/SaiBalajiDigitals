@@ -262,26 +262,24 @@ export const flagItemSchema = z.object({
   { message: "A reason is required when flagging an item.", path: ["flag_reason"] }
 );
 
-export const assignItemSchema = z.object({
-  // Full replacement of the item's assignee set; [] clears all assignments.
-  assigned_to: z.array(z.number().int().positive()).max(20),
+/** Line items of one order given to a machine. `release` also takes back a line an operator has. */
+export const itemsMachineSchema = z.object({
+  item_ids: z.array(z.number().int().positive()).min(1).max(500),
+  machine_id: z.number().int().positive(),
+  release: z.boolean().optional(),
 });
 
 /**
- * Several items of one order in one save. "add" keeps who is already on each item;
- * "replace" leaves each item with exactly the teams listed for it.
+ * Where an order's design files sit on the office network, e.g. \\\\SERVER\\Designs\\ORD-12.
+ * Windows' "Copy as path" wraps it in quotes, which are taken off. Empty clears it.
  */
-export const bulkAssignSchema = z.object({
-  mode: z.enum(["add", "replace"]),
-  assignments: z
-    .array(
-      z.object({
-        item_id: z.number().int().positive(),
-        user_ids: z.array(z.number().int().positive()).max(20),
-      })
-    )
-    .min(1)
-    .max(500),
+export const designPathSchema = z.object({
+  path: z
+    .string()
+    .transform((s) => s.trim().replace(/^"+|"+$/g, "").trim())
+    .pipe(z.string().max(500, "Keep the location within 500 characters.").refine((s) => !/[\r\n\t]/.test(s), "Enter one location, on one line."))
+    .nullable()
+    .transform((s) => s || null),
 });
 
 export const completeItemSchema = z.object({
@@ -330,6 +328,7 @@ export const roleEnum = z.enum([
   "PRODUCTION_MANAGER",
   "COST_CONTROL_MANAGER",
   "OPERATIONS_HEAD",
+  "DESIGNER",
   "PASTER",
   "HELPER",
   "DRIVER",
@@ -527,11 +526,8 @@ export const workJobSchema = z
   .refine((j) => !j.end_date || j.end_date >= j.start_date, { message: "End date cannot be before start date", path: ["end_date"] })
   .refine((j) => new Set(j.member_ids).size === j.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] });
 
-/** The orders on the upload review screen, one per client. An admin names the CSM for each. */
-export const bulkOrdersSchema = z.object({
-  orders: z
-    .array(
-      z
+/** One client's order from the upload review screen. An admin names its CSM. */
+export const bulkOrderSchema = z
         .object({
           client_name: z.string().trim().min(1).max(100),
           date: dayString,
@@ -561,11 +557,10 @@ export const bulkOrdersSchema = z.object({
             .min(1)
             .max(50),
         })
-        .refine(uniqueStores, uniqueStoresConfig),
-    )
-    .min(1)
-    .max(200),
-});
+        .refine(uniqueStores, uniqueStoresConfig);
+
+/** The orders on the upload review screen, one per client. */
+export const bulkOrdersSchema = z.object({ orders: z.array(bulkOrderSchema).min(1).max(200) });
 
 /** What a CSM may change on a job they own: its work details, and which of their orders it is on. */
 export const csmJobSchema = z.object({
@@ -743,7 +738,11 @@ const paymentRequestFields = {
   /** Older clients send only upi_id, which was always a UPI ID. */
   upi_method: z.enum(["UPI_ID", "MOBILE"]).default("UPI_ID"),
   upi_id: z.string({ required_error: "Enter where to pay" }).trim().min(1, "Enter where to pay").max(300),
-  category: z.enum(["TRAVEL", "MATERIAL", "LABOUR", "FOOD", "ADVANCE", "OTHER"]).optional().nullable(),
+  category: z.enum([
+    "GENERAL", "SCAFFOLDING", "TRANSPORTATION", "TRAVELING", "SALARY_ADVANCE", "SALARY_AMOUNT", "OTHER",
+    // Not offered since 2026-12-22, still on older requests.
+    "TRAVEL", "MATERIAL", "LABOUR", "FOOD", "ADVANCE",
+  ]).optional().nullable(),
   purpose: z.string().trim().min(3, "Say what the money is for").max(300),
   remarks: z.string().trim().max(1000).optional().nullable(),
 };
@@ -759,6 +758,31 @@ export const paymentRequestSchema = z.object({
 
 export const paymentNoteSchema = z.object({
   note: z.string().trim().max(500).optional().nullable(),
+});
+
+/** What Cost Control picks on approval: the company account the money goes from. */
+export const paymentApproveSchema = z.object({
+  bank_id: z.number().int().positive().optional().nullable(),
+});
+
+/** What was really spent of the money paid out, entered by the requester. */
+export const paymentExpenseSchema = z.object({
+  amount: z.number().finite().min(0, "Enter the amount spent").max(99_999_999).transform((n) => Math.round(n * 100) / 100),
+  note: z.string().trim().max(500).optional().nullable(),
+});
+
+/** Closing with a balance: how it was settled. */
+export const paymentCloseSchema = z.object({
+  balance_note: z.string().trim().max(500).optional().nullable(),
+});
+
+/** A company bank account payments are made from. */
+export const bankSchema = z.object({
+  account_name: z.string().trim().min(2, "Enter the account name").max(120),
+  account_number: z.string().trim().regex(/^\d{6,18}$/, "An account number is 6 to 18 digits"),
+  bank_name: z.string().trim().min(2, "Enter the bank name").max(120),
+  ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "An IFSC code looks like ABCD0123456"),
+  short_name: z.string().trim().min(2, "Enter a short name").max(30, "Keep the short name under 30 letters"),
 });
 
 /** Resubmitting a returned request: the requester may correct the details (not the route). */

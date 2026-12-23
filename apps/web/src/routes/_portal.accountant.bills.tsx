@@ -1,8 +1,8 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlarmClock, CheckCircle2, IndianRupee, Search, Wallet } from "lucide-react";
+import { AlarmClock, CheckCircle2, IndianRupee, Wallet } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { KpiCard } from "@/components/kpi/KpiCard";
@@ -10,7 +10,8 @@ import { LinkRow } from "@/components/orders/LinkRow";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { AgingBadge, ScrollTable, formatCurrency, type AgingThresholds } from "@/components/dashboard/DashboardBits";
 import { buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useTableTools } from "@/components/common/TableTools";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { fetchBills, type BillRow, type BillView } from "@/api/billing";
 import { cn } from "@/lib/utils";
 
@@ -24,8 +25,8 @@ const VIEWS: { key: BillView; label: string }[] = [
 export const Route = createFileRoute("/_portal/accountant/bills")({
   validateSearch: (s: Record<string, unknown>): { view?: BillView } =>
     VIEWS.some((v) => v.key === s.view) ? { view: s.view as BillView } : {},
-  head: () => ({ meta: [{ title: "Requested Bills — SBD CRM" }] }),
-  component: RequestedBills,
+  head: () => ({ meta: [{ title: "Receivables — SBD CRM" }] }),
+  component: Receivables,
 });
 
 /** Days past the due date: amber from a week, red from a month. */
@@ -41,31 +42,34 @@ const STATE: Record<BillRow["state"], { label: string; cls: string }> = {
 };
 
 /**
- * Requested Bills (change list 2026-12-20 H): every bill raised, with what is left to collect.
+ * Receivables (change list 2026-12-20 H, renamed 2026-12-22): every bill raised, with what is left to collect.
  * Overdue is a view here, not a page of its own. Cash bills come first in To collect: the
  * customer pays on installation.
  */
-function RequestedBills() {
+function Receivables() {
   const { view = "collect" } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["billing-bills", view], queryFn: () => fetchBills(view) });
-  const [query, setQuery] = useState("");
-
-  const rows = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    const all = data?.bills ?? [];
-    if (!term) return all;
-    return all.filter((b) => `${b.invoice_no} ${b.order_no} ${b.client_name} ${b.csm_name}`.toLowerCase().includes(term));
-  }, [data, query]);
+  const t = useTableTools(
+    data?.bills,
+    {
+      Client: (b) => b.client_name,
+      CSM: (b) => b.csm_name,
+      Status: (b) => STATE[b.state].label,
+      Due: (b) => (b.days_overdue > 60 ? "Over 60 days late" : b.days_overdue > 30 ? "31 to 60 days late" : b.days_overdue > 0 ? "1 to 30 days late" : "Not due"),
+    },
+    { more: (b) => `${b.invoice_no} ${b.order_no}`, placeholder: "Search bill, order, client or CSM" },
+  );
+  const rows = t.rows;
 
   const open = view === "collect" || view === "overdue";
 
   return (
     <>
       <PageHeader
-        title="Requested Bills"
-        description="Bills raised and what is left to collect. Open a bill's order to record a payment."
-        crumbs={[{ label: "Accountant" }, { label: "Requested Bills" }]}
+        title="Receivables"
+        description="Bills raised and what is left to collect."
+        crumbs={[{ label: "Accountant" }, { label: "Receivables" }]}
       />
       {isLoading && !data ? (
         <LoadingState label="Loading bills…" />
@@ -80,41 +84,13 @@ function RequestedBills() {
           </div>
 
           <div className="mt-6 flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-sm" role="tablist" aria-label="Bills">
-              {VIEWS.map((v) => (
-                <button
-                  key={v.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v.key}
-                  onClick={() => navigate({ search: { view: v.key }, replace: true })}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
-                    view === v.key ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {v.label}
-                  <span className={cn("rounded-full px-1.5 text-[11px] tabular-nums", view === v.key ? "bg-white/20" : "bg-muted")}>
-                    {data.counts[v.key]}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <div className="relative w-full max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Find a bill, order, client or CSM"
-                className="h-9 pl-9"
-                aria-label="Find a bill, order, client or CSM"
-              />
-            </div>
+            <ViewTabs label="Bills" views={VIEWS} value={view} counts={data.counts} onChange={(key) => navigate({ search: { view: key }, replace: true })} />
+            <div className="min-w-72 flex-1">{t.bar}</div>
           </div>
 
-          {rows.length === 0 ? (
+          {rows.length === 0 && !t.narrowed ? (
             <p className="mt-6 rounded-xl border p-8 text-center text-sm text-muted-foreground">
-              {query ? "No bill matches." : view === "overdue" ? "No bill is past its due date." : view === "collect" ? "Every bill is paid." : "No bills yet."}
+              {view === "overdue" ? "No bill is past its due date." : view === "collect" ? "Every bill is paid." : "No bills yet."}
             </p>
           ) : (
             <div className="mt-4 overflow-hidden rounded-xl border">
@@ -123,16 +99,21 @@ function RequestedBills() {
                   <thead>
                     <tr className="border-b bg-blue-500/5">
                       <th scope="col" className={cn(TH, "text-left")}>Bill</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Order</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Client</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>Billed on</th>
                       <th scope="col" className={cn(TH, "text-right")}>Amount</th>
                       <th scope="col" className={cn(TH, "text-right")}>{open ? "To collect" : "Received"}</th>
-                      <th scope="col" className={cn(TH, "text-right")}>{open ? "Past due" : "Status"}</th>
+                      <th scope="col" className={cn(TH, "text-right")}>{open ? <>Past due {t.filter("Due")}</> : <>Status {t.filter("Status")}</>}</th>
                       {open && <th scope="col" className={cn(TH, "text-right")}><span className="sr-only">Action</span></th>}
                     </tr>
                   </thead>
                   <tbody>
+                    {rows.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="p-8 text-center text-sm text-muted-foreground">No bill matches.</td>
+                      </tr>
+                    )}
                     {rows.map((b) => (
                       <LinkRow
                         key={b.invoice_id}
@@ -158,7 +139,7 @@ function RequestedBills() {
                           </Link>
                           <CsmTag id={b.csm_id} name={b.csm_name} className="block" />
                         </td>
-                        <td className="px-4 py-2.5 text-xs">{b.client_name}</td>
+                        <td className="px-4 py-2.5 text-xs"><ClientName name={b.client_name} /></td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">{day(b.billing_date)}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums">{formatCurrency(b.bill_amount)}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums">
@@ -183,7 +164,7 @@ function RequestedBills() {
                         {open && (
                           <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                             <Link
-                              to="/accountant/billing/$id"
+                              to="/accountant/payments/$id"
                               params={{ id: String(b.order_id) }}
                               className={buttonVariants({ size: "sm", variant: "secondary", className: "rounded-lg border border-primary/40" })}
                             >

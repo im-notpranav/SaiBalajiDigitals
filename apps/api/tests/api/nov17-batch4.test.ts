@@ -25,8 +25,13 @@ beforeAll(async () => {
   media = uniq("Cut Media ");
   await addMasters({ media: [media] });
   await prisma.media.update({ where: { name: media }, data: { default_machine_id: cnc.id } });
-  await prisma.user.updateMany({ where: { id: { in: [opA.id, opB.id] } }, data: { machine_id: cnc.id } });
-  await prisma.user.update({ where: { id: opOther.id }, data: { machine_id: uv.id } });
+  await prisma.operatorMachine.createMany({
+    data: [
+      { user_id: opA.id, machine_id: cnc.id },
+      { user_id: opB.id, machine_id: cnc.id },
+      { user_id: opOther.id, machine_id: uv.id },
+    ],
+  });
 });
 
 /** An open order with one line of the CNC line item, written straight to the table. */
@@ -56,7 +61,7 @@ describe("machine queue", () => {
     const line = await cncLine();
     const qa = await as(opA).get("/api/production/machine-queue");
     const qb = await as(opB).get("/api/production/machine-queue");
-    expect(qa.body.machine.name).toBe("CNC");
+    expect(qa.body.machines.map((m: any) => m.name)).toEqual(["CNC"]);
     expect(qa.body.lines.some((l: any) => l.id === line.id)).toBe(true);
     expect(qb.body.lines.some((l: any) => l.id === line.id)).toBe(true);
     const qo = await as(opOther).get("/api/production/machine-queue");
@@ -101,6 +106,41 @@ describe("machine queue", () => {
   });
 });
 
+describe("an operator on several machines (2026-12-22)", () => {
+  it("sees and starts the lines of each, and loses them with the machine", async () => {
+    const op = await makeUser("PRODUCTION");
+    const both = await as(pm).put(`/api/machines/operators/${op.id}`).send({ machine_ids: [cnc.id, uv.id, cnc.id] });
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    const one = await cncLine();
+    const two = await cncLine();
+    await as(pm).patch(`/api/production/lines/${two.id}/machine`).send({ machine_id: uv.id });
+
+    const queue = (await as(op).get("/api/production/machine-queue")).body;
+    expect(queue.machines.map((m: any) => m.name).sort()).toEqual(["CNC", "UV Machine"]);
+    expect(queue.lines.map((l: any) => l.id)).toEqual(expect.arrayContaining([one.id, two.id]));
+    expect((await as(op).post(`/api/production/lines/${two.id}/start`)).status).toBe(200);
+
+    expect((await as(pm).put(`/api/machines/operators/${op.id}`).send({ machine_ids: [uv.id] })).status).toBe(200);
+    expect((await as(op).post(`/api/production/lines/${one.id}/start`)).status).toBe(403);
+    expect((await as(pm).put(`/api/machines/operators/${op.id}`).send({ machine_ids: [] })).status).toBe(200);
+    expect((await as(op).get("/api/production/machine-queue")).body.machines).toEqual([]);
+    // An operator does not choose their own machines.
+    expect((await as(op).put(`/api/machines/operators/${op.id}`).send({ machine_ids: [cnc.id] })).status).toBe(403);
+  });
+
+  it("gives the operator the time their work was assigned, and lets them finish it", async () => {
+    const line = await cncLine();
+    await as(opA).post(`/api/production/lines/${line.id}/start`);
+    const order = (await as(opA).get(`/api/orders/${line.order_id}`)).body;
+    const mine = order.items.find((i: any) => i.id === line.id);
+    expect(mine.my_assignment_completed).toBe(false);
+    expect(mine.assignments.find((a: any) => a.user_id === opA.id).assigned_at).toBeTruthy();
+    const done = await as(opA).patch(`/api/orders/${line.order_id}/items/${line.id}/complete`).send({ production_completed: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect((await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } })).production_completed).toBe(true);
+  });
+});
+
 describe("machine master", () => {
   it("only the super admin adds or renames machines; the PM sets an operator's machine", async () => {
     const name = uniq("Laser ");
@@ -112,6 +152,6 @@ describe("machine master", () => {
     expect((await as(pm).put(`/api/machines/media/1`).send({ machine_id: null })).status).toBe(403);
     const list = await as(opA).get("/api/machines");
     expect(list.body.machines.find((m: any) => m.name === "CNC").operator_count).toBeGreaterThanOrEqual(2);
-    await prisma.user.update({ where: { id: opOther.id }, data: { machine_id: uv.id } });
+    await as(pm).put(`/api/machines/operators/${opOther.id}`).send({ machine_ids: [uv.id] });
   });
 });

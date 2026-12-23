@@ -49,6 +49,7 @@ import {
 } from "@/api/users";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
+import { rowOpen } from "@/hooks/useRowLink";
 import { ROLES, roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -259,6 +260,12 @@ function UsersPage() {
         a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
         a.username.localeCompare(b.username, undefined, { sensitivity: "base", numeric: true }),
     );
+  const openEdit = (u: UserRow) => {
+    const first = u.csmCodes?.[0]?.code ?? "";
+    setEditUser({ ...u, csm_code: first, original_csm_code: first });
+    setEditPhoto(KEEP_PHOTO);
+    setIsEditDialogOpen(true);
+  };
   const filtering = !!needle || roleFilter !== "ALL" || onlyMissing;
 
   const newIsCsm = isCsmUser(newUser);
@@ -571,7 +578,7 @@ function UsersPage() {
             </TableHeader>
             <TableBody>
               {filtered.map((u) => (
-                <TableRow key={u.id}>
+                <TableRow key={u.id} {...rowOpen(currentUser?.is_super_admin && (() => openEdit(u)))}>
                   <TableCell>
                     <div className="flex items-center gap-3">
                       {/* The super admin changes anyone's picture, his own included, with one click. */}
@@ -623,12 +630,7 @@ function UsersPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     {currentUser?.is_super_admin && (
-                      <Button variant="ghost" size="sm" onClick={() => {
-                        const first = u.csmCodes?.[0]?.code ?? "";
-                        setEditUser({ ...u, csm_code: first, original_csm_code: first });
-                        setEditPhoto(KEEP_PHOTO);
-                        setIsEditDialogOpen(true);
-                      }}>Edit</Button>
+                      <Button variant="ghost" size="sm" onClick={() => openEdit(u)}>Edit</Button>
                     )}
                     {currentUser?.is_super_admin && (
                       <Button variant="ghost" size="sm" onClick={() => {

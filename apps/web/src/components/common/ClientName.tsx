@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/api/client";
-import { useAuth } from "@/lib/auth-store";
 
 /**
- * Client names by role (owner, 2026-12-20): operations screens (orders, production, machines,
- * allocation, field jobs, recce) show the client's short name; billing, accounts and
- * quotations keep the full name. Orders store the full name, so the short one is looked up.
+ * Every list shows the client's short name, for every role (owner, 2026-12-22, replacing the
+ * 2026-12-20 rule that kept full names for Accounts). Bills and quotation documents still print
+ * the full name. Orders store the full name, so the short one is looked up.
  */
 export function useClientShortNames() {
   return useQuery({
@@ -16,15 +15,11 @@ export function useClientShortNames() {
   });
 }
 
-/** The short name for a full client name, or the full name when it has none. The accountant
- *  always sees the full name, the one on the bill. */
+/** The short name for a full client name, or the full name when it has none. */
 export function useShortClient() {
-  const { user } = useAuth();
-  const accounts = user?.role === "ACCOUNTS";
   const { data } = useClientShortNames();
   return (name: string | null | undefined) => {
     const full = (name ?? "").trim();
-    if (accounts) return full;
     return (full && data?.[full.toLowerCase()]) || full;
   };
 }

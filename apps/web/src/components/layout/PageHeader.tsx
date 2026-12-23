@@ -10,7 +10,7 @@ interface Crumb {
 
 interface PageHeaderProps {
   title: string;
-  description?: string;
+  description?: ReactNode;
   crumbs?: Crumb[];
   actions?: ReactNode;
   className?: string;

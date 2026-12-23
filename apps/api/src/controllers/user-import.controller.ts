@@ -27,6 +27,7 @@ const ROLE_WORDS: Record<string, string> = {
   csm: "CSM",
   "cost control manager": "COST_CONTROL_MANAGER",
   "cost control": "COST_CONTROL_MANAGER",
+  designer: "DESIGNER",
   driver: "DRIVER",
   helper: "HELPER",
   "sub paster": "HELPER",
@@ -89,7 +90,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
         role: true, extra_roles: true, is_active: true,
         phone: true,
         email: true,
-        machine: { select: { name: true } },
+        machines: { select: { machine: { select: { name: true } } } },
         csmCodes: { where: { is_active: true }, select: { code: true } },
       },
     });
@@ -102,7 +103,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
       (u.phone ?? "").replace(/^\+91/, ""),
       u.email ?? "",
       "",
-      u.machine?.name ?? "",
+      u.machines.map((m) => m.machine.name).join(", "),
       u.extra_roles.map(r => ROLE_LABEL[r] ?? r).join(", "), u.is_active ? "Active" : "Inactive",
     ]);
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -149,7 +150,7 @@ export const importUsers = async (req: Request, res: Response) => {
     const [existing, machines] = await Promise.all([
       prisma.user.findMany({
         where: { deleted_at: null },
-        select: { id: true, username: true, name: true, role: true, phone: true, email: true, emp_code: true, machine_id: true, is_super_admin: true },
+        select: { id: true, username: true, name: true, role: true, phone: true, email: true, emp_code: true, machines: { select: { machine_id: true } }, is_super_admin: true },
       }),
       prisma.machine.findMany({ select: { id: true, name: true } }),
     ]);
@@ -158,7 +159,7 @@ export const importUsers = async (req: Request, res: Response) => {
     const machineBy = new Map(machines.map((m) => [m.name.toLowerCase(), m]));
     const seen = new Set<string>();
 
-    type Plan = { row: number; userId?: number; data: Record<string, unknown>; password?: string; csmCode?: string };
+    type Plan = { row: number; userId?: number; data: Record<string, unknown>; password?: string; csmCode?: string; machineIds?: number[] };
     const plans: Plan[] = [];
     const results: RowResult[] = [];
 
@@ -215,12 +216,19 @@ export const importUsers = async (req: Request, res: Response) => {
         if (current) notes.push(`emp code ${emp}`);
       }
       const machineText = get("machine");
+      let machineIds: number[] | undefined;
       if (machineText) {
-        const m = machineBy.get(machineText.toLowerCase());
-        if (!m) return err(`Machine "${machineText}" is not in the machine list.`);
-        if (m.id !== current?.machine_id) {
-          update.machine_id = m.id;
-          notes.push(`machine ${m.name}`);
+        // Several machines are written with commas: "Epson, UV Machine".
+        const ids = new Set<number>();
+        for (const word of machineText.split(",").map((w) => w.trim()).filter(Boolean)) {
+          const m = machineBy.get(word.toLowerCase());
+          if (!m) return err(`Machine "${word}" is not in the machine list.`);
+          ids.add(m.id);
+        }
+        const now = new Set(current?.machines.map((m) => m.machine_id) ?? []);
+        if (ids.size > 0 && (ids.size !== now.size || [...ids].some((id) => !now.has(id)))) {
+          machineIds = [...ids];
+          notes.push(`machines ${machineText}`);
         }
       }
       const password = get("password");
@@ -234,8 +242,8 @@ export const importUsers = async (req: Request, res: Response) => {
         if (!role) return err("Role Name is needed for a new user.");
         if (!password) return err("Password is needed for a new user.");
         if (role === "CSM" && !roleCode) return err("Role Code (the CSM code) is needed for a new CSM.");
-        plans.push({ row, data: { ...update, username }, password, csmCode: role === "CSM" ? roleCode : undefined });
-        results.push({ row, username, name, action: "add", detail: `${ROLE_LABEL[role]}${update.machine_id ? ` · ${machineText}` : ""}` });
+        plans.push({ row, data: { ...update, username }, password, csmCode: role === "CSM" ? roleCode : undefined, machineIds });
+        results.push({ row, username, name, action: "add", detail: `${ROLE_LABEL[role]}${machineIds ? ` · ${machineText}` : ""}` });
         return;
       }
       if (password) notes.push("password");
@@ -245,7 +253,7 @@ export const importUsers = async (req: Request, res: Response) => {
         results.push({ row, username, name: current.name, action: "unchanged", detail: "" });
         return;
       }
-      plans.push({ row, userId: current.id, data: update, password: password || undefined, csmCode });
+      plans.push({ row, userId: current.id, data: update, password: password || undefined, csmCode, machineIds });
       results.push({ row, username, name: current.name, action: "update", detail: notes.join(" · ") });
     });
 
@@ -269,6 +277,10 @@ export const importUsers = async (req: Request, res: Response) => {
                   })
                 ).id
               : (await tx.user.create({ data: { ...(p.data as any), password: pw! }, select: { id: true } })).id;
+            if (p.machineIds) {
+              await tx.operatorMachine.deleteMany({ where: { user_id: id } });
+              await tx.operatorMachine.createMany({ data: p.machineIds.map((machine_id) => ({ user_id: id, machine_id })) });
+            }
             if (p.csmCode) await linkCsmCode(tx, id, p.csmCode);
           }
           await validate();

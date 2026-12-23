@@ -25,14 +25,13 @@ import {
   requestItemAdjustment,
   createOrderAdjustment,
   decideOrderAdjustment,
-  assignOrderItem,
-  bulkAssignOrderItems,
-  getAssignSuggestions,
+  setItemsMachine,
   completeOrderItem,
   completeProduction,
   returnOrderItem,
   remindInvoiceDetails,
   markStoreInstalled,
+  markStoresInstalled,
   markLineInstalled,
   rejectInstall,
   undoAutoInstall,
@@ -42,7 +41,9 @@ import {
   getRecentRecipients,
 } from "../controllers/orders.controller";
 import { requestCloseShort, setOrderValue } from "../controllers/billing.controller";
+import { correctOrderPayment, getOrderPayments, moveOrderPayment, recordOrderPayment } from "../controllers/accounts.controller";
 import { orderTemplate, previewBulkOrders, createBulkOrders } from "../controllers/import.controller";
+import { setDesignPath } from "../controllers/design.controller";
 import { getOrderNotes, addOrderNote } from "../controllers/order-notes.controller";
 import { combineOptions, createChangeRequest, listOrderChangeRequests } from "../controllers/change-requests.controller";
 import { authenticate, authorize, requireSuperAdmin , denyReadOnlyMutations } from "../middlewares/auth.middleware";
@@ -66,6 +67,13 @@ router.get("/:id/notes", getOrderNotes);
 router.post("/:id/notes", addOrderNote);
 // Order data (amounts, clients, invoices) is for OMS roles only. Field staff and the Cost
 // Control Manager get the order details they need through their own portals.
+// The Cost Control Manager may open one order from a payment request, to read it without
+// order amounts (owner, 2026-12-22). Everyone else falls through to the routes below.
+router.get("/:id(\\d+)", (req, res, next) => (req.user!.role === "COST_CONTROL_MANAGER" ? getOrder(req, res) : next()));
+// The Designer reads every order without its money and sets only where its design files are.
+router.get("/", (req, res, next) => (req.user!.role === "DESIGNER" ? getOrders(req, res) : next()));
+router.get("/:id(\\d+)", (req, res, next) => (req.user!.role === "DESIGNER" ? getOrder(req, res) : next()));
+router.put("/:id(\\d+)/design", authorize("DESIGNER", "ADMIN"), denyReadOnlyMutations, setDesignPath);
 router.use(authorize(...OMS_ROLES));
 // Emailing an export changes no record, so it sits ahead of the read-only rule and the
 // Operation Manager may use it like the download.
@@ -75,6 +83,7 @@ router.post("/export/email", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACC
 router.put("/:orderId/stores/:storeId/printing", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), setStorePrinting);
 // Installation (owner, 2026-12-20): a store or a single line, by the order's CSM, the Production
 // Manager or an admin, so it too sits ahead of the read-only rule.
+router.put("/:orderId/stores/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markStoresInstalled);
 router.put("/:orderId/stores/:storeId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markStoreInstalled);
 router.put("/:orderId/items/:itemId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markLineInstalled);
 router.use(denyReadOnlyMutations);
@@ -111,6 +120,11 @@ router.post("/:id/invoices", authorize("ACCOUNTS", "ADMIN"), createInvoice);
 router.put("/:orderId/invoices/:invoiceId/payment", authorize("ACCOUNTS", "ADMIN"), recordInvoicePayment);
 router.patch("/:orderId/invoices/:invoiceId/billing", authorize("ACCOUNTS", "ADMIN"), editInvoiceBilling);
 router.patch("/:orderId/invoices/:invoiceId/payment-edit", authorize("ACCOUNTS", "ADMIN"), editInvoicePayment);
+// Payments sit on the order, apart from its bills (2026-12-22).
+router.get("/:id/payments", authorize("ACCOUNTS", "ADMIN"), getOrderPayments);
+router.post("/:id/payments", authorize("ACCOUNTS", "ADMIN"), recordOrderPayment);
+router.post("/:id/payments/move", authorize("ACCOUNTS", "ADMIN"), moveOrderPayment);
+router.post("/:id/payments/correct", authorize("ADMIN"), correctOrderPayment);
 router.get("/:id/follow-ups", authorize("ADMIN","ACCOUNTS","CSM"), getFollowUps);
 router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceDetails);
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
@@ -130,9 +144,7 @@ router.get("/:id/change-requests", authorize("ADMIN","ACCOUNTS","CSM"), listOrde
 router.get("/:id/combine-options", authorize("CSM", "ADMIN"), combineOptions);
 router.post("/:id/change-requests", authorize("CSM", "ADMIN"), createChangeRequest);
 router.patch("/:orderId/adjustments/:adjustmentId", authorize("ADMIN"), decideOrderAdjustment);
-router.patch("/:orderId/items/:itemId/assign", authorize("PRODUCTION_MANAGER", "ADMIN"), assignOrderItem);
-router.patch("/:orderId/items/assign", authorize("PRODUCTION_MANAGER", "ADMIN"), bulkAssignOrderItems);
-router.get("/:orderId/assign-suggestions", authorize("PRODUCTION_MANAGER", "ADMIN"), getAssignSuggestions);
+router.patch("/:orderId/items/machine", authorize("PRODUCTION_MANAGER", "ADMIN"), setItemsMachine);
 router.patch("/:orderId/items/:itemId/complete", authorize("PRODUCTION", "PRODUCTION_MANAGER", "ADMIN"), completeOrderItem);
 router.post("/production/complete", authorize("PRODUCTION_MANAGER", "ADMIN"), completeProduction);
 router.post("/:orderId/items/:itemId/return", authorize("PRODUCTION"), returnOrderItem);

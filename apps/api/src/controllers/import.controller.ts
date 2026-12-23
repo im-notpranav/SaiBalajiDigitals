@@ -38,9 +38,9 @@ export const orderTemplate = async (req: Request, res: Response) => {
  * POST /api/orders/bulk/preview — reads an uploaded sheet and saves nothing, so the person can
  * see each client's order first. The numbers shown are what the sequence would give right now.
  *
- * Rows naming a client, location or media missing from the Master Library are left out of the
- * orders (Q24) and listed twice: per row, and per missing name with its rows, so the CSM can
- * ask the admin for each name once.
+ * A client whose rows name a client, location or media missing from the Master Library is held
+ * whole (owner, 2026-12-22), to be saved as a draft. Its missing names are listed per row, and
+ * per name with its rows, so the CSM can ask the admin for each name once.
  */
 export const previewBulkOrders = async (req: Request, res: Response) => {
   try {
@@ -48,19 +48,25 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
-    const { orders, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma));
+    const { orders, held, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma));
     if (fileError) return res.status(400).json({ message: fileError });
     const numbers = await previewOrderNumbers(orders.length);
     // Each client's CSM: an admin's screen picks them by default; a CSM sees a client that is not theirs.
     const user = req.user!;
-    const owned = await Promise.all(orders.map((o) => ownersOf(prisma, o.client_name)));
+    const [owned, heldBy] = await Promise.all([orders, held].map((list) => Promise.all(list.map((o) => ownersOf(prisma, o.client_name)))));
     return res.status(200).json({
       orders: orders.map((o, i) => ({
         ...o,
         expected_order_no: numbers[i] ?? null,
-        client_csm: owned[i]?.csm ?? null,
-        client_backup_csm: owned[i]?.backup ?? null,
-        owner_problem: user.role === "ADMIN" ? null : ownerProblem(owned[i] ?? null, user.id),
+        client_csm: owned![i]?.csm ?? null,
+        client_backup_csm: owned![i]?.backup ?? null,
+        owner_problem: user.role === "ADMIN" ? null : ownerProblem(owned![i] ?? null, user.id),
+      })),
+      held: held.map((o, i) => ({
+        ...o,
+        client_csm: heldBy![i]?.csm ?? null,
+        client_backup_csm: heldBy![i]?.backup ?? null,
+        owner_problem: user.role === "ADMIN" ? null : ownerProblem(heldBy![i] ?? null, user.id),
       })),
       errors: errors.slice(0, 200),
       error_count: errors.length,

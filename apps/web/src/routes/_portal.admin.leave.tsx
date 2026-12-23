@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Ban, Check, Inbox, Loader2, Pencil, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useTableTools } from "@/components/common/TableTools";
+import { ReviewDialog } from "@/components/common/ReviewDialog";
+import { rowOpen } from "@/hooks/useRowLink";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TableStateRow } from "@/components/layout/PageStates";
@@ -126,7 +129,23 @@ function LeavePage() {
     queryKey: ["leave", "list", filters],
     queryFn: () => fetchLeave(filters),
   });
-  const rows = data?.leave ?? [];
+  const t = useTableTools(
+    data?.leave,
+    {
+      Person: (l) => l.user.name,
+      Role: (l) => FIELD_ROLE_LABELS[l.user.role],
+      Status: (l) => stateLabels[l.state],
+      "Decided by": (l) => l.decider?.name ?? (l.requested ? "" : (l.creator?.name ?? "")),
+    },
+    { more: (l) => `${l.user.emp_code ?? ""} ${l.reason ?? ""} ${formatJobDates(l.from_date, l.to_date)}`, placeholder: "Search person, code or reason" },
+  );
+  const rows = t.rows;
+  const [reviewing, setReviewing] = useState<LeaveRecord | null>(null);
+  /** A click on leave opens what can be done with it: the decision, or the edit window. */
+  const openLeave = (l: LeaveRecord) =>
+    viewOnly || l.state === "CANCELLED" || l.state === "REJECTED"
+      ? null
+      : () => (l.state === "PENDING" ? setReviewing(l) : setEditing({ leave: l }));
 
   return (
     <>
@@ -153,10 +172,13 @@ function LeavePage() {
             </span>
           </h2>
           <ul className="divide-y">
-            {pending.map((l) => (
+            {pending.map((l) => {
+              const { className: openClass, ...open } = rowOpen(viewOnly ? null : () => setReviewing(l));
+              return (
               <li
                 key={l.id}
-                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5"
+                {...open}
+                className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/40", openClass)}
               >
                 <div className="min-w-0">
                   <div className="text-sm">
@@ -177,7 +199,7 @@ function LeavePage() {
                   {l.reason && <div className="text-xs text-muted-foreground">“{l.reason}”</div>}
                 </div>
                 {!viewOnly && (
-                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+                <div data-actions="" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
                   <Button
                     size="sm"
                     disabled={approve.isPending}
@@ -191,7 +213,8 @@ function LeavePage() {
                 </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
       )}
@@ -232,14 +255,15 @@ function LeavePage() {
       </div>
 
       <div className="surface-panel overflow-x-auto">
+        <div className="border-b p-3">{t.bar}</div>
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Person</TableHead>
+              <TableHead>Person{t.filter("Person")}{t.filter("Role")}</TableHead>
               <TableHead>Dates</TableHead>
               <TableHead>Reason</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Requested / decided</TableHead>
+              <TableHead>Status{t.filter("Status")}</TableHead>
+              <TableHead>Requested / decided{t.filter("Decided by")}</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -250,13 +274,13 @@ function LeavePage() {
                 loading={isLoading}
                 error={error && !data ? error : undefined}
                 onRetry={() => refetch()}
-                empty={{ title: "No leave in this window." }}
+                empty={{ title: t.narrowed ? "Nothing matches. Clear the search or a filter." : "No leave in this window." }}
               />
             ) : (
               rows.map((l) => (
                 <TableRow
                   key={l.id}
-                  className={l.state === "CANCELLED" || l.state === "REJECTED" ? "opacity-60" : ""}
+                  {...(openLeave(l) ? rowOpen(openLeave(l)) : { className: "opacity-60" })}
                 >
                   <TableCell>
                     <div className="font-medium">{l.user.name}</div>
@@ -351,6 +375,30 @@ function LeavePage() {
           </TableBody>
         </Table>
       </div>
+
+      <ReviewDialog
+        open={!!reviewing}
+        title={`Leave for ${reviewing?.user.name ?? ""}`}
+        facts={
+          reviewing
+            ? [
+                ["Role", FIELD_ROLE_LABELS[reviewing.user.role]],
+                ["Dates", formatJobDates(reviewing.from_date, reviewing.to_date)],
+                ["Days", String(reviewing.days)],
+                ["Reason", reviewing.reason],
+              ]
+            : []
+        }
+        busy={approve.isPending}
+        onApprove={() => {
+          approve.mutate({ leave: reviewing!, acknowledge: false }, { onSettled: () => setReviewing(null) });
+        }}
+        onReject={() => {
+          setRejecting(reviewing);
+          setReviewing(null);
+        }}
+        onClose={() => setReviewing(null)}
+      />
 
       <LeaveDialog
         open={!!editing}

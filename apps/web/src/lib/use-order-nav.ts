@@ -13,6 +13,7 @@ function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "CSM") return `/employee/orders/${orderId}`;
   if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD")
     return `/admin/orders/${orderId}`;
+  if (role === "DESIGNER") return `/designer/orders/${orderId}`;
   if (role === "PRODUCTION") return `/production/orders/${orderId}`;
   if (role === "ACCOUNTS") return `/accountant/billing/${orderId}`;
   if (role === "PRODUCTION_MANAGER") return `/prod-manager/assign?order=${orderId}`;
@@ -104,6 +105,26 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "PASTER" || role === "HELPER") return "/field/recce";
     if (role === "CSM") return "/employee/recces";
     if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/recces";
+  }
+  // A bank waiting for the Admin, or decided (2026-12-22).
+  if (kind === "banks") {
+    if (role === "ADMIN") return "/admin/master-library?tab=banks";
+    if (role === "COST_CONTROL_MANAGER") return "/cost-control/banks";
+  }
+  // An upload waiting for a name, or ready to create (2026-12-22).
+  if (kind === "drafts") {
+    if (role === "CSM") return "/employee/drafts";
+    if (role === "ADMIN") return "/admin/drafts";
+  }
+  // A missed logout, or one Cost Control entered (2026-12-22).
+  if (kind === "attendance") {
+    if (isField) return "/field/attendance";
+    if (role === "COST_CONTROL_MANAGER") return "/cost-control/attendance";
+  }
+  // A bill asked of a CSM, or sent back to Accounts (2026-12-22).
+  if (kind === "bill-requests") {
+    if (role === "CSM") return "/employee/bill-requests";
+    if (role === "ACCOUNTS") return "/accountant/billing?view=submitted";
   }
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {

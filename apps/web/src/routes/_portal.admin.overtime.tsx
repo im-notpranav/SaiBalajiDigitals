@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Moon, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useTableTools } from "@/components/common/TableTools";
+import { ReviewDialog } from "@/components/common/ReviewDialog";
+import { rowOpen } from "@/hooks/useRowLink";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { TableStateRow } from "@/components/layout/PageStates";
@@ -105,7 +108,7 @@ function OvertimePage() {
   const [to, setTo] = useState(today);
   const [status, setStatus] = useState<string>(ALL);
   const [person, setPerson] = useState<number | null>(null);
-  const [selected, setSelected] = useState<number[]>([]);
+  const [ticked, setSelected] = useState<number[]>([]);
   const [editing, setEditing] = useState<{ entry: OvertimeEntry | null } | null>(null);
   const [rejecting, setRejecting] = useState<number[] | null>(null);
   const [deleting, setDeleting] = useState<OvertimeEntry | null>(null);
@@ -120,9 +123,25 @@ function OvertimePage() {
     queryKey: ["overtime", "list", filters],
     queryFn: () => fetchOvertime(filters),
   });
-  const entries = data?.entries ?? [];
+  const t = useTableTools(
+    data?.entries,
+    {
+      Date: (e) => fmtDay(e.work_date),
+      Person: (e) => e.user.name,
+      Role: (e) => FIELD_ROLE_LABELS[e.user.role],
+      CSM: (e) => e.csm_code?.code ?? "",
+      Status: (e) => OT_STATUS_LABELS[e.status],
+    },
+    { more: (e) => `${e.work_job?.order?.order_no ?? ""} ${e.remarks ?? ""}`, placeholder: "Search person, order, CSM or remark" },
+  );
+  const entries = t.rows;
   const pendingIds = entries.filter((e) => e.status === "PENDING").map((e) => e.id);
-  useEffect(() => setSelected((s) => s.filter((id) => pendingIds.includes(id))), [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only what is on the screen counts as ticked: a row the search hides is never approved unseen.
+  const selected = ticked.filter((id) => pendingIds.includes(id));
+  const [reviewing, setReviewing] = useState<OvertimeEntry | null>(null);
+  /** A waiting entry opens on a click: the decision for the admin, the edit window for the rest. */
+  const openEntry = (e: OvertimeEntry) =>
+    viewOnly || e.status !== "PENDING" ? null : () => (isAdmin ? setReviewing(e) : setEditing({ entry: e }));
 
   const decide = useMutation({
     mutationFn: ({
@@ -155,7 +174,7 @@ function OvertimePage() {
     onError: (err) => toast.error(apiErrorMessage(err, "Could not delete the entry")),
   });
 
-  const t = data?.totals;
+  const totals = data?.totals;
   const allPendingSelected =
     pendingIds.length > 0 && pendingIds.every((id) => selected.includes(id));
 
@@ -182,10 +201,10 @@ function OvertimePage() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          ["Entries", t ? String(t.entries) : "–"],
-          ["Waiting for approval", t ? String(t.pending) : "–"],
-          ["Approved hours", t ? formatMinutes(t.approved_minutes) : "–"],
-          ["Pending hours", t ? formatMinutes(t.pending_minutes) : "–"],
+          ["Entries", totals ? String(totals.entries) : "–"],
+          ["Waiting for approval", totals ? String(totals.pending) : "–"],
+          ["Approved hours", totals ? formatMinutes(totals.approved_minutes) : "–"],
+          ["Pending hours", totals ? formatMinutes(totals.pending_minutes) : "–"],
         ].map(([label, value]) => (
           <div key={label} className="surface-panel p-3">
             <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -236,7 +255,7 @@ function OvertimePage() {
       </div>
 
       {isAdmin && selected.length > 0 && (
-        <div className="surface-panel mb-3 flex flex-wrap items-center gap-2 border-primary/30 p-3 text-sm">
+        <div data-actions="" className="surface-panel mb-3 flex flex-wrap items-center gap-2 border-primary/30 p-3 text-sm">
           <span className="font-medium">{selected.length} selected</span>
           <Button
             size="sm"
@@ -258,6 +277,7 @@ function OvertimePage() {
       )}
 
       <div className="surface-panel overflow-x-auto">
+        <div className="border-b p-3">{t.bar}</div>
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -271,13 +291,13 @@ function OvertimePage() {
                   />
                 </TableHead>
               )}
-              <TableHead>Date</TableHead>
-              <TableHead>Person</TableHead>
+              <TableHead>Date{t.filter("Date")}</TableHead>
+              <TableHead>Person{t.filter("Person")}{t.filter("Role")}</TableHead>
               <TableHead>Time</TableHead>
               <TableHead>Hours</TableHead>
-              <TableHead>Job / CSM</TableHead>
+              <TableHead>Job / CSM{t.filter("CSM")}</TableHead>
               <TableHead>Remarks</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Status{t.filter("Status")}</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -288,11 +308,11 @@ function OvertimePage() {
                 loading={isLoading}
                 error={error && !data ? error : undefined}
                 onRetry={() => refetch()}
-                empty={{ title: "No overtime in this window." }}
+                empty={{ title: t.narrowed ? "Nothing matches. Clear the search or a filter." : "No overtime in this window." }}
               />
             ) : (
               entries.map((e) => (
-                <TableRow key={e.id} className={e.status === "REJECTED" ? "opacity-60" : ""}>
+                <TableRow key={e.id} {...(openEntry(e) ? rowOpen(openEntry(e)) : { className: e.status === "REJECTED" ? "opacity-60" : "" })}>
                   {isAdmin && (
                     <TableCell>
                       <Checkbox
@@ -389,6 +409,30 @@ function OvertimePage() {
           </TableBody>
         </Table>
       </div>
+
+      <ReviewDialog
+        open={!!reviewing}
+        title={`Overtime for ${reviewing?.user.name ?? ""}`}
+        facts={
+          reviewing
+            ? [
+                ["Date", fmtDay(reviewing.work_date)],
+                ["Time", `${reviewing.start_time} to ${reviewing.end_time}${reviewing.past_midnight ? " (next day)" : ""}`],
+                ["Hours", reviewing.duration],
+                ["Order", reviewing.work_job?.order?.order_no],
+                ["CSM", reviewing.csm_code?.code],
+                ["Remarks", reviewing.remarks],
+              ]
+            : []
+        }
+        busy={decide.isPending}
+        onApprove={() => decide.mutate({ ids: [reviewing!.id], status: "APPROVED" }, { onSettled: () => setReviewing(null) })}
+        onReject={() => {
+          setRejecting([reviewing!.id]);
+          setReviewing(null);
+        }}
+        onClose={() => setReviewing(null)}
+      />
 
       <OvertimeDialog
         open={!!editing}

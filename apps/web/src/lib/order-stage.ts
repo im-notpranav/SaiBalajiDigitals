@@ -63,8 +63,19 @@ export const STAGE_STYLES: Record<StageKey, StageStyle> = {
   },
 };
 
-type StageItem = Pick<OrderItem, "assignments" | "production_completed">;
-type StageStore = { no_printing?: boolean; installed_at?: string | null };
+type StageItem = Pick<OrderItem, "assignments" | "production_completed" | "machine_id" | "returned_at" | "installed_at"> & { order_store_id?: number };
+type StageStore = { id?: number; no_printing?: boolean; installed_at?: string | null };
+
+/**
+ * The lines given to production: on a machine, or taken by an operator. Same rule as the API's
+ * given-lines.ts. A line sent back waits for a machine again; a store with no printing has none.
+ */
+export function givenLines<L extends StageItem>(order: { items?: L[]; stores?: StageStore[] }): L[] {
+  const direct = new Set((order.stores ?? []).filter((s) => s.no_printing).map((s) => s.id));
+  return (order.items ?? []).filter(
+    (i) => (i.assignments?.length ?? 0) > 0 || (!!i.machine_id && !i.returned_at && !i.installed_at && !direct.has(i.order_store_id)),
+  );
+}
 
 /**
  * Where an order is now. An open order with no item given to production is "Not assigned"; once
@@ -82,7 +93,7 @@ export function orderStage(order: Pick<Order, "status"> & { items?: StageItem[];
     case "Installed":
       return "billing";
   }
-  const assigned = (order.items ?? []).filter((i) => (i.assignments?.length ?? 0) > 0);
+  const assigned = givenLines(order);
   const directOpen = (order.stores ?? []).some((s) => !!s.no_printing && !s.installed_at);
   if (assigned.length === 0 && !directOpen) return "unassigned";
   return assigned.every((i) => i.production_completed) ? "installation" : "production";

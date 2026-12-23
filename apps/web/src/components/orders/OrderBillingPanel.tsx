@@ -109,7 +109,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
           <p className="mt-1 text-muted-foreground">“{waiting.reason}”</p>
           <p className="mt-1 text-xs text-muted-foreground">Asked {format(new Date(waiting.created_at), "dd MMM yyyy, h:mm a")}</p>
           {isAdmin && waiting.requested_by !== viewer?.id ? (
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div data-actions="" className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setDeciding("approve")}>
                 <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Approve and close
               </Button>
@@ -142,7 +142,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
         <SetValueDialog open={settingValue} onOpenChange={setSettingValue} order={order} billing={billing} onDone={refresh} />
       )}
       {isAdmin && waiting && (
-        <DecideDialog mode={deciding} onClose={() => setDeciding(null)} request={waiting} onDone={refresh} />
+        <DecideDialog mode={deciding} onReject={() => setDeciding("reject")} onClose={() => setDeciding(null)} request={waiting} onDone={refresh} />
       )}
     </section>
   );
@@ -216,11 +216,14 @@ function AskCloseDialog({
 
 function DecideDialog({
   mode,
+  onReject,
   onClose,
   request,
   onDone,
 }: {
   mode: "approve" | "reject" | null;
+  /** Reject pressed in the approve window: ask for the note instead. */
+  onReject: () => void;
   onClose: () => void;
   request: CloseRequest;
   onDone: () => void;
@@ -256,6 +259,11 @@ function DecideDialog({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
+          {mode === "approve" && (
+            <Button variant="destructive" onClick={onReject} disabled={m.isPending}>
+              Reject
+            </Button>
+          )}
           <Button
             variant={reject ? "destructive" : "default"}
             onClick={() => m.mutate()}

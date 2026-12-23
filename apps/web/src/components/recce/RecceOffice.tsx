@@ -46,6 +46,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
 import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
@@ -409,8 +410,7 @@ export function RecceOffice() {
                 <TableRow
                   key={r.id}
                   data-state={picked.has(r.id) ? "selected" : undefined}
-                  className="cursor-pointer"
-                  onClick={() => setOpen(r.id)}
+                  {...rowOpen(() => setOpen(r.id))}
                 >
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     <Checkbox

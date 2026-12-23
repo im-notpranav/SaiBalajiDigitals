@@ -119,7 +119,7 @@ export function MachineBoard() {
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {view.lanes.map((lane) => {
-          const ops = data.operators.filter((o) => o.machine_id === lane.machine?.id);
+          const ops = data.operators.filter((o) => !!lane.machine && o.machine_ids.includes(lane.machine.id));
           return (
             <div key={lane.key} className="surface-panel flex flex-col gap-3 p-4">
               <div className="flex items-start justify-between gap-2">

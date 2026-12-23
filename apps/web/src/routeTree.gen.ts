@@ -22,13 +22,16 @@ import { Route as PortalAccountantDashboardRouteImport } from './routes/_portal.
 import { Route as PortalAccountantNotificationsRouteImport } from './routes/_portal.accountant.notifications'
 import { Route as PortalAccountantOrdersRouteImport } from './routes/_portal.accountant.orders'
 import { Route as PortalAccountantOverdueRouteImport } from './routes/_portal.accountant.overdue'
+import { Route as PortalAccountantPaymentsRouteImport } from './routes/_portal.accountant.payments'
 import { Route as PortalAccountantReportsRouteImport } from './routes/_portal.accountant.reports'
 import { Route as PortalAdminApprovalsRouteImport } from './routes/_portal.admin.approvals'
+import { Route as PortalAdminAttendanceRouteImport } from './routes/_portal.admin.attendance'
 import { Route as PortalAdminAuditRouteImport } from './routes/_portal.admin.audit'
 import { Route as PortalAdminBoardRouteImport } from './routes/_portal.admin.board'
 import { Route as PortalAdminChangeRequestsRouteImport } from './routes/_portal.admin.change-requests'
 import { Route as PortalAdminClientLoginsRouteImport } from './routes/_portal.admin.client-logins'
 import { Route as PortalAdminDashboardRouteImport } from './routes/_portal.admin.dashboard'
+import { Route as PortalAdminDraftsRouteImport } from './routes/_portal.admin.drafts'
 import { Route as PortalAdminFieldStaffRouteImport } from './routes/_portal.admin.field-staff'
 import { Route as PortalAdminFuelRouteImport } from './routes/_portal.admin.fuel'
 import { Route as PortalAdminGridRouteImport } from './routes/_portal.admin.grid'
@@ -60,12 +63,19 @@ import { Route as PortalAdminUsersRouteImport } from './routes/_portal.admin.use
 import { Route as PortalAdminWhatsappRouteImport } from './routes/_portal.admin.whatsapp'
 import { Route as PortalAdminZonesRouteImport } from './routes/_portal.admin.zones'
 import { Route as PortalClientDashboardRouteImport } from './routes/_portal.client.dashboard'
+import { Route as PortalCostControlAttendanceRouteImport } from './routes/_portal.cost-control.attendance'
+import { Route as PortalCostControlBanksRouteImport } from './routes/_portal.cost-control.banks'
 import { Route as PortalCostControlDashboardRouteImport } from './routes/_portal.cost-control.dashboard'
 import { Route as PortalCostControlNotificationsRouteImport } from './routes/_portal.cost-control.notifications'
 import { Route as PortalCostControlReportsRouteImport } from './routes/_portal.cost-control.reports'
+import { Route as PortalDesignerDashboardRouteImport } from './routes/_portal.designer.dashboard'
+import { Route as PortalDesignerNotificationsRouteImport } from './routes/_portal.designer.notifications'
+import { Route as PortalDesignerOrdersRouteImport } from './routes/_portal.designer.orders'
+import { Route as PortalEmployeeBillRequestsRouteImport } from './routes/_portal.employee.bill-requests'
 import { Route as PortalEmployeeBoardRouteImport } from './routes/_portal.employee.board'
 import { Route as PortalEmployeeClientAccessRouteImport } from './routes/_portal.employee.client-access'
 import { Route as PortalEmployeeDashboardRouteImport } from './routes/_portal.employee.dashboard'
+import { Route as PortalEmployeeDraftsRouteImport } from './routes/_portal.employee.drafts'
 import { Route as PortalEmployeeGridRouteImport } from './routes/_portal.employee.grid'
 import { Route as PortalEmployeeJobsRouteImport } from './routes/_portal.employee.jobs'
 import { Route as PortalEmployeeLumpSumRouteImport } from './routes/_portal.employee.lump-sum'
@@ -78,6 +88,7 @@ import { Route as PortalEmployeeRateCardsRouteImport } from './routes/_portal.em
 import { Route as PortalEmployeeReccesRouteImport } from './routes/_portal.employee.recces'
 import { Route as PortalEmployeeSheetRouteImport } from './routes/_portal.employee.sheet'
 import { Route as PortalEmployeeUploadOrdersRouteImport } from './routes/_portal.employee.upload-orders'
+import { Route as PortalFieldAttendanceRouteImport } from './routes/_portal.field.attendance'
 import { Route as PortalFieldDashboardRouteImport } from './routes/_portal.field.dashboard'
 import { Route as PortalFieldFuelRouteImport } from './routes/_portal.field.fuel'
 import { Route as PortalFieldGridRouteImport } from './routes/_portal.field.grid'
@@ -95,10 +106,13 @@ import { Route as PortalProductionNotificationsRouteImport } from './routes/_por
 import { Route as PortalProductionQueueRouteImport } from './routes/_portal.production.queue'
 import { Route as PortalProductionReportRouteImport } from './routes/_portal.production.report'
 import { Route as PortalAccountantBillingIdRouteImport } from './routes/_portal.accountant.billing_.$id'
+import { Route as PortalAccountantPaymentsIdRouteImport } from './routes/_portal.accountant.payments_.$id'
 import { Route as PortalAdminEditOrderIdRouteImport } from './routes/_portal.admin.edit-order.$id'
 import { Route as PortalAdminOrdersIdRouteImport } from './routes/_portal.admin.orders_.$id'
 import { Route as PortalAdminQuotationsIdRouteImport } from './routes/_portal.admin.quotations_.$id'
 import { Route as PortalAdminQuotationsNewRouteImport } from './routes/_portal.admin.quotations_.new'
+import { Route as PortalCostControlOrdersIdRouteImport } from './routes/_portal.cost-control.orders_.$id'
+import { Route as PortalDesignerOrdersIdRouteImport } from './routes/_portal.designer.orders_.$id'
 import { Route as PortalEmployeeEditOrderIdRouteImport } from './routes/_portal.employee.edit-order.$id'
 import { Route as PortalEmployeeOrdersIdRouteImport } from './routes/_portal.employee.orders_.$id'
 import { Route as PortalEmployeeQuotationsIdRouteImport } from './routes/_portal.employee.quotations_.$id'
@@ -174,6 +188,12 @@ const PortalAccountantOverdueRoute = PortalAccountantOverdueRouteImport.update({
   path: '/accountant/overdue',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAccountantPaymentsRoute =
+  PortalAccountantPaymentsRouteImport.update({
+    id: '/accountant/payments',
+    path: '/accountant/payments',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalAccountantReportsRoute = PortalAccountantReportsRouteImport.update({
   id: '/accountant/reports',
   path: '/accountant/reports',
@@ -182,6 +202,11 @@ const PortalAccountantReportsRoute = PortalAccountantReportsRouteImport.update({
 const PortalAdminApprovalsRoute = PortalAdminApprovalsRouteImport.update({
   id: '/admin/approvals',
   path: '/admin/approvals',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminAttendanceRoute = PortalAdminAttendanceRouteImport.update({
+  id: '/admin/attendance',
+  path: '/admin/attendance',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminAuditRoute = PortalAdminAuditRouteImport.update({
@@ -208,6 +233,11 @@ const PortalAdminClientLoginsRoute = PortalAdminClientLoginsRouteImport.update({
 const PortalAdminDashboardRoute = PortalAdminDashboardRouteImport.update({
   id: '/admin/dashboard',
   path: '/admin/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminDraftsRoute = PortalAdminDraftsRouteImport.update({
+  id: '/admin/drafts',
+  path: '/admin/drafts',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminFieldStaffRoute = PortalAdminFieldStaffRouteImport.update({
@@ -367,6 +397,17 @@ const PortalClientDashboardRoute = PortalClientDashboardRouteImport.update({
   path: '/client/dashboard',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalCostControlAttendanceRoute =
+  PortalCostControlAttendanceRouteImport.update({
+    id: '/cost-control/attendance',
+    path: '/cost-control/attendance',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalCostControlBanksRoute = PortalCostControlBanksRouteImport.update({
+  id: '/cost-control/banks',
+  path: '/cost-control/banks',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalCostControlDashboardRoute =
   PortalCostControlDashboardRouteImport.update({
     id: '/cost-control/dashboard',
@@ -385,6 +426,28 @@ const PortalCostControlReportsRoute =
     path: '/cost-control/reports',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalDesignerDashboardRoute = PortalDesignerDashboardRouteImport.update({
+  id: '/designer/dashboard',
+  path: '/designer/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalDesignerNotificationsRoute =
+  PortalDesignerNotificationsRouteImport.update({
+    id: '/designer/notifications',
+    path: '/designer/notifications',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalDesignerOrdersRoute = PortalDesignerOrdersRouteImport.update({
+  id: '/designer/orders',
+  path: '/designer/orders',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalEmployeeBillRequestsRoute =
+  PortalEmployeeBillRequestsRouteImport.update({
+    id: '/employee/bill-requests',
+    path: '/employee/bill-requests',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalEmployeeBoardRoute = PortalEmployeeBoardRouteImport.update({
   id: '/employee/board',
   path: '/employee/board',
@@ -399,6 +462,11 @@ const PortalEmployeeClientAccessRoute =
 const PortalEmployeeDashboardRoute = PortalEmployeeDashboardRouteImport.update({
   id: '/employee/dashboard',
   path: '/employee/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalEmployeeDraftsRoute = PortalEmployeeDraftsRouteImport.update({
+  id: '/employee/drafts',
+  path: '/employee/drafts',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalEmployeeGridRoute = PortalEmployeeGridRouteImport.update({
@@ -464,6 +532,11 @@ const PortalEmployeeUploadOrdersRoute =
     path: '/employee/upload-orders',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalFieldAttendanceRoute = PortalFieldAttendanceRouteImport.update({
+  id: '/field/attendance',
+  path: '/field/attendance',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalFieldDashboardRoute = PortalFieldDashboardRouteImport.update({
   id: '/field/dashboard',
   path: '/field/dashboard',
@@ -557,6 +630,12 @@ const PortalAccountantBillingIdRoute =
     path: '/accountant/billing/$id',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalAccountantPaymentsIdRoute =
+  PortalAccountantPaymentsIdRouteImport.update({
+    id: '/accountant/payments_/$id',
+    path: '/accountant/payments/$id',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalAdminEditOrderIdRoute = PortalAdminEditOrderIdRouteImport.update({
   id: '/admin/edit-order/$id',
   path: '/admin/edit-order/$id',
@@ -578,6 +657,17 @@ const PortalAdminQuotationsNewRoute =
     path: '/admin/quotations/new',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalCostControlOrdersIdRoute =
+  PortalCostControlOrdersIdRouteImport.update({
+    id: '/cost-control/orders_/$id',
+    path: '/cost-control/orders/$id',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalDesignerOrdersIdRoute = PortalDesignerOrdersIdRouteImport.update({
+  id: '/designer/orders_/$id',
+  path: '/designer/orders/$id',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalEmployeeEditOrderIdRoute =
   PortalEmployeeEditOrderIdRouteImport.update({
     id: '/employee/edit-order/$id',
@@ -637,13 +727,16 @@ export interface FileRoutesByFullPath {
   '/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/accountant/orders': typeof PortalAccountantOrdersRoute
   '/accountant/overdue': typeof PortalAccountantOverdueRoute
+  '/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
   '/admin/approvals': typeof PortalAdminApprovalsRoute
+  '/admin/attendance': typeof PortalAdminAttendanceRoute
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
+  '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/admin/fuel': typeof PortalAdminFuelRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -675,12 +768,19 @@ export interface FileRoutesByFullPath {
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
   '/client/dashboard': typeof PortalClientDashboardRoute
+  '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
+  '/cost-control/banks': typeof PortalCostControlBanksRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/cost-control/reports': typeof PortalCostControlReportsRoute
+  '/designer/dashboard': typeof PortalDesignerDashboardRoute
+  '/designer/notifications': typeof PortalDesignerNotificationsRoute
+  '/designer/orders': typeof PortalDesignerOrdersRoute
+  '/employee/bill-requests': typeof PortalEmployeeBillRequestsRoute
   '/employee/board': typeof PortalEmployeeBoardRoute
   '/employee/client-access': typeof PortalEmployeeClientAccessRoute
   '/employee/dashboard': typeof PortalEmployeeDashboardRoute
+  '/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
   '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
@@ -693,6 +793,7 @@ export interface FileRoutesByFullPath {
   '/employee/recces': typeof PortalEmployeeReccesRoute
   '/employee/sheet': typeof PortalEmployeeSheetRoute
   '/employee/upload-orders': typeof PortalEmployeeUploadOrdersRoute
+  '/field/attendance': typeof PortalFieldAttendanceRoute
   '/field/dashboard': typeof PortalFieldDashboardRoute
   '/field/fuel': typeof PortalFieldFuelRoute
   '/field/grid': typeof PortalFieldGridRoute
@@ -710,10 +811,13 @@ export interface FileRoutesByFullPath {
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
+  '/accountant/payments/$id': typeof PortalAccountantPaymentsIdRoute
   '/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
   '/admin/orders/$id': typeof PortalAdminOrdersIdRoute
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
+  '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
+  '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
   '/employee/quotations/$id': typeof PortalEmployeeQuotationsIdRoute
@@ -736,13 +840,16 @@ export interface FileRoutesByTo {
   '/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/accountant/orders': typeof PortalAccountantOrdersRoute
   '/accountant/overdue': typeof PortalAccountantOverdueRoute
+  '/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
   '/admin/approvals': typeof PortalAdminApprovalsRoute
+  '/admin/attendance': typeof PortalAdminAttendanceRoute
   '/admin/audit': typeof PortalAdminAuditRoute
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
+  '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/admin/fuel': typeof PortalAdminFuelRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -774,12 +881,19 @@ export interface FileRoutesByTo {
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
   '/client/dashboard': typeof PortalClientDashboardRoute
+  '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
+  '/cost-control/banks': typeof PortalCostControlBanksRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/cost-control/reports': typeof PortalCostControlReportsRoute
+  '/designer/dashboard': typeof PortalDesignerDashboardRoute
+  '/designer/notifications': typeof PortalDesignerNotificationsRoute
+  '/designer/orders': typeof PortalDesignerOrdersRoute
+  '/employee/bill-requests': typeof PortalEmployeeBillRequestsRoute
   '/employee/board': typeof PortalEmployeeBoardRoute
   '/employee/client-access': typeof PortalEmployeeClientAccessRoute
   '/employee/dashboard': typeof PortalEmployeeDashboardRoute
+  '/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
   '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
@@ -792,6 +906,7 @@ export interface FileRoutesByTo {
   '/employee/recces': typeof PortalEmployeeReccesRoute
   '/employee/sheet': typeof PortalEmployeeSheetRoute
   '/employee/upload-orders': typeof PortalEmployeeUploadOrdersRoute
+  '/field/attendance': typeof PortalFieldAttendanceRoute
   '/field/dashboard': typeof PortalFieldDashboardRoute
   '/field/fuel': typeof PortalFieldFuelRoute
   '/field/grid': typeof PortalFieldGridRoute
@@ -809,10 +924,13 @@ export interface FileRoutesByTo {
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
+  '/accountant/payments/$id': typeof PortalAccountantPaymentsIdRoute
   '/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
   '/admin/orders/$id': typeof PortalAdminOrdersIdRoute
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
+  '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
+  '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
   '/employee/quotations/$id': typeof PortalEmployeeQuotationsIdRoute
@@ -837,13 +955,16 @@ export interface FileRoutesById {
   '/_portal/accountant/notifications': typeof PortalAccountantNotificationsRoute
   '/_portal/accountant/orders': typeof PortalAccountantOrdersRoute
   '/_portal/accountant/overdue': typeof PortalAccountantOverdueRoute
+  '/_portal/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/_portal/accountant/reports': typeof PortalAccountantReportsRoute
   '/_portal/admin/approvals': typeof PortalAdminApprovalsRoute
+  '/_portal/admin/attendance': typeof PortalAdminAttendanceRoute
   '/_portal/admin/audit': typeof PortalAdminAuditRoute
   '/_portal/admin/board': typeof PortalAdminBoardRoute
   '/_portal/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/_portal/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/_portal/admin/dashboard': typeof PortalAdminDashboardRoute
+  '/_portal/admin/drafts': typeof PortalAdminDraftsRoute
   '/_portal/admin/field-staff': typeof PortalAdminFieldStaffRoute
   '/_portal/admin/fuel': typeof PortalAdminFuelRoute
   '/_portal/admin/grid': typeof PortalAdminGridRoute
@@ -875,12 +996,19 @@ export interface FileRoutesById {
   '/_portal/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/_portal/admin/zones': typeof PortalAdminZonesRoute
   '/_portal/client/dashboard': typeof PortalClientDashboardRoute
+  '/_portal/cost-control/attendance': typeof PortalCostControlAttendanceRoute
+  '/_portal/cost-control/banks': typeof PortalCostControlBanksRoute
   '/_portal/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/_portal/cost-control/notifications': typeof PortalCostControlNotificationsRoute
   '/_portal/cost-control/reports': typeof PortalCostControlReportsRoute
+  '/_portal/designer/dashboard': typeof PortalDesignerDashboardRoute
+  '/_portal/designer/notifications': typeof PortalDesignerNotificationsRoute
+  '/_portal/designer/orders': typeof PortalDesignerOrdersRoute
+  '/_portal/employee/bill-requests': typeof PortalEmployeeBillRequestsRoute
   '/_portal/employee/board': typeof PortalEmployeeBoardRoute
   '/_portal/employee/client-access': typeof PortalEmployeeClientAccessRoute
   '/_portal/employee/dashboard': typeof PortalEmployeeDashboardRoute
+  '/_portal/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/_portal/employee/grid': typeof PortalEmployeeGridRoute
   '/_portal/employee/jobs': typeof PortalEmployeeJobsRoute
   '/_portal/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
@@ -893,6 +1021,7 @@ export interface FileRoutesById {
   '/_portal/employee/recces': typeof PortalEmployeeReccesRoute
   '/_portal/employee/sheet': typeof PortalEmployeeSheetRoute
   '/_portal/employee/upload-orders': typeof PortalEmployeeUploadOrdersRoute
+  '/_portal/field/attendance': typeof PortalFieldAttendanceRoute
   '/_portal/field/dashboard': typeof PortalFieldDashboardRoute
   '/_portal/field/fuel': typeof PortalFieldFuelRoute
   '/_portal/field/grid': typeof PortalFieldGridRoute
@@ -910,10 +1039,13 @@ export interface FileRoutesById {
   '/_portal/production/queue': typeof PortalProductionQueueRoute
   '/_portal/production/report': typeof PortalProductionReportRoute
   '/_portal/accountant/billing_/$id': typeof PortalAccountantBillingIdRoute
+  '/_portal/accountant/payments_/$id': typeof PortalAccountantPaymentsIdRoute
   '/_portal/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
   '/_portal/admin/orders_/$id': typeof PortalAdminOrdersIdRoute
   '/_portal/admin/quotations_/$id': typeof PortalAdminQuotationsIdRoute
   '/_portal/admin/quotations_/new': typeof PortalAdminQuotationsNewRoute
+  '/_portal/cost-control/orders_/$id': typeof PortalCostControlOrdersIdRoute
+  '/_portal/designer/orders_/$id': typeof PortalDesignerOrdersIdRoute
   '/_portal/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/_portal/employee/orders_/$id': typeof PortalEmployeeOrdersIdRoute
   '/_portal/employee/quotations_/$id': typeof PortalEmployeeQuotationsIdRoute
@@ -938,13 +1070,16 @@ export interface FileRouteTypes {
     | '/accountant/notifications'
     | '/accountant/orders'
     | '/accountant/overdue'
+    | '/accountant/payments'
     | '/accountant/reports'
     | '/admin/approvals'
+    | '/admin/attendance'
     | '/admin/audit'
     | '/admin/board'
     | '/admin/change-requests'
     | '/admin/client-logins'
     | '/admin/dashboard'
+    | '/admin/drafts'
     | '/admin/field-staff'
     | '/admin/fuel'
     | '/admin/grid'
@@ -976,12 +1111,19 @@ export interface FileRouteTypes {
     | '/admin/whatsapp'
     | '/admin/zones'
     | '/client/dashboard'
+    | '/cost-control/attendance'
+    | '/cost-control/banks'
     | '/cost-control/dashboard'
     | '/cost-control/notifications'
     | '/cost-control/reports'
+    | '/designer/dashboard'
+    | '/designer/notifications'
+    | '/designer/orders'
+    | '/employee/bill-requests'
     | '/employee/board'
     | '/employee/client-access'
     | '/employee/dashboard'
+    | '/employee/drafts'
     | '/employee/grid'
     | '/employee/jobs'
     | '/employee/lump-sum'
@@ -994,6 +1136,7 @@ export interface FileRouteTypes {
     | '/employee/recces'
     | '/employee/sheet'
     | '/employee/upload-orders'
+    | '/field/attendance'
     | '/field/dashboard'
     | '/field/fuel'
     | '/field/grid'
@@ -1011,10 +1154,13 @@ export interface FileRouteTypes {
     | '/production/queue'
     | '/production/report'
     | '/accountant/billing/$id'
+    | '/accountant/payments/$id'
     | '/admin/edit-order/$id'
     | '/admin/orders/$id'
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
+    | '/cost-control/orders/$id'
+    | '/designer/orders/$id'
     | '/employee/edit-order/$id'
     | '/employee/orders/$id'
     | '/employee/quotations/$id'
@@ -1037,13 +1183,16 @@ export interface FileRouteTypes {
     | '/accountant/notifications'
     | '/accountant/orders'
     | '/accountant/overdue'
+    | '/accountant/payments'
     | '/accountant/reports'
     | '/admin/approvals'
+    | '/admin/attendance'
     | '/admin/audit'
     | '/admin/board'
     | '/admin/change-requests'
     | '/admin/client-logins'
     | '/admin/dashboard'
+    | '/admin/drafts'
     | '/admin/field-staff'
     | '/admin/fuel'
     | '/admin/grid'
@@ -1075,12 +1224,19 @@ export interface FileRouteTypes {
     | '/admin/whatsapp'
     | '/admin/zones'
     | '/client/dashboard'
+    | '/cost-control/attendance'
+    | '/cost-control/banks'
     | '/cost-control/dashboard'
     | '/cost-control/notifications'
     | '/cost-control/reports'
+    | '/designer/dashboard'
+    | '/designer/notifications'
+    | '/designer/orders'
+    | '/employee/bill-requests'
     | '/employee/board'
     | '/employee/client-access'
     | '/employee/dashboard'
+    | '/employee/drafts'
     | '/employee/grid'
     | '/employee/jobs'
     | '/employee/lump-sum'
@@ -1093,6 +1249,7 @@ export interface FileRouteTypes {
     | '/employee/recces'
     | '/employee/sheet'
     | '/employee/upload-orders'
+    | '/field/attendance'
     | '/field/dashboard'
     | '/field/fuel'
     | '/field/grid'
@@ -1110,10 +1267,13 @@ export interface FileRouteTypes {
     | '/production/queue'
     | '/production/report'
     | '/accountant/billing/$id'
+    | '/accountant/payments/$id'
     | '/admin/edit-order/$id'
     | '/admin/orders/$id'
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
+    | '/cost-control/orders/$id'
+    | '/designer/orders/$id'
     | '/employee/edit-order/$id'
     | '/employee/orders/$id'
     | '/employee/quotations/$id'
@@ -1137,13 +1297,16 @@ export interface FileRouteTypes {
     | '/_portal/accountant/notifications'
     | '/_portal/accountant/orders'
     | '/_portal/accountant/overdue'
+    | '/_portal/accountant/payments'
     | '/_portal/accountant/reports'
     | '/_portal/admin/approvals'
+    | '/_portal/admin/attendance'
     | '/_portal/admin/audit'
     | '/_portal/admin/board'
     | '/_portal/admin/change-requests'
     | '/_portal/admin/client-logins'
     | '/_portal/admin/dashboard'
+    | '/_portal/admin/drafts'
     | '/_portal/admin/field-staff'
     | '/_portal/admin/fuel'
     | '/_portal/admin/grid'
@@ -1175,12 +1338,19 @@ export interface FileRouteTypes {
     | '/_portal/admin/whatsapp'
     | '/_portal/admin/zones'
     | '/_portal/client/dashboard'
+    | '/_portal/cost-control/attendance'
+    | '/_portal/cost-control/banks'
     | '/_portal/cost-control/dashboard'
     | '/_portal/cost-control/notifications'
     | '/_portal/cost-control/reports'
+    | '/_portal/designer/dashboard'
+    | '/_portal/designer/notifications'
+    | '/_portal/designer/orders'
+    | '/_portal/employee/bill-requests'
     | '/_portal/employee/board'
     | '/_portal/employee/client-access'
     | '/_portal/employee/dashboard'
+    | '/_portal/employee/drafts'
     | '/_portal/employee/grid'
     | '/_portal/employee/jobs'
     | '/_portal/employee/lump-sum'
@@ -1193,6 +1363,7 @@ export interface FileRouteTypes {
     | '/_portal/employee/recces'
     | '/_portal/employee/sheet'
     | '/_portal/employee/upload-orders'
+    | '/_portal/field/attendance'
     | '/_portal/field/dashboard'
     | '/_portal/field/fuel'
     | '/_portal/field/grid'
@@ -1210,10 +1381,13 @@ export interface FileRouteTypes {
     | '/_portal/production/queue'
     | '/_portal/production/report'
     | '/_portal/accountant/billing_/$id'
+    | '/_portal/accountant/payments_/$id'
     | '/_portal/admin/edit-order/$id'
     | '/_portal/admin/orders_/$id'
     | '/_portal/admin/quotations_/$id'
     | '/_portal/admin/quotations_/new'
+    | '/_portal/cost-control/orders_/$id'
+    | '/_portal/designer/orders_/$id'
     | '/_portal/employee/edit-order/$id'
     | '/_portal/employee/orders_/$id'
     | '/_portal/employee/quotations_/$id'
@@ -1324,6 +1498,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAccountantOverdueRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/accountant/payments': {
+      id: '/_portal/accountant/payments'
+      path: '/accountant/payments'
+      fullPath: '/accountant/payments'
+      preLoaderRoute: typeof PortalAccountantPaymentsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/accountant/reports': {
       id: '/_portal/accountant/reports'
       path: '/accountant/reports'
@@ -1336,6 +1517,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/approvals'
       fullPath: '/admin/approvals'
       preLoaderRoute: typeof PortalAdminApprovalsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/attendance': {
+      id: '/_portal/admin/attendance'
+      path: '/admin/attendance'
+      fullPath: '/admin/attendance'
+      preLoaderRoute: typeof PortalAdminAttendanceRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/audit': {
@@ -1371,6 +1559,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/dashboard'
       fullPath: '/admin/dashboard'
       preLoaderRoute: typeof PortalAdminDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/drafts': {
+      id: '/_portal/admin/drafts'
+      path: '/admin/drafts'
+      fullPath: '/admin/drafts'
+      preLoaderRoute: typeof PortalAdminDraftsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/field-staff': {
@@ -1590,6 +1785,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalClientDashboardRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/cost-control/attendance': {
+      id: '/_portal/cost-control/attendance'
+      path: '/cost-control/attendance'
+      fullPath: '/cost-control/attendance'
+      preLoaderRoute: typeof PortalCostControlAttendanceRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/cost-control/banks': {
+      id: '/_portal/cost-control/banks'
+      path: '/cost-control/banks'
+      fullPath: '/cost-control/banks'
+      preLoaderRoute: typeof PortalCostControlBanksRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/cost-control/dashboard': {
       id: '/_portal/cost-control/dashboard'
       path: '/cost-control/dashboard'
@@ -1611,6 +1820,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalCostControlReportsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/designer/dashboard': {
+      id: '/_portal/designer/dashboard'
+      path: '/designer/dashboard'
+      fullPath: '/designer/dashboard'
+      preLoaderRoute: typeof PortalDesignerDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/designer/notifications': {
+      id: '/_portal/designer/notifications'
+      path: '/designer/notifications'
+      fullPath: '/designer/notifications'
+      preLoaderRoute: typeof PortalDesignerNotificationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/designer/orders': {
+      id: '/_portal/designer/orders'
+      path: '/designer/orders'
+      fullPath: '/designer/orders'
+      preLoaderRoute: typeof PortalDesignerOrdersRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/employee/bill-requests': {
+      id: '/_portal/employee/bill-requests'
+      path: '/employee/bill-requests'
+      fullPath: '/employee/bill-requests'
+      preLoaderRoute: typeof PortalEmployeeBillRequestsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/employee/board': {
       id: '/_portal/employee/board'
       path: '/employee/board'
@@ -1630,6 +1867,13 @@ declare module '@tanstack/react-router' {
       path: '/employee/dashboard'
       fullPath: '/employee/dashboard'
       preLoaderRoute: typeof PortalEmployeeDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/employee/drafts': {
+      id: '/_portal/employee/drafts'
+      path: '/employee/drafts'
+      fullPath: '/employee/drafts'
+      preLoaderRoute: typeof PortalEmployeeDraftsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/employee/grid': {
@@ -1714,6 +1958,13 @@ declare module '@tanstack/react-router' {
       path: '/employee/upload-orders'
       fullPath: '/employee/upload-orders'
       preLoaderRoute: typeof PortalEmployeeUploadOrdersRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/field/attendance': {
+      id: '/_portal/field/attendance'
+      path: '/field/attendance'
+      fullPath: '/field/attendance'
+      preLoaderRoute: typeof PortalFieldAttendanceRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/field/dashboard': {
@@ -1835,6 +2086,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAccountantBillingIdRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/accountant/payments_/$id': {
+      id: '/_portal/accountant/payments_/$id'
+      path: '/accountant/payments/$id'
+      fullPath: '/accountant/payments/$id'
+      preLoaderRoute: typeof PortalAccountantPaymentsIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/edit-order/$id': {
       id: '/_portal/admin/edit-order/$id'
       path: '/admin/edit-order/$id'
@@ -1861,6 +2119,20 @@ declare module '@tanstack/react-router' {
       path: '/admin/quotations/new'
       fullPath: '/admin/quotations/new'
       preLoaderRoute: typeof PortalAdminQuotationsNewRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/cost-control/orders_/$id': {
+      id: '/_portal/cost-control/orders_/$id'
+      path: '/cost-control/orders/$id'
+      fullPath: '/cost-control/orders/$id'
+      preLoaderRoute: typeof PortalCostControlOrdersIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/designer/orders_/$id': {
+      id: '/_portal/designer/orders_/$id'
+      path: '/designer/orders/$id'
+      fullPath: '/designer/orders/$id'
+      preLoaderRoute: typeof PortalDesignerOrdersIdRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/employee/edit-order/$id': {
@@ -1932,13 +2204,16 @@ interface PortalRouteChildren {
   PortalAccountantNotificationsRoute: typeof PortalAccountantNotificationsRoute
   PortalAccountantOrdersRoute: typeof PortalAccountantOrdersRoute
   PortalAccountantOverdueRoute: typeof PortalAccountantOverdueRoute
+  PortalAccountantPaymentsRoute: typeof PortalAccountantPaymentsRoute
   PortalAccountantReportsRoute: typeof PortalAccountantReportsRoute
   PortalAdminApprovalsRoute: typeof PortalAdminApprovalsRoute
+  PortalAdminAttendanceRoute: typeof PortalAdminAttendanceRoute
   PortalAdminAuditRoute: typeof PortalAdminAuditRoute
   PortalAdminBoardRoute: typeof PortalAdminBoardRoute
   PortalAdminChangeRequestsRoute: typeof PortalAdminChangeRequestsRoute
   PortalAdminClientLoginsRoute: typeof PortalAdminClientLoginsRoute
   PortalAdminDashboardRoute: typeof PortalAdminDashboardRoute
+  PortalAdminDraftsRoute: typeof PortalAdminDraftsRoute
   PortalAdminFieldStaffRoute: typeof PortalAdminFieldStaffRoute
   PortalAdminFuelRoute: typeof PortalAdminFuelRoute
   PortalAdminGridRoute: typeof PortalAdminGridRoute
@@ -1970,12 +2245,19 @@ interface PortalRouteChildren {
   PortalAdminWhatsappRoute: typeof PortalAdminWhatsappRoute
   PortalAdminZonesRoute: typeof PortalAdminZonesRoute
   PortalClientDashboardRoute: typeof PortalClientDashboardRoute
+  PortalCostControlAttendanceRoute: typeof PortalCostControlAttendanceRoute
+  PortalCostControlBanksRoute: typeof PortalCostControlBanksRoute
   PortalCostControlDashboardRoute: typeof PortalCostControlDashboardRoute
   PortalCostControlNotificationsRoute: typeof PortalCostControlNotificationsRoute
   PortalCostControlReportsRoute: typeof PortalCostControlReportsRoute
+  PortalDesignerDashboardRoute: typeof PortalDesignerDashboardRoute
+  PortalDesignerNotificationsRoute: typeof PortalDesignerNotificationsRoute
+  PortalDesignerOrdersRoute: typeof PortalDesignerOrdersRoute
+  PortalEmployeeBillRequestsRoute: typeof PortalEmployeeBillRequestsRoute
   PortalEmployeeBoardRoute: typeof PortalEmployeeBoardRoute
   PortalEmployeeClientAccessRoute: typeof PortalEmployeeClientAccessRoute
   PortalEmployeeDashboardRoute: typeof PortalEmployeeDashboardRoute
+  PortalEmployeeDraftsRoute: typeof PortalEmployeeDraftsRoute
   PortalEmployeeGridRoute: typeof PortalEmployeeGridRoute
   PortalEmployeeJobsRoute: typeof PortalEmployeeJobsRoute
   PortalEmployeeLumpSumRoute: typeof PortalEmployeeLumpSumRoute
@@ -1988,6 +2270,7 @@ interface PortalRouteChildren {
   PortalEmployeeReccesRoute: typeof PortalEmployeeReccesRoute
   PortalEmployeeSheetRoute: typeof PortalEmployeeSheetRoute
   PortalEmployeeUploadOrdersRoute: typeof PortalEmployeeUploadOrdersRoute
+  PortalFieldAttendanceRoute: typeof PortalFieldAttendanceRoute
   PortalFieldDashboardRoute: typeof PortalFieldDashboardRoute
   PortalFieldFuelRoute: typeof PortalFieldFuelRoute
   PortalFieldGridRoute: typeof PortalFieldGridRoute
@@ -2005,10 +2288,13 @@ interface PortalRouteChildren {
   PortalProductionQueueRoute: typeof PortalProductionQueueRoute
   PortalProductionReportRoute: typeof PortalProductionReportRoute
   PortalAccountantBillingIdRoute: typeof PortalAccountantBillingIdRoute
+  PortalAccountantPaymentsIdRoute: typeof PortalAccountantPaymentsIdRoute
   PortalAdminEditOrderIdRoute: typeof PortalAdminEditOrderIdRoute
   PortalAdminOrdersIdRoute: typeof PortalAdminOrdersIdRoute
   PortalAdminQuotationsIdRoute: typeof PortalAdminQuotationsIdRoute
   PortalAdminQuotationsNewRoute: typeof PortalAdminQuotationsNewRoute
+  PortalCostControlOrdersIdRoute: typeof PortalCostControlOrdersIdRoute
+  PortalDesignerOrdersIdRoute: typeof PortalDesignerOrdersIdRoute
   PortalEmployeeEditOrderIdRoute: typeof PortalEmployeeEditOrderIdRoute
   PortalEmployeeOrdersIdRoute: typeof PortalEmployeeOrdersIdRoute
   PortalEmployeeQuotationsIdRoute: typeof PortalEmployeeQuotationsIdRoute
@@ -2029,13 +2315,16 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAccountantNotificationsRoute: PortalAccountantNotificationsRoute,
   PortalAccountantOrdersRoute: PortalAccountantOrdersRoute,
   PortalAccountantOverdueRoute: PortalAccountantOverdueRoute,
+  PortalAccountantPaymentsRoute: PortalAccountantPaymentsRoute,
   PortalAccountantReportsRoute: PortalAccountantReportsRoute,
   PortalAdminApprovalsRoute: PortalAdminApprovalsRoute,
+  PortalAdminAttendanceRoute: PortalAdminAttendanceRoute,
   PortalAdminAuditRoute: PortalAdminAuditRoute,
   PortalAdminBoardRoute: PortalAdminBoardRoute,
   PortalAdminChangeRequestsRoute: PortalAdminChangeRequestsRoute,
   PortalAdminClientLoginsRoute: PortalAdminClientLoginsRoute,
   PortalAdminDashboardRoute: PortalAdminDashboardRoute,
+  PortalAdminDraftsRoute: PortalAdminDraftsRoute,
   PortalAdminFieldStaffRoute: PortalAdminFieldStaffRoute,
   PortalAdminFuelRoute: PortalAdminFuelRoute,
   PortalAdminGridRoute: PortalAdminGridRoute,
@@ -2067,12 +2356,19 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminWhatsappRoute: PortalAdminWhatsappRoute,
   PortalAdminZonesRoute: PortalAdminZonesRoute,
   PortalClientDashboardRoute: PortalClientDashboardRoute,
+  PortalCostControlAttendanceRoute: PortalCostControlAttendanceRoute,
+  PortalCostControlBanksRoute: PortalCostControlBanksRoute,
   PortalCostControlDashboardRoute: PortalCostControlDashboardRoute,
   PortalCostControlNotificationsRoute: PortalCostControlNotificationsRoute,
   PortalCostControlReportsRoute: PortalCostControlReportsRoute,
+  PortalDesignerDashboardRoute: PortalDesignerDashboardRoute,
+  PortalDesignerNotificationsRoute: PortalDesignerNotificationsRoute,
+  PortalDesignerOrdersRoute: PortalDesignerOrdersRoute,
+  PortalEmployeeBillRequestsRoute: PortalEmployeeBillRequestsRoute,
   PortalEmployeeBoardRoute: PortalEmployeeBoardRoute,
   PortalEmployeeClientAccessRoute: PortalEmployeeClientAccessRoute,
   PortalEmployeeDashboardRoute: PortalEmployeeDashboardRoute,
+  PortalEmployeeDraftsRoute: PortalEmployeeDraftsRoute,
   PortalEmployeeGridRoute: PortalEmployeeGridRoute,
   PortalEmployeeJobsRoute: PortalEmployeeJobsRoute,
   PortalEmployeeLumpSumRoute: PortalEmployeeLumpSumRoute,
@@ -2085,6 +2381,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalEmployeeReccesRoute: PortalEmployeeReccesRoute,
   PortalEmployeeSheetRoute: PortalEmployeeSheetRoute,
   PortalEmployeeUploadOrdersRoute: PortalEmployeeUploadOrdersRoute,
+  PortalFieldAttendanceRoute: PortalFieldAttendanceRoute,
   PortalFieldDashboardRoute: PortalFieldDashboardRoute,
   PortalFieldFuelRoute: PortalFieldFuelRoute,
   PortalFieldGridRoute: PortalFieldGridRoute,
@@ -2102,10 +2399,13 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalProductionQueueRoute: PortalProductionQueueRoute,
   PortalProductionReportRoute: PortalProductionReportRoute,
   PortalAccountantBillingIdRoute: PortalAccountantBillingIdRoute,
+  PortalAccountantPaymentsIdRoute: PortalAccountantPaymentsIdRoute,
   PortalAdminEditOrderIdRoute: PortalAdminEditOrderIdRoute,
   PortalAdminOrdersIdRoute: PortalAdminOrdersIdRoute,
   PortalAdminQuotationsIdRoute: PortalAdminQuotationsIdRoute,
   PortalAdminQuotationsNewRoute: PortalAdminQuotationsNewRoute,
+  PortalCostControlOrdersIdRoute: PortalCostControlOrdersIdRoute,
+  PortalDesignerOrdersIdRoute: PortalDesignerOrdersIdRoute,
   PortalEmployeeEditOrderIdRoute: PortalEmployeeEditOrderIdRoute,
   PortalEmployeeOrdersIdRoute: PortalEmployeeOrdersIdRoute,
   PortalEmployeeQuotationsIdRoute: PortalEmployeeQuotationsIdRoute,

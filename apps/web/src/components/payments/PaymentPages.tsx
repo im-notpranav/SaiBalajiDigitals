@@ -23,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
+import { expenseText,
   OPEN_PAYMENT_STATUSES,
   PAYMENT_STATUS_LABELS,
   fetchPaymentRequests,
@@ -98,7 +98,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
             title={held ? "Upload the bills still waiting first" : undefined}
             onClick={() => setCreating(true)}
           >
-            <Plus className="mr-2 h-4 w-4" /> New request
+            <Plus className="mr-2 h-4 w-4" /> New Payment Request
           </Button>
         }
       />
@@ -142,7 +142,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
             {show === "open" ? "No open requests" : "No requests yet"}
           </div>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Use “New request” to ask for money spent on an order. Orders open for requests once
+            Use “New Payment Request” to ask for money spent on an order. Orders open for requests once
             production is finished.
           </p>
         </div>
@@ -169,7 +169,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
                 </div>
                 <span className="text-lg font-semibold tabular-nums">{formatRupees(r.amount)}</span>
               </div>
-              <div className="text-sm">{r.purpose}</div>
+              <div className="text-sm">{expenseText(r)}</div>
               <div className="text-xs text-muted-foreground">
                 <ClientName name={r.order.client_name} /> · {formatWhen(r.created_at)}
               </div>
@@ -427,7 +427,7 @@ export function PaymentReviewQueue({
                   </div>
                   <span className="text-lg font-semibold tabular-nums">{formatRupees(r.amount)}</span>
                 </div>
-                <div className="line-clamp-2 text-sm">{r.purpose}</div>
+                <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
                 <div className="text-xs text-muted-foreground">
                   {r.requester.name} · {roleLabel(r.requester.role)} · {formatWhen(r.created_at)}
                 </div>
@@ -496,6 +496,7 @@ export function PaymentReviewQueue({
                     r.overdue && "bg-destructive/5 hover:bg-destructive/10",
                   )}
                   tabIndex={0}
+                  data-row-open=""
                   aria-label={`Open request on ${r.order.order_no} from ${r.requester.name}, ${formatRupees(r.amount)}`}
                   onClick={() => setOpenId(r.id)}
                   onKeyDown={(e) => {
@@ -532,7 +533,7 @@ export function PaymentReviewQueue({
                     </div>
                   </TableCell>
                   <TableCell className="max-w-[16rem]">
-                    <div className="line-clamp-2 text-sm">{r.purpose}</div>
+                    <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="whitespace-nowrap font-semibold tabular-nums">

@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -372,6 +372,7 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
 }
 
 function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
+  const short = useShortClient();
   const { data, isLoading } = useQuery({ queryKey: ["combine-options", order.id], queryFn: () => fetchCombineOptions(order.id) });
   const options = data?.orders ?? [];
   const [other, setOther] = useState("");
@@ -398,7 +399,7 @@ function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
         <Label>Combine into {order.order_no}</Label>
         <Select value={other} onValueChange={setOther}>
           <SelectTrigger aria-label="Order to combine">
-            <SelectValue placeholder={`Another ${order.client_name} order`} />
+            <SelectValue placeholder={`Another ${short(order.client_name)} order`} />
           </SelectTrigger>
           <SelectContent>
             {options.map((o) => (

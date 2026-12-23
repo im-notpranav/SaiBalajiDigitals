@@ -1,4 +1,5 @@
 import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -46,7 +47,7 @@ export interface OrderRoutes {
 }
 
 const STAGE_INFO: { key: StageKey; means: string; icon: typeof Factory }[] = [
-  { key: "unassigned", means: "No production work given out yet", icon: CircleDashed },
+  { key: "unassigned", means: "No line is on a machine yet", icon: CircleDashed },
   { key: "production", means: "Being made", icon: Factory },
   { key: "installation", means: "Made, waiting to be installed", icon: PackageCheck },
   { key: "billing", means: "Installed, waiting for an invoice", icon: Receipt },
@@ -204,22 +205,30 @@ export function OrderRowsTable({
   daysLabel: string;
 }) {
   const rowProps = useOrderRowProps();
+  const t = useTableTools(
+    orders,
+    { CSM: (o) => o.csm_name ?? "", Client: (o) => o.client_name, [daysLabel]: (o) => `${o.days_in_stage} ${o.days_in_stage === 1 ? "day" : "days"}` },
+    { more: (o) => `${o.order_no} ${o.store_name}`, placeholder: "Search order, client, store or CSM" },
+  );
   return (
+    <>
+    <div className="border-b p-3">{t.bar}</div>
     <ScrollTable label={label}>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Order</th>
-            <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Client / Store</th>
+            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("CSM")}</th>
+            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Client / Store{t.filter("Client")}</th>
             <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">
               {viewMode === "amount" ? "Amount" : "Qty"}
             </th>
-            <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">{daysLabel}</th>
+            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">{daysLabel}{t.filter(daysLabel)}</th>
             <th scope="col" className="px-4 py-2.5"><span className="sr-only">Open</span></th>
           </tr>
         </thead>
         <tbody>
-          {orders.map((o) => (
+          {t.rows.length === 0 && <NoMatch cols={5} />}
+          {t.rows.map((o) => (
             <tr key={o.id} {...rowProps(orderRoute, o.id, "border-b transition-colors last:border-0 hover:bg-muted/20")}>
               <td className="whitespace-nowrap px-4 py-2.5">
                 <OrderLink route={orderRoute} id={o.id} orderNo={o.order_no} />
@@ -243,6 +252,7 @@ export function OrderRowsTable({
         </tbody>
       </table>
     </ScrollTable>
+    </>
   );
 }
 
@@ -291,6 +301,11 @@ function CompletedOrders({
 }) {
   const sorted = useMemo(() => [...orders].sort((a, b) => b.total_days - a.total_days), [orders]);
   const rowProps = useOrderRowProps();
+  const t = useTableTools(
+    sorted,
+    { CSM: (o) => o.csm_name ?? "", Client: (o) => o.client_name, Total: (o) => `${o.total_days} days` },
+    { more: (o) => o.order_no, placeholder: "Search order, client or CSM" },
+  );
 
   if (sorted.length === 0) {
     return (
@@ -330,12 +345,13 @@ function CompletedOrders({
         ))}
       </dl>
 
+      <div className="border-y p-3">{t.bar}</div>
       <ScrollTable label="Completed orders">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/30">
-              <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Order</th>
-              <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Client</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("CSM")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Client{t.filter("Client")}</th>
               <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">
                 {viewMode === "amount" ? "Amount" : "Qty"}
               </th>
@@ -343,12 +359,13 @@ function CompletedOrders({
               <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Installation</th>
               <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Invoice</th>
               <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Payment</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Total</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Total{t.filter("Total")}</th>
               <th scope="col" className="px-4 py-2.5"><span className="sr-only">Open</span></th>
             </tr>
           </thead>
           <tbody>
-            {sorted.map((o) => (
+            {t.rows.length === 0 && <NoMatch cols={9} />}
+            {t.rows.map((o) => (
               <tr key={o.id} {...rowProps(routes.order, o.id, "border-b transition-colors last:border-0 hover:bg-muted/20")}>
                 <td className="whitespace-nowrap px-4 py-2.5">
                   <OrderLink route={routes.order} id={o.id} orderNo={o.order_no} />

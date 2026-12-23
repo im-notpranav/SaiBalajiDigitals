@@ -13,6 +13,7 @@
 import type { OrderStatus } from "@prisma/client";
 import { computeTotals } from "./order-totals";
 import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
+import { applyAdvance } from "./order-payments";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
 const EPSILON = 0.005;
@@ -86,6 +87,8 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
  * `app.current_user_id` so the audit trigger attributes the write.
  */
 export async function recomputeOrderStatus(tx: any, orderId: number): Promise<OrderStatus> {
+  // Money already on the order pays its bills first, so the status below sees them paid.
+  await applyAdvance(tx, orderId);
   const order = await tx.order.findUnique({
     where: { id: orderId },
     include: {

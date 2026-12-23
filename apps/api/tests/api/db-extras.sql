@@ -147,6 +147,7 @@ ON CONFLICT ("name") DO NOTHING;
 
 -- A new line, or a line whose line item changes, takes the line item's default machine unless
 -- one was given. Every path that writes lines (forms, bulk upload, approved requests) gets it.
+-- 20261230000000: a line's machine is stamped with the time it was given, whichever path sets it.
 CREATE OR REPLACE FUNCTION order_item_default_machine() RETURNS trigger AS $$
 BEGIN
   IF (TG_OP = 'INSERT' AND NEW.machine_id IS NULL)
@@ -154,11 +155,32 @@ BEGIN
     SELECT m.default_machine_id INTO NEW.machine_id
       FROM "Media" m WHERE lower(m.name) = lower(NEW.media) LIMIT 1;
   END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.machine_assigned_at := CASE WHEN NEW.machine_id IS NULL THEN NULL ELSE COALESCE(NEW.machine_assigned_at, now() AT TIME ZONE 'UTC') END;
+  ELSIF NEW.machine_id IS DISTINCT FROM OLD.machine_id THEN
+    NEW.machine_assigned_at := CASE WHEN NEW.machine_id IS NULL THEN NULL ELSE now() AT TIME ZONE 'UTC' END;
+  END IF;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS order_item_default_machine ON "OrderItem";
 CREATE TRIGGER order_item_default_machine
-  BEFORE INSERT OR UPDATE OF media ON "OrderItem"
+  BEFORE INSERT OR UPDATE OF media, machine_id ON "OrderItem"
   FOR EACH ROW EXECUTE FUNCTION order_item_default_machine();
+
+-- 20261230000000_accounts_attendance_drafts
+ALTER TABLE "OrderPayment" ADD CONSTRAINT "OrderPayment_amount_check" CHECK ("amount" <> 0);
+ALTER TABLE "Media" ADD CONSTRAINT "Media_hsn_check" CHECK ("hsn_code" IS NULL OR "hsn_code" ~ '^[0-9]{8}$');
+ALTER TABLE "Media" ADD CONSTRAINT "Media_standard_rate_check" CHECK ("standard_rate" IS NULL OR "standard_rate" > 0);
+ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_expense_check" CHECK ("expense_amount" IS NULL OR "expense_amount" >= 0);
+ALTER TABLE "AttendancePhoto" ADD CONSTRAINT "AttendancePhoto_kind_check" CHECK ("kind" IN ('IN', 'OUT'));
+ALTER TABLE "Attendance" ADD CONSTRAINT "Attendance_out_check" CHECK ("out_at" IS NULL OR "out_at" >= "in_at");
+CREATE UNIQUE INDEX "BankAccount_short_name_live_key" ON "BankAccount" (lower("short_name")) WHERE "status" IN ('PENDING', 'ACTIVE');
+CREATE UNIQUE INDEX "BillRequest_one_open_key" ON "BillRequest" ("order_id") WHERE "status" IN ('REQUESTED', 'SUBMITTED', 'RETURNED');
+CREATE UNIQUE INDEX "Attendance_one_open_key" ON "Attendance" ("user_id") WHERE "status" = 'OPEN';
+
+CREATE TRIGGER trg_order_payment_audit AFTER UPDATE OR DELETE ON "OrderPayment" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_bill_request_audit AFTER UPDATE OR DELETE ON "BillRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_bank_account_audit AFTER UPDATE OR DELETE ON "BankAccount" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_attendance_audit AFTER UPDATE OR DELETE ON "Attendance" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();

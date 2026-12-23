@@ -25,8 +25,11 @@ import {
 } from "@/api/masterLibrary";
 import { entriesQuery } from "./MasterListTab";
 import { clashOf, cleanName, lowerKey } from "./names";
-import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, detailsBody, detailsOf, emailBad, type Details } from "./DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, mediaRates, type Details } from "./DetailFields";
 import { FilterPill } from "./shared";
+import { rowOpen } from "@/hooks/useRowLink";
+import { cn } from "@/lib/utils";
+import { StoredNames } from "./StoredNames";
 
 export const requestsQuery = {
   queryKey: masterKeys.requests,
@@ -79,8 +82,10 @@ export function RequestsTab() {
         />
       ) : (
         <div className="grid gap-2">
-          {shown.map((r) => (
-            <div key={r.id} className="surface-panel flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:p-4">
+          {shown.map((r) => {
+            const { className: openClass, ...open } = rowOpen(r.status === "PENDING" && (() => setApproving(r)));
+            return (
+            <div key={r.id} data-row="" {...open} className={cn("surface-panel flex flex-col gap-3 p-3 transition-colors sm:flex-row sm:items-center sm:p-4", openClass && "hover:border-primary/40 hover:bg-primary/[0.03]", openClass)}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>
@@ -101,7 +106,7 @@ export function RequestsTab() {
                 </p>
               </div>
               {r.status === "PENDING" && (
-                <div className="flex shrink-0 gap-2">
+                <div data-actions="" className="flex shrink-0 gap-2">
                   <Button variant="outline" size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setRejecting(r)}>
                     <X className="mr-1.5 h-4 w-4" /> Reject
                   </Button>
@@ -111,11 +116,19 @@ export function RequestsTab() {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      <ApproveDialog request={approving} onClose={() => setApproving(null)} />
+      <ApproveDialog
+        request={approving}
+        onClose={() => setApproving(null)}
+        onReject={(r) => {
+          setApproving(null);
+          setRejecting(r);
+        }}
+      />
       <RejectDialog request={rejecting} onClose={() => setRejecting(null)} />
     </>
   );
@@ -155,12 +168,21 @@ function detailLine(d: Record<string, unknown> | null | undefined) {
     .join(" · ");
 }
 
-function ApproveDialog({ request, onClose }: { request: NameRequest | null; onClose: () => void }) {
+function ApproveDialog({
+  request,
+  onClose,
+  onReject,
+}: {
+  request: NameRequest | null;
+  onClose: () => void;
+  /** Turn it down instead: opens the reason box. */
+  onReject: (r: NameRequest) => void;
+}) {
   const qc = useQueryClient();
   const replace = useReplaceRequest();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [locality, setLocality] = useState<Locality | "LATER">("LATER");
+  const [locality, setLocality] = useState<Locality | "">("");
   const [district, setDistrict] = useState("");
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [openedFor, setOpenedFor] = useState<NameRequest | null>(null);
@@ -169,7 +191,7 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
     setName(request.name);
     setCode("");
     const asked = request.details ?? {};
-    setLocality(asked.locality === "LOCAL" || asked.locality === "NON_LOCAL" ? asked.locality : "LATER");
+    setLocality(asked.locality === "LOCAL" || asked.locality === "NON_LOCAL" ? asked.locality : "");
     setDistrict(typeof asked.district === "string" ? asked.district : "");
     setDetails(detailsOf(asked));
   } else if (!request && openedFor) {
@@ -188,9 +210,10 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
       approveNameRequest(shown!.id, {
         name: clean,
         ...detailsBody(kind, details),
+        ...(kind === "MEDIA" ? mediaRates(details) : {}),
         ...(kind === "CLIENT" ? { code: code.trim() || null } : {}),
         ...(kind === "LOCATION"
-          ? { locality: locality === "LATER" ? undefined : locality, district: district.trim() || null }
+          ? { locality: locality || undefined, district: district.trim() || null }
           : {}),
       }),
     onSuccess: (res) => {
@@ -205,21 +228,33 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
   });
 
   const codeBad = !/^[A-Za-z0-9_-]{0,30}$/.test(code.trim());
+  /** A new location needs every detail; a name already in the list keeps its own. */
+  const locationGaps = kind === "LOCATION" && !existing ? locationMissing(locality, district, details) : [];
+  const canAdd =
+    !!clean &&
+    !codeBad &&
+    !emailBad(details) &&
+    (kind !== "MEDIA" || !!existing || !mediaProblem(details)) &&
+    (kind !== "CLIENT" || !!existing || clientDetailsOk(details, true)) &&
+    locationGaps.length === 0 &&
+    !approve.isPending;
 
   return (
     <Dialog open={!!request} onOpenChange={(o) => !o && !approve.isPending && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-w-4xl">
         <DialogHeader>
           <DialogTitle>Add {KIND_LABELS[kind].toLowerCase()}</DialogTitle>
           <DialogDescription>
             {shown?.requester?.name ?? "Someone"} asked for "{shown?.name}". Correct the spelling if needed.
           </DialogDescription>
         </DialogHeader>
+        <div className="grid gap-5 md:grid-cols-[17rem_minmax(0,1fr)]">
+        <StoredNames kind={kind} name={clean} entries={list?.entries} onUse={setName} className="order-last md:order-first" />
         <form
-          className="grid gap-4"
+          className="grid content-start gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (clean && !codeBad) approve.mutate();
+            if (canAdd) approve.mutate();
           }}
         >
           <div className="grid gap-2">
@@ -243,37 +278,38 @@ function ApproveDialog({ request, onClose }: { request: NameRequest | null; onCl
           {kind === "LOCATION" && !existing && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>BC / OBC</Label>
-                <Select value={locality} onValueChange={(v) => setLocality(v as Locality | "LATER")}>
-                  <SelectTrigger aria-label="BC or OBC"><SelectValue /></SelectTrigger>
+                <Label>BC / OBC <span className="text-destructive">*</span></Label>
+                <Select value={locality} onValueChange={(v) => setLocality(v as Locality)}>
+                  <SelectTrigger aria-label="BC or OBC"><SelectValue placeholder="Pick one" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="LOCAL">BC (Base City)</SelectItem>
                     <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
-                    <SelectItem value="LATER">Not sure yet (review later)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="rq-district">District <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <Label htmlFor="rq-district">District <span className="text-destructive">*</span></Label>
                 <Input id="rq-district" value={district} onChange={(e) => setDistrict(e.target.value)} maxLength={100} />
               </div>
             </div>
           )}
-          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" required={kind === "CLIENT"} />}
+          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" rates required={kind !== "MEDIA"} />}
+          {locationGaps.length > 0 && <p className="text-xs text-muted-foreground">Still needed: {locationGaps.join(", ")}.</p>}
           {!existing && kind === "CLIENT" && clientMissing(details).length > 0 && (
             <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={approve.isPending}>Cancel</Button>
-            <Button
-              type="submit"
-              disabled={!clean || codeBad || emailBad(details) || (kind === "CLIENT" && !existing && !clientDetailsOk(details, true)) || approve.isPending}
-            >
+            <Button type="button" variant="destructive" onClick={() => shown && onReject(shown)} disabled={approve.isPending}>
+              <X className="mr-1 h-4 w-4" aria-hidden /> Reject
+            </Button>
+            <Button type="submit" disabled={!canAdd}>
               {approve.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Add
             </Button>
           </DialogFooter>
         </form>
+        </div>
       </DialogContent>
     </Dialog>
   );

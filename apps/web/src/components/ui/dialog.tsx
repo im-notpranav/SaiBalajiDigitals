@@ -4,7 +4,21 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
+import { isDestructive, mainButton } from "@/hooks/useKeyboardNav";
 import { cn } from "@/lib/utils";
+
+/**
+ * Where the keyboard starts: the first field, or, in a dialog with nothing to fill in, its main
+ * button, so Enter answers it at once. A button that deletes or rejects is never the start.
+ */
+function startAtMainButton(e: Event) {
+  const box = e.currentTarget as HTMLElement | null;
+  if (!box || box.querySelector("input, textarea, select, [role='combobox']")) return;
+  const button = mainButton(box);
+  if (!button || button.disabled || isDestructive(button)) return;
+  e.preventDefault();
+  button.focus();
+}
 
 const Dialog = DialogPrimitive.Root;
 
@@ -32,7 +46,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onOpenAutoFocus, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -41,6 +55,7 @@ const DialogContent = React.forwardRef<
         "fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-lg border bg-background p-4 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:p-6",
         className,
       )}
+      onOpenAutoFocus={onOpenAutoFocus ?? startAtMainButton}
       {...props}
     >
       {children}
@@ -60,6 +75,7 @@ DialogHeader.displayName = "DialogHeader";
 
 const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    data-dialog-footer=""
     className={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", className)}
     {...props}
   />

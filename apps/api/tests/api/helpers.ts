@@ -101,3 +101,7 @@ export const CLIENT_DETAILS = {
   contact_number: "9000000001",
   email: "contact@example.com",
 };
+
+/** A bank in use, with made-up details, to approve payments from. */
+export const makeBank = () =>
+  prisma.bankAccount.create({ data: { short_name: uniq("Bank "), account_name: "Test Account", account_number: "000000000001", bank_name: "Test Bank", ifsc: "TEST0000001", status: "ACTIVE" } });

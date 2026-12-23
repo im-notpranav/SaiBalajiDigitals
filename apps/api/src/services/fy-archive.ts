@@ -1,3 +1,4 @@
+import { expenseLabel } from "../utils/expense-labels";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
@@ -209,6 +210,10 @@ export async function buildFyWorkbook(fy: Fy) {
         select: { invoice_no: true, bill_amount: true, billing_date: true, amount_received: true, payment_received_at: true },
         orderBy: { id: "asc" },
       },
+      payments: {
+        select: { amount: true, paid_on: true, method: true, reference: true, note: true },
+        orderBy: [{ paid_on: "asc" }, { id: "asc" }],
+      },
     },
     orderBy: { order_no: "asc" },
   });
@@ -381,6 +386,23 @@ export async function buildFyWorkbook(fy: Fy) {
     ["Order No", "Invoice No", "Bill Amount", "Billing Date", "Amount Received", "Received On"],
   );
 
+  // The payment ledger goes with its orders when the year is cleared, so it is kept here.
+  sheet(
+    wb,
+    "Payments received",
+    orders.flatMap((o) =>
+      o.payments.map((p) => ({
+        "Order No": o.order_no,
+        "Paid On": istDay(p.paid_on),
+        Amount: num(p.amount),
+        Method: p.method ?? "",
+        Reference: p.reference ?? "",
+        Note: p.note ?? "",
+      })),
+    ),
+    ["Order No", "Paid On", "Amount", "Method", "Reference", "Note"],
+  );
+
   sheet(
     wb,
     "Field jobs",
@@ -407,7 +429,7 @@ export async function buildFyWorkbook(fy: Fy) {
       "Asked By": p.requester.name,
       Amount: num(p.amount),
       Purpose: p.purpose,
-      Category: p.category ?? "",
+      "Details for Expenses": expenseLabel(p.category),
       Status: p.status,
       "Paid Amount": num(p.paid_amount),
       "Paid On": istDay(p.paid_at),

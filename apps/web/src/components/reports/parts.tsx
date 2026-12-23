@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { isValidElement, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -78,10 +79,24 @@ export interface Column<T> {
   align?: "right";
   render?: (row: T) => ReactNode;
   className?: string;
+  /** What the column filter lists, where it differs from the row's own value. */
+  filterText?: (row: T) => string | string[];
 }
 
+/** The words a cell shows, so the search and the filters use what is on the screen. */
+const textOf = (node: ReactNode): string =>
+  node == null || typeof node === "boolean"
+    ? ""
+    : typeof node === "string" || typeof node === "number"
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(textOf).join(" ")
+        : isValidElement<{ children?: ReactNode; name?: string }>(node)
+          ? textOf(node.props.children) || (typeof node.props.name === "string" ? node.props.name : "")
+          : "";
+
 /**
- * A report table. Long lists show the first `limit` rows with a "Show all" button; the
+ * A report table, with a search and a filter on every column. Long lists show the first `limit` rows with a "Show all" button; the
  * Excel export always has every row. Rows with a link open their order when clicked.
  */
 export function DataTable<T extends Record<string, any>>({
@@ -90,31 +105,48 @@ export function DataTable<T extends Record<string, any>>({
   rowLink,
   empty = "Nothing in this range.",
   limit = 10,
+  filters = true,
+  tone,
 }: {
   rows: T[];
   columns: Column<T>[];
   rowLink?: (row: T) => RowLinkTarget | null;
   empty?: string;
   limit?: number;
+  /** Search and column filters; off only for a table too small to need them. */
+  filters?: boolean;
+  /** "blue": the printing sheet's blue heading row. */
+  tone?: "blue";
 }) {
   const [all, setAll] = useState(false);
   const linkProps = useRowLink();
-  const shown = all ? rows : rows.slice(0, limit);
+  const t = useTableTools(
+    rows,
+    Object.fromEntries(
+      columns.map((c) => [c.label, c.filterText ?? ((row: T) => (c.render ? textOf(c.render(row)).trim() : "") || String(row[c.key] ?? ""))]),
+    ),
+  );
+  const tools = filters && rows.length > 1;
+  const found = t.rows;
+  const shown = all ? found : found.slice(0, limit);
   if (rows.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">{empty}</p>;
   return (
     <>
+      {tools && <div className="mb-3">{t.bar}</div>}
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableRow className={tone === "blue" ? "bg-blue-600 hover:bg-blue-600 [&_button:not(.bg-primary)]:text-white [&_button:not(.bg-primary):hover]:bg-white/20" : "bg-muted/40 hover:bg-muted/40"}>
               {columns.map((c) => (
-                <TableHead key={c.key} className={cn("whitespace-nowrap text-xs", c.align === "right" && "text-right")}>
+                <TableHead key={c.key} className={cn("whitespace-nowrap text-xs", tone === "blue" && "font-semibold text-white", c.align === "right" && "text-right")}>
                   {c.label}
+                  {tools && t.filter(c.label)}
                 </TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
+            {shown.length === 0 && <NoMatch cols={columns.length} />}
             {shown.map((row, i) => {
               const { className, ...handlers } = linkProps(rowLink?.(row));
               return (
@@ -133,10 +165,10 @@ export function DataTable<T extends Record<string, any>>({
           </TableBody>
         </Table>
       </div>
-      {rows.length > limit && (
+      {found.length > limit && (
         <div className="mt-3 flex justify-center print:hidden">
           <Button variant="ghost" size="sm" onClick={() => setAll((v) => !v)}>
-            {all ? "Show fewer" : `Show all ${rows.length}`}
+            {all ? "Show fewer" : `Show all ${found.length}`}
           </Button>
         </div>
       )}

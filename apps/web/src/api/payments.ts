@@ -12,7 +12,10 @@ export type PaymentStatus =
   | "REJECTED"
   | "CANCELLED";
 export type PaymentRoute = "ADMIN_THEN_CCM" | "CCM_ONLY";
-export type PaymentCategory = "TRAVEL" | "MATERIAL" | "LABOUR" | "FOOD" | "ADVANCE" | "OTHER";
+export type PaymentCategory = 
+  | "GENERAL" | "SCAFFOLDING" | "TRANSPORTATION" | "TRAVELING" | "SALARY_ADVANCE" | "SALARY_AMOUNT" | "OTHER"
+  // On older requests only.
+  | "TRAVEL" | "MATERIAL" | "LABOUR" | "FOOD" | "ADVANCE";
 export type PaymentActionName =
   "APPROVE" | "REJECT" | "RETURN" | "RESUBMIT" | "CANCEL" | "MARK_PAID" | "CLOSE";
 
@@ -33,8 +36,29 @@ export const CATEGORY_LABELS: Record<PaymentCategory, string> = {
   LABOUR: "Labour",
   FOOD: "Food",
   ADVANCE: "Advance",
-  OTHER: "Other",
+  GENERAL: "General Expenses",
+  SCAFFOLDING: "Scaffolding",
+  TRANSPORTATION: "Transportation",
+  TRAVELING: "Traveling Expenses",
+  SALARY_ADVANCE: "Salary Advance",
+  SALARY_AMOUNT: "Salary Amount",
+  OTHER: "Others",
 };
+
+/** "Details for Expenses" on a new request, in the owner's order (2026-12-22). */
+export const EXPENSE_OPTIONS: PaymentCategory[] = [
+  "GENERAL",
+  "SCAFFOLDING",
+  "TRANSPORTATION",
+  "TRAVELING",
+  "SALARY_ADVANCE",
+  "SALARY_AMOUNT",
+  "OTHER",
+];
+
+/** What a request is for: the remarks typed for Others, else its expense name. */
+export const expenseText = (r: { category: PaymentCategory | null; purpose: string }) =>
+  r.category && CATEGORY_LABELS[r.category] !== r.purpose ? `${CATEGORY_LABELS[r.category]} · ${r.purpose}` : r.purpose;
 
 export const OPEN_PAYMENT_STATUSES: PaymentStatus[] = [
   "ADMIN_REVIEW",
@@ -86,6 +110,24 @@ export interface PaymentRequest {
   closed_at: string | null;
   closer: { id: number; name: string } | null;
   created_at: string;
+  /** The stores of the field job, or of the order when no job is named. */
+  store_names: string[];
+  /** The account it is paid from, by short name. Reviewers only. */
+  bank?: { id: number; short_name: string } | null;
+  /** Who approved it for payment. */
+  approved_by: { id: number; name: string } | null;
+  expense: {
+    amount: number | null;
+    note: string | null;
+    sent_at: string | null;
+    accepted_at: string | null;
+    accepted_by: { id: number; name: string } | null;
+    /** Paid less spent. */
+    balance: number | null;
+    balance_note: string | null;
+    can_send: boolean;
+    can_check: boolean;
+  };
   is_mine: boolean;
   fallback_reason_required?: boolean;
   actions: PaymentActionName[];
@@ -152,7 +194,7 @@ export interface PaymentAttachment {
 
 export interface PaymentEvent {
   id: number;
-  action: "SUBMIT" | "ATTACH" | "DETACH" | PaymentActionName;
+  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | PaymentActionName;
   from_status: PaymentStatus | null;
   to_status: PaymentStatus;
   actor: { id: number; name: string } | null;
@@ -295,6 +337,11 @@ export const paymentAction = (
     method: "POST",
     data,
   });
+
+const EXPENSE_PATHS = { send: "expense", accept: "expense/accept", return: "expense/return" } as const;
+
+export const paymentExpense = (id: number, step: keyof typeof EXPENSE_PATHS, data: Record<string, unknown>) =>
+  apiFetch<{ request: PaymentRequest }>(`/payment-requests/${id}/${EXPENSE_PATHS[step]}`, { method: "POST", data });
 
 export const formatRupees = (n: number | null | undefined) =>
   n == null

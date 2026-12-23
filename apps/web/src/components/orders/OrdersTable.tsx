@@ -1,4 +1,5 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
 import { CsmTag } from "@/components/orders/CsmTag";
 import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,10 +12,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { OrderStageBadge } from "@/components/orders/StatusBadge";
-import { STAGE_ORDER, orderStage } from "@/lib/order-stage";
+import { STAGE_ORDER, STAGE_STYLES, orderStage } from "@/lib/order-stage";
 import { inr } from "@/lib/format";
 import type { Order } from "@sb-oms/shared-types";
-import { formatDistanceToNow } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 import { NotebookPen, PackageSearch } from "lucide-react";
 import { SortableHead, useSortableTable } from "@/hooks/useSortableTable";
 import { storeLabel, storeSubLabel } from "@/lib/stores";
@@ -38,6 +39,8 @@ interface OrdersTableProps {
   emptyText?: string;
   /** What an allotted, not-yet-filled order says where its store would be. */
   waitingLabel?: string;
+  /** A filter on every column, over the orders on this page. */
+  columnFilters?: boolean;
   /** Tick boxes on each row, for acting on many orders at once. */
   selection?: {
     selected: ReadonlySet<number>;
@@ -105,9 +108,22 @@ export function OrdersTable({
   emptyText = "No orders match your filters.",
   waitingLabel = "Waiting for CSM",
   selection,
+  columnFilters = false,
 }: OrdersTableProps) {
+  const short = useShortClient();
+  const cols = useColumnFilters(orders, {
+    order_no: (o) => o.order_no,
+    client_name: (o) => short(o.client_name),
+    store: (o) => (isWaitingForCsm(o) ? waitingLabel : storeLabel(o)),
+    creator_name: (o) => o.creator_name ?? "",
+    items: (o) => String(o.items.length),
+    total_amount: (o) => inr(o.total_amount ?? 0),
+    status: (o) => STAGE_STYLES[orderStage(o)]?.label ?? o.status,
+    created_at: (o) => (o.created_at ? format(new Date(o.created_at), "dd MMM yyyy") : ""),
+  });
+  const filterFor = (key: string, label: string) => (columnFilters ? cols.filter(key, label) : null);
   const { sorted, sortKey, sortDir, toggleSort } = useSortableTable(
-    orders,
+    cols.filtered,
     "created_at",
     (o, key) => {
       if (key === "created_at") return o.created_at ? new Date(o.created_at) : new Date(0);
@@ -206,6 +222,11 @@ export function OrdersTable({
         )}
       </div>
 
+      {cols.active > 0 && (
+        <div className="mb-2 hidden justify-end md:flex">
+          <ClearColumnFilters active={cols.active} onClear={cols.clear} />
+        </div>
+      )}
       <div className="surface-panel hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
           <Table>
@@ -223,32 +244,32 @@ export function OrdersTable({
                   </TableHead>
                 )}
                 <TableHead className="w-[130px]">
-                  <SortableHead label="Order #" column="order_no" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Order #" column="order_no" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("order_no", "Order #")}</span>
                 </TableHead>
                 <TableHead>
-                  <SortableHead label="Client" column="client_name" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Client" column="client_name" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("client_name", "Client")}</span>
                 </TableHead>
                 <TableHead>
-                  <SortableHead label="Store" column="store" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Store" column="store" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("store", "Store")}</span>
                 </TableHead>
                 {showCreator && (
                   <TableHead>
-                    <SortableHead label="CSM" column="creator_name" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                    <span className="inline-flex items-center"><SortableHead label="CSM" column="creator_name" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("creator_name", "CSM")}</span>
                   </TableHead>
                 )}
                 <TableHead>
-                  <SortableHead label="Items" column="items" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Items" column="items" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("items", "Items")}</span>
                 </TableHead>
                 {showAmount && (
                   <TableHead className="text-right">
-                    <SortableHead label="Total" column="total_amount" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="w-full justify-end" />
+                    <span className="inline-flex items-center justify-end"><SortableHead label="Total" column="total_amount" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("total_amount", "Total")}</span>
                   </TableHead>
                 )}
                 <TableHead>
-                  <SortableHead label="Stage" column="status" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Stage" column="status" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("status", "Stage")}</span>
                 </TableHead>
                 <TableHead>
-                  <SortableHead label="Created" column="created_at" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <span className="inline-flex items-center"><SortableHead label="Created" column="created_at" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("created_at", "Created")}</span>
                 </TableHead>
                 {action && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>

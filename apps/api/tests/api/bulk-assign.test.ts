@@ -54,98 +54,99 @@ it("records who performed and who confirmed each assignment, with a reason", asy
 const teamsOn = async (itemId: number) =>
   (await prisma.orderItemAssignment.findMany({ where: { order_item_id: itemId } })).map((a) => a.user_id).sort();
 
-describe("PATCH /api/orders/:orderId/items/assign", () => {
-  it("adds teams to every selected item in one save and keeps who was already there", async () => {
-    const { order, items } = await orderWithItems(3);
-    await prisma.orderItemAssignment.create({ data: { order_item_id: items[0]!.id, user_id: teamA.id } });
-
-    const res = await as(manager)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: items.map((i) => ({ item_id: i.id, user_ids: [teamB.id] })) });
-
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toEqual({ updated: 3, skipped: 0 });
-    expect(await teamsOn(items[0]!.id)).toEqual([teamA.id, teamB.id].sort());
-    expect(await teamsOn(items[1]!.id)).toEqual([teamB.id]);
-    expect(await teamsOn(items[2]!.id)).toEqual([teamB.id]);
+describe("PATCH /api/orders/:orderId/items/machine", () => {
+  let first: number, second: number;
+  const move = (orderId: number, body: object, who = manager) => as(who).patch(`/api/orders/${orderId}/items/machine`).send(body);
+  beforeAll(async () => {
+    [first, second] = (await Promise.all(["M1 ", "M2 "].map((n) => prisma.machine.create({ data: { name: uniq(n) } })))).map((m) => m.id) as [number, number];
+    await prisma.operatorMachine.createMany({ data: [first, second].map((machine_id) => ({ user_id: teamA.id, machine_id })) });
   });
 
-  it("replace leaves exactly the chosen teams and never touches a finished item", async () => {
-    const { order, items } = await orderWithItems(2);
-    await prisma.orderItemAssignment.create({ data: { order_item_id: items[0]!.id, user_id: teamA.id } });
-    await prisma.orderItemAssignment.create({
-      data: { order_item_id: items[1]!.id, user_id: teamA.id, completed: true, completed_at: new Date() },
-    });
-    await prisma.orderItem.update({ where: { id: items[1]!.id }, data: { production_completed: true } });
-
-    const res = await as(manager)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "replace", assignments: items.map((i) => ({ item_id: i.id, user_ids: [teamB.id] })) });
-
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toEqual({ updated: 1, skipped: 1 });
-    expect(await teamsOn(items[0]!.id)).toEqual([teamB.id]);
-    expect(await teamsOn(items[1]!.id)).toEqual([teamA.id]);
-  });
-
-  it("tells each team once, however many items it was given", async () => {
+  it("puts every chosen line in the machine's queue, dated, for each of its operators", async () => {
     const { order, items } = await orderWithItems(4);
-    const res = await as(manager)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: items.map((i) => ({ item_id: i.id, user_ids: [teamA.id] })) });
-    expect(res.status).toBe(200);
+    const res = await move(order.id, { item_ids: items.map((i) => i.id), machine_id: first });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toEqual({ updated: 4, held: 0, finished: 0 });
 
+    const queue = await as(teamA).get("/api/production/machine-queue");
+    const lines = queue.body.lines.filter((l: any) => l.order.id === order.id);
+    expect(lines).toHaveLength(4);
+    expect(Math.abs(Date.now() - new Date(lines[0].machine_assigned_at).getTime())).toBeLessThan(60_000);
+    // Nobody is named on a line until an operator starts it, and each operator hears once.
+    expect(await teamsOn(items[0]!.id)).toEqual([]);
     const notes = await prisma.notification.findMany({ where: { user_id: teamA.id, order_id: order.id } });
     expect(notes).toHaveLength(1);
-    expect(notes[0]!.title).toBe(`4 items assigned on ${order.order_no}`);
+    expect(await prisma.notification.count({ where: { user_id: teamB.id, order_id: order.id } })).toBe(0);
   });
 
-  it("refuses an item from another order, a non-production user, and other roles", async () => {
+  it("leaves finished lines, and lines an operator has unless they are released", async () => {
+    const { order, items } = await orderWithItems(3);
+    await prisma.orderItemAssignment.create({ data: { order_item_id: items[0]!.id, user_id: teamB.id } });
+    await prisma.orderItem.update({ where: { id: items[1]!.id }, data: { production_completed: true } });
+    const all = { item_ids: items.map((i) => i.id), machine_id: second };
+    expect((await move(order.id, all)).body).toEqual({ updated: 1, held: 1, finished: 1 });
+    expect(await teamsOn(items[0]!.id)).toEqual([teamB.id]);
+
+    expect((await move(order.id, { ...all, item_ids: [items[0]!.id], release: true })).body).toMatchObject({ updated: 1, held: 0 });
+    expect(await teamsOn(items[0]!.id)).toEqual([]);
+  });
+
+  it("puts a line that was sent back into the queue again, even on the same machine", async () => {
+    const { order, items } = await orderWithItems(1);
+    const line = { item_ids: [items[0]!.id], machine_id: first };
+    await move(order.id, line);
+    expect((await as(teamA).post(`/api/production/lines/${items[0]!.id}/reject`).send({ reason: "Wrong media" })).status).toBe(200);
+    expect((await move(order.id, line)).body.updated).toBe(1);
+    expect((await prisma.orderItem.findUniqueOrThrow({ where: { id: items[0]!.id } })).returned_at).toBeNull();
+  });
+
+  it("refuses a line from another order, a machine that is off, and other roles", async () => {
     const { order, items } = await orderWithItems(1);
     const other = await orderWithItems(1);
-
-    const foreign = await as(manager)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: [{ item_id: other.items[0]!.id, user_ids: [teamA.id] }] });
-    expect(foreign.status).toBe(404);
-
-    const notStaff = await as(manager)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: [{ item_id: items[0]!.id, user_ids: [csm.id] }] });
-    expect(notStaff.status).toBe(400);
-
-    const wrongRole = await as(csm)
-      .patch(`/api/orders/${order.id}/items/assign`)
-      .send({ mode: "add", assignments: [{ item_id: items[0]!.id, user_ids: [teamA.id] }] });
-    expect(wrongRole.status).toBe(403);
-
-    expect(await teamsOn(items[0]!.id)).toEqual([]);
+    const off = await prisma.machine.create({ data: { name: uniq("Off "), is_active: false } });
+    expect((await move(order.id, { item_ids: [other.items[0]!.id], machine_id: first })).status).toBe(404);
+    expect((await move(order.id, { item_ids: [items[0]!.id], machine_id: off.id })).status).toBe(400);
+    expect((await move(order.id, { item_ids: [items[0]!.id], machine_id: first }, csm)).status).toBe(403);
   });
 });
 
-describe("GET /api/orders/:orderId/assign-suggestions", () => {
-  it("suggests the teams a media was most often given, only for unassigned items", async () => {
-    const media = uniq("Vinyl ");
-    // History: two items of this media went to team A, one to team B.
-    const past = await orderWithItems(3, media);
-    await prisma.orderItemAssignment.create({ data: { order_item_id: past.items[0]!.id, user_id: teamA.id } });
-    await prisma.orderItemAssignment.create({ data: { order_item_id: past.items[1]!.id, user_id: teamA.id } });
-    await prisma.orderItemAssignment.create({ data: { order_item_id: past.items[2]!.id, user_id: teamB.id } });
-
-    // Same media typed differently, plus one item already assigned.
-    const { order, items } = await orderWithItems(2, `  ${media.toUpperCase()} `);
-    await prisma.orderItemAssignment.create({ data: { order_item_id: items[1]!.id, user_id: teamB.id } });
-
-    const res = await as(manager).get(`/api/orders/${order.id}/assign-suggestions`);
-    expect(res.status).toBe(200);
-    expect(res.body.suggestions).toEqual([{ item_id: items[0]!.id, user_ids: [teamA.id], based_on: 2 }]);
+describe("the Designer", () => {
+  let designer: Awaited<ReturnType<typeof makeUser>>;
+  beforeAll(async () => {
+    designer = await makeUser("DESIGNER");
   });
 
-  it("suggests nothing for a media nobody has worked on", async () => {
-    const { order } = await orderWithItems(2, uniq("Never seen "));
-    const res = await as(manager).get(`/api/orders/${order.id}/assign-suggestions`);
-    expect(res.status).toBe(200);
-    expect(res.body.suggestions).toEqual([]);
+  it("sees every order without its money, and nothing else of the order system", async () => {
+    const { order } = await orderWithItems(1);
+    const list = await as(designer).get(`/api/orders?q=${order.order_no}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data).toHaveLength(1);
+    expect(list.body.data[0]).not.toHaveProperty("total_amount");
+    expect(list.body.data[0].items[0]).not.toHaveProperty("rate");
+    const one = await as(designer).get(`/api/orders/${order.id}`);
+    expect(one.status).toBe(200);
+    expect(one.body).not.toHaveProperty("billing");
+    expect((await as(designer).get("/api/orders/export")).status).toBe(403);
+    expect((await as(designer).patch(`/api/orders/${order.id}/details`).send({})).status).toBe(403);
+  });
+
+  it("sets one location, which the operator gets with the work", async () => {
+    const { order, items } = await orderWithItems(1);
+    const set = (path: string | null, who = designer) => as(who).put(`/api/orders/${order.id}/design`).send({ path });
+    const res = await set('  "\\\\SERVER\\Designs\\Job 12"  ');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.order.design_path).toBe("\\\\SERVER\\Designs\\Job 12");
+    expect((await set("one\ntwo")).status).toBe(400);
+    expect((await set("x", csm)).status).toBe(403);
+
+    await prisma.orderItemAssignment.create({ data: { order_item_id: items[0]!.id, user_id: teamA.id } });
+    expect((await as(teamA).get(`/api/orders/${order.id}`)).body.design_path).toBe("\\\\SERVER\\Designs\\Job 12");
+    expect((await as(designer).get(`/api/orders?q=${order.order_no}&design=set`)).body.data).toHaveLength(1);
+    expect((await as(designer).get(`/api/orders?q=${order.order_no}&design=missing`)).body.data).toHaveLength(0);
+    const dash = await as(designer).get("/api/dashboard/designer");
+    expect(dash.status).toBe(200);
+    expect(dash.body.recent[0].id).toBe(order.id);
+    expect((await set(null)).body.order.design_path).toBeNull();
   });
 });
 

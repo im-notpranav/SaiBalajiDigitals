@@ -2,7 +2,7 @@ import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { itemAdjustment, itemBillable } from "./order-totals";
-import { missingFrom, spellerOf, type MasterLookup, type RejectedRow } from "./lookups";
+import { emptyLookup, missingFrom, spellerOf, type MasterLookup, type MasterName, type RejectedRow } from "./lookups";
 
 /**
  * The company's order spreadsheet, used for uploads, the downloadable template and exports.
@@ -137,10 +137,13 @@ const todayPlusOne = () => new Date(Date.now() + 5.5 * 3600_000 + 86_400_000).to
  * masters' spelling. Problems are reported first, so a rejected row imports cleanly once the
  * admin adds its names.
  */
+/** An order that names something not in the Master Library yet, with those names. */
+export type HeldOrder = TemplateOrder & { missing: MasterName[] };
+
 export function parseOrderTemplate(
   file: Buffer,
   masters?: MasterLookup,
-): { orders: TemplateOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string } {
+): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string } {
   let rows: unknown[][];
   let firstRowNumber = 1;
   try {
@@ -159,7 +162,7 @@ export function parseOrderTemplate(
     }
     rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: true });
   } catch {
-    return { orders: [], errors: [], rejected: [], fileError: "Could not read the file. Make sure it is a valid Excel file." };
+    return { orders: [], held: [], errors: [], rejected: [], fileError: "Could not read the file. Make sure it is a valid Excel file." };
   }
 
   // The company's sheet starts with its headings, but a title row above them is harmless.
@@ -173,7 +176,7 @@ export function parseOrderTemplate(
     at[key] = i;
   }
   if (missing.length) {
-    return { orders: [], errors: [], rejected: [], fileError: `This is not the order template: it has no ${missing.join(", ")} column. Download the template and use that.` };
+    return { orders: [], held: [], errors: [], rejected: [], fileError: `This is not the order template: it has no ${missing.join(", ")} column. Download the template and use that.` };
   }
   for (const [key, names] of Object.entries(OPTIONAL_COLUMNS)) at[key] = headings.findIndex((h) => names.includes(h));
 
@@ -186,14 +189,16 @@ export function parseOrderTemplate(
   const lastLocation = new Map<string, string>();
   const lastDate = new Map<string, string>();
   const maxDate = todayPlusOne();
+  /** Clients with a name not in the Master Library: their whole order waits (owner, 2026-12-22). */
+  const gaps = new Map<string, MasterName[]>();
 
   const data = rows.slice(headerIndex + 1);
   // Formula rows the sheet has prepared but nobody has filled in are not data.
   const filled = (r: unknown[]) =>
     ["date", "client", "location", "store", "media"].some((k) => String(r[at[k]!] ?? "").trim() !== "");
   const dataCount = data.filter(filled).length;
-  if (dataCount === 0) return { orders: [], errors: [], rejected: [], fileError: "The sheet has no order rows." };
-  if (dataCount > MAX_ROWS) return { orders: [], errors: [], rejected: [], fileError: `This file has ${dataCount} rows. The most it can take is ${MAX_ROWS}, so split it.` };
+  if (dataCount === 0) return { orders: [], held: [], errors: [], rejected: [], fileError: "The sheet has no order rows." };
+  if (dataCount > MAX_ROWS) return { orders: [], held: [], errors: [], rejected: [], fileError: `This file has ${dataCount} rows. The most it can take is ${MAX_ROWS}, so split it.` };
 
   data.forEach((r, idx) => {
     if (!filled(r)) return;
@@ -249,7 +254,10 @@ export function parseOrderTemplate(
         { kind: "LOCATION", name: location },
         { kind: "MEDIA", name: media },
       ]);
-      if (unknown.length) return rejected.push({ row: rowNo, missing: unknown });
+      if (unknown.length) {
+        rejected.push({ row: rowNo, missing: unknown });
+        gaps.set(clientKey, [...(gaps.get(clientKey) ?? []), ...unknown]);
+      }
     }
     // Matched case-insensitively, so the keys above still hold for the masters' spelling.
     const place = spell("LOCATION", location);
@@ -275,13 +283,18 @@ export function parseOrderTemplate(
     store.items.push({ media: mediaName, width_inches: w, height_inches: h, qty: q, rate, total_sft, amount: amountOf(total_sft, rate), ...(remark ?? {}) });
   });
 
-  const orders = [...clients.values()];
-  for (const o of orders) {
+  const all = [...clients.entries()];
+  for (const [, o] of all) {
     if (o.stores.length > MAX_STORES) {
       errors.push({ row: o.first_row, message: `${o.client_name} has ${o.stores.length} stores. An order can hold at most ${MAX_STORES}.` });
     }
   }
-  return { orders, errors: errors.sort((a, b) => a.row - b.row), rejected };
+  return {
+    orders: all.filter(([key]) => !gaps.has(key)).map(([, o]) => o),
+    held: all.filter(([key]) => gaps.has(key)).map(([key, o]) => ({ ...o, missing: missingFrom(emptyLookup(), gaps.get(key)!) })),
+    errors: errors.sort((a, b) => a.row - b.row),
+    rejected,
+  };
 }
 
 /** The pick-lists the downloaded template carries (D20). Built at each download, so new names appear. */
@@ -321,7 +334,7 @@ function withListChecks(book: Buffer, sheetPath: string, checks: ListCheck[]): B
       (c) =>
         `<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1"` +
         ` errorTitle="${xmlText(`Not in the ${c.what} list`)}"` +
-        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload will list it so you can ask the admin to add it.`)}"` +
+        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload keeps the order as a draft until the admin adds it.`)}"` +
         ` sqref="${c.sqref}"><formula1>${c.source}</formula1></dataValidation>`,
     )
     .join("");
@@ -355,7 +368,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     ["Total SFT = Width x Height x Qty / 144. Amount = Total SFT x Rate."],
     ["Each Client Name becomes one order. The first date on that client's rows is the order date."],
     ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
-    ["A name not in the list shows a warning, and you may keep it. The upload leaves that row out and lists the name, so you can ask the admin to add it."],
+    ["A name not in the list shows a warning, and you may keep it. The upload then keeps that client's whole order as a draft until the admin approves the name."],
     ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Other needs a Reason. A CSM's remark goes to the admin to confirm."],
     ["Rows with the same Store Name and Location are one store."],
     [`Limits: ${MAX_ROWS} rows per file, ${MAX_STORES} stores per order.`],

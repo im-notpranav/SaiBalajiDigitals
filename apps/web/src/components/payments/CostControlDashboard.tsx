@@ -1,186 +1,57 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, Inbox, Receipt, Search, Wallet } from "lucide-react";
+import { Download, Search } from "lucide-react";
+import { toast } from "sonner";
+import { format } from "date-fns";
+import { useTableTools } from "@/components/common/TableTools";
+import { exportRows } from "@/lib/export-rows";
 import { cn } from "@/lib/utils";
+import { ClientName } from "@/components/common/ClientName";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
-import { KpiCard } from "@/components/kpi/KpiCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  AgingBadge,
-  AgingLegend,
-  AttentionList,
-  DashboardGuide,
-  ScrollTable,
-  SectionHeading,
-  formatCurrency,
-  scrollToSection,
-  type AgingThresholds,
-  type AttentionItem,
-} from "@/components/dashboard/DashboardBits";
+import { AgingBadge, ScrollTable, formatCurrency, type AgingThresholds } from "@/components/dashboard/DashboardBits";
 import {
   PAYMENT_STATUS_LABELS,
+  expenseText,
   fetchPaymentDashboard,
   fetchPaymentRequests,
   formatRupees,
   nextStepFor,
-  roleLabel,
-  type OverdueItem,
   type PaymentRequest,
-  type TimerKind,
 } from "@/api/payments";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
-import { overdueText, workingDays } from "./PaymentTimers";
 
 /**
- * The Cost Control Manager's home (role review D6, 2026-12-11), in the same style as the other
- * dashboards: four money cards, what is overdue, and one table of what to do next. Each card
- * and each overdue line narrows that table instead of opening another page.
+ * The Cost Control Manager's home, cut down to one job (owner, 2026-12-22): four tiles say what
+ * is waiting, one table lists it. A tile or a button above the table picks what the table shows.
  */
 
 type ListParams = NonNullable<Parameters<typeof fetchPaymentRequests>[0]>;
-
-/** The lists the one table can show. The first is what waits on the Cost Control Manager. */
-type ListKey =
-  | "mine"
-  | "CCM_REVIEW"
-  | "PAYMENT_PENDING"
-  | "PAID"
-  | "paid_month"
-  | "overdue_mine"
-  | "overdue"
-  | "bills"
-  | "INFO_REQUESTED"
-  | "ADMIN_REVIEW"
-  | "CLOSED"
-  | "ended"
-  | "all";
+type ListKey = "mine" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "paid_month" | "all";
 
 interface ListDef {
-  /** In the "Show" picker. */
   label: string;
-  /** Above the table. */
-  heading: string;
-  description: string;
   empty: string;
   params: ListParams;
-  /** Narrows what the API returns, for lists it has no filter of its own for. */
-  pick?: (r: PaymentRequest) => boolean;
-  /** Longest wait first. Finished lists keep the newest first, as the API sends them. */
+  /** Longest wait first. The others keep the newest first, as the API sends them. */
   oldestFirst?: boolean;
 }
 
-const CCM = "COST_CONTROL_MANAGER";
-
 const LISTS: Record<ListKey, ListDef> = {
-  mine: {
-    label: "Waiting on you",
-    heading: "What's next",
-    description: "Everything waiting on you, the longest wait first. Click a row to open it.",
-    empty: "Nothing is waiting on you.",
-    params: { scope: "queue" },
-    oldestFirst: true,
-  },
-  CCM_REVIEW: {
-    label: "Waiting for your approval",
-    heading: "Waiting for your approval",
-    description: "Check each one, then approve it or send it back.",
-    empty: "Nothing is waiting for your approval.",
-    params: { status: "CCM_REVIEW" },
-    oldestFirst: true,
-  },
-  PAYMENT_PENDING: {
-    label: "Approved, to pay",
-    heading: "Approved, to pay",
-    description: "Approved requests whose money has not gone out yet.",
-    empty: "Nothing is waiting to be paid.",
-    params: { status: "PAYMENT_PENDING" },
-    oldestFirst: true,
-  },
-  PAID: {
-    label: "Paid, to close",
-    heading: "Paid, to close",
-    description: "Paid requests still open. Close each once its bill is in.",
-    empty: "Nothing paid is waiting to be closed.",
-    params: { status: "PAID" },
-    oldestFirst: true,
-  },
-  paid_month: {
-    label: "Paid this month",
-    heading: "Paid this month",
-    description: "Requests paid out since the 1st of this month, newest first.",
-    empty: "Nothing has been paid out this month.",
-    params: { paid: "month" },
-  },
-  overdue_mine: {
-    label: "Overdue on you",
-    heading: "Overdue on you",
-    description: "Waiting on you past the time limit, the longest wait first.",
-    empty: "Nothing waiting on you is overdue.",
-    params: { overdue: "1" },
-    pick: (r) => r.timers.some((t) => t.overdue && t.owner === CCM),
-    oldestFirst: true,
-  },
-  overdue: {
-    label: "Everything overdue",
-    heading: "Everything overdue",
-    description: "Every request past a time limit, whoever it is waiting on.",
-    empty: "Nothing is overdue.",
-    params: { overdue: "1" },
-    oldestFirst: true,
-  },
-  bills: {
-    label: "Bills missing too long",
-    heading: "Bills missing too long",
-    description: "A bill was promised and none is attached yet. These can't be closed until one is.",
-    empty: "No bill has been missing past the time limit.",
-    params: { overdue: "1" },
-    pick: (r) => r.timers.some((t) => t.overdue && t.kind === "BILL"),
-    oldestFirst: true,
-  },
-  INFO_REQUESTED: {
-    label: "Sent back for details",
-    heading: "Sent back for details",
-    description: "Returned to the requester. They come back to you once corrected.",
-    empty: "Nothing is with a requester for details.",
-    params: { status: "INFO_REQUESTED" },
-    oldestFirst: true,
-  },
-  ADMIN_REVIEW: {
-    label: "With the Admin",
-    heading: "With the Admin",
-    description: "Waiting for the Admin's approval before they reach you.",
-    empty: "Nothing is waiting for the Admin.",
-    params: { status: "ADMIN_REVIEW" },
-    oldestFirst: true,
-  },
-  CLOSED: {
-    label: "Closed",
-    heading: "Closed",
-    description: "Paid and closed, newest first.",
-    empty: "No request has been closed yet.",
-    params: { status: "CLOSED" },
-  },
-  ended: {
-    label: "Rejected or cancelled",
-    heading: "Rejected or cancelled",
-    description: "Requests that were turned down or withdrawn, newest first.",
-    empty: "No request has been rejected or cancelled.",
-    params: { status: "REJECTED,CANCELLED" },
-  },
-  all: {
-    label: "Every request",
-    heading: "Every request",
-    description: "All payment requests, newest first.",
-    empty: "No requests match.",
-    params: {},
-  },
+  mine: { label: "Waiting on You", empty: "Nothing is waiting on you.", params: { scope: "queue" }, oldestFirst: true },
+  CCM_REVIEW: { label: "To Approve", empty: "Nothing to approve.", params: { status: "CCM_REVIEW" }, oldestFirst: true },
+  PAYMENT_PENDING: { label: "To Pay", empty: "Nothing to pay.", params: { status: "PAYMENT_PENDING" }, oldestFirst: true },
+  PAID: { label: "To Close", empty: "Nothing to close.", params: { status: "PAID" }, oldestFirst: true },
+  overdue: { label: "Overdue", empty: "Nothing is overdue.", params: { overdue: "1" }, oldestFirst: true },
+  paid_month: { label: "Paid This Month", empty: "Nothing paid this month.", params: { paid: "month" } },
+  all: { label: "All Requests", empty: "No requests yet.", params: {} },
 };
 
-const LIST_ORDER = Object.keys(LISTS) as ListKey[];
+/** The lists with no tile of their own. */
+const BUTTONS: ListKey[] = ["mine", "paid_month", "all"];
 
 /** Links from elsewhere use ?status=<status>, ?overdue=1 or ?paid=month, as the old page did. */
 function listFromUrl(): ListKey {
@@ -189,8 +60,8 @@ function listFromUrl(): ListKey {
   if (search.get("overdue") === "1") return "overdue";
   if (search.get("paid") === "month") return "paid_month";
   const status = search.get("status");
-  if (status && status in PAYMENT_STATUS_LABELS && status in LISTS) return status as ListKey;
-  return "mine";
+  if (!status) return "mine";
+  return status in PAYMENT_STATUS_LABELS && status in LISTS ? (status as ListKey) : "all";
 }
 
 /** A request to open straight away, from ?open=<id> (notification and WhatsApp links land here). */
@@ -212,7 +83,6 @@ function clearOpenFromUrl() {
 
 /** The timer for the request's current step; the bill has its own. */
 const stepTimer = (r: PaymentRequest) => r.timers.find((t) => t.kind !== "BILL");
-const billTimer = (r: PaymentRequest) => r.timers.find((t) => t.kind === "BILL");
 
 function longestWaitFirst(rows: PaymentRequest[]) {
   return [...rows].sort((a, b) => {
@@ -225,30 +95,34 @@ function longestWaitFirst(rows: PaymentRequest[]) {
   });
 }
 
-/** What happens next, said to the Cost Control Manager rather than to the requester. */
+/** What the Cost Control Manager does next, in a word or two. */
 function nextStep(r: PaymentRequest): string {
   switch (r.status) {
     case "CCM_REVIEW":
-      return "Check it, then approve or send back";
+      return "Approve";
     case "PAYMENT_PENDING":
-      return "Pay it to the requester's UPI";
+      return "Pay";
     case "PAID":
-      return r.bill_missing ? "Waiting for the bill, then close it" : "Close it";
+      return r.expense.can_check ? "Check expenses" : r.bill_missing ? "Bill missing" : r.bill_details_required && !r.expense.accepted_at ? "Expenses awaited" : "Close";
     case "INFO_REQUESTED":
-      return "With the requester for details";
+      return "With requester";
+    case "CLOSED":
+    case "REJECTED":
+    case "CANCELLED":
+      return PAYMENT_STATUS_LABELS[r.status];
     default:
       return nextStepFor(r);
   }
 }
 
-/** Unique requests behind overdue timers of these kinds. */
-function countRequests(items: OverdueItem[], kinds: TimerKind[]) {
-  return new Set(items.filter((i) => kinds.includes(i.timer.kind)).map((i) => i.id)).size;
-}
+const acceptedText = (r: PaymentRequest) =>
+  r.approved_by ? "Yes" : r.status === "REJECTED" || r.status === "CANCELLED" ? "No" : "Waiting";
+/** Whether what was spent has been checked. */
+const auditText = (r: PaymentRequest) =>
+  r.expense.accepted_at ? "Checked" : r.expense.sent_at ? "To check" : r.status === "PAID" && r.bill_details_required ? "Not entered" : "";
 
 const SHOWN = 30;
-const TABLE_SECTION = "ccm-requests";
-const TH = "px-4 py-2.5 font-medium text-muted-foreground";
+const TH = "whitespace-nowrap px-3 py-2.5 font-medium text-muted-foreground";
 
 export function CostControlDashboard() {
   const [list, setList] = useState<ListKey>(listFromUrl);
@@ -271,13 +145,48 @@ export function CostControlDashboard() {
     queryKey: ["payment-requests", "cost-control", params],
     queryFn: () => fetchPaymentRequests(params),
   });
-
   const rows = useMemo(() => {
     const all = listQuery.data?.requests ?? [];
-    const picked = def.pick ? all.filter(def.pick) : all;
-    return def.oldestFirst ? longestWaitFirst(picked) : picked;
+    return def.oldestFirst ? longestWaitFirst(all) : all;
   }, [listQuery.data, def]);
-  const shown = showAll ? rows : rows.slice(0, SHOWN);
+  // The columns of the payment sheet the office kept by hand (owner, 2026-12-22).
+  const t = useTableTools(rows, {
+    Person: (r) => r.requester.name,
+    Company: (r) => r.order.client_name,
+    CSM: (r) => r.order.creator_name ?? "",
+    Through: (r) => r.bank?.short_name ?? "",
+    Accepted: acceptedText,
+    Details: (r) => (r.bill_details_required ? "Required" : "Not required"),
+    Status: nextStep,
+    "CCM Name": (r) => r.approved_by?.name ?? "",
+  });
+  const shown = showAll ? t.rows : t.rows.slice(0, SHOWN);
+  const saveExcel = () =>
+    exportRows(
+      `payment-requests-${format(new Date(), "yyyy-MM-dd")}.xlsx`,
+      "Payments",
+      t.rows.map((r, i) => ({
+        "S.No": i + 1,
+        Date: format(new Date(r.created_at), "dd-MM-yyyy"),
+        "Person Name": r.requester.name,
+        "Company Name": r.order.client_name,
+        "Store Name": r.store_names.join(", "),
+        "Work Details": expenseText(r),
+        "Order Number": r.order.order_no,
+        Through: r.bank?.short_name ?? "",
+        Amount: r.amount,
+        "UPI Number": r.upi_id,
+        CSM: r.order.creator_name ?? "",
+        Accepted: acceptedText(r),
+        Paid: r.paid_amount,
+        Expenses: r.expense.amount,
+        Balance: r.expense.balance,
+        "Require Details": r.bill_details_required ? "Yes" : "No",
+        Status: r.status === "CLOSED" ? "Closed" : PAYMENT_STATUS_LABELS[r.status],
+        "CCM Name": r.approved_by?.name ?? "",
+        Audit: auditText(r),
+      })),
+    ).catch(() => toast.error("Could not make the Excel file"));
 
   const threshold = dash?.threshold ?? listQuery.data?.threshold ?? 10;
   // Red once past the overdue limit, amber from half-way there.
@@ -286,260 +195,149 @@ export function CostControlDashboard() {
   const show = (key: ListKey) => {
     setList(key);
     setShowAll(false);
-    scrollToSection(TABLE_SECTION);
   };
 
-  const attention: AttentionItem[] = [];
-  if (dash) {
-    const items = dash.overdue.items;
-    const onYou = countRequests(items, ["CCM_REVIEW", "PAYMENT", "CLOSE"]);
-    const bills = countRequests(items, ["BILL"]);
-    const replies = countRequests(items, ["REPLY"]);
-    const steps: [TimerKind, string][] = [
-      ["CCM_REVIEW", "to approve"],
-      ["PAYMENT", "to pay"],
-      ["CLOSE", "to close"],
-    ];
-    const parts = steps
-      .map(([kind, what]) => ({ n: countRequests(items, [kind]), what }))
-      .filter((p) => p.n > 0)
-      .map((p) => `${p.n} ${p.what}`)
-      .join(", ");
-    if (onYou > 0) {
-      attention.push({
-        key: "overdue-mine",
-        tone: "danger",
-        title: `${onYou} ${onYou === 1 ? "request has" : "requests have"} waited on you over ${workingDays(threshold)}`,
-        detail: `${parts}. Sundays not counted.`,
-        cta: "See which",
-        onClick: () => show("overdue_mine"),
-      });
-    }
-    if (bills > 0) {
-      attention.push({
-        key: "bills",
-        tone: "warning",
-        title: `${bills} ${bills === 1 ? "bill has" : "bills have"} been missing over ${workingDays(threshold)}`,
-        detail: "The requester promised a bill and hasn't attached it. The request can't be closed without it.",
-        cta: "See which",
-        onClick: () => show("bills"),
-      });
-    }
-    if (replies > 0) {
-      attention.push({
-        key: "replies",
-        tone: "info",
-        title: `${replies} ${replies === 1 ? "requester hasn't" : "requesters haven't"} replied in over ${workingDays(threshold)}`,
-        detail: "Sent back for details and not corrected yet.",
-        cta: "See which",
-        onClick: () => show("INFO_REQUESTED"),
-      });
-    }
-  }
+  const tiles: { key: ListKey; count: number; sub: string; tone: string }[] = dash
+    ? [
+        { key: "CCM_REVIEW", count: dash.stages.CCM_REVIEW.count, sub: formatCurrency(dash.stages.CCM_REVIEW.amount), tone: "text-blue-600 dark:text-blue-400" },
+        { key: "PAYMENT_PENDING", count: dash.stages.PAYMENT_PENDING.count, sub: formatCurrency(dash.stages.PAYMENT_PENDING.amount), tone: "text-orange-600 dark:text-orange-400" },
+        { key: "PAID", count: dash.stages.PAID.count, sub: formatCurrency(dash.stages.PAID.amount), tone: "text-blue-600 dark:text-blue-400" },
+        { key: "overdue", count: new Set(dash.overdue.items.map((i) => i.id)).size, sub: `Over ${threshold} working days`, tone: "text-red-600 dark:text-red-400" },
+      ]
+    : [];
 
   return (
     <>
-      <PageHeader
-        title="Cost Control Dashboard"
-        description="Payment requests to approve, pay and close, and what went out this month."
-        crumbs={[{ label: "Dashboard" }]}
-      />
-
-      <DashboardGuide>
-        <p>
-          <strong>The four cards:</strong> the requests at each step that waits on you, and the money paid out this
-          month. Click a card to list those requests in the table below.
-        </p>
-        <p>
-          <strong>What&rsquo;s next:</strong> everything waiting on you, the longest wait first. Click a row to open the
-          request, then approve, pay or close it there. Use &ldquo;Show&rdquo; or the search box to find any other
-          request.
-        </p>
-        <p>
-          <strong>Waiting time</strong> counts working days, Sundays not counted. Past {workingDays(threshold)} a request
-          is overdue and shows in red.
-        </p>
-      </DashboardGuide>
+      <PageHeader title="Cost Control" description="Approve, pay and close payment requests." crumbs={[{ label: "Dashboard" }]} />
 
       {dashQuery.isLoading ? (
-        <LoadingState className="mb-6" label="Loading dashboard…" />
+        <LoadingState className="mb-4" label="Loading…" />
       ) : !dash ? (
-        <ErrorState
-          className="mb-6"
-          title="Couldn't load the dashboard"
-          error={dashQuery.error}
-          onRetry={() => dashQuery.refetch()}
-        />
+        <ErrorState className="mb-4" title="Couldn't load the totals" error={dashQuery.error} onRetry={() => dashQuery.refetch()} />
       ) : (
-        <>
-          <AttentionList items={attention} className="mb-6" />
-
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            <KpiCard
-              label="Waiting for your approval"
-              value={dash.stages.CCM_REVIEW.count}
-              icon={Inbox}
-              accent="primary"
-              hint={`${formatCurrency(dash.stages.CCM_REVIEW.amount)}${
-                dash.stages.CCM_REVIEW.overdue > 0 ? ` · ${dash.stages.CCM_REVIEW.overdue} overdue` : ""
-              }`}
-              cta="See which"
-              onClick={() => show("CCM_REVIEW")}
-            />
-            <KpiCard
-              label="Approved, to pay"
-              value={formatCurrency(dash.stages.PAYMENT_PENDING.amount)}
-              icon={Wallet}
-              accent="warning"
-              hint={`${dash.stages.PAYMENT_PENDING.count} ${dash.stages.PAYMENT_PENDING.count === 1 ? "request" : "requests"} to pay`}
-              cta="See which"
-              onClick={() => show("PAYMENT_PENDING")}
-            />
-            <KpiCard
-              label="Paid, to close"
-              value={dash.stages.PAID.count}
-              icon={Receipt}
-              accent="info"
-              hint={`${formatCurrency(dash.stages.PAID.amount)} paid out, not closed yet`}
-              cta="See which"
-              onClick={() => show("PAID")}
-            />
-            <KpiCard
-              label="Paid this month"
-              value={formatCurrency(dash.money.paid_this_month.amount)}
-              icon={Banknote}
-              accent="success"
-              hint={`${dash.money.paid_this_month.count} paid · last month ${formatCurrency(dash.money.paid_last_month.amount)}`}
-              cta="See which"
-              onClick={() => show("paid_month")}
-            />
-          </div>
-        </>
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tiles.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-pressed={list === t.key}
+              onClick={() => show(list === t.key ? "mine" : t.key)}
+              className={cn(
+                "rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                list === t.key && "border-primary ring-1 ring-primary",
+              )}
+            >
+              <span className="block text-sm font-medium">{LISTS[t.key].label}</span>
+              <span className={cn("mt-1 block text-2xl font-bold tabular-nums", t.tone)}>{t.count}</span>
+              <span className="block text-xs text-muted-foreground">{t.sub}</span>
+            </button>
+          ))}
+        </div>
       )}
 
-      <section id={TABLE_SECTION} className="mt-8 scroll-mt-20" aria-labelledby="ccm-table-heading">
-        <SectionHeading id="ccm-table-heading" title={def.heading} description={def.description} />
-        <div className="mb-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              aria-label="Search payment requests"
-              placeholder="Search by order, client, requester or purpose"
-              className="pl-9"
-            />
-          </div>
-          <Select
-            value={list}
-            onValueChange={(v) => {
-              setList(v as ListKey);
-              setShowAll(false);
-            }}
-          >
-            <SelectTrigger className="sm:w-60" aria-label="Show">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LIST_ORDER.map((key) => (
-                <SelectItem key={key} value={key}>
-                  {LISTS[key].label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {BUTTONS.map((key) => (
+          <Button key={key} size="sm" variant={list === key ? "default" : "outline"} aria-pressed={list === key} onClick={() => show(key)}>
+            {LISTS[key].label}
+          </Button>
+        ))}
+        {t.clearFilters}
+        <Button size="sm" variant="outline" className="sm:ml-auto" disabled={t.rows.length === 0} onClick={saveExcel}>
+          <Download className="mr-1.5 h-4 w-4" aria-hidden /> Excel
+        </Button>
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search payment requests" placeholder="Order, client or person" className="pl-9" />
         </div>
+      </div>
 
-        <div className="overflow-hidden rounded-xl border bg-card">
-          {listQuery.isLoading ? (
-            <LoadingState bare label="Loading requests…" />
-          ) : listQuery.error && !listQuery.data ? (
-            <ErrorState bare title="Couldn't load requests" error={listQuery.error} onRetry={() => listQuery.refetch()} />
-          ) : rows.length === 0 ? (
-            <p className="p-8 text-center text-sm text-muted-foreground">
-              {debouncedQ ? "No requests match that search." : def.empty}
-            </p>
-          ) : (
-            <>
-              <ScrollTable label={def.heading}>
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b bg-muted/30">
-                      <th scope="col" className={cn(TH, "text-left")}>Order</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Requested by</th>
-                      <th scope="col" className={cn(TH, "text-right")}>Amount</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Next step</th>
-                      <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
+      <section className="overflow-hidden rounded-xl border bg-card" aria-label={def.label}>
+        {listQuery.isLoading ? (
+          <LoadingState bare label="Loading requests…" />
+        ) : listQuery.error && !listQuery.data ? (
+          <ErrorState bare title="Couldn't load requests" error={listQuery.error} onRetry={() => listQuery.refetch()} />
+        ) : rows.length === 0 ? (
+          <p className="p-8 text-center text-sm text-muted-foreground">{debouncedQ ? "No requests match that search." : def.empty}</p>
+        ) : (
+          <>
+            <ScrollTable label={def.label}>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-blue-500/5 text-left">
+                    <th scope="col" className={TH}>S.No</th>
+                    <th scope="col" className={TH}>Date</th>
+                    <th scope="col" className={TH}>Person {t.filter("Person")}</th>
+                    <th scope="col" className={TH}>Company / Store {t.filter("Company")}</th>
+                    <th scope="col" className={TH}>Work details</th>
+                    <th scope="col" className={TH}>Order</th>
+                    <th scope="col" className={TH}>CSM {t.filter("CSM")}</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Amount</th>
+                    <th scope="col" className={TH}>UPI number</th>
+                    <th scope="col" className={TH}>Accepted {t.filter("Accepted")}</th>
+                    <th scope="col" className={TH}>Through {t.filter("Through")}</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Expenses</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Balance</th>
+                    <th scope="col" className={TH}>Details {t.filter("Details")}</th>
+                    <th scope="col" className={TH}>CCM name {t.filter("CCM Name")}</th>
+                    <th scope="col" className={TH}>Audit</th>
+                    <th scope="col" className={TH}>Next step {t.filter("Status")}</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.length === 0 && (
+                    <tr>
+                      <td colSpan={18} className="p-8 text-center text-muted-foreground">Nothing matches these filters.</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {shown.map((r) => {
-                      const step = stepTimer(r);
-                      const bill = billTimer(r);
-                      return (
-                        <tr
-                          key={r.id}
-                          tabIndex={0}
-                          aria-label={`Open request on ${r.order.order_no} from ${r.requester.name}, ${formatRupees(r.amount)}`}
-                          onClick={() => setOpenId(r.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setOpenId(r.id);
-                            }
-                          }}
-                          className={cn(
-                            "cursor-pointer border-b transition-colors last:border-0 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            r.overdue && "bg-destructive/5 hover:bg-destructive/10",
-                          )}
-                        >
-                          <td className="px-4 py-2.5">
-                            <div className={cn("whitespace-nowrap font-mono text-xs font-medium", overdueText(r.overdue))}>
-                              {r.order.order_no}
-                            </div>
-                            <div className="max-w-[14rem] truncate text-xs text-muted-foreground" title={r.order.client_name}>
-                              <ClientName name={r.order.client_name} />
-                            </div>
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <div className="whitespace-nowrap text-xs">{r.requester.name}</div>
-                            <div className="text-xs text-muted-foreground">{roleLabel(r.requester.role)}</div>
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs font-medium tabular-nums">
-                            {formatRupees(r.amount)}
-                          </td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <div>{nextStep(r)}</div>
-                            {bill && (
-                              <div className={cn("whitespace-nowrap", bill.overdue ? overdueText(true) : "text-muted-foreground")}>
-                                Bill missing · {workingDays(bill.days)}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            {step ? (
-                              <AgingBadge days={step.days} thresholds={aging} />
-                            ) : (
-                              <span className="text-xs text-muted-foreground">{PAYMENT_STATUS_LABELS[r.status]}</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </ScrollTable>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
-                <AgingLegend thresholds={aging} />
-                {rows.length > SHOWN && (
-                  <Button variant="ghost" size="sm" onClick={() => setShowAll((s) => !s)}>
-                    {showAll ? `Show the first ${SHOWN}` : `Show all ${rows.length}`}
-                  </Button>
-                )}
+                  )}
+                  {shown.map((r, i) => {
+                    const step = stepTimer(r);
+                    return (
+                      <tr key={r.id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-blue-500/5`}>
+                        <td className="px-3 py-2.5 tabular-nums text-muted-foreground">{i + 1}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-xs">{format(new Date(r.created_at), "dd MMM yyyy")}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-medium">{r.requester.name}</td>
+                        <td className="max-w-[14rem] px-3 py-2.5">
+                          <div className="truncate"><ClientName name={r.order.client_name} /></div>
+                          <div className="truncate text-xs text-muted-foreground" title={r.store_names.join(", ")}>{r.store_names.join(", ")}</div>
+                        </td>
+                        <td className="max-w-[14rem] truncate px-3 py-2.5" title={expenseText(r)}>{expenseText(r)}</td>
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            className="whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label={`Open request on ${r.order.order_no} from ${r.requester.name}, ${formatRupees(r.amount)}`}
+                          >
+                            {r.order.order_no}
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5">{r.order.creator_name ?? "–"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupees(r.amount)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">{r.upi_id}</td>
+                        <td className="px-3 py-2.5">{acceptedText(r)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5">{r.bank?.short_name ?? "–"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{r.expense.amount == null ? "–" : formatRupees(r.expense.amount)}</td>
+                        <td className={cn("whitespace-nowrap px-3 py-2.5 text-right tabular-nums", !!r.expense.balance && "font-semibold text-orange-600 dark:text-orange-400")}>{r.expense.balance == null ? "–" : formatRupees(r.expense.balance)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5">{r.bill_details_required ? "Required" : "Not required"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5">{r.approved_by?.name ?? "–"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5">{auditText(r) || "–"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-medium">{nextStep(r)}</td>
+                        <td className="px-3 py-2.5 text-right">{step ? <AgingBadge days={step.days} thresholds={aging} /> : <span className="text-muted-foreground">—</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </ScrollTable>
+            {t.rows.length > SHOWN && (
+              <div className="border-t px-4 py-2 text-right">
+                <Button variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)}>
+                  {showAll ? `Show the first ${SHOWN}` : `Show all ${t.rows.length}`}
+                </Button>
               </div>
-            </>
-          )}
-        </div>
+            )}
+          </>
+        )}
       </section>
 
       <PaymentRequestSheet

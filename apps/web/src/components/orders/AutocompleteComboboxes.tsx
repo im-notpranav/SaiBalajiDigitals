@@ -5,6 +5,7 @@ import { Check, ChevronsUpDown, ExternalLink, Loader2, Plus } from "lucide-react
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
+import { useShortClient } from "@/components/common/ClientName";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiErrorMessage } from "@/api/allocation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, detailsBody, emailBad, type Details } from "@/components/master-library/DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, emailBad, mediaProblem, type Details } from "@/components/master-library/DetailFields";
 import {
   MASTER_KIND_LABELS,
   REQUEST_SENT,
@@ -38,13 +39,18 @@ interface PickProps {
   id?: string;
   standard?: boolean;
   disabled?: boolean;
+  /** Keep a name just asked for in the box, for a form that can be saved as a draft. */
+  keepAsked?: boolean;
 }
 
 const pickKey = (kind: MasterKind, search: string) => ["master-pick", kind, search.trim().toLowerCase()] as const;
 
-function MasterCombobox({ standard, kind, value, onChange, className, id, disabled, placeholder }: PickProps & { kind: MasterKind; placeholder: string }) {
+function MasterCombobox({ keepAsked, standard, kind, value, onChange, className, id, disabled, placeholder }: PickProps & { kind: MasterKind; placeholder: string }) {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const short = useShortClient();
+  /** Clients read by short name in every list; the value picked is still the full name. */
+  const label = (name: string) => (kind === "CLIENT" ? short(name) : name);
   const isAdmin = user?.role === "ADMIN";
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -127,7 +133,7 @@ function MasterCombobox({ standard, kind, value, onChange, className, id, disabl
             }}
             className={cn("w-full justify-between px-3 font-normal", className)}
           >
-            <span className={cn("block flex-1 truncate text-left", !value && "text-muted-foreground")}>{value || placeholder}</span>
+            <span className={cn("block flex-1 truncate text-left", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
@@ -166,8 +172,8 @@ function MasterCombobox({ standard, kind, value, onChange, className, id, disabl
                   {shown.map((o: PickOption) => (
                     <CommandItem key={o.name} value={o.name} onSelect={() => pick(o.name)}>
                       <Check className={cn("mr-2 h-4 w-4 shrink-0", value === o.name ? "opacity-100" : "opacity-0")} />
-                      <span className="flex-1 truncate">{o.name}</span>
-                      {o.hint && <span className="ml-2 shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
+                      <span className="flex-1 truncate" title={o.name}>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</span>
+                      {o.hint && kind !== "CLIENT" && <span className="ml-2 shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
                     </CommandItem>
                   ))}
                 </CommandGroup>
@@ -195,6 +201,7 @@ function MasterCombobox({ standard, kind, value, onChange, className, id, disabl
           }
         }}
         onUseExisting={onChange}
+        onSent={keepAsked ? onChange : undefined}
       />
     </>
   );
@@ -272,15 +279,17 @@ export function RequestNameDialog({
     onError: (err) => toast.error(apiErrorMessage(err, "Could not send the request. Please try again.")),
   });
 
-  // A new client needs every detail (2026-12-14): the admin then only checks and approves.
-  const canSend = name.trim().length > 0 && !emailBad(details) && (kind !== "CLIENT" || clientDetailsOk(details, true)) && !send.isPending;
+  // A new client or location needs every detail: the admin then only checks and approves.
+  const missing = kind === "CLIENT" ? clientMissing(details) : kind === "LOCATION" ? locationMissing(locality, district, details) : [];
+  const canSend =
+    name.trim().length > 0 && !emailBad(details) && (kind !== "MEDIA" || !mediaProblem(details)) && missing.length === 0 && (kind !== "CLIENT" || clientDetailsOk(details, true)) && !send.isPending;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Request a {label.toLowerCase()}</DialogTitle>
-          <DialogDescription>Fill in what you know. The admin checks it and adds it to Master Library; you'll be told when it's added.</DialogDescription>
+          <DialogDescription>{kind === "MEDIA" ? "Fill in what you know." : "Fill in every detail."} The admin checks it and adds it to Master Library; you'll be told when it's added.</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"
@@ -306,25 +315,24 @@ export function RequestNameDialog({
           {kind === "LOCATION" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>BC / OBC</Label>
-                <Select value={locality || "UNSURE"} onValueChange={(v) => setLocality(v === "UNSURE" ? "" : (v as "LOCAL" | "NON_LOCAL"))}>
-                  <SelectTrigger aria-label="BC or OBC"><SelectValue /></SelectTrigger>
+                <Label>BC / OBC <span className="text-destructive">*</span></Label>
+                <Select value={locality} onValueChange={(v) => setLocality(v as "LOCAL" | "NON_LOCAL")}>
+                  <SelectTrigger aria-label="BC or OBC"><SelectValue placeholder="Pick one" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="LOCAL">BC (Base City)</SelectItem>
                     <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
-                    <SelectItem value="UNSURE">Not sure</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label htmlFor={`ask-${kind}-district`}>District</Label>
+                <Label htmlFor={`ask-${kind}-district`}>District <span className="text-destructive">*</span></Label>
                 <Input id={`ask-${kind}-district`} value={district} maxLength={100} onChange={(e) => setDistrict(e.target.value)} />
               </div>
             </div>
           )}
-          <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix={`ask-${kind}`} required={kind === "CLIENT"} />
-          {kind === "CLIENT" && clientMissing(details).length > 0 && (
-            <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
+          <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix={`ask-${kind}`} required={kind !== "MEDIA"} />
+          {missing.length > 0 && (
+            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.</p>
           )}
           <div className="grid gap-2">
             <Label htmlFor={`ask-${kind}-note`}>Note for the admin</Label>

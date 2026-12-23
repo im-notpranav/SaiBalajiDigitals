@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -44,6 +44,7 @@ export function ChangeQueue() {
     for (const r of all) m.set(r.label, (m.get(r.label) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [all]);
+  const short = useShortClient();
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return all.filter(
@@ -52,6 +53,7 @@ export function ChangeQueue() {
         (!needle ||
           r.order.order_no.toLowerCase().includes(needle) ||
           r.order.client_name.toLowerCase().includes(needle) ||
+          short(r.order.client_name).toLowerCase().includes(needle) ||
           (r.requester?.name ?? "").toLowerCase().includes(needle)),
     );
   }, [all, kind, q]);
@@ -201,7 +203,7 @@ export function ChangeQueue() {
                     {r.decision_note && ` · ${r.decision_note}`}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 sm:flex-col sm:items-stretch">
+                <div data-actions={canDecide && r.status === "PENDING" ? "" : undefined} className="flex items-center gap-2 sm:flex-col sm:items-stretch">
                   {canDecide && r.status === "PENDING" && (
                     <>
                       <Button size="sm" onClick={() => setDeciding({ row: r, action: "approve" })}>

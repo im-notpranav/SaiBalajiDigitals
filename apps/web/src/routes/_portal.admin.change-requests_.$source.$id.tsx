@@ -1,3 +1,4 @@
+import { useShortClient } from "@/components/common/ClientName";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -186,6 +187,7 @@ function buildCompare(row: QueueRow, order: any, other: any | null) {
 /* ------------------------------------------------------------------ the page */
 
 function ComparePage() {
+  const short = useShortClient();
   const { source, id } = Route.useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -215,7 +217,7 @@ function ComparePage() {
     <>
       <PageHeader
         title={`${row.label} · ${row.order.order_no}`}
-        description={`${row.order.client_name} · asked by ${row.requester?.name ?? "—"} on ${format(new Date(row.created_at), "dd MMM yyyy, h:mm a")}`}
+        description={`${short(row.order.client_name)} · asked by ${row.requester?.name ?? "—"} on ${format(new Date(row.created_at), "dd MMM yyyy, h:mm a")}`}
         crumbs={[{ label: "Orders" }, { label: "Change Requests", to: "/admin/change-requests" }, { label: row.order.order_no }]}
         actions={
           <>
@@ -252,7 +254,7 @@ function ComparePage() {
               <CsmTag id={row.order.created_by} name={row.order.creator_name} compact />
               {model.clientAfter && (
                 <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">
-                  Client {row.order.client_name} <ArrowRight className="h-3 w-3" aria-hidden /> {model.clientAfter}
+                  Client {short(row.order.client_name)} <ArrowRight className="h-3 w-3" aria-hidden /> {short(model.clientAfter)}
                 </span>
               )}
             </div>
@@ -335,7 +337,7 @@ function ComparePage() {
               )}
             </div>
             {canDecide && (
-              <div className="grid grid-cols-2 gap-2 border-t bg-muted/20 p-3">
+              <div data-actions="" className="grid grid-cols-2 gap-2 border-t bg-muted/20 p-3">
                 <Button variant="outline" onClick={() => setDeciding("reject")}>
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>

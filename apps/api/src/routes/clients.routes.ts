@@ -10,7 +10,7 @@ router.use(authenticate);
 // client's own login, which must not see other clients' names.
 router.get(
   "/short-names",
-  authorize(...OMS_ROLES, ...FIELD_ROLES, "COST_CONTROL_MANAGER", "OPERATIONS_HEAD"),
+  authorize(...OMS_ROLES, ...FIELD_ROLES, "COST_CONTROL_MANAGER", "OPERATIONS_HEAD", "DESIGNER"),
   cacheResponse(5 * 60_000, "role"),
   clientShortNames,
 );

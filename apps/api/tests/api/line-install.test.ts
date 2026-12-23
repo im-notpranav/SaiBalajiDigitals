@@ -62,6 +62,37 @@ describe("installing line by line", () => {
     expect((await as(accounts).put(`/api/orders/${order.id}/items/${item.id}/install`)).status).toBe(403);
   });
 
+  it("installs several stores together and leaves the ones still being printed", async () => {
+    const { order, store } = await makeOrder(csm);
+    const more = await Promise.all(
+      [2, 3].map((s_no) =>
+        prisma.orderStore.create({
+          data: {
+            order_id: order.id, s_no, store_name: uniq("Bulk "), location: "Hyderabad",
+            items: { create: { order: { connect: { id: order.id } }, s_no: 1, media: "Flex", width_inches: 12, height_inches: 12, qty: 1, total_sft: 1, rate: 500, amount: 500 } },
+          } as never,
+          include: { items: true },
+        }),
+      ),
+    );
+    const operator = await makeUser("PRODUCTION");
+    await prisma.orderItemAssignment.create({ data: { order_item_id: (more[1] as any).items[0].id, user_id: operator.id } });
+    const ids = [store.id, ...more.map((s) => s.id)];
+    const put = (u: typeof csm, store_ids: number[]) => as(u).put(`/api/orders/${order.id}/stores/install`).send({ store_ids });
+
+    expect((await put(otherCsm, ids)).status).toBe(403);
+    expect((await put(csm, [])).status).toBe(400);
+    expect((await put(csm, [store.id, 999999])).status).toBe(409);
+    expect((await storeOf(store.id)).installed_at).toBeNull();
+
+    const res = await put(csm, ids);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ installed: 2, status: "Active", skipped: [{ store_id: more[1]!.id }] });
+
+    await prisma.orderItem.updateMany({ where: { order_store_id: more[1]!.id }, data: { production_completed: true } });
+    expect((await put(pm, ids)).body).toMatchObject({ installed: 1, status: "Installed" });
+  });
+
   it("marks every line when the whole store is marked, by the Production Manager too", async () => {
     const { order, store } = await makeOrder(csm);
     await secondLine(order.id, store.id);

@@ -85,7 +85,7 @@ export async function fetchOverdueBills() {
 
 
 // ---------------------------------------------------------------------------
-// Accountant: Request Bill and Requested Bills (change list 2026-12-20 H)
+// Accountant: Pending Invoicing and Receivables (change list 2026-12-20 H, renamed 2026-12-22)
 // ---------------------------------------------------------------------------
 
 /** An order with installed work not yet on a bill. */

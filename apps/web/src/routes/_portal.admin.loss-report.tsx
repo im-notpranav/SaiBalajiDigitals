@@ -1,3 +1,5 @@
+import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
@@ -37,6 +39,12 @@ function LossReportPage() {
     e.preventDefault();
     setQueryDates({ start: startDate, end: endDate });
   };
+
+  const t = useTableTools<any>(
+    data?.items,
+    { Client: (i) => i.order?.client_name ?? "", Media: (i) => i.media ?? "", Remark: (i) => (i.remarks ? remarkLabel(i.remarks) : "") },
+    { more: (i) => `${i.order?.order_no ?? ""} ${i.remarks_other_text ?? ""}`, placeholder: "Search order, client, media or remark" },
+  );
 
   const totalLoss = useMemo(() => {
     if (!data?.items) return 0;
@@ -95,22 +103,24 @@ function LossReportPage() {
             <section className="lg:col-span-2 surface-panel p-0 overflow-hidden">
               <div className="p-6 border-b">
                 <h3 className="text-sm font-semibold uppercase tracking-wider">Itemized Loss</h3>
+                <div className="mt-3">{t.bar}</div>
               </div>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Order</TableHead>
-                    <TableHead>Media</TableHead>
-                    <TableHead>Remark</TableHead>
+                    <TableHead>Order{t.filter("Client")}</TableHead>
+                    <TableHead>Media{t.filter("Media")}</TableHead>
+                    <TableHead>Remark{t.filter("Remark")}</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data?.items?.map((item: any) => (
+                  {t.rows.length === 0 && <NoMatch cols={4} />}
+                  {t.rows.map((item: any) => (
                     <TableRow key={item.id} {...rowLink(orderLink(item.order_id))}>
                       <TableCell className="font-medium">
                         {item.order?.order_no || "Unknown"}
-                        <div className="text-xs text-muted-foreground font-normal mt-0.5">{item.order?.client_name}</div>
+                        <div className="text-xs text-muted-foreground font-normal mt-0.5"><ClientName name={item.order?.client_name} /></div>
                       </TableCell>
                       <TableCell>
                         {item.media}
@@ -172,6 +182,11 @@ function LossReportPage() {
 function AdjustmentsSection({ data }: { data: any }) {
   const rowLink = useRowLink();
   const rows: any[] = data.adjustments ?? [];
+  const t = useTableTools<any>(
+    rows,
+    { Client: (a) => a.order?.client_name ?? "", What: (a) => a.description ?? "", Type: (a) => remarkLabel(a.type) },
+    { more: (a) => `${a.order?.order_no ?? ""} ${a.reason ?? ""}`, placeholder: "Search order, client or reason" },
+  );
   const byType = Object.entries((data.adjustments_by_type ?? {}) as Record<string, { count: number; amount: number }>);
   const net = Number(data.net_adjustment ?? 0);
   const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${inr(Math.abs(n))}`;
@@ -181,22 +196,24 @@ function AdjustmentsSection({ data }: { data: any }) {
         <div className="p-6 border-b">
           <h3 className="text-sm font-semibold uppercase tracking-wider">Adjustments</h3>
           <p className="mt-1 text-xs text-muted-foreground">Revised, Extra Amount and Less Amount. Not part of the loss total.</p>
+          <div className="mt-3">{t.bar}</div>
         </div>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Order</TableHead>
-              <TableHead>What</TableHead>
-              <TableHead>Type</TableHead>
+              <TableHead>Order{t.filter("Client")}</TableHead>
+              <TableHead>What{t.filter("What")}</TableHead>
+              <TableHead>Type{t.filter("Type")}</TableHead>
               <TableHead className="text-right">Effect</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((a) => (
+            {t.rows.length === 0 && <NoMatch cols={4} />}
+            {t.rows.map((a) => (
               <TableRow key={a.key} {...rowLink(orderLink(a.order_id))}>
                 <TableCell className="font-medium">
                   {a.order?.order_no || "Unknown"}
-                  <div className="text-xs text-muted-foreground font-normal mt-0.5">{a.order?.client_name}</div>
+                  <div className="text-xs text-muted-foreground font-normal mt-0.5"><ClientName name={a.order?.client_name} /></div>
                 </TableCell>
                 <TableCell>
                   <div className="text-sm">{a.description}</div>

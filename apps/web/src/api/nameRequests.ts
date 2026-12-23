@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { apiFetch } from "./client";
 import type { AreaLocality } from "./allocation";
-import type { BulkPreview } from "./orders";
+import type { BulkOrder, BulkPreview } from "./orders";
 import { friendlyError } from "@/lib/friendly-error";
 
 /**
@@ -132,8 +132,10 @@ export interface MissingNameGroup extends MissingName {
   rows: number[];
 }
 
-/** The upload preview, with the rows the server left out because a name is not in Master Library. */
+/** The upload preview, with the rows that name something not in Master Library. */
 export interface CheckedBulkPreview extends BulkPreview {
+  /** Clients with such a name: the whole order waits as a draft (2026-12-22). */
+  held?: (BulkOrder & { missing: MissingName[] })[];
   rejected_rows?: RejectedRow[];
   rejected_count?: number;
   missing_names?: MissingNameGroup[];

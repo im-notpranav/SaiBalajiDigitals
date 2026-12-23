@@ -608,6 +608,12 @@ async function combineOrders(target: OrderForRequest, other: OrderForRequest, ad
     await tx.paymentRequest.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.orderNote.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.paymentFollowUp.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    // Money received before any bill goes with the work. An open bill request is asked for again.
+    await tx.orderPayment.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    await tx.billRequest.updateMany({
+      where: { order_id: other.id, status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } },
+      data: { status: "CANCELLED", decided_at: new Date(), return_reason: `Order merged into ${target.order_no}` },
+    });
     await tx.changeRequest.updateMany({
       where: { order_id: other.id, status: "PENDING" },
       data: { status: "CANCELLED", decided_at: new Date(), decision_note: `Order merged into ${target.order_no}` },

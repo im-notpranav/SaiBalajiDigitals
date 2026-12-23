@@ -1,3 +1,5 @@
+import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -32,6 +34,12 @@ function OverduePage() {
     queryKey: ["overdue-report", threshold],
     queryFn: () => fetchOverdueReport(threshold),
   });
+
+  const t = useTableTools(
+    data?.orders,
+    { Client: (o) => o.client_name, "Stuck at": (o) => o.stage, Days: (o) => `${o.days_in_stage} ${o.days_in_stage === 1 ? "day" : "days"}` },
+    { more: (o) => o.order_no, placeholder: "Search order, client or stage" },
+  );
 
   const apply = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,22 +87,24 @@ function OverduePage() {
                 <h3 className="text-sm font-semibold uppercase tracking-wider">Stuck Orders</h3>
                 <span className="text-xs text-muted-foreground">{data?.count} overdue</span>
               </div>
+              <div className="border-b p-3">{t.bar}</div>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Order</TableHead>
-                    <TableHead>Stuck At</TableHead>
-                    <TableHead className="text-right">Days</TableHead>
+                    <TableHead>Order{t.filter("Client")}</TableHead>
+                    <TableHead>Stuck At{t.filter("Stuck at")}</TableHead>
+                    <TableHead className="text-right">Days{t.filter("Days")}</TableHead>
                     <TableHead className="text-right">Value</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data?.orders.map((o) => (
+                  {t.rows.length === 0 && <NoMatch cols={5} />}
+                  {t.rows.map((o) => (
                     <TableRow key={o.id} {...rowLink({ to: "/admin/orders/$id", params: { id: String(o.id) } })}>
                       <TableCell className="font-medium">
                         {o.order_no}
-                        <div className="text-xs text-muted-foreground font-normal mt-0.5">{o.client_name}</div>
+                        <div className="text-xs text-muted-foreground font-normal mt-0.5"><ClientName name={o.client_name} /></div>
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col gap-1">

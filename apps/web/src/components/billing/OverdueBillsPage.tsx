@@ -1,3 +1,5 @@
+import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -27,6 +29,18 @@ export function OverdueBillsPage({
   orderPath?: "/accountant/billing/$id" | "/admin/orders/$id";
 }) {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["billing-overdue"], queryFn: fetchOverdueBills });
+  const t = useTableTools(
+    data?.bills,
+    {
+      CSM: (b) => b.csm_name ?? "",
+      Client: (b) => b.client_name,
+      Invoice: (b) => b.invoice_no,
+      "Billed on": (b) => format(new Date(b.billing_date), "dd MMM yyyy"),
+      Due: (b) => format(new Date(b.due_date), "dd MMM yyyy"),
+      "Past due": (b) => `${b.days_overdue} ${b.days_overdue === 1 ? "day" : "days"}`,
+    },
+    { more: (b) => `${b.order_no} ${b.outstanding}`, placeholder: "Search order, client, CSM or invoice" },
+  );
 
   return (
     <>
@@ -54,21 +68,23 @@ export function OverdueBillsPage({
           ) : (
             <div className="mt-8 grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
               <div className="overflow-hidden rounded-xl border">
+                <div className="border-b p-3">{t.bar}</div>
                 <ScrollTable label="Overdue bills">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-red-500/5">
-                        <th scope="col" className={cn(TH, "text-left")}>Order</th>
-                        <th scope="col" className={cn(TH, "text-left")}>Client</th>
-                        <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
-                        <th scope="col" className={cn(TH, "text-right")}>Billed on</th>
-                        <th scope="col" className={cn(TH, "text-right")}>Due</th>
+                        <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("CSM")}</th>
+                        <th scope="col" className={cn(TH, "text-left")}>Client{t.filter("Client")}</th>
+                        <th scope="col" className={cn(TH, "text-left")}>Invoice{t.filter("Invoice")}</th>
+                        <th scope="col" className={cn(TH, "text-right")}>Billed on{t.filter("Billed on")}</th>
+                        <th scope="col" className={cn(TH, "text-right")}>Due{t.filter("Due")}</th>
                         <th scope="col" className={cn(TH, "text-right")}>Outstanding</th>
-                        <th scope="col" className={cn(TH, "text-right")}>Past due</th>
+                        <th scope="col" className={cn(TH, "text-right")}>Past due{t.filter("Past due")}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.bills.map((b) => (
+                      {t.rows.length === 0 && <NoMatch cols={7} />}
+                      {t.rows.map((b) => (
                         <LinkRow
                           key={b.invoice_id}
                           to={orderPath}
@@ -86,7 +102,7 @@ export function OverdueBillsPage({
                             <span className="block text-[11px] text-muted-foreground">{b.csm_name}</span>
                           </td>
                           <td className="px-4 py-2.5 text-xs">
-                            {b.client_name}
+                            <ClientName name={b.client_name} />
                             <span className="block text-[11px] text-muted-foreground">{b.credit_days} credit days</span>
                           </td>
                           <td className="px-4 py-2.5 text-xs text-muted-foreground">{b.invoice_no}</td>
@@ -120,7 +136,7 @@ export function OverdueBillsPage({
                   {data.clients.map((c) => (
                     <li key={c.client_name} className="flex items-center justify-between gap-3 border-b px-4 py-2.5 text-sm last:border-0">
                       <span className="min-w-0">
-                        <span className="block truncate font-medium">{c.client_name}</span>
+                        <span className="block truncate font-medium"><ClientName name={c.client_name} /></span>
                         <span className="block text-[11px] text-muted-foreground">
                           {c.bills} bill{c.bills === 1 ? "" : "s"}, oldest {c.oldest_days} day{c.oldest_days === 1 ? "" : "s"} past due
                         </span>

@@ -394,7 +394,7 @@ describe("rate cards", () => {
     expect(preview.status).toBe(200);
     expect(preview.body.row_count).toBe(1);
     expect(preview.body.error_count).toBe(2);
-    expect(preview.body.clients).toEqual([{ client, rows: 1, replaces: 1 }]);
+    expect(preview.body.clients).toEqual([{ client, rows: 1, replaces: 1, waits: 0 }]);
     // Problems: nothing is applied.
     expect((await upload(admin, file)).status).toBe(400);
     expect(await prisma.rateCard.count({ where: { client: { name: client } } })).toBe(1);

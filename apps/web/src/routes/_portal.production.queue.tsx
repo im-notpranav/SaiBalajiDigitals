@@ -1,13 +1,30 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import {
+  AgeBadge,
+  AssignedAt,
+  NO_FILTERS,
+  WorkFilterBar,
+  ageMatches,
+  anyFilter,
+  assignedAt,
+  isMineDone,
+  lateEdge,
+  orderAssignedAt,
+  orderMatches,
+  useMyOrders,
+  whoMatches,
+} from "@/components/production/my-work";
+import { useAuth } from "@/lib/auth-store";
 import { CsmTag } from "@/components/orders/CsmTag";
+import { DesignPath } from "@/components/production/DesignPath";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchOrders, completeOrderItem, returnOrderItem } from "@/api/orders";
+import { completeOrderItem, returnOrderItem } from "@/api/orders";
 import { CheckCircle2, CornerUpLeft, Flag, Loader2, Undo2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -23,6 +40,8 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import type { Order, OrderItem } from "@sb-oms/shared-types";
 import { storeLabel, storeSubLabel } from "@/lib/stores";
+import { format } from "date-fns";
+import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/friendly-error";
 
 type QueueFilter = "all" | "todo" | "flagged" | "done";
@@ -47,10 +66,10 @@ function ProductionQueue() {
   const { filter = "all" } = Route.useSearch();
   const navigate = Route.useNavigate();
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["orders", "Active"],
-    queryFn: () => fetchOrders({ status: "Active" }),
-  });
+  const { data, isLoading, error, refetch } = useMyOrders();
+  const { user } = useAuth();
+  const short = useShortClient();
+  const [filters, setFilters] = useState(NO_FILTERS);
 
   const completeMutation = useMutation({
     mutationFn: ({ orderId, itemId, done }: { orderId: number; itemId: number; done: boolean }) =>
@@ -66,10 +85,11 @@ function ProductionQueue() {
   /** The item being sent back, while its reason is typed. */
   const [returning, setReturning] = useState<{ order: Order; item: OrderItem } | null>(null);
 
-  const orders: Order[] = data?.orders ?? [];
-  const totalItems = orders.reduce((n, o) => n + (o.items?.length ?? 0), 0);
-  // "Mine" is my own assignment on the item, which may differ from the item's overall completion.
-  const isMineDone = (item: OrderItem) => item.my_assignment_completed ?? item.production_completed ?? false;
+  const everyOrder: Order[] = data ?? [];
+  const orders = everyOrder
+    .filter((o) => orderMatches(o, filters.q, short) && ageMatches(filters.age, o.date) && whoMatches(filters, o))
+    .map((o) => (filters.media === "all" ? o : { ...o, items: (o.items ?? []).filter((i) => i.media === filters.media) }));
+  const totalItems = everyOrder.reduce((n, o) => n + (o.items?.length ?? 0), 0);
   const shows = (item: OrderItem) =>
     filter === "all" ||
     (filter === "todo" && !isMineDone(item)) ||
@@ -149,7 +169,8 @@ function ProductionQueue() {
         description="Your items. Mark each complete when done."
         crumbs={[{ label: "Production", to: "/production/dashboard" }, { label: "Queue" }]}
       />
-      <MachineQueuePanel />
+      <WorkFilterBar value={filters} onChange={setFilters} orders={everyOrder} />
+      <MachineQueuePanel filters={filters} />
       <SendBackDialog target={returning} onClose={() => setReturning(null)} />
 
       {totalItems > 0 && (
@@ -179,7 +200,7 @@ function ProductionQueue() {
       ) : shownItems === 0 ? (
         <EmptyState
           icon={CheckCircle2}
-          title={QUEUE_FILTERS.find((f) => f.key === filter)!.empty}
+          title={totalItems > 0 && anyFilter(filters) ? "No item matches your search and filters" : QUEUE_FILTERS.find((f) => f.key === filter)!.empty}
         />
       ) : (
         <div className="space-y-6">
@@ -190,7 +211,7 @@ function ProductionQueue() {
             const done = allItems.filter(isMineDone).length;
 
             return (
-              <section key={order.id} className="surface-panel p-0 overflow-hidden">
+              <section key={order.id} className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:p-5">
                   <div>
                     <h3 className="font-semibold">
@@ -206,8 +227,11 @@ function ProductionQueue() {
                     <p className="mt-0.5 text-sm text-muted-foreground">
                       <ClientName name={order.client_name} /> · {storeLabel(order as any)}{storeSubLabel(order as any) ? ` (${storeSubLabel(order as any)})` : ""}
                     </p>
+                    <AssignedAt at={orderAssignedAt(order, user?.id)} className="mt-1" />
+                    <DesignPath path={order.design_path} className="mt-2" />
                   </div>
-                  <div className="text-right text-xs">
+                  <div className="grid justify-items-end gap-1 text-right text-xs">
+                    {done < allItems.length && <AgeBadge date={order.date} />}
                     <div className="uppercase tracking-wider text-muted-foreground">My items</div>
                     <div className="font-semibold">{done} of {allItems.length} complete</div>
                   </div>
@@ -223,6 +247,7 @@ function ProductionQueue() {
                         <div className="text-xs text-muted-foreground tabular-nums">
                           {item.width_inches} x {item.height_inches} in · Qty {item.qty} · {(item.total_sft || 0).toFixed(2)} sft
                         </div>
+                        <AssignedAt at={assignedAt(item, user?.id)} />
                         {flagFor(item)}
                       </div>
                       <div className="flex justify-end [&>button]:h-11 [&>button]:w-full">{actionFor(order, item)}</div>
@@ -238,6 +263,7 @@ function ProductionQueue() {
                         <TableHead className="text-right">Size (in)</TableHead>
                         <TableHead className="text-right">Qty</TableHead>
                         <TableHead className="text-right">Total Sft</TableHead>
+                        <TableHead>Assigned</TableHead>
                         <TableHead className="text-right w-44">Action</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -252,6 +278,9 @@ function ProductionQueue() {
                           <TableCell className="text-right">{item.width_inches} x {item.height_inches}</TableCell>
                           <TableCell className="text-right">{item.qty}</TableCell>
                           <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                            {assignedAt(item, user?.id) ? format(new Date(assignedAt(item, user?.id)!), "dd MMM yyyy, h:mm a") : "—"}
+                          </TableCell>
                           <TableCell className="text-right">
                             {actionFor(order, item)}
                           </TableCell>

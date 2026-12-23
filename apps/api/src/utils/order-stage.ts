@@ -1,4 +1,5 @@
 import { rollupOrder } from "./order-derive";
+import { givenLines } from "./given-lines";
 /**
  * Turnaround (TAT) helpers — derive an order's current pipeline stage and how long
  * it has been sitting there. "Overdue" (Phase 6) means stuck at the current stage
@@ -88,8 +89,7 @@ export function currentStage(order: any): StageInfo | null {
   const status = order.status;
   if (status === "PaymentReceived" || status === "Completed") return null;
 
-  const items = order.items ?? [];
-  const assignedItems = items.filter((i: any) => (i.assignments?.length ?? 0) > 0);
+  const assignedItems: any[] = givenLines(order);
   const hasProduction = assignedItems.length > 0;
 
   // The milestone dates are rolled up from the order's stores and invoices.
@@ -117,8 +117,7 @@ export function currentStage(order: any): StageInfo | null {
     } else {
       stage = "In production";
       const times = assignedItems
-        .flatMap((i: any) => i.assignments ?? [])
-        .map((a: any) => a.assigned_at)
+        .flatMap((i: any) => [i.machine_assigned_at, ...(i.assignments ?? []).map((a: any) => a.assigned_at)])
         .filter(Boolean)
         .map((d: any) => new Date(d).getTime());
       since = times.length ? new Date(Math.max(...times)) : order.created_at;

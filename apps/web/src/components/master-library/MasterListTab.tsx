@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TableStateRow, errorText } from "@/components/layout/PageStates";
 import { cn } from "@/lib/utils";
+import { inr } from "@/lib/format";
 import {
   KIND_LABELS,
   fetchMasterEntries,
@@ -24,6 +25,7 @@ import { ArchivedBadge, FilterPill, LocalityBadge, ReviewBadge, SearchBox, Skele
 import { useAuth } from "@/lib/auth-store";
 import { fetchMachines } from "@/api/machines";
 import { isNamedCsm } from "@/lib/client-owner";
+import { rowOpen } from "@/hooks/useRowLink";
 
 export const entriesQuery = (kind: MasterKind) => ({
   queryKey: masterKeys.entries(kind),
@@ -194,7 +196,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const isLocation = kind === "LOCATION";
   const isClient = kind === "CLIENT";
   const isMedia = kind === "MEDIA";
-  const cols = isClient ? 6 : isLocation ? 6 : 4;
+  const cols = isClient ? 6 : isLocation ? 6 : 6;
 
   return (
     <>
@@ -298,6 +300,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isClient && <TableHead className="hidden md:table-cell">CSM</TableHead>}
               {isClient && <TableHead className="hidden md:table-cell">Contact</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">Default machine</TableHead>}
+              {isMedia && <TableHead className="hidden sm:table-cell">HSN code</TableHead>}
+              {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate</TableHead>}
               {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">District</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">State</TableHead>}
@@ -321,7 +325,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               />
             ) : (
               rows.slice(0, limit).map((e) => (
-                <TableRow key={e.id} className={cn(!e.is_active && "text-muted-foreground")}>
+                <TableRow key={e.id} {...(canEdit ? rowOpen(() => setEditing(e)) : { className: cn(!e.is_active && "text-muted-foreground") })}>
                   <TableCell className="py-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium text-foreground">{e.name}</span>
@@ -374,6 +378,12 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   {isMedia && (
                     <TableCell className="hidden sm:table-cell">
                       {e.default_machine_id ? machineName.get(e.default_machine_id) ?? "—" : <span className="text-muted-foreground">—</span>}
+                    </TableCell>
+                  )}
+                  {isMedia && <TableCell className="hidden font-mono text-xs sm:table-cell">{e.hsn_code || <span className="text-muted-foreground">—</span>}</TableCell>}
+                  {isMedia && (
+                    <TableCell className="hidden text-right tabular-nums sm:table-cell">
+                      {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? inr(e.standard_rate) : <span className="text-muted-foreground">—</span>}
                     </TableCell>
                   )}
                   {isLocation && (

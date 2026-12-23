@@ -8,6 +8,7 @@ export const roleHome: Record<UserRole, string> = {
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   ACCOUNTS: "/accountant/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
+  DESIGNER: "/designer/dashboard",
   OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
@@ -83,6 +84,7 @@ export const ROLES: { value: string; label: string; description: string }[] = [
   { value: "ADMIN", label: "Administrator", description: "Full access" },
   { value: "CSM", label: "Client Service Manager", description: "Creates and manages their own orders" },
   { value: "COST_CONTROL_MANAGER", label: "Cost Control Manager", description: "Reviews, pays and closes payment requests" },
+  { value: "DESIGNER", label: "Designer", description: "Sees every order without money and sets where its design files are" },
   { value: "DRIVER", label: "Driver", description: "Field staff: sees own jobs and vehicle trips" },
   { value: "HELPER", label: "Helper", description: "Field staff (Sub-Paster / Ast. Paster): sees own jobs" },
   { value: "PRODUCTION", label: "Operator", description: "Runs a machine and completes the line items given to them" },
@@ -90,7 +92,7 @@ export const ROLES: { value: string; label: string; description: string }[] = [
   { value: "PASTER", label: "Paster", description: "Field staff: sees own jobs" },
   // Renamed 2026-12-11 (labels only, enum keys unchanged): PRODUCTION_MANAGER was "Production
   // Manager", OPERATION_MANAGER was "Operation Manager".
-  { value: "PRODUCTION_MANAGER", label: "Production Executive", description: "Assigns line items to operators" },
+  { value: "PRODUCTION_MANAGER", label: "Production Executive", description: "Assigns line items to machines" },
   { value: "OPERATION_MANAGER", label: "Production Manager", description: "Oversees orders from production to installation; runs field staff and work allocation" },
 ];
 

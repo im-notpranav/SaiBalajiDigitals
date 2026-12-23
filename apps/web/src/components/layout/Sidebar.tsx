@@ -17,13 +17,16 @@ import {
   PlusCircle,
   ClipboardList,
   Bell,
+  UserCheck,
   UserCircle,
   Workflow,
   MessageCircle,
   Wallet,
+  Landmark,
   Receipt,
   AlarmClock,
   FileBarChart2,
+  FileClock,
   Users,
   ShieldCheck,
   Eye,
@@ -88,6 +91,7 @@ const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) 
 
 const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
+  { to: "/admin/drafts", label: "Drafts", icon: FileClock },
   { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
   { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
@@ -133,6 +137,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/route-plan", label: "Route Plan", icon: RouteIcon },
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
+    { to: "/admin/attendance", label: "Attendance", icon: UserCheck },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
     { to: "/admin/fuel", label: "Fuel Log", icon: Fuel },
     { to: "/admin/masters", label: "Allocation Masters", icon: MapPinned },
@@ -143,6 +148,7 @@ const FIELD_NAV: NavItem[] = [
   { to: "/field/dashboard", label: "My Work", icon: ClipboardList },
   { to: "/field/grid", label: "Weekly Grid", icon: CalendarRange },
   { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
+  { to: "/field/attendance", label: "Attendance", icon: Clock },
   { to: "/field/leave", label: "Leave & Overtime", icon: CalendarOff },
   { to: "/field/payments", label: "Payments", icon: Wallet },
   { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
@@ -195,6 +201,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { to: "/employee/new-order", label: "New Order", icon: PlusCircle },
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
+    { to: "/employee/drafts", label: "Drafts", icon: FileClock },
     { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
@@ -213,6 +220,7 @@ const NAV: Record<UserRole, NavItem[]> = {
       group: "Work Allocation",
     },
     { to: "/employee/jobs", label: "Field Jobs", icon: Truck, group: "Work Allocation" },
+    { to: "/employee/bill-requests", label: "Bill Requests", icon: Receipt },
     { to: "/employee/payments", label: "Payment Requests", icon: Wallet },
     { to: "/employee/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
@@ -226,9 +234,11 @@ const NAV: Record<UserRole, NavItem[]> = {
   ],
   ACCOUNTS: [
     { to: "/accountant/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    // Two modules (2026-12-20): work to bill, and the bills raised (Overdue is a view there).
-    { to: "/accountant/billing", label: "Request Bill", icon: Receipt },
-    { to: "/accountant/bills", label: "Requested Bills", icon: Wallet },
+    // Work to bill, the bills raised (Overdue is a view there), and payments, which are
+    // recorded on the order apart from its bills (named by the owner, 2026-12-22).
+    { to: "/accountant/billing", label: "Pending Invoicing", icon: Receipt },
+    { to: "/accountant/bills", label: "Receivables", icon: Wallet },
+    { to: "/accountant/payments", label: "Payment Update", icon: IndianRupee },
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
     { to: "/accountant/notifications", label: "Notifications", icon: Bell },
@@ -245,9 +255,18 @@ const NAV: Record<UserRole, NavItem[]> = {
   ],
   COST_CONTROL_MANAGER: [
     { to: "/cost-control/dashboard", label: "Dashboard", icon: Wallet },
+    { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
+    { to: "/cost-control/banks", label: "Banks", icon: Landmark },
     { to: "/cost-control/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
     { to: "/cost-control/notifications", label: "Notifications", icon: Bell },
+    { to: "/profile", label: "Profile", icon: UserCircle },
+  ],
+  // Optional role (owner, 2026-12-22): puts the design files' location on each order.
+  DESIGNER: [
+    { to: "/designer/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/designer/orders", label: "Orders", icon: Boxes },
+    { to: "/designer/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   // A client's own login (2026-12-16): their orders only.
@@ -265,7 +284,8 @@ const NAV: Record<UserRole, NavItem[]> = {
   OPERATION_MANAGER: [
     { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
     { to: "/admin/orders", label: "Orders", icon: Boxes },
-    ...WORK_ALLOCATION,
+    // Attendance is Cost Control's, the Admin's and the Operations Head's.
+    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/attendance"),
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
@@ -308,11 +328,15 @@ const roleLabels: Record<UserRole, string> = {
   OPERATIONS_HEAD: "Operations Head · View only",
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
+  DESIGNER: "Designer",
   PASTER: "Field Staff · Paster",
   HELPER: "Field Staff · Helper",
   DRIVER: "Field Staff · Driver",
   CLIENT: "Client",
 };
+
+/** A role's modules as shortcuts for its dashboard: every page but the dashboard itself. */
+export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => !i.to.endsWith("/dashboard"));
 
 /** The nav items this user actually gets. Bulk import is super-admin only. */
 function useNavItems(role: UserRole) {

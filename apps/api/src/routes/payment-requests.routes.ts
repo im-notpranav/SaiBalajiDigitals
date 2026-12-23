@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  acceptExpense,
   allowOneMore,
   blockedUsers,
   createRequest,
@@ -10,6 +11,8 @@ import {
   listRequests,
   orderOptions,
   removeAttachment,
+  returnExpense,
+  sendExpense,
   transition,
   uploadAttachment,
 } from "../controllers/payment-requests.controller";
@@ -46,6 +49,9 @@ router.post("/:id/resubmit", transition("RESUBMIT"));
 router.post("/:id/cancel", transition("CANCEL"));
 router.post("/:id/mark-paid", transition("MARK_PAID"));
 router.post("/:id/close", transition("CLOSE"));
+router.post("/:id/expense", sendExpense);
+router.post("/:id/expense/accept", authorize(...REVIEWER_ROLES), acceptExpense);
+router.post("/:id/expense/return", authorize(...REVIEWER_ROLES), returnExpense);
 
 router.post("/:id/attachments", rawUpload(MAX_FILE_BYTES, MAX_FILE_LABEL), uploadAttachment);
 router.get("/:id/attachments/:fileId", downloadAttachment);

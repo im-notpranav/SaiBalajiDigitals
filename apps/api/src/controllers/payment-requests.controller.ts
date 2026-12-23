@@ -8,6 +8,9 @@ import { ownerFor, paymentTimers } from "../utils/payment-timers";
 import { queueWhatsApp } from "../services/whatsapp/outbox";
 import type { WaEvent } from "../services/whatsapp/templates";
 import {
+  paymentApproveSchema,
+  paymentCloseSchema,
+  paymentExpenseSchema,
   paymentMarkPaidSchema,
   paymentNoteSchema,
   paymentRequestSchema,
@@ -98,22 +101,25 @@ type Actor = { id: number; role: string; name?: string; view_only?: boolean };
 /* ------------------------------------------------------------------ shapes */
 
 const requestInclude = {
-  order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, creator_name: true } },
-  workJob: { select: { id: true, work_details: true, start_date: true } },
+  order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, creator_name: true, stores: { select: { store_name: true }, orderBy: { s_no: "asc" } } } },
+  workJob: { select: { id: true, work_details: true, start_date: true, stores: { select: { orderStore: { select: { store_name: true } } } } } },
+  // Only the short name is ever shown on a request (owner, 2026-12-22).
+  bank: { select: { id: true, short_name: true } },
+  expenseAccepter: { select: { id: true, name: true } },
   requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
   payer: { select: { id: true, name: true } },
   closer: { select: { id: true, name: true } },
   // Only the kinds, for the counts and the "bill missing" flag; never the files themselves.
   attachments: { where: { deleted_at: null }, select: { kind: true } },
   // Approvals so far: who may still cancel, and whether a requester's files are frozen.
-  events: { where: { action: "APPROVE" }, select: { action: true, from_status: true } },
+  events: { where: { action: "APPROVE" }, select: { action: true, from_status: true, actor: { select: { id: true, name: true } } } },
 } satisfies Prisma.PaymentRequestInclude;
 
 type RequestRow = Prisma.PaymentRequestGetPayload<{ include: typeof requestInclude }>;
 
 const eligibilityInclude = {
-  items: { select: { production_completed: true, assignments: { select: { id: true } } } },
-  stores: { select: { invoice_id: true } },
+  items: { select: { production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
+  stores: { select: { id: true, no_printing: true, invoice_id: true } },
   invoices: { select: { id: true } },
 } satisfies Prisma.OrderInclude;
 
@@ -142,16 +148,43 @@ async function reviewerRoleFor(db: Db, status: PaymentRequestStatus | null | und
 type ApprovalEvent = { action: string; from_status: PaymentRequestStatus | null };
 const adminApprovedIn = (events: ApprovalEvent[]) =>
   events.some((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW");
+/** Where a request's expenses stand, for the closing rule. */
+const expenseCtx = (r: { expense_sent_at: Date | null; expense_accepted_at: Date | null }) => ({
+  expenseAccepted: !!r.expense_accepted_at,
+  expenseWaiting: !!r.expense_sent_at && !r.expense_accepted_at,
+});
 const approvedOnceIn = (events: ApprovalEvent[]) => events.some((e) => e.action === "APPROVE");
 
 function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undefined, threshold: number, ccmMissing = false) {
   const files: Record<PaymentAttachmentKind, number> = { BILL: 0, PHOTO: 0, RECEIPT: 0 };
   for (const a of r.attachments) files[a.kind]++;
   const timers = paymentTimers(r, files.BILL, threshold);
-  const ctx: TransitionContext = { billCount: files.BILL, adminApproved: adminApprovedIn(r.events), noActiveCcm: ccmMissing };
+  const ctx: TransitionContext = { billCount: files.BILL, adminApproved: adminApprovedIn(r.events), noActiveCcm: ccmMissing, ...expenseCtx(r) };
+  const { stores, ...order } = r.order;
+  const jobStores = (r.workJob?.stores ?? []).map((s) => s.orderStore?.store_name).filter(Boolean) as string[];
+  const reviewer = isReviewerRole(actor.role);
+  const paidOut = r.paid_amount == null ? null : Number(r.paid_amount);
+  const spent = r.expense_amount == null ? null : Number(r.expense_amount);
+  const actsForCcm = !actor.view_only && r.requested_by !== actor.id && (actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && ccmMissing));
   return {
     id: r.id,
-    order: r.order,
+    order,
+    store_names: jobStores.length ? jobStores : stores.map((s) => s.store_name),
+    ...(reviewer ? { bank: r.bank } : {}),
+    /** Who approved it for payment at Cost Control's stage. */
+    approved_by: r.events.filter((e) => e.from_status === "CCM_REVIEW").at(-1)?.actor ?? null,
+    expense: {
+      amount: spent,
+      note: r.expense_note,
+      sent_at: r.expense_sent_at,
+      accepted_at: r.expense_accepted_at,
+      accepted_by: r.expenseAccepter,
+      /** Paid less spent: above zero is money still with the requester. */
+      balance: paidOut == null || spent == null ? null : Math.round((paidOut - spent) * 100) / 100,
+      balance_note: r.balance_note,
+      can_send: !actor.view_only && r.requested_by === actor.id && r.status === "PAID" && !r.expense_accepted_at,
+      can_check: actsForCcm && r.status === "PAID" && !!r.expense_sent_at && !r.expense_accepted_at,
+    },
     work_job: r.workJob && { id: r.workJob.id, work_details: r.workJob.work_details, start_date: r.workJob.start_date.toISOString().slice(0, 10) },
     requester: r.requester,
     amount: Number(r.amount),
@@ -709,6 +742,8 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
 
     const resubmit = action === "RESUBMIT" ? parseBody(paymentResubmitSchema, req.body) : null;
     const paidBody = action === "MARK_PAID" ? parseBody(paymentMarkPaidSchema, req.body) : null;
+    const approveBody = action === "APPROVE" ? parseBody(paymentApproveSchema, req.body) : null;
+    const closeBody = action === "CLOSE" ? parseBody(paymentCloseSchema, req.body) : null;
     const note = (resubmit?.note ?? paidBody?.note ?? parseBody(paymentNoteSchema, pickNote(req.body)).note) || null;
 
     const updated = await withAudit(actor.id, async (tx) => {
@@ -722,6 +757,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         billCount: await tx.paymentAttachment.count({ where: { request_id: id, kind: "BILL", deleted_at: null } }),
         adminApproved: adminApprovedIn(r.events),
         noActiveCcm: await noActiveCcm(tx),
+        ...expenseCtx(r),
       };
       if (action === "RESUBMIT" && resubmit) {
         ctx.materialChange = isMaterialChange(
@@ -743,6 +779,22 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       const now = new Date();
       const data: Prisma.PaymentRequestUncheckedUpdateManyInput = { status: check.to, status_changed_at: now };
       const changes: string[] = [];
+      let bankName: string | null = null;
+      // Cost Control says which account pays before approving (owner, 2026-12-22).
+      if (action === "APPROVE" && check.to === "PAYMENT_PENDING") {
+        if (!approveBody?.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
+        const bank = await tx.bankAccount.findFirst({ where: { id: approveBody.bank_id, status: "ACTIVE" }, select: { id: true, short_name: true } });
+        if (!bank) throw new HttpError(409, "That bank is not in use. Pick another.");
+        data.bank_id = bank.id;
+        bankName = bank.short_name;
+      }
+      if (action === "CLOSE" && r.expense_amount != null) {
+        const balance = Math.round((Number(r.paid_amount ?? 0) - Number(r.expense_amount)) * 100) / 100;
+        const settled = closeBody?.balance_note?.trim() || null;
+        if (Math.abs(balance) >= 0.005 && !settled) throw new HttpError(400, `Say how the ${formatRupees(Math.abs(balance))} balance was settled.`);
+        data.balance_note = settled;
+        if (settled) changes.push(`balance ${formatRupees(balance)}: ${settled}`);
+      }
       let paid: { amount: number; reference: string | null; shortBy: number } | undefined;
 
       if (action === "RETURN") data.returned_from = r.status;
@@ -791,9 +843,10 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
 
       const eventNote = [
+        bankName ? `Pay from ${bankName}` : null,
         paid ? `Paid ${formatRupees(paid.amount)}${paid.reference ? `, reference ${paid.reference}` : ""}` : null,
         paid?.shortBy ? `${formatRupees(paid.shortBy)} less than asked` : null,
-        changes.length ? `Changed ${changes.join(", ")}` : null,
+        changes.length ? `${action === "CLOSE" ? "Settled" : "Changed"} ${changes.join(", ")}` : null,
         ctx.materialChange ? "Sent back to the start of review because the amount went up or the payee changed" : null,
         note,
       ]
@@ -826,6 +879,69 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
 
 /** Only the note is read from a plain action's body; anything else sent is ignored. */
 const pickNote = (body: unknown) => ({ note: (body as { note?: unknown } | null)?.note ?? null });
+
+/* ------------------------------------------------------------------ expenses */
+
+/**
+ * What was really spent (owner, 2026-12-22): once paid, the requester enters it with their bills,
+ * Cost Control accepts it or sends it back, and the balance is settled before the request closes.
+ */
+type ExpenseStep = "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED";
+
+async function expenseStep(req: Request, res: Response, step: ExpenseStep) {
+  try {
+    const actor = req.user!;
+    const id = parseId(req.params.id);
+    const sent = step === "EXPENSE_SENT" ? parseBody(paymentExpenseSchema, req.body) : null;
+    const note = sent ? sent.note?.trim() || null : parseBody(paymentNoteSchema, pickNote(req.body)).note?.trim() || null;
+
+    const updated = await withAudit(actor.id, async (tx) => {
+      const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
+      if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
+      if (r.status !== "PAID") throw new HttpError(409, r.status === "CLOSED" ? "This request is closed." : "Expenses are entered once the money is paid.");
+      const mine = r.requested_by === actor.id;
+      if (step === "EXPENSE_SENT" ? !mine : mine || !(actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && (await noActiveCcm(tx))))) {
+        throw new HttpError(403, step === "EXPENSE_SENT" ? "Only the person who was paid enters the expenses." : "Only the Cost Control Manager can do that.");
+      }
+      if (r.expense_accepted_at) throw new HttpError(409, "These expenses are already accepted.");
+      if (step !== "EXPENSE_SENT" && !r.expense_sent_at) throw new HttpError(409, "No expenses are waiting to be checked.");
+      if (step === "EXPENSE_RETURNED" && !note) throw new HttpError(400, "Say what needs to change.");
+
+      const now = new Date();
+      const data: Prisma.PaymentRequestUncheckedUpdateManyInput =
+        step === "EXPENSE_SENT"
+          ? { expense_amount: sent!.amount, expense_note: note, expense_sent_at: now }
+          : step === "EXPENSE_ACCEPTED"
+            ? { expense_accepted_at: now, expense_accepted_by: actor.id }
+            : { expense_sent_at: null };
+      const { count } = await tx.paymentRequest.updateMany({ where: { id, status: "PAID", expense_sent_at: r.expense_sent_at, expense_accepted_at: null }, data });
+      if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
+
+      const spent = formatRupees(sent ? sent.amount : Number(r.expense_amount));
+      await tx.paymentRequestEvent.create({
+        data: { request_id: id, action: step, from_status: r.status, to_status: r.status, actor_id: actor.id, actor_role: actor.role as Role, note: [step === "EXPENSE_RETURNED" ? null : `Spent ${spent}`, note].filter(Boolean).join(". ") || null },
+      });
+      if (step === "EXPENSE_SENT") {
+        const role = await reviewerRoleFor(tx, "CCM_REVIEW");
+        const users = await tx.user.findMany({ where: { ...withRole(role!), is_active: true, deleted_at: null, id: { not: actor.id } }, select: { id: true } });
+        if (users.length) await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title: "Expenses to check", body: `${r.order.order_no}: ${r.requester.name} spent ${spent} of ${formatRupees(Number(r.paid_amount ?? 0))}.`, kind: "info", link: `pr/${id}` })) });
+      } else if (step === "EXPENSE_RETURNED") {
+        await tx.notification.create({ data: { user_id: r.requested_by, title: "Expenses sent back", body: `${r.order.order_no}: ${note}`, kind: "warning", link: `pr/${id}` } });
+      }
+      return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
+    });
+    return res.json({ request: serializeRequest(updated, actor, undefined, await overdueDays(), await noActiveCcm(prisma)) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+}
+
+/** POST /:id/expense {amount, note} */
+export const sendExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_SENT");
+/** POST /:id/expense/accept */
+export const acceptExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_ACCEPTED");
+/** POST /:id/expense/return {note} */
+export const returnExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_RETURNED");
 
 /* ------------------------------------------------------------------ attachments */
 

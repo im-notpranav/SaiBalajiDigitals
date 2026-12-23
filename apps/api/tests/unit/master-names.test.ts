@@ -76,9 +76,10 @@ describe("Master Library names", () => {
 });
 
 describe("reading the order sheet against the Master Library (Q24)", () => {
-  it("leaves out only the rows with unknown names, and imports the rest in the masters' spelling", () => {
-    const { orders, errors, rejected } = parseOrderTemplate(
+  it("holds a client with an unknown name whole, and reads the rest in the masters' spelling", () => {
+    const { orders, held, errors, rejected } = parseOrderTemplate(
       sheetOf([
+        row("Acme Traders", "bajaj", "Main", "flex"),
         row("vivo mobiles", "kukatpally", "KPHB", "vinyl"),
         row("Eric Traders", "Bajaj", "Malakpet", "Vinyl"),
         row("Vivo Mobiles", "Ameerpet", "Ameerpet", "Sunboard"),
@@ -88,14 +89,16 @@ describe("reading the order sheet against the Master Library (Q24)", () => {
     );
     expect(errors).toEqual([]);
     expect(rejected).toEqual([
-      { row: 3, missing: [{ kind: "CLIENT", name: "Eric Traders" }] },
-      { row: 4, missing: [{ kind: "LOCATION", name: "Ameerpet" }, { kind: "MEDIA", name: "Sunboard" }] },
+      { row: 4, missing: [{ kind: "CLIENT", name: "Eric Traders" }] },
+      { row: 5, missing: [{ kind: "LOCATION", name: "Ameerpet" }, { kind: "MEDIA", name: "Sunboard" }] },
     ]);
     expect(orders).toHaveLength(1);
-    expect(orders[0]!.client_name).toBe("Vivo Mobiles");
-    expect(orders[0]!.stores).toHaveLength(1);
-    expect(orders[0]!.stores[0]).toMatchObject({ store_name: "KPHB", location: "Kukatpally" });
-    expect(orders[0]!.stores[0]!.items.map((i) => i.media)).toEqual(["Vinyl", "Flex"]);
+    expect(orders[0]).toMatchObject({ client_name: "Acme Traders", stores: [{ location: "Bajaj", items: [{ media: "Flex" }] }] });
+    expect(held.map((o) => o.client_name)).toEqual(["Vivo Mobiles", "Eric Traders"]);
+    expect(held[0]!.missing).toEqual([{ kind: "LOCATION", name: "Ameerpet" }, { kind: "MEDIA", name: "Sunboard" }]);
+    expect(held[0]!.stores).toHaveLength(2);
+    expect(held[0]!.stores[0]).toMatchObject({ store_name: "KPHB", location: "Kukatpally" });
+    expect(held[0]!.stores[0]!.items.map((i) => i.media)).toEqual(["Vinyl", "Flex"]);
   });
 
   it("reports a row's problems before its names, so a rejected row is otherwise sound", () => {

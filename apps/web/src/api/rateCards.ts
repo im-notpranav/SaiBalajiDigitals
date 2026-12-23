@@ -30,7 +30,14 @@ export interface RateImportResult {
   rows: { row: number; client: string; media: string; rate: number; effective_from: string }[];
   row_count: number;
   /** Per client: new rates, and how many live rates the upload replaces. */
-  clients: { client: string; rows: number; replaces: number }[];
+  clients: { client: string; rows: number; replaces: number; waits: number }[];
+  /** Rates the admin has to approve: below the standard rate, or with none set. */
+  wait_count: number;
+  /** Clients whose card waits as a draft for a name to be approved. */
+  held: { client: string; rows: number; missing: { kind: "CLIENT" | "MEDIA"; name: string }[] }[];
+  drafts: number[];
+  /** Rows left out because their rate varies by job. */
+  skipped: { row: number; message: string }[];
   errors: { row: number; message: string }[];
   error_count: number;
   added: number;
@@ -71,6 +78,10 @@ export const rejectRateBatch = (batch: string, note: string) =>
     data: { note },
   });
 
+/** The standard rate per line item, and the items charged job by job. */
+export const fetchRateStandards = () =>
+  apiFetch<{ items: { media: string; standard: number | null; varies: boolean }[] }>(`${BASE}/standards`);
+
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 
 /** The rates an order line takes for this client on this day, by line item. */
@@ -87,7 +98,7 @@ export const createRateCard = (data: {
   note?: string | null;
 }) =>
   /** live: false when it joined the client's card waiting for the admin. */
-  apiFetch<{ rate: RateCard; live?: boolean }>(BASE, { method: "POST", data });
+  apiFetch<{ rate: RateCard; live?: boolean; standard?: number | null }>(BASE, { method: "POST", data });
 
 export const updateRateCard = (
   id: number,
@@ -107,9 +118,11 @@ export const downloadRateTemplate = () => apiDownload(`${BASE}/template`);
 export const downloadRateExport = (client?: string) =>
   apiDownload(`${BASE}/export${client ? `?client=${encodeURIComponent(client)}` : ""}`);
 
-export const importRateCards = async (file: File, preview: boolean) =>
+/** A client with a name not in Master Library is kept whole as a draft (2026-12-22). */
+export const importRateCards = async (file: File, preview: boolean, auto = true) =>
   (
-    await apiClient.post<RateImportResult>(`${BASE}/import${preview ? "?preview=1" : ""}`, file, {
+    await apiClient.post<RateImportResult>(`${BASE}/import`, file, {
+      params: { drafts: 1, auto: auto ? 1 : 0, name: file.name, ...(preview && { preview: 1 }) },
       headers: { "Content-Type": "application/octet-stream" },
     })
   ).data;
@@ -132,6 +145,8 @@ export interface WaitingCard {
     media: string;
     rate: number;
     current: number | null;
+    /** The admin's standard rate for the line item. */
+    standard: number | null;
     change_pct: number | null;
     effective_from: string;
     note: string | null;

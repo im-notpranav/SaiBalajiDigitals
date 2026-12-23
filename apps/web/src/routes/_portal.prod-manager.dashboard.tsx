@@ -1,4 +1,6 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { NoMatch, TableSearch } from "@/components/common/TableTools";
+import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6,6 +8,7 @@ import { ProductionCompleteDialog } from "@/components/orders/ProductionComplete
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock, Factory, Flag, Ruler, Users, CheckCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { MachineBoard } from "@/components/production/MachineBoard";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -46,12 +49,32 @@ function ProdManagerDashboard() {
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [confirming, setConfirming] = useState(false);
 
-  const pending = useMemo(() => {
+  const short = useShortClient();
+  const owed = useMemo(() => {
     const items = dash?.pending_items ?? [];
     if (!person) return items;
     // Only what this person still owes: an item they've finished may still wait on someone else.
     return items.filter((i) => i.assigned_to.some((a) => a.name === person && !a.completed));
   }, [dash?.pending_items, person]);
+  const [query, setQuery] = useState("");
+  const found = useMemo(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return owed;
+    return owed.filter((i) => {
+      const text = `${i.order_no} ${i.client_name} ${short(i.client_name)} ${i.csm_name ?? ""} ${i.media} ${i.machine ?? ""} ${i.assigned_to.map((a) => a.name).join(" ")}`.toLowerCase();
+      return terms.every((w) => text.includes(w));
+    });
+  }, [owed, query, short]);
+  const cols = useColumnFilters(found, {
+    order: (i) => i.order_no,
+    client: (i) => short(i.client_name),
+    media: (i) => [i.media, ...(i.is_flagged ? ["On hold"] : [])],
+    sft: (i) => i.total_sft.toFixed(2),
+    machine: (i) => i.machine ?? "None",
+    who: (i) => (i.assigned_to.length ? i.assigned_to.map((a) => a.name) : "In queue"),
+    days: (i) => `${i.days_since_assigned} ${i.days_since_assigned === 1 ? "day" : "days"}`,
+  });
+  const pending = cols.filtered;
 
   // Flagged items wait for the admin, so they can't be ticked.
   const tickable = pending.filter((i) => !i.is_flagged);
@@ -93,8 +116,8 @@ function ProdManagerDashboard() {
     attention.push({
       key: "unassigned",
       tone: "info",
-      title: `${n} ${n === 1 ? "item has" : "items have"} nobody assigned`,
-      detail: "Assign anything that needs production. Lines with no printing can be marked direct install.",
+      title: `${n} ${n === 1 ? "item has" : "items have"} no machine`,
+      detail: "Pick a machine for each. Lines with no printing can be marked direct install.",
       cta: "Assign work",
       to: "/prod-manager/assign",
       search: { filter: "unassigned" },
@@ -120,14 +143,14 @@ function ProdManagerDashboard() {
 
       <DashboardGuide>
         <p>
-          <strong>SFT</strong> means square feet, the size of the print work. Pending SFT is assigned and not finished.
+          <strong>SFT</strong> means square feet, the size of the print work. Pending SFT is on a machine and not finished.
         </p>
         <p>
           <strong>Operator workload:</strong> click a person to see only the items they still have to finish.
         </p>
         <p>
-          <strong>Pending items:</strong> click an order number to open it on the Assign Work page and change who does
-          it. An item is finished only when everyone assigned to it has finished, shown with a tick.
+          <strong>Pending items:</strong> click an order number to open it on the Assign Work page and change its
+          machine. "In queue" means no operator has started it yet.
         </p>
         <AgingLegend />
       </DashboardGuide>
@@ -155,7 +178,7 @@ function ProdManagerDashboard() {
               value={dash.summary.total_sft_pending.toFixed(1)}
               icon={Ruler}
               accent="warning"
-              hint="Square feet assigned, not finished"
+              hint="Square feet on machines, not finished"
               cta="See the items"
               onClick={() => scrollToSection(PENDING_SECTION)}
             />
@@ -173,7 +196,7 @@ function ProdManagerDashboard() {
               value={`${dash.summary.total_items_pending} / ${dash.summary.total_items_pending + dash.summary.total_items_completed}`}
               icon={Clock}
               accent="info"
-              hint="Left to finish, out of all assigned"
+              hint="Left to finish, out of all on machines"
               cta="See the items"
               onClick={() => scrollToSection(PENDING_SECTION)}
             />
@@ -208,6 +231,7 @@ function ProdManagerDashboard() {
                   <Badge variant="secondary" className="text-xs">
                     {pending.length} {pending.length === 1 ? "item" : "items"}
                   </Badge>
+                  <ClearColumnFilters active={cols.active} onClear={cols.clear} />
                   {person && <FilterChip label={`Still with ${person}`} onClear={() => setPerson(null)} />}
                   {tickedShown.length > 0 ? (
                     <span className="ml-auto flex items-center gap-1.5">
@@ -228,11 +252,15 @@ function ProdManagerDashboard() {
                   onClose={() => setConfirming(false)}
                   onDone={() => setTicked(new Set())}
                 />
-                {pending.length === 0 ? (
+                {owed.length === 0 ? (
                   <p className="p-6 text-center text-sm text-muted-foreground">
                     {person} has finished everything assigned to them.
                   </p>
                 ) : (
+                  <>
+                  <div className="border-b p-3">
+                    <TableSearch value={query} onChange={setQuery} placeholder="Search order, client, CSM, media or machine" />
+                  </div>
                   <ScrollTable label="Pending production items">
                     <table className="w-full text-sm">
                       <thead>
@@ -246,16 +274,18 @@ function ProdManagerDashboard() {
                               />
                             )}
                           </th>
-                          <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Order</th>
-                          <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Client</th>
-                          <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Media</th>
-                          <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">SFT</th>
-                          <th scope="col" className="px-4 py-2.5 text-left font-medium text-muted-foreground">Assigned to</th>
-                          <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Waiting</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{cols.filter("order", "Order")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Client{cols.filter("client", "Client")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Media{cols.filter("media", "Media")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">SFT{cols.filter("sft", "SFT")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Machine{cols.filter("machine", "Machine")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Operator{cols.filter("who", "Operator")}</th>
+                          <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Waiting{cols.filter("days", "Waiting")}</th>
                           <th scope="col" className="px-4 py-2.5"><span className="sr-only">Change</span></th>
                         </tr>
                       </thead>
                       <tbody>
+                        {pending.length === 0 && <NoMatch cols={9} />}
                         {pending.map((item: ProdPendingItem) => (
                           <tr
                             key={item.item_id}
@@ -294,8 +324,13 @@ function ProdManagerDashboard() {
                             <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums">
                               {item.total_sft.toFixed(2)}
                             </td>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-xs">
+                              {item.machine ?? "None"}
+                              <span className="block text-[10px] tabular-nums text-muted-foreground">{format(new Date(item.assigned_at), "dd MMM, h:mm a")}</span>
+                            </td>
                             <td className="px-4 py-2.5">
                               <div className="flex flex-wrap gap-1">
+                                {item.assigned_to.length === 0 && <span className="text-xs text-muted-foreground">In queue</span>}
                                 {item.assigned_to.map((a) => (
                                   <span
                                     key={a.name}
@@ -318,7 +353,7 @@ function ProdManagerDashboard() {
                               <Link
                                 to="/prod-manager/assign"
                                 search={{ order: item.order_id }}
-                                aria-label={`Change who does item ${item.item_s_no} of ${item.order_no}`}
+                                aria-label={`Change the machine of item ${item.item_s_no} of ${item.order_no}`}
                                 className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 Change <ArrowRight className="h-3.5 w-3.5" aria-hidden />
@@ -329,6 +364,7 @@ function ProdManagerDashboard() {
                       </tbody>
                     </table>
                   </ScrollTable>
+                  </>
                 )}
               </div>
             </section>
@@ -338,8 +374,8 @@ function ProdManagerDashboard() {
             <EmptyState
               className="mt-8"
               icon={CheckCircle2}
-              title="Nothing is assigned to production right now"
-              description="Assign items in Assign Work to see progress here."
+              title="Nothing is on a machine right now"
+              description="Pick machines in Assign Work to see progress here."
               action={
                 <Button asChild variant="outline" size="sm">
                   <Link to="/prod-manager/assign">Open Assign Work</Link>

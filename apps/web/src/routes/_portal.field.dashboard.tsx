@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { apiDownload } from "@/api/client";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
+import { isFieldRole } from "@/components/layout/Sidebar";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -41,6 +42,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { JobStatusBadge, LocalityTag } from "@/components/allocation/JobBits";
+import { AttendanceCard } from "@/components/attendance/Attendance";
 import { TimeOffSummary } from "@/components/allocation/FieldTimeOff";
 import { DashboardGuide } from "@/components/dashboard/DashboardBits";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -139,6 +141,8 @@ function FieldDashboard() {
           for leave or check your overtime.
         </p>
       </DashboardGuide>
+
+      {user && isFieldRole(user.role) && <AttendanceCard link />}
 
       {!user?.phone && (
         <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">

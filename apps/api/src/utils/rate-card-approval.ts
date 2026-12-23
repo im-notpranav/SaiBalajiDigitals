@@ -6,6 +6,11 @@
  *  - Once a client has a live card, a CSM's rate changes and new line items go live at once.
  *    The admin gets one summary a day (services/rate-card-digest.ts) and may undo any of them.
  * A CSM's live change is an ACTIVE row with no decider and no batch.
+ *
+ * Standard rates (owner, 2026-12-22): the admin sets one standard rate per line item, and only a
+ * rate below it waits. One at or above it goes live by itself, on a first card and an uploaded
+ * card too: such a row has a decided_at but no decider. A line item with no standard rate keeps
+ * the 2026-12-20 rules. A line item whose rate varies by job (transportation) is never on a card.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -22,6 +27,59 @@ const todayDate = () =>
 /** True when the client has a card in use: at least one approved (ACTIVE) rate. */
 export async function hasLiveCard(db: Db, clientId: number) {
   return (await db.rateCard.count({ where: { client_id: clientId, status: "ACTIVE" } })) > 0;
+}
+
+/** True when the admin has approved a card for this client: more than rates that passed on the standard alone. */
+export async function hasApprovedCard(db: Db, clientId: number) {
+  return (
+    (await db.rateCard.count({
+      where: { client_id: clientId, status: "ACTIVE", NOT: { decided_by: null, decided_at: { not: null } } },
+    })) > 0
+  );
+}
+
+export const VARIES = "This rate varies by job, so it is not kept on a rate card.";
+
+/** What a rate that passed on the standard alone carries: decided, but by nobody. */
+export const byStandard = () => ({ decided_at: new Date(), decision_note: "At or above the standard rate." });
+
+export interface RateGate {
+  /** Whether a CSM's rate goes live by itself. An uploaded card's rates are judged with upload: true. */
+  goesLive: (mediaId: number, rate: number, upload?: boolean) => boolean;
+  standard: (mediaId: number) => number | null;
+}
+
+/**
+ * Decides which of a CSM's rates for one client need the admin. A rate already in force is no
+ * lower than what was accepted before, so sending the same figure again never waits.
+ */
+export async function rateGate(clientId: number): Promise<RateGate> {
+  const [media, live, approved] = await Promise.all([
+    prisma.media.findMany({ where: { standard_rate: { not: null } }, select: { id: true, standard_rate: true } }),
+    liveRates([clientId]),
+    hasApprovedCard(prisma, clientId),
+  ]);
+  const std = new Map(media.map((m) => [m.id, Number(m.standard_rate)]));
+  return {
+    standard: (id) => std.get(id) ?? null,
+    goesLive: (id, rate, upload = false) => {
+      const standard = std.get(id);
+      if (standard == null) return approved && !upload;
+      const now = live.get(`${clientId}:${id}`)?.rate ?? standard;
+      return rate >= Math.min(standard, now) - 0.004;
+    },
+  };
+}
+
+/** A line item was marked as varying by job: its rates leave every card, kept as history. */
+export async function retireVaryingRates(tx: Prisma.TransactionClient, mediaIds: number[], adminId: number) {
+  if (!mediaIds.length) return;
+  const now = new Date();
+  await tx.rateCard.updateMany({ where: { media_id: { in: mediaIds }, status: "ACTIVE" }, data: { status: "REPLACED", replaced_at: now } });
+  await tx.rateCard.updateMany({
+    where: { media_id: { in: mediaIds }, status: "PENDING" },
+    data: { status: "REJECTED", decided_by: adminId, decided_at: now, decision_note: VARIES },
+  });
 }
 
 /** The link that opens one client's waiting card for the admin. */
@@ -60,13 +118,13 @@ async function liveRates(clientIds: number[]) {
   const rows = await prisma.rateCard.findMany({
     where: { client_id: { in: clientIds }, status: "ACTIVE", effective_from: { lte: todayDate() } },
     orderBy: [{ effective_from: "desc" }, { id: "desc" }],
-    select: { client_id: true, media_id: true, rate: true, media: { select: { name: true } } },
+    select: { client_id: true, media_id: true, rate: true, batch: true, media: { select: { name: true } } },
   });
-  const out = new Map<string, { rate: number; media: string; media_id: number }>();
+  const out = new Map<string, { rate: number; media: string; media_id: number; batch: string | null }>();
   for (const r of rows) {
     const k = `${r.client_id}:${r.media_id}`;
     if (!out.has(k))
-      out.set(k, { rate: Number(r.rate), media: r.media.name, media_id: r.media_id });
+      out.set(k, { rate: Number(r.rate), media: r.media.name, media_id: r.media_id, batch: r.batch });
   }
   return out;
 }
@@ -89,6 +147,8 @@ export interface WaitingCard {
     media: string;
     rate: number;
     current: number | null;
+    /** The admin's standard rate for the line item. */
+    standard: number | null;
     change_pct: number | null;
     effective_from: string;
     note: string | null;
@@ -112,7 +172,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
           csmUser: { select: { id: true, name: true } },
         },
       },
-      media: { select: { name: true } },
+      media: { select: { name: true, standard_rate: true } },
       creator: { select: { id: true, name: true } },
     },
   });
@@ -130,6 +190,8 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
 
   const cards = new Map<number, WaitingCard>();
   const pendingMedia = new Map<number, Set<number>>();
+  // Rows of the same upload that went live on the standard are part of the new card, not dropped.
+  const batches = new Set(rows.map((r) => r.batch).filter(Boolean));
   for (const r of rows) {
     let card = cards.get(r.client_id);
     if (!card) {
@@ -160,6 +222,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
       media: r.media.name,
       rate,
       current,
+      standard: r.media.standard_rate == null ? null : Number(r.media.standard_rate),
       change_pct: current ? Math.round(((rate - current) / current) * 1000) / 10 : null,
       effective_from: day(r.effective_from),
       note: r.note,
@@ -171,7 +234,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
     if (!card.is_upload) continue;
     const listed = pendingMedia.get(card.client.id)!;
     for (const [k, v] of live) {
-      if (k.startsWith(`${card.client.id}:`) && !listed.has(v.media_id))
+      if (k.startsWith(`${card.client.id}:`) && !listed.has(v.media_id) && !batches.has(v.batch))
         card.dropped.push({ media: v.media, rate: v.rate });
     }
     card.dropped.sort((a, b) => a.media.localeCompare(b.media));
@@ -218,6 +281,8 @@ export async function approveClientCard(
         where: {
           client_id: clientId,
           status: "ACTIVE",
+          // The uploads' own rows that already went live stay.
+          OR: [{ batch: null }, { batch: { notIn: waiting.map((w) => w.batch).filter((b): b is string => !!b) } }],
           ...(keep.length ? { media_id: { notIn: keep } } : {}),
         },
         data: { status: "REPLACED", replaced_at: now },
@@ -271,7 +336,7 @@ export async function approveClientCard(
     await notifyUser(
       uid,
       `Rate card approved: ${client?.name ?? "client"}`,
-      `${result.approved} rate${result.approved === 1 ? "" : "s"} live${extra ? ` (${extra})` : ""}.${opts.note ? ` Note: ${opts.note}` : ""} Later changes go live at once.`,
+      `${result.approved} rate${result.approved === 1 ? "" : "s"} live${extra ? ` (${extra})` : ""}.${opts.note ? ` Note: ${opts.note}` : ""} Later rates at or above the standard go live at once.`,
       "success",
       null,
       client ? cardLink(client.name) : "rates/card",

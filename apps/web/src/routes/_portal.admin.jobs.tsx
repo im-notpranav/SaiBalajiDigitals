@@ -1,4 +1,6 @@
 import { ClientName } from "@/components/common/ClientName";
+import { useTableTools } from "@/components/common/TableTools";
+import { rowOpen } from "@/hooks/useRowLink";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -93,6 +95,13 @@ function JobsPage() {
     placeholderData: keepPreviousData,
   });
   const jobs = data?.jobs ?? [];
+  const t = useTableTools(jobs, {
+    CSM: (j) => j.csm?.name ?? "",
+    Client: (j) => j.order?.client_name ?? "",
+    Area: (j) => jobPlace(j) ?? "Not set",
+    Team: (j) => j.members.map((m) => m.name),
+    Status: (j) => JOB_STATUS_LABELS[j.status],
+  });
 
   return (
     <>
@@ -166,6 +175,7 @@ function JobsPage() {
         </Select>
       </div>
 
+      <div className="mb-2 empty:hidden">{t.clearFilters}</div>
       <div
         aria-busy={isPlaceholderData}
         className={cn(
@@ -176,27 +186,27 @@ function JobsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Order</TableHead>
+              <TableHead>Order{t.filter("CSM")}</TableHead>
               <TableHead>Dates</TableHead>
-              <TableHead>Work</TableHead>
-              <TableHead>Area</TableHead>
-              <TableHead>Team</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Work{t.filter("Client")}</TableHead>
+              <TableHead>Area{t.filter("Area")}</TableHead>
+              <TableHead>Team{t.filter("Team")}</TableHead>
+              <TableHead>Status{t.filter("Status")}</TableHead>
               <TableHead className="text-right">Edit</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading || (error && !data) || jobs.length === 0 ? (
+            {isLoading || (error && !data) || t.rows.length === 0 ? (
               <TableStateRow
                 colSpan={7}
                 loading={isLoading}
                 error={error && !data ? error : undefined}
                 onRetry={() => refetch()}
-                empty={{ title: viewOnly ? "No jobs in this window." : "No jobs in this window. Use “New job” to assign one." }}
+                empty={{ title: t.narrowed ? "Nothing matches. Clear a filter." : viewOnly ? "No jobs in this window." : "No jobs in this window. Use “New job” to assign one." }}
               />
             ) : (
-              jobs.map((j) => (
-                <TableRow key={j.id} className={j.status === "CANCELLED" ? "opacity-60" : ""}>
+              t.rows.map((j) => (
+                <TableRow key={j.id} {...(!viewOnly && JOB_EDITABLE.includes(j.status) ? rowOpen(() => setDialog({ job: j })) : { className: j.status === "CANCELLED" ? "opacity-60" : "" })}>
                   <TableCell>
                     <div className="whitespace-nowrap font-mono font-semibold">
                       {j.order?.order_no ?? "No order"}

@@ -1,19 +1,32 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
+import {
+  AgeBadge,
+  AssignedAt,
+  NO_FILTERS,
+  WorkFilterBar,
+  ageMatches,
+  isMineDone,
+  lateEdge,
+  orderAssignedAt,
+  orderMatches,
+  useMyOrders,
+  whoMatches,
+} from "@/components/production/my-work";
+import { useAuth } from "@/lib/auth-store";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2, Factory, Flag, Ruler, Workflow } from "lucide-react";
 import { format } from "date-fns";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { fetchOrders } from "@/api/orders";
 import { storeLabel } from "@/lib/stores";
 import { cn } from "@/lib/utils";
-import type { Order, OrderItem } from "@sb-oms/shared-types";
+import type { Order } from "@sb-oms/shared-types";
 import {
   AttentionList,
   DashboardGuide,
@@ -26,16 +39,13 @@ export const Route = createFileRoute("/_portal/production/dashboard")({
   component: ProductionDashboard,
 });
 
-/** "Mine" is this person's own assignment, which can finish before the item as a whole does. */
-const isMineDone = (item: OrderItem) => item.my_assignment_completed ?? item.production_completed ?? false;
-
 /** This person's own work: the API returns only the orders and items assigned to them. */
 function ProductionDashboard() {
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["orders", "Active"],
-    queryFn: () => fetchOrders({ status: "Active" }),
-  });
-  const orders: Order[] = data?.orders ?? [];
+  const { data, isLoading, error, refetch } = useMyOrders();
+  const { user } = useAuth();
+  const short = useShortClient();
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const orders: Order[] = data ?? [];
   const items = orders.flatMap((o) => o.items ?? []);
   const toDo = items.filter((i) => !isMineDone(i));
   const flagged = toDo.filter((i) => i.is_flagged).length;
@@ -44,7 +54,15 @@ function ProductionDashboard() {
 
   const leftOn = (o: Order) => (o.items ?? []).filter((i) => !isMineDone(i)).length;
   // Unfinished orders first; the order finished long ago has nothing to say.
-  const sorted = [...orders].sort((a, b) => Number(leftOn(b) > 0) - Number(leftOn(a) > 0));
+  const sorted = orders
+    .filter(
+      (o) =>
+        orderMatches(o, filters.q, short) &&
+        ageMatches(filters.age, o.date) &&
+        whoMatches(filters, o) &&
+        (filters.media === "all" || (o.items ?? []).some((i) => i.media === filters.media)),
+    )
+    .sort((a, b) => Number(leftOn(b) > 0) - Number(leftOn(a) > 0));
 
   const attention: AttentionItem[] =
     flagged > 0
@@ -76,7 +94,8 @@ function ProductionDashboard() {
         }
       />
 
-      <MachineQueuePanel />
+      <WorkFilterBar value={filters} onChange={setFilters} orders={orders} />
+      <MachineQueuePanel filters={filters} />
 
       <DashboardGuide>
         <p>
@@ -151,8 +170,8 @@ function ProductionDashboard() {
             {sorted.length === 0 ? (
               <EmptyState
                 icon={CheckCircle2}
-                title="Nothing is assigned to you right now"
-                description="Orders show here once items are assigned to you."
+                title={orders.length ? "No order matches" : "Nothing is assigned to you right now"}
+                description={orders.length ? "Try another search, or clear the filters." : "Orders show here once items are assigned to you."}
               />
             ) : (
               <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -168,7 +187,10 @@ function ProductionDashboard() {
                         to="/production/orders/$id"
                         params={{ id: String(o.id) }}
                         aria-label={`Open order ${o.order_no}, ${o.client_name}. ${finished} of ${total} of your items finished${held ? ", on hold" : ""}`}
-                        className="group grid gap-2 rounded-xl border bg-card p-4 transition-[color,background-color,border-color,box-shadow,opacity,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        className={cn(
+                          "group grid gap-2 rounded-xl border bg-card p-4 transition-[color,background-color,border-color,box-shadow,opacity,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                          lateEdge(o.date, left === 0),
+                        )}
                       >
                         <span className="flex items-center justify-between gap-2">
                           <span className="flex min-w-0 items-baseline gap-2">
@@ -196,6 +218,10 @@ function ProductionDashboard() {
                             {storeLabel(o as never)}
                             {o.date ? ` · ${format(new Date(o.date), "dd MMM yyyy")}` : ""}
                           </span>
+                        </span>
+                        <span className="flex flex-wrap items-center justify-between gap-2">
+                          <AssignedAt at={orderAssignedAt(o, user?.id)} />
+                          {left > 0 && <AgeBadge date={o.date} />}
                         </span>
                         <Progress value={percent} className="h-1.5" aria-hidden />
                         <span className="flex items-center justify-between text-[11px] text-muted-foreground">

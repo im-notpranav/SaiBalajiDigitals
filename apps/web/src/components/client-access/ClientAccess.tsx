@@ -23,6 +23,8 @@ import {
   type ClientAccessStatus,
 } from "@/api/clientAccess";
 import { friendlyError } from "@/lib/friendly-error";
+import { ReviewDialog } from "@/components/common/ReviewDialog";
+import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 
 const STATUS: Record<ClientAccessStatus, { label: string; cls: string }> = {
@@ -45,6 +47,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
   const self = a.requester.id === useAuth().user?.id;
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
+  const [reviewing, setReviewing] = useState(false);
   const done = () => {
     qc.invalidateQueries({ queryKey: KEY });
     qc.invalidateQueries({ queryKey: ["admin-waiting"] });
@@ -66,8 +69,10 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
   });
   const busy = approve.isPending || reject.isPending || cancel.isPending;
 
+  const { className: openClass, ...open } = rowOpen(side === "decide" && !self && a.status === "PENDING" && (() => setReviewing(true)));
+
   return (
-    <li className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3 last:border-0">
+    <li {...open} className={cn("flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3 last:border-0", openClass && "transition-colors hover:bg-muted/40", openClass)}>
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm font-medium">
           <ClientName name={a.client.name} />
@@ -86,7 +91,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
           </p>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div data-actions={side === "decide" ? "" : undefined} className="flex shrink-0 items-center gap-2">
         {side === "decide" && self && <span>Waiting for another reviewer</span>}
         {side === "decide" && !self && a.status === "PENDING" && (
           <>
@@ -110,6 +115,25 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
           </Button>
         )}
       </div>
+      <ReviewDialog
+        open={reviewing}
+        title={`One order for ${a.client.name}`}
+        description={`${a.requester.name} asks to open one order for this client.`}
+        facts={[
+          ["Asked by", a.requester.name],
+          ["When", format(new Date(a.created_at), "dd MMM, h:mm a")],
+          ["Reason", a.reason],
+        ]}
+        approveLabel="Allow one order"
+        rejectLabel="Turn down"
+        busy={busy}
+        onApprove={() => approve.mutate(undefined, { onSettled: () => setReviewing(false) })}
+        onReject={() => {
+          setReviewing(false);
+          setRejecting(true);
+        }}
+        onClose={() => setReviewing(false)}
+      />
       <Dialog open={rejecting} onOpenChange={setRejecting}>
         <DialogContent>
           <DialogHeader>

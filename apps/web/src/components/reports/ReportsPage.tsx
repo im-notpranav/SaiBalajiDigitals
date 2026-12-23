@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { exportReport, fetchReport, fetchReportOptions, type ReportQuery, type ReportTab } from "@/api/reports";
+import { useShortClient } from "@/components/common/ClientName";
 import type { RowLinkTarget } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 import {
@@ -22,7 +23,7 @@ import {
   SystemTab,
   type TabProps,
 } from "./tabs";
-import { DelayTab, PrintingTab, TurnoverTab } from "./tabs-extra";
+import { DelayTab, LossTab, PrintingTab, TurnoverTab } from "./tabs-extra";
 
 /** What each tab is called, what the dates mean on it, and which filters it takes. */
 const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean; client?: boolean; operator?: boolean; view: ComponentType<TabProps> }> = {
@@ -33,6 +34,13 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     client: true,
     operator: true,
     view: PrintingTab,
+  },
+  loss: {
+    label: "Loss",
+    dates: "Lines marked as loss between these dates, and orders closed with a loss remark.",
+    csm: true,
+    client: true,
+    view: LossTab,
   },
   turnover: {
     label: "Turnover",
@@ -212,6 +220,13 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === tab ? prev : undefined),
   });
 
+  // Clients by short name; two that share one also show the full name, to tell them apart.
+  const short = useShortClient();
+  const shortNames = (options.data?.clients ?? []).map((name) => ({ name, label: short(name) }));
+  const clients = shortNames
+    .map((c) => (shortNames.some((o) => o.name !== c.name && o.label === c.label) ? { ...c, label: `${c.label} (${c.name})` } : c))
+    .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
+
   const [exporting, setExporting] = useState(false);
   const download = async () => {
     setExporting(true);
@@ -340,9 +355,9 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Every client</SelectItem>
-                  {(options.data?.clients ?? []).map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {c}
+                  {clients.map((c) => (
+                    <SelectItem key={c.name} value={c.name} title={c.name}>
+                      {c.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

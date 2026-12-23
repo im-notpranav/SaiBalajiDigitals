@@ -3,6 +3,7 @@ import { serializeDecimals } from "../utils/serialize";
 import { computeTotals } from "../utils/order-totals";
 import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
 import { Request, Response } from "express";
+import type { Prisma } from "@prisma/client";
 import { EXPORT_EMAIL_ALLOWED_DOMAINS } from "../utils/config";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere } from "../utils/fy";
@@ -11,6 +12,7 @@ import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
+import { z } from "zod";
 import { installLines, lineInstallBlocker, uninstall } from "../utils/install";
 
 import { notifyRole, notifyUser } from "../services/notifications.service";
@@ -91,7 +93,7 @@ const notifyAdminsOfAdjustmentRequest = async (
 };
 
 function filteredOrders(req: Request, filters: Record<string, unknown>) {
-    const { section, order_no, client, store, status, q, creator, from, to, waiting } = filters;
+    const { section, order_no, client, store, status, q, creator, from, to, waiting, design } = filters;
     const user = req.user!;
 
     const where: any = {};
@@ -108,6 +110,9 @@ function filteredOrders(req: Request, filters: Record<string, unknown>) {
     if (client) where.client_name = { contains: String(client), mode: "insensitive" };
     if (status) where.status = status;
     if (creator) where.creator_name = String(creator);
+    // The Designer's lists: orders with a design location, or still without one.
+    if (design === "missing") where.design_path = null;
+    if (design === "set") where.design_path = { not: null };
     // ?waiting=1 — allotted and not filled yet: an order an admin opened that its CSM hasn't
     // added a store or an item to. Production roles override `items` below and never see these.
     if (waiting === "1") {
@@ -139,9 +144,15 @@ function filteredOrders(req: Request, filters: Record<string, unknown>) {
         OR: [
           { order_no: { contains: String(q), mode: "insensitive" } },
           { client_name: { contains: String(q), mode: "insensitive" } },
+          { creator_name: { contains: String(q), mode: "insensitive" } },
           ...storeMatch(String(q)),
         ],
       });
+    }
+    // Accounts works from installation on (owner, 2026-12-22): an order shows once a store is in,
+    // or once it has a bill or a payment. Payment Update still finds any order by its number.
+    if (user.role === "ACCOUNTS") {
+      andClauses.push({ OR: [{ stores: { some: { installed_at: { not: null } } } }, { invoices: { some: {} } }, { payments: { some: {} } }] });
     }
     // The financial year picked in the top bar (change list 2026-12-12 B).
     if (req.fy) andClauses.push(fyOrderWhere(req.fy));
@@ -172,7 +183,7 @@ export const getOrders = async (req: Request, res: Response) => {
 
     // Order tables show only an item count and a total. Whole item rows go to production, and
     // to the Assign Work page, which asks for them.
-    const fullItems = user.role === "PRODUCTION" || user.role === "PRODUCTION_MANAGER" || req.query.items === "full";
+    const fullItems = user.role === "PRODUCTION" || user.role === "PRODUCTION_MANAGER" || user.role === "DESIGNER" || req.query.items === "full";
 
     const [orders, total] = await Promise.all([
       prisma.order.findMany({
@@ -188,10 +199,11 @@ export const getOrders = async (req: Request, res: Response) => {
                 include: {
                   assignments: { include: { user: { select: { id: true, name: true } } } },
                   returner: { select: { id: true, name: true } },
+                  machine: { select: { id: true, name: true } },
                 },
                 orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
               }
-            : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, production_completed: true, assignments: { select: { id: true } } } },
+            : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
           stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
           _count: { select: { stores: true, notes: true } },
@@ -216,6 +228,7 @@ export const getOrders = async (req: Request, res: Response) => {
         creator_name: o.creator_name,
         status: o.status,
         date: o.date,
+        design_path: o.design_path,
         items: o.items
           .filter((i: any) => i.assignments.some((a: any) => a.user_id === user.id))
           .map((i: any) => ({
@@ -245,7 +258,15 @@ export const getOrders = async (req: Request, res: Response) => {
       const { _count, items, adjustments, ...rest } = o;
       return {
         ...rest,
-        items: fullItems ? items : items.map((i: any) => ({ id: i.id, assignments: i.assignments, production_completed: i.production_completed })),
+        items: fullItems ? items : items.map((i: any) => ({
+          id: i.id,
+          order_store_id: i.order_store_id,
+          assignments: i.assignments,
+          production_completed: i.production_completed,
+          machine_id: i.machine_id,
+          returned_at: i.returned_at,
+          installed_at: i.installed_at,
+        })),
         store_count: _count.stores,
         notes_count: _count.notes,
         total_amount,
@@ -281,6 +302,10 @@ export const getOrder = async (req: Request, res: Response) => {
           orderBy: { s_no: "asc" },
         },
         invoices: { orderBy: { id: "asc" } },
+        payments: {
+          include: { recorder: { select: { id: true, name: true } } },
+          orderBy: [{ paid_on: "asc" }, { id: "asc" }],
+        },
         adjustments: {
           include: {
             requester: { select: { id: true, name: true } },
@@ -294,6 +319,11 @@ export const getOrder = async (req: Request, res: Response) => {
           take: 10,
         },
         closer: { select: { id: true, name: true } },
+        creator: { select: { is_active: true } },
+        // When the field team finished each store, for the CSM marking it installed (2026-12-22).
+        workJobs: { where: { status: "COMPLETED" }, select: { completed_at: true, stores: { select: { order_store_id: true } } }, orderBy: { completed_at: "asc" } },
+        designSetter: { select: { id: true, name: true } },
+        billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, status: true, created_at: true }, take: 1 },
         _count: { select: { notes: true } },
       },
     });
@@ -328,6 +358,7 @@ export const getOrder = async (req: Request, res: Response) => {
         notes_count,
         status: order.status,
         date: order.date,
+        design_path: order.design_path,
         items: myItems.map((i: any) => ({
           id: i.id,
           order_store_id: i.order_store_id,
@@ -351,19 +382,26 @@ export const getOrder = async (req: Request, res: Response) => {
     const { total_amount, loss_amount, adjustment_amount } = computeTotals(order.items, order.adjustments);
     // Each store carries the billable total of its own items and its own approved order
     // adjustments — that is what an invoice covering this store is reconciled against.
+    // A job with no stores picked counts only for a one-store order, as in auto-install.
+    const fieldDone = new Map<number, Date | null>();
+    for (const j of order.workJobs) {
+      const ids = j.stores.length ? j.stores.map((s) => s.order_store_id) : order.stores.length === 1 ? [order.stores[0]!.id] : [];
+      for (const storeId of ids) fieldDone.set(storeId, j.completed_at);
+    }
     const stores = order.stores.map((s: any) => ({
       ...s,
+      field_done_at: fieldDone.get(s.id) ?? null,
       ...computeTotals(s.items, order.adjustments.filter((a: any) => a.order_store_id === s.id)),
     }));
-    const { _count, ...orderOut } = order;
+    const { _count, creator, billRequests, workJobs: _jobs, ...orderOut } = order;
     const approved = order.adjustments.filter((a: any) => a.status === "Approved");
     const billing = {
-      ...billingFigures({ items: order.items, adjustments: approved, invoices: order.invoices }),
+      ...billingFigures({ items: order.items, adjustments: approved, invoices: order.invoices, payments: order.payments }),
       // Only installed work is billed (2026-12-20): the most the next bill may be.
       installed_value: installedValue({ items: order.items, adjustments: approved, stores: order.stores }),
       installed_left_to_bill: installedLeftToBill({ items: order.items, adjustments: approved, stores: order.stores, invoices: order.invoices }),
     };
-    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing };
+    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: billRequests[0] ?? null };
     // The Production Manager sees no money (D2).
     const actor = req.user!;
     const assisting = actor.role === "CSM" && actor.id !== order.created_by &&
@@ -1472,105 +1510,140 @@ export const createInvoice = async (req: Request, res: Response) => {
     if (!parseResult.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
-    const { invoice_no, bill_amount, billing_date, store_ids } = parseResult.data;
-    const user = req.user!;
-
-    const order = await prisma.order.findUnique({
-      where: { id },
-      include: {
-        stores: { include: { items: { include: { assignments: true } } }, orderBy: { s_no: "asc" } },
-        adjustments: { where: { status: "Approved" } },
-        items: true,
-        invoices: true,
-      },
+    const invoice = await raiseBill(id, parseResult.data, req.user!, async (tx, invoiceId) => {
+      // A bill the accountant enters answers the request that was out for it.
+      await tx.billRequest.updateMany({
+        where: { order_id: id, status: { in: ["REQUESTED", "RETURNED", "SUBMITTED"] } },
+        data: { status: "CONFIRMED", decided_by: req.user!.id, decided_at: new Date(), invoice_id: invoiceId },
+      });
     });
-    if (!order) return res.status(404).json({ message: "Order not found" });
-
-    if (order.status === "Completed" || order.status === "PaymentReceived") {
-      return res.status(400).json({ message: "Order is already closed" });
-    }
-
-    const byId = new Map(order.stores.map((s) => [s.id, s]));
-    const wanted = [...new Set(store_ids)];
-    const covered: NonNullable<ReturnType<typeof byId.get>>[] = [];
-    for (const sid of wanted) {
-      const store = byId.get(sid);
-      if (!store) return res.status(400).json({ message: `Store ${sid} does not belong to this order.` });
-      if (store.invoice_id !== null) {
-        return res.status(409).json({ message: `${store.store_name} is already on another invoice.` });
-      }
-      const blocker = storeBillingBlocker(store);
-      if (blocker) return res.status(400).json({ message: blocker });
-      covered.push(store);
-    }
-
-    if (order.invoices.some((i) => i.invoice_no === invoice_no)) {
-      return res.status(409).json({ message: `Invoice ${invoice_no} already exists on this order.` });
-    }
-
-    // All bills together may not pass the order's billable value.
-    const figures = billingFigures(order);
-    const room = roomToBill(order);
-    if (Number(bill_amount) > room + 0.005) {
-      return res.status(400).json({
-        message:
-          room <= 0
-            ? `The order's ₹${figures.value.toFixed(2)} is already billed in full.`
-            : `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order (₹${figures.billed.toFixed(2)} of ₹${figures.value.toFixed(2)} billed).`,
-      });
-    }
-    // Within the order value, only installed work is billed work is billed (owner, 2026-12-20). A bill naming no store is a partial
-    // bill by amount: it may take up to the installed value not yet on a bill.
-    const installedRoom = installedValue(order) + Number(order.advance_limit) - figures.billed;
-    if (Number(bill_amount) > installedRoom + 0.005) {
-      return res.status(400).json({
-        message:
-          installedRoom <= 0
-            ? "Nothing installed is left to bill. Mark more work installed or ask Admin for an advance limit."
-            : `Only ₹${installedRoom.toFixed(2)} of installed work is left to bill on this order. Mark more installed first, or bill up to that amount.`,
-      });
-    }
-    const leftAfter = Math.max(0, Math.round((room - Number(bill_amount)) * 100) / 100);
-    const isMatch = leftAfter < 0.005;
-
-    const invoice = await prisma.$transaction(async (tx) => {
-      await lockFinance(tx, id);
-      const live = await currentFinance(tx, id);
-      if (live.status === "Completed" || live.status === "PaymentReceived" || (live.cash_review_at && !live.cash_reviewed_by))
-        throw new FinanceConflict("This order is closed or awaiting cash reconciliation.");
-      if (covered.some(c => !live.stores.find(s => s.id === c.id)?.installed_at))
-        throw new FinanceConflict("Installation changed. Reload before billing.");
-      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, billing_date } });
-      // The stores were checked before the transaction; claim them only if they are still
-      // free, so two invoices raised at once cannot cover the same store (GAP-F02).
-      const { count } = await tx.orderStore.updateMany({
-        where: { id: { in: covered.map((s) => s.id) }, order_id: id, invoice_id: null },
-        data: { invoice_id: inv.id },
-      });
-      if (count !== covered.length) throw new InvoiceConflict("One of these stores was just put on another invoice. Reload and try again.");
-      // Two bills raised at once must not pass the order's value together.
-      const now = await tx.invoice.aggregate({ where: { order_id: id }, _sum: { bill_amount: true } });
-      if (Number(now._sum.bill_amount ?? 0) > figures.value + 0.005) {
-        throw new InvoiceConflict("Another bill was just raised on this order. Reload and try again.");
-      }
-      checkCoverage(await currentFinance(tx, id), user.id);
-      await stampBillingComplete(tx, id);
-      await recomputeOrderStatus(tx, id);
-      return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
-    });
-
-    await invoiceCreatedNotices(order, { invoice_no, bill_amount }, figures.value, leftAfter, isMatch, user);
-
-    return res.status(201).json(serializeDecimals({ ...invoice, order_value: figures.value, left_to_bill: leftAfter }));
+    return res.status(201).json(serializeDecimals(invoice));
   } catch (err: any) {
-    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
-    if (err instanceof InvoiceConflict) return res.status(409).json({ message: err.message });
-    if (err?.code === "P2002") return res.status(409).json({ message: "That invoice number already exists on this order." });
+    const refused = billRefusal(err);
+    if (refused) return res.status(refused.status).json({ message: refused.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+
+/** A bill that cannot be raised, with the status to answer. */
+class BillRefused extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** What to answer for an error out of `raiseBill`, or null when it is not one of its refusals. */
+export function billRefusal(err: any): { status: number; message: string } | null {
+  if (err instanceof BillRefused) return { status: err.status, message: err.message };
+  if (err instanceof FinanceConflict || err instanceof InvoiceConflict) return { status: 409, message: err.message };
+  if (err?.code === "P2002") return { status: 409, message: "That invoice number already exists on this order." };
+  return null;
+}
+
+/**
+ * Checks a bill against the order and raises it. `within` runs in the same transaction once the
+ * bill exists. Throws a refusal for `billRefusal` to read.
+ */
+export async function raiseBill(
+  id: number,
+  bill: { invoice_no: string; bill_amount: number; billing_date: Date; store_ids: number[] },
+  user: { id: number; name: string },
+  within?: (tx: Prisma.TransactionClient, invoiceId: number) => Promise<void>,
+) {
+  const { invoice_no, bill_amount, billing_date, store_ids } = bill;
+  const no = (status: number, body: { message: string }) => new BillRefused(status, body.message);
+
+  const order = await prisma.order.findUnique({
+    where: { id },
+    include: {
+      stores: { include: { items: { include: { assignments: true } } }, orderBy: { s_no: "asc" } },
+      adjustments: { where: { status: "Approved" } },
+      items: true,
+      invoices: true,
+    },
+  });
+  if (!order) throw no(404, { message: "Order not found" });
+
+  if (order.status === "Completed" || order.status === "PaymentReceived") {
+    throw no(400, { message: "Order is already closed" });
+  }
+
+  const byId = new Map(order.stores.map((s) => [s.id, s]));
+  const wanted = [...new Set(store_ids)];
+  const covered: NonNullable<ReturnType<typeof byId.get>>[] = [];
+  for (const sid of wanted) {
+    const store = byId.get(sid);
+    if (!store) throw no(400, { message: `Store ${sid} does not belong to this order.` });
+    if (store.invoice_id !== null) {
+      throw no(409, { message: `${store.store_name} is already on another invoice.` });
+    }
+    const blocker = storeBillingBlocker(store);
+    if (blocker) throw no(400, { message: blocker });
+    covered.push(store);
+  }
+
+  if (order.invoices.some((i) => i.invoice_no === invoice_no)) {
+    throw no(409, { message: `Invoice ${invoice_no} already exists on this order.` });
+  }
+
+  // All bills together may not pass the order's billable value.
+  const figures = billingFigures(order);
+  const room = roomToBill(order);
+  if (Number(bill_amount) > room + 0.005) {
+    throw no(400, {
+      message:
+        room <= 0
+          ? `The order's ₹${figures.value.toFixed(2)} is already billed in full.`
+          : `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order (₹${figures.billed.toFixed(2)} of ₹${figures.value.toFixed(2)} billed).`,
+    });
+  }
+  // Within the order value, only installed work is billed work is billed (owner, 2026-12-20). A bill naming no store is a partial
+  // bill by amount: it may take up to the installed value not yet on a bill.
+  const installedRoom = installedValue(order) + Number(order.advance_limit) - figures.billed;
+  if (Number(bill_amount) > installedRoom + 0.005) {
+    throw no(400, {
+      message:
+        installedRoom <= 0
+          ? "Nothing installed is left to bill. Mark more work installed or ask Admin for an advance limit."
+          : `Only ₹${installedRoom.toFixed(2)} of installed work is left to bill on this order. Mark more installed first, or bill up to that amount.`,
+    });
+  }
+  const leftAfter = Math.max(0, Math.round((room - Number(bill_amount)) * 100) / 100);
+  const isMatch = leftAfter < 0.005;
+
+  const invoice = await prisma.$transaction(async (tx) => {
+    await lockFinance(tx, id);
+    const live = await currentFinance(tx, id);
+    if (live.status === "Completed" || live.status === "PaymentReceived" || (live.cash_review_at && !live.cash_reviewed_by))
+      throw new FinanceConflict("This order is closed or awaiting cash reconciliation.");
+    if (covered.some(c => !live.stores.find(s => s.id === c.id)?.installed_at))
+      throw new FinanceConflict("Installation changed. Reload before billing.");
+    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+    const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, billing_date } });
+    // The stores were checked before the transaction; claim them only if they are still
+    // free, so two invoices raised at once cannot cover the same store (GAP-F02).
+    const { count } = await tx.orderStore.updateMany({
+      where: { id: { in: covered.map((s) => s.id) }, order_id: id, invoice_id: null },
+      data: { invoice_id: inv.id },
+    });
+    if (count !== covered.length) throw new InvoiceConflict("One of these stores was just put on another invoice. Reload and try again.");
+    // Two bills raised at once must not pass the order's value together.
+    const now = await tx.invoice.aggregate({ where: { order_id: id }, _sum: { bill_amount: true } });
+    if (Number(now._sum.bill_amount ?? 0) > figures.value + 0.005) {
+      throw new InvoiceConflict("Another bill was just raised on this order. Reload and try again.");
+    }
+    checkCoverage(await currentFinance(tx, id), user.id);
+    await within?.(tx, inv.id);
+    await stampBillingComplete(tx, id);
+    await recomputeOrderStatus(tx, id);
+    return tx.invoice.findUniqueOrThrow({ where: { id: inv.id } });
+  });
+
+  await invoiceCreatedNotices(order, { invoice_no, bill_amount }, figures.value, leftAfter, isMatch, user);
+
+  return { ...invoice, order_value: figures.value, left_to_bill: leftAfter };
+}
 
 /** A billing write lost a race with another one; the caller answers 409. */
 class InvoiceConflict extends Error {}
@@ -1670,6 +1743,57 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
   }
 };
 
+
+/**
+ * PUT /api/orders/:orderId/stores/install {store_ids}: several stores installed in one go
+ * (owner, 2026-12-22). The same rules as one store; a store that is not ready is left as it is
+ * and named in the answer.
+ */
+export const markStoresInstalled = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const user = req.user!;
+    const body = z.object({ store_ids: z.array(z.number().int().positive()).min(1).max(250) }).safeParse(req.body);
+    if (!body.success) return res.status(400).json({ message: "Tick at least one store." });
+    const ids = [...new Set(body.data.store_ids)];
+
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, order_no: true, client_name: true, created_by: true } });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (!installsAny(user) && order.created_by !== user.id) {
+      return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
+    }
+
+    const skipped: { store_id: number; store_name: string; reason: string }[] = [];
+    let installed = 0;
+    const status = await prisma.$transaction(
+      async (tx) => {
+        await lockFinance(tx, orderId);
+        // Read under the lock, so a store installed meanwhile is not installed again.
+        const now = await tx.order.findUniqueOrThrow({
+          where: { id: orderId },
+          select: { status: true, stores: { where: { id: { in: ids } }, include: { items: { include: { assignments: { select: { id: true } } } } }, orderBy: { s_no: "asc" } } },
+        });
+        if (now.status !== "Active") throw new FinanceConflict("Only active orders can be marked installed.");
+        if (now.stores.length !== ids.length) throw new FinanceConflict("One of these stores is not on this order any more. Open the order again.");
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+        for (const s of now.stores) {
+          const waiting = s.items.filter((i) => !i.installed_at && lineInstallBlocker(i, s.no_printing)).length;
+          const reason = s.installed_at ? "It is already installed." : waiting ? `${waiting} ${waiting === 1 ? "line is" : "lines are"} still being printed.` : null;
+          if (reason) skipped.push({ store_id: s.id, store_name: s.store_name, reason });
+          else if (await installLines(tx, s.id, null, user.id)) installed++;
+        }
+        return recomputeOrderStatus(tx, orderId);
+      },
+      { timeout: 30_000 },
+    );
+    if (installed && status === "Installed") await announceInstalled(order, user);
+    return res.status(200).json({ installed, skipped, status });
+  } catch (err) {
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 /**
  * POST /api/orders/:orderId/stores/:storeId/undo-auto-install — the CSM (or an admin) takes
@@ -1816,8 +1940,8 @@ export const rejectInstall = async (req: Request, res: Response) => {
 /**
  * PUT /api/orders/:orderId/invoices/:invoiceId/payment
  *
- * Payment is recorded per invoice. If a client settles three invoices in one transfer,
- * that is recorded as three payments — there is no separate payments ledger.
+ * A payment against one bill. It goes on the order's payments too (OrderPayment), so the order's
+ * money adds up whichever way it was recorded.
  */
 export const recordInvoicePayment = async (req: Request, res: Response) => {
   try {
@@ -1859,6 +1983,11 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
         data: { amount_received, payment_received_at: payment_date, payment_received_by: user.id },
       });
       if (count === 0) throw new InvoiceConflict(`Payment was just recorded against invoice ${invoice.invoice_no}. Reload to see it.`);
+      if (Number(amount_received) > 0) {
+        await tx.orderPayment.create({
+          data: { order_id: orderId, amount: amount_received, paid_on: payment_date, note: `Bill ${invoice.invoice_no}`, recorded_by: user.id },
+        });
+      }
       await recomputeOrderStatus(tx, orderId);
       return tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
     });
@@ -1913,7 +2042,7 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
 
 
 /** What a hand close needs to work out the write-off. */
-const CLOSE_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true };
+const CLOSE_INCLUDE = { items: true, adjustments: { where: { status: "Approved" as const } }, invoices: true, payments: true };
 
 /** Who closed the order by hand, when, and the value written off: billable but not received. */
 export function closeStamp(order: Parameters<typeof billingFigures>[0], userId: number) {
@@ -2015,7 +2144,7 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
   }
 };
 
-import { flagItemSchema, itemLossRemarkSchema, itemAdjustmentRequestSchema, orderAdjustmentSchema, decideAdjustmentSchema, assignItemSchema, bulkAssignSchema, completeItemSchema, completeProductionSchema, returnItemSchema, invoiceReminderSchema, editBillingSchema, editPaymentSchema, followUpSchema } from "../utils/validators";
+import { flagItemSchema, itemLossRemarkSchema, itemAdjustmentRequestSchema, orderAdjustmentSchema, decideAdjustmentSchema, itemsMachineSchema, completeItemSchema, completeProductionSchema, returnItemSchema, invoiceReminderSchema, editBillingSchema, editPaymentSchema, followUpSchema } from "../utils/validators";
 
 /** PATCH /api/orders/:orderId/invoices/:invoiceId/billing */
 export const editInvoiceBilling = async (req: Request, res: Response) => {
@@ -2227,6 +2356,19 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
           ...(payment_date !== undefined ? { payment_received_at: payment_date } : {}),
         },
       });
+      // The payment row stays as it was recorded; the correction is a row of its own.
+      const change = amount_received === undefined ? 0 : Math.round((Number(amount_received) - Number(invoice.amount_received ?? 0)) * 100) / 100;
+      if (change !== 0) {
+        await tx.orderPayment.create({
+          data: {
+            order_id: orderId,
+            amount: change,
+            paid_on: payment_date ?? new Date(),
+            note: `Correction on bill ${invoice.invoice_no}${reason ? `: ${reason}` : ""}`,
+            recorded_by: user.id,
+          },
+        });
+      }
       await recomputeOrderStatus(tx, orderId);
       return inv;
     });
@@ -2299,7 +2441,7 @@ export const createFollowUp = async (req: Request, res: Response) => {
 const CLEAR_RETURN = { returned_reason: null, returned_at: null, returned_by: null };
 
 /**
- * Once no assigned item on the order is left to make, the employee who raised it is asked to
+ * Once no item given to production (on a machine, or taken by an operator) is left to make, the employee who raised it is asked to
  * confirm installation (in-app, WhatsApp and email). Billing opens after that confirmation.
  */
 async function tellCreatorIfProductionDone(
@@ -2307,7 +2449,14 @@ async function tellCreatorIfProductionDone(
   actorName: string,
 ) {
   const remaining = await prisma.orderItem.count({
-    where: { order_id: order.id, assignments: { some: {} }, production_completed: false },
+    where: {
+      order_id: order.id,
+      production_completed: false,
+      OR: [
+        { assignments: { some: {} } },
+        { machine_id: { not: null }, returned_at: null, installed_at: null, orderStore: { no_printing: false } },
+      ],
+    },
   });
   if (remaining > 0 || !order.created_by) return;
   await notifyUser(
@@ -2362,246 +2511,65 @@ async function syncItemCompletion(tx: any, itemId: number) {
 }
 
 /**
- * Operator sets the full list of production users assigned to a line item.
- * A line item can be split across several teams; passing [] clears all assignments.
- * Existing assignees keep their completion state so re-assigning a co-worker
- * doesn't wipe work already reported.
+ * Gives line items of one order to a machine (owner, 2026-12-22: work goes to machines, never to a
+ * named operator). Every operator on the machine then sees the lines, and the first to start one
+ * takes it. Finished lines are skipped. A line an operator already has stays with them unless
+ * `release` is sent, which the page does only when that one line is moved on purpose.
  */
-export const assignOrderItem = async (req: Request, res: Response) => {
+export const setItemsMachine = async (req: Request, res: Response) => {
   try {
-    const parseResult = assignItemSchema.safeParse(req.body);
-    if (!parseResult.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
-    const assigned_to = Array.from(new Set(parseResult.data.assigned_to));
+    const parsed = itemsMachineSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    const { machine_id, release } = parsed.data;
+    const itemIds = [...new Set(parsed.data.item_ids)];
     const orderId = parseInt(req.params.orderId as string, 10);
-    const itemId = parseInt(req.params.itemId as string, 10);
     const user = req.user!;
 
     const order = await prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return res.status(404).json({ message: "Order not found" });
     if (order.status === "Completed" || order.status === "PaymentReceived") {
-      return res.status(400).json({ message: "Closed orders cannot be reassigned." });
+      return res.status(400).json({ message: "Work on a closed order cannot be moved." });
     }
-
-    const item = await prisma.orderItem.findUnique({
-      where: { id: itemId },
-      include: { assignments: true, orderStore: { select: { no_printing: true, store_name: true } } },
+    const machine = await prisma.machine.findFirst({
+      where: { id: machine_id, is_active: true },
+      include: { workedBy: { where: { user: { is_active: true, deleted_at: null, ...withRole("PRODUCTION") } }, select: { user_id: true } } },
     });
-    if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Line item not found" });
-    // A direct-install store has nothing to print (2026-12-13): no new operators on its lines.
-    if (item.orderStore.no_printing && assigned_to.some((id) => !item.assignments.some((a) => a.user_id === id))) {
-      return res.status(400).json({ message: directInstallMessage(item.orderStore.store_name) });
-    }
-
-    if (assigned_to.length > 0) {
-      const staff = await prisma.user.findMany({ where: { id: { in: assigned_to }, ...withRole("PRODUCTION"), is_active: true } });
-      if (staff.length !== assigned_to.length) {
-        return res.status(400).json({ message: "Items can only be assigned to active production users." });
-      }
-    }
-
-    const existingIds = item.assignments.map((a) => a.user_id);
-    const toAdd = assigned_to.filter((id) => !existingIds.includes(id));
-    const toRemove = existingIds.filter((id) => !assigned_to.includes(id));
-
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      if (toRemove.length > 0) {
-        await tx.orderItemAssignment.deleteMany({ where: { order_item_id: itemId, user_id: { in: toRemove } } });
-      }
-      for (const id of toAdd) {
-        await tx.orderItemAssignment.create({
-          data: { order_item_id: itemId, user_id: id, assigned_by: user.id },
-        });
-      }
-      // Given to a team again: the "sent back" note has been dealt with.
-      if (toAdd.length > 0) await tx.orderItem.update({ where: { id: itemId }, data: CLEAR_RETURN });
-      await syncItemCompletion(tx, itemId);
-    });
-
-    for (const id of toAdd) {
-      await notifyUser(
-        id,
-        `New item assigned on ${order.order_no}`,
-        `${user.name} assigned you item ${itemLabelOf(item)}.`,
-        "info",
-        order.id
-      );
-    }
-
-    const fresh = await prisma.orderItem.findUnique({
-      where: { id: itemId },
-      include: { assignments: { include: { user: { select: { id: true, name: true } } } } },
-    });
-    return res.status(200).json(serializeDecimals(fresh));
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
-/**
- * Assign teams to many line items of one order in a single save.
- * Items whose production is already complete are skipped, so a bulk action never
- * reopens finished work; the per-item picker is still there for that.
- * Each team hears about it once, however many items it was given.
- */
-export const bulkAssignOrderItems = async (req: Request, res: Response) => {
-  try {
-    const parseResult = bulkAssignSchema.safeParse(req.body);
-    if (!parseResult.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
-    const { mode, assignments } = parseResult.data;
-    const orderId = parseInt(req.params.orderId as string, 10);
-    const user = req.user!;
-
-    const itemIds = assignments.map((a) => a.item_id);
-    if (new Set(itemIds).size !== itemIds.length) {
-      return res.status(400).json({ message: "The same line item appears more than once." });
-    }
-    if (mode === "add" && assignments.some((a) => a.user_ids.length === 0)) {
-      return res.status(400).json({ message: "Pick at least one operator to add." });
-    }
-
-    const order = await prisma.order.findUnique({ where: { id: orderId } });
-    if (!order) return res.status(404).json({ message: "Order not found" });
-    if (order.status === "Completed" || order.status === "PaymentReceived") {
-      return res.status(400).json({ message: "Closed orders cannot be reassigned." });
-    }
+    if (!machine) return res.status(400).json({ message: "Pick an active machine." });
 
     const items = await prisma.orderItem.findMany({
       where: { id: { in: itemIds }, order_id: orderId },
-      include: { assignments: true, orderStore: { select: { no_printing: true, store_name: true } } },
+      include: { assignments: { where: { completed: false } }, orderStore: { select: { no_printing: true, store_name: true } } },
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
+    // A direct-install store has nothing to print (2026-12-13).
+    const direct = items.find((i) => i.orderStore.no_printing);
+    if (direct) return res.status(400).json({ message: directInstallMessage(direct.orderStore.store_name) });
 
-    const userIds = Array.from(new Set(assignments.flatMap((a) => a.user_ids)));
-    if (userIds.length > 0) {
-      const staff = await prisma.user.findMany({ where: { id: { in: userIds }, ...withRole("PRODUCTION"), is_active: true } });
-      if (staff.length !== userIds.length) {
-        return res.status(400).json({ message: "Items can only be assigned to active production users." });
-      }
-    }
-
-    const byId = new Map(items.map((i) => [i.id, i]));
-    const plans = assignments.map((a) => {
-      const item = byId.get(a.item_id)!;
-      const wanted = Array.from(new Set(a.user_ids));
-      const existing = item.assignments.map((x) => x.user_id);
-      const toAdd = wanted.filter((id) => !existing.includes(id));
-      const toRemove = mode === "replace" ? existing.filter((id) => !wanted.includes(id)) : [];
-      return { item, toAdd, toRemove };
-    });
-    const direct = plans.find((p) => p.toAdd.length > 0 && p.item.orderStore.no_printing);
-    if (direct) return res.status(400).json({ message: directInstallMessage(direct.item.orderStore.store_name) });
-    const skipped = plans.filter((p) => p.item.production_completed).length;
-    const changes = plans.filter((p) => !p.item.production_completed && (p.toAdd.length > 0 || p.toRemove.length > 0));
+    const open = items.filter((i) => !i.production_completed);
+    const held = release ? [] : open.filter((i) => i.assignments.length > 0);
+    const free = open.filter((i) => !held.includes(i));
+    // A line sent back to the Production Executive returns to the queue even on the same machine.
+    const changes = free.filter((i) => i.machine_id !== machine_id || i.returned_at || i.assignments.length > 0);
 
     if (changes.length > 0) {
       await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-        for (const { item, toAdd, toRemove } of changes) {
-          if (toRemove.length > 0) {
-            await tx.orderItemAssignment.deleteMany({ where: { order_item_id: item.id, user_id: { in: toRemove } } });
-          }
-          if (toAdd.length > 0) {
-            await tx.orderItemAssignment.createMany({
-              data: toAdd.map((id) => ({ order_item_id: item.id, user_id: id, assigned_by: user.id })),
-              skipDuplicates: true,
-            });
-            await tx.orderItem.update({ where: { id: item.id }, data: CLEAR_RETURN });
-          }
-          await syncItemCompletion(tx, item.id);
+        for (const item of changes) {
+          await tx.orderItemAssignment.deleteMany({ where: { order_item_id: item.id, completed: false } });
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: { machine_id, started_at: null, started_by: null, ...CLEAR_RETURN },
+          });
         }
       });
-
-      // One message per team, listing what it was given.
-      const given = new Map<number, typeof items>();
-      for (const { item, toAdd } of changes) {
-        for (const id of toAdd) given.set(id, [...(given.get(id) ?? []), item]);
-      }
-      for (const [id, list] of given) {
-        const shown = list.slice(0, 3).map(itemLabelOf).join("; ");
-        const more = list.length > 3 ? ` and ${list.length - 3} more` : "";
-        await notifyUser(
-          id,
-          list.length === 1 ? `New item assigned on ${order.order_no}` : `${list.length} items assigned on ${order.order_no}`,
-          `${user.name} assigned you ${list.length === 1 ? "item" : "items"} ${shown}${more}.`,
-          "info",
-          order.id
-        ).catch(() => {});
+      const shown = changes.slice(0, 3).map(itemLabelOf).join("; ");
+      const more = changes.length > 3 ? ` and ${changes.length - 3} more` : "";
+      const lines = `${changes.length} line${changes.length === 1 ? "" : "s"}`;
+      for (const { user_id } of machine.workedBy) {
+        await notifyUser(user_id, `${lines} on ${machine.name} for ${order.order_no}`, `Waiting in the ${machine.name} queue: ${shown}${more}.`, "info", order.id).catch(() => {});
       }
     }
-
-    return res.status(200).json({ updated: changes.length, skipped });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
-/** Normalised media name, so "Vinyl " and "vinyl" count as the same thing. */
-const mediaKey = (m: string) => m.trim().toLowerCase();
-
-/**
- * For each open, unassigned item on an order: the teams its media was most often
- * given before. Learned from past assignments, so there is nothing to set up.
- * Only teams that are still active production users are suggested.
- */
-export const getAssignSuggestions = async (req: Request, res: Response) => {
-  try {
-    const orderId = parseInt(req.params.orderId as string, 10);
-    const order = await prisma.order.findUnique({
-      where: { id: orderId },
-      include: { items: { include: { assignments: true, orderStore: { select: { no_printing: true } } } } },
-    });
-    if (!order) return res.status(404).json({ message: "Order not found" });
-
-    // Lines on a direct-install store are not printed, so they need no team.
-    const open = order.items.filter((i) => !i.production_completed && i.assignments.length === 0 && !i.orderStore.no_printing);
-    const medias = Array.from(new Set(open.map((i) => mediaKey(i.media)).filter(Boolean)));
-    if (medias.length === 0) return res.status(200).json({ suggestions: [] });
-
-    // The most recent assigned items with these media; recent habits win ties.
-    const history = await prisma.orderItem.findMany({
-      where: {
-        OR: medias.map((m) => ({ media: { equals: m, mode: "insensitive" as const } })),
-        assignments: { some: {} },
-      },
-      orderBy: { id: "desc" },
-      take: 2000,
-      select: {
-        media: true,
-        assignments: { select: { user_id: true, user: { select: { role: true, extra_roles: true, is_active: true } } } },
-      },
-    });
-
-    // media -> team set ("3,7") -> how many items had exactly that set.
-    const tally = new Map<string, Map<string, number>>();
-    for (const h of history) {
-      const ids = h.assignments
-        .filter((a) => holdsRole(a.user, "PRODUCTION") && a.user.is_active)
-        .map((a) => a.user_id)
-        .sort((a, b) => a - b);
-      if (ids.length === 0) continue;
-      const key = mediaKey(h.media);
-      const set = ids.join(",");
-      const sets = tally.get(key) ?? new Map<string, number>();
-      sets.set(set, (sets.get(set) ?? 0) + 1);
-      tally.set(key, sets);
-    }
-
-    const best = new Map<string, { user_ids: number[]; based_on: number }>();
-    for (const [key, sets] of tally) {
-      // A Map keeps insertion order and history is newest first, so a tie keeps the newer set.
-      let top: [string, number] | null = null;
-      for (const entry of sets) if (!top || entry[1] > top[1]) top = entry;
-      if (top) best.set(key, { user_ids: top[0].split(",").map(Number), based_on: top[1] });
-    }
-
-    const suggestions = open.flatMap((i) => {
-      const b = best.get(mediaKey(i.media));
-      return b ? [{ item_id: i.id, ...b }] : [];
-    });
-    return res.status(200).json({ suggestions });
+    return res.status(200).json({ updated: changes.length, held: held.length, finished: items.length - open.length });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

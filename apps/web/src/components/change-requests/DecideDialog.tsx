@@ -18,7 +18,7 @@ import { inr } from "@/lib/format";
  */
 export function DecideDialog({
   row,
-  action,
+  action: opened,
   onClose,
   onDecided,
 }: {
@@ -28,6 +28,8 @@ export function DecideDialog({
   onDecided?: () => void;
 }) {
   const qc = useQueryClient();
+  /** Reject in the approve window turns it into the reject window, which asks for the reason. */
+  const [action, setAction] = useState(opened);
   const [note, setNote] = useState("");
   const [amount, setAmount] = useState(row.amount != null ? String(row.amount) : "");
   const approve = action === "approve";
@@ -103,6 +105,11 @@ export function DecideDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
+            {approve && (
+              <Button type="button" variant="destructive" disabled={decide.isPending} onClick={() => setAction("reject")}>
+                Reject
+              </Button>
+            )}
             <Button type="submit" variant={approve ? "default" : "destructive"} disabled={decide.isPending}>
               {decide.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {approve ? "Approve" : "Reject"}

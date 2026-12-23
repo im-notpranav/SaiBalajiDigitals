@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { LinkRow } from "@/components/orders/LinkRow";
 import { CsmTag } from "@/components/orders/CsmTag";
@@ -14,11 +15,13 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
+import { fetchToBill } from "@/api/billing";
+import { useTableTools } from "@/components/common/TableTools";
+import { AdvancesPanel, AgeingPanel, ModuleShortcuts, WaitingCsmsPanel } from "@/components/dashboard/AccountsPanels";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   fetchAccountantDashboard,
   type AcctCollection,
@@ -38,6 +41,7 @@ import {
   scrollToSection,
   useDateRange,
   type AgingThresholds,
+  type AttentionItem,
 } from "@/components/dashboard/DashboardBits";
 
 export const Route = createFileRoute("/_portal/accountant/dashboard")({
@@ -110,6 +114,9 @@ function AccountantDashboard() {
     queryFn: () => fetchAccountantDashboard(from, to),
   });
 
+  // The same list Pending Invoicing shows, so the two counts always agree.
+  const { data: toBill } = useQuery({ queryKey: ["billing-to-bill"], queryFn: fetchToBill });
+
   const lists = {
     ready: dash?.ready_to_bill ?? [],
     short: dash?.short_billed ?? [],
@@ -129,41 +136,28 @@ function AccountantDashboard() {
     <>
       <PageHeader
         title="Accountant Dashboard"
-        description="What to bill, what is short or overdue, and what came in today."
+        description="What to invoice, what is overdue, and what came in."
         crumbs={[{ label: "Dashboard" }]}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline" className="rounded-xl">
-              <Link to="/accountant/bills" search={{ view: "overdue" }}>
-                <AlarmClock className="mr-2 h-4 w-4" aria-hidden /> Overdue Bills
-              </Link>
-            </Button>
-            <Button asChild className="rounded-xl">
-              <Link to="/accountant/billing">
-                <Receipt className="mr-2 h-4 w-4" aria-hidden /> Request Bill
-              </Link>
-            </Button>
-          </div>
-        }
       />
 
       <DashboardGuide>
         <p>
-          <strong>The four cards:</strong> an order is Ready to Bill until its first bill. If the bills do not yet add up
-          to the order value it is Short-Billed. A bill unpaid past the client&rsquo;s credit days is Overdue. Click a card
-          to see its list below.
+          <strong>The lists:</strong> an order is Ready to Bill until its first bill. If the bills do not yet add up to
+          the order value it is Short-Billed. A bill unpaid past the client&rsquo;s credit days is Overdue.
         </p>
         <p>
           <strong>Dates:</strong> &ldquo;Orders dated&rdquo; narrows Ready to Bill and Short-Billed by order date. Overdue
           and Today&rsquo;s Collections always show everything as it stands now.
         </p>
         <p>
+          <strong>Bills and payments</strong> are kept apart. A payment is recorded on the order in Payment Update. It
+          pays the oldest bill first, and stays an advance while there is no bill.
+        </p>
+        <p>
           <strong>Closing short:</strong> if an order will never be paid in full, open it and press &ldquo;Ask to close
           short&rdquo;. The admin approves or rejects.
         </p>
       </DashboardGuide>
-
-      <DateRangeControl range={range} onChange={setRange} className="mb-6" />
 
       {isLoading ? (
         <LoadingState label="Loading dashboard…" />
@@ -173,7 +167,7 @@ function AccountantDashboard() {
         <>
           <AttentionList
             className="mb-6"
-            items={
+            items={([] as AttentionItem[]).concat(
               dash.summary.overdue_count > 0
                 ? [
                     {
@@ -186,53 +180,77 @@ function AccountantDashboard() {
                     },
                   ]
                 : []
-            }
+            ).concat(
+              dash.to_confirm > 0
+                ? [
+                    {
+                      key: "confirm",
+                      tone: "info",
+                      title: `${dash.to_confirm} ${dash.to_confirm === 1 ? "bill is" : "bills are"} waiting for you to confirm`,
+                      detail: "Sent by the CSMs.",
+                      cta: "Check them",
+                      to: "/accountant/billing",
+                      search: { view: "submitted" },
+                    },
+                  ]
+                : [],
+            )}
           />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <KpiCard
-              label="Ready to Bill"
-              value={dash.summary.ready_count}
+              label="Orders to request a bill"
+              value={toBill?.orders.length ?? "…"}
               icon={Receipt}
               accent="primary"
-              hint={`${formatCurrency(dash.summary.ready_amount)} to bill`}
-              cta="See orders"
-              onClick={() => openSection("ready")}
+              hint={toBill ? `${formatCurrency(toBill.total)} can be billed` : undefined}
+              cta="Pending Invoicing"
+              to="/accountant/billing"
             />
             <KpiCard
-              label="Short-Billed"
-              value={dash.summary.short_count}
-              icon={Scale}
-              accent="warning"
-              hint={`${formatCurrency(dash.summary.short_left)} left to bill`}
-              cta="See orders"
-              onClick={() => openSection("short")}
-            />
-            <KpiCard
-              label="Overdue"
-              value={dash.summary.overdue_count}
+              label="Overdue orders"
+              value={dash.summary.overdue_orders}
               icon={AlarmClock}
-              accent="warning"
-              hint={
-                dash.summary.overdue_amount > 0
-                  ? `${formatCurrency(dash.summary.overdue_amount)} past due`
-                  : "Nothing past due"
-              }
-              cta="See bills"
-              onClick={() => openSection("overdue")}
+              accent="orange"
+              hint={dash.summary.overdue_amount > 0 ? `${formatCurrency(dash.summary.overdue_amount)} past due` : "Nothing past due"}
+              cta="See overdue bills"
+              to="/accountant/bills"
+              search={{ view: "overdue" }}
             />
             <KpiCard
-              label="Today's Collections"
-              value={formatCurrency(dash.summary.today_amount)}
+              label="Collected today"
+              value={formatCurrency(dash.collected.today)}
               icon={Wallet}
               accent="success"
-              hint={`${dash.summary.today_count} payment${dash.summary.today_count === 1 ? "" : "s"} today`}
+              hint={`${dash.summary.today_count} payment${dash.summary.today_count === 1 ? "" : "s"}`}
               cta="See payments"
               onClick={() => openSection("today")}
             />
+            <KpiCard
+              label="Collected this month"
+              value={formatCurrency(dash.collected.month)}
+              icon={IndianRupee}
+              accent="info"
+              hint={`${formatCurrency(dash.collected.last_month)} last month`}
+              cta="Payment Update"
+              to="/accountant/payments"
+            />
           </div>
 
-          <div className="mt-8 space-y-4">
+          <ModuleShortcuts
+            role="ACCOUNTS"
+            counts={{ "/accountant/billing": toBill?.orders.length, "/accountant/bills": dash.summary.overdue_count }}
+          />
+
+          <div className="mt-6 grid gap-4 lg:grid-cols-3">
+            <AgeingPanel ageing={dash.ageing} />
+            <WaitingCsmsPanel rows={dash.waiting_on_csm} />
+            <AdvancesPanel rows={dash.advances} total={dash.summary.advance_amount} />
+          </div>
+
+          <DateRangeControl range={range} onChange={setRange} className="mt-8" />
+
+          <div className="mt-4 space-y-4">
             {SECTIONS.map((section) => {
               const open = expanded === section.key;
               const count = countOf(section.key);
@@ -326,11 +344,23 @@ function NeedsStoresCell() {
   );
 }
 
-function ActionCell({ id, label, orderNo, icon: Icon }: { id: number; label: string; orderNo: string; icon: typeof Receipt }) {
+function ActionCell({
+  id,
+  label,
+  orderNo,
+  icon: Icon,
+  to = "/accountant/billing/$id",
+}: {
+  id: number;
+  label: string;
+  orderNo: string;
+  icon: typeof Receipt;
+  to?: "/accountant/billing/$id" | "/accountant/payments/$id";
+}) {
   return (
     <td className="whitespace-nowrap px-4 py-2.5 text-right">
       <Link
-        to="/accountant/billing/$id"
+        to={to}
         params={{ id: String(id) }}
         aria-label={`${label}, order ${orderNo}`}
         className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -345,13 +375,16 @@ const TH = "px-4 py-2.5 font-medium text-muted-foreground";
 const NUM = "px-4 py-2.5 text-right text-xs font-medium tabular-nums";
 
 function ReadyTable({ items }: { items: AcctReadyItem[] }) {
+  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => `${r.order_no} ${r.store_name}`, placeholder: "Search order, client, store or CSM" });
   return (
+    <>
+    <div className="border-b px-4 py-2.5">{t.bar}</div>
     <ScrollTable label="Ready to bill">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className={cn(TH, "text-left")}>Order</th>
-            <th scope="col" className={cn(TH, "text-left")}>Client</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Store</th>
             <th scope="col" className={cn(TH, "text-right")}>Order value</th>
             <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
@@ -359,10 +392,13 @@ function ReadyTable({ items }: { items: AcctReadyItem[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => (
+          {t.rows.length === 0 && (
+            <tr><td colSpan={7} className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</td></tr>
+          )}
+          {t.rows.map((item) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(item.id) }} key={item.id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
               <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
-              <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
+              <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.store_name}</td>
               <td className={NUM}>{formatCurrency(item.total_amount)}</td>
               <td className="px-4 py-2.5 text-right">
@@ -375,17 +411,21 @@ function ReadyTable({ items }: { items: AcctReadyItem[] }) {
       </table>
       <AgingLegend thresholds={BILLING_AGING} className="border-t px-4 py-2" />
     </ScrollTable>
+    </>
   );
 }
 
 function ShortTable({ items }: { items: AcctShortItem[] }) {
+  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => r.order_no, placeholder: "Search order, client or CSM" });
   return (
+    <>
+    <div className="border-b px-4 py-2.5">{t.bar}</div>
     <ScrollTable label="Short-billed">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className={cn(TH, "text-left")}>Order</th>
-            <th scope="col" className={cn(TH, "text-left")}>Client</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
             <th scope="col" className={cn(TH, "text-right")}>Order value</th>
             <th scope="col" className={cn(TH, "text-right")}>Billed</th>
             <th scope="col" className={cn(TH, "text-right")}>Left to bill</th>
@@ -394,10 +434,13 @@ function ShortTable({ items }: { items: AcctShortItem[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => (
+          {t.rows.length === 0 && (
+            <tr><td colSpan={7} className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</td></tr>
+          )}
+          {t.rows.map((item) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(item.id) }} key={item.id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
               <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
-              <td className="px-4 py-2.5 text-xs">{item.client_name}</td>
+              <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
               <td className={NUM}>{formatCurrency(item.total_amount)}</td>
               <td className={NUM}>{formatCurrency(item.billed)}</td>
               <td className={cn(NUM, "text-amber-700 dark:text-amber-400")}>{formatCurrency(item.left_to_bill)}</td>
@@ -410,17 +453,21 @@ function ShortTable({ items }: { items: AcctShortItem[] }) {
         </tbody>
       </table>
     </ScrollTable>
+    </>
   );
 }
 
 function OverdueTable({ items }: { items: OverdueBill[] }) {
+  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name }, { more: (r) => `${r.order_no} ${r.invoice_no}`, placeholder: "Search order, bill, client or CSM" });
   return (
+    <>
+    <div className="border-b px-4 py-2.5">{t.bar}</div>
     <ScrollTable label="Overdue">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-red-500/5">
-            <th scope="col" className={cn(TH, "text-left")}>Order</th>
-            <th scope="col" className={cn(TH, "text-left")}>Client</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
             <th scope="col" className={cn(TH, "text-right")}>Due</th>
             <th scope="col" className={cn(TH, "text-right")}>Outstanding</th>
@@ -429,10 +476,13 @@ function OverdueTable({ items }: { items: OverdueBill[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((b) => (
+          {t.rows.length === 0 && (
+            <tr><td colSpan={7} className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</td></tr>
+          )}
+          {t.rows.map((b) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(b.order_id) }} key={b.invoice_id} className="border-b transition-colors last:border-0 hover:bg-red-500/5">
               <OrderCell id={b.order_id} orderNo={b.order_no} csmName={b.csm_name} />
-              <td className="px-4 py-2.5 text-xs">{b.client_name}</td>
+              <td className="px-4 py-2.5 text-xs"><ClientName name={b.client_name} /></td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{b.invoice_no}</td>
               <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">
                 {format(new Date(b.due_date), "dd MMM yyyy")}
@@ -441,41 +491,49 @@ function OverdueTable({ items }: { items: OverdueBill[] }) {
               <td className="px-4 py-2.5 text-right">
                 <AgingBadge days={b.days_overdue} thresholds={PAST_DUE} />
               </td>
-              <ActionCell id={b.order_id} orderNo={b.order_no} label="Record payment" icon={IndianRupee} />
+              <ActionCell id={b.order_id} orderNo={b.order_no} label="Record payment" icon={IndianRupee} to="/accountant/payments/$id" />
             </LinkRow>
           ))}
         </tbody>
       </table>
       <AgingLegend thresholds={PAST_DUE} className="border-t px-4 py-2" />
     </ScrollTable>
+    </>
   );
 }
 
 function TodayTable({ items }: { items: AcctCollection[] }) {
+  const t = useTableTools(items, { Client: (r) => r.client_name, "Recorded by": (r) => r.recorded_by ?? "" }, { more: (r) => `${r.order_no} ${r.method ?? ""}`, placeholder: "Search order, client or person" });
   return (
+    <>
+    <div className="border-b px-4 py-2.5">{t.bar}</div>
     <ScrollTable label="Today's collections">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
             <th scope="col" className={cn(TH, "text-left")}>Order</th>
-            <th scope="col" className={cn(TH, "text-left")}>Client</th>
-            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
+            <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Paid by</th>
             <th scope="col" className={cn(TH, "text-right")}>Received</th>
-            <th scope="col" className={cn(TH, "text-left")}>Recorded by</th>
+            <th scope="col" className={cn(TH, "text-left")}>Recorded by {t.filter("Recorded by")}</th>
           </tr>
         </thead>
         <tbody>
-          {items.map((t) => (
-            <LinkRow to="/accountant/billing/$id" params={{ id: String(t.order_id) }} key={t.invoice_id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
-              <OrderCell id={t.order_id} orderNo={t.order_no} />
-              <td className="px-4 py-2.5 text-xs">{t.client_name}</td>
-              <td className="px-4 py-2.5 text-xs text-muted-foreground">{t.invoice_no}</td>
-              <td className={cn(NUM, "text-emerald-700 dark:text-emerald-400")}>{formatCurrency(t.amount)}</td>
-              <td className="px-4 py-2.5 text-xs text-muted-foreground">{t.recorded_by ?? "—"}</td>
+          {t.rows.length === 0 && (
+            <tr><td colSpan={7} className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</td></tr>
+          )}
+          {t.rows.map((p) => (
+            <LinkRow to="/accountant/payments/$id" params={{ id: String(p.order_id) }} key={p.payment_id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
+              <OrderCell id={p.order_id} orderNo={p.order_no} />
+              <td className="px-4 py-2.5 text-xs"><ClientName name={p.client_name} /></td>
+              <td className="px-4 py-2.5 text-xs text-muted-foreground">{p.method ?? "—"}</td>
+              <td className={cn(NUM, "text-emerald-700 dark:text-emerald-400")}>{formatCurrency(p.amount)}</td>
+              <td className="px-4 py-2.5 text-xs text-muted-foreground">{p.recorded_by ?? "—"}</td>
             </LinkRow>
           ))}
         </tbody>
       </table>
     </ScrollTable>
+    </>
   );
 }

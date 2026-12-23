@@ -26,7 +26,7 @@ export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDI
 
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
   CLIENT: ["Name", "Code", "Short Name", "Address", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
-  MEDIA: ["Name", "Default Machine", "Active"],
+  MEDIA: ["Name", "Default Machine", "HSN Code", "Standard Rate", "Rate Varies", "Active"],
   LOCATION: ["Name", "BC / OBC", "District", "State", "Active"],
 };
 
@@ -51,7 +51,12 @@ export const EXTRAS: Record<MasterKind, { field: string; label: string; aliases:
     { field: "email", label: "Email", aliases: ["mail id", "email", "email id", "e-mail", "mail"], max: 200 },
     { field: "csm_name", label: "CSM", aliases: ["csm name", "csm"], max: 100 },
   ],
-  MEDIA: [{ field: "machine", label: "Default machine", aliases: ["default machine", "machine"], max: 60 }],
+  MEDIA: [
+    { field: "machine", label: "Default machine", aliases: ["default machine", "machine"], max: 60 },
+    { field: "hsn_code", label: "HSN code", aliases: ["hsn code", "hsn", "hsn no", "hsn/sac", "hsn / sac"], max: 20 },
+    { field: "standard_rate", label: "Standard rate", aliases: ["standard rate", "standard rate (₹)", "std rate"], max: 20 },
+    { field: "rate_varies", label: "Rate varies", aliases: ["rate varies", "rate varies by job", "varies"], max: 10 },
+  ],
   LOCATION: [{ field: "state", label: "State", aliases: ["state", "state name"], max: 60 }],
 };
 
@@ -279,6 +284,9 @@ export interface ExistingEntry {
 /** Extra fields an add or update writes, by column name. */
 export type ExtraData = Partial<Record<"short_name" | "address" | "gstin" | "contact_person" | "contact_number" | "email" | "csm_name" | "state", string | null>> & {
   default_machine_id?: number | null;
+  hsn_code?: string | null;
+  standard_rate?: number | null;
+  rate_varies?: boolean;
 };
 
 export interface PlannedAdd {
@@ -394,12 +402,12 @@ export function planSheet(
       fail(extras.error);
       continue;
     }
-    for (const [field, value] of Object.entries(extras.data) as [keyof ExtraData, string | number | null][]) {
+    for (const [field, value] of Object.entries(extras.data) as [keyof ExtraData, string | number | boolean | null][]) {
       const was = (current as unknown as Record<string, unknown>)[field] ?? null;
-      if (field === "default_machine_id" ? was === value : String(was ?? "") === String(value ?? "")) continue;
+      if (field === "default_machine_id" ? was === value : typeof value === "boolean" ? !!was === value : String(was ?? "") === String(value ?? "")) continue;
       (data as Record<string, unknown>)[field] = value;
       const x = EXTRAS[kind].find((e) => e.field === field || (field === "default_machine_id" && e.field === "machine"));
-      notes.push(`${x?.label ?? field} → ${field === "default_machine_id" ? r.extra?.machine : value}`);
+      notes.push(`${x?.label ?? field} → ${field === "default_machine_id" ? r.extra?.machine : typeof value === "boolean" ? yes(value) : value}`);
     }
     if (r.active !== undefined && r.active !== current.is_active) {
       data.is_active = r.active;
@@ -427,11 +435,33 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
       notes.push(m.name);
       continue;
     }
+    if (field === "hsn_code") {
+      const code = value.replace(/\s+/g, "");
+      if (!/^\d{8}$/.test(code)) return { data, notes, error: `HSN code "${value}" must be exactly 8 digits.` };
+      data.hsn_code = code;
+      notes.push(`HSN ${code}`);
+      continue;
+    }
+    if (field === "standard_rate") {
+      const rate = Number(value.replace(/[₹,\s]/g, ""));
+      if (!(rate > 0) || rate > 10_000_000) return { data, notes, error: "Standard rate must be a number more than zero." };
+      data.standard_rate = Math.round(rate * 100) / 100;
+      notes.push(`Standard ₹${data.standard_rate}`);
+      continue;
+    }
+    if (field === "rate_varies") {
+      const varies = parseActive(value);
+      if (varies == null) return { data, notes, error: "Rate varies must be Yes or No." };
+      data.rate_varies = varies;
+      if (varies) notes.push("Rate varies by job");
+      continue;
+    }
     // GSTINs are kept in capitals with no spaces, as the client form saves them.
     (data as Record<string, string>)[field] = field === "gstin" ? value.replace(/\s+/g, "").toUpperCase() : value;
     if (kind === "CLIENT" && field === "csm_name") notes.push(`CSM ${value}`);
     if (kind === "LOCATION" && field === "state") notes.push(value);
   }
+  if (data.rate_varies && data.standard_rate != null) return { data, notes, error: "A rate that varies by job has no standard rate. Clear one of the two." };
   return { data, notes, error: null as string | null };
 }
 
@@ -452,7 +482,7 @@ export interface WorkbookData {
     email?: string | null;
     csm_name?: string | null;
   }[];
-  media: { name: string; is_active: boolean; machine?: string | null }[];
+  media: { name: string; is_active: boolean; machine?: string | null; hsn_code?: string | null; standard_rate?: number | null; rate_varies?: boolean }[];
   locations: { name: string; locality: Locality; district: string | null; state?: string | null; needs_confirmation: boolean; is_active: boolean }[];
 }
 
@@ -478,7 +508,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
         c.csm_name ?? "",
         yes(c.is_active),
       ]);
-  const media = template ? [["Example: Star Flex", "Solvent", "Yes"]] : data.media.map((m) => [m.name, m.machine ?? "", yes(m.is_active)]);
+  const media = template ? [["Example: Star Flex", "Solvent", "39199090", 12.5, "No", "Yes"]] : data.media.map((m) => [m.name, m.machine ?? "", m.hsn_code ?? "", m.standard_rate ?? "", yes(!!m.rate_varies), yes(m.is_active)]);
   // A location still waiting for review goes out with the locality blank, so re-importing the
   // export does not confirm the placeholder by accident.
   const locations = template
@@ -492,7 +522,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     xlsx.utils.book_append_sheet(wb, ws, SHEET_NAMES[kind]);
   };
   add("CLIENT", clients, [40, 10, 18, 40, 18, 20, 16, 30, 16, 8]);
-  add("MEDIA", media, [40, 18, 8]);
+  add("MEDIA", media, [40, 18, 12, 14, 12, 8]);
   add("LOCATION", locations, [36, 22, 22, 16, 8]);
 
   const guide = xlsx.utils.aoa_to_sheet([
@@ -503,6 +533,9 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["A blank cell leaves that value as it is. Nothing is ever deleted. Blank rows are skipped."],
     ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBD number."],
     ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet."],
+    ["HSN Code (line items): exactly 8 digits, or blank."],
+    ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],
+    ["Rate Varies (line items): Yes for one charged job by job, such as transportation. It is never kept on a rate card."],
     ["The company's own sheets (OMS Clients Data, OMS Line Items, Locations) are read as they are."],
     ["BC / OBC: write BC (Base City) or OBC (Out of Base City). Left blank on a new location, it is marked for review."],
     ["Active: Yes or No. No archives the name: it stays on old orders but leaves the pick-lists."],

@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { clientsOpenTo, ownersOf } from "../utils/client-owner";
+import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
 const PICK_LIMIT = 50;
@@ -55,19 +56,12 @@ export const clientOwners = async (req: Request, res: Response) => {
 
 /**
  * GET /api/clients/short-names — every client's full name and short name, archived ones too,
- * so old orders still show their short name. Operations screens (orders, production, machines,
- * field jobs, recce) show the short name; billing and quotations keep the full name (owner,
- * 2026-12-20). Names only: no contacts, GSTIN or CSM.
+ * so old orders still show their short name. Every list shows the short name (owner,
+ * 2026-12-22); bills and quotation documents keep the full name. Names only: no contacts, GSTIN or CSM.
  */
 export const clientShortNames = async (_req: Request, res: Response) => {
   try {
-    const rows = await prisma.client.findMany({
-      where: { short_name: { not: null } },
-      select: { name: true, short_name: true },
-    });
-    const names: Record<string, string> = {};
-    for (const r of rows) if (r.short_name?.trim()) names[r.name.trim().toLowerCase()] = r.short_name.trim();
-    return res.status(200).json({ names });
+    return res.status(200).json({ names: await shortNameMap() });
   } catch (error) {
     console.error("Error reading client short names:", error);
     return res.status(500).json({ message: "Internal server error" });

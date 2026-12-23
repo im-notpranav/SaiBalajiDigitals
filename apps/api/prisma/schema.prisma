@@ -27,6 +27,9 @@ enum Role {
   /// A client's own login (2026-12-16): sees only that client's orders, without rates or money.
   /// Linked through User.client_id; every other API route refuses it.
   CLIENT
+  /// Keeps the network folder of each order's design files (2026-12-22). Sees orders without
+  /// rates or money, and changes nothing but that folder. Optional: work never waits on it.
+  DESIGNER
 }
 
 /// What a code in the old work-allocation sheets stands for. Codes arrive from the
@@ -140,6 +143,15 @@ model User {
   emp_code             String?               @unique
   /// The person asked not to get WhatsApp messages (in-app notifications still arrive).
   whatsapp_opt_out     Boolean               @default(false)
+  orderPayments        OrderPayment[]        @relation("OrderPaymentRecorder")
+  billsAsked           BillRequest[]         @relation("BillRequestAsker")
+  billsToSend          BillRequest[]         @relation("BillRequestCsm")
+  banksAdded           BankAccount[]         @relation("BankCreator")
+  expensesAccepted     PaymentRequest[]      @relation("PaymentExpenseAccepter")
+  attendance           Attendance[]          @relation("AttendancePerson")
+  attendanceReviewed   Attendance[]          @relation("AttendanceReviewer")
+  designFolders        Order[]               @relation("OrderDesignSetter")
+  drafts               UploadDraft[]         @relation("DraftOwner")
   orders               Order[]
   changeLogs           OrderChangeLog[]
   notifications        Notification[]
@@ -155,8 +167,10 @@ model User {
   followUps            PaymentFollowUp[]     @relation("FollowUpAuthor")
   orderNotes           OrderNote[]           @relation("OrderNoteAuthor")
   /// Operators only: the machine they work.
+  /// Retired 2026-12-22: an operator's machines are in OperatorMachine. Drop once no release reads it.
   machine_id           Int?
   machine              Machine?              @relation("OperatorMachine", fields: [machine_id], references: [id], onDelete: SetNull)
+  machines                OperatorMachine[]
   rateCardsCreated     RateCard[]            @relation("RateCardCreator")
   rateCardsDecided     RateCard[]            @relation("RateCardDecider")
   clientsOwned         Client[]              @relation("ClientCsm")
@@ -332,6 +346,94 @@ model Order {
   @@index([created_by])
   @@index([created_at])
   clientAccess        ClientAccessRequest[] @relation("ClientAccessOrder")
+  /// Money received from the client (2026-12-22), kept apart from the bills.
+  payments            OrderPayment[]
+  billRequests        BillRequest[]
+  /// The network folder of this order's design files, for the operator to copy. Optional.
+  design_path         String?
+  design_set_at       DateTime?
+  design_set_by       Int?
+  designSetter        User?                 @relation("OrderDesignSetter", fields: [design_set_by], references: [id], onDelete: SetNull)
+  draft               UploadDraft?
+}
+
+/// Money received from a client on an order (2026-12-22): an advance, a part or the rest. Billing
+/// is separate: `Invoice.amount_received` is the part of these rows applied to that bill, and what
+/// is not applied yet waits as an advance. Append only: a correction is a row with a minus amount.
+/// Rules live in utils/order-payments.ts.
+model OrderPayment {
+  id          Int      @id @default(autoincrement())
+  order_id    Int
+  order       Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  amount      Decimal  @db.Decimal(10, 2)
+  paid_on     DateTime
+  /// Cash, UPI, bank transfer, cheque ... as picked on the form.
+  method      String?
+  /// UTR, cheque or receipt number.
+  reference   String?
+  note        String?
+  recorded_by Int?
+  recorder    User?    @relation("OrderPaymentRecorder", fields: [recorded_by], references: [id], onDelete: SetNull)
+  created_at  DateTime @default(now())
+
+  @@index([order_id])
+  @@index([paid_on])
+}
+
+enum BillRequestStatus {
+  /// Waiting on the CSM.
+  REQUESTED
+  /// The CSM sent the bill; Accounts checks it.
+  SUBMITTED
+  /// Accounts sent it back with a reason.
+  RETURNED
+  /// Accounts confirmed it and the invoice was raised.
+  CONFIRMED
+  CANCELLED
+}
+
+/// Accounts asks an order's CSM for the bill; the CSM sends its number, amount and file, and
+/// Accounts confirms it, which raises the invoice (2026-12-22). One open request per order.
+model BillRequest {
+  id            Int               @id @default(autoincrement())
+  order_id      Int
+  order         Order             @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  status        BillRequestStatus @default(REQUESTED)
+  csm_id        Int?
+  csm           User?             @relation("BillRequestCsm", fields: [csm_id], references: [id], onDelete: SetNull)
+  asked_by      Int?
+  asker         User?             @relation("BillRequestAsker", fields: [asked_by], references: [id], onDelete: SetNull)
+  asked_note    String?
+  invoice_no    String?
+  bill_amount   Decimal?          @db.Decimal(10, 2)
+  billing_date  DateTime?
+  store_ids     Int[]             @default([])
+  submitted_at  DateTime?
+  return_reason String?
+  decided_by    Int?
+  decided_at    DateTime?
+  /// The invoice raised from it.
+  invoice_id    Int?              @unique
+  invoice       Invoice?          @relation(fields: [invoice_id], references: [id], onDelete: SetNull)
+  file_name     String?
+  file_mime     String?
+  file_size     Int?
+  file          BillRequestFile?
+  created_at    DateTime          @default(now())
+  updated_at    DateTime          @updatedAt
+
+  @@index([order_id])
+  @@index([csm_id, status])
+  @@index([status])
+}
+
+/// The bill's bytes, or where they live in object storage, kept apart so lists never load them.
+model BillRequestFile {
+  request_id  Int         @id
+  request     BillRequest @relation(fields: [request_id], references: [id], onDelete: Cascade)
+  storage     String      @default("db")
+  storage_key String?
+  data        Bytes?
 }
 
 model OrderItem {
@@ -366,6 +468,9 @@ model OrderItem {
   /// The machine the line is made on. Filled from the line item's default machine; the PM may change it.
   machine_id              Int?
   machine                 Machine?              @relation("LineMachine", fields: [machine_id], references: [id], onDelete: SetNull)
+  /// When the line was given to its machine: work goes to machines, not people (2026-12-22). A
+  /// database trigger stamps it whenever machine_id is set or changes.
+  machine_assigned_at     DateTime?
   /// When an operator started the line (taking it from the machine queue, or their own assignment).
   started_at              DateTime?
   started_by              Int?
@@ -502,6 +607,7 @@ model Invoice {
   /// Raised by the system for a cash customer when the order was installed (2026-12-20).
   is_cash              Boolean      @default(false)
   stores               OrderStore[]
+  billRequest          BillRequest?
   created_at           DateTime     @default(now())
   updated_at           DateTime     @updatedAt
 
@@ -732,6 +838,12 @@ model Media {
   /// Where this line item is made. New order lines take it, and queue for its operators.
   default_machine_id Int?
   defaultMachine     Machine?    @relation("MediaDefaultMachine", fields: [default_machine_id], references: [id], onDelete: SetNull)
+  /// Eight digits, optional (2026-12-22).
+  hsn_code           String?
+  /// The admin's standard rate. A client's card at or above it goes live without approval.
+  standard_rate      Decimal?    @db.Decimal(10, 2)
+  /// The rate changes from job to job (transportation): never kept on a rate card.
+  rate_varies        Boolean     @default(false)
   recceWorks         RecceWork[]
 }
 
@@ -745,8 +857,21 @@ model Machine {
   created_at DateTime    @default(now())
   updated_at DateTime    @default(now()) @updatedAt
   media      Media[]     @relation("MediaDefaultMachine")
+  /// Retired with User.machine_id.
   operators  User[]      @relation("OperatorMachine")
+  workedBy   OperatorMachine[]
   lines      OrderItem[] @relation("LineMachine")
+}
+
+/// The machines an operator works: any number each.
+model OperatorMachine {
+  user_id    Int
+  user       User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  machine_id Int
+  machine    Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+
+  @@id([user_id, machine_id])
+  @@index([machine_id])
 }
 
 enum RateCardStatus {
@@ -1143,6 +1268,13 @@ enum PaymentCategory {
   FOOD
   ADVANCE
   OTHER
+  /// The list offered since 2026-12-22, with OTHER. The ones above are kept for older requests.
+  GENERAL
+  SCAFFOLDING
+  TRANSPORTATION
+  TRAVELING
+  SALARY_ADVANCE
+  SALARY_AMOUNT
 }
 
 enum PaymentAction {
@@ -1157,11 +1289,156 @@ enum PaymentAction {
   /// A file was attached or removed; the status does not change.
   ATTACH
   DETACH
+  /// What was spent of a paid request: sent by the requester, then accepted or sent back.
+  EXPENSE_SENT
+  EXPENSE_ACCEPTED
+  EXPENSE_RETURNED
 }
 
 enum PaymentUpiMethod {
   UPI_ID
   MOBILE
+}
+
+enum BankAccountStatus {
+  /// Added by Cost Control; an admin must approve it before it can pay anything.
+  PENDING
+  ACTIVE
+  REJECTED
+  ARCHIVED
+}
+
+/// A company bank account that payments go out of (2026-12-22). Cost Control sees only the short
+/// name when approving a payment.
+model BankAccount {
+  id             Int               @id @default(autoincrement())
+  /// What people pick it by, e.g. "HDFC UPI". Unique whatever its case (database index).
+  short_name     String
+  account_name   String
+  account_number String
+  bank_name      String
+  ifsc           String
+  status         BankAccountStatus @default(PENDING)
+  created_by     Int?
+  creator        User?             @relation("BankCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  decided_by     Int?
+  decided_at     DateTime?
+  reject_reason  String?
+  created_at     DateTime          @default(now())
+  updated_at     DateTime          @updatedAt
+  payments       PaymentRequest[]
+
+  @@index([status])
+}
+
+enum AttendanceStatus {
+  /// Logged in, not out yet.
+  OPEN
+  DONE
+  /// No logout within 20 hours: counts no hours until Cost Control enters the time.
+  NO_LOGOUT
+}
+
+/// One login and logout of a field person (2026-12-22), each with a photo, the place and the
+/// server's time. A person may log in more than once a day; the day's hours add up.
+model Attendance {
+  id            Int               @id @default(autoincrement())
+  user_id       Int
+  user          User              @relation("AttendancePerson", fields: [user_id], references: [id], onDelete: Cascade)
+  /// The India-time day of the login; work past midnight stays on it.
+  day           DateTime          @db.Date
+  status        AttendanceStatus  @default(OPEN)
+  in_at         DateTime          @default(now())
+  in_lat        Float
+  in_lng        Float
+  in_accuracy_m Float?
+  in_address    String?
+  out_at        DateTime?
+  out_lat       Float?
+  out_lng       Float?
+  out_accuracy_m Float?
+  out_address   String?
+  /// Minutes between login and logout; null until there is a logout.
+  minutes       Int?
+  /// Set when Cost Control looked at the entry, or entered a missing logout with a reason.
+  reviewed_at   DateTime?
+  reviewed_by   Int?
+  reviewer      User?             @relation("AttendanceReviewer", fields: [reviewed_by], references: [id], onDelete: SetNull)
+  review_note   String?
+  /// The logout was typed by Cost Control, not made by the person.
+  out_corrected Boolean           @default(false)
+  photos        AttendancePhoto[]
+  created_at    DateTime          @default(now())
+  updated_at    DateTime          @updatedAt
+
+  @@index([user_id, day])
+  @@index([day])
+  @@index([status])
+}
+
+model AttendancePhoto {
+  id            Int        @id @default(autoincrement())
+  attendance_id Int
+  attendance    Attendance @relation(fields: [attendance_id], references: [id], onDelete: Cascade)
+  /// "IN" or "OUT".
+  kind          String
+  mime          String
+  size_bytes    Int
+  storage       String     @default("db")
+  storage_key   String?
+  data          Bytes?
+  created_at    DateTime   @default(now())
+
+  @@unique([attendance_id, kind])
+}
+
+enum UploadDraftKind {
+  ORDER
+  RATE_CARD
+}
+
+enum UploadDraftStatus {
+  /// Names in it wait for the admin.
+  WAITING
+  /// Everything is approved; the CSM creates it, or it failed to create by itself (see `problem`).
+  READY
+  /// A name was rejected: the CSM picks another.
+  NEEDS_FIX
+  CREATED
+  CANCELLED
+}
+
+/// An uploaded sheet that cannot be saved yet because a name in it needs approval (2026-12-22).
+/// One client's whole order is one draft. When the last name is approved it is created by itself,
+/// or waits for the CSM's press when `auto_create` is off.
+model UploadDraft {
+  id          Int               @id @default(autoincrement())
+  kind        UploadDraftKind
+  status      UploadDraftStatus @default(WAITING)
+  /// The client name, for lists.
+  title       String
+  /// What would have been posted to save it.
+  payload     Json
+  /// As it was uploaded, so the same sheet sent twice stays one draft.
+  original    Json
+  /// Names still in the way: [{ kind, name, state, reason }].
+  missing     Json              @default("[]")
+  auto_create Boolean           @default(true)
+  owner_id    Int
+  /// The role the owner worked in, since one person may hold several.
+  owner_role  String
+  owner       User              @relation("DraftOwner", fields: [owner_id], references: [id], onDelete: Cascade)
+  file_name   String?
+  problem     String?
+  /// Set while it is being created, so two presses cannot create it twice.
+  creating_at DateTime?
+  order_id    Int?              @unique
+  order       Order?            @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  created_at  DateTime          @default(now())
+  updated_at  DateTime          @updatedAt
+
+  @@index([owner_id, status])
+  @@index([status])
 }
 
 /// Money the company pays out to the requester by UPI. Never order revenue.
@@ -1199,6 +1476,19 @@ model PaymentRequest {
   closed_at             DateTime?
   closed_by             Int?
   closer                User?                 @relation("PaymentCloser", fields: [closed_by], references: [id], onDelete: SetNull)
+  /// The company account it is paid from, picked when Cost Control approves (2026-12-22).
+  bank_id               Int?
+  bank                  BankAccount?          @relation(fields: [bank_id], references: [id], onDelete: Restrict)
+  /// What was really spent, entered by the requester after payment and accepted by Cost Control.
+  /// The balance is paid_amount less this.
+  expense_amount        Decimal?              @db.Decimal(10, 2)
+  expense_note          String?
+  expense_sent_at       DateTime?
+  expense_accepted_at   DateTime?
+  expense_accepted_by   Int?
+  expenseAccepter       User?                 @relation("PaymentExpenseAccepter", fields: [expense_accepted_by], references: [id], onDelete: SetNull)
+  /// How a balance left over was settled: returned, or taken off the next payment.
+  balance_note          String?
   /// Sent by the client with each new request so a double submit creates one row.
   idempotency_key       String                @unique
   events                PaymentRequestEvent[]

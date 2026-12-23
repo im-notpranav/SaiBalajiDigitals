@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { addFuelFill, deleteFuelFill, fetchFuel, fetchFuelVehicles, type FuelFillRow } from "@/api/fuel";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
+import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -205,6 +207,12 @@ export function OfficeFuel() {
   const [vehicleId, setVehicleId] = useState<number | undefined>();
   const { data, isLoading } = useQuery({ queryKey: [...KEY, "office", month, vehicleId], queryFn: () => fetchFuel({ month, vehicle_id: vehicleId }) });
   const remove = useRemove();
+  const cars = useTableTools(data?.vehicles, { Vehicle: (v) => v.reg_no, Type: (v) => v.type }, { label: "vehicles" });
+  const fills = useTableTools(
+    data?.fills,
+    { Date: (f) => day(f.filled_on), Vehicle: (f) => f.vehicle.reg_no, Driver: (f) => f.driver?.name ?? "" },
+    { label: "fills" },
+  );
   const totals = useMemo(() => {
     const v = data?.vehicles ?? [];
     return { amount: v.reduce((s, x) => s + x.amount, 0), litres: v.reduce((s, x) => s + x.litres, 0), low: v.reduce((s, x) => s + x.low, 0) };
@@ -246,10 +254,11 @@ export function OfficeFuel() {
           </div>
 
           <section className="overflow-x-auto rounded-xl border">
+            <div className="border-b p-3">{cars.bar}</div>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Vehicle</TableHead>
+                  <TableHead>Vehicle{cars.filter("Type")}</TableHead>
                   <TableHead className="text-right">Fills</TableHead>
                   <TableHead className="text-right">km</TableHead>
                   <TableHead className="text-right">Litres</TableHead>
@@ -260,8 +269,9 @@ export function OfficeFuel() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.vehicles.map((v) => (
-                  <TableRow key={v.id} className="cursor-pointer" onClick={() => setVehicleId(v.id)}>
+                {cars.rows.length === 0 && <NoMatch cols={8} />}
+                {cars.rows.map((v) => (
+                  <TableRow key={v.id} {...rowOpen(() => setVehicleId(v.id))}>
                     <TableCell className="font-medium">
                       {v.reg_no} <span className="text-xs text-muted-foreground">{v.type}</span>
                       {v.low > 0 && <AlertTriangle className="ml-1.5 inline h-3.5 w-3.5 text-destructive" aria-label={`${v.low} low fills`} />}
@@ -280,12 +290,13 @@ export function OfficeFuel() {
           </section>
 
           <section className="overflow-x-auto rounded-xl border">
+            <div className="border-b p-3">{fills.bar}</div>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Vehicle</TableHead>
-                  <TableHead>Driver</TableHead>
+                  <TableHead>Date{fills.filter("Date")}</TableHead>
+                  <TableHead>Vehicle{fills.filter("Vehicle")}</TableHead>
+                  <TableHead>Driver{fills.filter("Driver")}</TableHead>
                   <TableHead className="text-right">Meter</TableHead>
                   <TableHead className="text-right">km</TableHead>
                   <TableHead className="text-right">Litres</TableHead>
@@ -298,7 +309,8 @@ export function OfficeFuel() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.fills.map((f) => (
+                {fills.rows.length === 0 && <NoMatch cols={9} />}
+                {fills.rows.map((f) => (
                   <TableRow key={f.id} className={cn(f.low && "bg-destructive/5")}>
                     <TableCell>{day(f.filled_on)}</TableCell>
                     <TableCell>{f.vehicle.reg_no}{f.substitution_reason && <p className="text-xs">Substitution: {f.substitution_reason}</p>}</TableCell>

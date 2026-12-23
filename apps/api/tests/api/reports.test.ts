@@ -81,11 +81,19 @@ describe("GET /api/reports/:tab", () => {
         payment_received_at: new Date(),
       },
     });
+    // Received is read from the payment ledger. The 100 is an advance beyond the bill's part payment.
+    await prisma.orderPayment.createMany({
+      data: [
+        { order_id: order.id, amount: 400, paid_on: new Date() },
+        { order_id: order.id, amount: 100, paid_on: new Date() },
+      ],
+    });
     const q = `client=${encodeURIComponent(client)}&from=${day(-2)}&to=${day()}`;
     const res = await as(admin).get(`/api/reports/money?${q}`);
     expect(res.status).toBe(200);
     expect(res.body.kpis.outstanding).toBe(600);
-    expect(res.body.kpis.received).toBe(400);
+    expect(res.body.kpis.received).toBe(500);
+    expect(res.body.kpis.payments).toBe(2);
     expect(res.body.outstanding[0].order_id).toBe(order.id);
 
     await prisma.order.update({ where: { id: order.id }, data: { status: "Completed" } });

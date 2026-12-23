@@ -25,6 +25,7 @@ import {
   type BlockException,
 } from "@/api/orderBlocks";
 import { friendlyError } from "@/lib/friendly-error";
+import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 
@@ -65,8 +66,10 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
 
   return (
     <div className="grid gap-3">
-      {rows.map((r) => (
-        <div key={r.id} className={cn("surface-panel border-l-4 p-4", CARD_EDGE[r.status])}>
+      {rows.map((r) => {
+        const { className: openClass, ...open } = rowOpen(!viewOnly && r.status === "PENDING" && (() => setDeciding({ row: r, approve: true })));
+        return (
+        <div key={r.id} data-row="" {...open} className={cn("surface-panel border-l-4 p-4 transition-colors", CARD_EDGE[r.status], openClass && "hover:bg-primary/[0.03]", openClass)}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -86,7 +89,7 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
                         ? "Allowed, expired unused"
                         : "Allowed"
                     : r.status === "REJECTED"
-                      ? "Refused"
+                      ? "Rejected"
                       : "Waiting"}
                 </span>
               </div>
@@ -137,13 +140,13 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
               </p>
             </div>
             {!viewOnly && r.status === "PENDING" && (
-              <div className="flex shrink-0 gap-2">
+              <div data-actions="" className="flex shrink-0 gap-2">
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => setDeciding({ row: r, approve: false })}
                 >
-                  <X className="mr-1.5 h-4 w-4" /> Refuse
+                  <X className="mr-1.5 h-4 w-4" /> Reject
                 </Button>
                 <Button size="sm" onClick={() => setDeciding({ row: r, approve: true })}>
                   <Check className="mr-1.5 h-4 w-4" /> Allow one order
@@ -152,8 +155,13 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
             )}
           </div>
         </div>
-      ))}
-      <DecideDialog deciding={deciding} onClose={() => setDeciding(null)} />
+        );
+      })}
+      <DecideDialog
+        deciding={deciding}
+        onClose={() => setDeciding(null)}
+        onReject={(row) => setDeciding({ row, approve: false })}
+      />
     </div>
   );
 }
@@ -161,9 +169,12 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
 function DecideDialog({
   deciding,
   onClose,
+  onReject,
 }: {
   deciding: { row: BlockException; approve: boolean } | null;
   onClose: () => void;
+  /** Reject pressed in the allow window: ask for the reason instead. */
+  onReject: (row: BlockException) => void;
 }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
@@ -180,7 +191,7 @@ function DecideDialog({
         : rejectBlockException(shown!.row.id, note.trim()),
     onSuccess: () => {
       toast.success(
-        shown!.approve ? "Allowed. The CSM has been told." : "Refused. The CSM has been told.",
+        shown!.approve ? "Allowed. The CSM has been told." : "Rejected. The CSM has been told.",
       );
       qc.invalidateQueries({ queryKey: ["order-blocks"] });
       onClose();
@@ -192,7 +203,7 @@ function DecideDialog({
     <Dialog open={!!deciding} onOpenChange={(o) => !o && !go.isPending && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{shown?.approve ? "Allow one order" : "Refuse the exception"}</DialogTitle>
+          <DialogTitle>{shown?.approve ? "Allow one order" : "Reject the exception"}</DialogTitle>
           <DialogDescription>
             {shown?.approve
               ? `${shown.row.requester?.name ?? "The CSM"} may open one order for ${shown.row.client_name} within 7 days.`
@@ -214,9 +225,14 @@ function DecideDialog({
           <Button variant="outline" onClick={onClose} disabled={go.isPending}>
             Cancel
           </Button>
+          {shown?.approve && (
+            <Button variant="destructive" disabled={go.isPending} onClick={() => onReject(shown.row)}>
+              Reject
+            </Button>
+          )}
           <Button disabled={go.isPending || (needNote && !note.trim())} onClick={() => go.mutate()}>
             {go.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {shown?.approve ? "Allow" : "Refuse"}
+            {shown?.approve ? "Allow" : "Reject"}
           </Button>
         </DialogFooter>
       </DialogContent>

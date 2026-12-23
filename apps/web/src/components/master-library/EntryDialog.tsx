@@ -19,7 +19,7 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
-import { DetailFields, clientDetailsOk, clientMissing, detailsBody, detailsOf, emailBad, creditDaysBad, type Details } from "./DetailFields";
+import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
 
@@ -95,17 +95,18 @@ export function EntryDialog({
     onError: (err) => toast.error(errorText(err, "Could not save")),
   });
 
-  // A new client needs every detail (2026-12-14); an older one may be saved as it is.
-  const required = kind === "CLIENT" && !entry;
-  const missing = required ? clientMissing(form.details) : [];
+  // A new client or location needs every detail; an older one may be saved as it is.
+  const required = kind !== "MEDIA" && !entry;
+  const missing = !required ? [] : kind === "CLIENT" ? clientMissing(form.details) : locationMissing(form.locality, form.district, form.details);
   const canSave =
     !!name &&
     !clash &&
     !codeBad &&
     !emailBad(form.details) &&
+    (kind !== "MEDIA" || !mediaProblem(form.details)) &&
     (kind !== "CLIENT" || clientDetailsOk(form.details, required)) &&
     !creditDaysBad(form.details) &&
-    (kind !== "LOCATION" || !!form.locality) &&
+    (kind !== "LOCATION" || (!!form.locality && missing.length === 0)) &&
     !save.isPending;
 
   return (
@@ -157,7 +158,7 @@ export function EntryDialog({
           {kind === "LOCATION" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>BC / OBC</Label>
+                <Label>BC / OBC <span className="text-destructive">*</span></Label>
                 <Select value={form.locality} onValueChange={(v) => set("locality", v as Locality)}>
                   <SelectTrigger aria-label="BC or OBC"><SelectValue placeholder="Pick one" /></SelectTrigger>
                   <SelectContent>
@@ -168,15 +169,15 @@ export function EntryDialog({
                 {entry?.needs_confirmation && <p className="text-xs text-muted-foreground">Saving marks it reviewed.</p>}
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="ml-district">District <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <Label htmlFor="ml-district">District {required ? <span className="text-destructive">*</span> : <span className="font-normal text-muted-foreground">(optional)</span>}</Label>
                 <Input id="ml-district" value={form.district} onChange={(e) => set("district", e.target.value)} maxLength={100} />
               </div>
             </div>
           )}
 
-          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners required={required} />
+          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners rates required={required} />
           {required && missing.length > 0 && (
-            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}. The client gets its SBD number when saved.</p>
+            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.{kind === "CLIENT" && " The client gets its SBD number when saved."}</p>
           )}
 
           <DialogFooter>

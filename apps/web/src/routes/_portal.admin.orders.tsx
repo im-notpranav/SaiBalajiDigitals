@@ -34,8 +34,10 @@ export const Route = createFileRoute("/_portal/admin/orders")({
 function AdminOrders() {
   const { user } = useAuth();
   const readOnly = isReadOnlyRole(user?.role);
+  // The Production Manager filters by column, so a page holds as many orders as the API gives.
+  const columnFilters = user?.role === "OPERATION_MANAGER";
   const queryClient = useQueryClient();
-  const filters = useOrdersFilters(Route.useSearch());
+  const filters = useOrdersFilters(Route.useSearch(), columnFilters ? 200 : undefined);
   const { section, debouncedQ, params } = filters;
 
   const [starting, setStarting] = useState(false);
@@ -105,12 +107,17 @@ function AdminOrders() {
         shown={data?.orders?.length || 0}
         waiting={{ label: "Allotted, waiting for CSM", count: waitingCount }}
       />
+      {columnFilters && (data?.pagination?.total ?? 0) > (data?.orders?.length ?? 0) && (
+        <p className="mb-2 text-xs text-muted-foreground">Column filters work on the {data?.orders?.length} orders on this page. Search covers every order.</p>
+      )}
       <OrdersTable
         loading={isLoading}
         error={error}
         onRetry={() => refetch()}
         orders={data?.orders || []}
         showCreator
+        showAmount={!columnFilters}
+        columnFilters={columnFilters}
         rowLink={(o) => ({ to: "/admin/orders/$id", params: { id: String(o.id) } })}
         emptyText={filters.search.waiting ? "No allotted order is waiting for its CSM." : undefined}
         action={(o) => (

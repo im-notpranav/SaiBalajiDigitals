@@ -118,9 +118,9 @@ export const SETTINGS = {
       bank: "Sai Balaji Digitals Pvt Ltd, A/C: 59234333666999, IFSC: HDFC0000218",
       closing: "For queries, feel free to contact us. Thank you. Looking forward to your valued order.",
       office_phone: "8143222000",
-      branches: "Golnaka, Chandanagar, Malakpet, Amberpet, Vijayawada",
+      branches: "Telangana, Andhra Pradesh, Karnataka",
       offices:
-        "Reg Office : # 2-3-790/4/A, Zinda Tilsmat Road, Shanthinagar, Golnaka, Amberpet, Hyderabad, Telangana - 500013  Off : +91 8143222422\nReg Office : # 17-6-140/1, Near Ratnadeep Supermarket, Umashankar Nagar, Kanuru, Vijayawada, Andhra Pradesh - 520007  Call : +91 9779770999",
+        "Reg office: # 2-3-790/4/A, Zinda Tilsmat Road, Shanthinagar, Golnaka, Amberpet, Hyderabad, Telangana - 500013  Call : +91 8143222100\nSBDV: # 17-6-140/1, Near Ratnadeep Supermarket, Umashankar Nagar, Kanuru, Vijayawada, Andhra Pradesh - 520007  Call : +91 9779770999\nSBDB: 195/175/3, Opp. Village Panchayath Office, Bannerghatta Road, Bilekahalli, Bengaluru - 500076  Call : +91 8143222900",
       care_phone: "+91 7999000555",
       email: "info@saibalajidigitals.com",
       website: "www.saibalajidigitals.com",

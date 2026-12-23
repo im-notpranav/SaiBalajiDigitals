@@ -21,6 +21,7 @@
  */
 
 import type { OrderStatus, PaymentAction, PaymentRequestStatus, PaymentRoute, Role } from "@prisma/client";
+import { givenLines, type GivenLine } from "./given-lines";
 import { isBillingStarted } from "./order-status";
 import { FIELD_ROLES } from "./roles";
 
@@ -28,8 +29,8 @@ import { FIELD_ROLES } from "./roles";
 
 export interface EligibilityOrder {
   status: OrderStatus;
-  items: { production_completed?: boolean | null; assignments?: unknown[] | null }[];
-  stores?: { invoice_id: number | null }[];
+  items: (GivenLine & { production_completed?: boolean | null; order_store_id?: number | null })[];
+  stores?: { id?: number; no_printing?: boolean | null; invoice_id: number | null }[];
   invoices?: unknown[];
 }
 
@@ -57,10 +58,11 @@ export function paymentEligibility(order: EligibilityOrder): Eligibility {
     return { eligible: true, reason: "Installed and not billed yet." };
   }
 
-  const assigned = order.items.filter((i) => (i.assignments?.length ?? 0) > 0);
-  if (assigned.length === 0) {
+  // Nothing started yet leaves the order open. Once work starts, the lines still queued count too.
+  if (!order.items.some((i) => (i.assignments?.length ?? 0) > 0)) {
     return { eligible: true, reason: "No items are tracked through production, so the order is open." };
   }
+  const assigned = givenLines(order);
   const done = assigned.filter((i) => i.production_completed).length;
   if (done < assigned.length) {
     return {
@@ -130,6 +132,10 @@ export interface TransitionContext {
   adminApproved?: boolean;
   /** No active Cost Control Manager exists, so the Admin acts for Cost Control (D-05). */
   noActiveCcm?: boolean;
+  /** False while what was spent is not entered and accepted yet (owner, 2026-12-22). */
+  expenseAccepted?: boolean;
+  /** An expense was entered and waits for Cost Control. */
+  expenseWaiting?: boolean;
   /** On resubmit: the amount went up or the payee changed (GAP-D02). */
   materialChange?: boolean;
   /** On resubmit after a material change: the stage the request enters again. */
@@ -184,7 +190,7 @@ const approvedYet = (r: WorkflowRequest, ctx: TransitionContext) => {
  * Every move a payment request can make: the one table the API consults. A rule passes
  * only when the request is in a `from` status and `allowed` holds for the actor.
  */
-export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | "DETACH">, Rule> = {
+export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED">, Rule> = {
   APPROVE: {
     from: ["ADMIN_REVIEW", "CCM_REVIEW"],
     allowed: isStageReviewer,
@@ -241,7 +247,11 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | 
     blockedBy: (r, ctx) =>
       r.bill_details_required && !ctx.billCount
         ? "Attach the bill before closing: this request needs details submitted."
-        : null,
+        : ctx.expenseWaiting
+          ? "Check the expenses before closing."
+          : r.bill_details_required && ctx.expenseAccepted === false
+            ? "The requester has not entered the expenses yet."
+            : null,
   },
 };
 

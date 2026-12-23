@@ -94,9 +94,12 @@ describe("GET /api/dashboard/admin-waiting (D4)", () => {
     expect(after.names).toBe(before.names! + 1);
     expect(after.locations).toBe(before.locations! + 2);
 
-    // The admin confirms both locations at once, as OBC, with a district.
+    // The admin confirms both locations at once, as OBC, with a district and state (both needed since 2026-12-22).
     const ids = areas.map((a) => a.id);
-    const res = await as(admin).post("/api/master-library/locations/confirm").send({ ids, locality: "NON_LOCAL", district: "Warangal" });
+    const half = await as(admin).post("/api/master-library/locations/confirm").send({ ids, locality: "NON_LOCAL", district: "Warangal" });
+    expect(half.status).toBe(400);
+    expect((await waiting()).locations).toBe(after.locations);
+    const res = await as(admin).post("/api/master-library/locations/confirm").send({ ids, locality: "NON_LOCAL", district: "Warangal", state: "Telangana" });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.confirmed).toBe(2);
     const done = await prisma.area.findMany({ where: { id: { in: ids } } });

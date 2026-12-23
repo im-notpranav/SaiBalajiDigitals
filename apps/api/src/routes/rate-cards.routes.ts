@@ -10,6 +10,7 @@ import {
   listRateCardClients,
   listLiveChanges,
   listRateCards,
+  listStandards,
   listWaitingCards,
   lookupRates,
   rateCardCount,
@@ -34,6 +35,7 @@ router.use(authenticate);
 router.get("/", authorize("ADMIN", "CSM"), listRateCards);
 router.get("/clients", authorize("ADMIN", "CSM"), listRateCardClients);
 router.get("/waiting", authorize("ADMIN", "CSM"), listWaitingCards);
+router.get("/standards", authorize("ADMIN", "CSM"), listStandards);
 router.get("/lookup", authorize("ADMIN", "CSM"), lookupRates);
 router.get("/export", authorize("ADMIN", "CSM"), exportRateCards);
 router.get("/template", authorize("ADMIN", "CSM"), rateCardTemplate);

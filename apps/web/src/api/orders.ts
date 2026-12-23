@@ -188,6 +188,10 @@ export async function markStoreInstalled(orderId: number, storeId: number) {
   return { order: res };
 }
 
+/** Several stores of one order installed together; the ones not ready come back in `skipped`. */
+export const markStoresInstalled = (orderId: number, store_ids: number[]) =>
+  apiFetch<{ installed: number; skipped: { store_id: number; store_name: string; reason: string }[] }>(`/orders/${orderId}/stores/install`, { method: "PUT", data: { store_ids } });
+
 /** Takes back an automatic installation (D18) while the order has no bill. */
 /** One line installed (2026-12-20); the store goes in with its last line. */
 export const markLineInstalled = (orderId: number, itemId: number) =>
@@ -307,38 +311,20 @@ export async function decideOrderAdjustment(
 ) {
   return apiFetch<any>(`/orders/${orderId}/adjustments/${adjustmentId}`, { method: "PATCH", data });
 }
-export async function assignOrderItem(orderId: number, itemId: number, assigned_to: number[]) {
-  return apiFetch<any>(`/orders/${orderId}/items/${itemId}/assign`, {
+
+/** Line items of one order given to a machine; `release` also takes back a line an operator has. */
+export const setItemsMachine = (orderId: number, item_ids: number[], machine_id: number, release = false) =>
+  apiFetch<{ updated: number; held: number; finished: number }>(`/orders/${orderId}/items/machine`, {
     method: "PATCH",
-    data: { assigned_to },
+    data: { item_ids, machine_id, release },
   });
-}
 
-export type BulkAssignMode = "add" | "replace";
-
-/** Many items of one order in one save. Finished items are skipped, not reopened. */
-export async function bulkAssignOrderItems(
-  orderId: number,
-  mode: BulkAssignMode,
-  assignments: { item_id: number; user_ids: number[] }[],
-) {
-  return apiFetch<{ updated: number; skipped: number }>(`/orders/${orderId}/items/assign`, {
-    method: "PATCH",
-    data: { mode, assignments },
+/** The one place on the office network that holds the order's design files; null clears it. */
+export const setDesignPath = (orderId: number, path: string | null) =>
+  apiFetch<{ order: { id: number; design_path: string | null; design_set_at: string | null } }>(`/orders/${orderId}/design`, {
+    method: "PUT",
+    data: { path },
   });
-}
-
-export interface AssignSuggestion {
-  item_id: number;
-  user_ids: number[];
-  /** How many past items of this media had exactly these teams. */
-  based_on: number;
-}
-
-/** Teams each unassigned item's media was most often given before. */
-export async function fetchAssignSuggestions(orderId: number) {
-  return apiFetch<{ suggestions: AssignSuggestion[] }>(`/orders/${orderId}/assign-suggestions`);
-}
 
 export async function markOrderInstalled(id: number) {
   const res = await apiFetch<Order>(`/orders/${id}/install`, { method: "PUT", data: {} });

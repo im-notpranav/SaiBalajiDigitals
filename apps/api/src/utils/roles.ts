@@ -22,6 +22,7 @@ export const ROLE_LABEL: Record<string, string> = {
   ADMIN: "Administrator",
   CSM: "Client Service Manager",
   COST_CONTROL_MANAGER: "Cost Control Manager",
+  DESIGNER: "Designer",
   DRIVER: "Driver",
   HELPER: "Helper",
   // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and

@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -65,6 +66,7 @@ import {
   type QuotationStatus,
   type QuotationText,
 } from "@/api/quotations";
+import { rowOpen } from "@/hooks/useRowLink";
 import { QuotationEditor } from "./QuotationEditor";
 import {
   ddmmyyyy,
@@ -227,17 +229,13 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => (
-                    <tr
-                      key={r.id}
-                      className="cursor-pointer border-b last:border-0 hover:bg-muted/40"
-                      onClick={() =>
-                        navigate({ to: detailRoute(base), params: { id: String(r.id) } })
-                      }
-                    >
+                  {rows.map((r) => {
+                    const { className: openClass, ...open } = rowOpen(() => navigate({ to: detailRoute(base), params: { id: String(r.id) } }));
+                    return (
+                    <tr key={r.id} {...open} className={cn("border-b last:border-0 hover:bg-muted/40", openClass)}>
                       <td className="px-3 py-2 font-medium text-primary">{r.quote_no}</td>
                       <td className="whitespace-nowrap px-3 py-2">{ddmmyyyy(r.quote_date)}</td>
-                      <td className="px-3 py-2">{r.client_name}</td>
+                      <td className="px-3 py-2"><ClientName name={r.client_name} /></td>
                       <td className="max-w-[260px] truncate px-3 py-2" title={r.subject}>
                         {r.subject}
                       </td>
@@ -250,7 +248,8 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">{r.creator.name}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -932,7 +931,7 @@ const TEXT_FIELDS: {
   hint?: string;
 }[] = [
   { key: "from_company", label: "Our company name" },
-  { key: "from_address", label: "Our address", rows: 2, hint: "One line per line on the PDF." },
+  { key: "from_address", label: "Our address", rows: 3, hint: "Always printed on three lines. Type three lines to choose the breaks." },
   { key: "from_gstin", label: "Our GST No" },
   { key: "intro", label: "Opening lines", rows: 2 },
   { key: "tagline", label: "Tagline under the totals", rows: 2 },
@@ -945,7 +944,7 @@ const TEXT_FIELDS: {
   { key: "bank", label: "Bank details", rows: 2 },
   { key: "closing", label: "Closing line", rows: 2 },
   { key: "office_phone", label: "Office number after the CSM's number" },
-  { key: "branches", label: "Branches in the footer", hint: "Separated by commas." },
+  { key: "branches", label: "States or branches in the footer", hint: "Separated by commas." },
   { key: "offices", label: "Office addresses in the footer", rows: 3, hint: "One per line." },
   { key: "care_phone", label: "Care number" },
   { key: "email", label: "E-mail" },

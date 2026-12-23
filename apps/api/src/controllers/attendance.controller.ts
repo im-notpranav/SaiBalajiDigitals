@@ -1,0 +1,256 @@
+import { randomUUID } from "node:crypto";
+import { Request, Response } from "express";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "../utils/prisma";
+import { objectStore } from "../utils/object-store";
+import { detectFileType } from "../utils/payment-files";
+import { todayIst } from "../utils/report-range";
+import { holdsRole } from "../utils/roles";
+import { findAddress } from "../services/recce/geocode";
+import { closeMissedLogouts, MAX_SESSION_HOURS } from "../services/attendance";
+import { notifyUser } from "../services/notifications.service";
+
+/**
+ * Login and logout of pasters, helpers and drivers (owner, 2026-12-22). Each is a photo with the
+ * phone's location; the time is the server's, so a wrong phone clock changes nothing. The Cost
+ * Control Manager reviews them and enters a missing logout; the Admin and Operations Head read.
+ */
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+const fail = (res: Response, err: unknown, what: string) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+  console.error(what, err);
+  return res.status(500).json({ message: "Internal server error" });
+};
+const idOf = (raw: unknown) => {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, "Invalid id.");
+  return id;
+};
+const isOffice = (u: { role: string; extra_roles?: readonly string[] | null }) =>
+  (["COST_CONTROL_MANAGER", "ADMIN", "OPERATIONS_HEAD"] as const).some((r) => holdsRole(u, r));
+
+/** A field person logs in for themselves, so an office role held as well does not matter here. */
+export const FIELD_STAFF = ["PASTER", "HELPER", "DRIVER"] as const;
+
+const monthOf = (raw: unknown) => {
+  const m = typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : todayIst().slice(0, 7);
+  const [y, mo] = m.split("-").map(Number);
+  return { month: m, from: new Date(Date.UTC(y, mo - 1, 1)), to: new Date(Date.UTC(y, mo, 1)) };
+};
+
+const include = {
+  user: { select: { id: true, name: true, role: true } },
+  reviewer: { select: { id: true, name: true } },
+  photos: { select: { kind: true } },
+} satisfies Prisma.AttendanceInclude;
+type Row = Prisma.AttendanceGetPayload<{ include: typeof include }>;
+
+const out = ({ photos, day, ...r }: Row) => ({
+  ...r,
+  day: day.toISOString().slice(0, 10),
+  in_photo: photos.some((p) => p.kind === "IN"),
+  out_photo: photos.some((p) => p.kind === "OUT"),
+});
+
+/** The place, sent in a header so it stays out of web addresses and their logs. */
+const placeSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(100_000).nullish(),
+});
+const placeOf = (req: Request) => {
+  try {
+    return placeSchema.parse(JSON.parse(String(req.headers["x-place"] ?? "")));
+  } catch {
+    throw new HttpError(400, "Your location is needed. Allow location and try again.");
+  }
+};
+
+/** POST /api/attendance/in and /out: the photo is the request body. */
+const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
+  let key: string | null = null;
+  try {
+    const user = req.user!;
+    const place = placeOf(req);
+    const data = Buffer.isBuffer(req.body) && req.body.length ? req.body : null;
+    if (!data) throw new HttpError(400, "Take a photo first.");
+    const mime = detectFileType(data);
+    if (!mime || mime === "application/pdf" || mime === "image/heic") throw new HttpError(415, "Take the photo again: only JPG, PNG and WEBP photos can be used.");
+    await closeMissedLogouts();
+    const now = new Date();
+
+    // Turned away before the photo is stored; checked again under the lock below.
+    const waiting = await prisma.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" }, select: { id: true } });
+    if (kind === "IN" && waiting) throw new HttpError(409, "You are already logged in. Log out first.");
+    if (kind === "OUT" && !waiting) throw new HttpError(409, "You are not logged in.");
+
+    const address = await findAddress(place.lat, place.lng)
+      .then((a) => a?.address ?? null)
+      .catch(() => null); // Not set up, or Google failed: the map point is still kept.
+    if (objectStore) {
+      const k = `attendance/${user.id}/${randomUUID()}`;
+      await objectStore.put(k, data, mime);
+      key = k;
+    }
+    const row = await prisma.$transaction(async (tx) => {
+      // One at a time per person, so a double tap cannot log in twice.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7226, ${user.id}::int)`;
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
+      const open = await tx.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" } });
+      const photo = { kind, mime, size_bytes: data.length, ...(key ? { storage: "r2", storage_key: key } : { storage: "db", data }) };
+      if (kind === "IN") {
+        if (open) throw new HttpError(409, "You are already logged in. Log out first.");
+        return tx.attendance.create({
+          data: {
+            user_id: user.id,
+            day: new Date(`${todayIst(now)}T00:00:00Z`),
+            in_at: now,
+            in_lat: place.lat,
+            in_lng: place.lng,
+            in_accuracy_m: place.accuracy ?? null,
+            in_address: address,
+            photos: { create: photo },
+          },
+          include,
+        });
+      }
+      if (!open) throw new HttpError(409, "You are not logged in.");
+      return tx.attendance.update({
+        where: { id: open.id },
+        data: {
+          status: "DONE",
+          out_at: now,
+          out_lat: place.lat,
+          out_lng: place.lng,
+          out_accuracy_m: place.accuracy ?? null,
+          out_address: address,
+          minutes: Math.max(0, Math.round((now.getTime() - open.in_at.getTime()) / 60_000)),
+          photos: { create: photo },
+        },
+        include,
+      });
+    });
+    return res.status(201).json({ entry: out(row) });
+  } catch (err) {
+    if (key && objectStore) await objectStore.remove(key).catch(() => {});
+    return fail(res, err, `attendance ${kind}`);
+  }
+};
+export const logIn = stamp("IN");
+export const logOut = stamp("OUT");
+
+/** GET /api/attendance/mine?month=YYYY-MM: the person's own month, and the login still open. */
+export const myAttendance = async (req: Request, res: Response) => {
+  try {
+    await closeMissedLogouts();
+    const { month, from, to } = monthOf(req.query.month);
+    const [open, rows] = await Promise.all([
+      prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
+      prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
+    ]);
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out) });
+  } catch (err) {
+    return fail(res, err, "myAttendance");
+  }
+};
+
+/** GET /api/attendance?month=YYYY-MM: everyone's month, for Cost Control, the Admin and the Operations Head. */
+export const listAttendance = async (req: Request, res: Response) => {
+  try {
+    await closeMissedLogouts();
+    const { month, from, to } = monthOf(req.query.month);
+    const [rows, people, missed] = await Promise.all([
+      prisma.attendance.findMany({ where: { day: { gte: from, lt: to } }, include, orderBy: { in_at: "desc" } }),
+      prisma.user.findMany({
+        where: { is_active: true, OR: [{ role: { in: [...FIELD_STAFF] } }, { extra_roles: { hasSome: [...FIELD_STAFF] } }] },
+        select: { id: true, name: true, role: true },
+        orderBy: { name: "asc" },
+      }),
+      // From any month, so an old one is never lost.
+      prisma.attendance.findMany({ where: { status: "NO_LOGOUT" }, include, orderBy: { in_at: "asc" }, take: 200 }),
+    ]);
+    return res.json({ month, today: todayIst(), entries: rows.map(out), people, missed: missed.map(out) });
+  } catch (err) {
+    return fail(res, err, "listAttendance");
+  }
+};
+
+const reviewBody = z.object({
+  /** Needed when there is no logout; otherwise only to correct one. */
+  out_at: z.coerce.date().optional(),
+  note: z.string().trim().max(300).optional(),
+});
+
+/** POST /api/attendance/:id/review: looked at, or the logout time entered with a reason. */
+export const reviewAttendance = async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const id = idOf(req.params.id);
+    const b = reviewBody.safeParse(req.body);
+    if (!b.success) throw new HttpError(400, b.error.issues[0]?.message ?? "Check the details.");
+    const { out_at, note } = b.data;
+    const row = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
+      const e = await tx.attendance.findUnique({ where: { id } });
+      if (!e) throw new HttpError(404, "Entry not found.");
+      if (e.user_id === user.id) throw new HttpError(403, "Someone else must review your own login.");
+      if (e.status === "OPEN") throw new HttpError(409, "This person is still logged in.");
+      if (e.status === "NO_LOGOUT" && !out_at) throw new HttpError(400, "Enter the logout time.");
+      if (out_at) {
+        if (!note) throw new HttpError(400, "Give the reason for the logout time.");
+        const gap = out_at.getTime() - e.in_at.getTime();
+        if (gap <= 0) throw new HttpError(400, "The logout must be after the login.");
+        if (gap > MAX_SESSION_HOURS * 3_600_000) throw new HttpError(400, `The logout must be within ${MAX_SESSION_HOURS} hours of the login.`);
+        if (out_at.getTime() > Date.now()) throw new HttpError(400, "The logout cannot be in the future.");
+      }
+      return tx.attendance.update({
+        where: { id },
+        data: {
+          reviewed_at: new Date(),
+          reviewed_by: user.id,
+          review_note: note || null,
+          ...(out_at && { status: "DONE", out_at, out_corrected: true, minutes: Math.round((out_at.getTime() - e.in_at.getTime()) / 60_000) }),
+        },
+        include,
+      });
+    });
+    if (out_at) {
+      await notifyUser(
+        row.user_id,
+        "Logout time entered",
+        `Cost Control entered your logout for ${row.day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })}. Reason: ${note}`,
+        "info",
+        null,
+        "attendance",
+      ).catch(() => {});
+    }
+    return res.json({ entry: out(row) });
+  } catch (err) {
+    return fail(res, err, "reviewAttendance");
+  }
+};
+
+/** GET /api/attendance/:id/photo/:kind ("in" or "out"): the person's own, or any for the office. */
+export const attendancePhoto = async (req: Request, res: Response) => {
+  try {
+    const kind = String(req.params.kind).toUpperCase();
+    const photo = await prisma.attendancePhoto.findFirst({
+      where: { attendance_id: idOf(req.params.id), kind, ...(isOffice(req.user!) ? {} : { attendance: { user_id: req.user!.id } }) },
+    });
+    const data = photo?.data ? Buffer.from(photo.data) : photo?.storage_key ? await objectStore?.get(photo.storage_key) : null;
+    if (!photo || !data) throw new HttpError(404, "Photo not found");
+    res.setHeader("Content-Type", photo.mime);
+    res.setHeader("Content-Length", String(data.length));
+    res.setHeader("Cache-Control", "private, max-age=86400");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.status(200).end(data);
+  } catch (err) {
+    return fail(res, err, "attendancePhoto");
+  }
+};

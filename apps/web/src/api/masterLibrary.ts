@@ -64,6 +64,12 @@ export interface MasterEntry {
   credit_days?: number;
   /** Media only: the machine new lines of it queue on. */
   default_machine_id?: number | null;
+  /** Media only: eight digits, or none. */
+  hsn_code?: string | null;
+  /** Media only: a client's rate below it needs the admin's approval. */
+  standard_rate?: number | null;
+  /** Media only: charged job by job, so never on a rate card. */
+  rate_varies?: boolean;
   /** Media only: active rate cards for it. */
   rate_cards?: number;
   /** Clients only: new orders are stopped right now (open order or unpaid bill too old). */
@@ -100,6 +106,9 @@ export interface MasterEntryInput {
   backup_conversion?: boolean;
   credit_days?: number;
   default_machine_id?: number | null;
+  hsn_code?: string | null;
+  standard_rate?: number | null;
+  rate_varies?: boolean;
   state?: string | null;
 }
 

@@ -38,3 +38,13 @@ dist-ssr
 
 # Prompt and log files
 *.txt
+
+# Generated codebase analysis
+/graphify-out/
+
+# Local AI worktrees and settings
+/.claude/worktrees/
+/.claude/settings.local.json
+
+# Promotional screenshots
+/linkedin-shots/

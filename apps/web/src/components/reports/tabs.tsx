@@ -1,4 +1,6 @@
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import type { RowLinkTarget } from "@/hooks/useRowLink";
+import { CATEGORY_LABELS, type PaymentCategory } from "@/api/payments";
 import { remarkLabel, roleLabel } from "@/lib/constants";
 import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, TrendChart, fmt, words, type Column } from "./parts";
 
@@ -12,6 +14,7 @@ export interface TabProps {
 }
 
 const orderCell = { key: "order_no", label: "Order", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" };
+const clientCell = { key: "client_name", label: "Client", render: (r: any) => <ClientName name={r.client_name} /> };
 const linkOf = (orderLink: TabProps["orderLink"]) => (row: any) => (row.order_id && orderLink ? orderLink(row.order_id) : null);
 const grid2 = "grid gap-4 lg:grid-cols-2";
 const grid3 = "grid gap-4 lg:grid-cols-3";
@@ -19,6 +22,7 @@ const grid3 = "grid gap-4 lg:grid-cols-3";
 // ---------------------------------------------------------------------------------------
 
 export function OrdersTab({ data, orderLink }: TabProps) {
+  const short = useShortClient();
   const k = data.kpis;
   const link = linkOf(orderLink);
   const buckets: string[] = data.stage_buckets;
@@ -83,7 +87,7 @@ export function OrdersTab({ data, orderLink }: TabProps) {
           empty="No open orders."
           columns={[
             orderCell,
-            { key: "client_name", label: "Client" },
+            clientCell,
             { key: "creator_name", label: "CSM" },
             { key: "stage", label: "Stage" },
             { key: "days", label: "Working days", align: "right", render: (r) => <span className={r.days > 10 ? "font-semibold text-destructive" : r.days > 5 ? "font-semibold text-amber-600" : ""}>{r.days}</span> },
@@ -94,7 +98,7 @@ export function OrdersTab({ data, orderLink }: TabProps) {
       <div className={grid3}>
         <Panel title="Top clients" description="By value of orders created.">
           <BarList
-            rows={data.clients.map((c: any) => ({ label: c.client_name, value: c.value, sub: `${c.orders} orders · ${fmt.pct(c.share)}` }))}
+            rows={data.clients.map((c: any) => ({ label: short(c.client_name), value: c.value, sub: `${c.orders} orders · ${fmt.pct(c.share)}` }))}
             format={fmt.inr}
             color={COLORS.orange}
           />
@@ -125,7 +129,7 @@ export function OrdersTab({ data, orderLink }: TabProps) {
             empty="Nothing is waiting."
             columns={[
               orderCell,
-              { key: "client_name", label: "Client" },
+              clientCell,
               { key: "creator_name", label: "CSM" },
               { key: "days", label: "Days waiting", align: "right" },
             ]}
@@ -139,6 +143,7 @@ export function OrdersTab({ data, orderLink }: TabProps) {
 // ---------------------------------------------------------------------------------------
 
 export function MoneyTab({ data, orderLink }: TabProps) {
+  const short = useShortClient();
   const k = data.kpis;
   const link = linkOf(orderLink);
   return (
@@ -177,7 +182,7 @@ export function MoneyTab({ data, orderLink }: TabProps) {
           empty="Nothing outstanding."
           columns={[
             orderCell,
-            { key: "client_name", label: "Client" },
+            clientCell,
             { key: "creator_name", label: "CSM" },
             { key: "invoice_no", label: "Invoice" },
             { key: "billed_on", label: "Billed", render: (r) => fmt.date(r.billed_on) },
@@ -190,7 +195,7 @@ export function MoneyTab({ data, orderLink }: TabProps) {
       </Panel>
       <div className={grid2}>
         <Panel title="Clients who owe the most">
-          <BarList rows={data.clients.map((c: any) => ({ label: c.client_name, value: c.due, sub: `${c.invoices} invoices` }))} format={fmt.inr} color={COLORS.orange} empty="Nothing outstanding." />
+          <BarList rows={data.clients.map((c: any) => ({ label: short(c.client_name), value: c.due, sub: `${c.invoices} invoices` }))} format={fmt.inr} color={COLORS.orange} empty="Nothing outstanding." />
         </Panel>
         <Panel title="Loss and adjustments" description="Confirmed in the range. Loss is written off; adjustments change the bill.">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -235,7 +240,7 @@ export function MoneyTab({ data, orderLink }: TabProps) {
             empty="No pending orders."
             columns={[
               orderCell,
-              { key: "client_name", label: "Client" },
+              clientCell,
               { key: "expected", label: "Value", align: "right", render: (r) => fmt.inr(r.expected) },
               { key: "received", label: "Received", align: "right", render: (r) => fmt.inr(r.received) },
               { key: "gap", label: "Gap", align: "right", render: (r) => <span className="font-semibold text-destructive">{fmt.inr(r.gap)}</span> },
@@ -369,7 +374,7 @@ export function ProductionTab({ data, orderLink }: TabProps) {
             empty="Every item is assigned."
             columns={[
               orderCell,
-              { key: "client_name", label: "Client" },
+              clientCell,
               { key: "items", label: "Items", align: "right" },
               { key: "sft", label: "Sft", align: "right", render: (r) => fmt.n(r.sft) },
               { key: "days", label: "Days", align: "right" },
@@ -481,7 +486,7 @@ export function AllocationTab({ data, orderLink }: TabProps) {
           columns={[
             { key: "issue", label: "Issue", render: (r) => <Pill tone={ISSUE_TONE[r.issue] ?? "muted"}>{r.issue}</Pill> },
             orderCell,
-            { key: "client_name", label: "Client" },
+            clientCell,
             { key: "csm", label: "CSM" },
             { key: "area", label: "Area" },
             { key: "start_date", label: "Dates", className: "whitespace-nowrap", render: (r) => (r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`) },
@@ -555,7 +560,7 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
           columns={[
             orderCell,
             { key: "requester", label: "Requested by" },
-            { key: "category", label: "Category", render: (r) => words(r.category) },
+            { key: "category", label: "Details for Expenses", render: (r) => CATEGORY_LABELS[r.category as PaymentCategory] ?? "—" },
             { key: "status", label: "Step", render: (r) => <Pill tone={r.status === "INFO_REQUESTED" ? "warn" : "info"}>{words(r.status)}</Pill> },
             { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 7 ? "font-semibold text-destructive" : ""}>{r.days}</span> },
             { key: "amount", label: "Amount", align: "right", render: (r) => fmt.inr(r.amount) },
@@ -581,7 +586,7 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
             rowLink={link}
             columns={[
               orderCell,
-              { key: "client_name", label: "Client" },
+              clientCell,
               { key: "paid", label: "Paid", align: "right", render: (r) => fmt.inr(r.paid) },
               { key: "order_value", label: "Order value", align: "right", render: (r) => fmt.inr(r.order_value) },
               { key: "cost_pct", label: "Cost", align: "right", render: (r) => (r.cost_pct != null && r.cost_pct > 20 ? <Pill tone="bad">{r.cost_pct}%</Pill> : fmt.pct(r.cost_pct)) },

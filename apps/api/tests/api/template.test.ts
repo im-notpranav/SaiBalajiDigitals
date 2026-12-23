@@ -133,7 +133,7 @@ describe("uploading orders", () => {
     expect(Number(saved!.items[0]!.amount)).toBe(620);
   });
 
-  it("leaves out rows naming what is not in the Master Library, listing each by row and by name", async () => {
+  it("holds back a client naming what is not in the Master Library, listing each by row and by name", async () => {
     const known = await newClient("Known");
     const stranger = uniq("Stranger");
     const board = uniq("Board");

@@ -125,6 +125,9 @@ export interface ProdPendingItem {
   total_sft: number;
   is_flagged: boolean;
   assigned_to: Array<{ name: string; completed: boolean }>;
+  /** The machine it waits on or is being made on, and since when. */
+  machine: string | null;
+  assigned_at: string;
   days_since_assigned: number;
 }
 
@@ -145,6 +148,29 @@ export interface ProdManagerDashboardData {
 export async function fetchProdManagerDashboard() {
   return apiFetch<ProdManagerDashboardData>("/dashboard/prod-manager");
 }
+
+/* ─── Designer Dashboard ───────────────────────────────────────── */
+
+export interface DesignerOrder {
+  id: number;
+  order_no: string;
+  client_name: string;
+  creator_name: string;
+  created_by: number | null;
+  date: string | null;
+  design_path: string | null;
+  design_set_at: string | null;
+  designSetter: { id: number; name: string } | null;
+  store_count: number;
+  item_count: number;
+}
+
+export const fetchDesignerDashboard = () =>
+  apiFetch<{
+    summary: { missing: number; ready: number; set_today: number; set_this_month: number };
+    waiting: DesignerOrder[];
+    recent: DesignerOrder[];
+  }>("/dashboard/designer");
 
 /* ─── Accountant Dashboard ─────────────────────────────────────── */
 
@@ -178,8 +204,8 @@ export interface AcctShortItem extends AcctOrderRow {
 }
 
 export interface AcctCollection {
-  invoice_id: number;
-  invoice_no: string;
+  payment_id: number;
+  method: string | null;
   order_id: number;
   order_no: string;
   client_name: string;
@@ -188,9 +214,20 @@ export interface AcctCollection {
   recorded_by: string | null;
 }
 
-/** The four things Accounts works from (role review D5, 2026-12-11). */
+/** The four things Accounts works from (role review D5, 2026-12-11), and the money picture (2026-12-22). */
 export interface AccountantDashboardData {
+  /** What clients owe on bills, by days past the due date. */
+  ageing: { not_due: number; d30: number; d60: number; over60: number };
+  collected: { today: number; month: number; last_month: number };
+  /** Paid by the client with no bill to set it against yet. */
+  advances: { id: number; order_no: string; client_name: string; csm_name: string; amount: number; paid_on: string }[];
+  waiting_on_csm: { csm_id: number; csm_name: string; count: number; oldest_days: number }[];
+  to_confirm: number;
   summary: {
+    overdue_orders: number;
+    advance_count: number;
+    advance_amount: number;
+    to_confirm: number;
     ready_count: number;
     ready_amount: number;
     short_count: number;

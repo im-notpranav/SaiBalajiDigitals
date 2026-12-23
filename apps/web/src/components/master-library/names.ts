@@ -34,6 +34,43 @@ export function clashOf(entries: MasterEntry[], name: string, exceptId?: number)
   );
 }
 
+/** How many single-letter changes turn one text into the other, up to `max` + 1. */
+function slips(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Stored names that may be the one being added, closest first: the same letters, one inside the
+ * other, a slip or two apart, or sharing a long word. Wider than the API's duplicate rule on
+ * purpose: the admin decides.
+ */
+export function lookalikes<T extends { name: string }>(entries: T[], name: string): T[] {
+  const key = nameKey(name);
+  if (key.length < 3) return [];
+  const words = lowerKey(name).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4);
+  const score = (e: T) => {
+    const k = nameKey(e.name);
+    if (k === key) return 0;
+    const max = key.length >= 9 ? 2 : key.length >= 5 ? 1 : 0;
+    if (max && slips(k, key, max) <= max) return 1;
+    if (k.length >= 4 && (k.includes(key) || key.includes(k))) return 2;
+    const has = lowerKey(e.name).split(/[^\p{L}\p{N}]+/u);
+    return words.some((w) => has.includes(w)) ? 3 : 9;
+  };
+  return entries
+    .map((e) => ({ e, s: score(e) }))
+    .filter((x) => x.s < 9)
+    .sort((a, b) => a.s - b.s || byName(a.e, b.e))
+    .map((x) => x.e);
+}
+
 /** Alphabetical, ignoring case, with numbers in number order ("Store 2" before "Store 10"). */
 export const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true }) || a.name.localeCompare(b.name);

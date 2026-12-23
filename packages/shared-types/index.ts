@@ -1,4 +1,4 @@
-export type UserRole = "ADMIN" | "OPERATION_MANAGER" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT";
+export type UserRole = "ADMIN" | "OPERATION_MANAGER" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER";
 
 export type OrderStatus = "Active" | "Installed" | "Pending" | "BillingCompleted" | "PaymentReceived" | "Completed";
 
@@ -84,6 +84,10 @@ export interface OrderItem {
   /** Lines are installed one by one (2026-12-20); the store is installed when all are. */
   installed_at?: string | null;
   installed_by?: number | null;
+  /** The machine the line waits on or was made on, and when it was given to it. */
+  machine_id?: number | null;
+  machine?: { id: number; name: string } | null;
+  machine_assigned_at?: string | null;
 }
 
 /** One physical store within an order, with its own items, PO, installation and invoice. */
@@ -96,6 +100,8 @@ export interface OrderStore {
   location: string;
   po_number?: string | null;
   installed_at?: string | null;
+  /** When the field team last completed a job covering this store. */
+  field_done_at?: string | null;
   installed_by?: number | null;
   installer?: { id: number; name: string } | null;
   /** The CSM sent the installation back, and why (2026-12-20). */
@@ -188,6 +194,10 @@ export interface Order {
   /** Net signed effect of confirmed Revised / Extra / Less and approved order adjustments. */
   adjustment_amount?: number;
   created_at?: string;
+  /** Where the design files are on the office network, set by the Designer. Optional. */
+  design_path?: string | null;
+  design_set_at?: string | null;
+  designSetter?: { id: number; name: string } | null;
 }
 
 export interface ProductionOrder {

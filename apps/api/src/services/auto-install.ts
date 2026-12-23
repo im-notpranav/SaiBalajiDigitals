@@ -1,3 +1,4 @@
+import { isGiven } from "../utils/given-lines";
 import { lockFinance } from "../utils/finance-guard";
 /**
  * Auto-install (role review D18, 2026-12-11). When a field job has been completed for 48
@@ -54,7 +55,7 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
       order_id: true,
       auto_install_undone_at: true,
       no_printing: true,
-      items: { select: { production_completed: true, assignments: { select: { id: true }, take: 1 } } },
+      items: { select: { production_completed: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true }, take: 1 } } },
     },
   });
   const ready = stores.filter((s) => {
@@ -64,7 +65,7 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
     if (s.no_printing) return true;
     // Everything printed must be finished; a store with nothing to print installs too, since
     // only installed stores bill (owner, 2026-12-20).
-    return s.items.filter((i) => i.assignments.length > 0).every((i) => i.production_completed);
+    return s.items.filter(isGiven).every((i) => i.production_completed);
   });
   if (ready.length === 0) return 0;
 

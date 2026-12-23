@@ -41,6 +41,14 @@ const clientDetails = {
   csm_name: opt(100),
 };
 
+/** A new location needs its type, district and state (owner, 2026-12-22). */
+export function newLocationProblem(d: { locality?: string | null; district?: string | null; state?: string | null }): string | null {
+  if (!d.locality) return "Pick BC or OBC.";
+  if (!d.district?.trim()) return "Enter the district.";
+  if (!d.state?.trim()) return "Enter the state.";
+  return null;
+}
+
 /**
  * What a new client must carry (2026-12-14): full name, short name, address, GSTIN, contact
  * person, phone and email. Older clients from the sheet may lack them; this runs on create only.
@@ -70,6 +78,14 @@ export function newClientProblem(d: {
   return null;
 }
 
+/** An HSN code: eight digits, or blank (owner, 2026-12-22). */
+export const HSN_PATTERN = /^\d{8}$/;
+const hsn = z.preprocess(
+  (v) => (typeof v === "string" ? v.replace(/\s+/g, "") || null : v),
+  z.string().regex(HSN_PATTERN, "An HSN code is exactly 8 digits.").nullable(),
+);
+const standardRate = z.number().positive("The standard rate must be more than zero.").max(10_000_000).transform((n) => Math.round(n * 100) / 100).nullable();
+
 export const masterKindSchema = z.enum(["CLIENT", "MEDIA", "LOCATION"]);
 export const localitySchema = z.enum(["LOCAL", "NON_LOCAL"]);
 
@@ -98,6 +114,11 @@ export const mediaEntrySchema = z.object({
   name: name(200),
   is_active: z.boolean().optional(),
   default_machine_id: z.number().int().positive().nullable().optional(),
+  hsn_code: hsn.optional(),
+  /** The admin's standard rate per sft; a client's rate below it needs approval. */
+  standard_rate: standardRate.optional(),
+  /** Charged job by job (transportation): never on a rate card. */
+  rate_varies: z.boolean().optional(),
 });
 
 export const locationEntrySchema = z.object({
@@ -131,6 +152,7 @@ export const nameRequestSchema = z.object({
 export const requestDetailsSchema = z.object({
   ...clientDetails,
   machine_id: z.number().int().positive().nullable().optional(),
+  hsn_code: hsn.optional(),
   locality: localitySchema.optional(),
   district: district.optional(),
   state: opt(60),
@@ -145,6 +167,9 @@ export const approveRequestSchema = z.object({
   state: opt(60),
   ...clientDetails,
   machine_id: z.number().int().positive().nullable().optional(),
+  hsn_code: hsn.optional(),
+  standard_rate: standardRate.optional(),
+  rate_varies: z.boolean().optional(),
 });
 
 export const rejectRequestSchema = z.object({

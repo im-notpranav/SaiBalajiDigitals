@@ -1,0 +1,563 @@
+import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Clock, Download, Loader2, LogIn, LogOut, MapPin } from "lucide-react";
+import { toast } from "sonner";
+import {
+  attendanceAddress,
+  attendancePhotoUrl,
+  fetchAttendance,
+  fetchMyAttendance,
+  reviewAttendance,
+  stampAttendance,
+  type AttendanceEntry,
+} from "@/api/attendance";
+import { useTableTools } from "@/components/common/TableTools";
+import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { useAuth } from "@/lib/auth-store";
+import { roleLabel } from "@/lib/constants";
+import { exportRows } from "@/lib/export-rows";
+import { friendlyError } from "@/lib/friendly-error";
+import { finishPhoto, loadPhoto, takeLocation, type Fix } from "@/lib/recce-photo";
+import { cn } from "@/lib/utils";
+import type { UserRole } from "@sb-oms/shared-types";
+
+const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "—");
+const hours = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
+const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.minutes ?? 0), 0);
+const dayName = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
+const thisMonth = () => format(new Date(), "yyyy-MM");
+const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+
+function StatusBadge({ entry: e }: { entry: AttendanceEntry }) {
+  if (e.status === "OPEN") return <Badge className="bg-info/15 text-info hover:bg-info/15">Logged in</Badge>;
+  if (e.status === "NO_LOGOUT") return <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">No logout</Badge>;
+  return <Badge className="bg-success/15 text-success hover:bg-success/15">{e.out_corrected ? "Logout entered" : "Complete"}</Badge>;
+}
+
+export function MonthPicker({ month, onChange }: { month: string; onChange: (m: string) => void }) {
+  const step = (by: number) => {
+    const d = new Date(`${month}-01T00:00:00`);
+    d.setMonth(d.getMonth() + by);
+    onChange(format(d, "yyyy-MM"));
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <Button type="button" size="icon" variant="outline" className="h-10 w-10" onClick={() => step(-1)} aria-label="Previous month">
+        <ChevronLeft className="h-4 w-4" aria-hidden />
+      </Button>
+      <span className="min-w-[8.5rem] text-center text-sm font-semibold" aria-live="polite">
+        {format(new Date(`${month}-01T00:00:00`), "MMMM yyyy")}
+      </span>
+      <Button type="button" size="icon" variant="outline" className="h-10 w-10" disabled={month >= thisMonth()} onClick={() => step(1)} aria-label="Next month">
+        <ChevronRight className="h-4 w-4" aria-hidden />
+      </Button>
+    </div>
+  );
+}
+
+/** One person's month: each day with its login, logout and hours. A day opens its entries. */
+function MonthCalendar({ month, today, entries, onOpen }: { month: string; today: string; entries: AttendanceEntry[]; onOpen: (day: string) => void }) {
+  const first = new Date(`${month}-01T00:00:00`);
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const lead = (first.getDay() + 6) % 7; // weeks start on Monday
+  const byDay = new Map<string, AttendanceEntry[]>();
+  for (const e of entries) byDay.set(e.day, [...(byDay.get(e.day) ?? []), e]);
+  return (
+    <div className="surface-panel p-2 sm:p-4">
+      <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground sm:text-xs" aria-hidden>
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+          <div key={d} className="py-1">{d}</div>
+        ))}
+      </div>
+      <div className="grid grid-cols-7 gap-1">
+        {Array.from({ length: lead }, (_, i) => (
+          <div key={`x${i}`} aria-hidden />
+        ))}
+        {Array.from({ length: count }, (_, i) => {
+          const day = `${month}-${String(i + 1).padStart(2, "0")}`;
+          const list = byDay.get(day) ?? [];
+          const missed = list.some((e) => e.status === "NO_LOGOUT");
+          const open = list.some((e) => e.status === "OPEN");
+          const last = list[list.length - 1];
+          return (
+            <button
+              key={day}
+              type="button"
+              disabled={!list.length}
+              onClick={() => onOpen(day)}
+              aria-label={`${dayName(day)}${list.length ? `: login ${time(list[0].in_at)}, logout ${time(last.out_at)}, ${hours(sum(list))}` : ": no login"}`}
+              className={cn(
+                "flex min-h-[4.5rem] flex-col items-start rounded-lg border p-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[6rem] sm:p-2",
+                !list.length && "border-transparent bg-muted/20 text-muted-foreground",
+                !!list.length && "border-info/30 bg-info/5 hover:bg-info/10",
+                open && "border-brand-orange/50 bg-brand-orange/10 hover:bg-brand-orange/15",
+                missed && "border-destructive/40 bg-destructive/5 hover:bg-destructive/10",
+                day === today && "ring-1 ring-primary",
+              )}
+            >
+              <span className={cn("text-xs font-semibold", day === today && "text-primary")}>{i + 1}</span>
+              {list.length > 0 && (
+                <span className="mt-auto w-full text-[10px] leading-tight tabular-nums sm:text-xs">
+                  <span className="block text-info">{format(new Date(list[0].in_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(list[0].in_at), "a")}</span></span>
+                  <span className={cn("block", missed ? "text-destructive" : "text-brand-orange")}>
+                    {last.out_at ? <>{format(new Date(last.out_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(last.out_at), "a")}</span></> : missed ? "No out" : "Now"}
+                  </span>
+                  <span className="block font-semibold">{sum(list) ? hours(sum(list)) : "—"}</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Side({ entry: e, kind }: { entry: AttendanceEntry; kind: "in" | "out" }) {
+  const at = kind === "in" ? e.in_at : e.out_at;
+  const lat = kind === "in" ? e.in_lat : e.out_lat;
+  const lng = kind === "in" ? e.in_lng : e.out_lng;
+  const address = kind === "in" ? e.in_address : e.out_address;
+  const has = kind === "in" ? e.in_photo : e.out_photo;
+  const src = attendancePhotoUrl(e.id, kind);
+  return (
+    <div className="min-w-0 rounded-xl border p-3">
+      <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+        <span className="flex items-center gap-1.5 font-semibold">
+          {kind === "in" ? <LogIn className="h-4 w-4 text-info" aria-hidden /> : <LogOut className="h-4 w-4 text-brand-orange" aria-hidden />}
+          {kind === "in" ? "Login" : "Logout"}
+        </span>
+        <span className="tabular-nums">{time(at)}</span>
+      </div>
+      {has ? (
+        <a href={src} target="_blank" rel="noreferrer">
+          <img src={src} alt={`${kind === "in" ? "Login" : "Logout"} of ${e.user.name}`} loading="lazy" className="h-44 w-full rounded-lg bg-muted/40 object-contain" />
+        </a>
+      ) : (
+        <div className="flex h-44 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+          {kind === "out" && e.out_corrected ? "Entered by Cost Control" : "No photo"}
+        </div>
+      )}
+      {lat != null && lng != null && (
+        <a href={mapUrl(lat, lng)} target="_blank" rel="noreferrer" className="mt-2 flex items-start gap-1.5 text-xs text-primary hover:underline">
+          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {address ?? `${lat.toFixed(5)}, ${lng.toFixed(5)}`}
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** A day's or a single entry's logins, with photos and places. Cost Control reviews them here. */
+function EntryDialog({ entries, canReview, onClose }: { entries: AttendanceEntry[] | null; canReview?: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={!!entries?.length} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
+        {entries?.[0] && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{entries[0].user.name}</DialogTitle>
+              <DialogDescription>
+                {dayName(entries[0].day)} · {hours(sum(entries))}
+              </DialogDescription>
+            </DialogHeader>
+            {entries.map((e) => (
+              <div key={e.id} className="grid gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <StatusBadge entry={e} />
+                  {e.minutes != null && <span className="font-medium tabular-nums">{hours(e.minutes)}</span>}
+                  {e.reviewed_at && <span className="text-xs text-muted-foreground">Reviewed by {e.reviewer?.name ?? "Cost Control"}</span>}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Side entry={e} kind="in" />
+                  <Side entry={e} kind="out" />
+                </div>
+                {e.review_note && <p className="rounded-lg bg-muted/40 p-3 text-sm">{e.review_note}</p>}
+                {canReview && e.status !== "OPEN" && <ReviewForm entry={e} onDone={onClose} />}
+              </div>
+            ))}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () => void }) {
+  const qc = useQueryClient();
+  const missing = e.status === "NO_LOGOUT";
+  const [fix, setFix] = useState(missing);
+  const [outAt, setOutAt] = useState(e.out_at ? format(new Date(e.out_at), "yyyy-MM-dd'T'HH:mm") : `${format(new Date(e.in_at), "yyyy-MM-dd")}T18:00`);
+  const [note, setNote] = useState(e.review_note ?? "");
+  const save = useMutation({
+    mutationFn: () => reviewAttendance(e.id, { ...(fix && { out_at: new Date(outAt).toISOString() }), note: note.trim() || undefined }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+      toast.success(fix ? "Logout time saved" : "Marked as reviewed");
+      onDone();
+    },
+    onError: (err) => toast.error("Not saved", { description: friendlyError(err) }),
+  });
+  return (
+    <form
+      className="grid gap-3 rounded-xl border bg-muted/20 p-3"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        save.mutate();
+      }}
+    >
+      {fix && (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`out-${e.id}`}>Logout time</Label>
+          <Input id={`out-${e.id}`} type="datetime-local" required value={outAt} onChange={(ev) => setOutAt(ev.target.value)} className="max-w-xs" />
+        </div>
+      )}
+      <div className="grid gap-1.5">
+        <Label htmlFor={`note-${e.id}`}>{fix ? "Reason" : "Note (optional)"}</Label>
+        <Textarea id={`note-${e.id}`} rows={2} maxLength={300} required={fix} value={note} onChange={(ev) => setNote(ev.target.value)} />
+      </div>
+      <DialogFooter>
+        {!missing && (
+          <Button type="button" variant="ghost" onClick={() => setFix((v) => !v)}>
+            {fix ? "Keep the logout time" : "Correct the logout time"}
+          </Button>
+        )}
+        <Button type="submit" disabled={save.isPending || (fix && (!outAt || !note.trim()))}>
+          {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />}
+          {fix ? "Save logout time" : "Mark reviewed"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/* ------------------------------------------------------------------ the field person */
+
+/** Photo first (it opens the camera), the place found meanwhile, then one press to send both. */
+function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () => void }) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [place, setPlace] = useState<Fix | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const word = way === "in" ? "Log in" : "Log out";
+
+  useEffect(() => {
+    if (!way) return;
+    const ctl = new AbortController();
+    setPlace(null);
+    setAddress(null);
+    setProblem(null);
+    takeLocation(undefined, 20_000, ctl.signal)
+      .then(async (fix) => {
+        setPlace(fix);
+        const found = await attendanceAddress(fix.lat, fix.lng).catch(() => null);
+        if (!ctl.signal.aborted) setAddress(found?.address ?? null);
+      })
+      .catch((e: Error) => e.name !== "AbortError" && setProblem(e.message));
+    return () => ctl.abort();
+  }, [way, attempt]);
+  useEffect(() => {
+    if (!way) setFile(null);
+  }, [way]);
+  useEffect(() => {
+    if (!file) return setPreview(null);
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const send = useMutation({
+    mutationFn: async () => {
+      const bitmap = await loadPhoto(file!);
+      const photo = await finishPhoto(bitmap, {
+        store: user?.name ?? "",
+        area: way === "in" ? "Login" : "Logout",
+        address: address ?? "",
+        lat: place!.lat,
+        lng: place!.lng,
+        accuracy: place!.accuracy,
+        when: new Date(),
+        by: roleLabel(user?.role),
+        label: way === "in" ? "Login" : "Logout",
+      });
+      return stampAttendance(way!, photo, place!);
+    },
+    onSuccess: ({ entry }) => {
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+      toast.success(way === "in" ? `Logged in at ${time(entry.in_at)}` : `Logged out at ${time(entry.out_at)}`, {
+        description: way === "out" && entry.minutes != null ? `Worked ${hours(entry.minutes)}` : undefined,
+      });
+      onClose();
+    },
+    onError: (e) => toast.error(`Could not ${word.toLowerCase()}`, { description: friendlyError(e) }),
+  });
+
+  return (
+    <Dialog open={!!way} onOpenChange={(o) => !o && !send.isPending && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{word}</DialogTitle>
+          <DialogDescription>Take a photo. Your place and the time are saved with it.</DialogDescription>
+        </DialogHeader>
+        <input
+          ref={input}
+          type="file"
+          accept="image/*"
+          capture="user"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) setFile(f);
+          }}
+        />
+        {preview ? (
+          <button type="button" onClick={() => input.current?.click()} className="relative block w-full overflow-hidden rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <img src={preview} alt="Your photo" className="h-64 w-full bg-muted/40 object-contain" />
+            <span className="absolute bottom-2 right-2 rounded-full bg-card px-3 py-1 text-xs font-medium shadow">Take again</span>
+          </button>
+        ) : (
+          <Button type="button" variant="outline" className="h-40 w-full flex-col gap-2 rounded-xl border-dashed text-base" onClick={() => input.current?.click()}>
+            <Camera className="h-8 w-8 text-primary" aria-hidden /> Take photo
+          </Button>
+        )}
+        <div className="flex items-start gap-2 rounded-xl border p-3 text-sm" role="status">
+          <MapPin className={cn("mt-0.5 h-4 w-4 shrink-0", place ? "text-success" : "text-muted-foreground")} aria-hidden />
+          <span className="min-w-0 flex-1">
+            {problem ?? (place ? (address ?? `Location found, within ${Math.round(place.accuracy)} m`) : "Finding your location…")}
+          </span>
+          {problem && (
+            <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          )}
+        </div>
+        <Button type="button" className="h-12 w-full text-base" disabled={!file || !place || send.isPending} onClick={() => send.mutate()}>
+          {send.isPending ? <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden /> : way === "in" ? <LogIn className="mr-2 h-5 w-5" aria-hidden /> : <LogOut className="mr-2 h-5 w-5" aria-hidden />}
+          {word}
+        </Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The login or logout button with the state now. On the dashboard and on the module's own page. */
+export function AttendanceCard({ link }: { link?: boolean }) {
+  const [way, setWay] = useState<"in" | "out" | null>(null);
+  const { data, isLoading } = useQuery({ queryKey: ["attendance", "mine", thisMonth()], queryFn: () => fetchMyAttendance(thisMonth()) });
+  const open = data?.open;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [open]);
+  const today = (data?.entries ?? []).filter((e) => e.day === data?.today && e.status === "DONE");
+  return (
+    <section className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-info/30 bg-info/5 p-4" aria-label="Login and logout">
+      <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white", open ? "bg-brand-orange" : "bg-info")}>
+        <Clock className="h-6 w-6" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">{open ? `Logged in at ${time(open.in_at)}` : today.length ? `Worked ${hours(sum(today))} today` : "Not logged in"}</div>
+        <div className="text-sm text-muted-foreground">
+          {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far` : "Log in with a photo when you start work."}
+          {link && (
+            <>
+              {" · "}
+              <Link to="/field/attendance" className="font-medium text-primary hover:underline">
+                My calendar
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+      <Button className={cn("h-12 w-full px-6 text-base sm:w-auto", open && "bg-brand-orange text-white hover:bg-brand-orange/90")} disabled={isLoading || !data} onClick={() => setWay(open ? "out" : "in")}>
+        {open ? <LogOut className="mr-2 h-5 w-5" aria-hidden /> : <LogIn className="mr-2 h-5 w-5" aria-hidden />}
+        {open ? "Log out" : "Log in"}
+      </Button>
+      <StampDialog way={way} onClose={() => setWay(null)} />
+    </section>
+  );
+}
+
+/** Totals of the month above a calendar. */
+function MonthTotals({ entries }: { entries: AttendanceEntry[] }) {
+  const missed = entries.filter((e) => e.status === "NO_LOGOUT").length;
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+      <span><strong className="tabular-nums">{new Set(entries.map((e) => e.day)).size}</strong> days</span>
+      <span><strong className="tabular-nums">{hours(sum(entries))}</strong> worked</span>
+      {missed > 0 && <span className="text-destructive"><strong className="tabular-nums">{missed}</strong> without a logout</span>}
+    </div>
+  );
+}
+
+export function MyAttendance() {
+  const [month, setMonth] = useState(thisMonth);
+  const [day, setDay] = useState<string | null>(null);
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "mine", month], queryFn: () => fetchMyAttendance(month) });
+  return (
+    <>
+      <AttendanceCard />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <MonthPicker month={month} onChange={setMonth} />
+        {data && <MonthTotals entries={data.entries} />}
+      </div>
+      {isLoading ? <LoadingState label="Loading your calendar…" /> : !data ? <ErrorState error={error} onRetry={() => refetch()} /> : <MonthCalendar month={month} today={data.today} entries={data.entries} onOpen={setDay} />}
+      <EntryDialog entries={day ? (data?.entries ?? []).filter((e) => e.day === day) : null} onClose={() => setDay(null)} />
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ the office */
+
+const COLUMNS = ["Person", "Role", "Date", "Status", "Review"] as const;
+
+/** Everyone's logins for a month; pick one person to see their calendar. */
+export function AttendanceReview({ canReview }: { canReview?: boolean }) {
+  const [month, setMonth] = useState(thisMonth);
+  const [who, setWho] = useState("");
+  const [shown, setShown] = useState<AttendanceEntry[] | null>(null);
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "all", month], queryFn: () => fetchAttendance(month) });
+  const names = [...new Set([...(data?.people ?? []).map((p) => p.name), ...(data?.entries ?? []).map((e) => e.user.name)])].sort();
+  const entries = (data?.entries ?? []).filter((e) => !who || e.user.name === who);
+  const t = useTableTools(
+    entries,
+    {
+      Person: (e) => e.user.name,
+      Role: (e) => roleLabel(e.user.role as UserRole),
+      Date: (e) => dayName(e.day),
+      Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout" : "Complete"),
+      Review: (e) => (e.reviewed_at ? "Reviewed" : "Not reviewed"),
+    },
+    { label: "logins", more: (e) => `${e.in_address ?? ""} ${e.out_address ?? ""}` },
+  );
+  const open = (e: AttendanceEntry) => setShown([e]);
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <MonthPicker month={month} onChange={setMonth} />
+        <Combobox value={who} onChange={setWho} options={names} placeholder="Everyone" emptyText="No one by that name" className="h-10 w-full sm:w-64" />
+        {who && <Button variant="ghost" onClick={() => setWho("")}>Show everyone</Button>}
+        <Button
+          variant="outline"
+          className="sm:ml-auto"
+          disabled={!t.rows.length}
+          onClick={() =>
+            exportRows(`attendance-${month}.xlsx`, "Attendance", t.rows.map((e) => ({
+              Person: e.user.name,
+              Role: roleLabel(e.user.role as UserRole),
+              Date: e.day,
+              Login: time(e.in_at),
+              "Login place": e.in_address ?? `${e.in_lat}, ${e.in_lng}`,
+              Logout: time(e.out_at),
+              "Logout place": e.out_address ?? (e.out_lat != null ? `${e.out_lat}, ${e.out_lng}` : ""),
+              Hours: e.minutes != null ? Math.round((e.minutes / 60) * 100) / 100 : null,
+              Reviewed: e.reviewed_at ? "Yes" : "No",
+              Note: e.review_note ?? "",
+            }))).catch(() => toast.error("Could not make the Excel file"))
+          }
+        >
+          <Download className="mr-1.5 h-4 w-4" aria-hidden /> Excel
+        </Button>
+      </div>
+
+      {isLoading ? (
+        <LoadingState label="Loading attendance…" />
+      ) : !data ? (
+        <ErrorState error={error} onRetry={() => refetch()} />
+      ) : (
+        <div className="grid gap-6">
+          {data.missed.length > 0 && (
+            <section aria-label="Logins without a logout" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
+              <h2 className="mb-2 flex items-center gap-2 font-semibold">
+                <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden /> {data.missed.length} without a logout
+              </h2>
+              <ul className="flex flex-wrap gap-2">
+                {data.missed.map((e) => (
+                  <li key={e.id}>
+                    <Button size="sm" variant="outline" onClick={() => open(e)}>
+                      {e.user.name} · {format(new Date(`${e.day}T00:00:00`), "dd MMM")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {who && (
+            <section className="grid gap-3">
+              <MonthTotals entries={entries} />
+              <MonthCalendar month={month} today={data.today} entries={[...entries].reverse()} onOpen={(d) => setShown(entries.filter((e) => e.day === d).reverse())} />
+            </section>
+          )}
+          {entries.length === 0 ? (
+            <EmptyState icon={Clock} title="No logins this month" />
+          ) : (
+            <section className="grid gap-3">
+              {t.bar}
+              <div className="surface-panel overflow-hidden p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      {COLUMNS.slice(0, 3).map((c) => <TableHead key={c} className="whitespace-nowrap">{c} {t.filter(c)}</TableHead>)}
+                      <TableHead>Login</TableHead>
+                      <TableHead>Logout</TableHead>
+                      <TableHead className="text-right">Hours</TableHead>
+                      {COLUMNS.slice(3).map((c) => <TableHead key={c} className="whitespace-nowrap">{c} {t.filter(c)}</TableHead>)}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {t.rows.map((e) => (
+                      <TableRow key={e.id} {...rowOpen(() => open(e))} className={ROW_CLASS}>
+                        <TableCell>
+                          <button type="button" className="font-medium text-primary hover:underline" onClick={(ev) => { ev.stopPropagation(); open(e); }}>
+                            {e.user.name}
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-xs">{roleLabel(e.user.role as UserRole)}</TableCell>
+                        <TableCell className="whitespace-nowrap text-xs">{dayName(e.day)}</TableCell>
+                        <TableCell className="text-xs">
+                          <span className="tabular-nums">{time(e.in_at)}</span>
+                          <span className="block max-w-[14rem] truncate text-muted-foreground" title={e.in_address ?? undefined}>{e.in_address}</span>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <span className="tabular-nums">{time(e.out_at)}</span>
+                          <span className="block max-w-[14rem] truncate text-muted-foreground" title={e.out_address ?? undefined}>{e.out_address}</span>
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums">{e.minutes != null ? hours(e.minutes) : "—"}</TableCell>
+                        <TableCell><StatusBadge entry={e} /></TableCell>
+                        <TableCell className="text-xs">{e.reviewed_at ? "Reviewed" : "Not reviewed"}</TableCell>
+                      </TableRow>
+                    ))}
+                    {t.rows.length === 0 && (
+                      <TableRow><TableCell colSpan={8} className="p-6 text-center text-muted-foreground">Nothing matches your search and filters.</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+      <EntryDialog entries={shown} canReview={canReview} onClose={() => setShown(null)} />
+    </>
+  );
+}

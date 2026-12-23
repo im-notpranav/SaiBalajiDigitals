@@ -170,6 +170,7 @@ describe("/api/fy-archive", () => {
       "Line items",
       "Stores",
       "Bills",
+      "Payments received",
       "Field jobs",
       "Payment requests",
       "Leave",

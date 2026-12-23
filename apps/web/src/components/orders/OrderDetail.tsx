@@ -16,13 +16,17 @@ import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
 import type { Order, OrderItem, OrderStore, RemarkType } from "@sb-oms/shared-types";
-import { flagOrderItem, setItemLossRemark, markStoreInstalled, markLineInstalled, rejectInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
+import { completeOrderItem, flagOrderItem, setItemLossRemark, markStoresInstalled, markLineInstalled, rejectInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
+import { AgeBadge, AssignedAt, isMineDone, lateEdge, orderAssignedAt } from "@/components/production/my-work";
+import { DesignPath, DesignPathEditor } from "@/components/production/DesignPath";
+import { cn } from "@/lib/utils";
+import { givenLines } from "@/lib/order-stage";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { Link } from "@tanstack/react-router";
-import { storeRef } from "@/lib/stores";
+import { StoreCards } from "./StoreCards";
 import { useQueryClient } from "@tanstack/react-query";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -42,6 +46,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["order", order.id.toString()] });
 
   const isAdmin = userRole === "ADMIN";
+  /** The operator sees only their own lines here, and finishes them here (owner, 2026-12-22). */
+  const isOperator = userRole === "PRODUCTION" && order.status === "Active";
+  const mineLeft = isOperator ? (order.items ?? []).filter((i: OrderItem) => !isMineDone(i) && !i.is_flagged) : [];
   const isCreator = currentUserId != null && order.created_by === currentUserId;
   /**
    * Installation, store by store or line by line (owner, 2026-12-20): the order's CSM, the
@@ -52,8 +59,6 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   /** The CSM sends an installation back, with a reason, until the store is on a bill. */
   const canSendBack = order.status !== "Completed" && (isAdmin || (userRole === "CSM" && isCreator));
   const [sendBack, setSendBack] = useState<{ storeId: number; label: string; itemId?: number } | null>(null);
-  const [storeQuery, setStoreQuery] = useState("");
-  const [storeLimit, setStoreLimit] = useState(25);
   const storeOf = (item: OrderItem) => (order.stores ?? []).find((s: OrderStore) => s.id === item.order_store_id);
 
   /** Direct install, no printing (2026-12-13): the order's CSM, the Production Manager or an admin. */
@@ -64,15 +69,39 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     (isAdmin || userRole === "CSM") &&
     ["Active", "Installed", "BillingCompleted", "Pending"].includes(order.status);
 
-  const handleInstallStore = async (storeId: number, storeName: string) => {
+  /** One line, or every line left. One failing does not undo the ones already saved. */
+  const completeMine = async (items: OrderItem[]) => {
     setIsSubmitting(true);
+    let saved = 0;
     try {
-      await markStoreInstalled(order.id, storeId);
-      toast.success(`${storeName} marked installed`);
+      for (const item of items) {
+        await completeOrderItem(order.id, item.id!, true);
+        saved++;
+      }
+      toast.success(saved === 1 ? "Marked complete" : `${saved} items marked complete`);
+    } catch (err: unknown) {
+      toast.error(saved ? `Only ${saved} of ${items.length} saved` : "Couldn't mark complete", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
       refresh();
       queryClient.invalidateQueries({ queryKey: ["orders"] });
-    } catch (err: any) {
+    }
+  };
+
+  /** Every ticked store at once (owner, 2026-12-22). Resolves true when any was marked. */
+  const handleInstallStores = async (ids: number[]) => {
+    setIsSubmitting(true);
+    try {
+      const { installed, skipped } = await markStoresInstalled(order.id, ids);
+      const left = skipped.map((s) => `${s.store_name}: ${s.reason}`).join(" ");
+      if (installed) toast.success(`${installed} ${installed === 1 ? "store" : "stores"} marked installed`, left ? { description: `Left out: ${left}` } : undefined);
+      else toast.error("Nothing marked installed", { description: left });
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      return installed > 0;
+    } catch (err: unknown) {
       toast.error("Couldn't mark installed", { description: friendlyError(err) });
+      return false;
     } finally {
       setIsSubmitting(false);
     }
@@ -190,7 +219,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   const hasFinancials = order.items && order.items.length > 0 && order.items[0].rate !== undefined;
 
-  const assignedItems = (order.items ?? []).filter((i: OrderItem) => (i.assignments?.length ?? 0) > 0);
+  const assignedItems: OrderItem[] = givenLines(order);
   const showProduction = assignedItems.length > 0;
   const producedItems = assignedItems.filter((i: OrderItem) => i.production_completed).length;
   const allProduced = showProduction && producedItems === assignedItems.length;
@@ -199,15 +228,6 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const invoiceById = new Map<number, any>((order.invoices ?? []).map((i: any) => [i.id, i]));
   /** Group under store headings only when the server sent stores carrying their items. */
   const grouped = stores.length > 0 && stores.some((s) => (s.items?.length ?? 0) > 0);
-  /** An order may hold 250 stores (2026-12-20): past 10, a search finds one. */
-  const STORE_PAGE = 25;
-  const searchable = stores.length > 10;
-  const term = storeQuery.trim().toLowerCase();
-  const matching = term
-    ? stores.filter((s) => `${s.s_no} ${s.store_name} ${s.location} ${s.po_number ?? ""}`.toLowerCase().includes(term))
-    : stores;
-  const shownStores = matching.slice(0, storeLimit);
-
   /** Flag and loss-remark badges for one item; shared by the phone list and the table. */
   const remarksFor = (item: OrderItem) => (
     <div className="space-y-1">
@@ -260,6 +280,21 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     const store = storeOf(item);
     return (
     <div className="flex items-center justify-end space-x-2">
+      {isOperator &&
+        (isMineDone(item) ? (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            disabled={isSubmitting || item.is_flagged}
+            title={item.is_flagged ? "Flagged items must be resolved by an admin first" : undefined}
+            onClick={() => completeMine([item])}
+          >
+            Mark Complete
+          </Button>
+        ))}
       {item.installed_at ? (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-success" title={`Installed ${format(new Date(item.installed_at), "MMM d, yyyy")}`}>
           <PackageCheck className="h-3.5 w-3.5" /> Installed
@@ -382,7 +417,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               {hasFinancials && <TableHead className="text-right">Amount (₹)</TableHead>}
               {showProduction && <TableHead>Production</TableHead>}
               <TableHead>Remarks / Flags</TableHead>
-              {userRole && <TableHead className="text-right">Actions</TableHead>}
+              {userRole && userRole !== "DESIGNER" && <TableHead className="text-right">Actions</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -403,7 +438,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 <TableCell>
                   {remarksFor(item)}
                 </TableCell>
-                {userRole && (
+                {userRole && userRole !== "DESIGNER" && (
                   <TableCell className="text-right">
                     {actionsFor(item)}
                   </TableCell>
@@ -416,8 +451,111 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     </>
   );
 
+  /** A store's PO, installation and bill, inside its card. */
+  const storeMeta = (store: any) => {
+    const invoice = store.invoice_id != null ? invoiceById.get(store.invoice_id) : undefined;
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          PO: {store.po_number || <span className="italic">not set</span>}
+          {canEditHeader && (
+            <PoDialog
+              title={`PO for ${store.store_name}`}
+              description="For this store only. Blank clears it."
+              current={store.po_number ?? ""}
+              onSave={(po) => handleStorePo(store.id, po)}
+              isSubmitting={isSubmitting}
+              compact
+            />
+          )}
+        </span>
+        <span>
+          {store.installed_at
+            ? `Installed ${format(new Date(store.installed_at), "MMM d, yyyy")}`
+            : "Not yet installed"}
+          {store.installed_at && store.installed_auto && (
+            <span
+              className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300"
+              title="Marked installed by the system 48 hours after the field job was completed"
+            >
+              Auto
+            </span>
+          )}
+        </span>
+        {invoice && <span>Invoice {invoice.invoice_no}</span>}
+        {!store.installed_at && store.install_reject_reason && (
+          <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-800 dark:text-orange-200" title="The CSM sent the installation back">
+            Sent back: {store.install_reject_reason}
+          </span>
+        )}
+        {store.no_printing && (
+          <span
+            className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:text-sky-300"
+            title="Fitted as it is, with no printing. A field team can be booked before production."
+          >
+            Direct install
+          </span>
+        )}
+      </div>
+    );
+  };
+  const storeActions = (store: any) => (
+    <>
+      {canSetPrinting &&
+        !store.installed_at &&
+        (store.no_printing ||
+          !(store.items ?? []).some((i: OrderItem) => (i.assignments?.length ?? 0) > 0)) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="rounded-lg text-xs"
+            disabled={isSubmitting}
+            title={
+              store.no_printing
+                ? "Send this store's lines to printing again"
+                : "Its lines are fitted as they are; a field team can be booked before production"
+            }
+            onClick={() => handleStorePrinting(store.id, store.store_name, !store.no_printing)}
+          >
+            {store.no_printing ? "Needs printing" : "No printing needed"}
+          </Button>
+        )}
+      {canSendBack &&
+        store.invoice_id == null &&
+        (store.items ?? []).some((i: OrderItem) => !!i.installed_at || !!store.installed_at) && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="rounded-lg border-orange-300 text-orange-700 hover:bg-orange-50 dark:text-orange-300"
+            disabled={isSubmitting}
+            onClick={() => setSendBack({ storeId: store.id, label: store.store_name })}
+          >
+            Send back
+          </Button>
+        )}
+    </>
+  );
+
   return (
     <div className="space-y-6">
+      {isOperator && (
+        <div className={cn("surface-panel flex flex-wrap items-center justify-between gap-3 p-4", lateEdge(order.date, mineLeft.length === 0))}>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <AssignedAt at={orderAssignedAt(order, currentUserId)} />
+            {mineLeft.length > 0 && <AgeBadge date={order.date} />}
+          </div>
+          {mineLeft.length > 0 ? (
+            <Button disabled={isSubmitting} onClick={() => completeMine(mineLeft)}>
+              <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden />
+              {mineLeft.length === 1 ? "Mark Order Complete" : `Mark Order Complete (${mineLeft.length} items)`}
+            </Button>
+          ) : (
+            <span className="text-sm font-medium text-success">
+              {(order.items ?? []).every(isMineDone) ? "Your work on this order is complete" : "Only flagged items are left"}
+            </span>
+          )}
+        </div>
+      )}
       {order.merged_into_no && (
         <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-4 text-sm">
           <span className="font-semibold">Merged into {order.merged_into_no}.</span>{" "}
@@ -496,6 +634,12 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               </div>
             </div>
           )}
+          {(order.design_path || userRole === "DESIGNER" || isAdmin) && userRole !== "ACCOUNTS" && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <div className="mb-1 text-xs text-muted-foreground uppercase">Design files</div>
+              {userRole === "DESIGNER" || isAdmin ? <DesignPathEditor order={order} /> : <DesignPath path={order.design_path} />}
+            </div>
+          )}
           {order.order_remark && (
             <div className="sm:col-span-2 lg:col-span-4">
               <div className="text-xs text-muted-foreground uppercase">Order Remark</div>
@@ -521,10 +665,10 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.05 }}
-        className="surface-panel p-0 overflow-hidden"
+        className="surface-panel p-0"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 p-6 pb-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Line Items</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{grouped ? "Stores" : "Line Items"}</h2>
           {showProduction && (
             <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${allProduced ? "bg-success/15 text-success" : "bg-info/15 text-info"}`}>
               {allProduced ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Factory className="h-3.5 w-3.5" />}
@@ -533,139 +677,19 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           )}
         </div>
 
-        {grouped && searchable && (
-          <div className="flex flex-wrap items-center gap-2 border-t px-6 py-3">
-            <Input
-              value={storeQuery}
-              onChange={(e) => { setStoreQuery(e.target.value); setStoreLimit(STORE_PAGE); }}
-              placeholder={`Find a store among ${stores.length}: name, area, PO or number`}
-              className="h-9 max-w-sm"
-              aria-label="Find a store"
-            />
-            <span className="text-xs text-muted-foreground">
-              {term ? `${matching.length} of ${stores.length} stores` : `${stores.length} stores`}
-            </span>
-          </div>
-        )}
         {grouped ? (
-          shownStores.map((store: any) => {
-            const invoice = store.invoice_id != null ? invoiceById.get(store.invoice_id) : undefined;
-            return (
-              <div key={store.id} className="border-t">
-                <div className="flex flex-wrap items-start justify-between gap-3 bg-muted/20 px-6 py-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold">
-                      {storeRef(store)}
-                      <span className="ml-2 font-normal text-muted-foreground">{store.location}</span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span>
-                        PO: {store.po_number || <span className="italic">not set</span>}
-                        {canEditHeader && (
-                          <PoDialog
-                            title={`PO for ${store.store_name}`}
-                            description="For this store only. Blank clears it."
-                            current={store.po_number ?? ""}
-                            onSave={(po) => handleStorePo(store.id, po)}
-                            isSubmitting={isSubmitting}
-                            compact
-                          />
-                        )}
-                      </span>
-                      <span>
-                        {store.installed_at
-                          ? `Installed ${format(new Date(store.installed_at), "MMM d, yyyy")}`
-                          : "Not yet installed"}
-                        {store.installed_at && store.installed_auto && (
-                          <span
-                            className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300"
-                            title="Marked installed by the system 48 hours after the field job was completed"
-                          >
-                            Auto
-                          </span>
-                        )}
-                      </span>
-                      {invoice && <span>Invoice {invoice.invoice_no}</span>}
-                      {!store.installed_at && store.install_reject_reason && (
-                        <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-800 dark:text-orange-200" title="The CSM sent the installation back">
-                          Sent back: {store.install_reject_reason}
-                        </span>
-                      )}
-                      {store.no_printing && (
-                        <span
-                          className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:text-sky-300"
-                          title="Fitted as it is, with no printing. A field team can be booked before production."
-                        >
-                          Direct install
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {hasFinancials && store.total_amount !== undefined && (
-                      <div className="text-right">
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Store total</div>
-                        <div className="font-semibold">{inr(store.total_amount)}</div>
-                      </div>
-                    )}
-                    {canSetPrinting &&
-                      !store.installed_at &&
-                      (store.no_printing ||
-                        !(store.items ?? []).some((i: OrderItem) => (i.assignments?.length ?? 0) > 0)) && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="rounded-lg text-xs"
-                          disabled={isSubmitting}
-                          title={
-                            store.no_printing
-                              ? "Send this store's lines to printing again"
-                              : "Its lines are fitted as they are; a field team can be booked before production"
-                          }
-                          onClick={() => handleStorePrinting(store.id, store.store_name, !store.no_printing)}
-                        >
-                          {store.no_printing ? "Needs printing" : "No printing needed"}
-                        </Button>
-                      )}
-                    {canSendBack &&
-                      store.invoice_id == null &&
-                      (store.items ?? []).some((i: OrderItem) => !!i.installed_at || !!store.installed_at) && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="rounded-lg border-orange-300 text-orange-700 hover:bg-orange-50 dark:text-orange-300"
-                          disabled={isSubmitting}
-                          onClick={() => setSendBack({ storeId: store.id, label: store.store_name })}
-                        >
-                          Send back
-                        </Button>
-                      )}
-                    {canInstall && !store.installed_at && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="rounded-lg"
-                        disabled={isSubmitting}
-                        onClick={() => handleInstallStore(store.id, store.store_name)}
-                      >
-                        <PackageCheck className="mr-1 h-3.5 w-3.5" /> Mark installed
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <ItemsTable items={store.items ?? []} />
-              </div>
-            );
-          })
+          <StoreCards
+            stores={stores}
+            canInstall={canInstall}
+            busy={isSubmitting}
+            showMoney={hasFinancials}
+            onInstall={handleInstallStores}
+            meta={storeMeta}
+            actions={storeActions}
+            items={(store) => <ItemsTable items={store.items ?? []} />}
+          />
         ) : (
           <ItemsTable items={order.items ?? []} />
-        )}
-        {grouped && matching.length > shownStores.length && (
-          <div className="border-t px-6 py-3 text-center">
-            <Button variant="outline" size="sm" onClick={() => setStoreLimit((n) => n + STORE_PAGE)}>
-              Show {Math.min(STORE_PAGE, matching.length - shownStores.length)} more of {matching.length - shownStores.length} stores
-            </Button>
-          </div>
         )}
 
         {hasFinancials && (
@@ -822,7 +846,7 @@ function PoDialog({
 function ProductionCell({ item }: { item: OrderItem }) {
   const assignments = item.assignments ?? [];
   if (assignments.length === 0) {
-    return <span className="text-xs text-muted-foreground">—</span>;
+    return <span className="text-xs text-muted-foreground">{item.machine && !item.returned_at ? `Queued on ${item.machine.name}` : "—"}</span>;
   }
   return (
     <div className="space-y-1">

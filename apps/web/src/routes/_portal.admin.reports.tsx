@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useAuth } from "@/lib/auth-store";
 import { ReportsPage, parseReportsSearch } from "@/components/reports/ReportsPage";
 
 export const Route = createFileRoute("/_portal/admin/reports")({
@@ -10,9 +11,16 @@ export const Route = createFileRoute("/_portal/admin/reports")({
 /** Every report, for the admin and the Operation Manager. Rows open the order. */
 function AdminReports() {
   const navigate = Route.useNavigate();
+  const { user } = useAuth();
+  // The Production Manager sees no money, so not the tabs the API refuses them.
+  const noMoney = user?.role === "OPERATION_MANAGER";
   return (
     <ReportsPage
-      tabs={["orders", "money", "turnover", "csm", "production", "printing", "delay", "allocation", "payments", "masters", "system"]}
+      tabs={
+        noMoney
+          ? ["orders", "csm", "production", "printing", "delay", "allocation", "masters", "system"]
+          : ["orders", "money", "turnover", "csm", "production", "printing", "loss", "delay", "allocation", "payments", "masters", "system"]
+      }
       search={Route.useSearch()}
       onSearch={(search) => navigate({ search, replace: true })}
       title="Reports"

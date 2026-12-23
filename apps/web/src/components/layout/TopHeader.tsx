@@ -116,6 +116,8 @@ export function TopHeader() {
         navigate({ to: "/accountant/orders", search: { q } as any });
       } else if (user?.role === "CSM") {
         navigate({ to: "/employee/orders", search: { q } as any });
+      } else if (user?.role === "DESIGNER") {
+        navigate({ to: "/designer/orders", search: { q } as any });
       }
     }
   };
@@ -137,6 +139,7 @@ export function TopHeader() {
         user?.role === "OPERATION_MANAGER" ||
         user?.role === "OPERATIONS_HEAD" ||
         user?.role === "ACCOUNTS" ||
+        user?.role === "DESIGNER" ||
         user?.role === "CSM") && (
         <div className="relative hidden max-w-md flex-1 md:block">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

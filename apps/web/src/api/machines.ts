@@ -19,6 +19,7 @@ export interface MachineLine {
   qty: number;
   total_sft: number;
   machine_id: number | null;
+  machine_assigned_at: string | null;
   started_at: string | null;
   started_by: number | null;
   returned_reason: string | null;
@@ -26,19 +27,19 @@ export interface MachineLine {
   is_flagged: boolean;
   production_completed: boolean;
   orderStore: { s_no: number; store_name: string; location: string } | null;
-  order: { id: number; order_no: string; client_name: string; date: string; created_by: number | null; creator_name: string };
+  order: { id: number; order_no: string; client_name: string; date: string; created_by: number | null; creator_name: string; design_path: string | null };
   assignments: { user_id: number; completed: boolean; assigned_at: string; user: { id: number; name: string } }[];
 }
 
 export interface MachineSetup {
   machines: Machine[];
   media: { id: number; name: string; is_active: boolean; default_machine_id: number | null }[];
-  operators: { id: number; name: string; username: string; is_active: boolean; machine_id: number | null }[];
+  operators: { id: number; name: string; username: string; is_active: boolean; machine_ids: number[] }[];
 }
 
 export interface MachineBoardData {
   machines: Machine[];
-  operators: { id: number; name: string; machine_id: number | null }[];
+  operators: { id: number; name: string; machine_ids: number[] }[];
   lines: MachineLine[];
   completed_today: number;
 }
@@ -50,10 +51,10 @@ export const updateMachine = (id: number, data: { name?: string; is_active?: boo
   apiFetch<{ machine: Machine }>(`/machines/${id}`, { method: "PATCH", data });
 export const setMediaMachine = (mediaId: number, machine_id: number | null) =>
   apiFetch(`/machines/media/${mediaId}`, { method: "PUT", data: { machine_id } });
-export const setOperatorMachine = (userId: number, machine_id: number | null) =>
-  apiFetch(`/machines/operators/${userId}`, { method: "PUT", data: { machine_id } });
+export const setOperatorMachines = (userId: number, machine_ids: number[]) =>
+  apiFetch(`/machines/operators/${userId}`, { method: "PUT", data: { machine_ids } });
 
-export const fetchMyMachineQueue = () => apiFetch<{ machine: Machine | null; lines: MachineLine[] }>("/production/machine-queue");
+export const fetchMyMachineQueue = () => apiFetch<{ machines: Machine[]; lines: MachineLine[] }>("/production/machine-queue");
 export const startLine = (id: number) => apiFetch<{ ok: true; taken: boolean }>(`/production/lines/${id}/start`, { method: "POST" });
 export const rejectLine = (id: number, reason: string) =>
   apiFetch<{ ok: true }>(`/production/lines/${id}/reject`, { method: "POST", data: { reason } });
@@ -63,6 +64,8 @@ export const changeLineMachine = (id: number, machine_id: number | null) =>
 
 /** Whole days since the order date: the line's age on the floor. */
 export const ageDays = (date: string) => Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000));
+/** Past the turnaround limit: older than 5 days since the order date. */
+export const LATE_AFTER_DAYS = 5;
 /** 0–5 days green, 6–10 orange, 11+ red. */
 export const ageTone = (days: number) =>
   days <= 5

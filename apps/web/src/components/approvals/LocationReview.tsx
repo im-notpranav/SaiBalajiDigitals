@@ -7,13 +7,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { entriesQuery } from "@/components/master-library/MasterListTab";
+import { StoredNames } from "@/components/master-library/StoredNames";
 import { LOCALITY_LABELS, confirmLocations, masterKeys, type Locality } from "@/api/masterLibrary";
 import { friendlyError } from "@/lib/friendly-error";
+import { useTableTools } from "@/components/common/TableTools";
 import { cn } from "@/lib/utils";
 
 /**
- * Locations still to confirm (Approvals inbox, 2026-12-20): tick any number, pick BC or OBC, add a
- * district and state if known, and confirm them together instead of one dialog each.
+ * Locations still to confirm (Approvals inbox, 2026-12-20): tick any number, pick BC or OBC, give
+ * the district and state, and confirm them together instead of one dialog each.
  */
 export function LocationReview({ onDone }: { onDone?: () => void }) {
   const qc = useQueryClient();
@@ -31,7 +33,7 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         .sort((a, b) => a.name.localeCompare(b.name)),
     [data],
   );
-  const rows = useMemo(() => {
+  const searched = useMemo(() => {
     const n = q.trim().toLowerCase();
     return n
       ? waiting.filter((e) =>
@@ -39,6 +41,8 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         )
       : waiting;
   }, [waiting, q]);
+  const t = useTableTools(searched, { District: (e) => e.district ?? "", State: (e) => e.state ?? "" });
+  const rows = t.rows;
   const allOn = rows.length > 0 && rows.every((r) => ticked.has(r.id));
   const flip = (id: number, on?: boolean) =>
     setTicked((s) => {
@@ -47,6 +51,11 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
       else n.delete(id);
       return n;
     });
+
+  /** Every location needs a district and a state, typed here or already its own. */
+  const picked = waiting.filter((e) => ticked.has(e.id));
+  const needDistrict = !district.trim() && picked.some((e) => !e.district);
+  const needState = !state.trim() && picked.some((e) => !e.state);
 
   const confirm = useMutation({
     mutationFn: () =>
@@ -80,7 +89,10 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
     );
   }
 
+  const last = picked[picked.length - 1];
   return (
+    <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <StoredNames kind="LOCATION" name={last?.name ?? ""} exceptId={last?.id} entries={data?.entries.filter((e) => !e.needs_confirmation)} className="surface-panel p-3" />
     <section
       className="surface-panel flex max-h-[calc(100dvh-5.5rem)] flex-col overflow-hidden p-0"
       aria-label="Locations to confirm"
@@ -90,6 +102,7 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
           {waiting.length} location{waiting.length === 1 ? "" : "s"} not confirmed. Tick the ones of
           one type, then confirm them together.
         </p>
+        {t.clearFilters}
         <div className="relative w-full sm:w-60">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -116,8 +129,8 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
                 />
               </th>
               <th className="px-3 py-2 text-left font-medium">Location</th>
-              <th className="px-3 py-2 text-left font-medium">District</th>
-              <th className="px-3 py-2 text-left font-medium">State</th>
+              <th className="px-3 py-2 text-left font-medium">District{t.filter("District")}</th>
+              <th className="px-3 py-2 text-left font-medium">State{t.filter("State")}</th>
               <th className="px-3 py-2 text-right font-medium">Used on</th>
             </tr>
           </thead>
@@ -177,7 +190,8 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         <Input
           value={district}
           onChange={(e) => setDistrict(e.target.value)}
-          placeholder="District (optional)"
+          placeholder="District *"
+          aria-invalid={needDistrict}
           className="h-9 w-40"
           aria-label="District"
           maxLength={80}
@@ -185,15 +199,21 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         <Input
           value={state}
           onChange={(e) => setState(e.target.value)}
-          placeholder="State (optional)"
+          placeholder="State *"
+          aria-invalid={needState}
           className="h-9 w-40"
           aria-label="State"
           maxLength={80}
         />
+        {(needDistrict || needState) && (
+          <p className="text-xs text-muted-foreground">
+            Enter the {[needDistrict && "district", needState && "state"].filter(Boolean).join(" and ")}.
+          </p>
+        )}
         <Button
           className="ml-auto"
           onClick={() => confirm.mutate()}
-          disabled={ticked.size === 0 || confirm.isPending}
+          disabled={ticked.size === 0 || needDistrict || needState || confirm.isPending}
         >
           {confirm.isPending ? (
             <Loader2 className="mr-1 h-4 w-4 animate-spin" />
@@ -204,5 +224,6 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         </Button>
       </footer>
     </section>
+    </div>
   );
 }

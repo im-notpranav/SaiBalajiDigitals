@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ClientName } from "@/components/common/ClientName";
 import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, TrendChart, fmt, words } from "./parts";
 import type { TabProps } from "./tabs";
 
@@ -8,12 +9,12 @@ import type { TabProps } from "./tabs";
  */
 
 const linkOf = (orderLink: TabProps["orderLink"]) => (row: any) => (row.order_id && orderLink ? orderLink(row.order_id) : null);
-const when = (v: string | null) =>
-  v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
+/** 2026-12-22 as 22/12/2026, as on the printing sheet. */
+const slashDay = (day: string | null) => (day ? day.split("-").reverse().join("/") : "—");
 
 export function PrintingTab({ data, orderLink }: TabProps) {
   const t = data.totals;
-  const rows = (data.rows as any[]).map((r) => ({ ...r, key: r.line_id }));
+  const rows = (data.rows as any[]).map((r, i) => ({ ...r, key: r.line_id, no: i + 1 }));
   return (
     <div className="space-y-4">
       <StatGrid
@@ -39,21 +40,69 @@ export function PrintingTab({ data, orderLink }: TabProps) {
         <DataTable
           rows={rows}
           limit={50}
+          filters
+          tone="blue"
           rowLink={linkOf(orderLink)}
           columns={[
-            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => fmt.date(r.date) },
-            { key: "order_no", label: "Order", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
-            { key: "csm", label: "CSM", className: "whitespace-nowrap" },
-            { key: "client", label: "Client" },
-            { key: "store", label: "Store" },
-            { key: "line_item", label: "Line item" },
-            { key: "machine", label: "Machine", render: (r) => r.machine ?? "—" },
-            { key: "size", label: "Size", className: "whitespace-nowrap" },
+            { key: "no", label: "#", align: "right" },
+            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date), filterText: (r) => slashDay(r.date) },
+            { key: "client_short", label: "Customer Name", render: (r) => <ClientName name={r.client} /> },
+            { key: "order_no", label: "Order No", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
+            { key: "line_item", label: "Media Name" },
+            { key: "width", label: "Size (W)", align: "right" },
+            { key: "height", label: "Size (H)", align: "right" },
             { key: "qty", label: "Qty", align: "right" },
-            { key: "sft", label: "SFT", align: "right" },
-            { key: "operators", label: "Operator", render: (r) => r.operators || "—" },
-            { key: "started", label: "Started", className: "whitespace-nowrap", render: (r) => when(r.started) },
-            { key: "completed", label: "Completed", className: "whitespace-nowrap", render: (r) => (r.done ? when(r.completed) : <Pill tone="warn">In progress</Pill>) },
+            { key: "sft", label: "SFT", align: "right", className: "bg-amber-100/70 font-semibold dark:bg-amber-500/10", render: (r) => Number(r.sft).toFixed(1), filterText: (r) => Number(r.sft).toFixed(1) },
+            { key: "machine", label: "Print", render: (r) => r.machine ?? "—" },
+            { key: "operators", label: "Printed By", render: (r) => r.operators || "—" },
+          ]}
+        />
+      </Panel>
+    </div>
+  );
+}
+
+export function LossTab({ data, orderLink }: TabProps) {
+  const t = data.totals;
+  const rows = data.rows as any[];
+  return (
+    <div className="space-y-4">
+      <StatGrid
+        items={[
+          { label: "Orders with loss", value: fmt.n(t.orders) },
+          { label: "Lines marked loss", value: fmt.n(t.lines), accent: "info" },
+          { label: "Loss amount", value: fmt.inr(t.amount), hint: "Confirmed lines only", accent: "orange" },
+          { label: "Waiting for approval", value: fmt.n(t.waiting), hint: "Not counted in the amount", accent: "warning" },
+        ]}
+      />
+      <Panel title="Loss by reason">
+        <BarList
+          rows={data.by_reason.map((r: any) => ({ label: r.reason, value: r.amount, sub: `${r.lines} ${r.lines === 1 ? "line" : "lines"}` }))}
+          format={fmt.inr}
+          color={COLORS.orange}
+          empty="No confirmed loss in this range."
+        />
+      </Panel>
+      <Panel title="Orders marked as loss" description="Every line, or whole order, marked Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Click a row to open the order.">
+        <DataTable
+          rows={rows}
+          limit={50}
+          filters
+          tone="blue"
+          empty="No order is marked as loss in this range."
+          rowLink={linkOf(orderLink)}
+          columns={[
+            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date), filterText: (r) => slashDay(r.date) },
+            { key: "order_no", label: "Order No", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
+            { key: "client_short", label: "Customer Name", render: (r) => <ClientName name={r.client} /> },
+            { key: "csm", label: "CSM", className: "whitespace-nowrap" },
+            { key: "reason", label: "Loss Reason", render: (r) => <Pill tone="bad">{r.reason}</Pill> },
+            { key: "note", label: "Remarks", render: (r) => r.note || "—" },
+            { key: "store", label: "Store", render: (r) => r.store || "—" },
+            { key: "line_item", label: "Media Name" },
+            { key: "sft", label: "SFT", align: "right", render: (r) => (r.sft == null ? "—" : Number(r.sft).toFixed(1)) },
+            { key: "amount", label: "Loss Amount", align: "right", render: (r) => fmt.inr(r.amount) },
+            { key: "status", label: "Status", render: (r) => <Pill tone={r.status === "Confirmed" ? "good" : r.status === "Order remark" ? "info" : "warn"}>{r.status}</Pill> },
           ]}
         />
       </Panel>
@@ -178,7 +227,7 @@ export function DelayTab({ data, orderLink }: TabProps) {
           columns={[
             { key: "order_no", label: "Order", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
             { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => fmt.date(r.date) },
-            { key: "client", label: "Client" },
+            { key: "client", label: "Client", render: (r) => <ClientName name={r.client} /> },
             { key: "csm", label: "CSM", className: "whitespace-nowrap" },
             { key: "status", label: "Status", render: (r) => words(r.status) },
             stageCell("production"),

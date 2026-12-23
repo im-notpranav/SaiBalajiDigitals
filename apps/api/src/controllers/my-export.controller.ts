@@ -1,3 +1,4 @@
+import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import { prisma } from "../utils/prisma";
@@ -132,7 +133,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
         "Request no": p.request_no ?? "",
         Date: ymd(p.created_at),
         Order: p.order?.order_no ?? "",
-        For: p.category ?? "",
+        For: expenseLabel(p.category),
         Purpose: p.purpose,
         Asked: num(p.amount),
         Status: p.status,

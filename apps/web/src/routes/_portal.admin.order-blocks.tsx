@@ -1,4 +1,5 @@
 
+import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -192,7 +193,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
   return (
     <tr className={cn("border-t", !client.block_orders && "text-muted-foreground")}>
       <td className="px-3 py-1.5">
-        <div className="font-medium">{client.name}</div>
+        <div className="font-medium"><ClientName name={client.name} /></div>
         <div className="text-xs text-muted-foreground">
           {client.code && <span className="font-mono">{client.code}</span>}
           {client.code && " · "}

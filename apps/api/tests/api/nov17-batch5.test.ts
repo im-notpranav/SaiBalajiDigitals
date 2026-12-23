@@ -113,7 +113,7 @@ describe("users sheet", () => {
       "OMS User Template": [
         ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine"],
         ["Example: 101", "Ravi", "RAVI101", "Operator", "", "9876543210", "", "Change@123", "CNC"],
-        ["", "New Operator", newName, "Production Team", "", "9876500001", "", "Secret#123", "Epson"],
+        ["", "New Operator", newName, "Production Team", "", "9876500001", "", "Secret#123", "Epson, CNC"],
         ["", "New CSM", csmName, "Client Service Manager", csmCode, "", "", "Secret#123", ""],
         ["", "Renamed", existing.username, "Oparation Manager", "", "", "", "", ""],
         ["", "No role", uniq("NOROLE").toUpperCase(), "", "", "", "", "Secret#123", ""],
@@ -128,9 +128,9 @@ describe("users sheet", () => {
 
     const applied = await upload(superAdmin, "/api/users/import", file);
     expect(applied.status).toBe(200);
-    const op = await prisma.user.findUniqueOrThrow({ where: { username: newName }, include: { machine: true } });
+    const op = await prisma.user.findUniqueOrThrow({ where: { username: newName }, include: { machines: { include: { machine: true } } } });
     expect(op.role).toBe("PRODUCTION");
-    expect(op.machine?.name).toBe("Epson");
+    expect(op.machines.map((m) => m.machine.name).sort()).toEqual(["CNC", "Epson"]);
     expect(op.phone).toBe("+919876500001");
     const newCsm = await prisma.user.findUniqueOrThrow({ where: { username: csmName }, include: { csmCodes: true } });
     expect(newCsm.csmCodes.map((c) => c.code)).toEqual([csmCode]);
@@ -145,7 +145,7 @@ describe("users sheet", () => {
     const mine = rows.find((r) => r[2] === newName)!;
     expect(mine[3]).toBe("Operator");
     expect(mine[7] ?? "").toBe("");
-    expect(mine[8]).toBe("Epson");
+    expect(String(mine[8]).split(", ").sort()).toEqual(["CNC", "Epson"]);
   });
 });
 

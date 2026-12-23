@@ -1,3 +1,5 @@
+import { ClientName } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNowStrict } from "date-fns";
@@ -107,8 +109,8 @@ export function WaitingCards({
         title="No rate card waiting"
         description={
           isAdmin
-            ? "New client cards and uploaded cards show here, one per client."
-            : "Cards you make for a new client wait here until the admin approves them."
+            ? "Only rates below the standard, or with no standard set, show here: one item per client."
+            : "Your rates below the standard wait here until the admin approves them."
         }
       />
     );
@@ -224,13 +226,13 @@ function CardReview({
       aria-label={`${card.client.name} rate card`}
     >
       <header className="border-b px-4 py-3">
-        <p className="text-base font-semibold">{card.client.name}</p>
+        <p className="text-base font-semibold"><ClientName name={card.client.name} /></p>
         <p className="text-xs text-muted-foreground">
           {card.replaces_live
             ? card.is_upload
-              ? "A whole new card. Approving replaces the client's live card; the old rates stay as history."
-              : "Rates for a client whose card is live."
-            : "The client's first rate card. Once approved, the CSM's later changes go live at once."}{" "}
+              ? "From a new uploaded card. Rates at or above the standard are live already; these need you."
+              : "Rates below the standard, for a client whose card is live."
+            : "The client's first rate card."}{" "}
           CSM: {card.client.csm?.name ?? "house client"}. Sent by {byNames(card) || "a CSM"}.
         </p>
       </header>
@@ -286,6 +288,7 @@ function CardReview({
               </span>
               <div className={cn("min-w-0", !on && "opacity-50")}>
                 <div className="font-medium">{r.media}</div>
+                <div className="text-[11px] text-muted-foreground">{r.standard != null ? `Standard ${inr(r.standard)}` : "No standard rate set"}</div>
                 {r.note && (
                   <div className="truncate text-[11px] text-muted-foreground" title={r.note}>
                     {r.note}
@@ -362,7 +365,7 @@ function CardReview({
             className="h-11 min-w-[180px] flex-1 sm:h-10"
             aria-label="Note to the CSM"
           />
-          <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
+          <div data-actions="" className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
             <Button
               variant="outline"
               className="h-11 sm:h-10"
@@ -472,6 +475,16 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
     const c = client.trim().toLowerCase();
     return c ? all.filter((r) => r.client.name.toLowerCase() === c) : all;
   }, [data, client]);
+  const t = useTableTools(
+    rows,
+    {
+      When: (r) => format(new Date(r.at), "dd MMM"),
+      Client: (r) => r.client.name,
+      "Line item": (r) => r.media,
+      By: (r) => r.by ?? "",
+    },
+    { more: (r) => r.note ?? "", placeholder: "Search client, line item or CSM" },
+  );
   const undo = useMutation({
     mutationFn: (r: LiveChange) => undoLiveChange(r.id),
     onSuccess: (_d, r) => {
@@ -525,23 +538,25 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
         />
       ) : (
         <div className="surface-panel overflow-x-auto p-0">
+          <div className="border-b p-3">{t.bar}</div>
           <table className="w-full text-sm">
             <thead className="text-xs text-muted-foreground">
               <tr className="border-b">
-                <th className="px-3 py-2 text-left font-medium">When</th>
-                <th className="px-3 py-2 text-left font-medium">Client</th>
-                <th className="px-3 py-2 text-left font-medium">Line item</th>
+                <th className="px-3 py-2 text-left font-medium">When{t.filter("When")}</th>
+                <th className="px-3 py-2 text-left font-medium">Client{t.filter("Client")}</th>
+                <th className="px-3 py-2 text-left font-medium">Line item{t.filter("Line item")}</th>
                 <th className="px-3 py-2 text-right font-medium">Was</th>
                 <th className="px-3 py-2 text-right font-medium">Now</th>
                 <th className="px-3 py-2 text-left font-medium">Change</th>
-                <th className="px-3 py-2 text-left font-medium">By</th>
+                <th className="px-3 py-2 text-left font-medium">By{t.filter("By")}</th>
                 <th className="px-3 py-2 text-right font-medium">
                   <span className="sr-only">Undo</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {t.rows.length === 0 && <NoMatch cols={8} />}
+              {t.rows.map((r) => (
                 <tr
                   key={r.id}
                   className={cn("border-b last:border-0", r.undone && "text-muted-foreground")}
@@ -549,7 +564,7 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
                   <td className="px-3 py-1.5 text-xs tabular-nums">
                     {format(new Date(r.at), "dd MMM, HH:mm")}
                   </td>
-                  <td className="px-3 py-1.5">{r.client.name}</td>
+                  <td className="px-3 py-1.5"><ClientName name={r.client.name} /></td>
                   <td className="px-3 py-1.5">
                     {r.media}
                     {r.note && (
