@@ -6,9 +6,9 @@ interface LogoProps {
 }
 
 /**
- * The logo artwork for both themes. `logo.png` sits on solid white with black lettering, so
- * dark mode swaps to a cut-out with light lettering. `mark` drops the "Digitals" word, which
- * cannot be read below about 64px and turns into a smudge.
+ * The logo artwork for both themes. The light one sits on solid white with black lettering, so
+ * dark mode swaps to a cut-out with light lettering. `mark` is the small copy for under 64px; in
+ * dark it also drops the "Digitals" word, which turns into a smudge at that size.
  */
 export function LogoImage({
   mark = false,
@@ -21,7 +21,11 @@ export function LogoImage({
 }) {
   return (
     <>
-      <img src="/logo.png" alt={alt} className={cn("object-cover dark:hidden", className)} />
+      <img
+        src={mark ? "/logo-mark.webp" : "/logo.webp"}
+        alt={alt}
+        className={cn("object-cover dark:hidden", className)}
+      />
       <img
         src={mark ? "/logo-dark-mark.webp" : "/logo-dark.webp"}
         alt={alt}

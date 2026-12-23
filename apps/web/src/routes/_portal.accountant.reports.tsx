@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ReportsPage, parseReportsSearch } from "@/components/reports/ReportsPage";
+import { ReportsPage } from "@/components/reports/ReportsPage";
+import { parseReportsSearch } from "@/components/reports/search";
 
 export const Route = createFileRoute("/_portal/accountant/reports")({
   head: () => ({ meta: [{ title: "Financial Reports — SBD CRM" }] }),

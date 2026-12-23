@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { NO_DISTRICT, ZoneBoardPage, type ZoneSearch } from "@/components/allocation/ZoneBoard";
+import { ZoneBoardPage } from "@/components/allocation/ZoneBoard";
+import { NO_DISTRICT, type ZoneSearch } from "@/components/allocation/zone-search";
 import type { Zone } from "@/api/zoneBoard";
 
 const ZONES: Zone[] = ["LOCAL", "NON_LOCAL", "NOT_SET"];

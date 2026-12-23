@@ -39,6 +39,7 @@ import {
   type ZoneJob,
   type ZoneSpan,
 } from "@/api/zoneBoard";
+import { NO_DISTRICT, type ZoneSearch } from "./zone-search";
 import { JobDetailDialog } from "./JobDetailDialog";
 import { JobDialog } from "./JobDialog";
 import { JobStatusBadge } from "./JobBits";
@@ -53,16 +54,6 @@ import { isViewOnly, useAuth } from "@/lib/auth-store";
  * Which day, the span and how far down the person has gone all live in the address, so the
  * phone's back gesture goes up a level and a dashboard tile can link straight to one zone.
  */
-
-export interface ZoneSearch {
-  date?: string;
-  span?: ZoneSpan;
-  zone?: Zone;
-  /** A district's name, or NO_DISTRICT for non-local work whose area has none. */
-  district?: string;
-}
-
-export const NO_DISTRICT = "__none__";
 
 const ZONES: Record<Zone, { label: string; icon: LucideIcon }> = {
   LOCAL: { label: "BC", icon: Building2 },

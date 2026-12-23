@@ -23,6 +23,7 @@ import {
   SystemTab,
   type TabProps,
 } from "./tabs";
+import { DAY_RE, type ReportsSearch } from "./search";
 import { DelayTab, LossTab, PrintingTab, TurnoverTab } from "./tabs-extra";
 
 /** What each tab is called, what the dates mean on it, and which filters it takes. */
@@ -104,31 +105,6 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     view: SystemTab,
   },
 };
-
-export interface ReportsSearch {
-  tab?: ReportTab;
-  from?: string;
-  to?: string;
-  csm?: number;
-  client?: string;
-  operator?: number;
-}
-
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Reads the page's URL search, so a report can be bookmarked or sent as a link. */
-export function parseReportsSearch(s: Record<string, unknown>): ReportsSearch {
-  const day = (v: unknown) => (typeof v === "string" && DAY_RE.test(v) ? v : undefined);
-  const csm = Number(s.csm);
-  return {
-    tab: typeof s.tab === "string" && s.tab in TAB_INFO ? (s.tab as ReportTab) : undefined,
-    from: day(s.from),
-    to: day(s.to),
-    csm: Number.isInteger(csm) && csm > 0 ? csm : undefined,
-    client: typeof s.client === "string" && s.client.trim() ? s.client : undefined,
-    operator: Number.isInteger(Number(s.operator)) && Number(s.operator) > 0 ? Number(s.operator) : undefined,
-  };
-}
 
 // ---------------------------------------------------------------------------------------
 // Date presets, in India time.

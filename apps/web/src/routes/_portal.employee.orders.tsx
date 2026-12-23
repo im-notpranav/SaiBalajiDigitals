@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Download, Edit } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { OrdersFilterBar, OrdersPager, parseOrdersSearch, useOrdersFilters } from "@/components/orders/OrdersListFilters";
+import { OrdersFilterBar, OrdersPager, useOrdersFilters } from "@/components/orders/OrdersListFilters";
+import { parseOrdersSearch } from "@/components/orders/orders-search";
 import { OrdersTable } from "@/components/orders/OrdersTable";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";

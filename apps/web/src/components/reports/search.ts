@@ -1,0 +1,45 @@
+import type { ReportTab } from "@/api/reports";
+
+// The report routes read their address through this file. A route's search parser ships in the
+// app's first download, so it must not import the reports page, which brings the charts with it.
+
+export interface ReportsSearch {
+  tab?: ReportTab;
+  from?: string;
+  to?: string;
+  csm?: number;
+  client?: string;
+  operator?: number;
+}
+
+/** Typed as a full record so that a new tab cannot be left out. */
+const TABS: Record<ReportTab, true> = {
+  orders: true,
+  money: true,
+  csm: true,
+  production: true,
+  allocation: true,
+  payments: true,
+  masters: true,
+  system: true,
+  printing: true,
+  turnover: true,
+  delay: true,
+  loss: true,
+};
+
+export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Reads the page's URL search, so a report can be bookmarked or sent as a link. */
+export function parseReportsSearch(s: Record<string, unknown>): ReportsSearch {
+  const day = (v: unknown) => (typeof v === "string" && DAY_RE.test(v) ? v : undefined);
+  const csm = Number(s.csm);
+  return {
+    tab: typeof s.tab === "string" && s.tab in TABS ? (s.tab as ReportTab) : undefined,
+    from: day(s.from),
+    to: day(s.to),
+    csm: Number.isInteger(csm) && csm > 0 ? csm : undefined,
+    client: typeof s.client === "string" && s.client.trim() ? s.client : undefined,
+    operator: Number.isInteger(Number(s.operator)) && Number(s.operator) > 0 ? Number(s.operator) : undefined,
+  };
+}
