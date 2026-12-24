@@ -107,7 +107,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                   }}
                   className={cn(
                     "flex items-start gap-3 border-b p-4 transition last:border-b-0",
-                    fresh ? "bg-primary/5" : "opacity-80",
+                    fresh ? "bg-blue-100/70 dark:bg-blue-500/15" : "opacity-80",
                     "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   )}
                 >

@@ -10,6 +10,8 @@
  * installed.
  */
 import { useSyncExternalStore } from "react";
+// Reads the address of the app's first page too, before a redirect changes it.
+import "./tracker";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;

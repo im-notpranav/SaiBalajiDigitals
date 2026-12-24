@@ -17,6 +17,7 @@ import {
   PlusCircle,
   ClipboardList,
   Bell,
+  Navigation,
   UserCheck,
   UserCircle,
   Workflow,
@@ -139,6 +140,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
     { to: "/admin/attendance", label: "Attendance", icon: UserCheck },
+    { to: "/admin/live-map", label: "Live Map", icon: Navigation },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
     { to: "/admin/fuel", label: "Fuel Log", icon: Fuel },
     { to: "/admin/masters", label: "Allocation Masters", icon: MapPinned },
@@ -214,6 +216,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
+    // The people on their own jobs only.
+    { to: "/employee/live-map", label: "Live Map", icon: Navigation, group: "Work Allocation" },
     {
       to: "/employee/sheet",
       label: "GS-WAS",
@@ -259,6 +263,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   COST_CONTROL_MANAGER: [
     { to: "/cost-control/dashboard", label: "Dashboard", icon: Wallet },
     { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
+    { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
     { to: "/cost-control/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },

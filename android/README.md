@@ -1,11 +1,16 @@
-# SBD CRM Android app
+# SBD Android apps
 
-A Trusted Web Activity (TWA): a small APK that opens https://crm.saibalajidigitals.com full screen
-in the phone's Chrome. It holds no app code of its own, so every website deploy reaches the app at
-once. Nobody has to reinstall it.
+| App | For | Package | Build output |
+|---|---|---|---|
+| SBD CRM | The office and management | `com.saibalajidigitals.oms` | `crm/release/app-crm-release.apk` |
+| SBD FieldForce | Pasters, helpers and drivers; sends location on duty | `com.saibalajidigitals.fieldforce` | `field/release/app-field-release.apk` |
+| SBD Recce | Recce staff | `com.saibalajidigitals.recce` | `recce/release/app-recce-release.apk` |
 
-- Package: `com.saibalajidigitals.oms`
-- The site serves the built APK at `/app/sbd-crm.apk` (`apps/web/public/app/`). The account menu's
+Each is a Trusted Web Activity (TWA): a small APK that opens https://crm.saibalajidigitals.com full screen
+in the phone's Chrome. Apart from location on duty in SBD FieldForce (below) they hold no app code of
+their own, so every website deploy reaches them at once. Nobody has to reinstall it.
+
+- The site serves the SBD CRM APK at `/app/sbd-crm.apk` (`apps/web/public/app/`). The account menu's
   "Install app" links to it.
 - The site proves it trusts the app with `apps/web/public/.well-known/assetlinks.json`. If that file
   is missing, or its fingerprint does not match the signing key, the app still works but Chrome
@@ -30,7 +35,7 @@ Needs a JDK 17 to 23 and the Android SDK (platform 36). `local.properties` names
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-22"
 cd android
 .\gradlew.bat assembleRelease
-Copy-Item app\build\outputs\apk\release\app-release.apk ..\apps\web\public\app\sbd-crm.apk
+Copy-Item app\build\outputs\apk\crm\release\app-crm-release.apk ..\apps\web\public\app\sbd-crm.apk
 ```
 
 The build reads the key from `../../../SB-OMS-android-signing/keystore.properties`, or from the file
@@ -51,7 +56,30 @@ Push alerts need the server's VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY
 `/etc/sbd/api.env`, see `deploy/oracle/api.env.example`). Without them the "Turn on alerts" button
 stays hidden.
 
+## Location on duty
+
+SBD FieldForce (`app/src/field`) sends the location of pasters, helpers and drivers from their
+attendance login to the logout. The office sees it under Live Map on the site, so in SBD CRM too.
+SBD CRM itself sends nothing and asks for no background location.
+
+- After the login the site asks the server for a one-time code and opens `sbdtrack://start?code=...`.
+  The app swaps the code for its own token and starts a location service with a fixed notification.
+- To save battery, GPS runs only while the person moves. After about four minutes in one place it
+  goes off, and the phone's movement sensor wakes it. Points are uploaded in compressed batches.
+- The timings are in `PHONE_SETTINGS` (`apps/api/src/services/tracking.ts`). Phones take over a change
+  with their next upload, without a new APK.
+- It stops at the logout, or at 10 PM. After a restart, or when the phone's battery saver closes the
+  app, Android does not let it start again by itself: a notification asks the person to tap.
+- The site offers it only on phones that have opened SBD FieldForce, so a few phones can try it first.
+- `gradlew testFieldDebugUnitTest` tests when it rests and when it wakes.
+
 ## Versions
+
+SBD FieldForce:
+
+- 1.0.0 (1): first release, with the location on duty that was tried in SBD CRM 1.6.0.
+
+SBD CRM:
 
 - 1.0.0 (1): first release as "SB OMS".
 - 1.1.0 (2): push alerts as the app's own notifications.
@@ -62,6 +90,8 @@ stays hidden.
   "Allow SBD CRM to access this device's location?" the first time.
 - 1.4.0 (5): opens https://crm.saibalajidigitals.com (the site moved from oms. on 2026-12-15).
 - 1.5.0 (6): renamed to "SBD CRM". Installing it over an older copy updates the home-screen name.
+- 1.6.0 (7): location on duty. A pilot build only, never on the site.
+- 1.7.0 (8): location on duty moved to SBD FieldForce. Otherwise the same as 1.5.0.
 
 ## Install on a phone
 
