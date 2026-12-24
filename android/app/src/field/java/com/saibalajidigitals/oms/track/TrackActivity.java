@@ -75,7 +75,7 @@ public class TrackActivity extends Activity {
 
     private void explain() {
         show("Location on duty",
-                "SBD CRM sends your location to the office from your attendance login until you log out, even when the screen is off or the app is closed.\n\n"
+                "SBD FieldForce sends your location to the office from your attendance login until you log out, even when the screen is off or the app is closed.\n\n"
                         + "• It is used for attendance, routes and planning work.\n"
                         + "• It stops when you log out, and at night if you forget.\n"
                         + "• The office can see it for 90 days.\n"
@@ -199,7 +199,7 @@ public class TrackActivity extends Activity {
         }
         String brand = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         String more = brand.matches("xiaomi|redmi|poco|vivo|iqoo|oppo|realme|oneplus|huawei|honor|infinix|tecno.*|itel")
-                ? "\n\nOn this phone also open Settings > Apps > SBD CRM and turn on \"Autostart\" and \"Allow background activity\", if you see them." : "";
+                ? "\n\nOn this phone also open Settings > Apps > SBD FieldForce and turn on \"Autostart\" and \"Allow background activity\", if you see them." : "";
         show("Location is on",
                 "It stops when you log out. So that the phone does not close it by mistake, tap Allow on the next question." + more,
                 "Next", () -> {

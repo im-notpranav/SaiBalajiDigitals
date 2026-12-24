@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Location on duty (from 1.6.0), in the SBD CRM app only, not SBD Recce. It runs from the
+<!-- Location on duty, in the SBD FieldForce app only, not SBD CRM or SBD Recce. It runs from the
      attendance login to the logout. It is always started from a screen the person can see, so
      Android's "While using the app" is enough: "Allow all the time" is never asked. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"

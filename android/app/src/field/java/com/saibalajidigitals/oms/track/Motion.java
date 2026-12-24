@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * Decides when the person has come to rest and when they have really left. Plain Java with no
- * Android in it, so it is tested on the computer (src/testCrm).
+ * Android in it, so it is tested on the computer (src/testField).
  *
  * This is where the battery is saved: GPS runs only between "left" and "at rest".
  */

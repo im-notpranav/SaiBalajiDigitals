@@ -1,5 +1,5 @@
 /**
- * The link to the tracker inside the Android app (android/app/src/crm, from 1.6.0). A web page
+ * The link to the tracker inside the SBD FieldForce Android app (android/app/src/field). A web page
  * cannot follow a phone with its screen off, so it hands the app a one-time code instead.
  *
  * Only that app opens the site with `?track=1`. Phones without it are never asked for anything,
@@ -30,7 +30,7 @@ export function hasTracker(): boolean {
 
 function openApp(path: string) {
   const back = encodeURIComponent(`${window.location.origin}/field/attendance?tracker=missing`);
-  window.location.href = `intent://${path}#Intent;scheme=sbdtrack;package=com.saibalajidigitals.oms;S.browser_fallback_url=${back};end`;
+  window.location.href = `intent://${path}#Intent;scheme=sbdtrack;package=com.saibalajidigitals.fieldforce;S.browser_fallback_url=${back};end`;
 }
 
 /** Android opens an app only shortly after a tap; later than that the person taps Start instead. */
