@@ -1409,12 +1409,66 @@ model Attendance {
   /// The logout was typed by Cost Control, not made by the person.
   out_corrected Boolean           @default(false)
   photos        AttendancePhoto[]
+  track         TrackSession?
   created_at    DateTime          @default(now())
   updated_at    DateTime          @updatedAt
 
   @@index([user_id, day])
   @@index([day])
   @@index([status])
+}
+
+/// Location on duty (2026-12-24): one per attendance login, from the login to the logout. The
+/// Android app sends the points with this session's own token, never the person's sign-in.
+model TrackSession {
+  id              Int          @id @default(autoincrement())
+  attendance_id   Int          @unique
+  attendance      Attendance   @relation(fields: [attendance_id], references: [id], onDelete: Cascade)
+  /// One-time code the web page hands to the app; swapped for the token within two minutes.
+  code_hash       String?      @unique
+  code_expires_at DateTime?
+  /// SHA-256 of the phone's token. Pairing again replaces it, so only one phone sends.
+  token_hash      String?      @unique
+  paired_at       DateTime?
+  /// Tracking ends here if nobody logs out.
+  stop_at         DateTime
+  /// The last time the phone was heard from, with or without a new point.
+  last_seen_at    DateTime?
+  /// "MOVING" or "STILL" as the phone last said.
+  state           String?
+  battery_pct     Int?
+  charging        Boolean?
+  /// The phone's location switch is on and the app may use it.
+  location_ok     Boolean?
+  power_saver     Boolean?
+  /// Make, model, Android and app version: tells which phones kill the app.
+  device          String?
+  /// The newest point, copied here so the map needs no search through the points.
+  last_at         DateTime?
+  last_lat        Float?
+  last_lng        Float?
+  last_accuracy_m Float?
+  points          TrackPoint[]
+  created_at      DateTime     @default(now())
+}
+
+/// Deleted after 90 days (services/tracking.ts).
+model TrackPoint {
+  id         Int          @id @default(autoincrement())
+  session_id Int
+  session    TrackSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  at         DateTime
+  lat        Float
+  lng        Float
+  accuracy_m Float?       @db.Real
+  /// Where the person came to rest, not a point on the way.
+  stop       Boolean      @default(false)
+  /// Android said a fake-GPS app made this point.
+  mocked     Boolean      @default(false)
+
+  /// The same point sent twice (a lost reply) is kept once.
+  @@unique([session_id, at])
+  @@index([at])
 }
 
 model AttendancePhoto {

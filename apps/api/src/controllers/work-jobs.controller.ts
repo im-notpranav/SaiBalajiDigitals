@@ -1250,7 +1250,7 @@ export const myJobStatus = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 /** A CSM's own jobs (Q10), as a database filter: the same rule as isCsmsJob. */
-const csmJobsWhere = (userId: number): Prisma.WorkJobWhereInput => ({
+export const csmJobsWhere = (userId: number): Prisma.WorkJobWhereInput => ({
   OR: [{ csm_user_id: userId }, { csmCode: { user_id: userId } }, { csm2Code: { user_id: userId } }],
 });
 

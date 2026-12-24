@@ -8,6 +8,7 @@ import { detectFileType } from "../utils/payment-files";
 import { todayIst } from "../utils/report-range";
 import { holdsRole } from "../utils/roles";
 import { findAddress } from "../services/recce/geocode";
+import { statusOf } from "../services/tracking";
 import { closeMissedLogouts, MAX_SESSION_HOURS } from "../services/attendance";
 import { notifyUser } from "../services/notifications.service";
 
@@ -150,11 +151,13 @@ export const myAttendance = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
     const { month, from, to } = monthOf(req.query.month);
-    const [open, rows] = await Promise.all([
+    const [open, rows, track] = await Promise.all([
       prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
       prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
+      prisma.trackSession.findFirst({ where: { attendance: { user_id: req.user!.id, status: "OPEN" } } }),
     ]);
-    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out) });
+    // `tracking` tells the person's page whether their phone is sending its location (2026-12-24).
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out), tracking: open && statusOf(track) });
   } catch (err) {
     return fail(res, err, "myAttendance");
   }

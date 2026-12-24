@@ -1,4 +1,5 @@
 import { apiClient, apiFetch } from "./client";
+import type { TrackStatus } from "./tracking";
 
 /** Login and logout of field staff, each with a photo, the place and the time (change list 2026-12-22). */
 
@@ -29,7 +30,14 @@ export interface AttendanceEntry {
 }
 
 export const fetchMyAttendance = (month: string) =>
-  apiFetch<{ month: string; today: string; open: AttendanceEntry | null; entries: AttendanceEntry[] }>("/attendance/mine", { params: { month } });
+  apiFetch<{
+    month: string;
+    today: string;
+    open: AttendanceEntry | null;
+    entries: AttendanceEntry[];
+    /** Whether the phone is sending its location; null when not logged in. */
+    tracking: TrackStatus | null;
+  }>("/attendance/mine", { params: { month } });
 
 export const fetchAttendance = (month: string) =>
   apiFetch<{

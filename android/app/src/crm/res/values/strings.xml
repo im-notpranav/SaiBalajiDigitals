@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- track=1 tells the site this copy can send location on duty, so it offers it. -->
+    <string name="launch_url">https://crm.saibalajidigitals.com/?source=twa&amp;track=1</string>
+</resources>

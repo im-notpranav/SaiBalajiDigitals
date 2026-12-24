@@ -14,6 +14,7 @@ import {
   stampAttendance,
   type AttendanceEntry,
 } from "@/api/attendance";
+import type { TrackStatus } from "@/api/tracking";
 import { useTableTools } from "@/components/common/TableTools";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +30,7 @@ import { roleLabel } from "@/lib/constants";
 import { exportRows } from "@/lib/export-rows";
 import { friendlyError } from "@/lib/friendly-error";
 import { finishPhoto, loadPhoto, takeLocation, type Fix } from "@/lib/recce-photo";
+import { hasTracker, startTracker, startTrackerAfterLogin, stopTrackerAfterLogout } from "@/lib/tracker";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@sb-oms/shared-types";
 
@@ -36,6 +38,7 @@ const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "â
 const hours = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
 const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.minutes ?? 0), 0);
 const dayName = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
+const isSending = (t: TrackStatus | null) => t === "MOVING" || t === "STILL";
 const thisMonth = () => format(new Date(), "yyyy-MM");
 const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 
@@ -304,6 +307,9 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
         description: way === "out" && entry.minutes != null ? `Worked ${hours(entry.minutes)}` : undefined,
       });
       onClose();
+      // The app may not open here (too long since the tap): the Start button on the page remains.
+      if (way === "in") void startTrackerAfterLogin().catch(() => {});
+      else stopTrackerAfterLogout();
     },
     onError: (e) => toast.error(`Could not ${word.toLowerCase()}`, { description: friendlyError(e) }),
   });
@@ -313,7 +319,7 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{word}</DialogTitle>
-          <DialogDescription>Take a photo. Your place and the time are saved with it.</DialogDescription>
+          <DialogDescription>Take a photo. Your place and the time are saved with it.{way === "in" && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
         </DialogHeader>
         <input
           ref={input}
@@ -357,10 +363,32 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
   );
 }
 
+/** Whether this phone is sending its location, with a Start button when it is not. */
+function TrackingRow({ sending, ended }: { sending: boolean; ended: boolean }) {
+  const start = useMutation({ mutationFn: startTracker, onError: (e) => toast.error("Location did not start", { description: friendlyError(e) }) });
+  return (
+    <div className={cn("flex w-full flex-wrap items-center gap-3 border-t pt-3 text-sm", sending || ended ? "border-info/30" : "border-brand-orange/40")} role="status">
+      <MapPin className={cn("h-5 w-5 shrink-0", sending ? "text-info" : "text-brand-orange")} aria-hidden />
+      <span className="min-w-0 flex-1">{sending ? "Location is on until you log out." : ended ? "Location is off for the day." : "Location is not being sent."}</span>
+      {!sending && !ended && (
+        <Button type="button" className="h-11 bg-brand-orange px-6 text-white hover:bg-brand-orange/90" disabled={start.isPending} onClick={() => start.mutate()}>
+          {start.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />} Start
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The login or logout button with the state now. On the dashboard and on the module's own page. */
 export function AttendanceCard({ link }: { link?: boolean }) {
   const [way, setWay] = useState<"in" | "out" | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ["attendance", "mine", thisMonth()], queryFn: () => fetchMyAttendance(thisMonth()) });
+  const tracked = hasTracker();
+  const { data, isLoading } = useQuery({
+    queryKey: ["attendance", "mine", thisMonth()],
+    queryFn: () => fetchMyAttendance(thisMonth()),
+    // Looks again soon after Start, until the phone is heard.
+    refetchInterval: (q) => (tracked && q.state.data?.open && !isSending(q.state.data.tracking) && q.state.data.tracking !== "ENDED" ? 15_000 : false),
+  });
   const open = data?.open;
   const [, tick] = useState(0);
   useEffect(() => {
@@ -392,6 +420,7 @@ export function AttendanceCard({ link }: { link?: boolean }) {
         {open ? <LogOut className="mr-2 h-5 w-5" aria-hidden /> : <LogIn className="mr-2 h-5 w-5" aria-hidden />}
         {open ? "Log out" : "Log in"}
       </Button>
+      {tracked && open && <TrackingRow sending={isSending(data.tracking)} ended={data.tracking === "ENDED"} />}
       <StampDialog way={way} onClose={() => setWay(null)} />
     </section>
   );

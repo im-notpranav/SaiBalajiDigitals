@@ -60,6 +60,9 @@ import billingRoutes from "./routes/billing.routes";
 import lumpSumRoutes from "./routes/lump-sum.routes";
 import productionTrackerRoutes from "./routes/production-tracker.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
+import trackingRoutes, { phoneRouter } from "./routes/tracking.routes";
+// Field staff's phones send their location here all day; see tracking.routes.ts for why it is first.
+app.use("/api/track", phoneRouter);
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
 // The financial year picked in the top bar, read once for every route (change list 2026-12-12 B).
@@ -149,6 +152,7 @@ app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/client-access", clientAccessRoutes);
 app.use("/api/fuel", fuelRoutes);
 app.use("/api/attendance", attendanceRoutes);
+app.use("/api/tracking", trackingRoutes);
 app.use("/api/drafts", draftsRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
 app.get("/api/recce-share/:token", recceShareFile);

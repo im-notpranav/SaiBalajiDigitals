@@ -7,6 +7,7 @@ import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
 import { startBillReminders } from "./services/bill-reminders";
 import { startAttendanceTimer } from "./services/attendance";
+import { startTrackingCleanup } from "./services/tracking";
 import { startAutoInstall } from "./services/auto-install";
 import { startRateCardDigest } from "./services/rate-card-digest";
 import { startFyArchive } from "./services/fy-archive";
@@ -24,6 +25,7 @@ app.listen(PORT, async () => {
   startBillReminders();
   startAutoInstall();
   startAttendanceTimer();
+  startTrackingCleanup();
   startRateCardDigest();
   startFyArchive();
   void startRecceWorker();

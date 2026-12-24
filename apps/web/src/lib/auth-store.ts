@@ -94,10 +94,29 @@ export const roleHome: Record<UserRole, string> = {
   CLIENT: "/client/dashboard",
 };
 
+const HOME_KEY = "sb-home";
+/** The home page of whoever was signed in here last. Only a hint for loading its code early. */
+export const lastHome = () => {
+  try {
+    const to = localStorage.getItem(HOME_KEY);
+    return to && Object.values(roleHome).includes(to) ? to : null;
+  } catch {
+    return null;
+  }
+};
+const rememberHome = (user: AuthUser | null) => {
+  try {
+    if (user) localStorage.setItem(HOME_KEY, roleHome[user.role]);
+  } catch {
+    /* only a hint */
+  }
+  return user;
+};
+
 export const useAuth = () => {
   const { data, isLoading } = useQuery<AuthUser | null>({
     queryKey: AUTH_KEY,
-    queryFn: authApi.getMe,
+    queryFn: () => authApi.getMe().then(rememberHome),
     // A refused check means nobody is signed in. A check that never got an answer means nothing:
     // giving up on it would send a signed-in person on a weak signal to the login page.
     // The same goes for the server being restarted (502, 503).

@@ -17,8 +17,8 @@ android {
         minSdk 21
         targetSdk 35
         // Raise both on every APK you hand out, or phones refuse it as an update.
-        versionCode 6
-        versionName "1.5.0"
+        versionCode 7
+        versionName "1.6.0"
     }
 
     // Two apps from the same code, both opening the same site. Each has its own package, so a
@@ -69,4 +69,8 @@ dependencies {
     implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
     // Lets the site use the phone's location inside the app (the recce form), see DelegationService.
     implementation "com.google.androidbrowserhelper:locationdelegation:1.1.2"
+    // Location on duty (src/crm). The version the line above already brings, so nothing is added.
+    crmImplementation "com.google.android.gms:play-services-location:21.0.1"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
 }
