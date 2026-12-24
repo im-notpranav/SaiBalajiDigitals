@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Flag, PackageSearch } from "lucide-react";
@@ -39,6 +40,14 @@ function OperatorOrders() {
     placeholderData: keepPreviousData,
   });
   const orders = (data?.orders ?? []) as Order[];
+  const t = useTableTools(orders, {
+    Order: (o) => o.order_no,
+    Client: (o) => o.client_name,
+    Store: (o) => storeLabel(o),
+    Assigned: { date: (o) => orderAssignedAt(o, user?.id) },
+    Age: { date: (o) => o.date },
+    "My work": (o) => (isPending(o) ? "Pending" : "Completed"),
+  });
   const total = Number(data?.pagination.total) || 0;
   const open = (o: Order) => link({ to: "/production/orders/$id", params: { id: String(o.id) } });
 
@@ -119,17 +128,17 @@ function OperatorOrders() {
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead>Order #</TableHead>
-                  <TableHead>Client</TableHead>
-                  <TableHead>Store</TableHead>
+                  <TableHead>Order #{t.filter("Order")}</TableHead>
+                  <TableHead>Client{t.filter("Client")}</TableHead>
+                  <TableHead>Store{t.filter("Store")}</TableHead>
                   <TableHead className="whitespace-nowrap">My lines made</TableHead>
-                  <TableHead>Assigned</TableHead>
-                  <TableHead>Age</TableHead>
-                  <TableHead>My work</TableHead>
+                  <TableHead>Assigned{t.filter("Assigned")}</TableHead>
+                  <TableHead>Age{t.filter("Age")}</TableHead>
+                  <TableHead>My work{t.filter("My work")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {orders.map((o) => (
+                {t.rows.map((o) => (
                   <TableRow key={o.id} {...open(o)}>
                     <TableCell className="whitespace-nowrap">
                       {orderNo(o)}

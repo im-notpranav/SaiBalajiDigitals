@@ -118,11 +118,11 @@ export function OrdersTable({
     client_name: (o) => short(o.client_name),
     store: (o) => (isWaitingForCsm(o) ? waitingLabel : storeLabel(o)),
     creator_name: (o) => o.creator_name ?? "",
-    items: (o) => String(o.items.length),
-    total_amount: (o) => inr(o.total_amount ?? 0),
+    items: { number: (o) => o.items.length },
+    total_amount: { number: (o) => Number(o.total_amount ?? 0), unit: "₹" },
     status: (o) => STAGE_STYLES[orderStage(o)]?.label ?? o.status,
-    created_at: (o) => (o.created_at ? format(new Date(o.created_at), "dd MMM yyyy") : ""),
-  });
+    created_at: { date: (o) => o.created_at },
+  }, { sortable: false });
   const filterFor = (key: string, label: string) => (columnFilters ? cols.filter(key, label) : null);
   const { sorted: rows, sortKey, sortDir, toggleSort } = useSortableTable(
     cols.filtered,
@@ -143,7 +143,7 @@ export function OrdersTable({
   // By date, pending orders come before completed ones, as the API pages them (owner, 2026-12-24).
   // Any other column the person sorts by is left as they asked.
   const sorted = useMemo(
-    () => (sortKey === "created_at" ? [...rows].sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))) : rows),
+    () => (!sortKey || sortKey === "created_at" ? [...rows].sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))) : rows),
     [rows, sortKey],
   );
 

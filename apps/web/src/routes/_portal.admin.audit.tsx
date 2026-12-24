@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Search, Filter, ShieldCheck } from "lucide-react";
@@ -68,6 +69,13 @@ function AuditPage() {
     
     return true;
   });
+  const t = useTableTools<any>(filtered, {
+    When: { date: (a) => a.changed_at },
+    Actor: (a) => a.user_name || `User ID: ${a.changed_by}`,
+    Action: (a) => a.action,
+    Target: (a) => String(a.order_no || a.record_id),
+    Detail: (a) => a.table_name,
+  });
 
   return (
     <>
@@ -117,7 +125,8 @@ function AuditPage() {
             <SelectItem value="30d">Last 30 days</SelectItem>
           </SelectContent>
         </Select>
-        <div className="ml-auto text-xs text-muted-foreground">{filtered.length} entries</div>
+        {t.clearFilters}
+        <div className="ml-auto text-xs text-muted-foreground">{t.rows.length} entries</div>
       </div>
 
       <div className="surface-panel overflow-hidden">
@@ -136,15 +145,15 @@ function AuditPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead>When</TableHead>
-                <TableHead>Actor</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Target</TableHead>
-                <TableHead>Detail</TableHead>
+                <TableHead>When{t.filter("When")}</TableHead>
+                <TableHead>Actor{t.filter("Actor")}</TableHead>
+                <TableHead>Action{t.filter("Action")}</TableHead>
+                <TableHead>Target{t.filter("Target")}</TableHead>
+                <TableHead>Detail{t.filter("Detail")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((a: any) => (
+              {t.rows.map((a: any) => (
                 <TableRow key={a.id}>
                   <TableCell className="whitespace-nowrap text-xs text-muted-foreground" title={new Date(a.changed_at).toLocaleString("en-IN")}>
                     {formatDistanceToNow(new Date(a.changed_at), { addSuffix: true })}

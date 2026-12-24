@@ -618,7 +618,6 @@ function DayPanel({
                     {j.order && (
                       <div
                         className="truncate text-xs text-muted-foreground"
-                        title={j.order.client_name}
                       >
                         <ClientName name={j.order.client_name} />
                       </div>
@@ -745,7 +744,7 @@ function FieldDayPanel({
                     {j.order_no ?? "Order to be confirmed"}
                   </div>
                   {j.client_name && (
-                    <div className="truncate text-xs text-muted-foreground" title={j.client_name}>
+                    <div className="truncate text-xs text-muted-foreground">
                       <ClientName name={j.client_name} />
                     </div>
                   )}

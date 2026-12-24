@@ -1,3 +1,4 @@
+import { clientsByShortName } from "../utils/client-short-names";
 import { Request, Response } from "express";
 import type { Prisma, WorkJobStatus } from "@prisma/client";
 import { prisma } from "../utils/prisma";
@@ -353,6 +354,7 @@ export const listJobs = async (req: Request, res: Response) => {
           { work_details: { contains: q, mode: "insensitive" } },
           { order: { order_no: { contains: q, mode: "insensitive" } } },
           { order: { client_name: { contains: q, mode: "insensitive" } } },
+          { order: { client_name: { in: await clientsByShortName(q) } } },
         ],
       }];
     }
@@ -752,6 +754,7 @@ export const orderOptions = async (req: Request, res: Response) => {
             OR: [
               { order_no: { contains: q, mode: "insensitive" } },
               { client_name: { contains: q, mode: "insensitive" } },
+              { client_name: { in: await clientsByShortName(q) } },
               { stores: { some: { store_name: { contains: q, mode: "insensitive" } } } },
             ],
           }
@@ -1302,7 +1305,7 @@ export const csmOrderOptions = async (req: Request, res: Response) => {
     const orders = await prisma.order.findMany({
       where: {
         created_by: req.user!.id,
-        ...(q ? { OR: [{ order_no: { contains: q, mode: "insensitive" } }, { client_name: { contains: q, mode: "insensitive" } }] } : {}),
+        ...(q ? { OR: [{ order_no: { contains: q, mode: "insensitive" } }, { client_name: { contains: q, mode: "insensitive" } }, { client_name: { in: await clientsByShortName(q) } }] } : {}),
       },
       select: { id: true, order_no: true, client_name: true },
       orderBy: { id: "desc" },

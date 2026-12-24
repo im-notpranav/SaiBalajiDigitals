@@ -72,8 +72,12 @@ describe("Request Bill and Requested Bills", () => {
     expect(bills.body.counts.collect).toBeGreaterThan(0);
   });
 
-  it("is for the accountant and the admin only", async () => {
-    expect((await as(csm).get("/api/billing/to-bill")).status).toBe(403);
+  it("is for the accountant and the admin, with a CSM seeing only the work whose bills are theirs to ask for", async () => {
+    const { order: mine } = await makeOrder(csm, { installed: true });
+    const { order: theirs } = await makeOrder(await makeUser("CSM"), { installed: true });
+    const ids = (await as(csm).get("/api/billing/to-bill")).body.orders.map((o: { id: number }) => o.id);
+    expect(ids).toContain(mine.id);
+    expect(ids).not.toContain(theirs.id);
     expect((await as(csm).get("/api/billing/bills")).status).toBe(403);
   });
 });

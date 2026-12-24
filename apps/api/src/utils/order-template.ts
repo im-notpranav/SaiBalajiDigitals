@@ -1,3 +1,4 @@
+import { shortNames } from "./client-short-names";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -438,12 +439,13 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
 
   });
 
+  const short = await shortNames();
   let serial = 0;
   const rows = orders.flatMap((order) =>
-    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Client Name": order.client_name, "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
+    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Client Name": short(order.client_name), "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
       "S.No": ++serial,
       "Date": order.date.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
-      "Client Name": order.client_name,
+      "Client Name": short(order.client_name),
       "Location": item.orderStore?.location ?? "",
       "Store Name": item.orderStore?.store_name ?? "",
       "Order No": order.order_no,

@@ -71,8 +71,9 @@ export function roomToBill(
 
 /**
  * The value that may be on bills now (owner, 2026-12-20: only installed work is billed). While
- * any store is still out, that is the installed stores' own lines and adjustments; once every
- * store is in, the whole order value, whole-order adjustments included.
+ * any store is still out, that is the installed stores' own lines and adjustments, and the
+ * installed lines of a store only partly in (owner, 2026-12-24: one line is enough to ask for a
+ * bill); once every store is in, the whole order value, whole-order adjustments included.
  */
 export function installedValue(order: {
   items?: any[] | null;
@@ -85,14 +86,26 @@ export function installedValue(order: {
   if (stores.length === 0 || stores.every((s) => s.installed_at)) return computeTotals(items, adjustments).total_amount;
   let sum = 0;
   for (const s of stores) {
-    if (!s.installed_at) continue;
-    sum += computeTotals(
-      items.filter((i) => i.order_store_id === s.id),
-      adjustments.filter((a) => a.order_store_id === s.id),
+    const lines = items.filter((i) => i.order_store_id === s.id);
+    const changes = adjustments.filter((a) => a.order_store_id === s.id);
+    // An Extra Amount on a store waits until the whole store is in; a Less Amount comes off at once.
+    sum += (s.installed_at
+      ? computeTotals(lines, changes)
+      : computeTotals(lines.filter((i) => i.installed_at), changes.filter((a) => a.type === "LessAmount"))
     ).total_amount;
   }
   return round2(sum);
 }
+
+/** Whether any work is in: a whole store, or one line of it. */
+export const anyInstalled = (order: { stores?: { installed_at: Date | string | null }[] | null; items?: { installed_at?: Date | string | null }[] | null }) =>
+  (order.stores ?? []).some((s) => s.installed_at) || (order.items ?? []).some((i) => i.installed_at);
+
+/** A cash customer's order is billed by the system once everything is installed, so nobody asks for it before. */
+export const systemBills = (
+  order: { advance_limit?: unknown; invoices?: unknown[] | null; stores?: { installed_at: Date | string | null }[] | null },
+  isCash: boolean,
+) => isCash && !Number(order.advance_limit) && !order.invoices?.length && (order.stores ?? []).some((s) => !s.installed_at);
 
 /** Remaining authorised billing capacity, including a separately approved advance. */
 export function authorisedRoom(order: Parameters<typeof installedValue>[0] & {

@@ -41,7 +41,7 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
         )
       : waiting;
   }, [waiting, q]);
-  const t = useTableTools(searched, { District: (e) => e.district ?? "", State: (e) => e.state ?? "" });
+  const t = useTableTools(searched, { Location: (e) => e.name, "Used on": { number: (e) => e.usage }, District: (e) => e.district ?? "", State: (e) => e.state ?? "" });
   const rows = t.rows;
   const allOn = rows.length > 0 && rows.every((r) => ticked.has(r.id));
   const flip = (id: number, on?: boolean) =>
@@ -128,10 +128,10 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
                   aria-label="Tick every location shown"
                 />
               </th>
-              <th className="px-3 py-2 text-left font-medium">Location</th>
+              <th className="px-3 py-2 text-left font-medium">Location{t.filter("Location")}</th>
               <th className="px-3 py-2 text-left font-medium">District{t.filter("District")}</th>
               <th className="px-3 py-2 text-left font-medium">State{t.filter("State")}</th>
-              <th className="px-3 py-2 text-right font-medium">Used on</th>
+              <th className="px-3 py-2 text-right font-medium">Used on{t.filter("Used on")}</th>
             </tr>
           </thead>
           <tbody>

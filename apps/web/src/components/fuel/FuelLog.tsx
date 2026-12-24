@@ -207,10 +207,28 @@ export function OfficeFuel() {
   const [vehicleId, setVehicleId] = useState<number | undefined>();
   const { data, isLoading } = useQuery({ queryKey: [...KEY, "office", month, vehicleId], queryFn: () => fetchFuel({ month, vehicle_id: vehicleId }) });
   const remove = useRemove();
-  const cars = useTableTools(data?.vehicles, { Vehicle: (v) => v.reg_no, Type: (v) => v.type }, { label: "vehicles" });
+  const cars = useTableTools(data?.vehicles, {
+    Vehicle: (v) => v.reg_no,
+    Type: (v) => v.type,
+    Fills: { number: (v) => v.fills },
+    km: { number: (v) => v.km },
+    Litres: { number: (v) => v.litres },
+    Amount: { number: (v) => v.amount, unit: "₹" },
+    "km/l": { number: (v) => v.kmpl },
+    "Usual km/l": { number: (v) => v.average_kmpl },
+    "₹ per km": { number: (v) => v.per_km, unit: "₹" },
+  }, { label: "vehicles" });
   const fills = useTableTools(
     data?.fills,
-    { Date: (f) => day(f.filled_on), Vehicle: (f) => f.vehicle.reg_no, Driver: (f) => f.driver?.name ?? "" },
+    {
+      Date: { date: (f) => f.filled_on },
+      Vehicle: (f) => f.vehicle.reg_no,
+      Driver: (f) => f.driver?.name ?? "",
+      Meter: { number: (f) => f.odometer_km },
+      km: { number: (f) => f.km },
+      Litres: { number: (f) => f.litres },
+      Amount: { number: (f) => f.amount, unit: "₹" },
+    },
     { label: "fills" },
   );
   const totals = useMemo(() => {
@@ -258,14 +276,14 @@ export function OfficeFuel() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Vehicle{cars.filter("Type")}</TableHead>
-                  <TableHead className="text-right">Fills</TableHead>
-                  <TableHead className="text-right">km</TableHead>
-                  <TableHead className="text-right">Litres</TableHead>
-                  {!data.hide_costs && <TableHead className="text-right">Amount</TableHead>}
-                  <TableHead className="text-right">km/l this month</TableHead>
-                  <TableHead className="text-right">Usual km/l</TableHead>
-                  {!data.hide_costs && <TableHead className="text-right">₹ per km</TableHead>}
+                  <TableHead>Vehicle{cars.filter("Vehicle")}{cars.filter("Type")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">Fills{cars.filter("Fills")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">km{cars.filter("km")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">Litres{cars.filter("Litres")}</TableHead>
+                  {!data.hide_costs && <TableHead className="whitespace-nowrap text-right">Amount{cars.filter("Amount")}</TableHead>}
+                  <TableHead className="whitespace-nowrap text-right">km/l this month{cars.filter("km/l")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">Usual km/l{cars.filter("Usual km/l")}</TableHead>
+                  {!data.hide_costs && <TableHead className="whitespace-nowrap text-right">₹ per km{cars.filter("₹ per km")}</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -297,10 +315,10 @@ export function OfficeFuel() {
                   <TableHead>Date{fills.filter("Date")}</TableHead>
                   <TableHead>Vehicle{fills.filter("Vehicle")}</TableHead>
                   <TableHead>Driver{fills.filter("Driver")}</TableHead>
-                  <TableHead className="text-right">Meter</TableHead>
-                  <TableHead className="text-right">km</TableHead>
-                  <TableHead className="text-right">Litres</TableHead>
-                  {!data.hide_costs && <TableHead className="text-right">Amount</TableHead>}
+                  <TableHead className="whitespace-nowrap text-right">Meter{fills.filter("Meter")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">km{fills.filter("km")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">Litres{fills.filter("Litres")}</TableHead>
+                  {!data.hide_costs && <TableHead className="whitespace-nowrap text-right">Amount{fills.filter("Amount")}</TableHead>}
                   <TableHead className="text-right">
                     <Gauge className="mr-1 inline h-3.5 w-3.5" aria-hidden />
                     Mileage

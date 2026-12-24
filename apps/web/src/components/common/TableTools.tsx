@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { ClearColumnFilters, useColumnFilters, type ColumnValues } from "@/components/common/ColumnFilter";
+import { ClearColumnFilters, columnText, useColumnFilters, type ColumnValues } from "@/components/common/ColumnFilter";
 import { useShortClient } from "@/components/common/ClientName";
 import { cn } from "@/lib/utils";
 
@@ -51,7 +51,11 @@ export function NoMatch({ cols }: { cols: number }) {
  * every table has both). `columns` names what each filterable column shows; the search looks
  * through those columns too, and through `more`. A client is found by full or short name.
  *
- *   const t = useTableTools(rows, { Order: (r) => r.order_no, Client: (r) => r.client_name });
+ *   const t = useTableTools(rows, {
+ *     Client: (r) => r.client_name,
+ *     Date: { date: (r) => r.created_at },
+ *     Amount: { number: (r) => r.amount, unit: "₹" },
+ *   });
  *   {t.bar}  <th>Order {t.filter("Order")}</th>  {t.rows.map(…)}
  */
 export function useTableTools<T>(
@@ -65,7 +69,7 @@ export function useTableTools<T>(
   const source = useMemo(() => all ?? [], [all]);
   const found = terms.length
     ? source.filter((row) => {
-        const cells = Object.values(columns).flatMap((get) => get(row));
+        const cells = Object.values(columns).flatMap((c) => columnText(c, row));
         const text = [...cells, ...cells.map((c) => short(c)), more?.(row) ?? ""].join(" ").toLowerCase();
         return terms.every((t) => text.includes(t));
       })

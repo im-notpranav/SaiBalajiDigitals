@@ -61,9 +61,10 @@ describe("a CSM asks for the paster on the order", () => {
     expect((await act(paster, id, "expense", { amount: 450 })).status).toBe(200);
   });
 
-  it("only for people on that order, and only a CSM", async () => {
+  it("or for any other field staff (2026-12-24), never office staff, and only a CSM asks", async () => {
     const { order } = await orderWithTeam();
-    expect((await post(csm, order.id, { payee_id: stranger.id })).status).toBe(400);
+    expect((await post(csm, order.id, { payee_id: stranger.id })).status).toBe(201);
+    expect((await post(csm, order.id, { payee_id: ccm.id })).status).toBe(400);
     expect((await post(paster, order.id, { payee_name: "Someone" })).status).toBe(403);
     expect((await post(csm, order.id, { upi_id: null })).status).toBe(400);
   });

@@ -288,7 +288,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
             {job.order?.order_no ?? "Order to be confirmed"}
           </div>
           {job.order && (
-            <div className="truncate text-xs text-muted-foreground" title={job.order.client_name}>
+            <div className="truncate text-xs text-muted-foreground">
               <ClientName name={job.order.client_name} />
             </div>
           )}

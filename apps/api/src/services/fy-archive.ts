@@ -1,3 +1,5 @@
+import { shortNames } from "../utils/client-short-names";
+import { payeeName } from "../utils/payment-payees";
 import { expenseLabel } from "../utils/expense-labels";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
@@ -254,6 +256,8 @@ export async function buildFyWorkbook(fy: Fy) {
         paid_at: true,
         created_at: true,
         requester: { select: { name: true } },
+        payee: { select: { name: true } },
+        payee_name: true,
       },
       orderBy: { created_at: "asc" },
     }),
@@ -274,6 +278,7 @@ export async function buildFyWorkbook(fy: Fy) {
     }),
   ]);
 
+  const short = await shortNames();
   const wb = xlsx.utils.book_new();
   const counts = {
     orders: orders.length,
@@ -315,7 +320,7 @@ export async function buildFyWorkbook(fy: Fy) {
     orders.map((o) => ({
       "Order No": o.order_no,
       Date: istDay(o.date),
-      Client: o.client_name,
+      Client: short(o.client_name),
       CSM: o.creator_name,
       "PO No": o.po_number ?? "",
       Status: o.status,
@@ -335,7 +340,7 @@ export async function buildFyWorkbook(fy: Fy) {
     orders.flatMap((o) =>
       o.items.map((i) => ({
         "Order No": o.order_no,
-        Client: o.client_name,
+        Client: short(o.client_name),
         Store: i.orderStore ? `${i.orderStore.s_no}. ${i.orderStore.store_name}` : "",
         Location: i.orderStore?.location ?? "",
         "S.No": i.s_no,
@@ -426,6 +431,7 @@ export async function buildFyWorkbook(fy: Fy) {
     payments.map((p) => ({
       "Request No": p.request_no ?? "",
       "Order No": orderNo.get(p.order_id) ?? "",
+      "Paid To": payeeName(p),
       "Asked By": p.requester.name,
       Amount: num(p.amount),
       Purpose: p.purpose,
@@ -435,7 +441,7 @@ export async function buildFyWorkbook(fy: Fy) {
       "Paid On": istDay(p.paid_at),
       "Asked On": istDay(p.created_at),
     })),
-    ["Request No", "Order No", "Asked By", "Amount", "Purpose", "Category", "Status", "Paid Amount", "Paid On", "Asked On"],
+    ["Request No", "Order No", "Paid To", "Asked By", "Amount", "Purpose", "Category", "Status", "Paid Amount", "Paid On", "Asked On"],
   );
 
   sheet(
@@ -467,7 +473,7 @@ export async function buildFyWorkbook(fy: Fy) {
       Person: d.user.name,
       Day: day(d.day),
       Activity: d.activity,
-      Client: d.client_name ?? "",
+      Client: short(d.client_name ?? ""),
       Note: d.note,
       Time: d.time ?? "",
     })),

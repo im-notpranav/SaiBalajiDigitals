@@ -1,3 +1,5 @@
+import { clientsByShortName } from "../utils/client-short-names";
+import { billAskBlocker, isCashClient } from "../utils/bill-followup";
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals } from "../utils/order-totals";
@@ -45,12 +47,12 @@ import {
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { hidesMoney, withoutMoney } from "../utils/money-visibility";
+import { hidesMoney, withoutBills, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
-import { billingFigures, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -127,7 +129,7 @@ const pendingOf = (req: Request) => {
   return req.user!.role === "PRODUCTION" ? operatorPending(req.user!.id) : { status: { in: OPEN_STATUSES } };
 };
 
-function filteredOrders(req: Request, filters: Record<string, unknown>) {
+async function filteredOrders(req: Request, filters: Record<string, unknown>) {
     const { section, order_no, client, store, status, q, creator, from, to, waiting, design } = filters;
     const user = req.user!;
 
@@ -179,6 +181,7 @@ function filteredOrders(req: Request, filters: Record<string, unknown>) {
         OR: [
           { order_no: { contains: String(q), mode: "insensitive" } },
           { client_name: { contains: String(q), mode: "insensitive" } },
+          { client_name: { in: await clientsByShortName(String(q)) } },
           { creator_name: { contains: String(q), mode: "insensitive" } },
           ...storeMatch(String(q)),
         ],
@@ -220,7 +223,7 @@ export const getOrders = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const { page = "1", limit = "50" } = req.query;
-    const where = filteredOrders(req, req.query);
+    const where = await filteredOrders(req, req.query);
     const take = Math.min(Math.max(1, Number(limit) || 50), MAX_ORDERS_PER_PAGE);
     const skip = (Math.max(1, Number(page) || 1) - 1) * take;
 
@@ -362,7 +365,8 @@ export const getOrder = async (req: Request, res: Response) => {
           },
           orderBy: { s_no: "asc" },
         },
-        invoices: { orderBy: { id: "asc" } },
+        // Each bill with the file Accounts attached when the CSM asked for it (2026-12-24).
+        invoices: { orderBy: { id: "asc" }, include: { billRequest: { select: { id: true, file_name: true } } } },
         payments: {
           include: { recorder: { select: { id: true, name: true } } },
           orderBy: [{ paid_on: "asc" }, { id: "asc" }],
@@ -384,7 +388,7 @@ export const getOrder = async (req: Request, res: Response) => {
         // When the field team finished each store, for the CSM marking it installed (2026-12-22).
         workJobs: { where: { status: "COMPLETED" }, select: { completed_at: true, stores: { select: { order_store_id: true } } }, orderBy: { completed_at: "asc" } },
         designSetter: { select: { id: true, name: true } },
-        billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, status: true, created_at: true }, take: 1 },
+        billRequests: { select: { id: true, status: true, created_at: true, asked_note: true, return_reason: true, decided_at: true, asker: { select: { name: true } } }, orderBy: { id: "desc" }, take: 1 },
         _count: { select: { notes: true } },
       },
     });
@@ -483,12 +487,23 @@ export const getOrder = async (req: Request, res: Response) => {
       installed_value: installedValue({ items: order.items, adjustments: approved, stores: order.stores }),
       installed_left_to_bill: installedLeftToBill({ items: order.items, adjustments: approved, stores: order.stores, invoices: order.invoices }),
     };
-    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: billRequests[0] ?? null };
     // The Production Manager sees no money (D2).
     const actor = req.user!;
     const assisting = actor.role === "CSM" && actor.id !== order.created_by &&
       !(await delegated(prisma, order.client_id, actor.id, "backup_finance"));
-    return res.status(200).json(serializeDecimals(hidesMoney(actor.role) || assisting ? withoutMoney(detail) : detail));
+    // The bill the CSM asks Accounts for (2026-12-24): the open request, or whether one may be made.
+    const last = billRequests[0];
+    const open = last && last.status !== "CONFIRMED" && last.status !== "CANCELLED" ? last : null;
+    const asks = (actor.role === "CSM" && !assisting) || actor.role === "ADMIN";
+    const bill_ask = !asks || open ? null : {
+      blocker: billAskBlocker({ ...order, adjustments: approved }, await isCashClient(order.client_name)),
+      amount: authorisedRoom({ ...order, adjustments: approved }),
+      sent_back: last?.status === "CANCELLED" && last.return_reason ? last.return_reason : null,
+    };
+    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask };
+    return res.status(200).json(serializeDecimals(
+      actor.role === "COST_CONTROL_MANAGER" ? withoutBills(detail) : hidesMoney(actor.role) || assisting ? withoutMoney(detail) : detail,
+    ));
   } catch (err) {
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1996,7 +2011,7 @@ export const rejectInstall = async (req: Request, res: Response) => {
     if (!targets.some((i) => i.installed_at)) return res.status(400).json({ message: "Nothing here is marked installed." });
 
     await prisma.$transaction(async (tx) => {
-      await checkReversal(tx, orderId, storeId);
+      await checkReversal(tx, orderId, storeId, false, line?.id ?? null);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await uninstall(tx, storeId, line?.id ?? null, reason);
       await recomputeOrderStatus(tx, orderId);
@@ -2173,7 +2188,7 @@ export const closeOrder = async (req: Request, res: Response) => {
 
 export const exportOrders = async (req: Request, res: Response) => {
   try {
-    const where = filteredOrders(req,req.query);
+    const where = await filteredOrders(req,req.query);
     const { buffer } = await buildOrdersExport(where, hidesMoney(req.user!.role), req.fy?.start_year, req.query);
 
     res.setHeader("Content-Disposition", `attachment; filename=orders_${new Date().toISOString().split("T")[0]}.xlsx`);
@@ -3340,7 +3355,7 @@ export const emailExport = async (req: Request, res: Response) => {
       }
     }
 
-    const where = filteredOrders(req,req.body);
+    const where = await filteredOrders(req,req.body);
     const { buffer, orderCount, itemCount } = await buildOrdersExport(where, hidesMoney(user.role), req.fy?.start_year, req.body);
 
     const filename = `orders_${new Date().toISOString().split("T")[0]}.xlsx`;

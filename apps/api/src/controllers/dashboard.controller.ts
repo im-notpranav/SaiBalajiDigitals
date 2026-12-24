@@ -5,7 +5,7 @@ import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
-import { billingFigures, authorisedRoom } from "../utils/order-billing";
+import { billingFigures, authorisedRoom, systemBills } from "../utils/order-billing";
 import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
@@ -516,7 +516,7 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
         });
       }
     }
-    pendingItems.sort((a, b) => b.days_since_assigned - a.days_since_assigned);
+    pendingItems.sort((a, b) => b.assigned_at.getTime() - a.assigned_at.getTime());
 
     return res.status(200).json({
       summary: {
@@ -574,14 +574,14 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const [installed, billedOpen, overdue, today, cashClients, extras, thisMonth, lastMonth, unpaid, credit] = await Promise.all([
       // Anything installed and nothing billed: a part-installed order may be billed by amount.
       prisma.order.findMany({
-        where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, OR: [{ stores: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
+        where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, OR: [{ stores: { some: { installed_at: { not: null } } } }, { items: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
         include,
       }),
       prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
       overdueBills(now).then((bills) => overdueInFy(bills, req.fy)),
       todaysCollections(now),
       prisma.client.findMany({ where: { is_cash: true }, select: { name: true } }),
-      accountsExtras(now),
+      accountsExtras(now, req.fy),
       collectedBetween(monthStart, new Date(now.getTime() + 86_400_000)),
       collectedBetween(lastMonthStart, monthStart),
       prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, order: { select: { client_name: true } } } }),
@@ -614,16 +614,16 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const ready = installed
       .filter(
         (o) =>
-          !(Number(o.advance_limit) === 0 && cash.has(o.client_name.toLowerCase()) && o.stores.some((s) => !s.installed_at)) &&
+          !systemBills(o, cash.has(o.client_name.toLowerCase())) &&
           authorisedRoom(o) >= 0.005,
       )
       .map((o) => {
-        const installedAt = rollupOrder(o).installed_at ?? o.stores.find((s) => s.installed_at)?.installed_at ?? null;
+        const installedAt = rollupOrder(o).installed_at ?? o.stores.find((s) => s.installed_at)?.installed_at ?? o.items.find((i) => i.installed_at)?.installed_at ?? null;
         const since = installedAt ?? o.created_at;
         // What may be billed now: the installed part of a part-installed order.
         return { ...row(o), total_amount: authorisedRoom(o), days_waiting: businessDaysBetween(since, now), stage_since: since.toISOString() };
       })
-      .sort((a, b) => b.days_waiting - a.days_waiting);
+      .sort((a, b) => b.stage_since.localeCompare(a.stage_since));
 
     // Short-billed: some bills, but less than the order is worth.
     const short = billedOpen
@@ -635,7 +635,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
         return { ...row(o), last_billed_at: lastBill?.toISOString() ?? null, days_since_billed: lastBill ? businessDaysBetween(lastBill, now) : 0 };
       })
       .filter((r) => r.left_to_bill >= 0.005)
-      .sort((a, b) => b.left_to_bill - a.left_to_bill);
+      .sort((a, b) => (b.last_billed_at ?? "").localeCompare(a.last_billed_at ?? ""));
 
     const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
 
@@ -659,7 +659,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
         overdue_orders: new Set(overdue.map((b) => b.order_id)).size,
         advance_count: extras.advances.length,
         advance_amount: sum(extras.advances.map((a) => a.amount)),
-        to_confirm: extras.to_confirm,
+        bills_to_make: extras.bills_to_make,
         ready_count: ready.length,
         ready_amount: sum(ready.map((r) => r.total_amount)),
         short_count: short.length,

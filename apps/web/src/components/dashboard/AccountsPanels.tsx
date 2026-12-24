@@ -89,17 +89,17 @@ export function AgeingPanel({ ageing }: { ageing: AccountantDashboardData["agein
   );
 }
 
-export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["waiting_on_csm"] }) {
+export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["not_requested"] }) {
   const remind = useRemindCsms();
   return (
-    <Panel title="Bills waiting on CSMs" total={rows.length ? String(rows.reduce((s, r) => s + r.count, 0)) : undefined}>
+    <Panel title="Bills not requested by CSMs" total={rows.length ? String(rows.reduce((s, r) => s + r.count, 0)) : undefined}>
       {rows.length === 0 ? (
-        <None>No CSM owes a bill.</None>
+        <None>Every bill is requested.</None>
       ) : (
         <ul className="max-h-56 divide-y overflow-y-auto text-sm">
           {rows.map((r) => (
             <li key={r.csm_id}>
-              <Link to="/accountant/billing" search={{ view: "open", csm: r.csm_id }} className="flex items-center gap-2 rounded-md px-1 py-2 hover:bg-muted/40">
+              <Link to="/accountant/billing" search={{ view: "unasked", csm: r.csm_id }} className="flex items-center gap-2 rounded-md px-1 py-2 hover:bg-muted/40">
                 <span className="min-w-0 flex-1 truncate font-medium">{r.csm_name}</span>
                 <span className="tabular-nums">{r.count} {r.count === 1 ? "bill" : "bills"}</span>
                 <span className={cn("w-20 text-right text-xs tabular-nums", r.oldest_days > 3 ? "font-semibold text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>

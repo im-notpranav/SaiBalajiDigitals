@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -126,6 +127,16 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
     placeholderData: keepPreviousData,
   });
   const rows = list.data?.quotations ?? [];
+  const t = useTableTools(list.data?.quotations, {
+    "Quote No": (r) => r.quote_no,
+    Date: { date: (r) => r.quote_date },
+    Client: (r) => r.client_name,
+    Subject: (r) => r.subject,
+    Lines: { number: (r) => r.lines },
+    "Grand total": { number: (r) => Number(r.grand_total), unit: "₹" },
+    Status: (r) => QUOTATION_STATUS_LABELS[r.status],
+    By: (r) => r.creator.name,
+  });
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
 
   return (
@@ -200,7 +211,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                       <span className="text-sm font-semibold text-primary">{r.quote_no}</span>
                       <QuotationStatusBadge status={r.status} />
                     </div>
-                    <p className="truncate text-sm font-medium">{r.client_label}</p>
+                    <p className="truncate text-sm font-medium"><ClientName name={r.client_name} /></p>
                     <p className="truncate text-xs text-muted-foreground">{r.subject}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {ddmmyyyy(r.quote_date)} · {r.lines} line{r.lines === 1 ? "" : "s"} ·{" "}
@@ -214,22 +225,23 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                 </Link>
               ))}
             </div>
+            {t.clearFilters}
             <div className="surface-panel hidden overflow-x-auto md:block">
               <table className="w-full min-w-[760px] text-sm">
                 <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2">Quote No</th>
-                    <th className="px-3 py-2">Date</th>
-                    <th className="px-3 py-2">Client</th>
-                    <th className="px-3 py-2">Subject</th>
-                    <th className="px-3 py-2 text-center">Lines</th>
-                    <th className="px-3 py-2 text-right">Grand total</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">By</th>
+                    <th className="whitespace-nowrap px-3 py-2">Quote No{t.filter("Quote No")}</th>
+                    <th className="whitespace-nowrap px-3 py-2">Date{t.filter("Date")}</th>
+                    <th className="whitespace-nowrap px-3 py-2">Client{t.filter("Client")}</th>
+                    <th className="whitespace-nowrap px-3 py-2">Subject{t.filter("Subject")}</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-center">Lines{t.filter("Lines")}</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right">Grand total{t.filter("Grand total")}</th>
+                    <th className="whitespace-nowrap px-3 py-2">Status{t.filter("Status")}</th>
+                    <th className="whitespace-nowrap px-3 py-2">By{t.filter("By")}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => {
+                  {t.rows.map((r) => {
                     const { className: openClass, ...open } = rowOpen(() => navigate({ to: detailRoute(base), params: { id: String(r.id) } }));
                     return (
                     <tr key={r.id} {...open} className={cn("border-b last:border-0 hover:bg-muted/40", openClass)}>

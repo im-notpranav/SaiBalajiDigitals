@@ -1,5 +1,6 @@
 
-import { ClientName } from "@/components/common/ClientName";
+import { useTableTools } from "@/components/common/TableTools";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -79,6 +80,7 @@ function OrderBlocksPage() {
 
 function ClientSettings() {
   const [q, setQ] = useState("");
+  const short = useShortClient();
   const [show, setShow] = useState<"all" | "on" | "off">("all");
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["order-blocks", "clients"], queryFn: fetchClientBlockSettings });
   const all = data?.clients ?? [];
@@ -86,9 +88,17 @@ function ClientSettings() {
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     return all.filter(
-      (c) => (show === "all" || (show === "on") === c.block_orders) && (!s || `${c.name} ${c.code ?? ""}`.toLowerCase().includes(s)),
+      (c) => (show === "all" || (show === "on") === c.block_orders) && (!s || `${c.name} ${short(c.name)} ${c.code ?? ""}`.toLowerCase().includes(s)),
     );
   }, [all, q, show]);
+  const t = useTableTools(rows, {
+    Client: (c) => c.name,
+    CSM: (c) => c.csmUser?.name ?? "Any CSM",
+    "Block on": (c) => (c.block_orders ? "On" : "Off"),
+    "Open order": { number: (c) => c.pending_block_days, unit: "days" },
+    "Unpaid bill": { number: (c) => c.payment_block_days, unit: "days" },
+    Release: (c) => (c.release ? "Released" : "None"),
+  });
 
   if (isLoading) return <LoadingState />;
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
@@ -126,21 +136,21 @@ function ClientSettings() {
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2">Client</th>
-              <th className="px-3 py-2">Block on</th>
-              <th className="px-3 py-2" title="An order still open this many days after its order date holds the client">Open order, days</th>
-              <th className="px-3 py-2" title="An invoice still unpaid this many days after its invoice date holds the client">Unpaid bill, days</th>
-              <th className="min-w-[15rem] px-3 py-2" title="Let new orders through the hold for a number of orders, until a date, or both">Release</th>
+              <th className="px-3 py-2">Client{t.filter("Client")} CSM{t.filter("CSM")}</th>
+              <th className="px-3 py-2">Block on{t.filter("Block on")}</th>
+              <th className="px-3 py-2" title="An order still open this many days after its order date holds the client">Open order, days{t.filter("Open order")}</th>
+              <th className="px-3 py-2" title="An invoice still unpaid this many days after its invoice date holds the client">Unpaid bill, days{t.filter("Unpaid bill")}</th>
+              <th className="min-w-[15rem] px-3 py-2" title="Let new orders through the hold for a number of orders, until a date, or both">Release{t.filter("Release")}</th>
               <th className="w-16 px-3 py-2"><span className="sr-only">Saved</span></th>
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, 400).map((c) => (
+            {t.rows.slice(0, 400).map((c) => (
               <ClientRow key={c.id} client={c} />
             ))}
           </tbody>
         </table>
-        {rows.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No clients match.</p>}
+        {t.rows.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No clients match.</p>}
       </div>
     </div>
   );

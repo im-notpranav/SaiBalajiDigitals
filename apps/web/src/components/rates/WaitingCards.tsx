@@ -478,7 +478,9 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
   const t = useTableTools(
     rows,
     {
-      When: (r) => format(new Date(r.at), "dd MMM"),
+      When: { date: (r) => r.at },
+      Was: { number: (r) => r.was, unit: "₹" },
+      Now: { number: (r) => r.rate, unit: "₹" },
       Client: (r) => r.client.name,
       "Line item": (r) => r.media,
       By: (r) => r.by ?? "",
@@ -545,8 +547,8 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
                 <th className="px-3 py-2 text-left font-medium">When{t.filter("When")}</th>
                 <th className="px-3 py-2 text-left font-medium">Client{t.filter("Client")}</th>
                 <th className="px-3 py-2 text-left font-medium">Line item{t.filter("Line item")}</th>
-                <th className="px-3 py-2 text-right font-medium">Was</th>
-                <th className="px-3 py-2 text-right font-medium">Now</th>
+                <th className="px-3 py-2 text-right font-medium">Was{t.filter("Was")}</th>
+                <th className="px-3 py-2 text-right font-medium">Now{t.filter("Now")}</th>
                 <th className="px-3 py-2 text-left font-medium">Change</th>
                 <th className="px-3 py-2 text-left font-medium">By{t.filter("By")}</th>
                 <th className="px-3 py-2 text-right font-medium">

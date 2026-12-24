@@ -28,13 +28,15 @@ export function checkCoverage(order: Awaited<ReturnType<typeof currentFinance>>,
     throw new FinanceConflict("A different employee must issue the advance invoice.");
 }
 
-export async function checkReversal(tx: Prisma.TransactionClient, orderId: number, storeId: number, automatic = false) {
+export async function checkReversal(tx: Prisma.TransactionClient, orderId: number, storeId: number, automatic = false, itemId: number | null = null) {
   await lockFinance(tx, orderId);
   const order = await currentFinance(tx, orderId);
   const store = order.stores.find(s => s.id === storeId);
   if (!store || store.invoice_id != null || order.status === "Completed" || (automatic && !store.installed_auto))
     throw new FinanceConflict("This installation cannot be reversed. Check the store and its bills.");
   store.installed_at = null;
+  // One line taken back leaves the store's other installed lines counted.
+  for (const i of order.items) if (i.order_store_id === storeId && (!itemId || i.id === itemId)) i.installed_at = null;
   checkCoverage(order);
 }
 

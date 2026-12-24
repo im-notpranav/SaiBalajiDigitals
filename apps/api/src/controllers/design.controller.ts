@@ -64,7 +64,7 @@ export const getDesignerDashboard = async (req: Request, res: Response) => {
       prisma.order.count({ where: { AND: [active, { design_path: { not: null } }] } }),
       prisma.order.count({ where: { design_set_at: { gte: today }, design_path: { not: null } } }),
       prisma.order.count({ where: { design_set_at: { gte: month }, design_path: { not: null } } }),
-      prisma.order.findMany({ where: { AND: [active, { design_path: null }] }, select: pick, orderBy: [{ created_at: "asc" }], take: 100 }),
+      prisma.order.findMany({ where: { AND: [active, { design_path: null }] }, select: pick, orderBy: [{ created_at: "desc" }], take: 300 }),
       prisma.order.findMany({ where: { design_path: { not: null } }, select: pick, orderBy: [{ design_set_at: "desc" }], take: 10 }),
     ]);
     const flat = ({ _count, ...o }: (typeof waiting)[number]) => ({ ...o, store_count: _count.stores, item_count: _count.items });

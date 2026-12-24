@@ -788,6 +788,48 @@ export const paymentCloseSchema = z.object({
   balance_note: z.string().trim().max(500).optional().nullable(),
 });
 
+const moneyKey = z.string().trim().min(8).max(100);
+const reference = z.preprocess(
+  (v) => (typeof v === "string" && !v.trim() ? null : v),
+  z.string().trim().min(4, "Enter the full UTR or bank reference, or leave it blank").max(64).optional().nullable(),
+);
+
+/** More money sent on a request already paid (owner, 2026-12-24). */
+export const paymentExtraSchema = z.object({
+  amount: rupees,
+  bank_id: z.number({ required_error: "Pick the bank this is paid from.", invalid_type_error: "Pick the bank this is paid from." }).int().positive(),
+  payment_reference: reference,
+  note: z.string({ required_error: "Say why more is being paid." }).trim().min(3, "Say why more is being paid.").max(500),
+  idempotency_key: moneyKey,
+});
+
+/** Money the person paid sent back (owner, 2026-12-24). */
+export const paymentReturnSchema = z.object({
+  amount: rupees,
+  bank_id: z.number({ required_error: "Pick the bank it came into.", invalid_type_error: "Pick the bank it came into." }).int().positive(),
+  payment_reference: reference,
+  note: z.string().trim().max(500).optional().nullable(),
+  idempotency_key: moneyKey,
+});
+
+const bankMoney = z.number({ invalid_type_error: "Enter the amount" }).finite().transform((n) => Math.round(n * 100) / 100);
+
+/** What is in each bank now, typed in by Cost Control. An overdrawn account is below zero. */
+export const bankBalancesSchema = z.object({
+  balances: z
+    .array(z.object({ bank_id: z.number().int().positive(), balance: bankMoney.refine((n) => Math.abs(n) <= 99_999_999_999, "That amount is too large") }))
+    .min(1, "Enter at least one balance.")
+    .max(100)
+    .refine((rows) => new Set(rows.map((r) => r.bank_id)).size === rows.length, "Each bank can be entered once."),
+});
+
+/** Money that came into a bank, added to its balance. */
+export const bankMoneyInSchema = z.object({
+  amount: bankMoney.refine((n) => n > 0, "Enter the amount that came in").refine((n) => n <= 99_999_999_999, "That amount is too large"),
+  note: z.string().trim().max(500).optional().nullable(),
+  idempotency_key: moneyKey,
+});
+
 /** A company bank account payments are made from. */
 export const bankSchema = z.object({
   account_name: z.string().trim().min(2, "Enter the account name").max(120),
@@ -806,6 +848,8 @@ export const paymentResubmitSchema = z.object({
 export const paymentMarkPaidSchema = z.object({
   /** Defaults to the amount asked for. */
   paid_amount: rupees.optional().nullable(),
+  /** The bank picked at approval, unless the money went from another one. */
+  bank_id: z.number().int().positive().optional().nullable(),
   /** Optional; blank means none was given. */
   payment_reference: z.preprocess(
     (v) => (typeof v === "string" && !v.trim() ? null : v),

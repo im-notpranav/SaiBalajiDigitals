@@ -68,8 +68,8 @@ router.get("/:id/notes", getOrderNotes);
 router.post("/:id/notes", addOrderNote);
 // Order data (amounts, clients, invoices) is for OMS roles only. Field staff and the Cost
 // Control Manager get the order details they need through their own portals.
-// The Cost Control Manager may open one order from a payment request, to read it without
-// order amounts (owner, 2026-12-22). Everyone else falls through to the routes below.
+// The Cost Control Manager may open one order from a payment request, with what
+// each line is worth but no client bill or payment (owner, 2026-12-24). Everyone else falls through to the routes below.
 router.get("/:id(\\d+)", (req, res, next) => (req.user!.role === "COST_CONTROL_MANAGER" ? getOrder(req, res) : next()));
 // The Designer reads every order without its money and sets only where its design files are.
 router.get("/", (req, res, next) => (req.user!.role === "DESIGNER" ? getOrders(req, res) : next()));

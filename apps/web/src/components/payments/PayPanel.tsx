@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiErrorMessage } from "@/api/allocation";
 import { formatRupees, payeeName, paymentAction, type PaymentRequest } from "@/api/payments";
+import { BankSelect } from "./Banks";
 import { PayToField, UPI_METHOD_LABELS, payeeText, readPayTo } from "./PaymentBits";
 
 /**
@@ -19,6 +20,7 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
   const [amount, setAmount] = useState(String(r.amount));
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [bank, setBank] = useState<number | null>(r.bank?.id ?? null);
   const [error, setError] = useState<string | null>(null);
   const paid = Number(amount);
   const short = Number.isFinite(paid) && paid > 0 && paid < r.amount - 0.005;
@@ -31,6 +33,7 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
         description: res.request.status === "CLOSED" ? "The request is complete." : "It closes once the bill and expenses are in.",
       });
       qc.invalidateQueries({ queryKey: ["payment-requests"] });
+      qc.invalidateQueries({ queryKey: ["banks"] });
       onPaid();
     },
     onError: (err) => setError(apiErrorMessage(err, "Could not mark it paid")),
@@ -49,14 +52,15 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
     if (reference.trim() && reference.trim().length < 4) return setError("Enter the full UTR or bank reference, or leave it blank.");
     if (needsNote && !note.trim())
       return setError(short ? `Say why ${formatRupees(r.amount - paid)} less than asked is being paid.` : "Give a reason for covering Cost Control.");
-    run.mutate({ ...to, paid_amount: paid, payment_reference: reference.trim() || null, note: note.trim() || null });
+    if (!bank) return setError("Pick the bank this is paid from.");
+    run.mutate({ ...to, bank_id: bank, paid_amount: paid, payment_reference: reference.trim() || null, note: note.trim() || null });
   };
 
   return (
     <section className="grid gap-3 rounded-xl border-2 border-primary/40 bg-primary/5 p-3 sm:p-4" aria-label="Pay">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">Pay {payeeName(r)}{r.bank ? ` from ${r.bank.short_name}` : ""}</div>
+          <div className="text-xs text-muted-foreground">Pay {payeeName(r)}</div>
           {r.upi_id && <div className="break-all font-mono text-xl font-bold tabular-nums">{payeeText(r)}</div>}
         </div>
         {r.upi_id && (
@@ -85,6 +89,10 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
           </Label>
           <Input id="pay-ref" value={reference} maxLength={64} onChange={(e) => setReference(e.target.value)} />
         </div>
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="pay-bank">Pay From</Label>
+        <BankSelect id="pay-bank" value={bank} onChange={setBank} paying={Number.isFinite(paid) ? paid : 0} />
       </div>
       {needsNote && (
         <div className="grid gap-1.5">

@@ -45,19 +45,71 @@ export function PrintingTab({ data, orderLink }: TabProps) {
           rowLink={linkOf(orderLink)}
           columns={[
             { key: "no", label: "#", align: "right" },
-            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date), filterText: (r) => slashDay(r.date) },
+            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date) },
             { key: "client_short", label: "Customer Name", render: (r) => <ClientName name={r.client} /> },
             { key: "order_no", label: "Order No", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
             { key: "line_item", label: "Media Name" },
             { key: "width", label: "Size (W)", align: "right" },
             { key: "height", label: "Size (H)", align: "right" },
             { key: "qty", label: "Qty", align: "right" },
-            { key: "sft", label: "SFT", align: "right", className: "bg-amber-100/70 font-semibold dark:bg-amber-500/10", render: (r) => Number(r.sft).toFixed(1), filterText: (r) => Number(r.sft).toFixed(1) },
+            { key: "sft", label: "SFT", align: "right", className: "bg-amber-100/70 font-semibold dark:bg-amber-500/10", render: (r) => Number(r.sft).toFixed(1) },
             { key: "machine", label: "Print", render: (r) => r.machine ?? "—" },
             { key: "operators", label: "Printed By", render: (r) => r.operators || "—" },
           ]}
         />
       </Panel>
+    </div>
+  );
+}
+
+/** Printed again (Reprint) or for show (Sample): what it cost in SFT and selling amount (owner, 2026-12-24). */
+export function WastageTab({ data, orderLink }: TabProps) {
+  const t = data.totals;
+  const bars = (rows: any[]) => rows.map((r) => ({ label: r.name, value: r.sft, sub: `${r.lines} ${r.lines === 1 ? "line" : "lines"} · ${fmt.inr(r.amount)}` }));
+  const sft = (v: number) => `${fmt.n(v)} SFT`;
+  const table = (rows: any[], empty: string) => (
+    <DataTable
+      rows={rows}
+      limit={50}
+      tone="blue"
+      empty={empty}
+      rowLink={linkOf(orderLink)}
+      columns={[
+        { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date) },
+        { key: "order_no", label: "Order No", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
+        { key: "client_short", label: "Customer Name", render: (r) => <ClientName name={r.client} /> },
+        { key: "csm", label: "CSM", className: "whitespace-nowrap" },
+        { key: "reason", label: "Reason", render: (r) => <Pill tone="bad">{r.reason}</Pill> },
+        { key: "note", label: "Remarks", render: (r) => r.note || "—" },
+        { key: "media", label: "Media Name" },
+        { key: "machine", label: "Machine", className: "whitespace-nowrap" },
+        { key: "qty", label: "Qty", align: "right" },
+        { key: "sft", label: "SFT", align: "right", render: (r) => Number(r.sft).toFixed(1) },
+        { key: "amount", label: "Selling Amount", align: "right", render: (r) => fmt.inr(r.amount) },
+      ]}
+    />
+  );
+  return (
+    <div className="space-y-4">
+      <StatGrid
+        items={[
+          { label: "Wasted", value: sft(t.sft), hint: "Approved Reprint and Sample lines", accent: "orange" },
+          { label: "Selling amount", value: fmt.inr(t.amount), hint: "What those lines would have sold for", accent: "orange" },
+          { label: "Lines", value: fmt.n(t.lines), accent: "info" },
+          { label: "Waiting for approval", value: fmt.n(t.waiting.lines), hint: `${sft(t.waiting.sft)}, not counted`, accent: "warning" },
+        ]}
+      />
+      <Panel title="Wastage by month" description="Selling amount of the approved lines.">
+        <TrendChart data={data.by_month} money series={[{ key: "amount", label: "Selling amount", color: COLORS.orange }]} />
+      </Panel>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="By reason"><BarList rows={bars(data.by_reason)} format={sft} color={COLORS.orange} empty="No wastage in this range." /></Panel>
+        <Panel title="By machine"><BarList rows={bars(data.by_machine)} format={sft} color={COLORS.info} empty="No wastage in this range." /></Panel>
+        <Panel title="By media"><BarList rows={bars(data.by_media.slice(0, 12))} format={sft} color={COLORS.info} empty="No wastage in this range." /></Panel>
+        <Panel title="By CSM"><BarList rows={bars(data.by_csm.slice(0, 12))} format={sft} color={COLORS.orange} empty="No wastage in this range." /></Panel>
+      </div>
+      <Panel title="Wasted lines" description="Click a row to open the order.">{table(data.rows, "No approved Reprint or Sample line in this range.")}</Panel>
+      {data.waiting.length > 0 && <Panel title="Waiting for approval" description="Not counted above until the Admin approves.">{table(data.waiting, "")}</Panel>}
     </div>
   );
 }
@@ -92,7 +144,7 @@ export function LossTab({ data, orderLink }: TabProps) {
           empty="No order is marked as loss in this range."
           rowLink={linkOf(orderLink)}
           columns={[
-            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date), filterText: (r) => slashDay(r.date) },
+            { key: "date", label: "Date", className: "whitespace-nowrap", render: (r) => slashDay(r.date) },
             { key: "order_no", label: "Order No", className: "whitespace-nowrap font-mono text-xs font-semibold text-primary" },
             { key: "client_short", label: "Customer Name", render: (r) => <ClientName name={r.client} /> },
             { key: "csm", label: "CSM", className: "whitespace-nowrap" },

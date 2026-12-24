@@ -2,6 +2,8 @@ import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
+import { payeeName } from "../utils/payment-payees";
+import { shortNames } from "../utils/client-short-names";
 import { prisma } from "../utils/prisma";
 import { fyRangeQuery } from "../utils/fy";
 import { serializeDecimals } from "../utils/serialize";
@@ -15,7 +17,7 @@ import {
 import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
-import { delayReport, lossReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
+import { delayReport, lossReport, wastageReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
 import {
   RangeError400,
   ageBucket,
@@ -251,7 +253,7 @@ async function ordersReport(r: ReportRange, f: Filters): Promise<Built> {
       created_at: o.created_at,
       days: calendarDays(o.created_at),
     }))
-    .sort((a, b) => b.days - a.days);
+    .sort((a, b) => a.days - b.days);
 
   const data = {
     kpis,
@@ -446,7 +448,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
       days: calendarDays(s.installed_at!),
       value: computeTotals(s.items, s.adjustments).total_amount,
     }))
-    .sort((a, b) => b.days - a.days);
+    .sort((a, b) => a.days - b.days);
 
   const shortBilled = pendingOrders
     .map((o) => {
@@ -1177,6 +1179,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
     },
     include: {
       requester: { select: { id: true, name: true, role: true } },
+      payee: { select: { id: true, name: true, role: true } },
       order: { select: { id: true, order_no: true, client_name: true } },
     },
   });
@@ -1209,10 +1212,14 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
     if (x) x.paid = round2(x.paid + paidValue(p));
   }
 
-  const people = new Map<number, { user_id: number; name: string; role: string; requests: number; requested: number; paid: number }>();
+  // By the person the money went to, not the CSM who asked for them (owner, 2026-12-24).
+  const people = new Map<string, { key: string; name: string; role: string | null; requests: number; requested: number; paid: number }>();
   const person = (p: Req) => {
-    const x = people.get(p.requested_by) ?? { user_id: p.requested_by, name: p.requester.name, role: p.requester.role, requests: 0, requested: 0, paid: 0 };
-    people.set(p.requested_by, x);
+    const name = payeeName(p);
+    const typed = !p.payee && !!p.payee_name;
+    const key = typed ? `name:${name.trim().toLowerCase()}` : String(p.payee?.id ?? p.requested_by);
+    const x = people.get(key) ?? { key, name, role: typed ? null : (p.payee ?? p.requester).role, requests: 0, requested: 0, paid: 0 };
+    people.set(key, x);
     return x;
   };
   for (const p of created) {
@@ -1253,13 +1260,14 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
       order_id: p.order_id,
       order_no: p.order.order_no,
       client_name: p.order.client_name,
+      payee: payeeName(p),
       requester: p.requester.name,
       category: p.category ?? "—",
       amount: num(p.amount),
       status: p.status,
       days: calendarDays(p.status_changed_at),
     }))
-    .sort((a, b) => b.days - a.days);
+    .sort((a, b) => a.days - b.days);
 
   const kpis = {
     requests: created.length,
@@ -1311,7 +1319,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
     },
     {
       name: "People",
-      rows: peopleRows.map((p) => ({ Name: p.name, Role: p.role, Requests: p.requests, "Requested (₹)": p.requested, "Paid (₹)": p.paid })),
+      rows: peopleRows.map((p) => ({ "Paid to": p.name, Role: p.role ?? "Not a user", Requests: p.requests, "Requested (₹)": p.requested, "Paid (₹)": p.paid })),
     },
     {
       name: "Orders",
@@ -1329,7 +1337,8 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
       rows: openRows.map((p) => ({
         Order: p.order_no,
         Client: p.client_name,
-        Requester: p.requester,
+        "Pay to": p.payee,
+        "Asked by": p.requester,
         "Details for Expenses": expenseLabel(p.category),
         "Amount (₹)": p.amount,
         Status: p.status,
@@ -1637,6 +1646,7 @@ export const REPORT_TABS: Record<string, { roles: Role[]; build: Builder }> = {
   printing: { roles: ["ADMIN", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION"], build: printingReport },
   // Loss amounts are money, so not for the Production Manager.
   loss: { roles: ["ADMIN"], build: lossReport },
+  wastage: { roles: ["ADMIN"], build: wastageReport },
   turnover: { roles: ["ADMIN", "ACCOUNTS"], build: turnoverReport },
   delay: { roles: ["ADMIN", "OPERATION_MANAGER"], build: delayReport },
 };
@@ -1729,8 +1739,15 @@ export const exportReport = async (req: Request, res: Response) => {
     const built = await run(req, res);
     if (!built) return;
     const wb = xlsx.utils.book_new();
+    const short = await shortNames();
+    // The Master Library's own list keeps full names; every other sheet reads as the screen does.
+    const named = (row: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(row).map(([k, v]) => [k, typeof v === "string" && (k === "Client" || k === "client_name" || (k === "Value" && row.Figure === "Client")) ? short(v) : v]),
+      );
     for (const s of built.sheets) {
-      const rows = serializeDecimals(s.rows) as Record<string, unknown>[];
+      const plain = serializeDecimals(s.rows) as Record<string, unknown>[];
+      const rows = req.params.tab === "masters" ? plain : plain.map(named);
       const sheet = rows.length ? xlsx.utils.json_to_sheet(rows) : xlsx.utils.aoa_to_sheet([["Nothing in this range."]]);
       if (rows.length) {
         sheet["!cols"] = Object.keys(rows[0]!).map((k) => ({

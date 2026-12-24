@@ -24,6 +24,7 @@ import { givenLines } from "@/lib/order-stage";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
+import { OrderBillAsk, OrderBills } from "@/components/billing/BillRequests";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { Link } from "@tanstack/react-router";
 import { StoreCards } from "./StoreCards";
@@ -795,6 +796,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         onSend={handleSendBack}
       />
 
+      {(userRole === "CSM" || isAdmin) && <OrderBillAsk order={order} />}
+      {hasFinancials && (userRole === "CSM" || isAdmin || userRole === "ACCOUNTS") && <OrderBills order={order} />}
       {hasFinancials && <OrderBillingPanel order={order} userRole={userRole} />}
 
       {related}

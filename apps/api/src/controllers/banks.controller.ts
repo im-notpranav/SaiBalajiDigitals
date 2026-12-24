@@ -1,8 +1,12 @@
 import { Request, Response } from "express";
 import { Prisma, type BankAccount } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { bankSchema, paymentNoteSchema } from "../utils/validators";
+import { bankBalancesSchema, bankMoneyInSchema, bankSchema, paymentNoteSchema } from "../utils/validators";
+import { payeeName } from "../utils/payment-payees";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { moveMoney, setBalance } from "../utils/bank-ledger";
+import { istDayStart } from "../services/payment-reminders";
+import { tellAdminBalances } from "../services/bank-reminders";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 
 /**
@@ -30,8 +34,18 @@ function failed(res: Response, err: unknown) {
   return res.status(500).json({ message: "Internal server error" });
 }
 
-type Row = BankAccount & { creator?: { id: number; name: string } | null };
-const short = (b: Row) => ({ id: b.id, short_name: b.short_name, status: b.status, reject_reason: b.reject_reason });
+type Row = BankAccount & { creator?: { id: number; name: string } | null; balanceSetter?: { id: number; name: string } | null };
+const short = (b: Row) => ({
+  id: b.id,
+  short_name: b.short_name,
+  status: b.status,
+  reject_reason: b.reject_reason,
+  /** Empty until somebody enters it the first time. */
+  balance: b.balance == null ? null : Number(b.balance),
+  balance_set_at: b.balance_set_at,
+  balance_set_by: b.balanceSetter ?? null,
+  updated_today: !!b.balance_set_at && b.balance_set_at >= istDayStart(new Date()),
+});
 const full = (b: Row) => ({
   ...short(b),
   account_name: b.account_name,
@@ -41,7 +55,7 @@ const full = (b: Row) => ({
   created_at: b.created_at,
   created_by: b.creator ?? null,
 });
-const include = { creator: { select: { id: true, name: true } } };
+const include = { creator: { select: { id: true, name: true } }, balanceSetter: { select: { id: true, name: true } } };
 
 /** GET /api/banks — the Admin side gets every bank in full; Cost Control gets short names. */
 export const listBanks = async (req: Request, res: Response) => {
@@ -90,6 +104,87 @@ export const updateBank = async (req: Request, res: Response) => {
     );
     if (!bank) return res.status(404).json({ message: "Bank not found" });
     return res.json({ bank: full(bank) });
+  } catch (err) {
+    return failed(res, err);
+  }
+};
+
+/** PUT /api/banks/balances {balances: [{bank_id, balance}]}: what is in each bank now, all or none. */
+export const setBalances = async (req: Request, res: Response) => {
+  try {
+    const parsed = bankBalancesSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    const actor = req.user!;
+    // Locked in one order, so two people saving at once wait for each other instead of deadlocking.
+    const rows = [...parsed.data.balances].sort((a, b) => a.bank_id - b.bank_id);
+    const saved = await asUser(actor.id, async (tx) => {
+      const live = await tx.bankAccount.count({ where: { id: { in: rows.map((r) => r.bank_id) }, status: "ACTIVE" } });
+      if (live !== rows.length) return false;
+      for (const r of rows) await setBalance(tx, { bankId: r.bank_id, balance: r.balance, userId: actor.id });
+      return true;
+    });
+    if (!saved) return res.status(409).json({ message: "One of these banks is not in use. Reload and try again." });
+    await tellAdminBalances(actor.id).catch((err) => console.error("Bank balance notice failed:", err?.message ?? err));
+    return listBanks(req, res);
+  } catch (err) {
+    return failed(res, err);
+  }
+};
+
+/** POST /api/banks/:id/money-in {amount, note?, idempotency_key}: adds what came in. */
+export const addMoneyIn = async (req: Request, res: Response) => {
+  try {
+    const id = idOf(req);
+    if (!id) return res.status(400).json({ message: "Invalid id" });
+    const parsed = bankMoneyInSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    const { amount, note, idempotency_key: key } = parsed.data;
+    const outcome = await asUser(req.user!.id, async (tx) => {
+      // The lock makes a repeated click wait, and then find the first one's entry.
+      const [bank] = await tx.$queryRaw<{ status: string; balance: unknown }[]>`SELECT status::text, balance FROM "BankAccount" WHERE id = ${id} FOR UPDATE`;
+      if (!bank || bank.status !== "ACTIVE") return "gone";
+      if (await tx.bankEntry.findUnique({ where: { idempotency_key: key }, select: { id: true } })) return "ok";
+      if (bank.balance == null) return "unset";
+      await moveMoney(tx, { bankId: id, kind: "MONEY_IN", amount, note: note || null, userId: req.user!.id, key });
+      return "ok";
+    });
+    if (outcome === "gone") return res.status(409).json({ message: "That bank is not in use." });
+    if (outcome === "unset") return res.status(409).json({ message: "Enter this bank's balance first." });
+    return listBanks(req, res);
+  } catch (err) {
+    return failed(res, err);
+  }
+};
+
+/** GET /api/banks/:id/entries?before=<id>: the bank's history, newest first, 50 at a time. */
+export const listBankEntries = async (req: Request, res: Response) => {
+  try {
+    const id = idOf(req);
+    if (!id) return res.status(400).json({ message: "Invalid id" });
+    const before = Number(req.query.before);
+    const rows = await prisma.bankEntry.findMany({
+      where: { bank_id: id, ...(Number.isInteger(before) && before > 0 ? { id: { lt: before } } : {}) },
+      include: {
+        creator: { select: { id: true, name: true } },
+        request: { select: { id: true, order: { select: { order_no: true } }, requester: { select: { name: true } }, payee: { select: { name: true } }, payee_name: true } },
+      },
+      orderBy: { id: "desc" },
+      take: 51,
+    });
+    return res.json({
+      entries: rows.slice(0, 50).map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        amount: Number(e.amount),
+        balance_after: e.balance_after == null ? null : Number(e.balance_after),
+        reference: e.reference,
+        note: e.note,
+        by: e.creator,
+        created_at: e.created_at,
+        request: e.request && { id: e.request.id, order_no: e.request.order.order_no, person: payeeName(e.request) },
+      })),
+      more: rows.length > 50,
+    });
   } catch (err) {
     return failed(res, err);
   }

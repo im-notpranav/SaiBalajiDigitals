@@ -69,10 +69,10 @@ function ProdManagerDashboard() {
     order: (i) => i.order_no,
     client: (i) => short(i.client_name),
     media: (i) => [i.media, ...(i.is_flagged ? ["On hold"] : [])],
-    sft: (i) => i.total_sft.toFixed(2),
+    sft: { number: (i) => i.total_sft },
     machine: (i) => i.machine ?? "None",
     who: (i) => (i.assigned_to.length ? i.assigned_to.map((a) => a.name) : "In queue"),
-    days: (i) => `${i.days_since_assigned} ${i.days_since_assigned === 1 ? "day" : "days"}`,
+    days: { number: (i) => i.days_since_assigned, unit: "days" },
   });
   const pending = cols.filtered;
 

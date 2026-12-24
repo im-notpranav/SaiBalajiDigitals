@@ -12,7 +12,7 @@ import {
   getFollowUps,
   createFollowUp,
 } from "@/api/orders";
-import { askForBills } from "@/api/accounts";
+import { BillRequestDialog, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -78,17 +78,9 @@ function OrderDetailAccountant() {
     queryClient.invalidateQueries({ queryKey: ["orders"] });
   };
 
-  const askMutation = useMutation({
-    mutationFn: () => askForBills([Number(id)]),
-    onSuccess: (res) => {
-      refetchAll();
-      queryClient.invalidateQueries({ queryKey: ["bill-requests"] });
-      if (res.asked) toast.success("Bill requested from the CSM");
-      else if (res.reminded) toast.success("CSM reminded");
-      else toast.info("No request sent", { description: res.skipped_recent ? "Reminded in the last hour." : "Nothing can be billed now." });
-    },
-    onError: (err: any) => toast.error("Could not send the request", { description: friendlyError(err) }),
-  });
+  const remind = useRemindCsms(refetchAll);
+  const [making, setMaking] = useState(false);
+  const request = useBillRequests("open", !!(data?.order as any)?.bill_request).data?.requests.find((r) => r.order_id === Number(id));
 
   const editBillingMutation = useMutation({
     mutationFn: ({ invoiceId, payload }: { invoiceId: number; payload: any }) =>
@@ -279,27 +271,26 @@ function OrderDetailAccountant() {
               </div>
             )}
 
-            {/* The CSM sends the bill (owner, 2026-12-22). */}
-            {canInvoice && order.csm_active && (
+            {/* The CSM asks for the bill, Accounts makes it (owner, 2026-12-24). */}
+            {canInvoice && (order.bill_request || order.csm_active) && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
                 <div>
                   <h3 className="flex items-center gap-2 text-lg font-semibold">
-                    <Receipt className="h-5 w-5 text-primary" /> {order.bill_request?.status === "SUBMITTED" ? "Bill sent by the CSM" : order.bill_request ? "Waiting for the CSM's bill" : "Bill needed"}
+                    <Receipt className="h-5 w-5 text-primary" /> {order.bill_request ? "Bill requested" : "Bill not requested yet"}
                   </h3>
                   <p className="mt-1 text-sm text-muted-foreground">{inr(installedLeft)} can be billed now.</p>
                 </div>
-                {order.bill_request?.status === "SUBMITTED" ? (
-                  <Button asChild><Link to="/accountant/billing" search={{ view: "submitted" }}>Check and confirm</Link></Button>
+                {order.bill_request ? (
+                  <Button disabled={!request} onClick={() => setMaking(true)}>Make Bill</Button>
                 ) : (
-                  <Button variant={order.bill_request ? "outline" : "default"} disabled={askMutation.isPending} onClick={() => askMutation.mutate()}>
-                    {order.bill_request ? "Remind the CSM" : "Request bill"}
-                  </Button>
+                  <Button variant="outline" disabled={remind.isPending} onClick={() => remind.mutate([Number(id)])}>Remind the CSM</Button>
                 )}
               </div>
             )}
+            {making && request && <BillRequestDialog request={request} as="accounts" onClose={() => setMaking(false)} />}
 
             {/* No active CSM to ask: the accountant raises the bill over a set of stores. */}
-            {canInvoice && !order.csm_active && (
+            {canInvoice && !order.csm_active && !order.bill_request && (
               <div className="rounded-xl border bg-card p-4">
                 <h3 className="mb-2 flex items-center gap-2 text-lg font-semibold">
                   <Receipt className="h-5 w-5 text-primary" /> Raise Invoice

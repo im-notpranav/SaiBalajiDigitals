@@ -69,6 +69,17 @@ export async function peopleOnOrders(db: Db, orderIds: number[]): Promise<Map<nu
   return out;
 }
 
+const FIELD: Role[] = ["PASTER", "HELPER", "DRIVER"];
+/** Every active paster, helper and driver: whom a CSM may pay when nobody was assigned in the app. */
+export async function fieldPeople(db: Db, id?: number): Promise<{ id: number; name: string; slot_role: Role }[]> {
+  const rows = await db.user.findMany({
+    where: { ...(id ? { id } : {}), is_active: true, deleted_at: null, OR: [{ role: { in: FIELD } }, { extra_roles: { hasSome: FIELD } }] },
+    select: { id: true, name: true, role: true, extra_roles: true },
+    orderBy: { name: "asc" },
+  });
+  return rows.map((u) => ({ id: u.id, name: u.name, slot_role: [u.role, ...u.extra_roles].find((r) => FIELD.includes(r))! }));
+}
+
 /** The requester and, when someone else is paid, that person: neither may approve or pay it. */
 export const partiesOf = (r: { requested_by: number; payee_id?: number | null }): number[] =>
   r.payee_id && r.payee_id !== r.requested_by ? [r.requested_by, r.payee_id] : [r.requested_by];

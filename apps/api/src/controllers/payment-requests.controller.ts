@@ -1,3 +1,4 @@
+import { clientsByShortName } from "../utils/client-short-names";
 import { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma, type PaymentAttachmentKind, type PaymentRequestStatus, type Role } from "@prisma/client";
@@ -9,6 +10,8 @@ import { queueWhatsApp } from "../services/whatsapp/outbox";
 import type { WaEvent } from "../services/whatsapp/templates";
 import {
   paymentApproveSchema,
+  paymentExtraSchema,
+  paymentReturnSchema,
   paymentCloseSchema,
   paymentExpenseSchema,
   paymentMarkPaidSchema,
@@ -48,7 +51,8 @@ import {
   detectFileType,
   storeFor,
 } from "../utils/payment-files";
-import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders } from "../utils/payment-payees";
+import { moveMoney } from "../utils/bank-ledger";
+import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders, fieldPeople } from "../utils/payment-payees";
 import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
 import { notifyUser as notifyUserNow } from "../services/notifications.service";
 
@@ -106,6 +110,11 @@ const requestInclude = {
   workJob: { select: { id: true, work_details: true, start_date: true, stores: { select: { orderStore: { select: { store_name: true } } } } } },
   // Only the short name is ever shown on a request (owner, 2026-12-22).
   bank: { select: { id: true, short_name: true } },
+  bankEntries: {
+    where: { kind: { in: ["EXTRA", "RETURN"] } },
+    select: { id: true, kind: true, amount: true, reference: true, note: true, created_at: true, bank: { select: { id: true, short_name: true } }, creator: { select: { id: true, name: true } } },
+    orderBy: { id: "asc" },
+  },
   expenseAccepter: { select: { id: true, name: true } },
   requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
   payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
@@ -153,6 +162,8 @@ const standing = <E extends ApprovalEvent>(events: E[]): E[] =>
   events.slice(events.map((e) => e.action === "RESUBMIT" && e.from_status === "REJECTED").lastIndexOf(true) + 1);
 const adminApprovedIn = (events: ApprovalEvent[]) =>
   standing(events).some((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW");
+/** The money has gone out, so more can be sent or some can come back. */
+const MONEY_OUT: PaymentRequestStatus[] = ["PAID", "CLOSED"];
 /** Where a request's expenses stand, for the closing rule. */
 const expenseCtx = (r: { expense_sent_at: Date | null; expense_accepted_at: Date | null }) => ({
   expenseAccepted: !!r.expense_accepted_at,
@@ -185,6 +196,23 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
     order,
     store_names: jobStores.length ? jobStores : stores.map((s) => s.store_name),
     ...(reviewer ? { bank: r.bank } : {}),
+    /** Money sent after the first payment, and money sent back. `paid_amount` already counts both. */
+    money: {
+      first_paid: paidOut == null ? null : Math.round((paidOut - Number(r.extra_amount) + Number(r.returned_amount)) * 100) / 100,
+      extra: Number(r.extra_amount),
+      returned: Number(r.returned_amount),
+      can_record: actsForCcm && MONEY_OUT.includes(r.status),
+      moves: r.bankEntries.map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        amount: Math.abs(Number(e.amount)),
+        reference: e.reference,
+        note: e.note,
+        created_at: e.created_at,
+        by: e.creator,
+        ...(reviewer ? { bank: e.bank } : {}),
+      })),
+    },
     /** Who approved it for payment at Cost Control's stage. */
     approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && e.from_status === "CCM_REVIEW").at(-1)?.actor ?? null,
     expense: {
@@ -266,7 +294,7 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
     db.paymentRequest.groupBy({
       by: ["order_id"],
       where: { order_id: { in: ids }, status: { in: LIVE_PAYMENT_STATUSES } },
-      _sum: { amount: true },
+      _sum: { amount: true, extra_amount: true, returned_amount: true },
       _count: { _all: true },
     }),
     db.paymentRequest.groupBy({
@@ -279,7 +307,8 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
     const a = asked.find((x) => x.order_id === o.id);
     const p = paid.find((x) => x.order_id === o.id);
     const order_value = computeTotals(o.items, o.adjustments).total_amount;
-    const requested = Number(a?._sum.amount ?? 0);
+    // Extra money sent later was asked for too; what came back no longer counts.
+    const requested = Math.round((Number(a?._sum.amount ?? 0) + Number(a?._sum.extra_amount ?? 0) - Number(a?._sum.returned_amount ?? 0)) * 100) / 100;
     out.set(o.id, {
       order_value,
       requested,
@@ -407,6 +436,7 @@ export const orderOptions = async (req: Request, res: Response) => {
         OR: [
           { order_no: { contains: q, mode: "insensitive" } },
           { client_name: { contains: q, mode: "insensitive" } },
+          { client_name: { in: await clientsByShortName(q) } },
         ],
       });
     }
@@ -427,7 +457,9 @@ export const orderOptions = async (req: Request, res: Response) => {
 
     // Who a CSM can ask for, and the number each is paid on (owner, 2026-12-23).
     const people = actor.role === "CSM" ? await peopleOnOrders(prisma, orders.map((o) => o.id)) : new Map();
-    const payTo = await defaultPayTo(prisma, [actor.id, ...[...people.values()].flat().map((p) => p.id)]);
+    // Below the order's own team come all the others in the field (owner, 2026-12-24).
+    const others = actor.role === "CSM" ? await fieldPeople(prisma) : [];
+    const payTo = await defaultPayTo(prisma, [actor.id, ...[...people.values()].flat().map((p) => p.id), ...others.map((p) => p.id)]);
     const options = orders.map((o) => ({
       id: o.id,
       order_no: o.order_no,
@@ -439,7 +471,7 @@ export const orderOptions = async (req: Request, res: Response) => {
     }));
     // Open orders first; newest first within each group.
     options.sort((a, b) => Number(b.eligibility.eligible) - Number(a.eligibility.eligible));
-    return res.json({ orders: options, my_pay_to: payTo.get(actor.id) ?? null });
+    return res.json({ orders: options, my_pay_to: payTo.get(actor.id) ?? null, field_people: others.map((p) => ({ ...p, pay_to: payTo.get(p.id) ?? null })) });
   } catch (err) {
     return sendError(res, err);
   }
@@ -511,8 +543,8 @@ export const createRequest = async (req: Request, res: Response) => {
       const payeeId = forOther ? (body.payee_id ?? null) : null;
       if (payeeId) {
         const person = (await peopleOnOrders(tx, [order.id])).get(order.id)?.find((p) => p.id === payeeId);
-        if (!person) throw new HttpError(400, "That person is not on this order's team. Pick someone on it, or use Other.");
-        jobId ??= person.work_job_id;
+        if (!person && !(await fieldPeople(tx, payeeId)).length) throw new HttpError(400, "Pick an active paster, helper or driver, or use Other.");
+        jobId ??= person?.work_job_id ?? null;
       }
 
       const route = routeFor(body.bill_details_required);
@@ -729,6 +761,7 @@ export const listRequests = async (req: Request, res: Response) => {
           { purpose: { contains: q, mode: "insensitive" } },
           { order: { order_no: { contains: q, mode: "insensitive" } } },
           { order: { client_name: { contains: q, mode: "insensitive" } } },
+          { order: { client_name: { in: await clientsByShortName(q) } } },
           { requester: { name: { contains: q, mode: "insensitive" } } },
           { payee: { name: { contains: q, mode: "insensitive" } } },
           { payee_name: { contains: q, mode: "insensitive" } },
@@ -740,7 +773,8 @@ export const listRequests = async (req: Request, res: Response) => {
       prisma.paymentRequest.findMany({
         where: { AND: and },
         include: requestInclude,
-        orderBy: queue ? { status_changed_at: "asc" } : { created_at: "desc" },
+        // The newest on top, for everyone (owner, 2026-12-24).
+        orderBy: queue ? { status_changed_at: "desc" } : { created_at: "desc" },
         take: 300,
       }),
       prisma.paymentRequest.groupBy({ by: ["status"], where: base, _count: { _all: true }, _sum: { amount: true } }),
@@ -854,10 +888,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       if (!check.ok) throw new HttpError(check.status, check.message);
       if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status)) {
         if (!note?.trim()) throw new HttpError(400, "Give a reason for acting for Cost Control.");
-        const heads = await tx.user.findMany({where:{...withRole("OPERATIONS_HEAD"),is_active:true,deleted_at:null},select:{id:true}});
-        if (heads.length) await tx.notification.createMany({data: heads.map(({id:user_id})=>({
-          user_id, title:"Cost Control fallback", body:`${actor.name} · ${action} · ${r.order.order_no} · ${note}`, kind:"warning",link:`pr/${r.id}`
-        }))});
+        await noteFallback(tx, actor, action, r.order.order_no, note, r.id);
       }
 
       const now = new Date();
@@ -867,8 +898,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       // Cost Control says which account pays before approving (owner, 2026-12-22).
       if (action === "APPROVE" && check.to === "PAYMENT_PENDING") {
         if (!approveBody?.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
-        const bank = await tx.bankAccount.findFirst({ where: { id: approveBody.bank_id, status: "ACTIVE" }, select: { id: true, short_name: true } });
-        if (!bank) throw new HttpError(409, "That bank is not in use. Pick another.");
+        const bank = await activeBank(tx, approveBody.bank_id);
         data.bank_id = bank.id;
         bankName = bank.short_name;
       }
@@ -880,6 +910,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         if (settled) changes.push(`balance ${formatRupees(balance)}: ${settled}`);
       }
       let paid: { amount: number; reference: string | null; shortBy: number; to: string } | undefined;
+      let paidFrom: number | null = null;
 
       if (action === "RESUBMIT" && resubmit) {
         data.returned_from = null;
@@ -919,6 +950,15 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           Object.assign(data, { upi_method: paidBody.upi_method, upi_id: paidBody.upi_id });
           changes.push(`pay to ${payeeLabel(paidBody)}`);
         }
+        // The bank picked at approval pays, unless Cost Control picks another now (owner, 2026-12-24).
+        const bankId = paidBody.bank_id ?? r.bank_id;
+        if (!bankId) throw new HttpError(400, "Pick the bank this is paid from.");
+        if (bankId !== r.bank_id) {
+          const bank = await activeBank(tx, bankId);
+          data.bank_id = bank.id;
+          changes.push(`paid from ${bank.short_name}${r.bank ? ` instead of ${r.bank.short_name}` : ""}`);
+        }
+        paidFrom = bankId;
         const reference = paidBody.payment_reference ?? null;
         paid = { amount, reference, shortBy: shortBy > 0.005 ? shortBy : 0, to: payeeLabel(payTo) };
         Object.assign(data, {
@@ -932,6 +972,8 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
 
       const { count } = await tx.paymentRequest.updateMany({ where: { id, status: r.status }, data });
       if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
+      // After the claim above, so a double click takes the money off the bank once.
+      if (paid && paidFrom) await moveMoney(tx, { bankId: paidFrom, kind: "PAYMENT", amount: -paid.amount, requestId: id, reference: paid.reference, userId: actor.id });
 
       const eventNote = [
         bankName ? `Pay from ${bankName}` : null,
@@ -972,6 +1014,21 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
     return sendError(res, err);
   }
 };
+
+async function activeBank(tx: Prisma.TransactionClient, id: number) {
+  const bank = await tx.bankAccount.findFirst({ where: { id, status: "ACTIVE" }, select: { id: true, short_name: true } });
+  if (!bank) throw new HttpError(409, "That bank is not in use. Pick another.");
+  return bank;
+}
+
+/** Tells the Operations Head that an Admin acted while there is no Cost Control Manager. */
+async function noteFallback(tx: Prisma.TransactionClient, actor: Actor, what: string, orderNo: string, note: string, id: number) {
+  const heads = await tx.user.findMany({ where: { ...withRole("OPERATIONS_HEAD"), is_active: true, deleted_at: null }, select: { id: true } });
+  if (heads.length)
+    await tx.notification.createMany({
+      data: heads.map(({ id: user_id }) => ({ user_id, title: "Cost Control fallback", body: `${actor.name} · ${what} · ${orderNo} · ${note}`, kind: "warning", link: `pr/${id}` })),
+    });
+}
 
 /** Only the note is read from a plain action's body; anything else sent is ignored. */
 const pickNote = (body: unknown) => ({ note: (body as { note?: unknown } | null)?.note ?? null });
@@ -1038,6 +1095,98 @@ export const sendExpense = (req: Request, res: Response) => expenseStep(req, res
 export const acceptExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_ACCEPTED");
 /** POST /:id/expense/return {note} */
 export const returnExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_RETURNED");
+
+/* ------------------------------------------------------------------ extra and returned money */
+
+/**
+ * More money on a request already paid, or money the person sent back (owner, 2026-12-24). Both
+ * are recorded by Cost Control on the same request, move the bank's balance, and change what the
+ * request cost, which is what every report counts.
+ */
+const moneyStep = (kind: "EXTRA" | "RETURN") => async (req: Request, res: Response) => {
+  const extra = kind === "EXTRA";
+  try {
+    const actor = req.user!;
+    const id = parseId(req.params.id);
+    const body = parseBody(extra ? paymentExtraSchema : paymentReturnSchema, req.body);
+    const note = body.note?.trim() || null;
+
+    const updated = await withAudit(actor.id, async (tx) => {
+      // Locked, so two entries at once cannot return more than was paid.
+      await tx.$queryRaw`SELECT id FROM "PaymentRequest" WHERE id = ${id} FOR UPDATE`;
+      const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
+      if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
+      const ccmMissing = await noActiveCcm(tx);
+      if (partiesOf(r).includes(actor.id) || !(actor.role === "COST_CONTROL_MANAGER" || (actor.role === "ADMIN" && ccmMissing))) {
+        throw new HttpError(403, "Only the Cost Control Manager can do that.");
+      }
+      const seen = await tx.bankEntry.findUnique({ where: { idempotency_key: body.idempotency_key }, select: { request_id: true } });
+      if (seen) {
+        if (seen.request_id !== id) throw new HttpError(409, "Reload and try again.");
+        return r;
+      }
+      if (!MONEY_OUT.includes(r.status)) throw new HttpError(409, "This can be recorded once the request is paid.");
+      const cost = Number(r.paid_amount ?? 0);
+      if (!extra && body.amount > cost + 0.005) throw new HttpError(409, `No more than the ${formatRupees(cost)} paid can come back.`);
+      if (ccmMissing && !note) throw new HttpError(400, "Give a reason for acting for Cost Control.");
+
+      const bank = await activeBank(tx, body.bank_id);
+      await moveMoney(tx, {
+        bankId: bank.id, kind, amount: extra ? -body.amount : body.amount, requestId: id,
+        reference: body.payment_reference ?? null, note, userId: actor.id, key: body.idempotency_key,
+      });
+      // More money has to be accounted for as well: its spending is entered and checked again.
+      const reopen = extra && r.bill_details_required;
+      await tx.paymentRequest.update({
+        where: { id },
+        data: {
+          paid_amount: { [extra ? "increment" : "decrement"]: body.amount },
+          [extra ? "extra_amount" : "returned_amount"]: { increment: body.amount },
+          ...(reopen ? { expense_sent_at: null, expense_accepted_at: null, expense_accepted_by: null, balance_note: null } : {}),
+          ...(reopen && r.status === "CLOSED" ? { status: "PAID", status_changed_at: new Date(), closed_at: null, closed_by: null } : {}),
+        },
+      });
+      const amount = formatRupees(body.amount);
+      const to = reopen ? ("PAID" as const) : r.status;
+      await tx.paymentRequestEvent.create({
+        data: {
+          request_id: id, action: extra ? "EXTRA_PAID" : "MONEY_RETURNED", from_status: r.status, to_status: to, actor_id: actor.id, actor_role: actor.role as Role,
+          note: [extra ? `${amount} more paid from ${bank.short_name}` : `${amount} came back into ${bank.short_name}`, body.payment_reference ? `reference ${body.payment_reference}` : null, note].filter(Boolean).join(". "),
+        },
+      });
+      const no = r.order.order_no;
+      const total = formatRupees(Math.round((cost + (extra ? body.amount : -body.amount)) * 100) / 100);
+      await tx.notification.createMany({
+        data: partiesOf(r).map((user_id) => ({
+          user_id,
+          title: extra ? "More money sent" : "Returned money recorded",
+          body: extra ? `${no}: ${amount} more paid to ${payeeLabel(r)}. ${total} in all.${reopen ? " Enter what was spent of it." : ""}` : `${no}: ${amount} came back. ${total} counts as spent on this order.`,
+          kind: "success",
+          link: `pr/${id}`,
+        })),
+      });
+      if (ccmMissing) await noteFallback(tx, actor, extra ? "EXTRA PAYMENT" : "MONEY RETURNED", no, note!, id);
+      // Above the Admin's limit a request starts with the Admin; money added later does not wait,
+      // so the Admin is told instead.
+      const limit = await getSetting("payment_admin_threshold");
+      if (extra && cost + body.amount > limit + 0.005) {
+        const admins = await tx.user.findMany({ where: { ...withRole("ADMIN"), is_active: true, deleted_at: null, id: { not: actor.id } }, select: { id: true } });
+        if (admins.length)
+          await tx.notification.createMany({ data: admins.map((a) => ({ user_id: a.id, title: "More paid on a request", body: `${no}: ${actor.name} paid ${payeeName(r)} ${amount} more, ${total} in all. ${note ?? ""}`.trim(), kind: "info", link: `pr/${id}` })) });
+      }
+      return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
+    });
+    const money = (await orderMoney(prisma, [updated.order_id])).get(updated.order_id);
+    return res.json({ request: serializeRequest(updated, actor, money, await overdueDays(), await noActiveCcm(prisma)) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
+/** POST /:id/extra {amount, bank_id, note, payment_reference?, idempotency_key} */
+export const payExtra = moneyStep("EXTRA");
+/** POST /:id/returned {amount, bank_id, note?, payment_reference?, idempotency_key} */
+export const recordReturn = moneyStep("RETURN");
 
 /* ------------------------------------------------------------------ attachments */
 

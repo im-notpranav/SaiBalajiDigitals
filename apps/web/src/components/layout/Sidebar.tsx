@@ -71,7 +71,7 @@ interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** Shown as the coloured OMS-WAS / GS-WAS mark instead of plain text. */
+  /** Shown as the coloured CRM-WAS / GS-WAS mark instead of plain text. */
   was?: WasKind;
   /** The module the item sits under (admin portal, and the CSM's Work Allocation); items
    *  without one are listed plainly. */
@@ -178,7 +178,7 @@ const DRIVER_NAV: NavItem[] = [
 
 /**
  * The phone tab bar's five items, with shorter labels to share one row. The Weekly Grid is not
- * one of them: it is in the menu, and the OMS-WAS shortcut at its top.
+ * one of them: it is in the menu, and the CRM-WAS shortcut at its top.
  */
 const FIELD_TAB_LABELS: Record<string, string> = {
   "/field/dashboard": "Work",

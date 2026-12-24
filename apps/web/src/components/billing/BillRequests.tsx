@@ -1,26 +1,24 @@
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { addDays, format, formatDistanceToNow } from "date-fns";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { format, formatDistanceToNow } from "date-fns";
 import { useState, type FormEvent } from "react";
-import { BellRing, CalendarClock, FileText, Hourglass, IndianRupee, Loader2, Paperclip, Receipt, Send, X } from "lucide-react";
+import { BellRing, CheckCircle2, FileText, Loader2, Paperclip, ReceiptText, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   cancelBillRequest,
-  confirmBill,
   fetchBillRequests,
+  makeBill,
   openBillFile,
-  promiseBill,
   remindCsms,
-  returnBill,
-  submitBill,
+  requestBill,
   uploadBillFile,
   type BillRequest,
   type BillRequestView,
 } from "@/api/accounts";
+import { fetchToBill, type ToBillRow } from "@/api/billing";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { AgingBadge, ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
-import { KpiCard } from "@/components/kpi/KpiCard";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,201 +30,403 @@ import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
 /**
- * Bills asked of a CSM (owner, 2026-12-22). The accountant asks, the CSM sends the bill with its
- * file, and the accountant confirms it or sends it back. A row opens the request.
+ * Bill requests (owner, 2026-12-24, replacing the flow of 2026-12-22): once one line of an order
+ * is installed its CSM asks for the bill, and the accountant makes it with its number, amount and
+ * file. An order nobody asked about stays on a list the accountant can remind the CSM from.
  */
 
 const TH = "px-4 py-2.5 font-medium text-muted-foreground";
 const day = (iso: string | null) => (iso ? format(new Date(iso), "dd MMM yyyy") : "–");
+const isOpen = (r: BillRequest) => r.status !== "CONFIRMED" && r.status !== "CANCELLED";
 const STATUS: Record<BillRequest["status"], { label: string; cls: string }> = {
-  REQUESTED: { label: "Waiting for CSM", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
-  RETURNED: { label: "Sent back", cls: "border-destructive/30 bg-destructive/10 text-destructive" },
-  SUBMITTED: { label: "To confirm", cls: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400" },
+  REQUESTED: { label: "Requested", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
+  // Left from the flow before 2026-12-24; both are the accountant's to bill.
+  RETURNED: { label: "Requested", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
+  SUBMITTED: { label: "Requested", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
   CONFIRMED: { label: "Billed", cls: "border-success/30 bg-success/10 text-success" },
-  CANCELLED: { label: "Withdrawn", cls: "border-muted bg-muted text-muted-foreground" },
+  CANCELLED: { label: "Not billed", cls: "border-muted bg-muted text-muted-foreground" },
+};
+const refresh = (qc: QueryClient) => {
+  for (const key of ["bill-requests", "billing-to-bill", "billing-bills", "accountant-dashboard", "orders", "order", "order-payments", "payment-orders"])
+    qc.invalidateQueries({ queryKey: [key] });
 };
 
-const lastReminded = (r: BillRequest) => (r.reminded_at ? `${formatDistanceToNow(new Date(r.reminded_at), { addSuffix: true })}${r.remind_count > 1 ? `, ${r.remind_count} times` : ""}` : "Not reminded yet");
+/** "All" once every line is in, else how many of them. */
+export function InstalledLines({ done, of }: { done: number; of: number }) {
+  return done >= of && of > 0 ? <span className="text-success">All installed</span> : <span className="text-info">{done} of {of} lines</span>;
+}
 
-export const useBillRequests = (view: BillRequestView) =>
-  useQuery({ queryKey: ["bill-requests", view], queryFn: () => fetchBillRequests(view) });
+export const useBillRequests = (view: BillRequestView, enabled = true) =>
+  useQuery({ queryKey: ["bill-requests", view], queryFn: () => fetchBillRequests(view), enabled });
+export const toBillQuery = { queryKey: ["billing-to-bill"], queryFn: fetchToBill };
 
-/** Reminds CSMs, one note each, and says what was left out and why. */
+/** Reminds CSMs to ask for their bills, one note each, and says what was left out and why. */
 export function useRemindCsms(onDone?: () => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids?: number[]) => remindCsms(ids),
+    mutationFn: (orderIds?: number[]) => remindCsms(orderIds),
     onSuccess: (res) => {
       const why = [
-        res.skipped_recent ? `${res.skipped_recent} asked or reminded in the last hour` : "",
-        res.promised ? `${res.promised} promised for a later date` : "",
+        res.skipped_recent ? `${res.skipped_recent} reminded in the last hour` : "",
+        res.already_requested ? `${res.already_requested} requested already` : "",
         res.no_csm.length ? `No active CSM: ${res.no_csm.join(", ")}` : "",
       ].filter(Boolean).join(". ") || undefined;
-      if (!res.reminded) toast.info("No reminder sent", { description: why ?? "No CSM owes a bill." });
-      else toast.success(`Reminded ${res.csms} ${res.csms === 1 ? "CSM" : "CSMs"} about ${res.reminded} ${res.reminded === 1 ? "bill" : "bills"}`, { description: why });
-      qc.invalidateQueries({ queryKey: ["bill-requests"] });
+      if (!res.reminded) toast.info("No reminder sent", { description: why ?? "Every bill is requested." });
+      else toast.success(`Reminded ${res.csms} ${res.csms === 1 ? "CSM" : "CSMs"} about ${res.reminded} ${res.reminded === 1 ? "order" : "orders"}`, { description: why });
+      refresh(qc);
       onDone?.();
     },
     onError: (err) => toast.error("Could not send the reminder", { description: friendlyError(err) }),
   });
 }
 
-/** The CSM's own words on when the bill comes. */
-function PromiseNote({ r }: { r: BillRequest }) {
-  if (!r.expected_on) return null;
+/* ------------------------------------------------------------------ the CSM asks */
+
+export function RequestBillDialog({ order, amount, onClose }: { order: { id: number; order_no: string }; amount: number; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState("");
+  const ask = useMutation({
+    mutationFn: () => requestBill(order.id, note.trim() || null),
+    onSuccess: () => {
+      toast.success(`Bill requested for ${order.order_no}`, { description: "Accounts has been told." });
+      refresh(qc);
+      onClose();
+    },
+    onError: (err) => toast.error("Not requested", { description: friendlyError(err) }),
+  });
   return (
-    <div className={cn("whitespace-nowrap text-[11px]", r.promise_missed ? "font-semibold text-destructive" : "text-blue-700 dark:text-blue-400")}>
-      {r.promise_missed ? "Missed " : "Expected "}{day(r.expected_on)}
-    </div>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Request the bill of {order.order_no}</DialogTitle>
+          <DialogDescription>Accounts makes the bill for what is installed so far: {formatCurrency(amount)}. When more is installed, you can ask again.</DialogDescription>
+        </DialogHeader>
+        <label className="space-y-1 text-xs font-medium">
+          Note for Accounts <span className="font-normal text-muted-foreground">(Optional)</span>
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} />
+        </label>
+        <DialogFooter className="gap-2 sm:space-x-0">
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={ask.isPending} onClick={() => ask.mutate()}>
+            {ask.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />} Request Bill
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-/** `csm` narrows the list to one CSM, as opened from the dashboard. */
-export function BillRequestTable({ view, as, csm, onClearCsm }: { view: BillRequestView; as: "csm" | "accounts"; csm?: number; onClearCsm?: () => void }) {
-  const { user } = useAuth();
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  const remind = useRemindCsms(() => setPicked(new Set()));
-  const chase = as === "accounts" && view === "open";
-  const { data, isLoading, error, refetch } = useBillRequests(view);
-  const [openId, setOpenId] = useState<number | null>(null);
-  const scoped = csm ? data?.requests.filter((r) => r.csm_id === csm) : data?.requests;
-  const t = useTableTools(
-    scoped,
-    { Client: (r) => r.client_name, CSM: (r) => r.csm_name, Status: (r) => (r.promise_missed ? "Promise missed" : STATUS[r.status].label) },
-    { more: (r) => `${r.order_no} ${r.invoice_no ?? ""}`, placeholder: "Search order, client, CSM or bill number" },
+interface OrderBillState {
+  id: number;
+  order_no: string;
+  bill_request?: { id: number; created_at: string; asker: { name: string } | null } | null;
+  bill_ask?: { blocker: string | null; amount: number; sent_back: string | null } | null;
+  invoices?: { id: number; invoice_no: string | null; bill_amount: number | string | null; billing_date: string | null; billRequest?: { id: number; file_name: string | null } | null }[];
+}
+
+/** The order's bills, each with its file, for the people who asked for them. */
+export function OrderBills({ order }: { order: OrderBillState }) {
+  const bills = order.invoices ?? [];
+  if (!bills.length) return null;
+  return (
+    <section className="surface-panel p-3 sm:p-4" aria-label="Bills on this order">
+      <h2 className="mb-2 text-sm font-semibold">Bills</h2>
+      <ul className="divide-y text-sm">
+        {bills.map((b) => (
+          <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+            <span className="font-mono font-medium">{b.invoice_no}</span>
+            <span className="font-semibold tabular-nums">{formatCurrency(Number(b.bill_amount ?? 0))}</span>
+            <span className="text-xs text-muted-foreground">{day(b.billing_date)}</span>
+            {b.billRequest?.file_name && (
+              <Button size="sm" variant="outline" className="ml-auto" onClick={() => openBillFile(b.billRequest!.id).catch((err) => toast.error("Couldn't open the bill", { description: friendlyError(err) }))}>
+                <FileText aria-hidden /> Open bill
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
-  if (isLoading) return <LoadingState label="Loading bill requests…" />;
-  if (!data) return <ErrorState title="Couldn't load bill requests" error={error} onRetry={() => refetch()} />;
-  const open = data.requests.find((r) => r.id === openId);
-  const all = scoped ?? [];
-  // Only what is on screen is reminded, so a filter never hides a ticked bill.
-  const chosen = t.rows.filter((r) => picked.has(r.id)).map((r) => r.id);
+}
+
+/** On the order itself: the Request Bill button, or that Accounts already has the request. */
+export function OrderBillAsk({ order }: { order: OrderBillState }) {
+  const [asking, setAsking] = useState(false);
+  const { bill_request: open, bill_ask: ask } = order;
+  if (open)
+    return (
+      <section className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 text-sm sm:p-4" aria-label="Bill request">
+        <ReceiptText className="h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden />
+        <div>
+          <div className="font-semibold">Bill requested</div>
+          <div className="text-xs text-muted-foreground">
+            {open.asker ? `${open.asker.name}, ` : ""}{day(open.created_at)}. Accounts makes it, and it shows here once done.
+          </div>
+        </div>
+      </section>
+    );
+  if (!ask) return null;
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3 text-sm sm:p-4" aria-label="Bill request">
+      <div className="min-w-0">
+        <div className="font-semibold">{ask.blocker ? "Bill" : `${formatCurrency(ask.amount)} is ready to bill`}</div>
+        <div className="text-xs text-muted-foreground">{ask.blocker ?? "Ask Accounts to make the bill for what is installed."}</div>
+        {ask.sent_back && <div className="mt-1 text-xs text-destructive">Accounts sent the last request back: {ask.sent_back}</div>}
+      </div>
+      <Button disabled={!!ask.blocker} title={ask.blocker ?? undefined} onClick={() => setAsking(true)}>
+        <Send aria-hidden /> Request Bill
+      </Button>
+      {asking && <RequestBillDialog order={order} amount={ask.amount} onClose={() => setAsking(false)} />}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ installed, not asked for */
+
+/**
+ * Orders with installed work whose bill nobody has asked for: the CSM requests it from here, and
+ * the accountant reminds the CSMs. `csm` narrows the list to one CSM, as opened from the dashboard.
+ */
+export function NotRequestedTable({ as, csm, onClearCsm, onOpen }: { as: "csm" | "accounts"; csm?: number; onClearCsm?: () => void; onOpen: (orderId: number) => void }) {
+  const accounts = as === "accounts";
+  const { user } = useAuth();
+  const { data, isLoading, error, refetch } = useQuery(toBillQuery);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [asking, setAsking] = useState<ToBillRow | null>(null);
+  const remind = useRemindCsms(() => setPicked(new Set()));
+  const unasked = data?.orders.filter((r) => !r.request_id && (!csm || r.csm_id === csm));
+  const t = useTableTools(
+    unasked,
+    {
+      Order: (r) => r.order_no,
+      CSM: (r) => r.csm_name,
+      Client: (r) => r.client_name,
+      Installed: (r) => (r.lines_installed >= r.line_count ? "All installed" : "Partly installed"),
+      "Order value": { number: (r) => r.order_value, unit: "₹" },
+      Billed: { number: (r) => r.billed, unit: "₹" },
+      "Bill now": { number: (r) => r.can_bill_now, unit: "₹" },
+      "Installed on": { date: (r) => r.waiting_since },
+      Waiting: { number: (r) => r.days_waiting, unit: "days" },
+    },
+    { placeholder: "Search order, client or CSM" },
+  );
+  if (isLoading) return <LoadingState label="Loading orders…" />;
+  if (!data) return <ErrorState title="Couldn't load the orders" error={error} onRetry={() => refetch()} />;
+
+  const remindable = (r: ToBillRow) => !r.cash_review && r.csm_id != null && r.csm_active;
+  const tickable = t.rows.filter(remindable);
+  // Only what is on screen is reminded, so a filter never hides a ticked order.
+  const chosen = tickable.filter((r) => picked.has(r.id)).map((r) => r.id);
+  const everyOne = tickable.length > 0 && chosen.length === tickable.length;
   const toggle = (id: number) =>
     setPicked((cur) => {
       const next = new Set(cur);
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const everyOne = t.rows.length > 0 && chosen.length === t.rows.length;
-  const oldest = all.reduce((m, r) => Math.max(m, r.days_waiting), 0);
-  const cols = as === "csm" || chase ? 6 : 7;
 
   return (
     <div className="space-y-3">
-      {chase && (
-        <div className="grid grid-cols-2 gap-3 pb-3 sm:gap-4 lg:grid-cols-4">
-          <KpiCard label="Bills waiting" value={all.length} icon={Receipt} accent="orange" />
-          <KpiCard label="Money held up" value={formatCurrency(all.reduce((s, r) => s + r.can_bill_now, 0))} icon={IndianRupee} accent="primary" />
-          <KpiCard label="Oldest wait" value={`${oldest} ${oldest === 1 ? "day" : "days"}`} icon={Hourglass} accent="orange" />
-          <KpiCard label="Promises missed" value={all.filter((r) => r.promise_missed).length} icon={CalendarClock} accent="primary" />
-        </div>
-      )}
       <div className="flex flex-wrap items-center gap-2">
         {t.bar}
         {csm && (
           <Button size="sm" variant="outline" onClick={onClearCsm}>
-            Only {all[0]?.csm_name ?? "one CSM"} <X aria-hidden /><span className="sr-only">Show every CSM</span>
+            Only {unasked?.[0]?.csm_name ?? "one CSM"} <X aria-hidden /><span className="sr-only">Show every CSM</span>
           </Button>
         )}
-        {chase && (
+        {accounts && (
           <div className="flex items-center gap-2 sm:ml-auto">
             {chosen.length > 0 && (
               <Button size="sm" variant="outline" disabled={remind.isPending} onClick={() => remind.mutate(chosen)}>
                 <Send aria-hidden /> Remind about {chosen.length} selected
               </Button>
             )}
-            <Button size="sm" disabled={remind.isPending || !data.requests.length} onClick={() => remind.mutate(undefined)}>
+            <Button size="sm" disabled={remind.isPending || !data.orders.some((r) => !r.request_id && remindable(r))} onClick={() => remind.mutate(undefined)}>
               {remind.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <BellRing aria-hidden />} Remind all CSMs
             </Button>
           </div>
         )}
       </div>
       <div className="overflow-hidden rounded-xl border">
-        <ScrollTable label="Bill requests">
+        <ScrollTable label="Orders with no bill requested">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-orange-500/5">
-                {chase && (
+                {accounts && (
                   <th scope="col" className={cn(TH, "w-10")}>
-                    <Checkbox checked={everyOne} onCheckedChange={() => setPicked(everyOne ? new Set() : new Set(t.rows.map((r) => r.id)))} disabled={!t.rows.length} aria-label="Pick every bill shown" />
+                    <Checkbox checked={everyOne} onCheckedChange={() => setPicked(everyOne ? new Set() : new Set(tickable.map((r) => r.id)))} disabled={!tickable.length} aria-label="Pick every order shown" />
                   </th>
                 )}
-                <th scope="col" className={cn(TH, "text-left")}>{chase ? <>Order / CSM {t.filter("CSM")}</> : "Order"}</th>
-                <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-                {as === "accounts" && !chase && <th scope="col" className={cn(TH, "text-left")}>CSM {t.filter("CSM")}</th>}
-                {!chase && <th scope="col" className={cn(TH, "text-left")}>Bill</th>}
-                <th scope="col" className={cn(TH, "text-right")}>Amount</th>
-                <th scope="col" className={cn(TH, "text-right")}>Waiting {chase && t.filter("Status")}</th>
-                {!chase && <th scope="col" className={cn(TH, "text-right")}>Status {t.filter("Status")}</th>}
-                {chase && <th scope="col" className={cn(TH, "text-right")}>Reminder</th>}
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Order{t.filter("Order")}{accounts && <> / CSM{t.filter("CSM")}</>}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Client{t.filter("Client")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Installed{t.filter("Installed")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Order value{t.filter("Order value")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Billed{t.filter("Billed")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Bill now{t.filter("Bill now")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Installed on{t.filter("Installed on")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Waiting{t.filter("Waiting")}</th>
+                <th scope="col" className={cn(TH, "text-right")}><span className="sr-only">Action</span></th>
               </tr>
             </thead>
             <tbody>
               {t.rows.length === 0 && (
                 <tr>
-                  <td colSpan={cols} className="p-8 text-center text-sm text-muted-foreground">
-                    {t.narrowed ? "Nothing matches." : view === "open" ? "No bill is being waited for." : view === "submitted" ? "No bill is waiting to be confirmed." : "Nothing here yet."}
+                  <td colSpan={10} className="p-8 text-center text-sm text-muted-foreground">
+                    {t.narrowed ? "No order matches." : accounts ? "Every installed order has its bill requested." : "Nothing installed is waiting for a bill request."}
                   </td>
                 </tr>
               )}
               {t.rows.map((r) => (
-                <tr key={r.id} data-focus={r.order_id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-orange-500/5`}>
-                  {chase && (
+                <tr key={r.id} data-focus={r.id} {...rowOpen(() => onOpen(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-orange-500/5`}>
+                  {accounts && (
                     <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
-                      <Checkbox checked={picked.has(r.id)} onCheckedChange={() => toggle(r.id)} aria-label={`Pick ${r.order_no} to remind its CSM`} />
+                      {remindable(r) && <Checkbox checked={picked.has(r.id)} onCheckedChange={() => toggle(r.id)} aria-label={`Pick ${r.order_no} to remind its CSM`} />}
                     </td>
                   )}
                   <td className="whitespace-nowrap px-4 py-2.5">
-                    <button type="button" className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      {r.order_no}
-                    </button>
-                    <div className="text-[11px] text-muted-foreground">
-                      {chase && <><span className="font-medium text-foreground">{r.csm_name}</span> · </>}Asked {day(r.created_at)}
-                    </div>
+                    <button type="button" onClick={() => onOpen(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}</button>
+                    {(accounts || r.csm_id !== user?.id) && <div className="text-[11px] text-muted-foreground">{r.csm_name}</div>}
+                    {r.cash_review && <div className="text-xs font-medium text-orange-700 dark:text-orange-400">Reconcile cash</div>}
+                    {!r.cash_review && r.advance_limit > 0 && <div className="text-xs text-primary">Advance limit {formatCurrency(r.advance_limit)}</div>}
                   </td>
-                  <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} />
-                    {as === "csm" && r.csm_id !== user?.id && <div className="text-[11px] text-muted-foreground">For {r.csm_name}</div>}
+                  <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs"><InstalledLines done={r.lines_installed} of={r.line_count} /></td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums text-muted-foreground">{formatCurrency(r.order_value)}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums text-muted-foreground">{r.billed > 0 ? formatCurrency(r.billed) : "–"}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums text-orange-600 dark:text-orange-400">{formatCurrency(r.can_bill_now)}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.waiting_since)}</td>
+                  <td className="px-4 py-2.5 text-right"><AgingBadge days={r.days_waiting} /></td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    {!accounts ? (
+                      !r.cash_review && <Button size="sm" onClick={() => setAsking(r)}>Request Bill</Button>
+                    ) : remindable(r) ? (
+                      <>
+                        <Button size="sm" variant="outline" disabled={remind.isPending} onClick={() => remind.mutate([r.id])} aria-label={`Remind ${r.csm_name} about ${r.order_no}`}>Remind</Button>
+                        {r.reminded_at && <div className="mt-0.5 text-[11px] text-muted-foreground">Reminded {formatDistanceToNow(new Date(r.reminded_at), { addSuffix: true })}</div>}
+                      </>
+                    ) : (
+                      <Button size="sm" variant="outline" onClick={() => onOpen(r.id)}>Open</Button>
+                    )}
                   </td>
-                  {as === "accounts" && !chase && <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>}
-                  {!chase && <td className="px-4 py-2.5 text-xs">{r.invoice_no ?? "–"}</td>}
-                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs font-semibold tabular-nums">{formatCurrency(r.bill_amount ?? r.can_bill_now)}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <AgingBadge days={r.days_waiting} />
-                    {chase && r.status === "RETURNED" && <div className="mt-0.5 text-[11px] font-medium text-destructive">Sent back</div>}
-                    {chase && <PromiseNote r={r} />}
-                  </td>
-                  {!chase && (
-                    <td className="px-4 py-2.5 text-right">
-                      <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[r.status].cls)}>{STATUS[r.status].label}</span>
-                      {view === "open" && <PromiseNote r={r} />}
-                    </td>
-                  )}
-                  {chase && (
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                      <Button size="sm" variant="outline" disabled={remind.isPending} onClick={() => remind.mutate([r.id])} aria-label={`Remind ${r.csm_name} about ${r.order_no}`}>Remind</Button>
-                      <div className="mt-0.5 text-[11px] text-muted-foreground">{lastReminded(r)}</div>
-                    </td>
-                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </ScrollTable>
       </div>
-      {open && <RequestDialog key={open.id} request={open} as={as} onClose={() => setOpenId(null)} />}
+      {asking && <RequestBillDialog order={asking} amount={asking.can_bill_now} onClose={() => setAsking(null)} />}
     </div>
   );
 }
 
-function RequestDialog({ request: r, as, onClose }: { request: BillRequest; as: "csm" | "accounts"; onClose: () => void }) {
+/* ------------------------------------------------------------------ requested */
+
+export function BillRequestTable({ view, as }: { view: BillRequestView; as: "csm" | "accounts" }) {
+  const { user } = useAuth();
+  const accounts = as === "accounts";
+  const making = accounts && view === "open";
+  const { data, isLoading, error, refetch } = useBillRequests(view);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const t = useTableTools(
+    data?.requests,
+    {
+      Order: (r) => r.order_no,
+      CSM: (r) => r.csm_name,
+      Client: (r) => r.client_name,
+      Installed: (r) => (r.lines_installed >= r.line_count ? "All installed" : "Partly installed"),
+      Bill: (r) => r.invoice_no ?? "",
+      Amount: { number: (r) => r.bill_amount ?? r.can_bill_now, unit: "₹" },
+      Requested: { date: (r) => r.created_at },
+      Waiting: { number: (r) => r.days_waiting, unit: "days" },
+      Status: (r) => STATUS[r.status].label,
+    },
+    { more: (r) => r.asked_by ?? "", placeholder: "Search order, client, CSM or bill number" },
+  );
+  if (isLoading) return <LoadingState label="Loading bill requests…" />;
+  if (!data) return <ErrorState title="Couldn't load bill requests" error={error} onRetry={() => refetch()} />;
+  const open = data.requests.find((r) => r.id === openId);
+
+  return (
+    <div className="space-y-3">
+      {t.bar}
+      <div className="overflow-hidden rounded-xl border">
+        <ScrollTable label="Bill requests">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-blue-500/5">
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Order{t.filter("Order")}{accounts && <> / CSM{t.filter("CSM")}</>}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Client{t.filter("Client")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Installed{t.filter("Installed")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>{view === "open" ? "Bill now" : "Bill amount"}{t.filter("Amount")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Requested{t.filter("Requested")}</th>
+                <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>{view === "open" ? "Waiting" : "Took"}{t.filter("Waiting")}</th>
+                {view === "done" && <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Bill{t.filter("Bill")}</th>}
+                {!making && <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Status{t.filter("Status")}</th>}
+                {making && <th scope="col" className={TH}><span className="sr-only">Action</span></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {t.rows.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="p-8 text-center text-sm text-muted-foreground">
+                    {t.narrowed ? "Nothing matches." : view === "done" ? "Nothing here yet." : accounts ? "No bill is requested right now." : "Accounts has no bill request of yours."}
+                  </td>
+                </tr>
+              )}
+              {t.rows.map((r) => (
+                <tr key={r.id} data-focus={r.order_id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-blue-500/5`}>
+                  <td className="whitespace-nowrap px-4 py-2.5">
+                    <button type="button" onClick={() => setOpenId(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}</button>
+                    {(accounts || r.csm_id !== user?.id) && <div className="text-[11px] text-muted-foreground">{r.csm_name}</div>}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs"><InstalledLines done={r.lines_installed} of={r.line_count} /></td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums">{view === "done" && r.bill_amount == null ? "–" : formatCurrency(view === "open" ? r.can_bill_now : r.bill_amount!)}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.created_at)}</td>
+                  <td className="px-4 py-2.5 text-right">{view === "open" ? <AgingBadge days={r.days_waiting} /> : <span className="text-xs tabular-nums">{r.days_waiting}d</span>}</td>
+                  {view === "done" && <td className="px-4 py-2.5 text-xs">{r.invoice?.invoice_no ?? r.invoice_no ?? "–"}</td>}
+                  {!making && (
+                    <td className="px-4 py-2.5 text-right">
+                      <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[r.status].cls)}>{r.status === "CANCELLED" && r.return_reason ? "Sent back" : STATUS[r.status].label}</span>
+                    </td>
+                  )}
+                  {making && <td className="px-4 py-2.5 text-right"><Button size="sm" onClick={() => setOpenId(r.id)}>Make Bill</Button></td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
+      </div>
+      {open && <BillRequestDialog key={open.id} request={open} as={as} onClose={() => setOpenId(null)} />}
+    </div>
+  );
+}
+
+/** The request: Accounts makes its bill or sends it back; the CSM sees where it stands. */
+export function BillRequestDialog({ request: r, as, onClose }: { request: BillRequest; as: "csm" | "accounts"; onClose: () => void }) {
   const qc = useQueryClient();
+  const accounts = as === "accounts";
+  const [reason, setReason] = useState<string | null>(null);
   const done = (message: string) => {
     toast.success(message);
-    for (const key of ["bill-requests", "billing-to-bill", "billing-bills", "accountant-dashboard", "orders", "order", "order-payments"]) qc.invalidateQueries({ queryKey: [key] });
+    refresh(qc);
     onClose();
   };
   const failed = (err: unknown) => toast.error("Not saved", { description: friendlyError(err) });
-  const mayFill = as === "csm" && (r.status === "REQUESTED" || r.status === "RETURNED");
+  const cancel = useMutation({
+    mutationFn: () => cancelBillRequest(r.id, reason?.trim()),
+    onSuccess: () => done(accounts ? "Sent back to the CSM" : "Request withdrawn"),
+    onError: failed,
+  });
+  const names = r.stores.filter((s) => r.store_ids.includes(s.id)).map((s) => s.store_name);
+  const rows: [string, string][] = [
+    ["CSM", r.csm_name],
+    ["Requested", `${day(r.created_at)}${r.asked_by && r.asked_by !== r.csm_name ? ` by ${r.asked_by}` : ""}`],
+    ["Installed", r.lines_installed >= r.line_count ? "All lines" : `${r.lines_installed} of ${r.line_count} lines`],
+    ...(r.status === "CONFIRMED"
+      ? ([["Bill number", r.invoice?.invoice_no ?? r.invoice_no ?? "–"], ["Amount", formatCurrency(r.bill_amount ?? 0)], ["Bill date", day(r.billing_date)], ["Stores", names.join(", ") || "None named"]] as [string, string][])
+      : []),
+  ];
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -234,59 +434,79 @@ function RequestDialog({ request: r, as, onClose }: { request: BillRequest; as: 
         <DialogHeader>
           <DialogTitle>Bill for {r.order_no}</DialogTitle>
           <DialogDescription>
-            <ClientName name={r.client_name} /> · {formatCurrency(r.can_bill_now)} can be billed now, of {formatCurrency(r.order_value)}
+            <ClientName name={r.client_name} />
+            {isOpen(r) && <> · {formatCurrency(r.can_bill_now)} can be billed now, of {formatCurrency(r.order_value)}</>}
           </DialogDescription>
         </DialogHeader>
-        {r.asked_note && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm">{r.asked_by}: {r.asked_note}</p>}
-        {r.return_reason && r.status === "RETURNED" && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">Sent back: {r.return_reason}</p>}
-        {r.expected_on && (r.status === "REQUESTED" || r.status === "RETURNED") && (
-          <p className={cn("rounded-lg px-3 py-2 text-sm", r.promise_missed ? "bg-destructive/10 text-destructive" : "bg-blue-500/10 text-blue-700 dark:text-blue-400")}>
-            {r.promise_missed ? "Was expected" : "Expected"} {day(r.expected_on)}: {r.delay_reason}
-          </p>
+        <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd className="font-medium">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {r.asked_note && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm">{r.asked_by ?? "Note"}: {r.asked_note}</p>}
+        {r.status === "CANCELLED" && r.return_reason && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">Accounts sent it back: {r.return_reason}</p>}
+        {r.file_name && (
+          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => openBillFile(r.id).catch(failed)}>
+            <FileText aria-hidden /> <span className="max-w-72 truncate">{r.file_name}</span>
+          </Button>
         )}
-        {mayFill ? (
-          <>
-            <SendForm r={r} onDone={() => done("Bill sent to Accounts")} onError={failed} />
-            <PromiseForm r={r} onDone={() => done("Accounts has been told")} onError={failed} />
-          </>
-        ) : <Decide r={r} as={as} done={done} failed={failed} />}
+        {isOpen(r) && accounts && reason === null && <BillForm r={r} onDone={(no) => done(`Bill ${no} made for ${r.order_no}`)} onError={failed} onSendBack={() => setReason("")} />}
+        {isOpen(r) && accounts && reason !== null && (
+          <div className="grid gap-3">
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why can it not be billed yet?" aria-label="Why can it not be billed yet?" autoFocus />
+            <DialogFooter className="gap-2 sm:space-x-0">
+              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setReason(null)}>Back</Button>
+              <Button variant="destructive" disabled={cancel.isPending || reason.trim().length < 3} onClick={() => cancel.mutate()}>Send back to CSM</Button>
+            </DialogFooter>
+          </div>
+        )}
+        {isOpen(r) && !accounts && (
+          <DialogFooter>
+            <Button variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate()}>Withdraw request</Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function SendForm({ r, onDone, onError }: { r: BillRequest; onDone: () => void; onError: (e: unknown) => void }) {
+function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: (invoiceNo: string) => void; onError: (e: unknown) => void; onSendBack: () => void }) {
   const today = format(new Date(), "yyyy-MM-dd");
+  // A request from before 2026-12-24 may carry what its CSM had already filled in.
   const [no, setNo] = useState(r.invoice_no ?? "");
-  const [amount, setAmount] = useState(String(r.bill_amount ?? r.can_bill_now));
+  const [amount, setAmount] = useState(String(Math.min(r.bill_amount ?? r.can_bill_now, r.can_bill_now)));
   const [on, setOn] = useState(r.billing_date ? format(new Date(r.billing_date), "yyyy-MM-dd") : today);
-  const [stores, setStores] = useState<number[]>(r.store_ids);
-  const [file, setFile] = useState<File | null>(null);
   const free = r.stores.filter((s) => s.installed_at && s.invoice_id == null);
-  const send = useMutation({
+  const [stores, setStores] = useState<number[]>(r.store_ids.length ? r.store_ids.filter((id) => free.some((s) => s.id === id)) : free.map((s) => s.id));
+  const [file, setFile] = useState<File | null>(null);
+  const make = useMutation({
     mutationFn: async () => {
       if (file) await uploadBillFile(r.id, file);
-      await submitBill(r.id, { invoice_no: no.trim(), bill_amount: Number(amount), billing_date: on, store_ids: stores });
+      await makeBill(r.id, { invoice_no: no.trim(), bill_amount: Number(amount), billing_date: on, store_ids: stores });
     },
-    onSuccess: onDone,
+    onSuccess: () => onDone(no.trim()),
     onError,
   });
   const over = Number(amount) > r.can_bill_now + 0.005;
+  const hasFile = !!file || !!r.file_name;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!over && (file || r.file_name)) send.mutate();
+    if (!over && hasFile && !make.isPending) make.mutate();
   };
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4 border-t pt-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="space-y-1 text-xs font-medium">Bill number<Input value={no} onChange={(e) => setNo(e.target.value)} maxLength={50} required autoFocus /></label>
+        <label className="space-y-1 text-xs font-medium">Invoice number<Input value={no} onChange={(e) => setNo(e.target.value)} maxLength={50} required autoFocus /></label>
         <label className="space-y-1 text-xs font-medium">Amount (₹)<Input type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={over} /></label>
         <label className="space-y-1 text-xs font-medium">Bill date<Input type="date" max={today} value={on} onChange={(e) => setOn(e.target.value)} required /></label>
       </div>
-      {over && <p className="text-xs text-destructive">Only {formatCurrency(r.can_bill_now)} can be billed now.</p>}
+      {over && <p role="alert" className="text-xs text-destructive">Only {formatCurrency(r.can_bill_now)} can be billed now.</p>}
       {free.length > 0 && (
         <fieldset className="space-y-1">
-          <legend className="mb-1 text-xs font-medium">Stores on this bill (optional)</legend>
+          <legend className="mb-1 text-xs font-medium">Stores on this bill</legend>
           <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border p-1.5">
             {free.map((s) => (
               <label key={s.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
@@ -296,6 +516,7 @@ function SendForm({ r, onDone, onError }: { r: BillRequest; onDone: () => void; 
               </label>
             ))}
           </div>
+          <p className="text-xs text-muted-foreground">Untick a store the bill does not cover in full.</p>
         </fieldset>
       )}
       <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed px-3 py-3 text-sm hover:bg-muted/40 focus-within:ring-2 focus-within:ring-ring">
@@ -303,97 +524,12 @@ function SendForm({ r, onDone, onError }: { r: BillRequest; onDone: () => void; 
         <span className="min-w-0 flex-1 truncate">{file?.name ?? r.file_name ?? "Attach the bill (PDF or photo, up to 5 MB)"}</span>
         <input type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
-      <DialogFooter>
-        <Button type="submit" disabled={send.isPending || over || (!file && !r.file_name)}>
-          {send.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <Send className="mr-2 h-4 w-4" aria-hidden />} Send to Accounts
+      <DialogFooter className="gap-2 sm:space-x-0">
+        <Button type="button" variant="outline" disabled={make.isPending} onClick={onSendBack}>Send back</Button>
+        <Button type="submit" disabled={make.isPending || over || !hasFile}>
+          {make.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Make Bill
         </Button>
       </DialogFooter>
     </form>
-  );
-}
-
-/** For a bill that is not ready: the CSM says when it will come, and why. */
-function PromiseForm({ r, onDone, onError }: { r: BillRequest; onDone: () => void; onError: (e: unknown) => void }) {
-  const [shown, setShown] = useState(false);
-  const [on, setOn] = useState(r.promise_missed ? "" : (r.expected_on ?? ""));
-  const [reason, setReason] = useState(r.delay_reason ?? "");
-  const save = useMutation({ mutationFn: () => promiseBill(r.id, { expected_on: on, reason: reason.trim() }), onSuccess: onDone, onError });
-  if (!shown)
-    return (
-      <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => setShown(true)}>
-        <CalendarClock aria-hidden /> {r.expected_on ? "Change the expected date" : "Bill not ready? Say when it will come"}
-      </Button>
-    );
-  return (
-    <form
-      className="space-y-3 rounded-lg border p-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
-      <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-        <label className="space-y-1 text-xs font-medium">Bill will come on<Input type="date" min={format(new Date(), "yyyy-MM-dd")} max={format(addDays(new Date(), 30), "yyyy-MM-dd")} value={on} onChange={(e) => setOn(e.target.value)} required autoFocus /></label>
-        <label className="space-y-1 text-xs font-medium">Why not now?<Input value={reason} onChange={(e) => setReason(e.target.value)} minLength={3} maxLength={300} placeholder="Client PO pending" required /></label>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Daily reminders stop until this date.</p>
-        <Button type="submit" size="sm" variant="outline" disabled={save.isPending || !on || reason.trim().length < 3}>Tell Accounts</Button>
-      </div>
-    </form>
-  );
-}
-
-function Decide({ r, as, done, failed }: { r: BillRequest; as: "csm" | "accounts"; done: (m: string) => void; failed: (e: unknown) => void }) {
-  const [reason, setReason] = useState<string | null>(null);
-  const confirm = useMutation({ mutationFn: () => confirmBill(r.id), onSuccess: () => done(`Bill ${r.invoice_no} raised`), onError: failed });
-  const back = useMutation({ mutationFn: () => returnBill(r.id, reason!.trim()), onSuccess: () => done("Sent back to the CSM"), onError: failed });
-  const cancel = useMutation({ mutationFn: () => cancelBillRequest(r.id), onSuccess: () => done("Request withdrawn"), onError: failed });
-  const busy = confirm.isPending || back.isPending || cancel.isPending;
-  const names = r.stores.filter((s) => r.store_ids.includes(s.id)).map((s) => s.store_name);
-  const rows: [string, string][] = [
-    ["CSM", r.csm_name],
-    ["Asked on", day(r.created_at)],
-    ...(as === "accounts" && (r.status === "REQUESTED" || r.status === "RETURNED") ? ([["Reminder", lastReminded(r)]] as [string, string][]) : []),
-    ...(r.invoice_no ? ([["Bill number", r.invoice_no], ["Amount", formatCurrency(r.bill_amount ?? 0)], ["Bill date", day(r.billing_date)], ["Stores", names.join(", ") || "None named"]] as [string, string][]) : []),
-  ];
-  return (
-    <div className="space-y-4">
-      <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted-foreground">{k}</dt>
-            <dd className="font-medium">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      {r.file_name && (
-        <Button variant="outline" size="sm" onClick={() => openBillFile(r.id).catch(failed)}>
-          <FileText className="mr-2 h-4 w-4" aria-hidden /> {r.file_name}
-        </Button>
-      )}
-      {as === "accounts" && r.status === "SUBMITTED" && reason !== null && (
-        <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="What needs to change?" aria-label="What needs to change?" autoFocus />
-      )}
-      {as === "accounts" && (
-        <DialogFooter>
-          {r.status === "SUBMITTED" ? (
-            reason === null ? (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => setReason("")}>Send back</Button>
-                <Button disabled={busy} onClick={() => confirm.mutate()} autoFocus>Confirm bill</Button>
-              </>
-            ) : (
-              <>
-                <Button variant="ghost" disabled={busy} onClick={() => setReason(null)}>Cancel</Button>
-                <Button variant="destructive" disabled={busy || reason.trim().length < 3} onClick={() => back.mutate()}>Send back</Button>
-              </>
-            )
-          ) : r.status === "REQUESTED" || r.status === "RETURNED" ? (
-            <Button variant="outline" disabled={busy} onClick={() => cancel.mutate()}>Withdraw request</Button>
-          ) : null}
-        </DialogFooter>
-      )}
-    </div>
   );
 }

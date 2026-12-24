@@ -26,6 +26,7 @@ const TABS: Record<ReportTab, true> = {
   turnover: true,
   delay: true,
   loss: true,
+  wastage: true,
 };
 
 export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

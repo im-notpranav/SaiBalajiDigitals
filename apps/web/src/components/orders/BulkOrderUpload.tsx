@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,6 +69,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   const [askingAll, setAskingAll] = useState(false);
   const [csmFor, setCsmFor] = useState<Record<string, number>>({});
   const [created, setCreated] = useState<{ order_no: string; client_name: string }[] | null>(null);
+  const short = useShortClient();
   const [auto, setAuto] = useState(true);
   const [fileName, setFileName] = useState<string>();
   const draftsLink = ordersLink === "/admin/orders" ? "/admin/drafts" : "/employee/drafts";
@@ -149,7 +150,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
     const picked = csmFor[o.client_name];
     if (!pickCsm || !picked || !o.client_csm) return null;
     if (picked === o.client_csm.id || picked === o.client_backup_csm?.id) return null;
-    return `${o.client_name} is ${o.client_csm.name}'s client${o.client_backup_csm ? ` (backup ${o.client_backup_csm.name})` : ""}. Pick them.`;
+    return `${short(o.client_name)} is ${o.client_csm.name}'s client${o.client_backup_csm ? ` (backup ${o.client_backup_csm.name})` : ""}. Pick them.`;
   };
   const anyOwnerIssue = everyOrder.some((o) => ownerIssue(o));
   const canSave = everyOrder.length > 0 && !hasErrors && everyCsmPicked && !anyOwnerIssue && !save.isPending;

@@ -3,6 +3,7 @@
  * the PDF and PPT (services/recce/job.ts). The Admin and the client's CSM see them, link them
  * to orders and export several at once. Rules in utils/recce.ts.
  */
+import { clientsByShortName } from "../utils/client-short-names";
 import type { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -276,6 +277,7 @@ export async function listRecces(req: Request, res: Response) {
           { store_name: { contains: q.q, mode: "insensitive" } },
           { area_name: { contains: q.q, mode: "insensitive" } },
           { client_name: { contains: q.q, mode: "insensitive" } },
+          { client_name: { in: await clientsByShortName(q.q) } },
           { creator: { name: { contains: q.q, mode: "insensitive" } } },
         ],
       });

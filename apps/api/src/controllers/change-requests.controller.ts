@@ -384,13 +384,13 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
       prisma.changeRequest.findMany({
         where: decided ? { status: { in: ["APPROVED", "REJECTED", "CANCELLED"] } } : { status: "PENDING" },
         include: requestInclude,
-        orderBy: { created_at: decided ? "desc" : "asc" },
+        orderBy: { created_at: "desc" },
         take: decided ? 100 : 500,
       }),
       prisma.orderAdjustment.findMany({
         where: decided ? { status: { in: ["Approved", "Rejected"] }, requested_by: { not: null } } : { status: "Requested" },
         include: adjustmentInclude,
-        orderBy: { created_at: decided ? "desc" : "asc" },
+        orderBy: { created_at: "desc" },
         take: decided ? 100 : 500,
       }),
       decided
@@ -398,13 +398,13 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
         : prisma.orderItem.findMany({
             where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } },
             include: lineRemarkInclude,
-            orderBy: { remarks_set_at: "asc" },
+            orderBy: { remarks_set_at: "desc" },
             take: 500,
           }),
     ]);
 
     const rows = [...changes.map(changeRow), ...adjustments.map(adjustmentRow), ...(lines as any[]).map(lineRemarkRow)].sort(
-      (a, b) => (decided ? -1 : 1) * (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
     );
 
     return res.json({ requests: serializeDecimals(rows) });

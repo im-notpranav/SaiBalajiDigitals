@@ -213,7 +213,7 @@ function PayForm({ data }: { data: OrderPaymentPicture }) {
 function Payments({ data }: { data: OrderPaymentPicture }) {
   const t = useTableTools(
     data.payments,
-    { Date: (p) => day(p.paid_on), Method: (p) => p.method ?? "", "Recorded by": (p) => p.recorded_by ?? "" },
+    { Date: { date: (p) => p.paid_on }, Amount: { number: (p) => p.amount, unit: "₹" }, Method: (p) => p.method ?? "", "Recorded by": (p) => p.recorded_by ?? "" },
     { more: (p) => `${p.reference ?? ""} ${p.note ?? ""} ${p.amount}`, placeholder: "Search reference, note or amount" },
   );
   return (
@@ -229,7 +229,7 @@ function Payments({ data }: { data: OrderPaymentPicture }) {
                 <th className={TH}>Date{t.filter("Date")}</th>
                 <th className={TH}>Details{t.filter("Method")}</th>
                 <th className={TH}>Recorded by{t.filter("Recorded by")}</th>
-                <th className={cn(TH, "text-right")}>Amount</th>
+                <th className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
               </tr>
             </thead>
             <tbody>
@@ -257,7 +257,12 @@ function Bills({ data, closed }: { data: OrderPaymentPicture; closed: boolean })
   const [amount, setAmount] = useState("");
   const t = useTableTools(
     data.bills,
-    { Date: (b) => day(b.billing_date), Due: (b) => (b.due > 0 ? "Due" : "Paid") },
+    {
+      Date: { date: (b) => b.billing_date },
+      Amount: { number: (b) => b.bill_amount, unit: "₹" },
+      Received: { number: (b) => b.received, unit: "₹" },
+      Due: { number: (b) => b.due, unit: "₹" },
+    },
     { more: (b) => `${b.invoice_no} ${b.bill_amount}`, placeholder: "Search bill number or amount" },
   );
   const source = data.bills.find((b) => b.id === from);
@@ -285,8 +290,8 @@ function Bills({ data, closed }: { data: OrderPaymentPicture; closed: boolean })
             <thead>
               <tr className="border-b bg-muted/30">
                 <th className={TH}>Bill{t.filter("Date")}</th>
-                <th className={cn(TH, "text-right")}>Amount</th>
-                <th className={cn(TH, "text-right")}>Received</th>
+                <th className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
+                <th className={cn(TH, "text-right")}>Received{t.filter("Received")}</th>
                 <th className={cn(TH, "text-right")}>Due{t.filter("Due")}</th>
                 <th className={TH}><span className="sr-only">Move</span></th>
               </tr>

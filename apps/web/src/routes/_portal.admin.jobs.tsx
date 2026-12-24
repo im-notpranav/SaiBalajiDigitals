@@ -96,6 +96,8 @@ function JobsPage() {
   });
   const jobs = data?.jobs ?? [];
   const t = useTableTools(jobs, {
+    Order: (j) => j.order?.order_no ?? "No order",
+    Dates: { date: (j) => j.start_date },
     CSM: (j) => j.csm?.name ?? "",
     Client: (j) => j.order?.client_name ?? "",
     Area: (j) => jobPlace(j) ?? "Not set",
@@ -186,9 +188,9 @@ function JobsPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Order{t.filter("CSM")}</TableHead>
-              <TableHead>Dates</TableHead>
-              <TableHead>Work{t.filter("Client")}</TableHead>
+              <TableHead>Order{t.filter("Order")} CSM{t.filter("CSM")}</TableHead>
+              <TableHead>Dates{t.filter("Dates")}</TableHead>
+              <TableHead>Client / work{t.filter("Client")}</TableHead>
               <TableHead>Area{t.filter("Area")}</TableHead>
               <TableHead>Team{t.filter("Team")}</TableHead>
               <TableHead>Status{t.filter("Status")}</TableHead>
@@ -214,7 +216,6 @@ function JobsPage() {
                     {j.order && (
                       <div
                         className="max-w-[12rem] truncate text-xs text-muted-foreground"
-                        title={j.order.client_name}
                       >
                         <ClientName name={j.order.client_name} />
                       </div>

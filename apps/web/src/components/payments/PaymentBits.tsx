@@ -28,7 +28,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -397,7 +399,7 @@ export function NewPaymentRequestDialog({
 }) {
   const qc = useQueryClient();
   const isCsm = useAuth().user?.role === "CSM";
-  /** Who is paid: the one asking, someone on the order's team, or a name typed in. */
+  /** Who is paid: someone on the order's team, the one asking, or a name typed in. Empty until picked. */
   const [person, setPerson] = useState(SELF);
   const [otherName, setOtherName] = useState("");
   // The form's first order list also says what number this person is paid on.
@@ -437,12 +439,17 @@ export function NewPaymentRequestDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the number arrives
   }, [open, myPayTo]);
 
+  /** The order's team first, then everyone else in the field (owner, 2026-12-24). */
+  const othersFor = (o: PaymentOrderOption | null) => (options?.field_people ?? []).filter((p) => !o?.people.some((x) => x.id === p.id));
+  const peopleFor = (o: PaymentOrderOption | null) => [...(o?.people ?? []), ...othersFor(o)];
   const pickPerson = (value: string, from = order) => {
     setPerson(value);
-    const p = from?.people.find((x) => String(x.id) === value);
+    const p = peopleFor(from).find((x) => String(x.id) === value);
     setDraft((d) => ({ ...d, ...payToDraft(value === SELF ? myPayTo : p?.pay_to) }));
     if (p && from?.jobs.some((j) => j.id === p.work_job_id)) setJobId(String(p.work_job_id));
   };
+
+  const picked = peopleFor(order).find((p) => String(p.id) === person);
 
   const billFile = files.find((f) => f.kind === "BILL");
   /** The bill that goes inside the request; the rest are added after it. */
@@ -484,6 +491,7 @@ export function NewPaymentRequestDialog({
     setError(null);
     if (!order) return setError("Pick the order this is for.");
     if (!order.eligibility.eligible) return setError(order.eligibility.reason);
+    if (!person) return setError("Choose who the money is for.");
     if (person === OTHER && otherName.trim().length < 2) return setError("Enter the name of the person to pay.");
     const read = readDraft(draft, person === OTHER);
     if ("error" in read) return setError(read.error);
@@ -515,8 +523,9 @@ export function NewPaymentRequestDialog({
               onChange={(o) => {
                 setOrder(o);
                 setJobId(o.jobs.length === 1 ? String(o.jobs[0].id) : NONE);
-                // Someone from another order's team does not carry over.
-                if (person !== SELF && person !== OTHER) pickPerson(SELF, o);
+                // A CSM says who the money is for, so it is never sent to them by
+                // default (owner, 2026-12-24). Someone from another order's team does not carry over.
+                if (person !== OTHER) pickPerson(isCsm ? "" : SELF, o);
               }}
             />
             {order && !order.eligibility.eligible && (
@@ -549,22 +558,38 @@ export function NewPaymentRequestDialog({
           {isCsm && order && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid content-start gap-1.5">
-                <Label>Request For</Label>
+                <Label>Pay To</Label>
                 <Select value={person} onValueChange={(v) => pickPerson(v)}>
-                  <SelectTrigger aria-label="Request for">
-                    <SelectValue />
+                  <SelectTrigger aria-label="Pay to">
+                    <SelectValue placeholder="Choose the person to pay" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={SELF}>Myself</SelectItem>
-                    {order.people.map((p) => (
-                      <SelectItem key={p.id} value={String(p.id)}>
-                        {p.name} · {roleLabel(p.slot_role)}
-                      </SelectItem>
+                    {[
+                      { label: "Assigned to this order", list: order.people },
+                      { label: "Other field staff", list: othersFor(order) },
+                    ].map((g) => g.list.length > 0 && (
+                      <SelectGroup key={g.label}>
+                        <SelectLabel>{g.label}</SelectLabel>
+                        {g.list.map((p) => (
+                          <SelectItem key={p.id} value={String(p.id)}>
+                            {p.name} · {roleLabel(p.slot_role)} · {p.pay_to?.upi_id ?? "no number saved"}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     ))}
-                    <SelectItem value={OTHER}>Other</SelectItem>
+                    <SelectGroup>
+                      <SelectLabel>Someone else</SelectLabel>
+                      <SelectItem value={SELF}>Myself</SelectItem>
+                      <SelectItem value={OTHER}>Other, by name</SelectItem>
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
-                {order.people.length === 0 && <p className="text-xs text-muted-foreground">No paster, helper or driver is assigned to this order yet.</p>}
+                {order.people.length === 0 && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
+                {picked && (
+                  <p className={cn("text-xs", picked.pay_to ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
+                    {picked.pay_to ? `${picked.name}'s number is filled in below.` : `No number is saved for ${picked.name}. Enter it below.`}
+                  </p>
+                )}
               </div>
               {person === OTHER && (
                 <div className="grid content-start gap-1.5">

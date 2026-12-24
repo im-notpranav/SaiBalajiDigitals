@@ -176,6 +176,7 @@ function CsmCodesTab() {
     `${c.code} ${c.label ?? ""} ${c.user?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
   const t = useTableTools(codes, {
+    Code: (c) => c.code,
     Type: (c) => CSM_CODE_KIND_LABELS[c.kind],
     "Belongs to": (c) => c.user?.name ?? c.label ?? "",
     Status: (c) => (c.is_active ? "Active" : "Inactive"),
@@ -197,7 +198,7 @@ function CsmCodesTab() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Code</TableHead>
+              <TableHead>Code{t.filter("Code")}</TableHead>
               <TableHead>Type{t.filter("Type")}</TableHead>
               <TableHead>Belongs to{t.filter("Belongs to")}</TableHead>
               <TableHead>Status{t.filter("Status")}</TableHead>
@@ -295,6 +296,12 @@ function AreasTab() {
   const areas = all.filter(
     (a) => (locality === "ALL" || a.locality === locality) && `${a.name} ${a.district ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
+  const f = useTableTools(areas, {
+    Area: (a) => a.name,
+    Locality: (a) => LOCALITY_LABELS[a.locality],
+    District: (a) => a.district ?? "",
+    Status: (a) => (a.is_active ? "Active" : "Inactive"),
+  });
   const toConfirm = all.filter((a) => a.needs_confirmation && a.is_active).length;
 
   return (
@@ -332,14 +339,14 @@ function AreasTab() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Area</TableHead>
-              <TableHead>Locality</TableHead>
-              <TableHead>District / notes</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>Area{f.filter("Area")}</TableHead>
+              <TableHead>Locality{f.filter("Locality")}</TableHead>
+              <TableHead>District / notes{f.filter("District")}</TableHead>
+              <TableHead>Status{f.filter("Status")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <EmptyRow cols={4} text="Loading…" /> : areas.length === 0 ? <EmptyRow cols={4} text="No areas match." /> : areas.map((a) => (
+            {isLoading ? <EmptyRow cols={4} text="Loading…" /> : f.rows.length === 0 ? <EmptyRow cols={4} text="No areas match." /> : f.rows.map((a) => (
               <TableRow key={a.id} className={a.is_active ? "" : "opacity-60"}>
                 <TableCell className="font-semibold">
                   {a.name}
@@ -392,6 +399,7 @@ function VehiclesTab() {
     `${v.reg_no} ${v.type} ${v.usualDriver?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
   const t = useTableTools(vehicles, {
+    Registration: (v) => v.reg_no,
     Type: (v) => v.type,
     "Usual driver": (v) => v.usualDriver?.name ?? "",
     Status: (v) => (v.is_active ? "Active" : "Inactive"),
@@ -407,7 +415,7 @@ function VehiclesTab() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Registration</TableHead>
+              <TableHead>Registration{t.filter("Registration")}</TableHead>
               <TableHead>Type{t.filter("Type")}</TableHead>
               <TableHead>Usual driver{t.filter("Usual driver")}</TableHead>
               <TableHead>Status{t.filter("Status")}</TableHead>

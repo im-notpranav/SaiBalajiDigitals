@@ -1,3 +1,4 @@
+import { withShortClients } from "../utils/client-short-names";
 import webpush from "web-push";
 import { prisma } from "../utils/prisma";
 import { PUSH_ENABLED, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY, VAPID_SUBJECT } from "../utils/config";
@@ -47,12 +48,13 @@ const TTL_SECONDS = 24 * 60 * 60;
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-export async function pushNotifications(notes: PushNote[]): Promise<void> {
-  if (!PUSH_ENABLED || notes.length === 0) return;
+export async function pushNotifications(written: PushNote[]): Promise<void> {
+  if (!PUSH_ENABLED || written.length === 0) return;
   const subs = await prisma.pushSubscription.findMany({
-    where: { user_id: { in: [...new Set(notes.map((n) => n.user_id))] } },
+    where: { user_id: { in: [...new Set(written.map((n) => n.user_id))] } },
   });
   if (subs.length === 0) return;
+  const notes = await withShortClients(written);
 
   const jobs = subs.flatMap((sub) =>
     notes

@@ -199,7 +199,7 @@ const approvedYet = (r: WorkflowRequest, ctx: TransitionContext) => {
  * Every move a payment request can make: the one table the API consults. A rule passes
  * only when the request is in a `from` status and `allowed` holds for the actor.
  */
-export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED">, Rule> = {
+export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "EXTRA_PAID" | "MONEY_RETURNED">, Rule> = {
   APPROVE: {
     from: ["ADMIN_REVIEW", "CCM_REVIEW"],
     allowed: isStageReviewer,

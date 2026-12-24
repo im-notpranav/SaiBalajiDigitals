@@ -22,6 +22,7 @@ import {
 } from "recharts";
 import { format } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
+import { LiveBalances } from "@/components/payments/BankBalances";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -283,6 +284,9 @@ function AdminDashboardBody() {
 
           <div className="mt-6">
             <AllocationOverviewCard />
+          </div>
+          <div className="mt-6">
+            <LiveBalances canEdit={false} />
           </div>
           <div className="mt-6">
             <PaymentOverviewCard />

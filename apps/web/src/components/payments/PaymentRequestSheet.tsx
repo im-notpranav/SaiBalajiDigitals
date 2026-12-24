@@ -45,6 +45,7 @@ import { BankSelect } from "./Banks";
 import { OrderPeek } from "./OrderPeek";
 import { PayPanel } from "./PayPanel";
 import { ExpensePanel } from "./ExpensePanel";
+import { MoneyMoves } from "./MoneyMoves";
 import { overdueText } from "./PaymentTimers";
 
 /**
@@ -75,6 +76,8 @@ const EVENT_LABELS: Record<PaymentEvent["action"], string> = {
   EXPENSE_SENT: "Expenses entered",
   EXPENSE_ACCEPTED: "Expenses accepted",
   EXPENSE_RETURNED: "Expenses sent back",
+  EXTRA_PAID: "More money paid",
+  MONEY_RETURNED: "Money returned",
 };
 
 /** Buttons in the order they read best; the first open one is the primary action. */
@@ -198,6 +201,7 @@ export function PaymentRequestSheet({
             )}
 
             <ExpensePanel key={`${r.id}-${r.expense.sent_at}`} request={r} />
+            <MoneyMoves key={`money-${r.id}`} request={r} />
             <AttachmentsPanel request={r} attachments={data?.attachments ?? []} />
 
             <details className="group rounded-xl border">
@@ -232,7 +236,7 @@ export function PaymentRequestSheet({
                 {picksBank && !r.fallback_reason_required && (
                   <div className="grid gap-1.5">
                     <Label htmlFor="pr-bank">Pay from</Label>
-                    <BankSelect id="pr-bank" value={bank} onChange={setBank} />
+                    <BankSelect id="pr-bank" value={bank} onChange={setBank} paying={r.amount} />
                   </div>
                 )}
                 {blockedReasons.map((why) => (
@@ -411,7 +415,7 @@ function ActionDialog({
           {picksBank && (
             <div className="grid gap-1.5">
               <Label htmlFor="pr-act-bank">Pay from</Label>
-              <BankSelect id="pr-act-bank" value={bank} onChange={setBank} />
+              <BankSelect id="pr-act-bank" value={bank} onChange={setBank} paying={request.amount} />
             </div>
           )}
           {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} numberOptional={numberOptional} />}

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { PUSH_ENABLED, VAPID_PUBLIC_KEY } from "../utils/config";
 import { isPushEndpoint } from "../services/push.service";
+import { withShortClients } from "../utils/client-short-names";
 
 /** Read notifications stay in the list this long; unread ones stay until read (owner, 2026-12-20). */
 const KEEP_READ_DAYS = 30;
@@ -25,7 +26,7 @@ export const getMyNotifications = async (req: Request, res: Response) => {
         take: MAX_READ,
       }),
     ]);
-    return res.status(200).json({ notifications: [...unread, ...read] });
+    return res.status(200).json({ notifications: await withShortClients([...unread, ...read]) });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

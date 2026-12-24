@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
-import { authorisedRoom, billingFigures, installedValue, stampBillingComplete } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
@@ -101,7 +102,7 @@ export const listCloseRequests = async (req: Request, res: Response) => {
     const requests = await prisma.closeRequest.findMany({
       where: { status: status as any },
       include: requestInclude,
-      orderBy: { created_at: status === "Requested" ? "asc" : "desc" },
+      orderBy: { created_at: "desc" },
       take: 200,
     });
     return res.json(serializeDecimals({ requests }));
@@ -317,7 +318,7 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
       days_overdue: days,
     });
   }
-  return out.sort((a, b) => b.days_overdue - a.days_overdue || b.outstanding - a.outstanding);
+  return out.sort((a, b) => b.billing_date.localeCompare(a.billing_date) || b.invoice_id - a.invoice_id);
 }
 
 /**
@@ -407,20 +408,38 @@ export interface ToBillRow {
   can_bill_now: number;
   days_waiting: number;
   waiting_since: string;
+  lines_installed: number;
+  line_count: number;
+  /** Whether there is still a CSM to ask for the bill. */
+  csm_active: boolean;
+  /** The CSM's open request for this bill, if any. */
+  request_id: number | null;
+  requested_at: string | null;
+  /** When Accounts last reminded the CSM to ask for the bill. */
+  reminded_at: string | null;
+}
+
+/** The orders whose bills this CSM may ask for: their own, and those of clients they look after or back up. */
+export async function csmBillScope(userId: number): Promise<Prisma.OrderWhereInput> {
+  const clients = await prisma.client.findMany({
+    where: { OR: [{ csm_user_id: userId }, { is_active: true, backup_csm_user_id: userId, backup_finance: true }] },
+    select: { id: true },
+  });
+  return { OR: [{ created_by: userId }, { client_id: { in: clients.map((c) => c.id) } }] };
 }
 
 /**
- * Orders with installed work not yet on a bill, longest waiting first. A cash customer's
+ * Orders with installed work not yet on a bill, the newest first (owner, 2026-12-24). A cash customer's
  * order is left out until something is billed on it: the system bills it when installed.
  */
-export async function toBillRows(fy: Fy | null | undefined, now = new Date()): Promise<ToBillRow[]> {
+export async function toBillRows(fy: Fy | null | undefined, now = new Date(), only: Prisma.OrderWhereInput = {}): Promise<ToBillRow[]> {
   const orders = await prisma.order.findMany({
     where: {
-      ...(fy ? { AND: [fyOrderWhere(fy)] } : {}),
+      AND: [only, ...(fy ? [fyOrderWhere(fy)] : [])],
       OR: [
         { cash_review_at: { not: null }, cash_reviewed_by: null },
         { status: { notIn: ["Completed", "PaymentReceived"] },
-          OR: [{ stores: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
+          OR: [{ stores: { some: { installed_at: { not: null } } } }, { items: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
       ],
     },
     include: {
@@ -428,6 +447,8 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
       invoices: { select: { bill_amount: true, amount_received: true } },
+      creator: { select: { is_active: true } },
+      billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
   });
   const cash = new Set(
@@ -439,14 +460,16 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
     // till then. One fully installed with no bill (installed before cash bills existed, or of no
     // value then) is listed, so the accountant can still bill it.
     const advance = Number(o.advance_limit);
-    if (!advance && cash.has(o.client_name.toLowerCase()) && o.invoices.length === 0 && o.stores.some((s) => !s.installed_at)) continue;
+    if (systemBills(o, cash.has(o.client_name.toLowerCase()))) continue;
     const review = !!o.cash_review_at && !o.cash_reviewed_by;
     const f = billingFigures(o);
     const can = authorisedRoom(o);
     if (!review && can < 0.005) continue;
-    const waiting = o.stores
-      .filter((s) => s.installed_at && s.invoice_id === null)
-      .map((s) => s.installed_at!.getTime());
+    const free = new Set(o.stores.filter((s) => s.invoice_id === null).map((s) => s.id));
+    const waiting = [
+      ...o.stores.filter((s) => s.installed_at && free.has(s.id)).map((s) => s.installed_at!.getTime()),
+      ...o.items.filter((i) => i.installed_at && free.has(i.order_store_id)).map((i) => i.installed_at!.getTime()),
+    ];
     const since = review ? o.cash_review_at! : new Date(waiting.length ? Math.min(...waiting) : Math.max(o.date.getTime(), ...o.stores.filter((s) => s.installed_at).map((s) => s.installed_at!.getTime())));
     rows.push({
       id: o.id,
@@ -465,15 +488,22 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date()): P
       advance_limit: advance,
       days_waiting: businessDaysBetween(since, now),
       waiting_since: since.toISOString(),
+      lines_installed: o.items.filter((i) => i.installed_at).length,
+      line_count: o.items.length,
+      csm_active: !!o.creator?.is_active,
+      request_id: o.billRequests[0]?.id ?? null,
+      requested_at: o.billRequests[0]?.created_at.toISOString() ?? null,
+      reminded_at: o.invoice_reminded_at?.toISOString() ?? null,
     });
   }
-  return rows.sort((a, b) => b.days_waiting - a.days_waiting || b.can_bill_now - a.can_bill_now);
+  return rows.sort((a, b) => b.waiting_since.localeCompare(a.waiting_since) || b.id - a.id);
 }
 
-/** GET /api/billing/to-bill — the Pending Invoicing list. */
+/** GET /api/billing/to-bill — work not billed yet; a CSM gets the orders whose bills they may ask for. */
 export const getToBill = async (req: Request, res: Response) => {
   try {
-    const rows = await toBillRows(req.fy);
+    const user = req.user!;
+    const rows = await toBillRows(req.fy, new Date(), user.role === "CSM" ? await csmBillScope(user.id) : {});
     const total = Math.round(rows.reduce((s, r) => s + r.can_bill_now, 0) * 100) / 100;
     return res.json({ orders: rows, total });
   } catch (err) {
@@ -574,7 +604,7 @@ export const getBills = async (req: Request, res: Response) => {
     const counts = Object.fromEntries(BILL_VIEWS.map((v) => [v, all.filter(pick[v]).length])) as Record<BillView, number>;
     let bills = all.filter(pick[view]);
     if (view === "collect" || view === "overdue") {
-      bills = bills.sort((a, b) => Number(b.is_cash) - Number(a.is_cash) || b.days_overdue - a.days_overdue || b.outstanding - a.outstanding);
+      bills = bills.sort((a, b) => (b.billing_date ?? "").localeCompare(a.billing_date ?? "") || b.invoice_id - a.invoice_id);
     } else if (view === "paid") {
       bills = bills.sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? ""));
     }

@@ -87,8 +87,8 @@ export const productionTracker = async (req: Request, res: Response) => {
     });
 
     const counts = Object.fromEntries(TRACKER_STAGES.map((s) => [s, rows.filter((r) => r.stage === s).length])) as Record<TrackerStage, number>;
-    // Longest waiting first within each stage.
-    rows.sort((a, b) => TRACKER_STAGES.indexOf(a.stage) - TRACKER_STAGES.indexOf(b.stage) || (b.days ?? 0) - (a.days ?? 0));
+    // The newest order on top (owner, 2026-12-24).
+    rows.sort((a, b) => b.date.getTime() - a.date.getTime() || b.id - a.id);
     return res.json({ orders: rows, counts, stages: TRACKER_STAGES.map((s) => ({ key: s, label: STAGE_LABELS[s] })) });
   } catch (err) {
     console.error("productionTracker", err);

@@ -1,3 +1,4 @@
+import { shortenClients } from "../utils/client-short-names";
 import { BREVO_API_KEY, EMAIL_FROM_ADDRESS, EMAIL_FROM_NAME, ADMIN_EMAIL } from "../utils/config";
 
 const adminEmail = ADMIN_EMAIL;
@@ -187,14 +188,18 @@ function orderSummaryRows(o: OrderSummary): string {
     infoRow("Status", badge(o.status, o.status === "Active" ? "blue" : o.status === "Completed" || o.status === "PaymentReceived" ? "green" : "amber"));
 }
 
+/** Mails to staff name a client by its short name, as the screens do. */
+const shortName = async (full: string) => (await shortenClients([full]))[0]!;
+
 // ─── Email functions ─────────────────────────────────────────────────────────
 
 export async function sendOrderCreatedEmail(
   recipientEmail: string,
   employeeName: string,
-  order: OrderSummary,
+  given: OrderSummary,
   items: OrderItemSummary[]
 ) {
+  const order = { ...given, client_name: await shortName(given.client_name) };
   const body = `
     <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
       A new order has been created by <strong>${employeeName}</strong>. Below are the complete details.
@@ -259,10 +264,11 @@ export async function sendItemFlagEmail(
 
 export async function sendPendingInvoiceEmail(
   orderNo: string,
-  clientName: string,
+  fullName: string,
   orderTotal: number,
   billAmount: number
 ) {
+  const clientName = await shortName(fullName);
   const diff = Math.abs(orderTotal - billAmount).toFixed(2);
   const body = `
     <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
@@ -315,11 +321,12 @@ export async function sendBillingEditEmail(
 export async function sendStatusTransitionEmail(
   recipientEmail: string,
   orderNo: string,
-  clientName: string,
+  fullName: string,
   transition: string,
   details: string,
   actionBy: string
 ) {
+  const clientName = await shortName(fullName);
   const colorMap: Record<string, string> = {
     "Production Complete": "blue",
     "Installation Confirmed": "blue",
@@ -349,9 +356,10 @@ const escapeHtml = (v: string) =>
 export async function sendInvoiceReminderEmail(
   recipientEmail: string,
   csmName: string,
-  orders: { order_no: string; client_name: string }[],
+  given: { order_no: string; client_name: string }[],
   accountantName: string
 ) {
+  const orders = await Promise.all(given.map(async (o) => ({ ...o, client_name: await shortName(o.client_name) })));
   const rows = orders.map((o) => infoRow(escapeHtml(o.order_no), escapeHtml(o.client_name))).join("");
   const one = orders.length === 1;
   const body = `

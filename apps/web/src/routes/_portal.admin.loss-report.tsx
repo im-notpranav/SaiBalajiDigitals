@@ -42,7 +42,7 @@ function LossReportPage() {
 
   const t = useTableTools<any>(
     data?.items,
-    { Client: (i) => i.order?.client_name ?? "", Media: (i) => i.media ?? "", Remark: (i) => (i.remarks ? remarkLabel(i.remarks) : "") },
+    { Order: (i) => i.order?.order_no ?? "", Amount: { number: (i) => Number(i.amount ?? 0), unit: "₹" }, Client: (i) => i.order?.client_name ?? "", Media: (i) => i.media ?? "", Remark: (i) => (i.remarks ? remarkLabel(i.remarks) : "") },
     { more: (i) => `${i.order?.order_no ?? ""} ${i.remarks_other_text ?? ""}`, placeholder: "Search order, client, media or remark" },
   );
 
@@ -108,10 +108,10 @@ function LossReportPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Order{t.filter("Client")}</TableHead>
+                    <TableHead>Order{t.filter("Order")} Client{t.filter("Client")}</TableHead>
                     <TableHead>Media{t.filter("Media")}</TableHead>
                     <TableHead>Remark{t.filter("Remark")}</TableHead>
-                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead className="text-right">Amount{t.filter("Amount")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -184,7 +184,7 @@ function AdjustmentsSection({ data }: { data: any }) {
   const rows: any[] = data.adjustments ?? [];
   const t = useTableTools<any>(
     rows,
-    { Client: (a) => a.order?.client_name ?? "", What: (a) => a.description ?? "", Type: (a) => remarkLabel(a.type) },
+    { Order: (a) => a.order?.order_no ?? "", Effect: { number: (a) => Number(a.effect), unit: "₹" }, Client: (a) => a.order?.client_name ?? "", What: (a) => a.description ?? "", Type: (a) => remarkLabel(a.type) },
     { more: (a) => `${a.order?.order_no ?? ""} ${a.reason ?? ""}`, placeholder: "Search order, client or reason" },
   );
   const byType = Object.entries((data.adjustments_by_type ?? {}) as Record<string, { count: number; amount: number }>);
@@ -201,10 +201,10 @@ function AdjustmentsSection({ data }: { data: any }) {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Order{t.filter("Client")}</TableHead>
+              <TableHead>Order{t.filter("Order")} Client{t.filter("Client")}</TableHead>
               <TableHead>What{t.filter("What")}</TableHead>
               <TableHead>Type{t.filter("Type")}</TableHead>
-              <TableHead className="text-right">Effect</TableHead>
+              <TableHead className="text-right">Effect{t.filter("Effect")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

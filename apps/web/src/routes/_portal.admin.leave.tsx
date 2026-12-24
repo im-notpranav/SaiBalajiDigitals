@@ -133,6 +133,8 @@ function LeavePage() {
     data?.leave,
     {
       Person: (l) => l.user.name,
+      Dates: { date: (l) => l.from_date },
+      Reason: (l) => l.reason ?? "",
       Role: (l) => FIELD_ROLE_LABELS[l.user.role],
       Status: (l) => stateLabels[l.state],
       "Decided by": (l) => l.decider?.name ?? (l.requested ? "" : (l.creator?.name ?? "")),
@@ -261,8 +263,8 @@ function LeavePage() {
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead>Person{t.filter("Person")}{t.filter("Role")}</TableHead>
-              <TableHead>Dates</TableHead>
-              <TableHead>Reason</TableHead>
+              <TableHead>Dates{t.filter("Dates")}</TableHead>
+              <TableHead>Reason{t.filter("Reason")}</TableHead>
               <TableHead>Status{t.filter("Status")}</TableHead>
               <TableHead>Requested / decided{t.filter("Decided by")}</TableHead>
               <TableHead className="text-right">Actions</TableHead>

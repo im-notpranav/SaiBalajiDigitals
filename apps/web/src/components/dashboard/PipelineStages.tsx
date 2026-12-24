@@ -161,7 +161,7 @@ function StageOrders({
   routes: OrderRoutes;
 }) {
   const config = STAGES.find((s) => s.key === stage)!;
-  const sorted = useMemo(() => [...orders].sort((a, b) => b.days_in_stage - a.days_in_stage), [orders]);
+  const sorted = useMemo(() => [...orders].sort((a, b) => b.stage_since.localeCompare(a.stage_since)), [orders]);
 
   if (sorted.length === 0) {
     return (
@@ -179,7 +179,7 @@ function StageOrders({
         <Badge variant="secondary" className="text-xs">
           {sorted.length} {sorted.length === 1 ? "order" : "orders"}
         </Badge>
-        <span className="text-xs text-muted-foreground">Longest wait first</span>
+        <span className="text-xs text-muted-foreground">Newest first</span>
         <span className="ml-auto">
           <FullListLink routes={routes} />
         </span>
@@ -207,7 +207,13 @@ export function OrderRowsTable({
   const rowProps = useOrderRowProps();
   const t = useTableTools(
     orders,
-    { CSM: (o) => o.csm_name ?? "", Client: (o) => o.client_name, [daysLabel]: (o) => `${o.days_in_stage} ${o.days_in_stage === 1 ? "day" : "days"}` },
+    {
+      Order: (o) => o.order_no,
+      CSM: (o) => o.csm_name ?? "",
+      Client: (o) => o.client_name,
+      Size: { number: (o) => (viewMode === "amount" ? o.total_amount : o.total_qty), unit: viewMode === "amount" ? "₹" : undefined },
+      [daysLabel]: { number: (o) => o.days_in_stage, unit: "days" },
+    },
     { more: (o) => `${o.order_no} ${o.store_name}`, placeholder: "Search order, client, store or CSM" },
   );
   return (
@@ -217,10 +223,10 @@ export function OrderRowsTable({
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("CSM")}</th>
+            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("Order")} CSM{t.filter("CSM")}</th>
             <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Client / Store{t.filter("Client")}</th>
-            <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">
-              {viewMode === "amount" ? "Amount" : "Qty"}
+            <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">
+              {viewMode === "amount" ? "Amount" : "Qty"}{t.filter("Size")}
             </th>
             <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">{daysLabel}{t.filter(daysLabel)}</th>
             <th scope="col" className="px-4 py-2.5"><span className="sr-only">Open</span></th>
@@ -299,11 +305,21 @@ function CompletedOrders({
   viewMode: ViewMode;
   routes: OrderRoutes;
 }) {
-  const sorted = useMemo(() => [...orders].sort((a, b) => b.total_days - a.total_days), [orders]);
+  const sorted = useMemo(() => [...orders].sort((a, b) => b.id - a.id), [orders]);
   const rowProps = useOrderRowProps();
   const t = useTableTools(
     sorted,
-    { CSM: (o) => o.csm_name ?? "", Client: (o) => o.client_name, Total: (o) => `${o.total_days} days` },
+    {
+      Order: (o) => o.order_no,
+      CSM: (o) => o.csm_name ?? "",
+      Client: (o) => o.client_name,
+      Size: { number: (o) => (viewMode === "amount" ? o.total_amount : o.total_qty), unit: viewMode === "amount" ? "₹" : undefined },
+      Production: { number: (o) => o.production_days, unit: "days" },
+      Installation: { number: (o) => o.installation_days, unit: "days" },
+      Invoice: { number: (o) => o.billing_days, unit: "days" },
+      Payment: { number: (o) => o.payment_days, unit: "days" },
+      Total: { number: (o) => o.total_days, unit: "days" },
+    },
     { more: (o) => o.order_no, placeholder: "Search order, client or CSM" },
   );
 
@@ -350,15 +366,15 @@ function CompletedOrders({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/30">
-              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("CSM")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Order{t.filter("Order")} CSM{t.filter("CSM")}</th>
               <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-left font-medium text-muted-foreground">Client{t.filter("Client")}</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">
-                {viewMode === "amount" ? "Amount" : "Qty"}
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">
+                {viewMode === "amount" ? "Amount" : "Qty"}{t.filter("Size")}
               </th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Production</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Installation</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Invoice</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium text-muted-foreground">Payment</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Production{t.filter("Production")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Installation{t.filter("Installation")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Invoice{t.filter("Invoice")}</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Payment{t.filter("Payment")}</th>
               <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">Total{t.filter("Total")}</th>
               <th scope="col" className="px-4 py-2.5"><span className="sr-only">Open</span></th>
             </tr>

@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { apiFetch, apiDownload } from "@/api/client";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -104,6 +104,7 @@ function ClientLoginsPage() {
 }
 
 function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login: ClientLogin | null; onClose: () => void }) {
+  const short = useShortClient();
   const qc = useQueryClient();
   const { data: opts } = useQuery({
     queryKey: ["quotation-options"],
@@ -165,7 +166,7 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
               </option>
               {opts?.clients.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {short(c.name)}
                 </option>
               ))}
             </select>

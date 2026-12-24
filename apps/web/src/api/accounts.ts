@@ -9,7 +9,7 @@ import type { BillingFigures } from "./billing";
 export const PAYMENT_METHODS = ["Bank transfer", "UPI", "Cash", "Cheque", "Other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-export type PayFilter = "all" | "none" | "part" | "paid" | "advance";
+export type PayFilter = "all" | "unasked" | "none" | "part" | "paid" | "advance";
 
 export interface PaymentOrderRow {
   id: number;
@@ -27,6 +27,12 @@ export interface PaymentOrderRow {
   balance: number;
   state: "none" | "part" | "paid";
   last_paid_on: string | null;
+  lines_installed: number;
+  line_count: number;
+  /** Installed work with no bill: asked for by the CSM, or not yet. Null when nothing can be billed. */
+  bill_state: "requested" | "not_requested" | null;
+  can_remind: boolean;
+  reminded_at: string | null;
 }
 
 export const fetchPaymentOrders = (q: string, state: PayFilter) =>
@@ -57,7 +63,7 @@ export const correctOrderPayment = (id: number, data: { amount: number; reason: 
 /* ------------------------------------------------------------- bill requests */
 
 export type BillRequestStatus = "REQUESTED" | "SUBMITTED" | "RETURNED" | "CONFIRMED" | "CANCELLED";
-export type BillRequestView = "open" | "submitted" | "done";
+export type BillRequestView = "open" | "done";
 
 export interface BillRequest {
   id: number;
@@ -70,7 +76,6 @@ export interface BillRequest {
   asked_by: string | null;
   asked_note: string | null;
   created_at: string;
-  submitted_at: string | null;
   decided_at: string | null;
   return_reason: string | null;
   invoice_no: string | null;
@@ -80,12 +85,8 @@ export interface BillRequest {
   file_name: string | null;
   file_size: number | null;
   invoice: { id: number; invoice_no: string } | null;
-  reminded_at: string | null;
-  remind_count: number;
-  /** When the CSM says the bill will come (yyyy-mm-dd), and why not now. */
-  expected_on: string | null;
-  delay_reason: string | null;
-  promise_missed: boolean;
+  lines_installed: number;
+  line_count: number;
   days_waiting: number;
   order_value: number;
   can_bill_now: number;
@@ -95,28 +96,18 @@ export interface BillRequest {
 export const fetchBillRequests = (view: BillRequestView) =>
   apiFetch<{ requests: BillRequest[]; counts: Record<BillRequestView, number> }>("/billing/requests", { params: { view } });
 
-export interface AskResult {
-  asked: number;
-  reminded: number;
-  skipped_recent: number;
-  already_sent: number;
-  no_csm: string[];
-  nothing_to_bill: string[];
-}
-export const askForBills = (order_ids: number[]) => apiFetch<AskResult>("/billing/requests", { method: "POST", data: { order_ids } });
+/** The CSM asks Accounts for the bill of what is installed on an order. */
+export const requestBill = (order_id: number, note: string | null) => apiFetch<{ id: number }>("/billing/requests", { method: "POST", data: { order_id, note } });
 
 export interface RemindResult {
   reminded: number;
   csms: number;
   skipped_recent: number;
-  promised: number;
+  already_requested: number;
   no_csm: string[];
 }
-/** One reminder per CSM. Without `ids`, every CSM who owes a bill. */
-export const remindCsms = (ids?: number[]) => apiFetch<RemindResult>("/billing/requests/remind", { method: "POST", data: ids ? { ids } : {} });
-
-export const promiseBill = (id: number, data: { expected_on: string; reason: string }) =>
-  apiFetch<{ ok: true }>(`/billing/requests/${id}/promise`, { method: "POST", data });
+/** One reminder per CSM. Without `order_ids`, about every order whose bill is not asked for. */
+export const remindCsms = (order_ids?: number[]) => apiFetch<RemindResult>("/billing/remind", { method: "POST", data: order_ids ? { order_ids } : {} });
 
 export const uploadBillFile = (id: number, file: File) =>
   apiFetch<{ file_name: string }>(`/billing/requests/${id}/file`, {
@@ -126,12 +117,12 @@ export const uploadBillFile = (id: number, file: File) =>
     headers: { "Content-Type": file.type || "application/octet-stream" },
   });
 
-export const submitBill = (id: number, data: { invoice_no: string; bill_amount: number; billing_date: string; store_ids: number[] }) =>
-  apiFetch<{ ok: true }>(`/billing/requests/${id}/submit`, { method: "POST", data });
+/** Accounts makes the bill the CSM asked for. Its file goes up first. */
+export const makeBill = (id: number, data: { invoice_no: string; bill_amount: number; billing_date: string; store_ids: number[] }) =>
+  apiFetch(`/billing/requests/${id}/bill`, { method: "POST", data });
 
-export const confirmBill = (id: number) => apiFetch(`/billing/requests/${id}/confirm`, { method: "POST" });
-export const returnBill = (id: number, reason: string) => apiFetch(`/billing/requests/${id}/return`, { method: "POST", data: { reason } });
-export const cancelBillRequest = (id: number) => apiFetch(`/billing/requests/${id}/cancel`, { method: "POST" });
+/** Accounts sends a request back with a reason; the CSM takes theirs back without one. */
+export const cancelBillRequest = (id: number, reason?: string) => apiFetch(`/billing/requests/${id}/cancel`, { method: "POST", data: { reason } });
 
 /** The bill, opened in a new tab. The tab is opened first, so a pop-up blocker lets it through. */
 export async function openBillFile(id: number) {

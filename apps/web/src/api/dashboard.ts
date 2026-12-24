@@ -221,13 +221,14 @@ export interface AccountantDashboardData {
   collected: { today: number; month: number; last_month: number };
   /** Paid by the client with no bill to set it against yet. */
   advances: { id: number; order_no: string; client_name: string; csm_name: string; amount: number; paid_on: string }[];
-  waiting_on_csm: { csm_id: number; csm_name: string; count: number; oldest_days: number }[];
-  to_confirm: number;
+  /** CSMs with installed orders whose bill they have not asked for. */
+  not_requested: { csm_id: number; csm_name: string; count: number; oldest_days: number }[];
+  bills_to_make: number;
   summary: {
     overdue_orders: number;
     advance_count: number;
     advance_amount: number;
-    to_confirm: number;
+    bills_to_make: number;
     ready_count: number;
     ready_amount: number;
     short_count: number;

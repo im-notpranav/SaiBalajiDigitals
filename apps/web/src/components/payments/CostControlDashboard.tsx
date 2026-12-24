@@ -7,7 +7,7 @@ import { format } from "date-fns";
 import { useTableTools } from "@/components/common/TableTools";
 import { exportRows } from "@/lib/export-rows";
 import { cn } from "@/lib/utils";
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
   type PaymentRequest,
 } from "@/api/payments";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
+import { LiveBalances } from "./BankBalances";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
 
 /**
@@ -38,16 +39,14 @@ interface ListDef {
   label: string;
   empty: string;
   params: ListParams;
-  /** Longest wait first. The others keep the newest first, as the API sends them. */
-  oldestFirst?: boolean;
 }
 
 const LISTS: Record<ListKey, ListDef> = {
-  mine: { label: "Waiting on You", empty: "Nothing is waiting on you.", params: { scope: "queue" }, oldestFirst: true },
-  CCM_REVIEW: { label: "To Approve", empty: "Nothing to approve.", params: { status: "CCM_REVIEW" }, oldestFirst: true },
-  PAYMENT_PENDING: { label: "To Pay", empty: "Nothing to pay.", params: { status: "PAYMENT_PENDING" }, oldestFirst: true },
-  PAID: { label: "To Close", empty: "Nothing to close.", params: { status: "PAID" }, oldestFirst: true },
-  overdue: { label: "Overdue", empty: "Nothing is overdue.", params: { overdue: "1" }, oldestFirst: true },
+  mine: { label: "Waiting on You", empty: "Nothing is waiting on you.", params: { scope: "queue" } },
+  CCM_REVIEW: { label: "To Approve", empty: "Nothing to approve.", params: { status: "CCM_REVIEW" } },
+  PAYMENT_PENDING: { label: "To Pay", empty: "Nothing to pay.", params: { status: "PAYMENT_PENDING" } },
+  PAID: { label: "To Close", empty: "Nothing to close.", params: { status: "PAID" } },
+  overdue: { label: "Overdue", empty: "Nothing is overdue.", params: { overdue: "1" } },
   paid_month: { label: "Paid This Month", empty: "Nothing paid this month.", params: { paid: "month" } },
   all: { label: "All Requests", empty: "No requests yet.", params: {} },
 };
@@ -68,17 +67,6 @@ function listFromUrl(): ListKey {
 
 /** The timer for the request's current step; the bill has its own. */
 const stepTimer = (r: PaymentRequest) => r.timers.find((t) => t.kind !== "BILL");
-
-function longestWaitFirst(rows: PaymentRequest[]) {
-  return [...rows].sort((a, b) => {
-    const ta = stepTimer(a);
-    const tb = stepTimer(b);
-    if (ta && tb) return tb.days - ta.days || ta.since.localeCompare(tb.since);
-    if (ta) return -1;
-    if (tb) return 1;
-    return 0;
-  });
-}
 
 /** What the Cost Control Manager does next, in a word or two. */
 function nextStep(r: PaymentRequest): string {
@@ -106,6 +94,8 @@ const acceptedText = (r: PaymentRequest) =>
 const auditText = (r: PaymentRequest) =>
   r.expense.accepted_at ? "Checked" : r.expense.sent_at ? "To check" : r.status === "PAID" && r.bill_details_required ? "Not entered" : "";
 
+const isDone = (r: PaymentRequest) => r.status === "CLOSED" || r.status === "REJECTED" || r.status === "CANCELLED";
+
 const SHOWN = 30;
 const TH = "whitespace-nowrap px-3 py-2.5 font-medium text-muted-foreground";
 
@@ -115,6 +105,7 @@ export function CostControlDashboard() {
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const short = useShortClient();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -130,15 +121,25 @@ export function CostControlDashboard() {
     queryKey: ["payment-requests", "cost-control", params],
     queryFn: () => fetchPaymentRequests(params),
   });
+  // The newest on top, and what still needs doing above what is finished (owner, 2026-12-24).
   const rows = useMemo(() => {
     const all = listQuery.data?.requests ?? [];
-    return def.oldestFirst ? longestWaitFirst(all) : all;
-  }, [listQuery.data, def]);
+    return [...all].sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || b.created_at.localeCompare(a.created_at));
+  }, [listQuery.data]);
   // The columns of the payment sheet the office kept by hand (owner, 2026-12-22).
   const t = useTableTools(rows, {
+    Date: { date: (r) => r.created_at },
     Person: payeeName,
     Company: (r) => r.order.client_name,
+    Work: expenseText,
+    Order: (r) => r.order.order_no,
     CSM: (r) => r.order.creator_name ?? "",
+    Amount: { number: (r) => r.amount, unit: "₹" },
+    UPI: (r) => r.upi_id ?? "",
+    Expenses: { number: (r) => r.expense.amount, unit: "₹" },
+    Balance: { number: (r) => r.expense.balance, unit: "₹" },
+    Audit: auditText,
+    Waiting: { number: (r) => stepTimer(r)?.days, unit: "days" },
     Through: (r) => r.bank?.short_name ?? "",
     Accepted: acceptedText,
     Details: (r) => (r.bill_details_required ? "Required" : "Not required"),
@@ -154,7 +155,7 @@ export function CostControlDashboard() {
         "S.No": i + 1,
         Date: format(new Date(r.created_at), "dd-MM-yyyy"),
         "Person Name": payeeName(r),
-        "Company Name": r.order.client_name,
+        "Company Name": short(r.order.client_name),
         "Store Name": r.store_names.join(", "),
         "Work Details": expenseText(r),
         "Order Number": r.order.order_no,
@@ -163,7 +164,10 @@ export function CostControlDashboard() {
         "UPI Number": r.upi_id ?? "",
         CSM: r.order.creator_name ?? "",
         Accepted: acceptedText(r),
-        Paid: r.paid_amount,
+        Paid: r.money.first_paid,
+        Added: r.money.extra || "",
+        Returned: r.money.returned || "",
+        "Order Expense": r.paid_amount,
         Expenses: r.expense.amount,
         Balance: r.expense.balance,
         "Require Details": r.bill_details_required ? "Yes" : "No",
@@ -220,6 +224,8 @@ export function CostControlDashboard() {
         </div>
       )}
 
+      <div className="mb-4"><LiveBalances canEdit /></div>
+
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {BUTTONS.map((key) => (
           <Button key={key} size="sm" variant={list === key ? "default" : "outline"} aria-pressed={list === key} onClick={() => show(key)}>
@@ -250,23 +256,23 @@ export function CostControlDashboard() {
                 <thead>
                   <tr className="border-b bg-blue-500/5 text-left">
                     <th scope="col" className={TH}>S.No</th>
-                    <th scope="col" className={TH}>Date</th>
+                    <th scope="col" className={TH}>Date{t.filter("Date")}</th>
                     <th scope="col" className={TH}>Person {t.filter("Person")}</th>
                     <th scope="col" className={TH}>Company / Store {t.filter("Company")}</th>
-                    <th scope="col" className={TH}>Work details</th>
-                    <th scope="col" className={TH}>Order</th>
+                    <th scope="col" className={TH}>Work details{t.filter("Work")}</th>
+                    <th scope="col" className={TH}>Order{t.filter("Order")}</th>
                     <th scope="col" className={TH}>CSM {t.filter("CSM")}</th>
-                    <th scope="col" className={cn(TH, "text-right")}>Amount</th>
-                    <th scope="col" className={TH}>UPI number</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
+                    <th scope="col" className={TH}>UPI number{t.filter("UPI")}</th>
                     <th scope="col" className={TH}>Accepted {t.filter("Accepted")}</th>
                     <th scope="col" className={TH}>Through {t.filter("Through")}</th>
-                    <th scope="col" className={cn(TH, "text-right")}>Expenses</th>
-                    <th scope="col" className={cn(TH, "text-right")}>Balance</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Expenses{t.filter("Expenses")}</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Balance{t.filter("Balance")}</th>
                     <th scope="col" className={TH}>Details {t.filter("Details")}</th>
                     <th scope="col" className={TH}>CCM name {t.filter("CCM Name")}</th>
-                    <th scope="col" className={TH}>Audit</th>
+                    <th scope="col" className={TH}>Audit{t.filter("Audit")}</th>
                     <th scope="col" className={TH}>Next step {t.filter("Status")}</th>
-                    <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Waiting{t.filter("Waiting")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -293,6 +299,7 @@ export function CostControlDashboard() {
                         <td className="px-3 py-2.5">
                           <button
                             type="button"
+                            onClick={() => setOpenId(r.id)}
                             className="whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
                           >

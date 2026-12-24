@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -190,7 +191,16 @@ export function RecceOffice() {
       }),
     placeholderData: keepPreviousData,
   });
-  const rows = list.data?.recces ?? [];
+  const t = useTableTools(list.data?.recces, {
+    Recce: (r) => r.recce_no ?? "",
+    Store: (r) => r.store_name,
+    Client: (r) => r.client_label,
+    Paster: (r) => r.creator.name,
+    Submitted: { date: (r) => r.submitted_at },
+    SFT: { number: (r) => r.total_sft },
+    Order: (r) => r.order?.order_no ?? "Not linked",
+  });
+  const rows = t.rows;
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
   const allPicked = rows.length > 0 && rows.every((r) => picked.has(r.id));
   const pickedRows = rows.filter((r) => picked.has(r.id));
@@ -379,12 +389,13 @@ export function RecceOffice() {
         <LoadingState label="Loading Recces…" />
       ) : list.error ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !t.narrowed ? (
         <div className="surface-panel p-10 text-center text-sm text-muted-foreground">
           No recces here yet. Pasters submit them from their phones.
         </div>
       ) : (
         <div className="surface-panel overflow-x-auto">
+          {t.narrowed && <div className="border-b p-2">{t.clearFilters}</div>}
           <Table>
             <TableHeader>
               <TableRow>
@@ -395,12 +406,12 @@ export function RecceOffice() {
                     aria-label="Pick all Recces on this page"
                   />
                 </TableHead>
-                <TableHead>Recce</TableHead>
-                <TableHead>Store</TableHead>
-                <TableHead className="hidden lg:table-cell">Client</TableHead>
-                <TableHead className="hidden md:table-cell">Paster</TableHead>
-                <TableHead className="text-right">Measurements · SFT</TableHead>
-                <TableHead className="hidden md:table-cell">Order</TableHead>
+                <TableHead>Recce{t.filter("Recce")}</TableHead>
+                <TableHead>Store{t.filter("Store")}</TableHead>
+                <TableHead className="hidden lg:table-cell">Client{t.filter("Client")}</TableHead>
+                <TableHead className="hidden md:table-cell">Paster{t.filter("Paster")}{t.filter("Submitted")}</TableHead>
+                <TableHead className="text-right">Measurements · SFT{t.filter("SFT")}</TableHead>
+                <TableHead className="hidden md:table-cell">Order{t.filter("Order")}</TableHead>
                 <TableHead>Files</TableHead>
                 <TableHead className="w-8" />
               </TableRow>

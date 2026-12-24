@@ -181,16 +181,16 @@ function AccountantDashboard() {
                   ]
                 : []
             ).concat(
-              dash.to_confirm > 0
+              dash.bills_to_make > 0
                 ? [
                     {
                       key: "confirm",
                       tone: "info",
-                      title: `${dash.to_confirm} ${dash.to_confirm === 1 ? "bill is" : "bills are"} waiting for you to confirm`,
-                      detail: "Sent by the CSMs.",
-                      cta: "Check them",
+                      title: `${dash.bills_to_make} ${dash.bills_to_make === 1 ? "bill is" : "bills are"} requested by CSMs`,
+                      detail: "Make each one with its number, amount and file.",
+                      cta: "Make them",
                       to: "/accountant/billing",
-                      search: { view: "submitted" },
+                      search: { view: "open" },
                     },
                   ]
                 : [],
@@ -199,7 +199,7 @@ function AccountantDashboard() {
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <KpiCard
-              label="Orders to request a bill"
+              label="Orders to bill"
               value={toBill?.orders.length ?? "…"}
               icon={Receipt}
               accent="primary"
@@ -244,7 +244,7 @@ function AccountantDashboard() {
 
           <div className="mt-6 grid gap-4 lg:grid-cols-3">
             <AgeingPanel ageing={dash.ageing} />
-            <WaitingCsmsPanel rows={dash.waiting_on_csm} />
+            <WaitingCsmsPanel rows={dash.not_requested} />
             <AdvancesPanel rows={dash.advances} total={dash.summary.advance_amount} />
           </div>
 
@@ -375,7 +375,7 @@ const TH = "px-4 py-2.5 font-medium text-muted-foreground";
 const NUM = "px-4 py-2.5 text-right text-xs font-medium tabular-nums";
 
 function ReadyTable({ items }: { items: AcctReadyItem[] }) {
-  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => `${r.order_no} ${r.store_name}`, placeholder: "Search order, client, store or CSM" });
+  const t = useTableTools(items, { Order: (r) => r.order_no, Store: (r) => r.store_name, "Order value": { number: (r) => r.total_amount, unit: "₹" }, Waiting: { number: (r) => r.days_waiting, unit: "days" }, Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => `${r.order_no} ${r.store_name}`, placeholder: "Search order, client, store or CSM" });
   return (
     <>
     <div className="border-b px-4 py-2.5">{t.bar}</div>
@@ -383,11 +383,11 @@ function ReadyTable({ items }: { items: AcctReadyItem[] }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} / CSM {t.filter("CSM")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-            <th scope="col" className={cn(TH, "text-left")}>Store</th>
-            <th scope="col" className={cn(TH, "text-right")}>Order value</th>
-            <th scope="col" className={cn(TH, "text-right")}>Waiting</th>
+            <th scope="col" className={cn(TH, "text-left")}>Store{t.filter("Store")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Order value{t.filter("Order value")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Waiting{t.filter("Waiting")}</th>
             <th scope="col" className={TH}><span className="sr-only">Action</span></th>
           </tr>
         </thead>
@@ -416,7 +416,7 @@ function ReadyTable({ items }: { items: AcctReadyItem[] }) {
 }
 
 function ShortTable({ items }: { items: AcctShortItem[] }) {
-  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => r.order_no, placeholder: "Search order, client or CSM" });
+  const t = useTableTools(items, { Order: (r) => r.order_no, "Order value": { number: (r) => r.total_amount, unit: "₹" }, Billed: { number: (r) => r.billed, unit: "₹" }, "Left to bill": { number: (r) => r.left_to_bill, unit: "₹" }, "Last bill": { date: (r) => r.last_billed_at }, Client: (r) => r.client_name, CSM: (r) => r.csm_name ?? "" }, { more: (r) => r.order_no, placeholder: "Search order, client or CSM" });
   return (
     <>
     <div className="border-b px-4 py-2.5">{t.bar}</div>
@@ -424,12 +424,12 @@ function ShortTable({ items }: { items: AcctShortItem[] }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} / CSM {t.filter("CSM")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-            <th scope="col" className={cn(TH, "text-right")}>Order value</th>
-            <th scope="col" className={cn(TH, "text-right")}>Billed</th>
-            <th scope="col" className={cn(TH, "text-right")}>Left to bill</th>
-            <th scope="col" className={cn(TH, "text-right")}>Last bill</th>
+            <th scope="col" className={cn(TH, "text-right")}>Order value{t.filter("Order value")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Billed{t.filter("Billed")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Left to bill{t.filter("Left to bill")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Last bill{t.filter("Last bill")}</th>
             <th scope="col" className={TH}><span className="sr-only">Action</span></th>
           </tr>
         </thead>
@@ -458,7 +458,7 @@ function ShortTable({ items }: { items: AcctShortItem[] }) {
 }
 
 function OverdueTable({ items }: { items: OverdueBill[] }) {
-  const t = useTableTools(items, { Client: (r) => r.client_name, CSM: (r) => r.csm_name }, { more: (r) => `${r.order_no} ${r.invoice_no}`, placeholder: "Search order, bill, client or CSM" });
+  const t = useTableTools(items, { Order: (r) => r.order_no, Invoice: (r) => r.invoice_no, Due: { date: (r) => r.due_date }, Outstanding: { number: (r) => r.outstanding, unit: "₹" }, "Past due": { number: (r) => r.days_overdue, unit: "days" }, Client: (r) => r.client_name, CSM: (r) => r.csm_name }, { more: (r) => `${r.order_no} ${r.invoice_no}`, placeholder: "Search order, bill, client or CSM" });
   return (
     <>
     <div className="border-b px-4 py-2.5">{t.bar}</div>
@@ -466,12 +466,12 @@ function OverdueTable({ items }: { items: OverdueBill[] }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-red-500/5">
-            <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} / CSM {t.filter("CSM")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-            <th scope="col" className={cn(TH, "text-left")}>Invoice</th>
-            <th scope="col" className={cn(TH, "text-right")}>Due</th>
-            <th scope="col" className={cn(TH, "text-right")}>Outstanding</th>
-            <th scope="col" className={cn(TH, "text-right")}>Past due</th>
+            <th scope="col" className={cn(TH, "text-left")}>Invoice{t.filter("Invoice")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Due{t.filter("Due")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Outstanding{t.filter("Outstanding")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Past due{t.filter("Past due")}</th>
             <th scope="col" className={TH}><span className="sr-only">Action</span></th>
           </tr>
         </thead>
@@ -503,7 +503,7 @@ function OverdueTable({ items }: { items: OverdueBill[] }) {
 }
 
 function TodayTable({ items }: { items: AcctCollection[] }) {
-  const t = useTableTools(items, { Client: (r) => r.client_name, "Recorded by": (r) => r.recorded_by ?? "" }, { more: (r) => `${r.order_no} ${r.method ?? ""}`, placeholder: "Search order, client or person" });
+  const t = useTableTools(items, { Order: (r) => r.order_no, "Paid by": (r) => r.method ?? "", Received: { number: (r) => r.amount, unit: "₹" }, Client: (r) => r.client_name, "Recorded by": (r) => r.recorded_by ?? "" }, { more: (r) => `${r.order_no} ${r.method ?? ""}`, placeholder: "Search order, client or person" });
   return (
     <>
     <div className="border-b px-4 py-2.5">{t.bar}</div>
@@ -511,10 +511,10 @@ function TodayTable({ items }: { items: AcctCollection[] }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/30">
-            <th scope="col" className={cn(TH, "text-left")}>Order</th>
+            <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-            <th scope="col" className={cn(TH, "text-left")}>Paid by</th>
-            <th scope="col" className={cn(TH, "text-right")}>Received</th>
+            <th scope="col" className={cn(TH, "text-left")}>Paid by{t.filter("Paid by")}</th>
+            <th scope="col" className={cn(TH, "text-right")}>Received{t.filter("Received")}</th>
             <th scope="col" className={cn(TH, "text-left")}>Recorded by {t.filter("Recorded by")}</th>
           </tr>
         </thead>

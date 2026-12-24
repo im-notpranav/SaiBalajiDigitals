@@ -552,14 +552,15 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
           <BarList rows={data.by_route.map((s: any) => ({ label: ROUTE[s.key] ?? words(s.key), value: s.amount, sub: `${s.count}` }))} format={fmt.inr} color={COLORS.info} />
         </Panel>
       </div>
-      <Panel title="Open requests" description="Longest in their current step first. Click a row to open the order.">
+      <Panel title="Open requests" description="The newest first. Click a row to open the order.">
         <DataTable
           rows={data.open}
           rowLink={link}
           empty="No open requests."
           columns={[
             orderCell,
-            { key: "requester", label: "Requested by" },
+            { key: "payee", label: "Pay to", className: "font-medium" },
+            { key: "requester", label: "Asked by" },
             { key: "category", label: "Details for Expenses", render: (r) => CATEGORY_LABELS[r.category as PaymentCategory] ?? "—" },
             { key: "status", label: "Step", render: (r) => <Pill tone={r.status === "INFO_REQUESTED" ? "warn" : "info"}>{words(r.status)}</Pill> },
             { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 7 ? "font-semibold text-destructive" : ""}>{r.days}</span> },
@@ -568,13 +569,13 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
         />
       </Panel>
       <div className={grid2}>
-        <Panel title="People" description="Raised in the range, and paid in the range.">
+        <Panel title="Paid to" description="The person the money went to, asked for and paid in the range.">
           <DataTable
             rows={data.people}
             columns={[
               { key: "name", label: "Name", className: "font-medium" },
-              { key: "role", label: "Role", render: (r) => roleLabel(r.role) },
-              { key: "requests", label: "Raised", align: "right" },
+              { key: "role", label: "Role", render: (r) => (r.role ? roleLabel(r.role) : "Not a user") },
+              { key: "requests", label: "Requests", align: "right" },
               { key: "requested", label: "Asked", align: "right", render: (r) => fmt.inr(r.requested) },
               { key: "paid", label: "Paid", align: "right", render: (r) => fmt.inr(r.paid) },
             ]}

@@ -102,7 +102,7 @@ ALTER TABLE "OvertimeEntry" ADD CONSTRAINT "OvertimeEntry_no_overlap"
 -- 20261024000000_add_payment_requests, 20261106000000_payment_reference_optional
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_amount_check" CHECK ("amount" > 0);
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_paid_amount_check"
-    CHECK ("paid_amount" IS NULL OR ("paid_amount" > 0 AND "paid_amount" <= "amount"));
+    CHECK ("paid_amount" IS NULL OR ("paid_amount" >= 0 AND "paid_amount" <= "amount" + "extra_amount"));
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_route_check"
     CHECK (("route" = 'CCM_ONLY') = "bill_details_required");
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_returned_check"

@@ -317,6 +317,90 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
 }
 
 // ---------------------------------------------------------------------------------------
+// Printing wastage: lines printed again (Reprint) or printed for show (Sample), in SFT and at
+// their selling amount (owner, 2026-12-24)
+// ---------------------------------------------------------------------------------------
+
+export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Built> {
+  const inWindow = { gte: r.start, lt: r.end };
+  const [lines, short] = await Promise.all([
+    prisma.orderItem.findMany({
+      where: {
+        remarks: { in: ["Reprint", "Sample"] },
+        // A remark set before its date was kept falls back to the order's own date.
+        OR: [{ remarks_set_at: inWindow }, { remarks_set_at: null, order: { created_at: inWindow } }],
+        order: { ...(f.client ? { client_name: f.client } : {}), ...(f.csm ? { created_by: f.csm } : {}) },
+      },
+      select: {
+        id: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true, amount: true,
+        remarks: true, remarks_other_text: true, remarks_confirmed: true, remarks_set_at: true,
+        machine: { select: { name: true } },
+        parts: { select: { machine: { select: { name: true } } } },
+        orderStore: { select: { store_name: true, location: true } },
+        order: { select: { id: true, order_no: true, client_name: true, creator_name: true, created_at: true } },
+      },
+    }),
+    shortNames(),
+  ]);
+
+  const rows = lines
+    .map((l) => ({ ...l, at: l.remarks_set_at ?? l.order.created_at }))
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .map((l) => ({
+      key: `line-${l.id}`,
+      order_id: l.order.id,
+      date: istDay(l.at),
+      month: istMonth(l.at),
+      order_no: l.order.order_no,
+      client: l.order.client_name,
+      client_short: short(l.order.client_name),
+      csm: l.order.creator_name,
+      reason: LOSS_LABEL[l.remarks!]!,
+      note: l.remarks_other_text ?? "",
+      store: l.orderStore ? `${l.orderStore.store_name} (${l.orderStore.location})` : "",
+      media: l.media as string,
+      // A line shared by several machines counts once, under all their names.
+      machine: [...new Set(l.parts.map((p) => p.machine.name))].sort().join(" + ") || l.machine?.name || "No machine",
+      width: Number(l.width_inches),
+      height: Number(l.height_inches),
+      qty: Number(l.qty),
+      sft: round2(Number(l.total_sft)),
+      amount: round2(Number(l.amount)),
+      confirmed: l.remarks_confirmed,
+    }));
+
+  // Only what the admin approved is wastage; a line still waiting may be refused.
+  const lost = rows.filter((x) => x.confirmed);
+  const waiting = rows.filter((x) => !x.confirmed);
+  const sums = (xs: typeof rows) => ({ lines: xs.length, sft: round2(xs.reduce((s, x) => s + x.sft, 0)), amount: round2(xs.reduce((s, x) => s + x.amount, 0)) });
+  const by = (key: "reason" | "media" | "machine" | "csm") => {
+    const groups = new Map<string, typeof rows>();
+    for (const x of lost) groups.set(x[key], [...(groups.get(x[key]) ?? []), x]);
+    return [...groups].map(([name, xs]) => ({ name, ...sums(xs) })).sort((a, b) => b.sft - a.sft || b.amount - a.amount);
+  };
+  const by_month = monthsOf(r).map((m) => ({ month: m, label: monthLabel(m), ...sums(lost.filter((x) => x.month === m)) }));
+  const groups = { by_reason: by("reason"), by_media: by("media"), by_machine: by("machine"), by_csm: by("csm") };
+  const sheetOf = (title: string, xs: { name: string; lines: number; sft: number; amount: number }[]) => xs.map((x) => ({ [title]: x.name, Lines: x.lines, SFT: x.sft, "Selling amount": x.amount }));
+  const lineSheet = (xs: typeof rows) =>
+    xs.map((x, i) => ({
+      "#": i + 1, Date: slashDay(x.date), "Order No": x.order_no, "Customer Name": x.client_short, CSM: x.csm, Reason: x.reason, Remarks: x.note, Store: x.store,
+      "Media Name": x.media, Machine: x.machine, "Size (W)": x.width, "Size (H)": x.height, Qty: x.qty, SFT: x.sft, "Selling amount": x.amount,
+    }));
+  return {
+    data: { totals: { ...sums(lost), waiting: sums(waiting) }, ...groups, by_month, rows: lost, waiting },
+    sheets: [
+      { name: "Wastage", rows: lineSheet(lost) },
+      { name: "Waiting for approval", rows: lineSheet(waiting) },
+      { name: "By reason", rows: sheetOf("Reason", groups.by_reason) },
+      { name: "By media", rows: sheetOf("Media Name", groups.by_media) },
+      { name: "By machine", rows: sheetOf("Machine", groups.by_machine) },
+      { name: "By CSM", rows: sheetOf("CSM", groups.by_csm) },
+      { name: "By month", rows: by_month.map((m) => ({ Month: m.label, Lines: m.lines, SFT: m.sft, "Selling amount": m.amount })) },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------------------
 // Delay: days per stage for orders raised in the range
 // ---------------------------------------------------------------------------------------
 
@@ -330,6 +414,7 @@ const latest = (ds: (Date | null | undefined)[]) => {
 };
 
 export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Built> {
+  const short = await shortNames();
   const limits = await getSetting("delay_limits");
   const orders = await prisma.order.findMany({
     where: {
@@ -406,7 +491,7 @@ export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Buil
         rows: sorted.map((x) => ({
           "Order no": x.order_no,
           Date: x.date,
-          Client: x.client,
+          Client: short(x.client),
           CSM: x.csm,
           Status: x.status,
           ...Object.fromEntries(STAGES.map((s) => [`${STAGE_LABEL[s]} days`, x.stages[s] ? `${x.stages[s]!.days}${x.stages[s]!.open ? " (open)" : ""}` : ""])),

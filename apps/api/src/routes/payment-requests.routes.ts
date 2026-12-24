@@ -10,6 +10,8 @@ import {
   getRequest,
   listRequests,
   orderOptions,
+  payExtra,
+  recordReturn,
   removeAttachment,
   returnExpense,
   sendExpense,
@@ -51,6 +53,9 @@ router.post("/:id/close", transition("CLOSE"));
 router.post("/:id/expense", sendExpense);
 router.post("/:id/expense/accept", authorize(...REVIEWER_ROLES), acceptExpense);
 router.post("/:id/expense/return", authorize(...REVIEWER_ROLES), returnExpense);
+
+router.post("/:id/extra", authorize(...REVIEWER_ROLES), payExtra);
+router.post("/:id/returned", authorize(...REVIEWER_ROLES), recordReturn);
 
 router.post("/:id/attachments", rawUpload(MAX_FILE_BYTES, MAX_FILE_LABEL), uploadAttachment);
 router.get("/:id/attachments/:fileId", downloadAttachment);

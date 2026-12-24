@@ -126,7 +126,7 @@ function OvertimePage() {
   const t = useTableTools(
     data?.entries,
     {
-      Date: (e) => fmtDay(e.work_date),
+      Date: { date: (e) => e.work_date },
       Person: (e) => e.user.name,
       Role: (e) => FIELD_ROLE_LABELS[e.user.role],
       CSM: (e) => e.csm_code?.code ?? "",

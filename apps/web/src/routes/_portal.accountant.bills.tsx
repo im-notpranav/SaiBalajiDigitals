@@ -56,7 +56,12 @@ function Receivables() {
       Client: (b) => b.client_name,
       CSM: (b) => b.csm_name,
       Status: (b) => STATE[b.state].label,
-      Due: (b) => (b.days_overdue > 60 ? "Over 60 days late" : b.days_overdue > 30 ? "31 to 60 days late" : b.days_overdue > 0 ? "1 to 30 days late" : "Not due"),
+      Bill: (b) => b.invoice_no,
+      Order: (b) => b.order_no,
+      "Billed on": { date: (b) => b.billing_date },
+      Amount: { number: (b) => b.bill_amount, unit: "₹" },
+      Left: { number: (b) => (view === "collect" || view === "overdue" ? b.outstanding : b.amount_received), unit: "₹" },
+      Due: { number: (b) => b.days_overdue, unit: "days" },
     },
     { more: (b) => `${b.invoice_no} ${b.order_no}`, placeholder: "Search bill, order, client or CSM" },
   );
@@ -98,12 +103,12 @@ function Receivables() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b bg-blue-500/5">
-                      <th scope="col" className={cn(TH, "text-left")}>Bill</th>
-                      <th scope="col" className={cn(TH, "text-left")}>Order / CSM {t.filter("CSM")}</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Bill{t.filter("Bill")}</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} / CSM {t.filter("CSM")}</th>
                       <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
-                      <th scope="col" className={cn(TH, "text-right")}>Billed on</th>
-                      <th scope="col" className={cn(TH, "text-right")}>Amount</th>
-                      <th scope="col" className={cn(TH, "text-right")}>{open ? "To collect" : "Received"}</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Billed on{t.filter("Billed on")}</th>
+                      <th scope="col" className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
+                      <th scope="col" className={cn(TH, "text-right")}>{open ? "To collect" : "Received"}{t.filter("Left")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>{open ? <>Past due {t.filter("Due")}</> : <>Status {t.filter("Status")}</>}</th>
                       {open && <th scope="col" className={cn(TH, "text-right")}><span className="sr-only">Action</span></th>}
                     </tr>

@@ -1,12 +1,12 @@
 import { cn } from "@/lib/utils";
 
 /**
- * The two Work Allocation Sheet views, named as marks: OMS-WAS is the app's own live grid,
- * GS-WAS the team's Google Sheet. A split pill: the source (OMS or GS) on brand blue, WAS on
+ * The two Work Allocation Sheet views, named as marks: CRM-WAS is the app's own live grid,
+ * GS-WAS the team's Google Sheet. A split pill: the source (CRM or GS) on brand blue, WAS on
  * brand orange, white bold text. `muted` is the same pill in pale tints, for a view that is
  * not the one selected.
  */
-export type WasKind = "OMS" | "GS";
+export type WasKind = "CRM" | "GS";
 
 const SIZES = {
   sm: "text-[11px] leading-none [&>span]:px-1.5 [&>span]:py-[3px]",

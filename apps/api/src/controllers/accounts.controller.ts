@@ -1,26 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { Request, Response } from "express";
-import type { Prisma } from "@prisma/client";
+import type { BillRequestStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { fyOrderWhere } from "../utils/fy";
+import { fyOrderWhere, type Fy } from "../utils/fy";
 import { FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { authorisedRoom, billingFigures, EPSILON, installedValue } from "../utils/order-billing";
 import { orderMoney } from "../utils/order-payments";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { businessDaysBetween } from "../utils/order-stage";
-import { dateOnly, istDate, listBills, PROMISE_MAX_DAYS, promiseState } from "../utils/bill-followup";
+import { billAskBlocker, isCashClient, listBills } from "../utils/bill-followup";
+import { clientsByShortName, shortNames } from "../utils/client-short-names";
 import { delegated } from "../utils/client-owner";
 import { serializeDecimals } from "../utils/serialize";
 import { objectStore } from "../utils/object-store";
 import { cleanFileName, contentDisposition, detectFileType } from "../utils/payment-files";
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { csmBillScope, toBillRows } from "./billing.controller";
 import { billRefusal, raiseBill } from "./orders.controller";
 
 /**
  * The accountant's money in and bills out (owner, 2026-12-22). The two are kept apart:
  *  - Payment Update: a payment is recorded on the order, before or after its bills;
- *  - Bill requests: the accountant asks, the order's CSM sends the bill, the accountant confirms.
+ *  - Bill requests: the order's CSM asks for the bill, the accountant makes it (2026-12-24).
  */
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -57,26 +59,31 @@ export const PAYMENT_METHODS = ["Bank transfer", "UPI", "Cash", "Cheque", "Other
 
 const MONEY_SELECT = {
   id: true, order_no: true, client_name: true, creator_name: true, created_by: true, status: true, date: true,
-  items: { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
-  adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true } },
+  advance_limit: true, cash_review_at: true, cash_reviewed_by: true, invoice_reminded_at: true,
+  creator: { select: { is_active: true } },
+  billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] as BillRequestStatus[] } }, select: { id: true }, take: 1 },
+  items: { select: { id: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
+  adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true, order_store_id: true } },
   invoices: { select: { bill_amount: true, amount_received: true } },
   payments: { select: { amount: true, paid_on: true } },
-  stores: { select: { store_name: true, installed_at: true } },
+  stores: { select: { id: true, store_name: true, installed_at: true } },
 } satisfies Prisma.OrderSelect;
 
 type PayState = "none" | "part" | "paid";
 
-/** GET /api/billing/payment-orders?q=&state=all|none|part|paid|advance: orders with installed work, or any order when searched by number, client, store, CSM or bill. */
+/** GET /api/billing/payment-orders?q=&state=all|none|part|paid|advance|unasked: orders with installed work, or any order when searched by number, client, store, CSM or bill. */
 export const listPaymentOrders = async (req: Request, res: Response) => {
   try {
     const q = String(req.query.q ?? "").trim();
     const like = { contains: q, mode: "insensitive" as const };
+    const cash = new Set((await prisma.client.findMany({ where: { is_cash: true }, select: { name: true } })).map((c) => c.name.toLowerCase()));
+    const byShort = await clientsByShortName(q);
     const orders = await prisma.order.findMany({
       where: {
         merged_into_id: null,
         // A typed search looks through every year; the bare list keeps to the one picked.
         ...(q
-          ? { OR: [{ order_no: like }, { client_name: like }, { creator_name: like }, { stores: { some: { store_name: like } } }, { invoices: { some: { invoice_no: like } } }] }
+          ? { OR: [{ order_no: like }, { client_name: like }, { client_name: { in: byShort } }, { creator_name: like }, { stores: { some: { store_name: like } } }, { invoices: { some: { invoice_no: like } } }] }
           : req.fy ? { AND: [fyOrderWhere(req.fy)] } : {}),
       },
       select: MONEY_SELECT,
@@ -85,22 +92,29 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
     const all = orders.map((o) => {
       const f = billingFigures(o);
       const state: PayState = f.received < EPSILON ? "none" : f.short < EPSILON ? "paid" : "part";
+      // Installed work with no bill: asked for by the CSM, or not yet (2026-12-24).
+      const billable = billAskBlocker(o, cash.has(o.client_name.toLowerCase())) === null;
       return {
         id: o.id, order_no: o.order_no, client_name: o.client_name, csm_name: o.creator_name, status: o.status, date: o.date,
+        lines_installed: o.items.filter((i) => i.installed_at).length, line_count: o.items.length,
+        bill_state: !billable ? null : o.billRequests.length ? ("requested" as const) : ("not_requested" as const),
+        can_remind: billable && !o.billRequests.length && !!o.created_by && !!o.creator?.is_active,
+        reminded_at: o.invoice_reminded_at,
         store_count: o.stores.length, stores_installed: o.stores.filter((s) => s.installed_at).length,
         value: f.value, billed: f.billed, paid: f.received, advance: f.advance, balance: f.short, state,
         last_paid_on: o.payments.reduce<Date | null>((m, p) => (!m || p.paid_on > m ? p.paid_on : m), null),
       };
     });
-    // An order with no store installed yet is listed only when searched for, or while it holds an
+    // An order with nothing installed yet is listed only when searched for, or while it holds an
     // advance (owner, 2026-12-24).
-    const listed = (r: (typeof all)[number]) => q !== "" || r.stores_installed > 0;
+    const listed = (r: (typeof all)[number]) => q !== "" || r.stores_installed > 0 || r.lines_installed > 0;
     const is: Record<string, (r: (typeof all)[number]) => boolean> = {
       all: listed,
       none: (r) => listed(r) && r.state === "none",
       part: (r) => listed(r) && r.state === "part",
       paid: (r) => listed(r) && r.state === "paid",
       advance: (r) => r.advance >= EPSILON,
+      unasked: (r) => r.bill_state === "not_requested",
     };
     const state = String(req.query.state ?? "all");
     const rows = all.filter(is[state] ?? is.all);
@@ -297,9 +311,10 @@ export const correctOrderPayment = async (req: Request, res: Response) => {
 };
 
 // ---------------------------------------------------------------------------
-// Bill requests: Accounts asks, the CSM sends the bill, Accounts confirms
+// Bill requests (owner, 2026-12-24): the CSM asks once a line is installed, Accounts makes the bill
 // ---------------------------------------------------------------------------
 
+/** SUBMITTED and RETURNED belong to the flow before 2026-12-24; a row still in them is open too. */
 const OPEN: ("REQUESTED" | "SUBMITTED" | "RETURNED")[] = ["REQUESTED", "SUBMITTED", "RETURNED"];
 const REMIND_GAP_MS = 60 * 60 * 1000;
 export const BILL_FILE_MAX = 5 * 1024 * 1024;
@@ -326,119 +341,94 @@ function requestOut(r: RequestRow) {
   return {
     id: r.id, status: r.status, order_id: order.id, order_no: order.order_no, client_name: order.client_name,
     csm_id: r.csm_id, csm_name: r.csm?.name ?? order.creator_name, asked_by: r.asker?.name ?? null, asked_note: r.asked_note,
-    created_at: r.created_at, submitted_at: r.submitted_at, decided_at: r.decided_at, return_reason: r.return_reason,
+    created_at: r.created_at, decided_at: r.decided_at, return_reason: r.return_reason,
     invoice_no: r.invoice_no, bill_amount: r.bill_amount == null ? null : Number(r.bill_amount), billing_date: r.billing_date, store_ids: r.store_ids,
     file_name: r.file_name, file_size: r.file_size, invoice: r.invoice,
-    reminded_at: r.reminded_at, remind_count: r.remind_count, expected_on: dateOnly(r.expected_on), delay_reason: r.delay_reason,
-    promise_missed: (r.status === "REQUESTED" || r.status === "RETURNED") && promiseState(r.expected_on, new Date()) === "missed",
     days_waiting: businessDaysBetween(r.created_at, r.decided_at ?? new Date()),
     order_value: billingFigures(order).value,
     can_bill_now: authorisedRoom(order),
+    lines_installed: order.items.filter((i) => i.installed_at).length,
+    line_count: order.items.length,
     stores: order.stores.map((s) => ({ ...s, installed_at: s.installed_at?.toISOString() ?? null })),
   };
 }
 
 const askBody = z.object({
-  order_ids: z.array(z.number().int().positive()).min(1, "Pick at least one order.").max(200),
+  order_id: z.number().int().positive(),
   note: z.string().trim().max(500).nullish(),
 });
 
-/**
- * POST /api/billing/requests: asks each order's CSM for its bill. An order already asked for is
- * reminded instead, at most once an hour.
- */
-export const askForBills = async (req: Request, res: Response) => {
+/** POST /api/billing/requests {order_id, note?}: the CSM asks Accounts for the bill of what is installed. */
+export const requestBill = async (req: Request, res: Response) => {
   try {
-    const { order_ids, note } = read(askBody, req.body);
+    const { order_id, note } = read(askBody, req.body);
     const user = req.user!;
-    const orders = await prisma.order.findMany({
-      where: { id: { in: [...new Set(order_ids)] } },
+    const o = await prisma.order.findUnique({
+      where: { id: order_id },
       include: {
         items: true, adjustments: { where: { status: "Approved" } }, invoices: true,
         stores: { select: { id: true, installed_at: true } },
-        creator: { select: { id: true, is_active: true } },
-        billRequests: { where: { status: { in: OPEN } } },
+        billRequests: { where: { status: { in: OPEN } }, select: { id: true } },
       },
     });
-    const out = { asked: 0, reminded: 0, skipped_recent: 0, already_sent: 0, no_csm: [] as string[], nothing_to_bill: [] as string[] };
-    const now = new Date();
-    for (const o of orders) {
-      if (!o.creator?.is_active) { out.no_csm.push(o.order_no); continue; }
-      const open = o.billRequests[0];
-      if (open?.status === "SUBMITTED") { out.already_sent++; continue; }
-      if (open) {
-        // Taken in one write, so two clicks remind once.
-        const { count } = await prisma.order.updateMany({
-          where: { id: o.id, OR: [{ invoice_reminded_at: null }, { invoice_reminded_at: { lt: new Date(now.getTime() - REMIND_GAP_MS) } }] },
-          data: { invoice_reminded_at: now },
-        });
-        if (!count) { out.skipped_recent++; continue; }
-        await prisma.billRequest.updateMany({ where: { id: open.id }, data: { reminded_at: now, remind_count: { increment: 1 } } });
-        await notifyUser(o.creator.id, `Reminder: bill needed for ${o.order_no}`, `${user.name} (Accounts) is waiting for the bill of ${o.order_no} (${o.client_name}).`, "warning", o.id, `bill-requests/open/${o.id}`);
-        out.reminded++;
-        continue;
-      }
-      if (authorisedRoom(o) < EPSILON) { out.nothing_to_bill.push(o.order_no); continue; }
-      try {
-        await prisma.$transaction(async (tx) => {
-          await setActor(tx, user.id);
-          await tx.billRequest.create({ data: { order_id: o.id, csm_id: o.creator!.id, asked_by: user.id, asked_note: note || null } });
-          await tx.order.update({ where: { id: o.id }, data: { invoice_reminded_at: now } });
-        });
-      } catch (err: any) {
-        // Someone else asked at the same moment (BillRequest_one_open_key).
-        if (err?.code === "P2002") { out.skipped_recent++; continue; }
-        throw err;
-      }
-      await notifyUser(o.creator.id, `Bill needed for ${o.order_no}`, `${user.name} (Accounts) asks for the bill of ${o.order_no} (${o.client_name}).${note ? ` Note: ${note}` : ""}`, "warning", o.id, `bill-requests/open/${o.id}`);
-      out.asked++;
-    }
-    return res.status(201).json(out);
+    if (!o) throw new HttpError(404, "Order not found.");
+    if (user.role === "CSM" && o.created_by !== user.id && !(await delegated(prisma, o.client_id, user.id, "backup_finance")))
+      throw new HttpError(403, "Only the order's CSM can ask for its bill.");
+    if (o.billRequests.length) throw new HttpError(409, "The bill is already requested. Accounts has it.");
+    const blocker = billAskBlocker(o, await isCashClient(o.client_name));
+    if (blocker) throw new HttpError(400, blocker);
+    const row = await prisma.$transaction(async (tx) => {
+      await setActor(tx, user.id);
+      return tx.billRequest.create({ data: { order_id, csm_id: o.created_by ?? user.id, asked_by: user.id, asked_note: note || null } });
+    }).catch((err: any) => {
+      // Asked twice at the same moment (BillRequest_one_open_key).
+      if (err?.code === "P2002") throw new HttpError(409, "The bill is already requested. Accounts has it.");
+      throw err;
+    });
+    const short = await shortNames();
+    await notifyRole("ACCOUNTS", `Bill requested: ${o.order_no}`, `${user.name} asks for the bill of ${o.order_no} (${short(o.client_name)}). ${inr(authorisedRoom(o))} can be billed now.${note ? ` Note: ${note}` : ""}`, "info", o.id, `bill-requests/open/${o.id}`).catch(() => {});
+    return res.status(201).json({ id: row.id });
   } catch (err) {
-    return fail(res, err, "askForBills");
+    return fail(res, err, "requestBill");
   }
 };
 
-const remindBody = z.object({ ids: z.array(z.number().int().positive()).min(1, "Pick at least one bill.").max(300).optional() });
+const remindBody = z.object({ order_ids: z.array(z.number().int().positive()).min(1, "Pick at least one order.").max(500).optional() });
 
 /**
- * POST /api/billing/requests/remind: one reminder per CSM, listing every bill they owe. With no
- * `ids` it reminds every CSM, leaving out bills whose promised date has not passed. A bill is
- * reminded at most once an hour.
+ * POST /api/billing/remind {order_ids?}: Accounts reminds CSMs to ask for their bills, one note
+ * each covering all their orders. With no `order_ids`, every order whose bill is not asked for.
+ * An order is reminded at most once an hour.
  */
 export const remindCsms = async (req: Request, res: Response) => {
   try {
-    const { ids } = read(remindBody, req.body);
+    const { order_ids } = read(remindBody, req.body);
     const now = new Date();
-    const rows = await prisma.billRequest.findMany({
-      where: { status: { in: ["REQUESTED", "RETURNED"] }, ...(ids ? { id: { in: ids } } : {}) },
-      select: { id: true, order_id: true, csm_id: true, expected_on: true, csm: { select: { is_active: true } }, order: { select: { order_no: true, client_name: true } } },
-      orderBy: { created_at: "asc" },
-    });
-    const out = { reminded: 0, csms: 0, skipped_recent: 0, promised: 0, no_csm: [] as string[] };
-    const byCsm = new Map<number, (typeof rows)[number][]>();
+    const rows = (await toBillRows(order_ids ? null : req.fy, now, order_ids ? { id: { in: order_ids } } : {})).filter((r) => !r.cash_review);
+    const out = { reminded: 0, csms: 0, skipped_recent: 0, already_requested: 0, no_csm: [] as string[] };
+    const byCsm = new Map<number, typeof rows>();
     for (const r of rows) {
-      if (!r.csm_id || !r.csm?.is_active) { out.no_csm.push(r.order.order_no); continue; }
-      if (!ids && promiseState(r.expected_on, now) === "waiting") { out.promised++; continue; }
+      if (r.request_id) { out.already_requested++; continue; }
+      if (!r.csm_id || !r.csm_active) { out.no_csm.push(r.order_no); continue; }
       // Taken in one write, so two clicks remind once.
       const { count } = await prisma.order.updateMany({
-        where: { id: r.order_id, OR: [{ invoice_reminded_at: null }, { invoice_reminded_at: { lt: new Date(now.getTime() - REMIND_GAP_MS) } }] },
+        where: { id: r.id, OR: [{ invoice_reminded_at: null }, { invoice_reminded_at: { lt: new Date(now.getTime() - REMIND_GAP_MS) } }] },
         data: { invoice_reminded_at: now },
       });
       if (!count) { out.skipped_recent++; continue; }
       byCsm.set(r.csm_id, [...(byCsm.get(r.csm_id) ?? []), r]);
     }
-    for (const [csmId, bills] of byCsm) {
-      const n = bills.length;
+    const short = await shortNames();
+    for (const [csmId, orders] of byCsm) {
+      const n = orders.length;
       await notifyUser(
         csmId,
-        n === 1 ? `Reminder: bill needed for ${bills[0].order.order_no}` : `Reminder: ${n} bills needed`,
-        `${req.user!.name} (Accounts) is waiting for ${listBills(bills.map((b) => b.order))}. Send ${n === 1 ? "it" : "them"}, or say when ${n === 1 ? "it" : "they"} will come.`,
+        n === 1 ? `Reminder: request the bill of ${orders[0].order_no}` : `Reminder: request ${n} bills`,
+        `${req.user!.name} (Accounts) is ready to bill ${listBills(orders.map((o) => ({ order_no: o.order_no, client_name: short(o.client_name) })))}. Open ${n === 1 ? "the order" : "each order"} and press Request Bill.`,
         "warning",
-        n === 1 ? bills[0].order_id : null,
-        n === 1 ? `bill-requests/open/${bills[0].order_id}` : "bill-requests",
+        n === 1 ? orders[0].id : null,
+        n === 1 ? `order/${orders[0].id}` : "bill-requests",
       );
-      await prisma.billRequest.updateMany({ where: { id: { in: bills.map((b) => b.id) } }, data: { reminded_at: now, remind_count: { increment: 1 } } });
       out.reminded += n;
       out.csms++;
     }
@@ -448,73 +438,32 @@ export const remindCsms = async (req: Request, res: Response) => {
   }
 };
 
-const promiseBody = z.object({
-  expected_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date the bill will come.").refine((s) => dateOnly(new Date(`${s}T00:00:00Z`).getTime() ? new Date(`${s}T00:00:00Z`) : null) === s, "Pick a real date."),
-  reason: z.string().trim().min(3, "Say why the bill is not ready.").max(300),
-});
-
-/** POST /api/billing/requests/:id/promise: the CSM says when the bill will come, and why not now. */
-export const promiseBill = async (req: Request, res: Response) => {
-  try {
-    const user = req.user!;
-    const r = await requestForCsm(idOf(req.params.id), user);
-    const { expected_on, reason } = read(promiseBody, req.body);
-    const now = new Date();
-    if (expected_on < istDate(now)) throw new HttpError(400, "That date has passed.");
-    if (expected_on > istDate(new Date(now.getTime() + PROMISE_MAX_DAYS * 86_400_000))) throw new HttpError(400, `Pick a date within ${PROMISE_MAX_DAYS} days.`);
-    await prisma.$transaction(async (tx) => {
-      await setActor(tx, user.id);
-      const { count } = await tx.billRequest.updateMany({
-        where: { id: r.id, status: { in: ["REQUESTED", "RETURNED"] } },
-        data: { expected_on: new Date(`${expected_on}T00:00:00Z`), delay_reason: reason },
-      });
-      if (!count) throw new HttpError(409, "This bill was already sent, or is no longer needed.");
-    });
-    const on = new Date(`${expected_on}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-    await notifyRole("ACCOUNTS", `Bill for ${r.order.order_no} expected ${on}`, `${user.name}: ${reason} (${r.order.client_name})`, "info", r.order_id, `bill-requests/open/${r.order_id}`).catch(() => {});
-    return res.json({ ok: true });
-  } catch (err) {
-    return fail(res, err, "promiseBill");
-  }
-};
-
-/**
- * GET /api/billing/requests?view=open|submitted|done: a CSM sees their own and those of clients
- * whose bills they back up, Accounts and the Admin all.
- */
+/** GET /api/billing/requests?view=open|done: a CSM sees those of the orders they answer for, Accounts and the Admin all. */
 export const listBillRequests = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    let mine: Prisma.BillRequestWhereInput = {};
-    if (user.role === "CSM") {
-      // The same clients `delegated` lets them answer for.
-      const clients = await prisma.client.findMany({
-        where: { OR: [{ csm_user_id: user.id }, { is_active: true, backup_csm_user_id: user.id, backup_finance: true }] },
-        select: { id: true },
-      });
-      mine = { OR: [{ csm_id: user.id }, { order: { client_id: { in: clients.map((c) => c.id) } } }] };
-    }
+    const mine: Prisma.BillRequestWhereInput = user.role === "CSM" ? { OR: [{ csm_id: user.id }, { order: await csmBillScope(user.id) }] } : {};
     const by: Record<string, Prisma.BillRequestWhereInput> = {
-      open: { status: { in: ["REQUESTED", "RETURNED"] } },
-      submitted: { status: "SUBMITTED" },
+      open: { status: { in: OPEN } },
       done: { status: { in: ["CONFIRMED", "CANCELLED"] } },
     };
-    const view = String(req.query.view ?? "open");
-    const [rows, open, submitted, done] = await Promise.all([
-      prisma.billRequest.findMany({ where: { AND: [mine, by[view] ?? by.open] }, include: requestInclude, orderBy: { created_at: view === "done" ? "desc" : "asc" }, take: 300 }),
-      ...["open", "submitted", "done"].map((v) => prisma.billRequest.count({ where: { AND: [mine, by[v]] } })),
+    const view = req.query.view === "done" ? "done" : "open";
+    const [rows, open, done] = await Promise.all([
+      prisma.billRequest.findMany({ where: { AND: [mine, by[view]] }, include: requestInclude, orderBy: view === "done" ? { decided_at: "desc" } : { created_at: "desc" }, take: 300 }),
+      prisma.billRequest.count({ where: { AND: [mine, by.open] } }),
+      prisma.billRequest.count({ where: { AND: [mine, by.done] } }),
     ]);
-    return res.json({ requests: rows.map(requestOut), counts: { open, submitted, done } });
+    return res.json({ requests: rows.map(requestOut), counts: { open, done } });
   } catch (err) {
     return fail(res, err, "listBillRequests");
   }
 };
 
-/** The request, if this person may answer it: the order's CSM or the client's financial backup. */
-async function requestForCsm(id: number, user: { id: number; role: string }) {
+/** The request, if this person may see it: Accounts, the Admin, the order's CSM or the client's financial backup. */
+async function requestFor(id: number, user: { id: number; role: string }) {
   const r = await prisma.billRequest.findUnique({ where: { id }, include: requestInclude });
   if (!r) throw new HttpError(404, "Bill request not found.");
-  if (user.role === "CSM" && r.csm_id !== user.id && !(await delegated(prisma, r.order.client_id, user.id, "backup_finance")))
+  if (user.role === "CSM" && r.csm_id !== user.id && r.order.created_by !== user.id && !(await delegated(prisma, r.order.client_id, user.id, "backup_finance")))
     throw new HttpError(404, "Bill request not found.");
   return r;
 }
@@ -524,8 +473,8 @@ export const uploadBillFile = async (req: Request, res: Response) => {
   let stored: string | null = null;
   try {
     const user = req.user!;
-    const r = await requestForCsm(idOf(req.params.id), user);
-    if (r.status !== "REQUESTED" && r.status !== "RETURNED") throw new HttpError(409, "This bill was already sent.");
+    const r = await requestFor(idOf(req.params.id), user);
+    if (!OPEN.includes(r.status as (typeof OPEN)[number])) throw new HttpError(409, "This request is already settled.");
     const data = Buffer.isBuffer(req.body) ? req.body : null;
     if (!data?.length) throw new HttpError(400, "Choose the bill to attach.");
     const mime = detectFileType(data);
@@ -540,10 +489,10 @@ export const uploadBillFile = async (req: Request, res: Response) => {
       await setActor(tx, user.id);
       const before = await tx.billRequestFile.findUnique({ where: { request_id: r.id }, select: { storage_key: true } });
       const { count } = await tx.billRequest.updateMany({
-        where: { id: r.id, status: { in: ["REQUESTED", "RETURNED"] } },
+        where: { id: r.id, status: { in: OPEN } },
         data: { file_name: name, file_mime: mime, file_size: data.length },
       });
-      if (!count) throw new HttpError(409, "This bill was already sent.");
+      if (!count) throw new HttpError(409, "This request is already settled.");
       const row = stored ? { storage: "r2", storage_key: stored, data: null } : { storage: "db", storage_key: null, data };
       await tx.billRequestFile.upsert({ where: { request_id: r.id }, create: { request_id: r.id, ...row }, update: row });
       return before?.storage_key ?? null;
@@ -559,7 +508,7 @@ export const uploadBillFile = async (req: Request, res: Response) => {
 /** GET /api/billing/requests/:id/file */
 export const getBillFile = async (req: Request, res: Response) => {
   try {
-    const r = await requestForCsm(idOf(req.params.id), req.user!);
+    const r = await requestFor(idOf(req.params.id), req.user!);
     const file = await prisma.billRequestFile.findUnique({ where: { request_id: r.id } });
     const data = file?.data ? Buffer.from(file.data) : file?.storage_key ? await objectStore?.get(file.storage_key) : null;
     if (!data) throw new HttpError(404, "File not found");
@@ -574,105 +523,72 @@ export const getBillFile = async (req: Request, res: Response) => {
   }
 };
 
-const submitBody = z.object({
+const billBody = z.object({
   invoice_no: z.string().trim().min(1, "Enter the bill number.").max(50),
   bill_amount: money,
   billing_date: z.coerce.date({ invalid_type_error: "Pick the bill date." }).refine((d) => d.getTime() <= Date.now() + 86_400_000, "The bill date cannot be in the future."),
   store_ids: z.array(z.number().int().positive()).max(500).default([]),
 });
 
-/** POST /api/billing/requests/:id/submit: the CSM's bill goes to Accounts to confirm. */
-export const submitBill = async (req: Request, res: Response) => {
+/** POST /api/billing/requests/:id/bill: Accounts raises the bill the CSM asked for. The file goes up first. */
+export const makeRequestedBill = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const r = await requestForCsm(idOf(req.params.id), user);
-    const b = read(submitBody, req.body);
+    const r = await requestFor(idOf(req.params.id), user);
+    const b = read(billBody, req.body);
+    if (!OPEN.includes(r.status as (typeof OPEN)[number])) throw new HttpError(409, "This request is already settled.");
     if (!r.file_name) throw new HttpError(400, "Attach the bill first.");
-    const known = new Set(r.order.stores.map((s) => s.id));
-    if (b.store_ids.some((s) => !known.has(s))) throw new HttpError(400, "One of those stores is not on this order.");
-    const room = authorisedRoom(r.order);
-    if (b.bill_amount > room + EPSILON) throw new HttpError(400, `Only ${inr(room)} may be billed on this order now.`);
-    await prisma.$transaction(async (tx) => {
-      await setActor(tx, user.id);
+    const invoice = await raiseBill(r.order_id, b, user, async (tx, invoiceId) => {
       const { count } = await tx.billRequest.updateMany({
-        where: { id: r.id, status: { in: ["REQUESTED", "RETURNED"] } },
-        data: { ...b, status: "SUBMITTED", submitted_at: new Date(), return_reason: null },
+        where: { id: r.id, status: { in: OPEN } },
+        data: { ...b, status: "CONFIRMED", decided_by: user.id, decided_at: new Date(), invoice_id: invoiceId },
       });
-      if (!count) throw new HttpError(409, "This bill was already sent.");
+      if (!count) throw new FinanceConflict("This bill was just made by someone else. Reload and check it.");
     });
-    await notifyRole("ACCOUNTS", `Bill to confirm: ${r.order.order_no}`, `${user.name} sent bill ${b.invoice_no} for ${inr(b.bill_amount)} (${r.order.client_name}).`, "info", r.order_id, `bill-requests/submitted/${r.order_id}`).catch(() => {});
-    return res.json({ ok: true });
-  } catch (err) {
-    return fail(res, err, "submitBill");
-  }
-};
-
-/** POST /api/billing/requests/:id/confirm: the bill is raised on the order as the CSM sent it. */
-export const confirmBill = async (req: Request, res: Response) => {
-  try {
-    const user = req.user!;
-    const r = await requestForCsm(idOf(req.params.id), user);
-    if (r.status !== "SUBMITTED" || !r.invoice_no || r.bill_amount == null || !r.billing_date) throw new HttpError(409, "This bill is not waiting to be confirmed.");
-    const invoice = await raiseBill(
-      r.order_id,
-      { invoice_no: r.invoice_no, bill_amount: Number(r.bill_amount), billing_date: r.billing_date, store_ids: r.store_ids },
-      user,
-      async (tx, invoiceId) => {
-        const { count } = await tx.billRequest.updateMany({
-          // The bill as it was read above: one sent back and sent again meanwhile is not this one.
-          where: { id: r.id, status: "SUBMITTED", updated_at: r.updated_at },
-          data: { status: "CONFIRMED", decided_by: user.id, decided_at: new Date(), invoice_id: invoiceId },
-        });
-        if (!count) throw new FinanceConflict("This bill was just changed. Reload and check it again.");
-      },
-    );
+    // The order's CSM hears from raiseBill; a backup who asked instead is told here.
+    if (r.asked_by && r.asked_by !== r.order.created_by && r.asked_by !== user.id)
+      await notifyUser(r.asked_by, `Invoice ${b.invoice_no} raised on ${r.order.order_no}`, `Billed ${inr(b.bill_amount)}.`, "success", r.order_id).catch(() => {});
     return res.status(201).json(serializeDecimals(invoice));
   } catch (err) {
     const refused = billRefusal(err);
     if (refused) return res.status(refused.status).json({ message: refused.message });
-    return fail(res, err, "confirmBill");
+    return fail(res, err, "makeRequestedBill");
   }
 };
 
-const reasonBody = z.object({ reason: z.string().trim().min(3, "Say what needs to change.").max(500) });
+const reasonBody = z.object({ reason: z.string().trim().min(3, "Say why the request is sent back.").max(500) });
 
-/** POST /api/billing/requests/:id/return (needs a reason) and /cancel. */
-export const settleBillRequest = (to: "RETURNED" | "CANCELLED") => async (req: Request, res: Response) => {
+/** POST /api/billing/requests/:id/cancel: Accounts sends it back with a reason, or the CSM takes it back. */
+export const cancelBillRequest = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const id = idOf(req.params.id);
-    const reason = to === "RETURNED" ? read(reasonBody, req.body).reason : null;
-    const r = await prisma.$transaction(async (tx) => {
+    const r = await requestFor(idOf(req.params.id), user);
+    const byCsm = user.role === "CSM";
+    const reason = byCsm ? null : read(reasonBody, req.body).reason;
+    await prisma.$transaction(async (tx) => {
       await setActor(tx, user.id);
       const { count } = await tx.billRequest.updateMany({
-        where: { id, status: to === "RETURNED" ? "SUBMITTED" : { in: OPEN } },
-        data: to === "RETURNED" ? { status: to, return_reason: reason, returned_at: new Date(), expected_on: null, delay_reason: null } : { status: to, decided_by: user.id, decided_at: new Date() },
+        where: { id: r.id, status: { in: OPEN } },
+        data: { status: "CANCELLED", return_reason: reason, returned_at: new Date(), decided_by: user.id, decided_at: new Date() },
       });
-      if (!count) throw new HttpError(409, "This request is gone or already decided.");
-      return tx.billRequest.findUniqueOrThrow({ where: { id }, include: { order: { select: { order_no: true } } } });
+      if (!count) throw new HttpError(409, "This request is already settled.");
     });
-    if (r.csm_id)
-      await notifyUser(
-        r.csm_id,
-        to === "RETURNED" ? `Bill sent back: ${r.order.order_no}` : `Bill no longer needed: ${r.order.order_no}`,
-        to === "RETURNED" ? `${user.name}: ${reason}` : `${user.name} withdrew the request.`,
-        to === "RETURNED" ? "warning" : "info",
-        r.order_id,
-        `bill-requests/open/${r.order_id}`,
-      ).catch(() => {});
+    const no = r.order.order_no;
+    if (byCsm) await notifyRole("ACCOUNTS", `Bill request withdrawn: ${no}`, `${user.name} took back the request for the bill of ${no}.`, "info", r.order_id, `bill-requests/done/${r.order_id}`).catch(() => {});
+    else
+      for (const id of new Set([r.csm_id, r.asked_by]))
+        if (id && id !== user.id) await notifyUser(id, `Bill request sent back: ${no}`, `${user.name}: ${reason}. Request the bill again once it is sorted.`, "warning", r.order_id, `order/${r.order_id}`).catch(() => {});
     return res.json({ ok: true });
   } catch (err) {
-    return fail(res, err, "settleBillRequest");
+    return fail(res, err, "cancelBillRequest");
   }
 };
 
-/** For the accountant's dashboard: what is held as advance, and the bills CSMs still owe. */
-export async function accountsExtras(now = new Date()) {
-  const [open, withMoney] = await Promise.all([
-    prisma.billRequest.findMany({
-      where: { status: { in: OPEN } },
-      select: { status: true, created_at: true, submitted_at: true, csm_id: true, csm: { select: { name: true } } },
-    }),
+/** For the accountant's dashboard: what is held as advance, the bills asked for, and the CSMs who have not asked. */
+export async function accountsExtras(now = new Date(), fy?: Fy | null) {
+  const [toMake, waiting, withMoney] = await Promise.all([
+    prisma.billRequest.count({ where: { status: { in: OPEN } } }),
+    toBillRows(fy, now),
     prisma.order.findMany({
       where: { payments: { some: {} }, status: { not: "Completed" } },
       select: { id: true, order_no: true, client_name: true, creator_name: true, invoices: { select: { amount_received: true } }, payments: { select: { amount: true, paid_on: true } } },
@@ -683,16 +599,16 @@ export async function accountsExtras(now = new Date()) {
     .filter((a) => a.amount >= EPSILON)
     .sort((a, b) => b.amount - a.amount);
   const csms = new Map<number, { csm_id: number; csm_name: string; count: number; oldest_days: number }>();
-  for (const r of open) {
-    if (r.status === "SUBMITTED" || !r.csm_id) continue;
-    const c = csms.get(r.csm_id) ?? { csm_id: r.csm_id, csm_name: r.csm?.name ?? "", count: 0, oldest_days: 0 };
+  for (const r of waiting) {
+    if (r.request_id || r.cash_review || !r.csm_id || !r.csm_active) continue;
+    const c = csms.get(r.csm_id) ?? { csm_id: r.csm_id, csm_name: r.csm_name, count: 0, oldest_days: 0 };
     c.count++;
-    c.oldest_days = Math.max(c.oldest_days, businessDaysBetween(r.created_at, now));
+    c.oldest_days = Math.max(c.oldest_days, r.days_waiting);
     csms.set(r.csm_id, c);
   }
   return {
     advances,
-    waiting_on_csm: [...csms.values()].sort((a, b) => b.oldest_days - a.oldest_days || b.count - a.count),
-    to_confirm: open.filter((r) => r.status === "SUBMITTED").length,
+    not_requested: [...csms.values()].sort((a, b) => b.oldest_days - a.oldest_days || b.count - a.count),
+    bills_to_make: toMake,
   };
 }

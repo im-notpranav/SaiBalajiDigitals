@@ -72,15 +72,19 @@ describe("Loss report", () => {
 });
 
 describe("Cost Control's View Order", () => {
-  it("opens an order without its amounts, and nothing else in orders", async () => {
-    const { order } = await makeOrder(csm);
+  it("opens an order with each line's rate and amount and the total, but no client bill or payment", async () => {
+    const { order } = await makeOrder(csm, { installed: true });
+    await prisma.invoice.create({ data: { order_id: order.id, invoice_no: uniq("INV-"), bill_amount: 700, billing_date: new Date() } });
+    await prisma.orderPayment.create({ data: { order_id: order.id, amount: 300, paid_on: new Date() } });
     const res = await as(ccm).get(`/api/orders/${order.id}`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.order_no).toBe(order.order_no);
     expect(res.body.items[0].media).toBe("Flex");
-    expect(res.body.items[0].rate).toBeUndefined();
-    expect(res.body.items[0].amount).toBeUndefined();
-    expect(res.body.total_amount).toBeUndefined();
+    expect(res.body.items[0]).toMatchObject({ rate: 10, amount: 1000 });
+    expect(res.body.stores[0].items[0]).toMatchObject({ rate: 10, amount: 1000 });
+    expect(res.body.total_amount).toBe(1000);
+    expect(res.body).toMatchObject({ invoices: [], payments: [] });
+    for (const k of ["billing", "write_off_amount", "advance_limit", "bill_ask", "closeRequests"]) expect(res.body[k]).toBeUndefined();
     expect((await as(ccm).get("/api/orders")).status).toBe(403);
   });
 });

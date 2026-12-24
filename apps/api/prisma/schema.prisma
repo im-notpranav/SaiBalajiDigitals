@@ -149,6 +149,8 @@ model User {
   billsAsked           BillRequest[]         @relation("BillRequestAsker")
   billsToSend          BillRequest[]         @relation("BillRequestCsm")
   banksAdded           BankAccount[]         @relation("BankCreator")
+  bankBalancesSet      BankAccount[]         @relation("BankBalanceSetter")
+  bankEntries          BankEntry[]           @relation("BankEntryCreator")
   expensesAccepted     PaymentRequest[]      @relation("PaymentExpenseAccepter")
   attendance           Attendance[]          @relation("AttendancePerson")
   attendanceReviewed   Attendance[]          @relation("AttendanceReviewer")
@@ -1334,6 +1336,9 @@ enum PaymentAction {
   EXPENSE_SENT
   EXPENSE_ACCEPTED
   EXPENSE_RETURNED
+  /// More money sent on a paid request, and money sent back (2026-12-24).
+  EXTRA_PAID
+  MONEY_RETURNED
 }
 
 enum PaymentUpiMethod {
@@ -1368,8 +1373,53 @@ model BankAccount {
   created_at     DateTime          @default(now())
   updated_at     DateTime          @updatedAt
   payments       PaymentRequest[]
+  /// What is in the account now: the figure last typed in, moved by every payment and return since
+  /// (2026-12-24). Empty until somebody enters it the first time.
+  balance        Decimal?          @db.Decimal(14, 2)
+  /// When the balance was last typed in, and by whom. Payments do not move it.
+  balance_set_at DateTime?
+  balance_set_by Int?
+  balanceSetter  User?             @relation("BankBalanceSetter", fields: [balance_set_by], references: [id], onDelete: SetNull)
+  entries        BankEntry[]
 
   @@index([status])
+}
+
+enum BankEntryKind {
+  /// The balance was typed in: `amount` is what it changed by.
+  BALANCE
+  /// Money that came into the account from outside, added to the balance.
+  MONEY_IN
+  /// A payment request paid from the account.
+  PAYMENT
+  /// More money sent on a request already paid.
+  EXTRA
+  /// Money the person paid sent back.
+  RETURN
+}
+
+/// Every change to a bank's balance, oldest to newest (2026-12-24). Rows are only ever added.
+model BankEntry {
+  id              Int             @id @default(autoincrement())
+  bank_id         Int
+  bank            BankAccount     @relation(fields: [bank_id], references: [id], onDelete: Restrict)
+  kind            BankEntryKind
+  /// Above zero into the account, below zero out of it.
+  amount          Decimal         @db.Decimal(14, 2)
+  /// Empty when the bank had no balance entered yet.
+  balance_after   Decimal?        @db.Decimal(14, 2)
+  request_id      Int?
+  request         PaymentRequest? @relation(fields: [request_id], references: [id], onDelete: SetNull)
+  reference       String?
+  note            String?
+  created_by      Int?
+  creator         User?           @relation("BankEntryCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  /// Sent with each extra payment, return and money-in, so a double click records it once.
+  idempotency_key String?         @unique
+  created_at      DateTime        @default(now())
+
+  @@index([bank_id, id])
+  @@index([request_id])
 }
 
 enum AttendanceStatus {
@@ -1570,7 +1620,12 @@ model PaymentRequest {
   returned_from         PaymentRequestStatus?
   /// When the request entered its current status; the Phase H overdue timers read it.
   status_changed_at     DateTime              @default(now())
+  /// What the request cost in the end: what was sent, plus any extra sent later, less what came back.
   paid_amount           Decimal?              @db.Decimal(10, 2)
+  /// Sent after the first payment, already inside paid_amount (2026-12-24).
+  extra_amount          Decimal               @default(0) @db.Decimal(10, 2)
+  /// Sent back by the person paid, already taken off paid_amount (2026-12-24).
+  returned_amount       Decimal               @default(0) @db.Decimal(10, 2)
   paid_at               DateTime?
   /// UTR or other bank reference, optional when marking a request paid.
   payment_reference     String?
@@ -1596,6 +1651,7 @@ model PaymentRequest {
   idempotency_key       String                @unique
   events                PaymentRequestEvent[]
   attachments           PaymentAttachment[]
+  bankEntries           BankEntry[]
   created_at            DateTime              @default(now())
   updated_at            DateTime              @updatedAt
 

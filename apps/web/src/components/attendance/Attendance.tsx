@@ -472,7 +472,8 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
     {
       Person: (e) => e.user.name,
       Role: (e) => roleLabel(e.user.role as UserRole),
-      Date: (e) => dayName(e.day),
+      Date: { date: (e) => e.day },
+      Hours: { number: (e) => (e.minutes == null ? null : Math.round(e.minutes / 6) / 10) },
       Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout" : "Complete"),
       Review: (e) => (e.reviewed_at ? "Reviewed" : "Not reviewed"),
     },
@@ -549,7 +550,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
                       {COLUMNS.slice(0, 3).map((c) => <TableHead key={c} className="whitespace-nowrap">{c} {t.filter(c)}</TableHead>)}
                       <TableHead>Login</TableHead>
                       <TableHead>Logout</TableHead>
-                      <TableHead className="text-right">Hours</TableHead>
+                      <TableHead className="whitespace-nowrap text-right">Hours {t.filter("Hours")}</TableHead>
                       {COLUMNS.slice(3).map((c) => <TableHead key={c} className="whitespace-nowrap">{c} {t.filter(c)}</TableHead>)}
                     </TableRow>
                   </TableHeader>

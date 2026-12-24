@@ -35,9 +35,11 @@ export function OverdueBillsPage({
       CSM: (b) => b.csm_name ?? "",
       Client: (b) => b.client_name,
       Invoice: (b) => b.invoice_no,
-      "Billed on": (b) => format(new Date(b.billing_date), "dd MMM yyyy"),
-      Due: (b) => format(new Date(b.due_date), "dd MMM yyyy"),
-      "Past due": (b) => `${b.days_overdue} ${b.days_overdue === 1 ? "day" : "days"}`,
+      Order: (b) => b.order_no,
+      "Billed on": { date: (b) => b.billing_date },
+      Due: { date: (b) => b.due_date },
+      Outstanding: { number: (b) => b.outstanding, unit: "₹" },
+      "Past due": { number: (b) => b.days_overdue, unit: "days" },
     },
     { more: (b) => `${b.order_no} ${b.outstanding}`, placeholder: "Search order, client, CSM or invoice" },
   );
@@ -73,12 +75,12 @@ export function OverdueBillsPage({
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-red-500/5">
-                        <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("CSM")}</th>
+                        <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} CSM{t.filter("CSM")}</th>
                         <th scope="col" className={cn(TH, "text-left")}>Client{t.filter("Client")}</th>
                         <th scope="col" className={cn(TH, "text-left")}>Invoice{t.filter("Invoice")}</th>
                         <th scope="col" className={cn(TH, "text-right")}>Billed on{t.filter("Billed on")}</th>
                         <th scope="col" className={cn(TH, "text-right")}>Due{t.filter("Due")}</th>
-                        <th scope="col" className={cn(TH, "text-right")}>Outstanding</th>
+                        <th scope="col" className={cn(TH, "text-right")}>Outstanding{t.filter("Outstanding")}</th>
                         <th scope="col" className={cn(TH, "text-right")}>Past due{t.filter("Past due")}</th>
                       </tr>
                     </thead>

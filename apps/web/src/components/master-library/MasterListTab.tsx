@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Link2, Pencil, Plus, SearchX } from "lucide-react";
@@ -131,7 +132,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     return [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ value: String(id), label: name }));
   }, [all]);
   const machineChoices = useMemo(() => [...machineName].map(([id, name]) => ({ value: String(id), label: name })), [machineName]);
-  const rows = useMemo(
+  const listed = useMemo(
     () =>
       all.filter(
         (e) =>
@@ -154,6 +155,20 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       ),
     [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
   );
+  const t = useTableTools(listed, {
+    Name: (e) => e.name,
+    Code: (e) => e.code ?? "",
+    CSM: (e) => e.csmUser?.name ?? (e.is_house ? "Any CSM (house)" : "Needs a CSM"),
+    Contact: (e) => e.contact_person ?? "",
+    "Default machine": (e) => (e.default_machine_id ? (machineName.get(e.default_machine_id) ?? "") : ""),
+    "HSN code": (e) => e.hsn_code ?? "",
+    "Standard rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
+    "BC / OBC": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "BC" : "OBC"),
+    District: (e) => e.district ?? "",
+    State: (e) => e.state ?? "",
+    "Used on": { number: (e) => e.usage },
+  });
+  const rows = t.rows;
 
   const link = useMutation({
     mutationFn: linkClientCsms,
@@ -286,6 +301,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             Clear filters
           </Button>
         )}
+        {t.clearFilters}
         <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto" aria-live="polite">
           {data ? `${rows.length} shown` : ""}
         </span>
@@ -295,17 +311,17 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Name</TableHead>
-              {isClient && <TableHead className="hidden sm:table-cell">Code</TableHead>}
-              {isClient && <TableHead className="hidden md:table-cell">CSM</TableHead>}
-              {isClient && <TableHead className="hidden md:table-cell">Contact</TableHead>}
-              {isMedia && <TableHead className="hidden sm:table-cell">Default machine</TableHead>}
-              {isMedia && <TableHead className="hidden sm:table-cell">HSN code</TableHead>}
-              {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate</TableHead>}
-              {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC</TableHead>}
-              {isLocation && <TableHead className="hidden md:table-cell">District</TableHead>}
-              {isLocation && <TableHead className="hidden md:table-cell">State</TableHead>}
-              <TableHead className="hidden sm:table-cell">Used on</TableHead>
+              <TableHead>Name{t.filter("Name")}</TableHead>
+              {isClient && <TableHead className="hidden sm:table-cell">Code{t.filter("Code")}</TableHead>}
+              {isClient && <TableHead className="hidden md:table-cell">CSM{t.filter("CSM")}</TableHead>}
+              {isClient && <TableHead className="hidden md:table-cell">Contact{t.filter("Contact")}</TableHead>}
+              {isMedia && <TableHead className="hidden sm:table-cell">Default machine{t.filter("Default machine")}</TableHead>}
+              {isMedia && <TableHead className="hidden sm:table-cell">HSN code{t.filter("HSN code")}</TableHead>}
+              {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate{t.filter("Standard rate")}</TableHead>}
+              {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC{t.filter("BC / OBC")}</TableHead>}
+              {isLocation && <TableHead className="hidden md:table-cell">District{t.filter("District")}</TableHead>}
+              {isLocation && <TableHead className="hidden md:table-cell">State{t.filter("State")}</TableHead>}
+              <TableHead className="hidden sm:table-cell">Used on{t.filter("Used on")}</TableHead>
               <TableHead className="w-px text-right"><span className="sr-only">Actions</span></TableHead>
             </TableRow>
           </TableHeader>

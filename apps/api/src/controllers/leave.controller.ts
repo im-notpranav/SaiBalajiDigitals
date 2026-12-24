@@ -193,7 +193,7 @@ export const listLeave = async (req: Request, res: Response) => {
       where.cancelled_at = null;
       if (!statuses) where.status = { not: "REJECTED" };
     }
-    const rows = await prisma.leaveRecord.findMany({ where, include: leaveInclude, orderBy: [{ from_date: "asc" }, { id: "asc" }], take: 500 });
+    const rows = await prisma.leaveRecord.findMany({ where, include: leaveInclude, orderBy: [{ from_date: "desc" }, { id: "desc" }], take: 500 });
     return res.status(200).json({ from, to, leave: rows.map((l) => serializeLeave(l, today)) });
   } catch (err) {
     return sendError(res, err);

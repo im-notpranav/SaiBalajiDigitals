@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -185,6 +186,13 @@ function FieldStaffPage() {
       (roleFilter === "ALL" || (s.field_roles ?? [s.role]).includes(roleFilter)) &&
       `${s.name} ${s.username} ${s.emp_code ?? ""} ${s.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
+  const t = useTableTools(filtered, {
+    Name: (s) => s.name,
+    Role: (s) => (s.field_roles ?? [s.role]).map((r) => FIELD_ROLE_LABELS[r]),
+    "Emp code": (s) => s.emp_code ?? "",
+    Phone: (s) => s.phone ?? "Missing",
+    Status: (s) => (s.is_active ? "Active" : "Inactive"),
+  });
 
   const canCreate =
     !!form.name.trim() &&
@@ -254,16 +262,16 @@ function FieldStaffPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead>Name</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Emp code</TableHead>
-                <TableHead>Phone</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Name{t.filter("Name")}</TableHead>
+                <TableHead>Role{t.filter("Role")}</TableHead>
+                <TableHead>Emp code{t.filter("Emp code")}</TableHead>
+                <TableHead>Phone{t.filter("Phone")}</TableHead>
+                <TableHead>Status{t.filter("Status")}</TableHead>
                 {isSuper && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((s) => (
+              {t.rows.map((s) => (
                 <TableRow key={s.id} {...(isSuper && s.primary_field !== false ? rowOpen(() => { setEditing({ ...s }); setEditPhoto(KEEP_PHOTO); }) : { className: s.is_active ? "" : "opacity-60" })}>
                   <TableCell>
                     <div className="flex items-center gap-3">

@@ -6,6 +6,7 @@
  * While WHATSAPP_MODE is "log" (the default) the sender marks rows LOGGED and prints them
  * instead of calling AskEva, so the whole flow can run before the account is ready.
  */
+import { shortenClients } from "../../utils/client-short-names";
 import type { Prisma, Role, WhatsAppStatus } from "@prisma/client";
 import { prisma } from "../../utils/prisma";
 import { WHATSAPP_LIVE } from "../../utils/config";
@@ -67,7 +68,7 @@ export async function queueWhatsApp(
   if (params.length !== def.vars.length) {
     console.warn(`WhatsApp ${event}: expected ${def.vars.length} variables, got ${params.length}`);
   }
-  const rest = def.vars.map((_, i) => cleanParam(params[i]));
+  const rest = await shortenClients(def.vars.map((_, i) => cleanParam(params[i])));
 
   const users = await db.user.findMany({
     where: { id: { in: ids }, is_active: true },

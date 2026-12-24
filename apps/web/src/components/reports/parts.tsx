@@ -1,5 +1,6 @@
 import { isValidElement, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { ColumnValues } from "@/components/common/ColumnFilter";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -95,6 +96,23 @@ const textOf = (node: ReactNode): string =>
           ? textOf(node.props.children) || (typeof node.props.name === "string" ? node.props.name : "")
           : "";
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+/**
+ * How a column filters: by dates where its values are dates, by a lowest and a highest where they
+ * are numbers, else by the words it shows.
+ */
+function filterOf<T extends Record<string, any>>(c: Column<T>, rows: T[]): ColumnValues<T>[string] {
+  if (!c.filterText) {
+    const values = rows.map((r) => r[c.key]).filter((v) => v != null && v !== "");
+    if (values.length > 0 && values.every((v) => typeof v === "string" && ISO_DAY.test(v))) return { date: (r) => r[c.key] };
+    if (values.length > 0 && values.every((v) => typeof v === "number")) {
+      const money = c.render && textOf(c.render(rows.find((r) => r[c.key] != null)!)).includes("₹");
+      return { number: (r) => r[c.key], unit: money ? "₹" : undefined };
+    }
+  }
+  return c.filterText ?? ((row) => (c.render ? textOf(c.render(row)).trim() : "") || String(row[c.key] ?? ""));
+}
+
 /**
  * A report table, with a search and a filter on every column. Long lists show the first `limit` rows with a "Show all" button; the
  * Excel export always has every row. Rows with a link open their order when clicked.
@@ -122,9 +140,7 @@ export function DataTable<T extends Record<string, any>>({
   const linkProps = useRowLink();
   const t = useTableTools(
     rows,
-    Object.fromEntries(
-      columns.map((c) => [c.label, c.filterText ?? ((row: T) => (c.render ? textOf(c.render(row)).trim() : "") || String(row[c.key] ?? ""))]),
-    ),
+    Object.fromEntries(columns.map((c) => [c.label, filterOf(c, rows)])),
   );
   const tools = filters && rows.length > 1;
   const found = t.rows;

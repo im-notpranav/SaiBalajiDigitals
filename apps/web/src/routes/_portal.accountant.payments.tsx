@@ -1,8 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { format } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
+import { BellRing } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchPaymentOrders, type PayFilter } from "@/api/accounts";
+import { Button } from "@/components/ui/button";
+import { useRemindCsms } from "@/components/billing/BillRequests";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools, TableSearch } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -15,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 const VIEWS: { key: PayFilter; label: string }[] = [
   { key: "all", label: "All" },
+  { key: "unasked", label: "Bill not requested" },
   { key: "none", label: "Not paid" },
   { key: "part", label: "Part paid" },
   { key: "advance", label: "Advance held" },
@@ -37,10 +41,15 @@ const STATE = {
   part: { label: "Part paid", cls: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400" },
   paid: { label: "Paid in full", cls: "border-success/30 bg-success/10 text-success" },
 } as const;
+const BILL = {
+  requested: { label: "Bill requested", cls: "text-blue-700 dark:text-blue-400" },
+  not_requested: { label: "Bill not requested", cls: "text-orange-600 dark:text-orange-400" },
+} as const;
 
 /**
  * Payment Update (owner, 2026-12-22): find any order, then record what the client paid on it.
- * Orders still in production come up only when searched, to take an advance (2026-12-24).
+ * Orders still in production come up only when searched, to take an advance (2026-12-24). An
+ * installed order whose bill its CSM has not asked for says so, and the CSM can be reminded.
  */
 function PaymentUpdate() {
   const { state = "all", q = "" } = Route.useSearch();
@@ -56,10 +65,19 @@ function PaymentUpdate() {
     placeholderData: keepPreviousData,
   });
   const t = useTableTools(data?.orders, {
+    Order: (r) => r.order_no,
+    Date: { date: (r) => r.date },
     Client: (r) => r.client_name,
     CSM: (r) => r.csm_name,
+    "Order value": { number: (r) => r.value, unit: "₹" },
+    Billed: { number: (r) => r.billed, unit: "₹" },
+    Received: { number: (r) => r.paid, unit: "₹" },
+    Balance: { number: (r) => r.balance, unit: "₹" },
     Payment: (r) => STATE[r.state].label,
+    Bill: (r) => (r.bill_state ? BILL[r.bill_state].label : "Nothing to bill"),
   });
+  const remind = useRemindCsms();
+  const unasked = data?.counts.unasked ?? 0;
 
   return (
     <>
@@ -71,6 +89,10 @@ function PaymentUpdate() {
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <TableSearch value={text} onChange={setText} placeholder="Order number, client, store, CSM or bill number" className="max-w-md" />
         <ViewTabs label="Payment state" views={VIEWS} value={state} counts={data?.counts} onChange={(key) => navigate({ search: { q: q || undefined, state: key }, replace: true })} />
+        <Button size="sm" className="sm:ml-auto" disabled={remind.isPending || unasked === 0} onClick={() => remind.mutate(undefined)}>
+          <BellRing aria-hidden /> Remind all CSMs to request bills
+        </Button>
+        {t.clearFilters}
       </div>
       {isLoading ? (
         <LoadingState label="Loading orders…" />
@@ -82,20 +104,21 @@ function PaymentUpdate() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-blue-500/5">
-                  <th scope="col" className={cn(TH, "text-left")}>Order</th>
+                  <th scope="col" className={cn(TH, "whitespace-nowrap text-left")}>Order{t.filter("Order")}{t.filter("Date")}</th>
                   <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
                   <th scope="col" className={cn(TH, "text-left")}>CSM {t.filter("CSM")}</th>
-                  <th scope="col" className={cn(TH, "text-right")}>Order value</th>
-                  <th scope="col" className={cn(TH, "text-right")}>Billed</th>
-                  <th scope="col" className={cn(TH, "text-right")}>Received</th>
-                  <th scope="col" className={cn(TH, "text-right")}>Balance</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Order value{t.filter("Order value")}</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Billed{t.filter("Billed")}</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Received{t.filter("Received")}</th>
+                  <th scope="col" className={cn(TH, "text-right")}>Balance{t.filter("Balance")}</th>
                   <th scope="col" className={cn(TH, "text-right")}>Payment {t.filter("Payment")}</th>
+                  <th scope="col" className={cn(TH, "whitespace-nowrap text-right")}>Bill{t.filter("Bill")}</th>
                 </tr>
               </thead>
               <tbody>
                 {t.rows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-sm text-muted-foreground">
+                    <td colSpan={9} className="p-8 text-center text-sm text-muted-foreground">
                       {q || t.narrowed ? "No order matches." : "No orders here. Search to find one still in production."}
                     </td>
                   </tr>
@@ -107,7 +130,7 @@ function PaymentUpdate() {
                         {r.order_no}
                       </Link>
                       <div className="text-[11px] text-muted-foreground">{format(new Date(r.date), "dd MMM yyyy")}</div>
-                      {r.stores_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
+                      {r.lines_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
                     </td>
                     <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
                     <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>
@@ -120,6 +143,15 @@ function PaymentUpdate() {
                     <td className={cn(NUM, "text-sm font-semibold", r.balance > 0 && "text-orange-600 dark:text-orange-400")}>{formatCurrency(r.balance)}</td>
                     <td className="px-4 py-2.5 text-right">
                       <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATE[r.state].cls)}>{STATE[r.state].label}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                      {r.bill_state ? <div className={cn("text-xs font-medium", BILL[r.bill_state].cls)}>{BILL[r.bill_state].label}</div> : <span className="text-muted-foreground">–</span>}
+                      {r.can_remind && (
+                        <>
+                          <Button size="sm" variant="outline" className="mt-1 h-7 text-xs" disabled={remind.isPending} onClick={() => remind.mutate([r.id])} aria-label={`Remind ${r.csm_name} about ${r.order_no}`}>Remind CSM</Button>
+                          {r.reminded_at && <div className="text-[11px] text-muted-foreground">Reminded {formatDistanceToNow(new Date(r.reminded_at), { addSuffix: true })}</div>}
+                        </>
+                      )}
                     </td>
                   </LinkRow>
                 ))}

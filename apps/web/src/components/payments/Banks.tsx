@@ -5,6 +5,8 @@ import { Landmark, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { banksQuery, decideBank, saveBank, type Bank, type BankInput, type BankStatus } from "@/api/banks";
 import { useTableTools } from "@/components/common/TableTools";
+import { BalancesPanel } from "./BankBalances";
+import { formatRupees } from "@/api/payments";
 import { ScrollTable } from "@/components/dashboard/DashboardBits";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -29,23 +31,42 @@ const STATUS: Record<BankStatus, { label: string; cls: string }> = {
 const TH = "px-4 py-2.5 text-left font-medium text-muted-foreground";
 const TD = "whitespace-nowrap px-4 py-2.5";
 
-/** Which bank a payment is made from. Short names only. */
-export function BankSelect({ value, onChange, id }: { value: number | null; onChange: (id: number) => void; id?: string }) {
+/**
+ * Which bank money leaves, or comes back into, with what is in each. Paying more than the balance
+ * is warned about and allowed: the balance may be behind (owner, 2026-12-24).
+ */
+export function BankSelect({ value, onChange, id, paying }: { value: number | null; onChange: (id: number) => void; id?: string; paying?: number }) {
   const { data, isLoading } = useQuery(banksQuery);
   const banks = (data ?? []).filter((b) => b.status === "ACTIVE");
+  const bank = banks.find((b) => b.id === value);
+  const left = bank?.balance != null && paying ? bank.balance - paying : null;
   return (
-    <Select value={value ? String(value) : ""} onValueChange={(v) => onChange(Number(v))}>
-      <SelectTrigger id={id} aria-label="Pay from bank">
-        <SelectValue placeholder={isLoading ? "Loading banks…" : banks.length ? "Choose a bank" : "No bank is in use yet"} />
-      </SelectTrigger>
-      <SelectContent>
-        {banks.map((b) => (
-          <SelectItem key={b.id} value={String(b.id)}>
-            {b.short_name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className="grid gap-1.5">
+      <Select value={bank ? String(bank.id) : ""} onValueChange={(v) => onChange(Number(v))}>
+        <SelectTrigger id={id} aria-label={paying == null ? "Bank" : "Pay from bank"}>
+          <SelectValue placeholder={isLoading ? "Loading banks…" : banks.length ? "Choose a bank" : "No bank is in use yet"} />
+        </SelectTrigger>
+        <SelectContent>
+          {banks.map((b) => (
+            <SelectItem key={b.id} value={String(b.id)}>
+              {b.short_name} · {b.balance == null ? "balance not entered" : formatRupees(b.balance)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {bank && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {left != null && left < 0 ? (
+            <span className="font-medium text-orange-600 dark:text-orange-400">
+              This is {formatRupees(-left)} more than the balance. You can still pay.
+            </span>
+          ) : left != null ? (
+            <>{formatRupees(left)} left after this payment.</>
+          ) : null}
+          {!bank.updated_today && <>{left != null && " "}Balance not updated today.</>}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -54,7 +75,11 @@ export function BanksPanel({ admin }: { admin: boolean }) {
   const [open, setOpen] = useState<Bank | "new" | null>(null);
   const t = useTableTools(
     data,
-    { Status: (b) => STATUS[b.status].label, ...(admin ? { Bank: (b: Bank) => b.bank_name ?? "" } : {}) },
+    {
+      "Short name": (b) => b.short_name,
+      Status: (b) => STATUS[b.status].label,
+      ...(admin ? { "Account name": (b: Bank) => b.account_name ?? "", "Account number": (b: Bank) => b.account_number ?? "", Bank: (b: Bank) => b.bank_name ?? "", "IFSC code": (b: Bank) => b.ifsc ?? "" } : {}),
+    },
     { more: (b) => `${b.short_name} ${b.account_name ?? ""} ${b.account_number ?? ""} ${b.ifsc ?? ""}`, placeholder: "Search banks" },
   );
   if (isLoading) return <LoadingState label="Loading banks…" />;
@@ -62,6 +87,7 @@ export function BanksPanel({ admin }: { admin: boolean }) {
 
   return (
     <div className="space-y-3">
+      <BalancesPanel banks={data} canEdit={!admin} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-72">{t.bar}</div>
         <Button onClick={() => setOpen("new")}>
@@ -73,13 +99,13 @@ export function BanksPanel({ admin }: { admin: boolean }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-blue-500/5">
-                <th scope="col" className={TH}>Short name</th>
+                <th scope="col" className={TH}>Short name{t.filter("Short name")}</th>
                 {admin && (
                   <>
-                    <th scope="col" className={TH}>Account name</th>
-                    <th scope="col" className={TH}>Account number</th>
+                    <th scope="col" className={TH}>Account name{t.filter("Account name")}</th>
+                    <th scope="col" className={TH}>Account number{t.filter("Account number")}</th>
                     <th scope="col" className={TH}>Bank {t.filter("Bank")}</th>
-                    <th scope="col" className={TH}>IFSC code</th>
+                    <th scope="col" className={TH}>IFSC code{t.filter("IFSC code")}</th>
                   </>
                 )}
                 <th scope="col" className={TH}>Status {t.filter("Status")}</th>
@@ -98,7 +124,7 @@ export function BanksPanel({ admin }: { admin: boolean }) {
                 <tr key={b.id} data-focus={b.id} {...rowOpen(admin && (() => setOpen(b)))} className={cn("border-b last:border-0", admin && ROW_CLASS, admin && "hover:bg-blue-500/5")}>
                   <td className={cn(TD, "font-medium")}>
                     {admin ? (
-                      <button type="button" className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{b.short_name}</button>
+                      <button type="button" onClick={() => setOpen(b)} className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{b.short_name}</button>
                     ) : (
                       b.short_name
                     )}

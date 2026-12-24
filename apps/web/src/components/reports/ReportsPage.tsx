@@ -24,7 +24,7 @@ import {
   type TabProps,
 } from "./tabs";
 import { DAY_RE, type ReportsSearch } from "./search";
-import { DelayTab, LossTab, PrintingTab, TurnoverTab } from "./tabs-extra";
+import { DelayTab, LossTab, PrintingTab, TurnoverTab, WastageTab } from "./tabs-extra";
 
 /** What each tab is called, what the dates mean on it, and which filters it takes. */
 const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean; client?: boolean; operator?: boolean; view: ComponentType<TabProps> }> = {
@@ -35,6 +35,13 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     client: true,
     operator: true,
     view: PrintingTab,
+  },
+  wastage: {
+    label: "Printing wastage",
+    dates: "Lines marked Reprint or Sample between these dates.",
+    csm: true,
+    client: true,
+    view: WastageTab,
   },
   loss: {
     label: "Loss",

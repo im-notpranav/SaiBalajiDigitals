@@ -65,7 +65,7 @@ function JobCard({ job, onEdit }: { job: WorkJob; onEdit: () => void }) {
         <div className="min-w-0">
           <div className="font-mono font-semibold">{job.order?.order_no ?? "No order yet"}</div>
           {job.order && (
-            <div className="truncate text-xs text-muted-foreground" title={job.order.client_name}>
+            <div className="truncate text-xs text-muted-foreground">
               <ClientName name={job.order.client_name} />
             </div>
           )}

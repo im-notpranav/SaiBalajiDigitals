@@ -37,7 +37,7 @@ function OverduePage() {
 
   const t = useTableTools(
     data?.orders,
-    { Client: (o) => o.client_name, "Stuck at": (o) => o.stage, Days: (o) => `${o.days_in_stage} ${o.days_in_stage === 1 ? "day" : "days"}` },
+    { Order: (o) => o.order_no, Value: { number: (o) => Number(o.total_amount ?? 0), unit: "₹" }, Client: (o) => o.client_name, "Stuck at": (o) => o.stage, Days: { number: (o) => o.days_in_stage, unit: "days" } },
     { more: (o) => o.order_no, placeholder: "Search order, client or stage" },
   );
 
@@ -91,10 +91,10 @@ function OverduePage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Order{t.filter("Client")}</TableHead>
+                    <TableHead>Order{t.filter("Order")} Client{t.filter("Client")}</TableHead>
                     <TableHead>Stuck At{t.filter("Stuck at")}</TableHead>
                     <TableHead className="text-right">Days{t.filter("Days")}</TableHead>
-                    <TableHead className="text-right">Value</TableHead>
+                    <TableHead className="text-right">Value{t.filter("Value")}</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>

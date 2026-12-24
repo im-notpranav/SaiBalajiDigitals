@@ -94,7 +94,7 @@ export const getOverdueReport = async (req: Request, res: Response) => {
       });
     }
 
-    overdue.sort((a, b) => b.days_in_stage - a.days_in_stage);
+    overdue.sort((a, b) => a.days_in_stage - b.days_in_stage || b.id - a.id);
 
     return res.status(200).json(
       serializeDecimals({ threshold: days, count: overdue.length, by_stage: byStage, orders: overdue })

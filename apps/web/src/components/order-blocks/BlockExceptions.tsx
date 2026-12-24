@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -178,6 +178,7 @@ function DecideDialog({
 }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
+  const short = useShortClient();
   const [openedFor, setOpenedFor] = useState<typeof deciding>(null);
   if (deciding && openedFor !== deciding) {
     setOpenedFor(deciding);
@@ -206,8 +207,8 @@ function DecideDialog({
           <DialogTitle>{shown?.approve ? "Allow one order" : "Reject the exception"}</DialogTitle>
           <DialogDescription>
             {shown?.approve
-              ? `${shown.row.requester?.name ?? "The CSM"} may open one order for ${shown.row.client_name} within 7 days.`
-              : `${shown?.row.client_name} stays on hold for ${shown?.row.requester?.name ?? "the CSM"}.`}
+              ? `${shown.row.requester?.name ?? "The CSM"} may open one order for ${short(shown.row.client_name)} within 7 days.`
+              : `${short(shown?.row.client_name)} stays on hold for ${shown?.row.requester?.name ?? "the CSM"}.`}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">

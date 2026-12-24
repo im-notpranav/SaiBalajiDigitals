@@ -133,6 +133,23 @@ export interface PaymentRequest {
     can_send: boolean;
     can_check: boolean;
   };
+  /** Money sent after the first payment, or sent back. `paid_amount` already counts both. */
+  money: {
+    first_paid: number | null;
+    extra: number;
+    returned: number;
+    can_record: boolean;
+    moves: {
+      id: number;
+      kind: "EXTRA" | "RETURN";
+      amount: number;
+      reference: string | null;
+      note: string | null;
+      created_at: string;
+      by: { id: number; name: string } | null;
+      bank?: { id: number; short_name: string };
+    }[];
+  };
   is_mine: boolean;
   fallback_reason_required?: boolean;
   actions: PaymentActionName[];
@@ -199,7 +216,7 @@ export interface PaymentAttachment {
 
 export interface PaymentEvent {
   id: number;
-  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "RETURN" | PaymentActionName;
+  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "RETURN" | "EXTRA_PAID" | "MONEY_RETURNED" | PaymentActionName;
   from_status: PaymentStatus | null;
   to_status: PaymentStatus;
   actor: { id: number; name: string } | null;
@@ -219,7 +236,8 @@ export interface PaymentPerson {
   id: number;
   name: string;
   slot_role: string;
-  work_job_id: number;
+  /** The job they are on for this order; none for someone not assigned to it. */
+  work_job_id?: number;
   pay_to: PayTo | null;
 }
 
@@ -313,7 +331,7 @@ export const fetchPaymentRequest = (id: number) =>
   );
 
 export const fetchPaymentOrderOptions = (q: string) =>
-  apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null }>("/payment-requests/order-options", { params: { q } });
+  apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null; field_people: PaymentPerson[] }>("/payment-requests/order-options", { params: { q } });
 
 export interface PaymentRequestInput {
   amount: number;
@@ -368,10 +386,17 @@ const EXPENSE_PATHS = { send: "expense", accept: "expense/accept", return: "expe
 export const paymentExpense = (id: number, step: keyof typeof EXPENSE_PATHS, data: Record<string, unknown>) =>
   apiFetch<{ request: PaymentRequest }>(`/payment-requests/${id}/${EXPENSE_PATHS[step]}`, { method: "POST", data });
 
+/** More money on a paid request, or money the person sent back. Cost Control records both. */
+export const recordMoney = (
+  id: number,
+  kind: "extra" | "returned",
+  data: { amount: number; bank_id: number; note: string | null; payment_reference: string | null; idempotency_key: string },
+) => apiFetch<{ request: PaymentRequest }>(`/payment-requests/${id}/${kind}`, { method: "POST", data });
+
 export const formatRupees = (n: number | null | undefined) =>
   n == null
     ? "—"
-    : `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+    : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 export const formatWhen = (iso: string | null | undefined) =>
   iso

@@ -1,4 +1,5 @@
 import { ClientName } from "@/components/common/ClientName";
+import { useTableTools } from "@/components/common/TableTools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { useQuery } from "@tanstack/react-query";
@@ -262,6 +263,15 @@ export function PaymentReviewQueue({
     queryFn: () => fetchPaymentRequests(params),
   });
   const rows = data?.requests ?? [];
+  const t = useTableTools(data?.requests, {
+    Order: (r) => r.order.order_no,
+    Date: { date: (r) => r.created_at },
+    Person: payeeName,
+    For: expenseText,
+    Amount: { number: (r) => r.amount, unit: "₹" },
+    Bill: (r) => (r.bill_missing ? "Bill missing" : fileCount(r) > 0 ? "Files added" : "No files"),
+    Status: (r) => PAYMENT_STATUS_LABELS[r.status],
+  });
   const queueStatuses = data?.queue_statuses ?? [];
 
   return (
@@ -445,12 +455,12 @@ export function PaymentReviewQueue({
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead>Order</TableHead>
-              <TableHead>Requested by</TableHead>
-              <TableHead>For</TableHead>
-              <TableHead className="text-right">Amount</TableHead>
-              <TableHead>Bill</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="whitespace-nowrap">Order{t.filter("Order")}{t.filter("Date")}</TableHead>
+              <TableHead className="whitespace-nowrap">Pay to{t.filter("Person")}</TableHead>
+              <TableHead className="whitespace-nowrap">For{t.filter("For")}</TableHead>
+              <TableHead className="whitespace-nowrap text-right">Amount{t.filter("Amount")}</TableHead>
+              <TableHead className="whitespace-nowrap">Bill{t.filter("Bill")}</TableHead>
+              <TableHead className="whitespace-nowrap">Status{t.filter("Status")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -462,7 +472,7 @@ export function PaymentReviewQueue({
                 error={error}
                 onRetry={() => refetch()}
               />
-            ) : rows.length === 0 ? (
+            ) : t.rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="p-8 text-center text-muted-foreground">
                   {overdueOnly
@@ -475,7 +485,7 @@ export function PaymentReviewQueue({
                 </TableCell>
               </TableRow>
             ) : (
-              rows.map((r) => (
+              t.rows.map((r) => (
                 <TableRow
                   key={r.id}
                   className={cn(
@@ -505,7 +515,6 @@ export function PaymentReviewQueue({
                     <CsmTag id={r.order.created_by} name={r.order.creator_name} compact className="block" />
                     <div
                       className="max-w-[12rem] truncate text-xs text-muted-foreground"
-                      title={r.order.client_name}
                     >
                       <ClientName name={r.order.client_name} />
                     </div>

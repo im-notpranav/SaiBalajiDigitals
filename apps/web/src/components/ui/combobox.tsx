@@ -33,6 +33,8 @@ interface ComboboxProps {
   onSearch?: (search: string) => void;
   isLoading?: boolean;
   id?: string;
+  /** What an option reads as, when that is not its value. Search finds it by either. */
+  labelOf?: (option: string) => string;
 }
 
 export function Combobox({
@@ -45,6 +47,7 @@ export function Combobox({
   onSearch,
   isLoading,
   id,
+  labelOf = (option) => option,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -77,7 +80,7 @@ export function Combobox({
           aria-expanded={open}
           className={cn("w-full justify-between font-normal", className)}
         >
-          <span className="truncate block flex-1 text-left">{value || placeholder}</span>
+          <span className="truncate block flex-1 text-left">{value ? labelOf(value) : placeholder}</span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -91,11 +94,11 @@ export function Combobox({
             )}
             <CommandGroup>
               {options.map((option) => (
-                <CommandItem key={option} value={option} onSelect={handleSelect}>
+                <CommandItem key={option} value={option} keywords={[labelOf(option)]} onSelect={() => handleSelect(option)}>
                   <Check
                     className={cn("mr-2 h-4 w-4", value === option ? "opacity-100" : "opacity-0")}
                   />
-                  {option}
+                  {labelOf(option)}
                 </CommandItem>
               ))}
               {search && !options.includes(search) && (

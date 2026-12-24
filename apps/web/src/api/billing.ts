@@ -107,6 +107,14 @@ export interface ToBillRow {
   can_bill_now: number;
   days_waiting: number;
   waiting_since: string;
+  lines_installed: number;
+  line_count: number;
+  csm_active: boolean;
+  /** The open bill request, once the CSM has asked. */
+  request_id: number | null;
+  requested_at: string | null;
+  /** When Accounts last reminded the CSM about this order. */
+  reminded_at: string | null;
 }
 
 export async function fetchToBill() {

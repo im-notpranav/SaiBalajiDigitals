@@ -135,10 +135,10 @@ export function destinationFor(role: UserRole, link: string): string {
     if (isField) return "/field/attendance";
     if (role === "COST_CONTROL_MANAGER") return "/cost-control/attendance";
   }
-  // A bill asked of a CSM, or sent back to Accounts (2026-12-22).
+  // A bill the CSM asked for, or a reminder to ask for some (2026-12-24).
   if (kind === "bill-requests") {
     if (role === "CSM") return `/employee/bill-requests${focus(b)}`;
-    if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "open" ? "open" : "submitted"}${focus(b, "&")}`;
+    if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "done" ? "done" : "open"}${focus(b, "&")}`;
   }
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {

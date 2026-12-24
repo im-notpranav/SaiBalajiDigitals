@@ -1,3 +1,4 @@
+import { useTableTools } from "@/components/common/TableTools";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { UserPlus, Search, Loader2 } from "lucide-react";
@@ -260,6 +261,12 @@ function UsersPage() {
         a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) ||
         a.username.localeCompare(b.username, undefined, { sensitivity: "base", numeric: true }),
     );
+  const t = useTableTools<UserRow>(filtered, {
+    User: (u) => u.name,
+    Role: (u) => [u.role, ...(u.extra_roles ?? [])].map((r) => roleLabel(r as UserRow["role"])),
+    Status: (u) => (u.is_active ? "Active" : "Inactive"),
+    Created: { date: (u) => u.created_at },
+  });
   const openEdit = (u: UserRow) => {
     const first = u.csmCodes?.[0]?.code ?? "";
     setEditUser({ ...u, csm_code: first, original_csm_code: first });
@@ -569,15 +576,15 @@ function UsersPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead>User</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
+                <TableHead>User{t.filter("User")}</TableHead>
+                <TableHead>Role{t.filter("Role")}</TableHead>
+                <TableHead>Status{t.filter("Status")}</TableHead>
+                <TableHead>Created{t.filter("Created")}</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((u) => (
+              {t.rows.map((u) => (
                 <TableRow key={u.id} {...rowOpen(currentUser?.is_super_admin && (() => openEdit(u)))}>
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -661,7 +668,7 @@ function UsersPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {filtered.length === 0 && (
+              {t.rows.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                     {filtering ? "No users match these filters." : "No users yet."}

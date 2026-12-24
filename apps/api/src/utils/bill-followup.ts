@@ -1,34 +1,23 @@
-import { businessDaysBetween } from "./order-stage";
-
-/** The rules for chasing a bill asked of a CSM (owner, 2026-12-23). */
-
-/** Working days a bill may wait before the CSM is reminded every day. */
-export const NUDGE_CSM_DAYS = 2;
-/** Working days before the Admin is told every day too. */
-export const TELL_ADMIN_DAYS = 5;
-/** How far ahead a CSM may promise a bill. */
-export const PROMISE_MAX_DAYS = 30;
-
-const IST_MS = 330 * 60_000;
-
-/** Today's date in India, as yyyy-mm-dd. */
-export const istDate = (now: Date) => new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
-
-/** A stored date (midnight UTC) as yyyy-mm-dd. */
-export const dateOnly = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
-
-/** What the CSM's promised date means today. The promised day itself still counts as kept. */
-export function promiseState(expectedOn: Date | null, now: Date): "none" | "waiting" | "missed" {
-  const on = dateOnly(expectedOn);
-  if (!on) return "none";
-  return on >= istDate(now) ? "waiting" : "missed";
-}
-
-/** Working days the bill has been with the CSM: since it was asked, or last sent back. */
-export const daysWithCsm = (r: { created_at: Date; returned_at: Date | null }, now: Date) => businessDaysBetween(r.returned_at ?? r.created_at, now);
+import { anyInstalled, authorisedRoom, EPSILON, systemBills } from "./order-billing";
+import { prisma } from "./prisma";
 
 /** "T1 (Client A); T2 (Client B); and 3 more" */
 export function listBills(bills: { order_no: string; client_name: string }[], shown = 5): string {
   const more = bills.length > shown ? `; and ${bills.length - shown} more` : "";
   return bills.slice(0, shown).map((b) => `${b.order_no} (${b.client_name})`).join("; ") + more;
 }
+
+/** Why the order's bill cannot be asked for now, or null. */
+export function billAskBlocker(
+  o: Parameters<typeof authorisedRoom>[0] & { status: string; invoices: { bill_amount: unknown }[]; stores: { id: number; installed_at: Date | null }[]; items: { installed_at: Date | null }[] },
+  isCash: boolean,
+): string | null {
+  if (o.status === "Completed" || o.status === "PaymentReceived") return "This order is closed.";
+  if (systemBills(o, isCash)) return "This is a cash customer. The bill is made by itself once everything is installed.";
+  if (o.cash_review_at && !o.cash_reviewed_by) return "Accounts is checking the cash on this order first.";
+  if (authorisedRoom(o) >= EPSILON) return null;
+  return anyInstalled(o) ? "Everything installed so far is billed already." : "Mark at least one line installed first.";
+}
+
+export const isCashClient = async (name: string) =>
+  (await prisma.client.count({ where: { is_cash: true, name: { equals: name, mode: "insensitive" } } })) > 0;

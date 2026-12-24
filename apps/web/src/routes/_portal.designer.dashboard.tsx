@@ -26,7 +26,7 @@ function DesignerDashboard() {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["designer-dashboard"], queryFn: fetchDesignerDashboard });
   const waiting = useTableTools(
     data?.waiting,
-    { Order: (o) => o.order_no, Client: (o) => o.client_name, CSM: (o) => o.creator_name, Date: (o) => dayOf(o.date) },
+    { Order: (o) => o.order_no, Client: (o) => o.client_name, CSM: (o) => o.creator_name, Date: { date: (o) => o.date } },
     { label: "waiting orders" },
   );
   const link = useRowLink();
@@ -59,7 +59,7 @@ function DesignerDashboard() {
           </div>
 
           <section className="mt-8" aria-labelledby="waiting-heading">
-            <SectionHeading id="waiting-heading" title="Orders without a location" description="Oldest first. Add the folder here, or open the order for its sizes." />
+            <SectionHeading id="waiting-heading" title="Orders without a location" description="Newest first. Add the folder here, or open the order for its sizes." />
             {data.waiting.length === 0 ? (
               <EmptyState icon={CheckCircle2} title="Every order in production has a location" />
             ) : (

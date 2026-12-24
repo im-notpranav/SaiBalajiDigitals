@@ -1,7 +1,7 @@
 import { financeDecision } from "../controllers/finance-controls.controller";
 import { Router } from "express";
 import { approveCloseRequest, getBills, getOverdueBills, getToBill, listCloseRequests, rejectCloseRequest } from "../controllers/billing.controller";
-import { askForBills, BILL_FILE_MAX, confirmBill, getBillFile, listBillRequests, listPaymentOrders, promiseBill, remindCsms, settleBillRequest, submitBill, uploadBillFile } from "../controllers/accounts.controller";
+import { BILL_FILE_MAX, cancelBillRequest, getBillFile, listBillRequests, listPaymentOrders, makeRequestedBill, remindCsms, requestBill, uploadBillFile } from "../controllers/accounts.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -12,22 +12,19 @@ router.use(authenticate);
 
 router.get("/overdue", authorize("ACCOUNTS", "ADMIN"), getOverdueBills);
 // The accountant's two lists (2026-12-20): work to bill, and the bills raised.
-router.get("/to-bill", authorize("ACCOUNTS", "ADMIN"), getToBill);
+router.get("/to-bill", authorize("ACCOUNTS", "ADMIN", "CSM"), getToBill);
 router.get("/bills", authorize("ACCOUNTS", "ADMIN"), getBills);
 // Payment Update finds any order (2026-12-22).
 router.get("/payment-orders", authorize("ACCOUNTS", "ADMIN"), listPaymentOrders);
-// Bills asked of the CSM, sent by them and confirmed by Accounts (2026-12-22).
+// The CSM asks for a bill and Accounts makes it (2026-12-24).
 router.get("/requests", authorize("ACCOUNTS", "ADMIN", "CSM"), listBillRequests);
-router.post("/requests", authorize("ACCOUNTS", "ADMIN"), askForBills);
-// Chasing them: one reminder per CSM, and the CSM's date and reason (2026-12-23).
-router.post("/requests/remind", authorize("ACCOUNTS", "ADMIN"), remindCsms);
-router.post("/requests/:id/promise", authorize("CSM"), promiseBill);
+router.post("/requests", authorize("CSM", "ADMIN"), requestBill);
+// Installed work nobody asked a bill for: one reminder per CSM.
+router.post("/remind", authorize("ACCOUNTS", "ADMIN"), remindCsms);
 router.get("/requests/:id/file", authorize("ACCOUNTS", "ADMIN", "CSM"), getBillFile);
-router.post("/requests/:id/file", authorize("CSM"), rawUpload(BILL_FILE_MAX, "5 MB"), uploadBillFile);
-router.post("/requests/:id/submit", authorize("CSM"), submitBill);
-router.post("/requests/:id/confirm", authorize("ACCOUNTS", "ADMIN"), confirmBill);
-router.post("/requests/:id/return", authorize("ACCOUNTS", "ADMIN"), settleBillRequest("RETURNED"));
-router.post("/requests/:id/cancel", authorize("ACCOUNTS", "ADMIN"), settleBillRequest("CANCELLED"));
+router.post("/requests/:id/file", authorize("ACCOUNTS", "ADMIN"), rawUpload(BILL_FILE_MAX, "5 MB"), uploadBillFile);
+router.post("/requests/:id/bill", authorize("ACCOUNTS", "ADMIN"), makeRequestedBill);
+router.post("/requests/:id/cancel", authorize("ACCOUNTS", "ADMIN", "CSM"), cancelBillRequest);
 router.get("/close-requests", authorize("ACCOUNTS", "ADMIN"), listCloseRequests);
 router.post("/close-requests/:id/approve", authorize("ADMIN"), approveCloseRequest);
 router.post("/close-requests/:id/reject", authorize("ADMIN"), rejectCloseRequest);

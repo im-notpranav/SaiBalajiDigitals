@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 /**
  * The Operation Manager's view of open work: every open order in one table, aged from the
  * order date (0–5 days green, 6–10 orange, 11+ red), with where it is stuck, filters, search
- * and sorting; and today's field jobs as dense sheet-style rows (OMS-WAS).
+ * and sorting; and today's field jobs as dense sheet-style rows (CRM-WAS).
  */
 
 interface PendingRow {
@@ -62,7 +62,7 @@ export function OmPendingBoard() {
   const [area, setArea] = useState<"all" | "local" | "non_local">("all");
   const [stage, setStage] = useState<StageKey | "all">("all");
   const [csm, setCsm] = useState("all");
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "days", desc: true });
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "days", desc: false });
   const [shown, setShown] = useState(PAGE);
 
   const rows: Row[] = useMemo(
@@ -100,7 +100,7 @@ export function OmPendingBoard() {
       stage: (a, b) => STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage),
       order: (a, b) => a.order_no.localeCompare(b.order_no),
     };
-    return out.sort((a, b) => dir * by[sort.key](a, b) || b.days - a.days);
+    return out.sort((a, b) => dir * by[sort.key](a, b) || a.days - b.days);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, q, tone, area, stage, csm, sort]);
   const cols = useColumnFilters(sorted, {
@@ -109,9 +109,9 @@ export function OmPendingBoard() {
     csm: (r) => r.csm,
     area: (r) => (r.area === "local" ? "BC" : "OBC"),
     stage: (r) => STAGE_STYLES[r.stage]?.label ?? r.status,
-    value: (r) => inr(r.value),
-    days: (r) => `${r.days} ${r.days === 1 ? "day" : "days"}`,
-  });
+    value: { number: (r) => r.value, unit: "₹" },
+    days: { number: (r) => r.days, unit: "days" },
+  }, { sortable: false });
   const filtered = cols.filtered;
 
   const toneCount = (t: Tone) => rows.filter((r) => r.tone === t && matches(r, "tone")).length;

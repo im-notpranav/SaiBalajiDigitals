@@ -174,7 +174,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
     stage: (o) => [o.stage_label, ...(o.on_hold ? ["On hold"] : [])],
     stores: (o) => `${o.stores_installed} of ${o.stores_total} installed`,
     locations: (o) => o.locations || "",
-    days: (o) => (o.days == null ? "Not known" : `${o.days} ${o.days === 1 ? "day" : "days"}`),
+    days: { number: (o) => o.days, unit: "days" },
     holder: (o) => o.holder,
     team: (o) => (o.open_jobs > 0 ? `${o.open_jobs} booked` : canAssign && !ASSIGNABLE.includes(o.stage) ? "After printing" : "No team yet"),
   });

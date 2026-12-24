@@ -231,17 +231,19 @@ export function DraftsPage({ admin }: { admin?: boolean }) {
   const [view, setView] = useState<DraftView>("open");
   const [shown, setShown] = useState<number | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["drafts", view], queryFn: () => fetchDrafts(view) });
+  const names = (list: MissingName[]) => list.map((m) => m.name).join(", ");
   const t = useTableTools(
     data?.drafts,
     {
       Client: (d) => d.title,
       Type: (d) => KIND[d.kind],
       CSM: (d) => d.owner.name,
+      "Waiting for": (d) => (view === "open" ? names(d.missing) : (d.order?.order_no ?? "")),
+      Saved: { date: (d) => d.created_at },
       Status: (d) => STATUS[d.status].label,
     },
     { label: "drafts", more: (d) => `${d.order?.order_no ?? ""} ${d.file_name ?? ""} ${d.missing.map((m) => m.name).join(" ")}` },
   );
-  const names = (list: MissingName[]) => list.map((m) => m.name).join(", ");
   return (
     <>
       <ViewTabs label="Drafts" views={VIEWS} value={view} counts={data?.counts} onChange={setView} className="mb-4" />
@@ -261,9 +263,9 @@ export function DraftsPage({ admin }: { admin?: boolean }) {
                   <TableHead className="whitespace-nowrap">Client {t.filter("Client")}</TableHead>
                   <TableHead className="whitespace-nowrap">Type {t.filter("Type")}</TableHead>
                   {admin && <TableHead className="whitespace-nowrap">CSM {t.filter("CSM")}</TableHead>}
-                  <TableHead>{view === "open" ? "Waiting for" : "Order"}</TableHead>
+                  <TableHead>{view === "open" ? "Waiting for" : "Order"}{t.filter("Waiting for")}</TableHead>
                   <TableHead className="whitespace-nowrap">Status {t.filter("Status")}</TableHead>
-                  <TableHead>Saved</TableHead>
+                  <TableHead>Saved{t.filter("Saved")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

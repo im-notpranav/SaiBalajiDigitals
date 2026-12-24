@@ -132,7 +132,7 @@ export function MachineQueuePanel({ filters: shared }: {
                       </Link>
                       <CsmTag id={l.order.created_by} name={l.order.creator_name} compact />
                     </div>
-                    <div className="truncate text-xs text-muted-foreground" title={l.order.client_name}>
+                    <div className="truncate text-xs text-muted-foreground">
                       <ClientName name={l.order.client_name} />
                       {l.orderStore ? ` · ${l.orderStore.store_name}` : ""}
                     </div>

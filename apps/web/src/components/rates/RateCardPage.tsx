@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "@tanstack/react-router";
@@ -139,7 +139,8 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
     {
       Client: (r) => r.client.name,
       "Line item": (r) => r.media.name,
-      From: (r) => format(new Date(r.effective_from), "dd MMM yyyy"),
+      Rate: { number: (r) => r.rate, unit: "₹" },
+      From: { date: (r) => r.effective_from },
       Status: statusOf,
       By: (r) => r.creator?.name ?? "",
     },
@@ -297,7 +298,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
               <TableRow>
                 <TableHead>Client{t.filter("Client")}</TableHead>
                 <TableHead>Line item{t.filter("Line item")}</TableHead>
-                <TableHead className="text-right">Rate (₹/sft)</TableHead>
+                <TableHead className="text-right">Rate (₹/sft){t.filter("Rate")}</TableHead>
                 <TableHead>From{t.filter("From")}</TableHead>
                 <TableHead>Status{t.filter("Status")}</TableHead>
                 <TableHead>By{t.filter("By")}</TableHead>
@@ -597,6 +598,7 @@ function RateClientPicker({
     staleTime: 60_000,
   });
   const clients = data?.clients ?? [];
+  const short = useShortClient();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -611,7 +613,7 @@ function RateClientPicker({
           <span
             className={cn("block flex-1 truncate text-left", !value && "text-muted-foreground")}
           >
-            {value || placeholder}
+            {value ? short(value) : placeholder}
           </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
@@ -636,7 +638,7 @@ function RateClientPicker({
                 {clients.map((c) => (
                   <CommandItem
                     key={c.id}
-                    value={`${c.name} ${c.code ?? ""}`}
+                    value={`${c.name} ${short(c.name)} ${c.code ?? ""}`}
                     onSelect={() => {
                       onChange(c.name);
                       setOpen(false);
@@ -648,7 +650,7 @@ function RateClientPicker({
                         value === c.name ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span className="flex-1 truncate">{c.name}</span>
+                    <span className="flex-1 truncate">{short(c.name)}</span>
                     <span className="ml-2 shrink-0 text-xs text-muted-foreground">
                       {c.code ?? ""}
                     </span>
@@ -754,7 +756,7 @@ function UploadDialog({
               <ul className="rounded-lg border bg-muted/40 p-2 text-xs">
                 {result.clients.map((c) => (
                   <li key={c.client}>
-                    <strong>{c.client}</strong>: {c.rows} new rate{c.rows === 1 ? "" : "s"}
+                    <strong><ClientName name={c.client} /></strong>: {c.rows} new rate{c.rows === 1 ? "" : "s"}
                     {c.replaces > 0
                       ? `, replacing ${c.replaces} current rate${c.replaces === 1 ? "" : "s"}`
                       : ", no card yet"}

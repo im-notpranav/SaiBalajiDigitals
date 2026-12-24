@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -328,6 +328,7 @@ function StoreStep({
   onSaved: (r: Recce) => void;
 }) {
   const navigate = useNavigate();
+  const short = useShortClient();
   const [f, setF] = useState(() => ({
     client: recce?.client_name ?? "",
     store_name: recce?.store_name ?? "",
@@ -457,6 +458,7 @@ function StoreStep({
             value={f.client}
             onChange={(v) => set("client", v)}
             options={options?.clients.map((c) => c.name) ?? []}
+            labelOf={short}
             placeholder="Pick the client"
             emptyText="No client by that name. Ask the office to add it."
             className="h-11 w-full"

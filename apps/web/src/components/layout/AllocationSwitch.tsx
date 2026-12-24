@@ -9,7 +9,7 @@ import { WasMark, type WasKind } from "@/components/brand/WasMark";
 
 /**
  * The switch at the top of the sidebar between the two ways of looking at work allocation:
- * OMS-WAS (the app's own live grid) and GS-WAS (the team's Google Sheet in the app).
+ * CRM-WAS (the app's own live grid) and GS-WAS (the team's Google Sheet in the app).
  * Field staff get both too (for now), the sheet at the shared /sheet page. Roles outside work
  * allocation get no switch; Sheet View is in their menu instead.
  */
@@ -26,7 +26,7 @@ const PATHS: Partial<Record<UserRole, { live: string; sheet?: string }>> = {
 };
 
 const VIEWS: { view: View; kind: WasKind; icon: LucideIcon }[] = [
-  { view: "live", kind: "OMS", icon: CalendarRange },
+  { view: "live", kind: "CRM", icon: CalendarRange },
   { view: "sheet", kind: "GS", icon: FileSpreadsheet },
 ];
 
@@ -106,7 +106,7 @@ export function AllocationSwitch({
           )}
         >
           <CalendarRange className="h-4 w-4 shrink-0" aria-hidden />
-          <WasMark kind="OMS" muted={!here} />
+          <WasMark kind="CRM" muted={!here} />
         </Link>
       </div>
     );
