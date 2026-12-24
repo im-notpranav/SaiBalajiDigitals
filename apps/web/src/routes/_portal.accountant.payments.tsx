@@ -38,7 +38,10 @@ const STATE = {
   paid: { label: "Paid in full", cls: "border-success/30 bg-success/10 text-success" },
 } as const;
 
-/** Payment Update (owner, 2026-12-22): find any order, then record what the client paid on it. */
+/**
+ * Payment Update (owner, 2026-12-22): find any order, then record what the client paid on it.
+ * Orders still in production come up only when searched, to take an advance (2026-12-24).
+ */
 function PaymentUpdate() {
   const { state = "all", q = "" } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -62,7 +65,7 @@ function PaymentUpdate() {
     <>
       <PageHeader
         title="Payment Update"
-        description="Search for an order, open it, and record an advance, a part payment or the full amount."
+        description="Partly and fully installed orders are listed. To record an advance on an order still in production, search for it."
         crumbs={[{ label: "Accountant" }, { label: "Payment Update" }]}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -93,7 +96,7 @@ function PaymentUpdate() {
                 {t.rows.length === 0 && (
                   <tr>
                     <td colSpan={8} className="p-8 text-center text-sm text-muted-foreground">
-                      {q || t.narrowed ? "No order matches." : "No orders here."}
+                      {q || t.narrowed ? "No order matches." : "No orders here. Search to find one still in production."}
                     </td>
                   </tr>
                 )}
@@ -104,6 +107,7 @@ function PaymentUpdate() {
                         {r.order_no}
                       </Link>
                       <div className="text-[11px] text-muted-foreground">{format(new Date(r.date), "dd MMM yyyy")}</div>
+                      {r.stores_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
                     </td>
                     <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
                     <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>

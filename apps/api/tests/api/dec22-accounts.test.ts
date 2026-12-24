@@ -89,6 +89,27 @@ describe("payments on the order", () => {
     for (const u of [csm, pm]) expect((await as(u).get(`/api/orders/${order.id}/payments`)).status).toBe(403);
   });
 
+  it("lists an order not installed yet only when searched, or under Advance held once it has one", async () => {
+    const { order, store } = await makeOrder(csm);
+    const { order: installed } = await makeOrder(csm, { installed: true });
+    const list = async (params: string) => (await as(accounts).get(`/api/billing/payment-orders?${params}`)).body;
+    const shows = async (state: string, id = order.id) => (await list(`state=${state}`)).orders.some((o: any) => o.id === id);
+
+    expect(await shows("all", installed.id)).toBe(true);
+    for (const state of ["all", "none", "advance"]) expect(await shows(state)).toBe(false);
+    expect((await list(`q=${order.order_no}`)).orders).toMatchObject([{ id: order.id, stores_installed: 0 }]);
+
+    const before = (await list("state=all")).counts;
+    expect((await pay(order.id, 100)).status).toBe(201);
+    expect(await shows("advance")).toBe(true);
+    for (const state of ["all", "part"]) expect(await shows(state)).toBe(false);
+    expect((await list("state=all")).counts).toEqual({ ...before, advance: before.advance + 1 });
+    expect((await list(`q=${order.order_no}&state=part`)).orders).toHaveLength(1);
+
+    await prisma.orderStore.update({ where: { id: store.id }, data: { installed_at: new Date() } });
+    for (const state of ["all", "part", "advance"]) expect(await shows(state)).toBe(true);
+  });
+
   it("writes off only what was not received when the admin closes an order with an advance", async () => {
     const { order } = await makeOrder(csm);
     await pay(order.id, 250);

@@ -66,7 +66,7 @@ const MONEY_SELECT = {
 
 type PayState = "none" | "part" | "paid";
 
-/** GET /api/billing/payment-orders?q=&state=all|none|part|paid|advance: any order, by number, client, store or CSM. */
+/** GET /api/billing/payment-orders?q=&state=all|none|part|paid|advance: orders with installed work, or any order when searched by number, client, store, CSM or bill. */
 export const listPaymentOrders = async (req: Request, res: Response) => {
   try {
     const q = String(req.query.q ?? "").trim();
@@ -92,11 +92,14 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
         last_paid_on: o.payments.reduce<Date | null>((m, p) => (!m || p.paid_on > m ? p.paid_on : m), null),
       };
     });
+    // An order with no store installed yet is listed only when searched for, or while it holds an
+    // advance (owner, 2026-12-24).
+    const listed = (r: (typeof all)[number]) => q !== "" || r.stores_installed > 0;
     const is: Record<string, (r: (typeof all)[number]) => boolean> = {
-      all: () => true,
-      none: (r) => r.state === "none",
-      part: (r) => r.state === "part",
-      paid: (r) => r.state === "paid",
+      all: listed,
+      none: (r) => listed(r) && r.state === "none",
+      part: (r) => listed(r) && r.state === "part",
+      paid: (r) => listed(r) && r.state === "paid",
       advance: (r) => r.advance >= EPSILON,
     };
     const state = String(req.query.state ?? "all");
