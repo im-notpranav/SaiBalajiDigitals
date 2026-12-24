@@ -16,6 +16,9 @@ export const SESSION_EXPIRED_TEXT = "Your session expired. Please sign in again.
 const OFFLINE_TEXT = "Can't reach the server. Check your internet connection and try again.";
 const TIMEOUT_TEXT = "The server is taking too long to answer. Please try again.";
 
+export const MAYBE_SAVED_TEXT =
+  "The server took too long to answer. It may have been saved: refresh and check before you try again.";
+
 /** What to say for a status when the server sent no message of its own. */
 const STATUS_TEXT: Record<number, string> = {
   400: "Some details are missing or not right. Please check and try again.",
@@ -105,6 +108,7 @@ export function friendlyError(err: unknown, fallback = SERVER_FAULT_TEXT): strin
 
   // No response at all: the request never reached the server, or it gave up waiting.
   if (e.code === "ERR_CANCELED") return fallback;
+  if (e.message === MAYBE_SAVED_TEXT) return MAYBE_SAVED_TEXT;
   if (e.code === "ECONNABORTED" || e.code === "ETIMEDOUT") return TIMEOUT_TEXT;
   if (e.isAxiosError || (typeof e.message === "string" && isRaw(e.message))) return OFFLINE_TEXT;
 

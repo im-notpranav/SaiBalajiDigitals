@@ -83,6 +83,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     (isAdmin || userRole === "CSM") &&
     ["Active", "Installed", "BillingCompleted", "Pending"].includes(order.status);
 
+  /** The API sends operators no PO, so "not set" would be untrue there. */
+  const showPo = userRole !== "PRODUCTION";
+
   /** One line, or every line left. One failing does not undo the ones already saved. */
   const completeMine = async (items: OrderItem[]) => {
     setIsSubmitting(true);
@@ -395,7 +398,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   /** What the line is billed at once its remark is confirmed; proposals stay at the plain amount. */
   const billedAt = (item: OrderItem) =>
     item.remarks_confirmed ? lineBillable(Number(item.amount) || 0, item.remarks, item.adjustment_amount) : Number(item.amount) || 0;
-  const AmountCell = ({ item }: { item: OrderItem }) => {
+  const amountCell = (item: OrderItem) => {
     const plain = Number(item.amount) || 0;
     const billed = billedAt(item);
     return billed === plain ? (
@@ -410,9 +413,11 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   /**
    * The items, shared by the grouped and flat layouts: a stacked list on phones (nine
-   * columns don't fit 375px) and the full table from `md` up.
+   * columns don't fit 375px) and the full table from `md` up. Called, not used as a component:
+   * one declared in here would be a new component on every render, and the whole table (with any
+   * open dialog in it) would be thrown away and built again each time.
    */
-  const ItemsTable = ({ items, withStore }: { items: OrderItem[]; withStore?: boolean }) => (
+  const itemsTable = (items: OrderItem[], withStore?: boolean) => (
     <>
       <ul className="divide-y md:hidden">
         {items?.map((item: OrderItem) => (
@@ -429,7 +434,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 <span className="font-medium">{item.media}</span>
               </div>
               {hasFinancials && (
-                <span className="shrink-0 font-semibold tabular-nums"><AmountCell item={item} /></span>
+                <span className="shrink-0 font-semibold tabular-nums">{amountCell(item)}</span>
               )}
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
@@ -478,7 +483,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 <TableCell className="text-right">{item.qty}</TableCell>
                 <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
                 {hasFinancials && <TableCell className="text-right">{item.rate}</TableCell>}
-                {hasFinancials && <TableCell className="text-right font-semibold"><AmountCell item={item} /></TableCell>}
+                {hasFinancials && <TableCell className="text-right font-semibold">{amountCell(item)}</TableCell>}
                 {showProduction && (
                   <TableCell>
                     <ProductionCell item={item} />
@@ -506,7 +511,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     const invoice = store.invoice_id != null ? invoiceById.get(store.invoice_id) : undefined;
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>
+        {showPo && <span>
           PO: {store.po_number || <span className="italic">not set</span>}
           {canEditHeader && (
             <PoDialog
@@ -518,7 +523,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               compact
             />
           )}
-        </span>
+        </span>}
         <span>
           {store.installed_at
             ? `Installed ${format(new Date(store.installed_at), "MMM d, yyyy")}`
@@ -660,7 +665,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             <div className="text-xs text-muted-foreground uppercase">Date</div>
             <div className="font-semibold">{format(new Date(order.date || order.created_at), "MMM d, yyyy")}</div>
           </div>
-          <div>
+          {showPo && <div>
             <div className="text-xs text-muted-foreground uppercase">Job PO Number</div>
             <div className="flex items-center gap-2">
               <span className="font-semibold">{order.po_number || <span className="text-muted-foreground font-normal">Not set</span>}</span>
@@ -674,7 +679,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 />
               )}
             </div>
-          </div>
+          </div>}
           {(order.creator || order.creator_name) && (
             <div>
               <div className="text-xs text-muted-foreground uppercase">CSM</div>
@@ -732,7 +737,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             items={order.items ?? []}
             storeOf={storeOf}
             toggle={<OrderViewToggle value={view} onChange={setView} />}
-            table={(rows) => <ItemsTable items={rows} withStore={stores.length > 0} />}
+            table={(rows) => itemsTable(rows, stores.length > 0)}
           />
         ) : grouped ? (
           <StoreCards
@@ -744,12 +749,12 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             onInstall={handleInstallStores}
             meta={storeMeta}
             actions={storeActions}
-            items={(store) => <ItemsTable items={store.items ?? []} />}
+            items={(store) => itemsTable(store.items ?? [])}
           />
         ) : (
           <>
             <div className="flex px-3 pb-2 sm:px-4"><OrderViewToggle value={view} onChange={setView} /></div>
-            <ItemsTable items={order.items ?? []} />
+            {itemsTable(order.items ?? [])}
           </>
         )}
 

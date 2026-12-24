@@ -89,7 +89,10 @@ export function OrdersFilterBar({
   total,
   shown,
   waiting,
+  activeLabel = "Active",
 }: {
+  /** What this list calls its unfinished orders. */
+  activeLabel?: string;
   filters: ReturnType<typeof useOrdersFilters>;
   total: number;
   shown: number;
@@ -120,7 +123,7 @@ export function OrdersFilterBar({
       <div className="flex flex-wrap items-center gap-3">
         <Tabs value={section} onValueChange={(v) => setSection(v as OrdersSection)} className="w-full sm:w-[360px]">
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="active">Active</TabsTrigger>
+            <TabsTrigger value="active">{activeLabel}</TabsTrigger>
             <TabsTrigger value="completed">Completed</TabsTrigger>
             <TabsTrigger value="all">All</TabsTrigger>
           </TabsList>
@@ -169,7 +172,7 @@ export function OrdersFilterBar({
                 onClick={() => setSection(other)}
                 className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Look in {other === "completed" ? "Completed" : "Active"}
+                Look in {other === "completed" ? "Completed" : activeLabel}
               </button>
             </>
           )}

@@ -1,5 +1,5 @@
 import axios from "axios";
-import { friendlyError } from "@/lib/friendly-error";
+import { MAYBE_SAVED_TEXT, friendlyError } from "@/lib/friendly-error";
 import { fyHeader } from "@/lib/fy";
 
 export const apiClient = axios.create({
@@ -11,6 +11,12 @@ export const apiClient = axios.create({
 apiClient.interceptors.request.use((config) => {
   const fy = fyHeader();
   if (fy) config.headers.set("X-FY", fy);
+  // A reply lost on a bad signal must not leave a screen or a button spinning for good.
+  if (!config.timeout) {
+    const reading = (config.method ?? "get").toLowerCase() === "get";
+    const file = config.responseType === "blob" || (typeof FormData !== "undefined" && config.data instanceof FormData) || (typeof Blob !== "undefined" && config.data instanceof Blob);
+    config.timeout = file ? 300_000 : reading ? 30_000 : 60_000;
+  }
   return config;
 });
 
@@ -30,7 +36,12 @@ apiClient.interceptors.response.use(
 
     // Every screen that shows err.message now shows plain words, never
     // "Request failed with status code 401".
-    if (error && typeof error === "object") error.message = friendlyError(error);
+    if (error && typeof error === "object") {
+      error.message = friendlyError(error);
+      // The server may have saved it before the reply was lost: sending again could do it twice.
+      const lost = !error.response && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT");
+      if (lost && (error.config?.method ?? "get").toLowerCase() !== "get") error.message = MAYBE_SAVED_TEXT;
+    }
 
     // /auth/me only asks who is signed in; a 401 there means "nobody", which the
     // portal guard already handles. Redirecting on it would yank logged-out visitors

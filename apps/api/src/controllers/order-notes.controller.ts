@@ -12,13 +12,16 @@ const noteSchema = z.object({
 
 /**
  * Who may read and add to an order's notes: anyone working on the order. Office roles see
- * every order; an operator only orders with a line given to them; field staff only orders
+ * every order; an operator only orders with a line given to them or, while the order is in
+ * production, waiting on one of their machines; field staff only orders
  * they have a job on.
  */
 export async function canUseOrderNotes(user: { id: number; role: string }, orderId: number): Promise<boolean> {
   if (user.role === "PRODUCTION") {
     const mine = await prisma.orderItemAssignment.count({ where: { user_id: user.id, orderItem: { order_id: orderId } } });
-    return mine > 0;
+    if (mine > 0) return true;
+    const onMachine = { machine: { workedBy: { some: { user_id: user.id } } } };
+    return (await prisma.orderItem.count({ where: { order_id: orderId, order: { status: "Active" }, OR: [onMachine, { parts: { some: onMachine } }] } })) > 0;
   }
   if (FIELD_ROLES.has(user.role)) {
     const mine = await prisma.workJobMember.count({ where: { user_id: user.id, job: { order_id: orderId } } });

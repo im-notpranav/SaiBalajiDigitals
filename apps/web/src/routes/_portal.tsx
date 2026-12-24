@@ -1,3 +1,4 @@
+import { LoadingLine } from "@/components/layout/LoadingLine";
 import { FocusTarget } from "@/components/notifications/FocusTarget";
 import { createFileRoute, Outlet, useNavigate, useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -113,6 +114,7 @@ function PortalLayout() {
       <Sidebar role={user.role} />
       <PreloadNavPages role={user.role} />
       <PushBridge />
+      <LoadingLine />
       <div className={cn("flex min-w-0 flex-1 flex-col", sheet && "min-h-0")}>
         <TopHeader />
         {/* The window scrolls these pages, so main must not be a scroll box: one would stop

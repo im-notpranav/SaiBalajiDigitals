@@ -6,5 +6,16 @@ import { QueryClient } from "@tanstack/react-query";
  * still refreshes it straight away, through invalidateQueries.
  */
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30_000, gcTime: 30 * 60_000, retry: 1 } },
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 30 * 60_000,
+      retry: 1,
+      // By default a request made while the phone reports no signal waits, silently, for as long as
+      // that lasts: an endless spinner. Asking anyway fails at once with words the person can read.
+      networkMode: "always",
+      refetchOnReconnect: true,
+    },
+    mutations: { networkMode: "always" },
+  },
 });

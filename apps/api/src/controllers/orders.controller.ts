@@ -112,6 +112,21 @@ const notifyAdminsOfAdjustmentRequest = async (
     .catch((err) => console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err));
 };
 
+/** An order with a line this operator still has to finish. */
+const operatorPending = (userId: number) => ({
+  status: "Active" as const,
+  items: { some: { production_completed: false, assignments: { some: { user_id: userId, completed: false } } } },
+});
+
+/**
+ * The All list shows every pending order before the first completed one, across its pages (owner,
+ * 2026-12-24). Null for any other list.
+ */
+const pendingOf = (req: Request) => {
+  if (req.query.section !== "all" || req.query.status) return null;
+  return req.user!.role === "PRODUCTION" ? operatorPending(req.user!.id) : { status: { in: OPEN_STATUSES } };
+};
+
 function filteredOrders(req: Request, filters: Record<string, unknown>) {
     const { section, order_no, client, store, status, q, creator, from, to, waiting, design } = filters;
     const user = req.user!;
@@ -179,9 +194,17 @@ function filteredOrders(req: Request, filters: Record<string, unknown>) {
     if (andClauses.length > 0) where.AND = andClauses;
 
     if (user.role === "PRODUCTION") {
-      where.status = "Active";
-      // Production users only see orders that have at least one item assigned to them.
+      // Production users only see orders that have at least one item assigned to them. Their queue
+      // asks for no section and gets the active ones; My Orders asks for one, and there an order is
+      // pending while any line of theirs is unfinished, whatever the rest of the order is doing.
       where.items = { some: { assignments: { some: { user_id: user.id } } } };
+      if (!section) where.status = "Active";
+      else {
+        delete where.status;
+        if (section === "active") andClauses.push(operatorPending(user.id));
+        if (section === "completed") andClauses.push({ NOT: operatorPending(user.id) });
+        if (andClauses.length > 0) where.AND = andClauses;
+      }
     }
 
     if (user.role === "PRODUCTION_MANAGER") {
@@ -205,12 +228,12 @@ export const getOrders = async (req: Request, res: Response) => {
     // to the Assign Work page, which asks for them.
     const fullItems = user.role === "PRODUCTION" || user.role === "PRODUCTION_MANAGER" || user.role === "DESIGNER" || req.query.items === "full";
 
-    const [orders, total] = await Promise.all([
+    const findPage = (pageWhere: any, pageSkip: number, pageTake: number) =>
       prisma.order.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { created_at: "desc" },
+        where: pageWhere,
+        skip: pageSkip,
+        take: pageTake,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         include: {
           // A fixed order: without one Postgres returns an updated row last, so items
           // jumped around the Assign Work page after every assignment.
@@ -228,9 +251,19 @@ export const getOrders = async (req: Request, res: Response) => {
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
           _count: { select: { stores: true, notes: true } },
         },
-      }),
+      });
+    const pending = pendingOf(req);
+    const first = pending ? { AND: [where, pending] } : where;
+    const [firstOrders, firstCount, total] = await Promise.all([
+      findPage(first, skip, take),
+      pending ? prisma.order.count({ where: first }) : 0,
       prisma.order.count({ where }),
     ]);
+    // The page runs past the pending ones: fill it up with completed orders.
+    const orders =
+      pending && firstOrders.length < take && total > firstCount
+        ? [...firstOrders, ...(await findPage({ AND: [where, { NOT: pending }] }, Math.max(0, skip - firstCount), take - firstOrders.length))]
+        : firstOrders;
 
     // Role-based field stripping for PRODUCTION — no financials, and only their own items.
     if (user.role === "PRODUCTION") {
@@ -365,19 +398,41 @@ export const getOrder = async (req: Request, res: Response) => {
     // Line-item and installation actions remain creator-only.
 
     if (req.user!.role === "PRODUCTION") {
-      if (order.status !== "Active") {
-        return res.status(403).json({ message: "Forbidden" });
-      }
-
       // An operator sees the whole order (2026-12-23) once any line of it is theirs or on one of
       // their machines; `mine` marks the lines they are on, and only those can they act on.
       const me = req.user!.id;
       const myMachines = new Set((await prisma.operatorMachine.findMany({ where: { user_id: me }, select: { machine_id: true } })).map((m) => m.machine_id));
       const isMine = (i: any) => i.assignments.some((a: any) => a.user_id === me);
       const onMyMachine = (i: any) => machinesOf(i).some((m) => myMachines.has(m));
-      if (!order.items.some((i: any) => isMine(i) || onMyMachine(i))) {
-        return res.status(403).json({ message: "Forbidden" });
+      // Past production, only those who worked on it can look back at it (My Orders).
+      if (!order.items.some((i: any) => isMine(i) || (order.status === "Active" && onMyMachine(i)))) {
+        return res.status(403).json({ message: "This order has no line of yours or on your machines any more." });
       }
+
+      const lines = order.items.map((i: any) => ({
+        mine: isMine(i),
+        on_my_machine: onMyMachine(i),
+        machine_id: i.machine_id,
+        machine: i.machine,
+        parts: i.parts,
+        started_at: i.started_at,
+        returned_at: i.returned_at,
+        installed_at: i.installed_at,
+        id: i.id,
+        order_store_id: i.order_store_id,
+        s_no: i.s_no,
+        media: i.media,
+        width_inches: i.width_inches,
+        height_inches: i.height_inches,
+        qty: i.qty,
+        total_sft: i.total_sft,
+        assignments: i.assignments,
+        my_assignment_completed: i.assignments.find((a: any) => a.user_id === me)?.completed ?? false,
+        production_completed: i.production_completed,
+        production_completed_at: i.production_completed_at,
+        is_flagged: i.is_flagged,
+        flag_reason: i.flag_reason,
+      }));
 
       return res.status(200).json(serializeDecimals({
         id: order.id,
@@ -385,37 +440,23 @@ export const getOrder = async (req: Request, res: Response) => {
         client_name: order.client_name,
         store_name: storeLabelOf(order),
         location: storeLocationOf(order),
-        stores: order.stores.map((s: any) => ({ id: s.id, s_no: s.s_no, store_name: s.store_name, location: s.location })),
+        // With their lines, so Detailed View is store by store as it is for the CSM. No money, no PO.
+        stores: order.stores.map((s: any) => ({
+          id: s.id,
+          s_no: s.s_no,
+          store_name: s.store_name,
+          location: s.location,
+          installed_at: s.installed_at,
+          no_printing: s.no_printing,
+          items: lines.filter((l) => l.order_store_id === s.id),
+        })),
         created_by: order.created_by,
         creator_name: order.creator_name,
         notes_count,
         status: order.status,
         date: order.date,
         design_path: order.design_path,
-        items: order.items.map((i: any) => ({
-          mine: isMine(i),
-          on_my_machine: onMyMachine(i),
-          machine_id: i.machine_id,
-          machine: i.machine,
-          parts: i.parts,
-          started_at: i.started_at,
-          returned_at: i.returned_at,
-          installed_at: i.installed_at,
-          id: i.id,
-          order_store_id: i.order_store_id,
-          s_no: i.s_no,
-          media: i.media,
-          width_inches: i.width_inches,
-          height_inches: i.height_inches,
-          qty: i.qty,
-          total_sft: i.total_sft,
-          assignments: i.assignments,
-          my_assignment_completed: i.assignments.find((a: any) => a.user_id === req.user!.id)?.completed ?? false,
-          production_completed: i.production_completed,
-          production_completed_at: i.production_completed_at,
-          is_flagged: i.is_flagged,
-          flag_reason: i.flag_reason,
-        })),
+        items: lines,
       }));
     }
 

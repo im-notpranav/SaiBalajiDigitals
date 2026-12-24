@@ -29,6 +29,12 @@ export const useMyOrders = () => useQuery({ queryKey: ["orders", "mine"], queryF
 /** "Mine" is this person's own assignment, which can finish before the item as a whole does. */
 export const isMineDone = (item: OrderItem) => item.my_assignment_completed ?? item.production_completed ?? false;
 
+/** How many of an order's lines this operator still has to finish. */
+export const mineLeft = (order: Order) => (order.items ?? []).filter((i) => !isMineDone(i)).length;
+
+/** Orders with work left first, then the finished ones; each part keeps the order it came in. */
+export const pendingFirst = (orders: Order[]) => [...orders].sort((a, b) => Number(mineLeft(b) > 0) - Number(mineLeft(a) > 0));
+
 /** When this item was given to this operator. */
 export function assignedAt(item: OrderItem, userId: number | undefined): string | null {
   const mine = ((item as any).assignments ?? []).find((a: any) => a.user_id === userId);
@@ -119,15 +125,20 @@ export function WorkFilterBar({
   value,
   onChange,
   orders,
+  withQueue = true,
+  label = "Search my orders",
 }: {
   value: WorkFilters;
   onChange: (v: WorkFilters) => void;
   orders: Order[];
+  /** Offer what waits on this person's machines as well as what is theirs. */
+  withQueue?: boolean;
+  label?: string;
 }) {
   const short = useShortClient();
   // The same query as the queue panel below, so what waits on a machine can be filtered too.
-  const { data: queue } = useQuery({ queryKey: ["machine-queue"], queryFn: fetchMyMachineQueue, refetchInterval: 30_000 });
-  const lines = queue?.lines ?? [];
+  const { data: queue } = useQuery({ queryKey: ["machine-queue"], queryFn: fetchMyMachineQueue, refetchInterval: 30_000, enabled: withQueue });
+  const lines = (withQueue && queue?.lines) || [];
   const media = uniqueSorted([...orders.flatMap((o) => (o.items ?? []).map((i) => i.media as string)), ...lines.map((l) => l.media)]);
   const clients = uniqueSorted([...orders.map((o) => o.client_name), ...lines.map((l) => l.order.client_name)]);
   const csms = uniqueSorted([...orders.map((o) => o.creator_name), ...lines.map((l) => l.order.creator_name)]);
@@ -155,10 +166,11 @@ export function WorkFilterBar({
           value={value.q}
           onChange={(e) => onChange({ ...value, q: e.target.value })}
           placeholder="Search order no, client, CSM, store or media"
-          aria-label="Search my orders"
+          aria-label={label}
           className="pl-9"
         />
       </div>
+      <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
       {pick("client", "Every client", "Client", clients, short)}
       {pick("csm", "Every CSM", "CSM", csms, (v) => v)}
       <Select value={value.media} onValueChange={(v) => onChange({ ...value, media: v })}>
@@ -185,6 +197,7 @@ export function WorkFilterBar({
           <SelectItem value="red">Over TAT (11+ days)</SelectItem>
         </SelectContent>
       </Select>
+      </div>
       {any && (
         <Button variant="ghost" size="sm" onClick={() => onChange(NO_FILTERS)}>
           <X className="mr-1 h-4 w-4" aria-hidden /> Clear

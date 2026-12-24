@@ -103,6 +103,7 @@ import { Route as PortalProdManagerNotificationsRouteImport } from './routes/_po
 import { Route as PortalProdManagerReportsRouteImport } from './routes/_portal.prod-manager.reports'
 import { Route as PortalProductionDashboardRouteImport } from './routes/_portal.production.dashboard'
 import { Route as PortalProductionNotificationsRouteImport } from './routes/_portal.production.notifications'
+import { Route as PortalProductionOrdersRouteImport } from './routes/_portal.production.orders'
 import { Route as PortalProductionQueueRouteImport } from './routes/_portal.production.queue'
 import { Route as PortalProductionReportRouteImport } from './routes/_portal.production.report'
 import { Route as PortalAccountantBillingIdRouteImport } from './routes/_portal.accountant.billing_.$id'
@@ -614,6 +615,11 @@ const PortalProductionNotificationsRoute =
     path: '/production/notifications',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalProductionOrdersRoute = PortalProductionOrdersRouteImport.update({
+  id: '/production/orders',
+  path: '/production/orders',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalProductionQueueRoute = PortalProductionQueueRouteImport.update({
   id: '/production/queue',
   path: '/production/queue',
@@ -808,6 +814,7 @@ export interface FileRoutesByFullPath {
   '/prod-manager/reports': typeof PortalProdManagerReportsRoute
   '/production/dashboard': typeof PortalProductionDashboardRoute
   '/production/notifications': typeof PortalProductionNotificationsRoute
+  '/production/orders': typeof PortalProductionOrdersRoute
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
@@ -921,6 +928,7 @@ export interface FileRoutesByTo {
   '/prod-manager/reports': typeof PortalProdManagerReportsRoute
   '/production/dashboard': typeof PortalProductionDashboardRoute
   '/production/notifications': typeof PortalProductionNotificationsRoute
+  '/production/orders': typeof PortalProductionOrdersRoute
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
@@ -1036,6 +1044,7 @@ export interface FileRoutesById {
   '/_portal/prod-manager/reports': typeof PortalProdManagerReportsRoute
   '/_portal/production/dashboard': typeof PortalProductionDashboardRoute
   '/_portal/production/notifications': typeof PortalProductionNotificationsRoute
+  '/_portal/production/orders': typeof PortalProductionOrdersRoute
   '/_portal/production/queue': typeof PortalProductionQueueRoute
   '/_portal/production/report': typeof PortalProductionReportRoute
   '/_portal/accountant/billing_/$id': typeof PortalAccountantBillingIdRoute
@@ -1151,6 +1160,7 @@ export interface FileRouteTypes {
     | '/prod-manager/reports'
     | '/production/dashboard'
     | '/production/notifications'
+    | '/production/orders'
     | '/production/queue'
     | '/production/report'
     | '/accountant/billing/$id'
@@ -1264,6 +1274,7 @@ export interface FileRouteTypes {
     | '/prod-manager/reports'
     | '/production/dashboard'
     | '/production/notifications'
+    | '/production/orders'
     | '/production/queue'
     | '/production/report'
     | '/accountant/billing/$id'
@@ -1378,6 +1389,7 @@ export interface FileRouteTypes {
     | '/_portal/prod-manager/reports'
     | '/_portal/production/dashboard'
     | '/_portal/production/notifications'
+    | '/_portal/production/orders'
     | '/_portal/production/queue'
     | '/_portal/production/report'
     | '/_portal/accountant/billing_/$id'
@@ -2065,6 +2077,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalProductionNotificationsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/production/orders': {
+      id: '/_portal/production/orders'
+      path: '/production/orders'
+      fullPath: '/production/orders'
+      preLoaderRoute: typeof PortalProductionOrdersRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/production/queue': {
       id: '/_portal/production/queue'
       path: '/production/queue'
@@ -2285,6 +2304,7 @@ interface PortalRouteChildren {
   PortalProdManagerReportsRoute: typeof PortalProdManagerReportsRoute
   PortalProductionDashboardRoute: typeof PortalProductionDashboardRoute
   PortalProductionNotificationsRoute: typeof PortalProductionNotificationsRoute
+  PortalProductionOrdersRoute: typeof PortalProductionOrdersRoute
   PortalProductionQueueRoute: typeof PortalProductionQueueRoute
   PortalProductionReportRoute: typeof PortalProductionReportRoute
   PortalAccountantBillingIdRoute: typeof PortalAccountantBillingIdRoute
@@ -2396,6 +2416,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalProdManagerReportsRoute: PortalProdManagerReportsRoute,
   PortalProductionDashboardRoute: PortalProductionDashboardRoute,
   PortalProductionNotificationsRoute: PortalProductionNotificationsRoute,
+  PortalProductionOrdersRoute: PortalProductionOrdersRoute,
   PortalProductionQueueRoute: PortalProductionQueueRoute,
   PortalProductionReportRoute: PortalProductionReportRoute,
   PortalAccountantBillingIdRoute: PortalAccountantBillingIdRoute,

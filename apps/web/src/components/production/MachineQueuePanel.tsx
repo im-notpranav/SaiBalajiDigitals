@@ -1,7 +1,7 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { MachineParts } from "@/components/production/MachinePicker";
 import { DesignPath } from "@/components/production/DesignPath";
-import { AgeBadge, AssignedAt, NO_FILTERS, ageMatches, lateEdge, whoMatches, type WorkFilters } from "@/components/production/my-work";
+import { AgeBadge, AssignedAt, NO_FILTERS, WorkFilterBar, ageMatches, lateEdge, whoMatches, type WorkFilters } from "@/components/production/my-work";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Cog, Loader2, PlayCircle } from "lucide-react";
@@ -14,12 +14,24 @@ import { CsmTag } from "@/components/orders/CsmTag";
 import { fetchMyMachineQueue, lineSize, rejectLine, startLine, type MachineLine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
+import { Link } from "@tanstack/react-router";
+import { useRowLink } from "@/hooks/useRowLink";
+
+/** Cards drawn at once; hundreds of them freeze a phone. */
+const PAGE = 24;
 
 /**
  * The operator's machine queue: lines waiting on any of their machines. Starting one takes it (it joins
  * "my queue"); rejecting sends it to the Production Manager with the reason.
  */
-export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilters }) {
+export function MachineQueuePanel({ filters: shared }: {
+  /** The page's own search and filters. Left out, the panel shows its own. */
+  filters?: WorkFilters;
+}) {
+  const [own, setOwn] = useState(NO_FILTERS);
+  const filters = shared ?? own;
+  const [limit, setLimit] = useState(PAGE);
+  const linkProps = useRowLink();
   const short = useShortClient();
   /** One of the operator's machines, or all of them. */
   const [machineId, setMachineId] = useState<number | null>(null);
@@ -84,6 +96,7 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
         </h2>
         <p className="text-xs text-muted-foreground">The first operator to start a line takes it.</p>
       </div>
+      {!shared && data.lines.length > 0 && <WorkFilterBar value={own} onChange={setOwn} orders={[]} label="Search the machine queue" />}
       {machines.length > 1 && (
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Machine">
           {[null, ...machines.map((m) => m.id)].map((id) => (
@@ -107,13 +120,16 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
         <p className="text-sm text-muted-foreground">{data.lines.length > lines.length ? "No waiting line matches." : "Nothing waiting on your machines."}</p>
       ) : (
         <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-          {lines.map((l) => {
+          {lines.slice(0, limit).map((l) => {
+            const { className: linkClass, ...open } = linkProps({ to: "/production/orders/$id", params: { id: String(l.order.id) } });
             return (
-              <li key={`${l.id}-${l.machine_id}`} className={cn("grid gap-2 rounded-xl border bg-card p-3", lateEdge(l.order.date, false))}>
+              <li key={`${l.id}-${l.machine_id}`} {...open} className={cn("grid gap-2 rounded-xl border bg-card p-3 transition-colors hover:border-primary/40", lateEdge(l.order.date, false), linkClass)}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-sm font-semibold">{l.order.order_no}</span>
+                      <Link to="/production/orders/$id" params={{ id: String(l.order.id) }} className="font-mono text-sm font-semibold text-primary hover:underline">
+                        {l.order.order_no}
+                      </Link>
                       <CsmTag id={l.order.created_by} name={l.order.creator_name} compact />
                     </div>
                     <div className="truncate text-xs text-muted-foreground" title={l.order.client_name}>
@@ -153,6 +169,13 @@ export function MachineQueuePanel({ filters = NO_FILTERS }: { filters?: WorkFilt
             );
           })}
         </ul>
+      )}
+      {lines.length > limit && (
+        <div className="pt-3 text-center">
+          <Button variant="outline" size="sm" onClick={() => setLimit((n) => n + PAGE)}>
+            Show {Math.min(PAGE, lines.length - limit)} more of {lines.length - limit} lines
+          </Button>
+        </div>
       )}
       <Dialog open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
         <DialogContent>

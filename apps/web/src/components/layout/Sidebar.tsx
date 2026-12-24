@@ -229,7 +229,8 @@ const NAV: Record<UserRole, NavItem[]> = {
   ],
   PRODUCTION: [
     { to: "/production/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { to: "/production/queue", label: "Queue", icon: Workflow },
+    { to: "/production/orders", label: "My Orders", icon: ClipboardList },
+    { to: "/production/queue", label: "My Queue", icon: Workflow },
     { to: "/production/report", label: "My Report", icon: FileBarChart2 },
     { to: "/production/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },

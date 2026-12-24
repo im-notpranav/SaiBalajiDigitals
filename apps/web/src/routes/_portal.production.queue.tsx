@@ -8,6 +8,8 @@ import {
   anyFilter,
   assignedAt,
   isMineDone,
+  mineLeft,
+  pendingFirst,
   lateEdge,
   orderAssignedAt,
   orderMatches,
@@ -19,16 +21,18 @@ import { CsmTag } from "@/components/orders/CsmTag";
 import { DesignPath } from "@/components/production/DesignPath";
 import { MachineParts } from "@/components/production/MachinePicker";
 import { Size } from "@/components/common/Size";
+import { fetchMyMachineQueue } from "@/api/machines";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { completeOrderItem, returnOrderItem } from "@/api/orders";
 import { CheckCircle2, CornerUpLeft, Flag, Loader2, Undo2 } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +49,10 @@ import { storeLabel, storeSubLabel } from "@/lib/stores";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/friendly-error";
+import { ROW_CLASS, useRowLink } from "@/hooks/useRowLink";
+
+/** Orders drawn at once; a very long queue would freeze a phone. */
+const ORDERS_SHOWN = 20;
 
 type QueueFilter = "all" | "todo" | "flagged" | "done";
 
@@ -56,7 +64,7 @@ const QUEUE_FILTERS: { key: QueueFilter; label: string; empty: string }[] = [
 ];
 
 export const Route = createFileRoute("/_portal/production/queue")({
-  head: () => ({ meta: [{ title: "Production Queue — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Queue — SBD CRM" }] }),
   validateSearch: (search: Record<string, unknown>): { filter?: QueueFilter } => ({
     filter: QUEUE_FILTERS.some((f) => f.key === search.filter) ? (search.filter as QueueFilter) : undefined,
   }),
@@ -87,11 +95,19 @@ function ProductionQueue() {
   /** The item being sent back, while its reason is typed. */
   const [returning, setReturning] = useState<{ order: Order; item: OrderItem } | null>(null);
 
-  const everyOrder: Order[] = data ?? [];
+  const [limit, setLimit] = useState(ORDERS_SHOWN);
+  const link = useRowLink();
+  const everyOrder: Order[] = pendingFirst(data ?? []);
   const orders = everyOrder
     .filter((o) => orderMatches(o, filters.q, short) && ageMatches(filters.age, o.date) && whoMatches(filters, o))
     .map((o) => (filters.media === "all" ? o : { ...o, items: (o.items ?? []).filter((i) => i.media === filters.media) }));
   const totalItems = everyOrder.reduce((n, o) => n + (o.items?.length ?? 0), 0);
+  const toDo = everyOrder.reduce((n, o) => n + mineLeft(o), 0);
+  // What waits on their machines is a list of its own: above this one, it pushed their own work
+  // off the screen. With nothing of their own to do, the page opens on it.
+  const { data: machineQueue } = useQuery({ queryKey: ["machine-queue"], queryFn: fetchMyMachineQueue, refetchInterval: 30_000 });
+  const [picked, setPicked] = useState<"mine" | "machine" | null>(null);
+  const list = picked ?? (filter === "all" && data && toDo === 0 && (machineQueue?.lines.length ?? 0) > 0 ? "machine" : "mine");
   const shows = (item: OrderItem) =>
     filter === "all" ||
     (filter === "todo" && !isMineDone(item)) ||
@@ -104,6 +120,7 @@ function ProductionQueue() {
     if (key === "done") return all.filter(isMineDone).length;
     return all.length;
   };
+  const shownOrders = orders.filter((o) => (o.items ?? []).some(shows));
   const shownItems = orders.flatMap((o) => o.items ?? []).filter(shows).length;
 
   /** The on-hold badge for a flagged item; shared by the phone list and the table. */
@@ -168,13 +185,24 @@ function ProductionQueue() {
   return (
     <>
       <PageHeader
-        title="My Production Queue"
+        title="My Queue"
         description="Your items. Mark each complete when done."
         crumbs={[{ label: "Production", to: "/production/dashboard" }, { label: "Queue" }]}
       />
-      <WorkFilterBar value={filters} onChange={setFilters} orders={everyOrder} />
-      <MachineQueuePanel filters={filters} />
-      <SendBackDialog target={returning} onClose={() => setReturning(null)} />
+      <div className="mb-4">
+        <ViewTabs
+          label="Queue"
+          views={[
+            { key: "mine", label: "My queue" },
+            { key: "machine", label: "Machine queue" },
+          ]}
+          value={list}
+          counts={{ mine: toDo, machine: machineQueue?.lines.length ?? 0 }}
+          onChange={setPicked}
+        />
+      </div>
+      {list === "machine" ? <MachineQueuePanel /> : <>
+      {totalItems > 0 && <WorkFilterBar value={filters} onChange={setFilters} orders={everyOrder} withQueue={false} label="Search my queue" />}
 
       {totalItems > 0 && (
         <div className="mb-4 inline-flex flex-wrap rounded-xl border p-1" role="group" aria-label="Show items">
@@ -207,15 +235,19 @@ function ProductionQueue() {
         />
       ) : (
         <div className="space-y-4">
-          {orders.map((order) => {
+          {shownOrders.slice(0, limit).map((order, n, list) => {
             const allItems = order.items ?? [];
-            const items = allItems.filter(shows);
-            if (items.length === 0) return null;
+            const items = [...allItems.filter(shows)].sort((a, b) => Number(isMineDone(a)) - Number(isMineDone(b)));
             const done = allItems.filter(isMineDone).length;
+            const left = mineLeft(order);
+            const { className: _link, ...open } = link({ to: "/production/orders/$id", params: { id: String(order.id) } });
+            const startsFinished = left === 0 && n > 0 && mineLeft(list[n - 1]!) > 0;
 
             return (
-              <section key={order.id} className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3 sm:p-4">
+              <Fragment key={order.id}>
+              {startsFinished && <h3 className="pt-2 text-sm font-semibold text-muted-foreground">Finished</h3>}
+              <section className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
+                <div {...open} className={cn("flex flex-wrap items-center justify-between gap-3 border-b p-3 transition-colors hover:bg-muted/40 sm:p-4", ROW_CLASS)}>
                   <div>
                     <h3 className="font-semibold">
                       <Link
@@ -293,10 +325,20 @@ function ProductionQueue() {
                   </Table>
                 </div>
               </section>
+              </Fragment>
             );
           })}
+          {shownOrders.length > limit && (
+            <div className="text-center">
+              <Button variant="outline" size="sm" onClick={() => setLimit((v) => v + ORDERS_SHOWN)}>
+                Show {Math.min(ORDERS_SHOWN, shownOrders.length - limit)} more of {shownOrders.length - limit} orders
+              </Button>
+            </div>
+          )}
         </div>
       )}
+      </>}
+      <SendBackDialog target={returning} onClose={() => setReturning(null)} />
     </>
   );
 }

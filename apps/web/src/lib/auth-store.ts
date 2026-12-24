@@ -98,7 +98,10 @@ export const useAuth = () => {
   const { data, isLoading } = useQuery<AuthUser | null>({
     queryKey: AUTH_KEY,
     queryFn: authApi.getMe,
-    retry: false,
+    // A refused check means nobody is signed in. A check that never got an answer means nothing:
+    // giving up on it would send a signed-in person on a weak signal to the login page.
+    // The same goes for the server being restarted (502, 503).
+    retry: (failures, err) => ((err as { response?: { status?: number } }).response?.status ?? 599) >= 500 && failures < 3,
     // Used by nearly every component, so it must not ask the API each time one appears.
     staleTime: 5 * 60_000,
   });

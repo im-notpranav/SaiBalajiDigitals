@@ -1,7 +1,7 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
 import { CsmTag } from "@/components/orders/CsmTag";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table,
@@ -49,6 +49,8 @@ interface OrdersTableProps {
     canSelect?: (o: Order) => boolean;
   };
 }
+
+const isClosed = (o: Order) => o.status === "Completed" || o.status === "PaymentReceived";
 
 const created = (o: Order) =>
   o.created_at ? formatDistanceToNow(new Date(o.created_at), { addSuffix: true }) : "—";
@@ -122,7 +124,7 @@ export function OrdersTable({
     created_at: (o) => (o.created_at ? format(new Date(o.created_at), "dd MMM yyyy") : ""),
   });
   const filterFor = (key: string, label: string) => (columnFilters ? cols.filter(key, label) : null);
-  const { sorted, sortKey, sortDir, toggleSort } = useSortableTable(
+  const { sorted: rows, sortKey, sortDir, toggleSort } = useSortableTable(
     cols.filtered,
     "created_at",
     (o, key) => {
@@ -136,6 +138,13 @@ export function OrdersTable({
       if (key === "items") return o.items.length;
       return "";
     },
+  );
+
+  // By date, pending orders come before completed ones, as the API pages them (owner, 2026-12-24).
+  // Any other column the person sorts by is left as they asked.
+  const sorted = useMemo(
+    () => (sortKey === "created_at" ? [...rows].sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))) : rows),
+    [rows, sortKey],
   );
 
   const linkProps = useRowLink();
