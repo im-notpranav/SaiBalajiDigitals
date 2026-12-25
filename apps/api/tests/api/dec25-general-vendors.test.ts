@@ -90,7 +90,11 @@ describe("general expenses", () => {
 
 describe("a sub vendor's job", () => {
   const day = "2036-02-03";
-  const job = (order_id: number, over = {}) => as(om).post("/api/work-jobs").send({ order_id, start_date: day, end_date: day, csm_user_id: csm.id, member_ids: [], store_ids: [], locality: "LOCAL", ...over });
+  let area_name: string;
+  beforeAll(async () => {
+    area_name = (await prisma.area.create({ data: { name: uniq("Vendor area "), locality: "LOCAL" } })).name;
+  });
+  const job = (order_id: number, over = {}) => as(om).post("/api/work-jobs").send({ order_id, start_date: day, end_date: day, csm_user_id: csm.id, member_ids: [], store_ids: [], locality: "LOCAL", area_name, ...over });
 
   it("needs both name and number, and its CSM starts and completes it", async () => {
     const { order } = await makeOrder(csm, { produced: true });
