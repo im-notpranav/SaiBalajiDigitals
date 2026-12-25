@@ -1,20 +1,25 @@
 # Moving the API and database to Oracle Cloud
 
-Plan written 2026-11-30. Nothing here has been run yet.
+Plan written 2026-11-30. The API and database moved on 2026-12-01, and the website followed.
+
+> **Since 2026-12-25** the Cloudflare Worker files (`wrangler.json` and `worker/`) are no longer in
+> the repository: the Oracle server serves the website. Parts 1 to 6 are kept as the record of the
+> move, and their steps about the Worker and `API_ORIGIN` no longer apply. Cloudflare R2 is still
+> used for files and backups.
 
 ## The result
 
 | What | Where |
 | --- | --- |
-| Website pages | Cloudflare (no change) |
+| Website pages | Oracle server (was Cloudflare) |
 | API | Oracle server (was Render) |
 | Database | Oracle server, PostgreSQL 18 (was Neon) |
 | Photos and files | Cloudflare R2 (no change) |
 | Nightly database backups | Cloudflare R2, `backups/db/`, kept 14 days |
 | Email / WhatsApp | Brevo / AskEva (no change) |
 
-The browser still talks only to Cloudflare. The Worker (`worker/index.js`) forwards `/api/*` to
-`API_ORIGIN` in `wrangler.json`, which changes from the Render address to the Oracle one.
+The browser talks only to the Oracle server. Caddy serves the website and passes `/api/*` to the API
+on the same machine.
 
 Files: `deploy/oracle/` holds `setup.sh` (one-time server setup), `deploy.sh` (every release),
 `move-db.sh` (copy Neon in, or restore a backup), `backup.sh` with its systemd timer,
@@ -141,8 +146,7 @@ so decide quickly.
 | Backup now | `sudo systemctl start sbd-backup` |
 | Slowest queries | `sudo -u postgres psql -d sbd_oms -c "SELECT calls, round(mean_exec_time) ms, left(query,80) FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 15"` |
 
-Pushing to `main` still updates the website on Cloudflare at once. The API only changes when
-`deploy.sh` runs. Release backend changes by pushing, then running `deploy.sh` straight away.
+Pushing to `main` releases nothing. The website and the API both change when `deploy.sh` runs.
 Automating that from GitHub Actions is a later step.
 
 ## Restore a backup
@@ -186,8 +190,7 @@ The site was first on `oms.saibalajidigitals.com`. On 2026-12-15 it moved to
 The domain's DNS is at GoDaddy, and a Cloudflare Worker can only take a custom domain whose DNS
 Cloudflare runs. So the Oracle server serves the website too, on `crm.saibalajidigitals.com`:
 Caddy serves the built site from `/srv/sbd-web` and passes `/api/*` to the API on the same
-machine (`deploy/oracle/Caddyfile.web`, which repeats `apps/web/public/_headers`). The Worker
-address keeps working through the Cloudflare route.
+machine (`deploy/oracle/Caddyfile.web`, which repeats `apps/web/public/_headers`).
 
 1. GoDaddy DNS: **A**, name `crm`, value `140.245.200.120`.
 2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com crm.saibalajidigitals.com`
@@ -195,8 +198,7 @@ address keeps working through the Cloudflare route.
    and set `APP_URL='https://crm.saibalajidigitals.com'`.
 4. `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`, which now also builds and publishes the website.
 
-From then on `deploy.sh` updates both the API and the website. Pushing to `main` still updates the
-Worker copy on Cloudflare by itself.
+From then on `deploy.sh` updates both the API and the website.
 
 ### Changing the site address
 
@@ -212,8 +214,5 @@ the address: people sign in again, allow alerts again and add the icon again.
 - One machine holds the API and the database. If it dies, rebuild with Parts 2 and 3 and restore
   the latest backup: about an hour, losing at most a day of data. Backups are what make that true,
   so check step 30.
-- Every API call still passes through the Cloudflare Worker. The Workers free plan allows about
-  100,000 requests a day; watch Workers & Pages, saibalajidigitals, Metrics. If it gets close, the
-  paid plan is about $5 a month.
 - Oracle's free allowance has been cut before (from 4 to 2 cores in 2026). If it changes again,
   the same scripts work on any Ubuntu server.

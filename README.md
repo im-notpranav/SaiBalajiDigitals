@@ -139,7 +139,7 @@ The route is fixed when the request is submitted. A request can also end as `REJ
 | **Files** | Cloudflare R2 (S3-compatible, signed with `aws4fetch`) |
 | **Messaging** | Brevo (email API), WhatsApp through AskEva |
 | **Excel** | SheetJS (`xlsx`) |
-| **Hosting** | Cloudflare Worker with static assets and Oracle server deployment scripts |
+| **Hosting** | One Oracle server: Caddy serves the web app and passes `/api` to the API |
 | **Monorepo** | npm workspaces: `apps/api`, `apps/web`, `packages/shared-types` |
 
 ---
@@ -174,8 +174,7 @@ The route is fixed when the request is submitted. A request can also end as `REJ
 │           ├── lib/               Hooks, theme, helpers
 │           └── routes/            File-based routes, one folder prefix per portal
 ├── packages/shared-types/         Types shared by web and API
-├── worker/index.js                Cloudflare Worker: serves the web app, proxies /api
-├── wrangler.json                  Cloudflare config
+├── deploy/oracle/                 Server setup, release, backup and web server config
 └── docs/                          Runbooks and analysis
 ```
 
@@ -271,11 +270,12 @@ The API tests cover orders, assignments, dashboards, payment requests, jobs, lea
 
 | Part | Host | How |
 |:-----|:-----|:----|
-| Web | Cloudflare Workers | `wrangler.json` serves `apps/web/dist` as a single-page app. `worker/index.js` proxies `/api/*` to `API_ORIGIN`. |
+| Web | Oracle server | The same script builds `apps/web` and publishes it. [Caddy](deploy/oracle/Caddyfile.web) serves it and passes `/api/*` to the API. |
 | API | Oracle server | [The deployment script](deploy/oracle/deploy.sh) installs from the root lockfile, builds the API, restarts `sbd-api` and checks `/health`. |
-| Database | PostgreSQL | The same script runs Prisma migrations before the API build. |
+| Database | PostgreSQL on the Oracle server | The same script runs Prisma migrations before the API build. |
+| Files and database backups | Cloudflare R2 | The API stores uploads there, and [the backup script](deploy/oracle/backup.sh) sends a nightly copy of the database. |
 
-Confirm the target revision, environment and recoverable backup before a release. The Oracle script also builds and publishes the web app when the configured web root exists. Check the active hosting configuration before choosing a deployment path.
+Pushing or merging to `main` does not release anything. A release is `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh` on the server. Confirm the target revision and a recoverable backup first.
 
 ---
 
