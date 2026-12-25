@@ -1,4 +1,5 @@
 import * as xlsx from "xlsx";
+import { MAX_MACHINES_PER_LINE } from "./line-machines";
 import {
   CODE_PATTERN,
   LOCALITY_SHEET_LABELS,
@@ -52,7 +53,7 @@ export const EXTRAS: Record<MasterKind, { field: string; label: string; aliases:
     { field: "csm_name", label: "CSM", aliases: ["csm name", "csm"], max: 100 },
   ],
   MEDIA: [
-    { field: "machine", label: "Default machine", aliases: ["default machine", "machine"], max: 60 },
+    { field: "machine", label: "Default machine", aliases: ["default machine", "default machines", "machine", "machines"], max: 300 },
     { field: "hsn_code", label: "HSN code", aliases: ["hsn code", "hsn", "hsn no", "hsn/sac", "hsn / sac"], max: 20 },
     { field: "standard_rate", label: "Standard rate", aliases: ["standard rate", "standard rate (₹)", "std rate"], max: 20 },
     { field: "rate_varies", label: "Rate varies", aliases: ["rate varies", "rate varies by job", "varies"], max: 10 },
@@ -278,12 +279,14 @@ export interface ExistingEntry {
   email?: string | null;
   csm_name?: string | null;
   default_machine_id?: number | null;
+  /** Line items: every machine it is made on, the main one first. */
+  default_machine_ids?: number[];
   state?: string | null;
 }
 
 /** Extra fields an add or update writes, by column name. */
 export type ExtraData = Partial<Record<"short_name" | "address" | "gstin" | "contact_person" | "contact_number" | "email" | "csm_name" | "state", string | null>> & {
-  default_machine_id?: number | null;
+  default_machine_ids?: number[];
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;
@@ -402,12 +405,12 @@ export function planSheet(
       fail(extras.error);
       continue;
     }
-    for (const [field, value] of Object.entries(extras.data) as [keyof ExtraData, string | number | boolean | null][]) {
+    for (const [field, value] of Object.entries(extras.data) as [keyof ExtraData, string | number | boolean | number[] | null][]) {
       const was = (current as unknown as Record<string, unknown>)[field] ?? null;
-      if (field === "default_machine_id" ? was === value : typeof value === "boolean" ? !!was === value : String(was ?? "") === String(value ?? "")) continue;
+      if (Array.isArray(value) ? sameMachines(was, value) : typeof value === "boolean" ? !!was === value : String(was ?? "") === String(value ?? "")) continue;
       (data as Record<string, unknown>)[field] = value;
-      const x = EXTRAS[kind].find((e) => e.field === field || (field === "default_machine_id" && e.field === "machine"));
-      notes.push(`${x?.label ?? field} → ${field === "default_machine_id" ? r.extra?.machine : typeof value === "boolean" ? yes(value) : value}`);
+      const x = EXTRAS[kind].find((e) => e.field === field || (field === "default_machine_ids" && e.field === "machine"));
+      notes.push(`${x?.label ?? field} → ${field === "default_machine_ids" ? extras.machines : typeof value === "boolean" ? yes(value) : value}`);
     }
     if (r.active !== undefined && r.active !== current.is_active) {
       data.is_active = r.active;
@@ -423,35 +426,53 @@ export function planSheet(
   return plan;
 }
 
-/** The filled extra columns of one row, as fields; a machine name becomes its id. */
+const sameMachines = (was: unknown, now: number[]) => Array.isArray(was) && was.length === now.length && now.every((id) => was.includes(id));
+
+/** The machines in a cell: one name, or several split by a comma, +, &, ; or /. */
+function machinesIn(cell: string, machines?: Map<string, { id: number; name: string }>) {
+  const whole = machines?.get(cell.toLowerCase());
+  if (whole) return { found: [whole] };
+  const found: { id: number; name: string }[] = [];
+  for (const name of cell.split(/[,+&;/]/).map((x) => x.trim()).filter(Boolean)) {
+    const m = machines?.get(name.toLowerCase());
+    if (!m) return { found, missing: name };
+    if (!found.some((f) => f.id === m.id)) found.push(m);
+  }
+  return found.length ? { found } : { found, missing: cell };
+}
+
+/** The filled extra columns of one row, as fields; machine names become their ids. */
 function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, { id: number; name: string }> }) {
   const data: ExtraData = {};
   const notes: string[] = [];
+  let machines = "";
   for (const [field, value] of Object.entries(r.extra ?? {})) {
     if (field === "machine") {
-      const m = ctx.machines?.get(value.toLowerCase());
-      if (!m) return { data, notes, error: `Machine "${value}" is not in the machine list.` };
-      data.default_machine_id = m.id;
-      notes.push(m.name);
+      const { found, missing } = machinesIn(value, ctx.machines);
+      if (missing) return { data, notes, machines, error: `Machine "${missing}" is not in the machine list.` };
+      if (found.length > MAX_MACHINES_PER_LINE) return { data, notes, machines, error: `A line item can have up to ${MAX_MACHINES_PER_LINE} machines.` };
+      data.default_machine_ids = found.map((m) => m.id);
+      machines = found.map((m) => m.name).join(" + ");
+      notes.push(machines);
       continue;
     }
     if (field === "hsn_code") {
       const code = value.replace(/\s+/g, "");
-      if (!/^\d{8}$/.test(code)) return { data, notes, error: `HSN code "${value}" must be exactly 8 digits.` };
+      if (!/^\d{8}$/.test(code)) return { data, notes, machines, error: `HSN code "${value}" must be exactly 8 digits.` };
       data.hsn_code = code;
       notes.push(`HSN ${code}`);
       continue;
     }
     if (field === "standard_rate") {
       const rate = Number(value.replace(/[₹,\s]/g, ""));
-      if (!(rate > 0) || rate > 10_000_000) return { data, notes, error: "Standard rate must be a number more than zero." };
+      if (!(rate > 0) || rate > 10_000_000) return { data, notes, machines, error: "Standard rate must be a number more than zero." };
       data.standard_rate = Math.round(rate * 100) / 100;
       notes.push(`Standard ₹${data.standard_rate}`);
       continue;
     }
     if (field === "rate_varies") {
       const varies = parseActive(value);
-      if (varies == null) return { data, notes, error: "Rate varies must be Yes or No." };
+      if (varies == null) return { data, notes, machines, error: "Rate varies must be Yes or No." };
       data.rate_varies = varies;
       if (varies) notes.push("Rate varies by job");
       continue;
@@ -461,8 +482,8 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
     if (kind === "CLIENT" && field === "csm_name") notes.push(`CSM ${value}`);
     if (kind === "LOCATION" && field === "state") notes.push(value);
   }
-  if (data.rate_varies && data.standard_rate != null) return { data, notes, error: "A rate that varies by job has no standard rate. Clear one of the two." };
-  return { data, notes, error: null as string | null };
+  if (data.rate_varies && data.standard_rate != null) return { data, notes, machines, error: "A rate that varies by job has no standard rate. Clear one of the two." };
+  return { data, notes, machines, error: null as string | null };
 }
 
 // ---------------------------------------------------------------------------
@@ -532,7 +553,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["A new name is added. A name already in the list (capitals do not matter) gets its other columns updated."],
     ["A blank cell leaves that value as it is. Nothing is ever deleted. Blank rows are skipped."],
     ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBD number."],
-    ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet."],
+    ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet. For more than one, put a comma between them: CNC, UV Machine."],
     ["HSN Code (line items): exactly 8 digits, or blank."],
     ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],
     ["Rate Varies (line items): Yes for one charged job by job, such as transportation. It is never kept on a rate card."],

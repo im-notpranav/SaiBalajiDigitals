@@ -193,7 +193,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
             No quotations yet.
             {readOnly
               ? ""
-              : " Make one with New quotation, or tick Recces on the Recces page and tap Make quotation."}
+              : " Make one with New quotation, or tick Recces on the Recce & Details page and tap Make quotation."}
           </div>
         ) : (
           <>

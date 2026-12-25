@@ -25,7 +25,7 @@ export const ORDER_TEMPLATE_HEADER = [
 export const ORDER_EXPORT_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason", "Adjustment", "Billed Amount"];
 
 const EXPORT_REMARK_LABELS: Record<string, string> = {
-  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce",
+  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce order",
   Other: "Other", Revised: "Revised", ExtraAmount: "Extra Amount", LessAmount: "Less Amount",
 };
 
@@ -36,9 +36,9 @@ const EXPORT_REMARK_LABELS: Record<string, string> = {
  */
 const UPLOAD_REMARKS: Record<string, string> = {
   reprint: "Reprint", sample: "Sample", "under warranty": "UnderWarranty", underwarranty: "UnderWarranty",
-  "free of cost": "FreeOfCost", freeofcost: "FreeOfCost", recce: "Recce", other: "Other",
+  "free of cost": "FreeOfCost", freeofcost: "FreeOfCost", recce: "Recce", "recce order": "Recce", recceorder: "Recce", other: "Other",
 };
-const UPLOAD_REMARK_LABELS = ["Reprint", "Sample", "Under Warranty", "Free of Cost", "Recce", "Other"];
+const UPLOAD_REMARK_LABELS = ["Reprint", "Sample", "Under Warranty", "Free of Cost", "Recce order", "Other"];
 const EXPORT_ONLY_REMARKS = new Set(["revised", "extra amount", "extraamount", "less amount", "lessamount"]);
 
 const MAX_ROWS = 1000;
@@ -372,7 +372,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     ["Each Client Name becomes one order. The first date on that client's rows is the order date."],
     ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
     ["A name not in the list shows a warning, and you may keep it. The upload then keeps that client's whole order as a draft until the admin approves the name."],
-    ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Write the Reason beside it: a CSM's remark goes to the admin, who decides from the reason."],
+    ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce order or Other. Write the Reason beside it: a CSM's remark goes to the admin, who decides from the reason."],
     ["Rows with the same Store Name and Location are one store."],
     [`Limits: ${MAX_ROWS} rows per file, ${MAX_STORES} stores per order.`],
     ["You will see every order on a review screen before anything is saved."],

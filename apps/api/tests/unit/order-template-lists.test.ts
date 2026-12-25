@@ -66,4 +66,10 @@ describe("order template pick-lists (D20)", () => {
     expect(r.errors[0]!.message).toContain('Remark "Bogus"');
     expect(r.errors[1]!.message).toContain("Reason");
   });
+
+  it("reads both the old word Recce and the new Recce order (2026-12-25)", () => {
+    const r = parseOrderTemplate(sheetOf([row("Recce"), row("Recce order")]));
+    expect(r.errors).toEqual([]);
+    expect(r.orders[0]!.stores[0]!.items.map((i) => i.remarks)).toEqual(["Recce", "Recce"]);
+  });
 });

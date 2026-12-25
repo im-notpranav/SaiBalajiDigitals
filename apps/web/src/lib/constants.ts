@@ -24,7 +24,7 @@ export const REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "ExtraAmount", label: "Extra Amount" },
   { value: "LessAmount", label: "Less Amount" },
   { value: "FreeOfCost", label: "Free of Cost" },
-  { value: "Recce", label: "Recce" },
+  { value: "Recce", label: "Recce order" },
   { value: "Other", label: "Other" },
 ];
 
@@ -34,7 +34,7 @@ export const CLOSE_REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "Sample", label: "Sample" },
   { value: "UnderWarranty", label: "Under Warranty" },
   { value: "FreeOfCost", label: "Free of Cost" },
-  { value: "Recce", label: "Recce" },
+  { value: "Recce", label: "Recce order" },
   { value: "Other", label: "Other" },
 ];
 
@@ -44,7 +44,7 @@ export const LOSS_REMARK_TYPES: { value: RemarkType; label: string }[] = [
   { value: "Sample", label: "Sample" },
   { value: "UnderWarranty", label: "Under Warranty" },
   { value: "FreeOfCost", label: "Free of Cost" },
-  { value: "Recce", label: "Recce" },
+  { value: "Recce", label: "Recce order" },
   { value: "Other", label: "Other" },
 ];
 

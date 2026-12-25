@@ -90,12 +90,12 @@ const DASHBOARD: NavItem[] = [
 
 const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) => ({ ...i, group }));
 
-/** The same order as the CSM's menu: orders, lump-sum, recce, quotes, then the rest. */
+/** The same order as the CSM's menu: orders, lump-sum, recce, quotations, then the rest. */
 const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
   { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
-  { to: "/admin/recces", label: "Recce", icon: ScanSearch },
-  { to: "/admin/quotations", label: "Quotes", icon: FileSignature },
+  { to: "/admin/recces", label: "Recce & Details", icon: ScanSearch },
+  { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
   { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
   { to: "/admin/drafts", label: "Drafts", icon: FileClock },
@@ -104,7 +104,6 @@ const ORDERS_MODULE = inGroup("Orders", [
 
 const PRODUCTION_MODULE = inGroup("Production", [
   { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-  { to: "/admin/machines", label: "Machines", icon: Cog },
 ]);
 
 const MONEY_MODULE = inGroup("Money", [
@@ -165,7 +164,7 @@ const FIELD_NAV: NavItem[] = [
  */
 const PASTER_NAV: NavItem[] = [
   FIELD_NAV[0],
-  { to: "/field/recce", label: "Recce", icon: ScanSearch },
+  { to: "/field/recce", label: "Recce & Details", icon: ScanSearch },
   ...FIELD_NAV.slice(1),
 ];
 
@@ -207,8 +206,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/new-order", label: "New Order", icon: PlusCircle },
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
-    { to: "/employee/recces", label: "Recce", icon: ScanSearch },
-    { to: "/employee/quotations", label: "Quotes", icon: FileSignature },
+    { to: "/employee/recces", label: "Recce & Details", icon: ScanSearch },
+    { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/employee/drafts", label: "Drafts", icon: FileClock },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     // One order on another CSM's client, with their approval (2026-12-20).
@@ -304,7 +303,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/approvals", label: "Approvals & exceptions", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
     ...ORDERS_MODULE,
-    ...PRODUCTION_MODULE.filter((i) => i.to !== "/admin/machines"),
+    ...PRODUCTION_MODULE,
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
     ...MONEY_MODULE,
     ...REPORTS_MODULE,

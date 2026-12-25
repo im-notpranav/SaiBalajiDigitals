@@ -62,8 +62,8 @@ export interface MasterEntry {
   payment_block_days?: number;
   /** Days after billing a bill falls due (D15). */
   credit_days?: number;
-  /** Media only: the machine new lines of it queue on. */
-  default_machine_id?: number | null;
+  /** Media only: the machines new lines of it queue on, the main one first. */
+  default_machine_ids?: number[];
   /** Media only: eight digits, or none. */
   hsn_code?: string | null;
   /** Media only: a client's rate below it needs the admin's approval. */
@@ -105,7 +105,7 @@ export interface MasterEntryInput {
   backup_finance?: boolean;
   backup_conversion?: boolean;
   credit_days?: number;
-  default_machine_id?: number | null;
+  default_machine_ids?: number[];
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;

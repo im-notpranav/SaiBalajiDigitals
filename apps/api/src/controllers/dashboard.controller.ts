@@ -409,6 +409,7 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
               include: { user: { select: { id: true, name: true } } },
             },
             machine: { select: { name: true } },
+            parts: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } },
             orderStore: { select: { no_printing: true } },
           },
         },
@@ -510,7 +511,7 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
             name: a.user?.name ?? `#${a.user_id}`,
             completed: a.completed,
           })),
-          machine: item.machine?.name ?? null,
+          machine: item.parts.map((p) => p.machine.name).join(" + ") || (item.machine?.name ?? null),
           assigned_at: since,
           days_since_assigned: businessDaysBetween(since, now),
         });

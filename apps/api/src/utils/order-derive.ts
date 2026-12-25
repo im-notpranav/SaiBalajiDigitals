@@ -87,7 +87,7 @@ const nothingToBill = (order: any) =>
   Math.abs(computeTotals(order.items, order.adjustments).total_amount) < EPSILON;
 
 const REMARK_NAME: Record<string, string> = {
-  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce", Other: "Other",
+  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce order", Other: "Other",
 };
 
 /**

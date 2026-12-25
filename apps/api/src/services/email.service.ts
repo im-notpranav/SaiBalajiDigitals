@@ -465,7 +465,7 @@ export async function sendRecceCopyEmail(
         infoRow("Recce by", esc(r.recce_by)) +
         infoRow("Works", String(r.works)) +
         infoRow("Total SFT", r.total_sft.toFixed(2)) +
-        infoRow("Attachment", pdf ? `📎 ${esc(pdf.name)}` : "Too large to attach. Download it from the Recces page."),
+        infoRow("Attachment", pdf ? `📎 ${esc(pdf.name)}` : "Too large to attach. Download it from the Recce & Details page."),
     )}
   `;
   await brevoSend(

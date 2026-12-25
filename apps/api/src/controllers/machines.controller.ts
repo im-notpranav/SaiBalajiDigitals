@@ -14,11 +14,12 @@ import {
   sendLineBack,
   setLineMachines,
 } from "../utils/line-machines";
+import { machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 
 /**
- * Machines and the machine queue. Each line item has a default machine; a new line takes it
- * (a database trigger fills it) and waits in that machine's queue for every operator on the
- * machine. The first operator to start it takes it. An operator who can't do a line rejects
+ * Machines and the machine queue. Each line item has default machines, one or several; a
+ * new line takes them (database triggers fill them) and waits in each one's queue for every
+ * operator on that machine. The first operator to start it takes it. An operator who can't do a line rejects
  * it with a reason and it goes to the Production Executive, who may change a line's machine at
  * any time. A line may be on several machines at once (utils/line-machines.ts).
  */
@@ -123,35 +124,38 @@ export const updateMachine = async (req: Request, res: Response) => {
   }
 };
 
-/** GET /api/machines/setup — line items with their default machine, and operators with theirs. */
+/** GET /api/machines/setup — line items with their default machines, and operators with theirs. */
 export const machineSetup = async (_req: Request, res: Response) => {
   try {
     const [machines, media, operators] = await Promise.all([
       prisma.machine.findMany({ orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
-      prisma.media.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, is_active: true, default_machine_id: true } }),
+      prisma.media.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, is_active: true, ...mediaMachinesSelect } }),
       prisma.user.findMany({
         where: { ...withRole("PRODUCTION"), deleted_at: null },
         orderBy: { name: "asc" },
         select: { id: true, name: true, username: true, is_active: true, machines: { select: { machine_id: true } } },
       }),
     ]);
-    return res.json({ machines, media, operators: operators.map(withMachineIds) });
+    return res.json({ machines, media: media.map(withDefaultMachines), operators: operators.map(withMachineIds) });
   } catch (err) {
     return fail(res, err, "machineSetup");
   }
 };
 
-/** PUT /api/machines/media/:id — super admin: a line item's default machine. */
+/** PUT /api/machines/media/:id {machine_ids} — super admin: a line item's default machines, any number. */
 export const setMediaMachine = async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
-    const parsed = machineIdSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Pick a machine." });
-    if (parsed.data.machine_id && !(await prisma.machine.findUnique({ where: { id: parsed.data.machine_id } }))) {
-      return res.status(400).json({ message: "Machine not found." });
-    }
-    const media = await prisma.media.update({ where: { id }, data: { default_machine_id: parsed.data.machine_id } });
-    return res.json({ media });
+    const parsed = lineMachinesSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: `Pick up to ${MAX_MACHINES_PER_LINE} machines.` });
+    const ids = parsed.data.machine_ids;
+    if (!(await machinesExist(prisma, ids))) return res.status(400).json({ message: "Machine not found." });
+    if (!(await prisma.media.findUnique({ where: { id }, select: { id: true } }))) return res.status(404).json({ message: "Line item not found." });
+    const media = await prisma.$transaction(async (tx) => {
+      await setMediaMachines(tx, id, ids);
+      return tx.media.findUniqueOrThrow({ where: { id }, select: { id: true, name: true, is_active: true, ...mediaMachinesSelect } });
+    });
+    return res.json({ media: withDefaultMachines(media) });
   } catch (err) {
     return fail(res, err, "setMediaMachine");
   }

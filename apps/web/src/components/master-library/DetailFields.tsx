@@ -5,13 +5,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchMachines } from "@/api/machines";
+import { MachineMultiSelect } from "@/components/production/MachineMultiSelect";
 import { fetchCsmOptions } from "@/api/allocation";
 import { isNamedCsm } from "@/lib/client-owner";
 import type { MasterKind } from "@/api/masterLibrary";
 
 /**
  * The details beside a name, as the company sheets carry them: a client's short name and
- * contact, a line item's default machine, a location's state. Shared by the admin's add/edit
+ * contact, a line item's default machines, a location's state. Shared by the admin's add/edit
  * dialog, the approve dialog and the CSM's request dialog.
  */
 
@@ -34,8 +35,8 @@ export interface Details {
   /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
   is_house: boolean;
   is_cash: boolean;
-  /** Line items: the machine id as text, "" for none. */
-  machine_id: string;
+  /** Line items: every machine it is made on. */
+  machine_ids: number[];
   hsn_code: string;
   /** Line items, admin only: the standard rate as text, and whether the rate varies by job. */
   standard_rate: string;
@@ -43,12 +44,13 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_id: "", hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
   const s = (k: string) => (typeof src?.[k] === "string" ? (src[k] as string) : "");
-  const machine = src?.machine_id ?? src?.default_machine_id;
+  // An older request carries one machine_id.
+  const machines = src?.machine_ids ?? src?.default_machine_ids ?? (typeof src?.machine_id === "number" ? [src.machine_id] : []);
   return {
     short_name: s("short_name"),
     address: s("address"),
@@ -64,7 +66,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     csm_user_id: typeof src?.csm_user_id === "number" ? String(src.csm_user_id) : "",
     backup_csm_user_id: typeof src?.backup_csm_user_id === "number" ? String(src.backup_csm_user_id) : "",
     credit_days: typeof src?.credit_days === "number" ? String(src.credit_days) : "30",
-    machine_id: typeof machine === "number" ? String(machine) : "",
+    machine_ids: Array.isArray(machines) ? machines.filter((x): x is number => typeof x === "number") : [],
     hsn_code: s("hsn_code"),
     standard_rate: typeof src?.standard_rate === "number" ? String(src.standard_rate) : "",
     rate_varies: src?.rate_varies === true,
@@ -76,7 +78,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
 export function detailsBody(
   kind: MasterKind,
   d: Details,
-  machineKey: "machine_id" | "default_machine_id" = "machine_id",
+  machineKey: "machine_ids" | "default_machine_ids" = "machine_ids",
   owners = false,
 ): Record<string, unknown> {
   const v = (x: string) => x.trim() || null;
@@ -88,7 +90,7 @@ export function detailsBody(
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
-  if (kind === "MEDIA") return { [machineKey]: d.machine_id ? Number(d.machine_id) : null, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
+  if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
   return { state: v(d.state) };
 }
 
@@ -312,17 +314,13 @@ export function DetailFields({
   if (kind === "MEDIA")
     return (
       <div className="grid gap-2">
-        <Label>Default machine {opt}</Label>
-        <Select value={value.machine_id || "NONE"} onValueChange={(v) => set("machine_id", v === "NONE" ? "" : v)}>
-          <SelectTrigger aria-label="Default machine"><SelectValue placeholder="Pick a machine" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="NONE">No machine</SelectItem>
-            {(machines?.machines ?? []).filter((m) => m.is_active || String(m.id) === value.machine_id).map((m) => (
-              <SelectItem key={m.id} value={String(m.id)}>{m.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-xs text-muted-foreground">New order lines of this item queue on this machine.</p>
+        <Label>Default machines {opt}</Label>
+        <MachineMultiSelect machines={machines?.machines ?? []} value={value.machine_ids} onChange={(ids) => set("machine_ids", ids)} label="Default machines" className="h-auto min-h-9 w-full text-sm" />
+        <p className="text-xs text-muted-foreground">
+          {value.machine_ids.length > 1
+            ? "New order lines of this item queue on each of these machines, and are done when every one has finished."
+            : "New order lines of this item queue on this machine. Tick more than one if it needs several."}
+        </p>
         <Label htmlFor={`${idPrefix}-hsn`} className="mt-2">HSN code <span className="font-normal text-muted-foreground">(optional)</span></Label>
         <Input
           id={`${idPrefix}-hsn`}

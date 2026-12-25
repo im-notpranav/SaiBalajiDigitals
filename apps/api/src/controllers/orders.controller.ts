@@ -3008,7 +3008,7 @@ export const flagOrderItem = async (req: Request, res: Response) => {
 };
 
 const REMARK_LABELS: Record<string, string> = {
-  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce",
+  Reprint: "Reprint", Sample: "Sample", UnderWarranty: "Under Warranty", FreeOfCost: "Free of Cost", Recce: "Recce order",
   Other: "Other", Revised: "Revised", ExtraAmount: "Extra Amount", LessAmount: "Less Amount",
 };
 const remarkName = (r: string | null | undefined) => (r ? REMARK_LABELS[r] ?? r : "Normal");

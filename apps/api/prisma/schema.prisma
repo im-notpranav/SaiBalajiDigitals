@@ -483,7 +483,7 @@ model OrderItem {
   /// A CSM typed a rate other than the rate card's: the line is billed at the card rate until an
   /// admin approves this one (a RATE_CHANGE request on the order).
   rate_requested          Decimal?              @db.Decimal(10, 2)
-  /// The machine the line is made on. Filled from the line item's default machine; the PM may change it.
+  /// The machine the line is made on. Filled from the line item's default machine (several get parts below); the PM may change it.
   machine_id              Int?
   machine                 Machine?              @relation("LineMachine", fields: [machine_id], references: [id], onDelete: SetNull)
   /// When the line was given to its machine: work goes to machines, not people (2026-12-22). A
@@ -880,6 +880,9 @@ model Media {
   /// Where this line item is made. New order lines take it, and queue for its operators.
   default_machine_id Int?
   defaultMachine     Machine?    @relation("MediaDefaultMachine", fields: [default_machine_id], references: [id], onDelete: SetNull)
+  /// Every default machine when it is made on more than one (2026-12-25); empty for one machine.
+  /// default_machine_id is always one of them.
+  machines           MediaMachine[]
   /// Eight digits, optional (2026-12-22).
   hsn_code           String?
   /// The admin's standard rate. A client's card at or above it goes live without approval.
@@ -904,6 +907,19 @@ model Machine {
   workedBy   OperatorMachine[]
   lines      OrderItem[] @relation("LineMachine")
   parts      OrderItemMachine[]
+  mediaItems MediaMachine[]
+}
+
+/// The default machines of a line item made on several. A new order line of it gets a part
+/// (OrderItemMachine) on each, from a database trigger.
+model MediaMachine {
+  media_id   Int
+  media      Media   @relation(fields: [media_id], references: [id], onDelete: Cascade)
+  machine_id Int
+  machine    Machine @relation(fields: [machine_id], references: [id], onDelete: Cascade)
+
+  @@id([media_id, machine_id])
+  @@index([machine_id])
 }
 
 /// The machines an operator works: any number each.

@@ -7,6 +7,7 @@ import { holdsRole, withRole } from "../utils/roles";
 import { clientsOnHold } from "../utils/order-blocks";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { matchCsm } from "../utils/client-owner";
+import { machinesAsked, machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
 import { sendClientWelcomeEmail } from "../services/email.service";
@@ -150,7 +151,7 @@ const CLIENT_SELECT = {
   credit_days: true,
   created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, default_machine_id: true, hsn_code: true, standard_rate: true, rate_varies: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBD001, SBD002, ...: the next free ones after the highest in use. */
@@ -266,7 +267,7 @@ async function loadEntries(db: Db, kind: MasterKind, ids?: number[]): Promise<En
     return db.client.findMany({ where, select: CLIENT_SELECT });
   }
   if (kind === "MEDIA") {
-    return db.media.findMany({ where, select: MEDIA_SELECT });
+    return (await db.media.findMany({ where, select: MEDIA_SELECT })).map(withDefaultMachines);
   }
   return db.area.findMany({
     where,
@@ -356,6 +357,8 @@ async function rewriteNames(tx: Db, kind: MasterKind, fromLower: string[], to: s
   if (fromLower.length === 0) return 0;
   const { table, column } = NAME_COLUMN[kind];
   const col = Prisma.raw(`"${column}"`);
+  // Same line item, new spelling: its lines keep the machines they are on (for this transaction).
+  if (kind === "MEDIA") await tx.$executeRaw`SELECT set_config('app.renaming_names', 'on', true)`;
   return tx.$executeRaw`
     UPDATE ${Prisma.raw(`"${table}"`)} SET ${col} = ${to}
     WHERE ${normalised(column)} IN (${Prisma.join(fromLower)}) AND ${col} <> ${to}`;
@@ -432,6 +435,7 @@ type EntryInput = {
   state?: string | null;
   is_active?: boolean;
   default_machine_id?: number | null;
+  default_machine_ids?: number[];
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;
@@ -447,13 +451,22 @@ type EntryInput = {
   backup_conversion?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
-/** A line item's columns from a body. A rate that varies by job has no standard. */
-const mediaColumns = (d: Pick<EntryInput, "default_machine_id" | "hsn_code" | "standard_rate" | "rate_varies">) => ({
-  default_machine_id: d.default_machine_id,
+/** A line item's columns from a body, its machines apart. A rate that varies by job has no standard. */
+const mediaColumns = (d: Pick<EntryInput, "hsn_code" | "standard_rate" | "rate_varies">) => ({
   hsn_code: d.hsn_code,
   standard_rate: d.rate_varies ? null : d.standard_rate,
   rate_varies: d.rate_varies,
 });
+
+/** Saves a line item's machines when the body names them, and returns the entry as it is now. */
+async function mediaWithMachines(tx: Db, id: number, d: EntryInput, currentMain?: number | null): Promise<Entry> {
+  const ids = machinesAsked({ ids: d.default_machine_ids, id: d.default_machine_id }, currentMain);
+  if (ids) {
+    if (!(await machinesExist(tx, ids))) throw new HttpError(400, "One of the machines was not found. Reload and pick again.");
+    await setMediaMachines(tx, id, ids);
+  }
+  return withDefaultMachines(await tx.media.findUniqueOrThrow({ where: { id }, select: MEDIA_SELECT }));
+}
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
   const is_active = d.is_active ?? true;
@@ -477,7 +490,8 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
     });
   }
   if (kind === "MEDIA") {
-    return tx.media.create({ data: { name: d.name, is_active, ...mediaColumns(d) }, select: MEDIA_SELECT });
+    const { id } = await tx.media.create({ data: { name: d.name, is_active, ...mediaColumns(d) }, select: { id: true } });
+    return mediaWithMachines(tx, id, d);
   }
   return tx.area.create({
     data: {
@@ -570,11 +584,8 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
           select: CLIENT_SELECT,
         });
       } else if (kind === "MEDIA") {
-        updated = await tx.media.update({
-          where: { id },
-          data: { name: d.name, is_active: d.is_active, ...mediaColumns(d) },
-          select: MEDIA_SELECT,
-        });
+        await tx.media.update({ where: { id }, data: { name: d.name, is_active: d.is_active, ...mediaColumns(d) } });
+        updated = await mediaWithMachines(tx, id, d, current.default_machine_id);
         if (d.rate_varies) await retireVaryingRates(tx, [id], user.id);
       } else {
         updated = await tx.area.update({
@@ -769,12 +780,12 @@ export const masterExport = async (_req: Request, res: Response) => {
       prisma.client.findMany({
         select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
-      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, defaultMachine: { select: { name: true } } } }),
+      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, defaultMachine: { select: { name: true } }, machines: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } } } }),
       prisma.area.findMany({ select: { name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true } }),
     ]);
     const buffer = buildMasterWorkbook({
       clients: clients.sort(byName),
-      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: m.defaultMachine?.name ?? null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies })).sort(byName),
+      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies })).sort(byName),
       locations: locations.sort(byName),
     });
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -866,7 +877,13 @@ export const applyMasterImport = async (req: Request, res: Response) => {
             data: adds.map((a) => ({ name: a.name, code: a.code || fresh.shift()!, is_active: a.is_active, ...clientExtras(a) })),
           });
         } else if (kind === "MEDIA") {
-          await tx.media.createMany({ data: adds.map((a) => ({ name: a.name, is_active: a.is_active, ...mediaColumns(a) })) });
+          await tx.media.createMany({
+            data: adds.map((a) => ({ name: a.name, is_active: a.is_active, default_machine_id: a.default_machine_ids?.[0], ...mediaColumns(a) })),
+          });
+          const several = adds.filter((a) => (a.default_machine_ids?.length ?? 0) > 1);
+          const made = await tx.media.findMany({ where: { name: { in: several.map((a) => a.name) } }, select: { id: true, name: true } });
+          const idOfName = new Map(made.map((m) => [m.name, m.id]));
+          for (const a of several) await setMediaMachines(tx, idOfName.get(a.name)!, a.default_machine_ids!);
         }
         else {
           await tx.area.createMany({
@@ -882,7 +899,10 @@ export const applyMasterImport = async (req: Request, res: Response) => {
         }
         for (const u of p.updates) {
           if (kind === "CLIENT") await tx.client.update({ where: { id: u.id }, data: { code: u.data.code, is_active: u.data.is_active, ...clientExtras(u.data) } });
-          else if (kind === "MEDIA") await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, ...mediaColumns(u.data) } });
+          else if (kind === "MEDIA") {
+            await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, ...mediaColumns(u.data) } });
+            if (u.data.default_machine_ids) await setMediaMachines(tx, u.id, u.data.default_machine_ids);
+          }
           else await tx.area.update({ where: { id: u.id }, data: u.data });
         }
         if (kind === "MEDIA") await retireVaryingRates(tx, p.updates.filter((u) => u.data.rate_varies).map((u) => u.id), user.id);
@@ -1029,7 +1049,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
         if (kind === "CLIENT") await assertCodeFree(tx, d.code);
         // What the CSM filled in, with the admin's corrections on top.
         const asked = requestDetailsSchema.safeParse(request.details ?? {});
-        const base = asked.success ? asked.data : {};
+        const base: Partial<z.infer<typeof requestDetailsSchema>> = asked.success ? asked.data : {};
         const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? d[k] : (base as Record<string, unknown>)[k as string]);
         if (kind === "CLIENT") {
           const problem = newClientProblem({
@@ -1056,7 +1076,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           locality: pick("locality") as Locality | undefined,
           district: pick("district") as string | null | undefined,
           state: pick("state") as string | null | undefined,
-          default_machine_id: pick("machine_id") as number | null | undefined,
+          // Requests sent before a line item could have several machines carry one id.
+          default_machine_ids: machinesAsked({ ids: d.machine_ids, id: d.machine_id }) ?? machinesAsked({ ids: base.machine_ids, id: base.machine_id }),
           hsn_code: pick("hsn_code") as string | null | undefined,
           standard_rate: d.standard_rate,
           rate_varies: d.rate_varies,
@@ -1104,7 +1125,7 @@ async function restore(tx: Db, kind: MasterKind, id: number): Promise<Entry> {
     return tx.client.update({ where: { id }, data: { is_active: true }, select: CLIENT_SELECT });
   }
   if (kind === "MEDIA") {
-    return tx.media.update({ where: { id }, data: { is_active: true }, select: MEDIA_SELECT });
+    return withDefaultMachines(await tx.media.update({ where: { id }, data: { is_active: true }, select: MEDIA_SELECT }));
   }
   return tx.area.update({
     where: { id },

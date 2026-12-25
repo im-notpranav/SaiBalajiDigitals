@@ -65,7 +65,7 @@ function ProdManagerAssignPage() {
       (!orderId || o.id === orderId) &&
       // Active only, the same orders the dashboard counted when it linked here.
       (!filter || (o.status === "Active" && (o.items ?? []).some(itemShows))) &&
-      (machine === "all" || (o.items ?? []).some((i) => String(i.machine_id) === machine && !i.production_completed)) &&
+      (machine === "all" || (o.items ?? []).some((i) => [i.machine_id, ...(i.parts ?? []).map((p) => p.machine_id)].some((id) => String(id) === machine) && !i.production_completed)) &&
       (!term ||
         [
           o.order_no,

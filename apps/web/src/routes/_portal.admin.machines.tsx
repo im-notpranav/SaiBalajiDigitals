@@ -1,15 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { MachineSetupPage } from "@/components/production/MachineSetupPage";
-import { useAuth } from "@/lib/auth-store";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** Machines moved into Master Library (owner, 2026-12-25); old links and bookmarks land on its tab. */
 export const Route = createFileRoute("/_portal/admin/machines")({
-  head: () => ({ meta: [{ title: "Machines — SBD CRM" }] }),
-  component: AdminMachines,
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/master-library", search: { tab: "machines" }, replace: true });
+  },
 });
-
-/** The super admin keeps machines and line items and gives operators a machine; others look. */
-function AdminMachines() {
-  const { user } = useAuth();
-  const superAdmin = user?.role === "ADMIN" && !!user.is_super_admin;
-  return <MachineSetupPage canEditMasters={superAdmin} canEditOperators={superAdmin} />;
-}

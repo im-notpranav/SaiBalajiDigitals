@@ -64,6 +64,7 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       production_completed: true,
       production_completed_at: true,
       machine: { select: { name: true } },
+      parts: { select: { machine: { select: { name: true } } } },
       orderStore: { select: { store_name: true, location: true } },
       order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
       assignments: { select: { user_id: true, completed_at: true, confirmed_by:true, confirmation_reason:true, user: { select: { name: true } } } },
@@ -94,7 +95,8 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       client_short: short(l.order.client_name),
       store: l.orderStore ? `${l.orderStore.store_name} (${l.orderStore.location})` : "",
       line_item: l.media,
-      machine: l.machine?.name ?? null,
+      // A line shared by several machines counts once, under all their names.
+      machine: machineNamesOf(l) || null,
       width: Number(l.width_inches),
       height: Number(l.height_inches),
       qty: Number(l.qty),
@@ -171,6 +173,10 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
   };
 }
 
+/** "CNC + UV Machine": every machine a line is on. */
+const machineNamesOf = (l: { machine: { name: string } | null; parts: { machine: { name: string } }[] }) =>
+  [...new Set(l.parts.map((p) => p.machine.name))].sort().join(" + ") || l.machine?.name || "";
+
 // ---------------------------------------------------------------------------------------
 // Loss: every order line, and every whole order, marked with a loss remark in the range
 // ---------------------------------------------------------------------------------------
@@ -181,7 +187,7 @@ const LOSS_LABEL: Record<string, string> = {
   Sample: "Sample",
   UnderWarranty: "Under Warranty",
   FreeOfCost: "Free of Cost",
-  Recce: "Recce",
+  Recce: "Recce order",
   Other: "Other",
 };
 
@@ -360,7 +366,7 @@ export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Bu
       store: l.orderStore ? `${l.orderStore.store_name} (${l.orderStore.location})` : "",
       media: l.media as string,
       // A line shared by several machines counts once, under all their names.
-      machine: [...new Set(l.parts.map((p) => p.machine.name))].sort().join(" + ") || l.machine?.name || "No machine",
+      machine: machineNamesOf(l) || "No machine",
       width: Number(l.width_inches),
       height: Number(l.height_inches),
       qty: Number(l.qty),

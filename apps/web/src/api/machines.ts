@@ -36,7 +36,7 @@ export interface MachineLine {
 
 export interface MachineSetup {
   machines: Machine[];
-  media: { id: number; name: string; is_active: boolean; default_machine_id: number | null }[];
+  media: { id: number; name: string; is_active: boolean; default_machine_ids: number[] }[];
   operators: { id: number; name: string; username: string; is_active: boolean; machine_ids: number[] }[];
 }
 
@@ -52,8 +52,8 @@ export const fetchMachineSetup = () => apiFetch<MachineSetup>("/machines/setup")
 export const createMachine = (name: string) => apiFetch<{ machine: Machine }>("/machines", { method: "POST", data: { name } });
 export const updateMachine = (id: number, data: { name?: string; is_active?: boolean; sort_order?: number }) =>
   apiFetch<{ machine: Machine }>(`/machines/${id}`, { method: "PATCH", data });
-export const setMediaMachine = (mediaId: number, machine_id: number | null) =>
-  apiFetch(`/machines/media/${mediaId}`, { method: "PUT", data: { machine_id } });
+export const setMediaMachines = (mediaId: number, machine_ids: number[]) =>
+  apiFetch(`/machines/media/${mediaId}`, { method: "PUT", data: { machine_ids } });
 export const setOperatorMachines = (userId: number, machine_ids: number[]) =>
   apiFetch(`/machines/operators/${userId}`, { method: "PUT", data: { machine_ids } });
 

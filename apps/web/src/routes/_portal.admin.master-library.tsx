@@ -13,11 +13,12 @@ import { MasterListTab, entriesQuery } from "@/components/master-library/MasterL
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
 import { ImportDialog } from "@/components/master-library/ImportDialog";
+import { MachineSetupPage } from "@/components/production/MachineSetupPage";
 import { BanksPanel } from "@/components/payments/Banks";
 import { banksQuery } from "@/api/banks";
 import { CountBubble } from "@/components/master-library/shared";
 
-const TABS = ["clients", "media", "locations", "banks", "requests", "duplicates"] as const;
+const TABS = ["clients", "media", "locations", "machines", "banks", "requests", "duplicates"] as const;
 type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
@@ -31,7 +32,8 @@ export const Route = createFileRoute("/_portal/admin/master-library")({
 const CRUMBS = [{ label: "Admin" }, { label: "Master Library" }];
 
 /**
- * The admin's official names: clients (with codes), media and locations. Order forms pick from
+ * The admin's official names: clients (with codes), media and locations, plus the machines
+ * they are made on (moved here from the Production menu, 2026-12-25). Order forms pick from
  * these, so spellings stay the same everywhere. Admin only.
  */
 function MasterLibraryPage() {
@@ -43,6 +45,8 @@ function MasterLibraryPage() {
 }
 
 function Library() {
+  // The super admin keeps machines and line items and gives operators their machines; others look.
+  const superAdmin = !!useAuth().user?.is_super_admin;
   const qc = useQueryClient();
   const navigate = Route.useNavigate();
   const tab: Tab = Route.useSearch().tab ?? "clients";
@@ -74,7 +78,7 @@ function Library() {
     <>
       <PageHeader
         title="Master Library"
-        description="The official names for clients, media, locations and banks. Order forms pick from these lists."
+        description="The official names for clients, media, locations and banks, and the machines. Order forms pick from these lists."
         crumbs={CRUMBS}
         actions={
           <>
@@ -101,6 +105,7 @@ function Library() {
             Locations
             <CountBubble n={review} tone="warning" />
           </TabsTrigger>
+          <TabsTrigger value="machines">Machines</TabsTrigger>
           <TabsTrigger value="banks">
             Banks
             <CountBubble n={(banks ?? []).filter((b) => b.status === "PENDING").length} tone="warning" />
@@ -114,6 +119,9 @@ function Library() {
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
+        <TabsContent value="machines">
+          <MachineSetupPage heading={false} canEditMasters={superAdmin} canEditOperators={superAdmin} />
+        </TabsContent>
         <TabsContent value="banks"><BanksPanel admin /></TabsContent>
         <TabsContent value="requests"><RequestsTab /></TabsContent>
         <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>

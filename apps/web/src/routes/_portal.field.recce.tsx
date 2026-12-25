@@ -21,7 +21,7 @@ import { deleteRecce, fetchRecces, type RecceRow } from "@/api/recces";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/field/recce")({
-  head: () => ({ meta: [{ title: "Recce — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Recce & Details — SBD CRM" }] }),
   component: FieldRecces,
 });
 
@@ -51,9 +51,9 @@ function FieldRecces() {
   return (
     <>
       <PageHeader
-        title="Recce"
+        title="Recce & Details"
         description="Survey a store: details, photos and the boards to put up. Photos are kept for 60 days after submit."
-        crumbs={[{ label: "My Work", to: "/field/dashboard" }, { label: "Recce" }]}
+        crumbs={[{ label: "My Work", to: "/field/dashboard" }, { label: "Recce & Details" }]}
         actions={
           <Link
             to="/field/recce/new"

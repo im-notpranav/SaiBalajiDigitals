@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_MACHINES_PER_LINE } from "./line-machines";
 import { CODE_PATTERN, cleanCode, cleanName } from "./master-names";
 
 /** Request bodies for the Master Library (see controllers/master-library.controller.ts). */
@@ -110,9 +111,14 @@ export const clientEntrySchema = z.object({
   backup_conversion: z.boolean().optional(),
 });
 
+/** Up to ten, as many as one order line can be on. */
+const machineIds = z.array(z.number().int().positive()).max(MAX_MACHINES_PER_LINE);
+
 export const mediaEntrySchema = z.object({
   name: name(200),
   is_active: z.boolean().optional(),
+  /** The machines it is made on; new order lines wait on each. A single id is what older pages send. */
+  default_machine_ids: machineIds.optional(),
   default_machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
   /** The admin's standard rate per sft; a client's rate below it needs approval. */
@@ -151,6 +157,7 @@ export const nameRequestSchema = z.object({
 /** What a CSM fills in beside the name: the whole client, line item or location row. */
 export const requestDetailsSchema = z.object({
   ...clientDetails,
+  machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
   locality: localitySchema.optional(),
@@ -166,6 +173,7 @@ export const approveRequestSchema = z.object({
   district: district.optional(),
   state: opt(60),
   ...clientDetails,
+  machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
   standard_rate: standardRate.optional(),

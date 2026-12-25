@@ -70,7 +70,7 @@ export function EntryDialog({
 
   const save = useMutation({
     mutationFn: () => {
-      const body: MasterEntryInput = { name, ...detailsBody(kind, form.details, "default_machine_id", true) };
+      const body: MasterEntryInput = { name, ...detailsBody(kind, form.details, "default_machine_ids", true) };
       if (kind === "CLIENT") body.code = form.code.trim() || null;
       if (kind === "LOCATION") {
         body.locality = form.locality as Locality;

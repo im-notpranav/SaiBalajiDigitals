@@ -100,6 +100,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const canEdit = !!useAuth().user?.is_super_admin;
   const { data: machineData } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const machineName = useMemo(() => new Map((machineData?.machines ?? []).map((m) => [m.id, m.name])), [machineData]);
+  /** "CNC + UV Machine": every machine a line item is made on. */
+  const machinesOf = (e: MasterEntry) => (e.default_machine_ids ?? []).map((id) => machineName.get(id)).filter(Boolean).join(" + ");
   const search = useDeferredValue(q.trim().toLowerCase());
   // Long lists draw in pages, so typing in the search box stays quick on a phone.
   const [limit, setLimit] = useState(PAGE);
@@ -146,7 +148,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           (!missingOnly || (e.details_missing?.length ?? 0) > 0) &&
           (!needsCsmOnly || !!e.needs_csm) &&
           (!noCodeOnly || !e.code) &&
-          (machineFilter === "all" || (machineFilter === "none" ? !e.default_machine_id : e.default_machine_id === Number(machineFilter))) &&
+          (machineFilter === "all" || (machineFilter === "none" ? !e.default_machine_ids?.length : !!e.default_machine_ids?.includes(Number(machineFilter)))) &&
           (rateFilter === "all" || (rateFilter === "yes" ? (e.rate_cards ?? 0) > 0 : (e.rate_cards ?? 0) === 0)) &&
           (!addedFrom || addedDay(e) >= addedFrom) &&
           (!addedTo || addedDay(e) <= addedTo),
@@ -160,7 +162,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     Code: (e) => e.code ?? "",
     CSM: (e) => e.csmUser?.name ?? (e.is_house ? "Any CSM (house)" : "Needs a CSM"),
     Contact: (e) => e.contact_person ?? "",
-    "Default machine": (e) => (e.default_machine_id ? (machineName.get(e.default_machine_id) ?? "") : ""),
+    "Default machines": (e) => machinesOf(e),
     "HSN code": (e) => e.hsn_code ?? "",
     "Standard rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
     "BC / OBC": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "BC" : "OBC"),
@@ -315,7 +317,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isClient && <TableHead className="hidden sm:table-cell">Code{t.filter("Code")}</TableHead>}
               {isClient && <TableHead className="hidden md:table-cell">CSM{t.filter("CSM")}</TableHead>}
               {isClient && <TableHead className="hidden md:table-cell">Contact{t.filter("Contact")}</TableHead>}
-              {isMedia && <TableHead className="hidden sm:table-cell">Default machine{t.filter("Default machine")}</TableHead>}
+              {isMedia && <TableHead className="hidden sm:table-cell">Default machines{t.filter("Default machines")}</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">HSN code{t.filter("HSN code")}</TableHead>}
               {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate{t.filter("Standard rate")}</TableHead>}
               {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC{t.filter("BC / OBC")}</TableHead>}
@@ -393,7 +395,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   )}
                   {isMedia && (
                     <TableCell className="hidden sm:table-cell">
-                      {e.default_machine_id ? machineName.get(e.default_machine_id) ?? "—" : <span className="text-muted-foreground">—</span>}
+                      {machinesOf(e) || <span className="text-muted-foreground">—</span>}
                     </TableCell>
                   )}
                   {isMedia && <TableCell className="hidden font-mono text-xs sm:table-cell">{e.hsn_code || <span className="text-muted-foreground">—</span>}</TableCell>}

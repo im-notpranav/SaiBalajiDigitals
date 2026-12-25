@@ -135,7 +135,7 @@ export function LossTab({ data, orderLink }: TabProps) {
           empty="No confirmed loss in this range."
         />
       </Panel>
-      <Panel title="Orders marked as loss" description="Every line, or whole order, marked Reprint, Sample, Under Warranty, Free of Cost, Recce or Other. Click a row to open the order.">
+      <Panel title="Orders marked as loss" description="Every line, or whole order, marked Reprint, Sample, Under Warranty, Free of Cost, Recce order or Other. Click a row to open the order.">
         <DataTable
           rows={rows}
           limit={50}
