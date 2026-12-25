@@ -9,6 +9,7 @@ import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
 import { useKeyboardNav } from "@/hooks/useKeyboardNav";
+import { watchTables } from "@/lib/fit-tables";
 import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal")({
@@ -48,6 +49,7 @@ function PortalLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   useKeyboardNav();
+  useEffect(() => watchTables(), []);
 
   useEffect(() => {
     // On a reload the store starts empty; wait for /auth/me before deciding.
@@ -126,7 +128,7 @@ function PortalLayout() {
             className={cn(
               sheet
                 ? "flex h-full w-full flex-col p-2 sm:p-3 lg:p-4"
-                : "mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8",
+                : "mx-auto w-full max-w-7xl p-4 sm:p-6 2xl:max-w-[96rem] 2xl:p-8",
               // Room for the bottom tab bar (4rem plus the home-indicator inset).
               field &&
                 (sheet

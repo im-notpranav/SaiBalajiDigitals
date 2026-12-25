@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { ShieldAlert, Edit, Lock, Download, Plus } from "lucide-react";
@@ -122,17 +123,18 @@ function AdminOrders() {
         rowLink={(o) => ({ to: "/admin/orders/$id", params: { id: String(o.id) } })}
         emptyText={filters.search.waiting ? "No allotted order is waiting for its CSM." : undefined}
         action={(o) => (
-          <div className="flex justify-end gap-2">
+          // Words on phones' cards and wide screens; icons between, so the table fits without scrolling.
+          <div className="flex justify-end gap-2 md:gap-1 2xl:gap-2">
             <Link to="/admin/orders/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
               View
             </Link>
             {!readOnly && o.status !== "Completed" && (
               <>
-                <Link to="/admin/edit-order/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "outline" })}>
-                  <Edit className="mr-1 h-3.5 w-3.5" /> Edit
+                <Link to="/admin/edit-order/$id" params={{ id: String(o.id) }} title="Edit" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "md:max-2xl:px-2")}>
+                  <Edit className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Edit</span>
                 </Link>
-                <Button size="sm" variant="destructive" onClick={() => setClosingOrder(o as Order)}>
-                  <Lock className="mr-1 h-3.5 w-3.5" /> Close
+                <Button size="sm" variant="destructive" title="Close" className="md:max-2xl:px-2" onClick={() => setClosingOrder(o as Order)}>
+                  <Lock className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Close</span>
                 </Button>
               </>
             )}

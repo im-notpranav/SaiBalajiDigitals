@@ -469,6 +469,39 @@ html.theme-reveal *::after {
   }
 }
 
+/* Tables too wide for their box, tightened only as far as each needs (lib/fit-tables.ts). */
+table[data-fit] > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  min-width: 0;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+}
+table[data-fit] > :is(thead, tbody, tfoot) > tr > :first-child {
+  padding-left: 0.75rem;
+}
+table[data-fit] > :is(thead, tbody, tfoot) > tr > :last-child {
+  padding-right: 0.75rem;
+}
+table[data-fit] > thead > tr > th {
+  white-space: normal;
+  line-height: 1.25;
+}
+table[data-fit="2"] > :is(thead, tbody, tfoot) > tr > :is(th, td),
+table[data-fit="2"] > :is(thead, tbody, tfoot) > tr > :is(th, td) .text-sm {
+  font-size: 0.75rem;
+}
+table[data-fit="2"] > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+}
+/* Still too wide: it scrolls, with its first column in view. */
+table[data-fit="scroll"] > :is(thead, tbody, tfoot) > tr > :first-child:not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface-solid, var(--card));
+  box-shadow: 1px 0 0 var(--border);
+}
+
 /* The line along the top while a page loads (LoadingLine). */
 @keyframes loading-line {
   from { transform: translateX(-100%); }

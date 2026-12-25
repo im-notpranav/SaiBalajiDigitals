@@ -24,7 +24,6 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { LinkRow } from "@/components/orders/LinkRow";
 import { AgingBadge, FilterChip, ScrollTable, STAGE_AGING } from "@/components/dashboard/DashboardBits";
 import { JobDialog } from "@/components/allocation/JobDialog";
-import { ReadyToAssign } from "@/components/allocation/ReadyToAssign";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,7 +72,7 @@ const STAGE_LOOK: Record<TrackerStage, { icon: LucideIcon; tone: string }> = {
   AWAITING_CSM: { icon: UserCheck, tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
 };
 
-const TH = "px-4 py-2.5 font-medium text-muted-foreground";
+const TH = "px-3 py-2 font-medium text-muted-foreground";
 
 /**
  * Stages where every store still to install is printed, so a team can be booked (owner,
@@ -84,55 +83,36 @@ const ASSIGNABLE: TrackerStage[] = ["READY", "OUT_FOR_INSTALL", "AWAITING_CSM"];
 
 /**
  * The Production Manager's way into Work Allocation from his home page (owner, 2026-12-12):
- * book one team, plan a day of several orders, or open the board and grid.
+ * book one team, plan a day of several orders, or open the board and grid. A row of buttons beside
+ * the title, so the orders themselves start higher on the page (owner, 2026-12-25).
  */
-function AllocationShortcuts({ readyCount, onAssign }: { readyCount: number; onAssign: () => void }) {
-  const tile =
-    "flex items-center gap-3 rounded-2xl border bg-card p-3 text-left shadow-soft transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:p-4";
-  const icon = "shrink-0 rounded-xl border p-2";
+function AllocationShortcuts({ onAssign }: { onAssign: () => void }) {
   return (
-    <section aria-label="Work allocation shortcuts" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <button type="button" onClick={onAssign} className={cn(tile, "border-primary/40 bg-primary/5")}>
-        <span className={cn(icon, "border-primary/30 bg-primary/10 text-primary")}>
-          <UserPlus className="h-5 w-5" aria-hidden />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold">Assign work</span>
-          <span className="block text-xs text-muted-foreground">
-            {readyCount ? `${readyCount} printed order${readyCount === 1 ? "" : "s"} need a team` : "Book a team for one order"}
-          </span>
-        </span>
-      </button>
-      <Link to="/admin/route-plan" className={tile}>
-        <span className={cn(icon, "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300")}>
-          <RouteIcon className="h-5 w-5" aria-hidden />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold">Bulk assign</span>
-          <span className="block text-xs text-muted-foreground">Route plan: several orders, one team</span>
-        </span>
-      </Link>
-      <Link to="/admin/board" className={tile}>
-        <span className={cn(icon, "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400")}>
-          <ClipboardList className="h-5 w-5" aria-hidden />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold">Daily board</span>
-          <span className="block text-xs text-muted-foreground">Who works where today</span>
-        </span>
-      </Link>
-      <Link to="/admin/grid" className={tile}>
-        <span className={cn(icon, "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400")}>
-          <CalendarDays className="h-5 w-5" aria-hidden />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold">Weekly grid</span>
-          <span className="block text-xs text-muted-foreground">The team's week at a glance</span>
-        </span>
-      </Link>
-    </section>
+    <>
+      <Button size="sm" className="h-9 rounded-lg" title="Book a team for one order" onClick={onAssign}>
+        <UserPlus className="mr-1.5 h-4 w-4" aria-hidden /> Assign work
+      </Button>
+      <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
+        <Link to="/admin/route-plan" title="Route plan: several orders, one team">
+          <RouteIcon className="mr-1.5 h-4 w-4 text-violet-600 dark:text-violet-300" aria-hidden /> Bulk assign
+        </Link>
+      </Button>
+      <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
+        <Link to="/admin/board" title="Who works where today">
+          <ClipboardList className="mr-1.5 h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden /> Daily board
+        </Link>
+      </Button>
+      <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
+        <Link to="/admin/grid" title="The team's week at a glance">
+          <CalendarDays className="mr-1.5 h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden /> Weekly grid
+        </Link>
+      </Button>
+    </>
   );
 }
+
+/** Printed, not on hold, and no field team booked yet. */
+const needsTeam = (o: TrackerOrder) => o.stage === "READY" && o.open_jobs === 0 && !o.on_hold;
 
 /**
  * The Production Tracker (role review D2, 2026-12-11): every active order between production start
@@ -146,6 +126,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
     refetchInterval: 60_000,
   });
   const [stage, setStage] = useState<TrackerStage | null>(null);
+  const [teamless, setTeamless] = useState(false);
   const [q, setQ] = useState("");
   /** A new field job being booked: for an order (a row's or the ready list's button), or blank. */
   const [assign, setAssign] = useState<{ orderNo?: string } | null>(null);
@@ -159,6 +140,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
     return (data?.orders ?? []).filter(
       (o) =>
         (!stage || o.stage === stage) &&
+        (!teamless || needsTeam(o)) &&
         (!needle ||
           o.order_no.toLowerCase().includes(needle) ||
           o.client_name.toLowerCase().includes(needle) ||
@@ -166,7 +148,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
           (o.csm.name ?? "").toLowerCase().includes(needle)),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- short changes only as names load
-  }, [data, stage, q]);
+  }, [data, stage, teamless, q]);
   const cols = useColumnFilters(searched, {
     order: (o) => o.order_no,
     client: (o) => short(o.client_name),
@@ -180,21 +162,19 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
   });
   const shown = cols.filtered;
 
+  const teamlessCount = (data?.orders ?? []).filter(needsTeam).length;
+
   const stageLabel = (key: TrackerStage) => data?.stages.find((s) => s.key === key)?.label ?? key;
 
   return (
     <>
       <PageHeader
         title="Production Tracker"
-        description="Every active order from production start to installation: where it stands, for how long, and who it waits on."
+        description="Where each active order stands, for how long, and who it waits on."
         crumbs={crumbs}
+        className="mb-4"
+        actions={canAssign && <AllocationShortcuts onAssign={() => setAssign({})} />}
       />
-      {canAssign && (
-        <AllocationShortcuts
-          readyCount={(data?.orders ?? []).filter((o) => o.stage === "READY" && o.open_jobs === 0 && !o.on_hold).length}
-          onAssign={() => setAssign({})}
-        />
-      )}
       {isLoading ? (
         <LoadingState label="Loading the tracker…" />
       ) : !data ? (
@@ -207,7 +187,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
             {data.stages.map((s) => {
               const look = STAGE_LOOK[s.key];
               const Icon = look.icon;
@@ -217,54 +197,52 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                   key={s.key}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setStage(active ? null : s.key)}
+                  title={active ? "Showing these. Click to clear" : "Show these orders"}
+                  onClick={() => {
+                    setTeamless(false);
+                    setStage(active ? null : s.key);
+                  }}
                   className={cn(
-                    "flex h-full flex-col rounded-2xl border bg-card p-4 text-left shadow-soft transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                    "flex min-h-14 items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-left shadow-soft transition-[border-color,box-shadow] hover:border-primary/40 hover:shadow-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     active && "border-primary ring-2 ring-primary/40",
                   )}
                 >
-                  <span className="flex items-start justify-between gap-2">
-                    <span className="pt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground sm:text-xs">
-                      {s.label}
-                    </span>
-                    <span className={cn("shrink-0 rounded-xl border p-2", look.tone)}>
-                      <Icon className="h-4 w-4" aria-hidden />
-                    </span>
+                  <span className={cn("shrink-0 rounded-lg border p-1.5", look.tone)}>
+                    <Icon className="h-4 w-4" aria-hidden />
                   </span>
-                  <span className="mt-2 text-2xl font-bold tabular-nums tracking-tight sm:text-3xl">
-                    {data.counts[s.key] ?? 0}
-                  </span>
-                  <span className="mt-auto pt-2 text-xs font-medium text-primary">
-                    {active ? "Showing these, tap to clear" : "Show these"}
-                  </span>
+                  <span className="text-xl font-bold tabular-nums tracking-tight">{data.counts[s.key] ?? 0}</span>
+                  <span className="min-w-0 text-xs font-medium leading-tight text-muted-foreground">{s.label}</span>
                 </button>
               );
             })}
           </div>
 
-          {canAssign && (
-            <div className="mt-6">
-              <ReadyToAssign onAssign={(orderNo) => setAssign({ orderNo })} />
-            </div>
-          )}
-
-          <div className="mt-8">
-            <h2 className="text-sm font-semibold">Order tracking</h2>
-            <p className="text-xs text-muted-foreground">
-              Where each order stands. A team can be booked once its printing is done (Ready for install onwards), or at once on a store marked direct install.
-            </p>
-          </div>
-          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1 sm:max-w-sm">
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative sm:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 aria-label="Search the tracker"
                 placeholder="Order no, client or CSM"
-                className="pl-9"
+                className="h-9 pl-9"
               />
             </div>
+            {canAssign && (teamlessCount > 0 || teamless) && (
+              <Button
+                size="sm"
+                variant={teamless ? "default" : "outline"}
+                aria-pressed={teamless}
+                className="h-9 rounded-lg"
+                title="Printed orders with no field team booked yet"
+                onClick={() => {
+                  setStage(null);
+                  setTeamless((v) => !v);
+                }}
+              >
+                <PackageCheck className="mr-1.5 h-4 w-4" aria-hidden /> Ready, no team yet ({teamlessCount})
+              </Button>
+            )}
             <ClearColumnFilters active={cols.active} onClear={cols.clear} />
             {stage && <FilterChip label={stageLabel(stage)} onClear={() => setStage(null)} />}
             <p className="text-xs text-muted-foreground sm:ml-auto">
@@ -272,7 +250,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
             </p>
           </div>
 
-          <div className="mt-4 overflow-hidden rounded-xl border">
+          <div className="mt-3 overflow-hidden rounded-xl border bg-card">
             {shown.length === 0 ? (
               <EmptyState bare title="No orders match" description="Try another search, or clear the filters." />
             ) : (
@@ -303,7 +281,7 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                           params={{ id: String(o.id) }}
                           className="border-b transition-colors last:border-0 hover:bg-muted/40"
                         >
-                          <td className="whitespace-nowrap px-4 py-2.5">
+                          <td className="whitespace-nowrap px-3 py-2">
                             <Link
                               to="/admin/orders/$id"
                               params={{ id: String(o.id) }}
@@ -317,11 +295,11 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-xs">
+                          <td className="px-3 py-2 text-xs">
                             <ClientName name={o.client_name} />
                             <span className="block text-[11px] text-muted-foreground">CSM: {o.csm.name ?? "Not set"}</span>
                           </td>
-                          <td className="px-4 py-2.5">
+                          <td className="px-3 py-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge variant="outline" className={cn("whitespace-nowrap text-[11px]", look.tone)}>
                                 {o.stage_label}
@@ -339,13 +317,13 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                               {o.stores_installed} of {o.stores_total} installed
                             </span>
                           </td>
-                          <td className="hidden whitespace-nowrap px-4 py-2.5 text-xs tabular-nums sm:table-cell">
+                          <td className="hidden whitespace-nowrap px-3 py-2 text-xs tabular-nums sm:table-cell">
                             {o.stores_installed} of {o.stores_total} installed
                           </td>
-                          <td className="hidden max-w-[14rem] px-4 py-2.5 text-xs text-muted-foreground sm:table-cell">
+                          <td className="hidden max-w-[14rem] px-3 py-2 text-xs text-muted-foreground sm:table-cell">
                             {o.locations || "Not set"}
                           </td>
-                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
                             {o.days != null ? (
                               <>
                                 <AgingBadge days={o.days} thresholds={STAGE_AGING} />
@@ -359,8 +337,8 @@ export function ProductionTracker({ crumbs }: { crumbs: { label: string; to?: st
                               <span className="text-xs text-muted-foreground">Not known</span>
                             )}
                           </td>
-                          <td className="hidden px-4 py-2.5 text-xs sm:table-cell">{o.holder}</td>
-                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                          <td className="hidden px-3 py-2 text-xs sm:table-cell">{o.holder}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
                             {canAssign && !ASSIGNABLE.includes(o.stage) ? (
                               <span className="text-xs text-muted-foreground">After printing</span>
                             ) : canAssign ? (
