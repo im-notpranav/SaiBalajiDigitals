@@ -1,3 +1,4 @@
+import { liveClientAsk } from "./client-billing.controller";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -419,6 +420,8 @@ export interface ToBillRow {
   requested_at: string | null;
   /** When Accounts last reminded the CSM to ask for the bill. */
   reminded_at: string | null;
+  /** When the client asked for this bill from their portal. */
+  client_asked_at: string | null;
 }
 
 /** The orders whose bills this CSM may ask for: their own, and those of clients they look after or back up. */
@@ -448,7 +451,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       items: true,
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
-      invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
+      invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true, created_at: true } },
       creator: { select: { is_active: true } },
       billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
@@ -496,6 +499,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       request_id: o.billRequests[0]?.id ?? null,
       requested_at: o.billRequests[0]?.created_at.toISOString() ?? null,
       reminded_at: o.invoice_reminded_at?.toISOString() ?? null,
+      client_asked_at: liveClientAsk(o)?.toISOString() ?? null,
     });
   }
   return rows.sort((a, b) => b.waiting_since.localeCompare(a.waiting_since) || b.id - a.id);

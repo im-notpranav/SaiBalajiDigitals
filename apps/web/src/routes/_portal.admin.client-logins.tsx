@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_portal/admin/client-logins")({
 
 /**
  * Client logins (owner, 2026-12-16). Each login belongs to one client and opens only the client
- * dashboard: that client's orders and where each line is, with no rates or money.
+ * portal: that client's orders, where each line is, and its own bills. No rates or order value.
  */
 function ClientLoginsPage() {
   const { user } = useAuth();
@@ -50,7 +50,7 @@ function ClientLoginsPage() {
     <>
       <PageHeader
         title="Client Logins"
-        description="Logins for your clients. Each one sees only its own company's orders and their progress, without rates or money."
+        description="Logins for your clients. Each one sees only its own company's orders, their progress and its own bills, without rates or order value."
         crumbs={[{ label: "Client Logins" }]}
         actions={
           canEdit && (
@@ -83,6 +83,7 @@ function ClientLoginsPage() {
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
                   {l.name} · {l.username}
+                  {l.client?.code && l.client.code !== l.username ? ` · client ${l.client.code}` : ""}
                   {l.phone ? ` · ${l.phone}` : ""}
                   {l.last_login_at
                     ? ` · last in ${new Date(l.last_login_at).toLocaleDateString("en-IN")}`
@@ -114,6 +115,7 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
     queryFn: fetchQuotationOptions,
   });
   const [clientId, setClientId] = useState(login?.client?.id ?? 0);
+  const code = login?.client?.code ?? opts?.clients.find((c) => c.id === clientId)?.code ?? null;
   const [name, setName] = useState(login?.name ?? "");
   const [username, setUsername] = useState(login?.username ?? "");
   const [password, setPassword] = useState("");
@@ -146,7 +148,7 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{login ? "Edit client login" : "New client login"}</DialogTitle>
-          <DialogDescription>The login sees only this client's orders.</DialogDescription>
+          <DialogDescription>The login sees only this client's orders and bills.</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -183,9 +185,21 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
             <Input
               id="cl-user"
               value={username}
+              placeholder={code ?? undefined}
+              aria-describedby={code ? "cl-user-hint" : undefined}
               onChange={(e) => setUsername(e.target.value.toUpperCase())}
               required
             />
+            {code && (
+              <p id="cl-user-hint" className="text-xs text-muted-foreground">
+                Client number {code}
+                {username !== code && (
+                  <button type="button" className="ml-2 font-medium text-primary hover:underline" onClick={() => setUsername(code)}>
+                    Use it
+                  </button>
+                )}
+              </p>
+            )}
           </div>
           {login && <p className="text-sm text-muted-foreground">Changing company? Switch off this login and create a new one.</p>}
           {(!login || privileged) && <div className="grid gap-1.5">

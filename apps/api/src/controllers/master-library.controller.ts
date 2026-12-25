@@ -20,6 +20,7 @@ import {
   lowerKey,
   nameKey,
   type MasterKind,
+  CLIENT_CODE_PREFIX,
 } from "../utils/master-names";
 import {
   SHEET_NAMES,
@@ -154,19 +155,19 @@ const CLIENT_SELECT = {
 const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
-/** Client codes run SBD001, SBD002, ...: the next free ones after the highest in use. */
+/** Client codes run SBDC001, SBDC002, ...: the next free ones after the highest in use. */
 async function nextClientCodes(db: Db, count: number, taken: Iterable<string> = []): Promise<string[]> {
-  const rows = await db.client.findMany({ where: { code: { startsWith: "SBD" } }, select: { code: true } });
+  const rows = await db.client.findMany({ where: { code: { startsWith: CLIENT_CODE_PREFIX } }, select: { code: true } });
   const used = new Set<string>([...rows.map((r) => (r.code ?? "").toUpperCase()), ...[...taken].map((c) => c.toUpperCase())]);
   let n = 0;
   for (const c of used) {
-    const m = /^SBD(\d+)$/.exec(c);
+    const m = /^SBDC(\d+)$/.exec(c);
     if (m) n = Math.max(n, Number(m[1]));
   }
   const out: string[] = [];
   while (out.length < count) {
     n++;
-    const code = `SBD${String(n).padStart(3, "0")}`;
+    const code = `${CLIENT_CODE_PREFIX}${String(n).padStart(3, "0")}`;
     if (!used.has(code)) out.push(code);
   }
   return out;
@@ -876,7 +877,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
         if (!p || (p.adds.length === 0 && p.updates.length === 0)) continue;
         const adds = p.adds.map((a) => a.data);
         if (kind === "CLIENT") {
-          // A new client without a code in the sheet takes the next SBD number.
+          // A new client without a code in the sheet takes the next SBDC number.
           const fresh = await nextClientCodes(tx, adds.filter((a) => !a.code).length, adds.map((a) => a.code ?? "").filter(Boolean));
           await tx.client.createMany({
             data: adds.map((a) => ({ name: a.name, code: a.code || fresh.shift()!, is_active: a.is_active, ...clientExtras(a) })),

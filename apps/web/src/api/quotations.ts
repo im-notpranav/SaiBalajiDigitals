@@ -94,6 +94,8 @@ export interface QuotationList {
 
 export interface QuotableClient {
   id: number;
+  /** The client's number, SBDC001. */
+  code: string | null;
   name: string;
   short_name: string | null;
   address: string | null;

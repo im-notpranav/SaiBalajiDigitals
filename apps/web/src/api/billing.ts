@@ -118,6 +118,8 @@ export interface ToBillRow {
   requested_at: string | null;
   /** When Accounts last reminded the CSM about this order. */
   reminded_at: string | null;
+  /** When the client asked for this bill from their portal. */
+  client_asked_at: string | null;
 }
 
 export async function fetchToBill() {

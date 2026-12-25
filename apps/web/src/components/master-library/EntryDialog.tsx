@@ -147,7 +147,7 @@ export function EntryDialog({
                 id="ml-code"
                 value={form.code}
                 onChange={(e) => set("code", e.target.value.toUpperCase())}
-                placeholder={entry ? "e.g. SBD012" : "Blank gives the next SBD code"}
+                placeholder={entry ? "e.g. SBDC012" : "Blank gives the next SBDC number"}
                 maxLength={30}
                 className="font-mono uppercase"
               />
@@ -177,7 +177,7 @@ export function EntryDialog({
 
           <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners rates required={required} />
           {required && missing.length > 0 && (
-            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.{kind === "CLIENT" && " The client gets its SBD number when saved."}</p>
+            <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.{kind === "CLIENT" && " The client gets its SBDC number when saved."}</p>
           )}
 
           <DialogFooter>

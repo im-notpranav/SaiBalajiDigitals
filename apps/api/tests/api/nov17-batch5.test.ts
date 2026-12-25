@@ -29,7 +29,7 @@ const binary = (res: any, cb: (e: Error | null, b: Buffer) => void) => {
 };
 
 describe("master library: company sheets", () => {
-  it("reads the OMS Clients Data sheet, gives new clients an SBD code, and keeps the details", async () => {
+  it("reads the OMS Clients Data sheet, gives new clients an SBDC code, and keeps the details", async () => {
     const a = uniq("Sheet Client A ");
     const b = uniq("Sheet Client B ");
     const people = [
@@ -57,13 +57,13 @@ describe("master library: company sheets", () => {
     expect(row.short_name).toBe("SCA");
     expect(row.contact_person).toBe("Ravi");
     expect(row.email).toBe("ravi@example.com");
-    expect(row.code).toMatch(/^SBD\d{3,}$/);
+    expect(row.code).toMatch(/^SBDC\d{3,}$/);
     const other = await prisma.client.findUniqueOrThrow({ where: { name: b } });
-    expect(other.code).toMatch(/^SBD\d{3,}$/);
+    expect(other.code).toMatch(/^SBDC\d{3,}$/);
     expect(other.code).not.toBe(row.code);
   });
 
-  it("a client added by hand gets the next SBD code; only the super admin may add", async () => {
+  it("a client added by hand gets the next SBDC code; only the super admin may add", async () => {
     const name = uniq("Hand Client ");
     expect((await as(admin).post("/api/master-library/clients").send({ name })).status).toBe(403);
     // A new client needs every detail (2026-12-14); the GSTIN must be a real-looking one.
@@ -76,7 +76,7 @@ describe("master library: company sheets", () => {
     expect(res.status).toBe(201);
     expect(res.body.entry.details_missing).toEqual([]);
     const row = await prisma.client.findUniqueOrThrow({ where: { name } });
-    expect(row.code).toMatch(/^SBD\d{3,}$/);
+    expect(row.code).toMatch(/^SBDC\d{3,}$/);
     expect(row.contact_person).toBe("Asha");
     expect(row.gstin).toBe("36ABCDE1234F1Z5");
     expect(row.address).toBe(CLIENT_DETAILS.address);
@@ -100,7 +100,7 @@ describe("master library: company sheets", () => {
     expect(row.contact_person).toBe("Kiran");
     expect(row.short_name).toBe("ACL");
     expect(row.gstin).toBe(CLIENT_DETAILS.gstin);
-    expect(row.code).toMatch(/^SBD\d{3,}$/);
+    expect(row.code).toMatch(/^SBDC\d{3,}$/);
   });
 });
 

@@ -25,9 +25,26 @@ import {
 } from "./tabs";
 import { DAY_RE, type ReportsSearch } from "./search";
 import { DelayTab, LossTab, PrintingTab, TurnoverTab, WastageTab } from "./tabs-extra";
+import { OutstandingTab, PendingOrdersTab } from "./tabs-open";
 
 /** What each tab is called, what the dates mean on it, and which filters it takes. */
-const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean; client?: boolean; operator?: boolean; view: ComponentType<TabProps> }> = {
+const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean; client?: boolean; operator?: boolean; /** Today's position: no date range. */ now?: boolean; view: ComponentType<TabProps> }> = {
+  pending: {
+    label: "Pending orders",
+    dates: "Every open order not fully billed, as of now.",
+    csm: true,
+    client: true,
+    now: true,
+    view: PendingOrdersTab,
+  },
+  outstanding: {
+    label: "Outstanding",
+    dates: "Every bill not fully paid, as of now. Ageing counts from the invoice date.",
+    csm: true,
+    client: true,
+    now: true,
+    view: OutstandingTab,
+  },
   printing: {
     label: "Printing",
     dates: "Lines started or finished between these dates. An operator sees only their own lines.",
@@ -262,6 +279,8 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
 
       <section className="surface-panel mb-4 p-3 sm:p-4">
         <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
+          {!info.now && (
+            <>
           <label className="col-span-2 grid gap-1.5 md:w-52">
             <span className="text-xs font-semibold text-muted-foreground">Period</span>
             <Select
@@ -310,6 +329,8 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
               }}
             />
           </label>
+            </>
+          )}
           {info.csm && (
             <label className="col-span-2 grid gap-1.5 md:col-span-1 md:w-52">
               <span className="text-xs font-semibold text-muted-foreground">Created by</span>

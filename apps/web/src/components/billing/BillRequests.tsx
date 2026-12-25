@@ -121,7 +121,7 @@ interface OrderBillState {
   id: number;
   order_no: string;
   bill_request?: { id: number; created_at: string; asker: { name: string } | null } | null;
-  bill_ask?: { blocker: string | null; amount: number; sent_back: string | null } | null;
+  bill_ask?: { blocker: string | null; amount: number; sent_back: string | null; client_asked_at?: string | null; client_note?: string | null } | null;
   stores?: { store_name: string; invoice_id?: number | null }[];
   invoices?: { id: number; invoice_no: string | null; bill_amount: number | string | null; tax_amount?: number | string | null; amount_received?: number | string | null; billing_date: string | null; billRequest?: { id: number; file_name: string | null } | null }[];
 }
@@ -191,6 +191,11 @@ export function OrderBillAsk({ order }: { order: OrderBillState }) {
       <div className="min-w-0">
         <div className="font-semibold">{ask.blocker ? "Bill" : `${formatCurrency(ask.amount)} is ready to bill`}</div>
         <div className="text-xs text-muted-foreground">{ask.blocker ?? "Ask Accounts to make the bill for what is installed."}</div>
+        {ask.client_asked_at && (
+          <div className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-400">
+            The client asked for this bill on {day(ask.client_asked_at)}{ask.client_note ? `: ${ask.client_note}` : ""}
+          </div>
+        )}
         {ask.sent_back && <div className="mt-1 text-xs text-destructive">Accounts sent the last request back: {ask.sent_back}</div>}
       </div>
       <Button disabled={!!ask.blocker} title={ask.blocker ?? undefined} onClick={() => setAsking(true)}>
@@ -306,6 +311,7 @@ export function NotRequestedTable({ as, csm, onClearCsm, onOpen }: { as: "csm" |
                   <td className="whitespace-nowrap px-4 py-2.5">
                     <button type="button" onClick={() => onOpen(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}</button>
                     {(accounts || r.csm_id !== user?.id) && <div className="text-[11px] text-muted-foreground">{r.csm_name}</div>}
+                    {r.client_asked_at && <div className="text-xs font-medium text-blue-700 dark:text-blue-400">Client asked {day(r.client_asked_at)}</div>}
                     {r.cash_review && <div className="text-xs font-medium text-orange-700 dark:text-orange-400">Reconcile cash</div>}
                     {!r.cash_review && r.advance_limit > 0 && <div className="text-xs text-primary">Advance limit {formatCurrency(r.advance_limit)}</div>}
                   </td>

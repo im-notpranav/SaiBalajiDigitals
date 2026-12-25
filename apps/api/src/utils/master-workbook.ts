@@ -522,7 +522,7 @@ const yes = (b: boolean) => (b ? "Yes" : "No");
 export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   const template = !data;
   const clients = template
-    ? [["Example: Big C", "SBD999", "Big C", "1-2-3, Ameerpet, Hyderabad 500016", "36ABCDE1234F1Z5", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
+    ? [["Example: Big C", "SBDC999", "Big C", "1-2-3, Ameerpet, Hyderabad 500016", "36ABCDE1234F1Z5", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
     : data.clients.map((c) => [
         c.name,
         c.code ?? "",
@@ -558,7 +558,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["Clients, Media and Locations each have their own sheet. Type one name per row."],
     ["A new name is added. A name already in the list (capitals do not matter) gets its other columns updated."],
     ["A blank cell leaves that value as it is. Nothing is ever deleted. Blank rows are skipped."],
-    ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBD number."],
+    ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBDC number."],
     ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet. For more than one, put a comma between them: CNC, UV Machine."],
     ["HSN Code (line items): exactly 8 digits, or blank."],
     ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],

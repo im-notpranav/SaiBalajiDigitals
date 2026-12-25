@@ -18,6 +18,7 @@ import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { billTotal } from "../utils/order-billing";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
+import { outstandingReport, pendingOrdersReport } from "./reports-open";
 import { delayReport, lossReport, wastageReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
 import {
   RangeError400,
@@ -1679,7 +1680,13 @@ export const REPORT_TABS: Record<string, { roles: Role[]; build: Builder }> = {
   wastage: { roles: ["ADMIN"], build: wastageReport },
   turnover: { roles: ["ADMIN", "ACCOUNTS"], build: turnoverReport },
   delay: { roles: ["ADMIN", "OPERATION_MANAGER"], build: delayReport },
+  // Both as of now, whatever the dates (owner, 2026-12-25). They carry amounts.
+  pending: { roles: ["ADMIN"], build: (_r, f) => pendingOrdersReport(f) },
+  outstanding: { roles: ["ADMIN"], build: (_r, f) => outstandingReport(f) },
 };
+
+/** Tabs that show today's position, not a date range. */
+const AS_OF_NOW = new Set(["pending", "outstanding"]);
 
 /** Everyone who may read at least one tab. */
 const REPORT_ROLES = new Set(Object.values(REPORT_TABS).flatMap((t) => t.roles));
@@ -1789,7 +1796,7 @@ export const exportReport = async (req: Request, res: Response) => {
     const buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename=report_${req.params.tab}_${built.range.from}_to_${built.range.to}.xlsx`,
+      `attachment; filename=${AS_OF_NOW.has(String(req.params.tab)) ? `${req.params.tab === "pending" ? "pending_orders" : "outstanding"}_${todayIst()}` : `report_${req.params.tab}_${built.range.from}_to_${built.range.to}`}.xlsx`,
     );
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     return res.send(buffer);

@@ -50,6 +50,8 @@ import {
   Lock,
   NotebookPen,
   IndianRupee,
+  Loader,
+  ReceiptText,
   Factory,
   Route as RouteIcon,
   ScanSearch,
@@ -298,9 +300,14 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/designer/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
-  // A client's own login (2026-12-16): their orders only.
+  // A client's own login (2026-12-16): their orders and, from 2026-12-25, their own bills.
   CLIENT: [
-    { to: "/client/dashboard", label: "My Orders", icon: ClipboardList },
+    { to: "/client/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/client/orders", label: "My Orders", icon: ClipboardList },
+    { to: "/client/in-progress", label: "In Progress", icon: Loader },
+    { to: "/client/billing", label: "Billing", icon: ReceiptText },
+    { to: "/client/payments", label: "Payments", icon: IndianRupee },
+    { to: "/client/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   PASTER: PASTER_NAV,

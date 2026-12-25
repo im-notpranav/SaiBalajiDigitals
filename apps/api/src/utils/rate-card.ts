@@ -67,10 +67,8 @@ interface Actor {
  */
 export function rateCardClientWhere(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
-  return {
-    is_active: true,
-    OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_house: true }],
-  };
+  // Their archived clients too: a new order makes them active again (owner, 2026-12-25).
+  return { OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_active: true, is_house: true }] };
 }
 
 /** True when this user manages the client's rate card (see rateCardClientWhere). */

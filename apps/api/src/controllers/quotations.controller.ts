@@ -166,7 +166,7 @@ export async function quotationOptions(req: Request, res: Response) {
       prisma.client.findMany({
         where: quotableClients(user(req)),
         orderBy: { name: "asc" },
-        select: { id: true, name: true, short_name: true, address: true, gstin: true, contact_person: true },
+        select: { id: true, code: true, name: true, short_name: true, address: true, gstin: true, contact_person: true },
       }),
       prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
       activeAreas(),

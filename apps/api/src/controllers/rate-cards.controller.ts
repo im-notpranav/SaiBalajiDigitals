@@ -93,7 +93,7 @@ const out = (r: any, currentIds?: Set<number>) =>
 async function findNames(clientName: string, media: string) {
   const [client, item] = await Promise.all([
     prisma.client.findFirst({
-      where: { name: { equals: clientName, mode: "insensitive" }, is_active: true },
+      where: { name: { equals: clientName, mode: "insensitive" } },
     }),
     prisma.media.findFirst({
       where: { name: { equals: media, mode: "insensitive" }, is_active: true },
@@ -608,7 +608,7 @@ export const importRateCards = async (req: Request, res: Response) => {
     const user = req.user!;
     const isAdmin = user.role === "ADMIN";
     const [clients, mine, media] = await Promise.all([
-      prisma.client.findMany({ where: { is_active: true }, select: { id: true, name: true } }),
+      prisma.client.findMany({ select: { id: true, name: true } }),
       prisma.client.findMany({ where: rateCardClientWhere(user), select: { id: true } }),
       prisma.media.findMany({ where: { is_active: true }, select: { id: true, name: true, rate_varies: true } }),
     ]);

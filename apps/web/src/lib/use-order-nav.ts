@@ -17,6 +17,7 @@ export function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "PRODUCTION") return `/production/orders/${orderId}`;
   if (role === "ACCOUNTS") return `/accountant/billing/${orderId}`;
   if (role === "PRODUCTION_MANAGER") return `/prod-manager/assign?order=${orderId}`;
+  if (role === "CLIENT") return `/client/orders?open=${orderId}`;
   return null;
 }
 

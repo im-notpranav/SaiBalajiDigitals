@@ -332,6 +332,9 @@ model Order {
   notifications       Notification[]    @relation("OrderNotifications")
   /// When Accounts last reminded the CSM to send the invoice details; one reminder an hour.
   invoice_reminded_at DateTime?
+  /// When the client last asked for the order's bill from their portal, and their note (2026-12-25).
+  client_bill_asked_at DateTime?
+  client_bill_note    String?
   followUps           PaymentFollowUp[]
   workJobs            WorkJob[]
   paymentRequests     PaymentRequest[]

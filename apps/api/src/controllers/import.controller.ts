@@ -10,8 +10,9 @@ import { bulkOrdersSchema } from "../utils/validators";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
+import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
-import { uniqueClientId, clientsOpenTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
+import { uniqueClientId, clientsShownTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /**
  * GET /api/orders/template — the company's order sheet, ready to fill in. It carries pick-lists
@@ -24,7 +25,7 @@ export const orderTemplate = async (req: Request, res: Response) => {
     const masters = await loadAllMasterNames(prisma);
     const clients =
       user.role === "CSM"
-        ? (await prisma.client.findMany({ where: { is_active: true, ...clientsOpenTo(user.id) }, select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
+        ? (await prisma.client.findMany({ where: clientsShownTo(user.id), select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
         : [...masters.CLIENT.values()];
     const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()] };
     res.setHeader("Content-Disposition", "attachment; filename=Bulk_Order_Request.xlsx");
@@ -157,6 +158,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     const numbers: string[] = [];
     for (let i = 0; i < parsed.data.orders.length; i++) numbers.push(await generateOrderId());
 
+    /** Archived clients these orders brought back, each with the first order that did. */
+    const back = new Map<string, string>();
     const created = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const saved: { id: number; order_no: string; client_name: string; created_by: number; remarks: number }[] = [];
@@ -177,6 +180,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
           },
           include: { stores: { orderBy: { s_no: "asc" } } },
         });
+        if (await reactivateClient(tx, o.client_name, order.order_no, user)) back.set(o.client_name, order.order_no);
         await tx.orderItem.createMany({
           data: order.stores.flatMap((row, n) =>
             o.stores[n]!.items.map((it, k) => {
@@ -224,7 +228,9 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       return saved;
     }, { timeout: 120000 });
 
+    for (const [client, orderNo] of back) await tellAdminsReactivated(client, orderNo, user.name);
     for (const o of created) {
+      await tellClientOfOrder(o.id);
       const ex = spend.get(o.client_name);
       if (ex) await spendHoldPass(ex, o.id);
       // The sheet's rates stand; the rate card learns new ones and files changes.

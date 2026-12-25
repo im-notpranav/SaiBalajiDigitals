@@ -30,12 +30,15 @@ export const Route = createFileRoute("/_portal/employee/clients")({
 const TH = "px-4 py-2.5 text-left font-medium text-muted-foreground";
 const isBusy = (c: MyClient) => c.open_orders > 0 || c.unpaid_bills > 0;
 
-/** A CSM's own clients. Archiving takes effect at once and the Admin is told (owner, 2026-12-25). */
+/**
+ * A CSM's own clients. Archiving takes effect at once and the Admin is told; an order for an
+ * archived client makes it active again (owner, 2026-12-25).
+ */
 function MyClients() {
   const qc = useQueryClient();
   const [view, setView] = useState<"active" | "archived">("active");
   const [asking, setAsking] = useState<MyClient | null>(null);
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["my-clients"], queryFn: fetchMyClients });
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ["my-clients"], queryFn: fetchMyClients, refetchOnMount: "always" });
   const move = useMutation({
     mutationFn: (v: { client: MyClient; archived: boolean }) => setClientArchived(v.client.id, v.archived),
     onSuccess: (_res, v) => {
@@ -50,6 +53,7 @@ function MyClients() {
   const t = useTableTools(
     shown,
     {
+      "Client no.": (c) => c.code ?? "",
       Client: (c) => c.name,
       "Short name": (c) => c.short_name ?? "",
       Contact: (c) => c.contact_person ?? "",
@@ -61,7 +65,7 @@ function MyClients() {
 
   return (
     <>
-      <PageHeader title="My Clients" description="Archive a client you no longer work with. It is then not offered on new orders." crumbs={[{ label: "Employee" }, { label: "My Clients" }]} />
+      <PageHeader title="My Clients" description="Archive a client you no longer work with, or restore it. An archived client becomes active again when you open an order for it." crumbs={[{ label: "Employee" }, { label: "My Clients" }]} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <ViewTabs
           label="Clients"
@@ -85,6 +89,7 @@ function MyClients() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-blue-500/5">
+                  <th scope="col" className={TH}>Client no.{t.filter("Client no.")}</th>
                   <th scope="col" className={TH}>Client{t.filter("Client")}</th>
                   <th scope="col" className={TH}>Short name{t.filter("Short name")}</th>
                   <th scope="col" className={TH}>Contact{t.filter("Contact")}</th>
@@ -96,13 +101,14 @@ function MyClients() {
               <tbody>
                 {t.rows.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-muted-foreground">
+                    <td colSpan={7} className="p-8 text-center text-muted-foreground">
                       {t.narrowed ? "No client matches." : view === "active" ? "No client is in your name yet." : "No archived client."}
                     </td>
                   </tr>
                 )}
                 {t.rows.map((c) => (
                   <tr key={c.id} className="border-b last:border-0">
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">{c.code ?? "—"}</td>
                     <td className="px-4 py-2.5 font-medium">{c.name}</td>
                     <td className="px-4 py-2.5">{c.short_name ?? "—"}</td>
                     <td className="px-4 py-2.5">
@@ -141,7 +147,7 @@ function MyClients() {
           <AlertDialogHeader>
             <AlertDialogTitle>Archive {asking?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              It is no longer offered on new orders. Its past orders stay as they are, and you can restore it here at any time. The Admin is told.
+              It moves to your Archived list. Its past orders stay as they are. You can restore it here at any time, and a new order for it makes it active again. The Admin is told.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

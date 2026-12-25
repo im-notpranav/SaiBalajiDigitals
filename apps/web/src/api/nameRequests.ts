@@ -30,14 +30,16 @@ export interface PickOption {
   hint?: string;
   /** More words that find this option when typed, such as a client's short name. */
   alias?: string;
+  /** An archived client: it can be picked, and the order makes it active again. */
+  archived?: boolean;
 }
 
 const q = (search: string) => encodeURIComponent(search.trim());
 
 /** Clients by full name, short name or code; the short name shows beside the full name. */
 export async function searchClientNames(search: string, standard = false): Promise<PickOption[]> {
-  const res = await apiFetch<{ clients: string[]; options?: { name: string; short_name: string | null }[] }>(`/clients?q=${q(search)}${standard ? "&standard=1" : ""}`);
-  if (res.options) return res.options.map((o) => ({ name: o.name, hint: o.short_name ?? undefined, alias: o.short_name ?? undefined }));
+  const res = await apiFetch<{ clients: string[]; options?: { name: string; short_name: string | null; archived?: boolean }[] }>(`/clients?q=${q(search)}${standard ? "&standard=1" : ""}`);
+  if (res.options) return res.options.map((o) => ({ name: o.name, hint: o.short_name ?? undefined, alias: o.short_name ?? undefined, archived: o.archived }));
   return res.clients.map((name) => ({ name }));
 }
 

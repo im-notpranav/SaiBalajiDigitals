@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-/** The client dashboard (2026-12-16): a CLIENT login's own orders, without money. */
+/** The client portal (2026-12-16): a CLIENT login's own orders, without rates or order value. */
 export interface ClientLine {
   id: number;
   s_no: number;
@@ -36,9 +36,46 @@ export interface ClientOrders {
   page:number; pages:number;
   client: { id: number; name: string } | null;
   orders: ClientOrder[];
-  summary: { orders: number; in_progress: number; installed: number; stores: number };
+  summary: { orders: number; in_progress: number; installed: number; stores: number; billing: number; payments: number; due: number };
 }
 export const fetchClientOrders = (page:number, q:string, show:string) => apiFetch<ClientOrders>("/client-portal/orders",{params:{page,q,show}});
+
+export const fetchClientOrder = (id: number) => apiFetch<ClientOrder>(`/client-portal/orders/${id}`);
+
+/** An order with installed work not billed yet (2026-12-25). */
+export interface ClientBillingOrder {
+  id: number;
+  order_no: string;
+  date: string;
+  po_number: string | null;
+  store_count: number;
+  line_count: number;
+  lines_installed: number;
+  /** ready: may ask. asked: the CSM has been told. preparing: Accounts is making the bill. */
+  state: "ready" | "asked" | "preparing";
+  asked_at: string | null;
+  can_ask: boolean;
+}
+export const fetchClientBilling = () => apiFetch<{ orders: ClientBillingOrder[] }>("/client-portal/orders/billing");
+export const askForBill = (id: number, note: string | null) =>
+  apiFetch<{ ok: true }>(`/client-portal/orders/${id}/request-bill`, { method: "POST", data: { note } });
+
+/** One of the client's own bills: total with tax, what is paid and what is due. */
+export interface ClientBill {
+  id: number;
+  invoice_no: string;
+  order_id: number;
+  order_no: string;
+  po_number: string | null;
+  billing_date: string;
+  amount: number;
+  paid: number;
+  due: number;
+  paid_on: string | null;
+  state: "paid" | "part_paid" | "due";
+}
+export const fetchClientPayments = () =>
+  apiFetch<{ bills: ClientBill[]; totals: { amount: number; paid: number; due: number; pending: number } }>("/client-portal/orders/payments");
 
 export interface ClientLogin {
   id: number;
@@ -48,7 +85,7 @@ export interface ClientLogin {
   email: string | null;
   is_active: boolean;
   last_login_at: string | null;
-  client: { id: number; name: string } | null;
+  client: { id: number; name: string; code: string | null } | null;
 }
 export interface ClientLoginInput {
   client_id: number;

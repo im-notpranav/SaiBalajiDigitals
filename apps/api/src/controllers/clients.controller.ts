@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
-import { clientsOpenTo, ownersOf } from "../utils/client-owner";
+import { clientsShownTo, ownersOf } from "../utils/client-owner";
 import { notifyRole } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
 import { shortNameMap } from "../utils/client-short-names";
@@ -10,8 +11,9 @@ const PICK_LIMIT = 500;
 
 /**
  * GET /api/clients?q= — the client pick-list on orders. Only the admin adds clients (Master
- * Library), so archived ones are left out and the list runs A to Z by the name shown. A CSM sees only the
- * clients they may open orders for: their own, those they back up, and clients with no CSM.
+ * Library), and the list runs A to Z by the name shown. A CSM sees only the clients they may open
+ * orders for: their own, those they back up, and clients with no CSM. Their own archived clients
+ * stay in it, marked: an order makes one active again (owner, 2026-12-25).
  * Typing matches the full name, the short name or the code ("Samsung" finds "Cheil India Pvt
  * Ltd"); the order always takes the full name. `options` carries each short name beside it.
  */
@@ -22,20 +24,19 @@ export const searchClients = async (req: Request, res: Response) => {
     const has = { contains: q, mode: "insensitive" as const };
     const found = await prisma.client.findMany({
       where: {
-        is_active: true,
         AND: [
           ...(q ? [{ OR: [{ name: has }, { short_name: has }, { code: has }] }] : []),
-          ...(user.role === "CSM" ? [clientsOpenTo(user.id, req.query.standard === "1")] : []),
+          user.role === "CSM" ? clientsShownTo(user.id, req.query.standard === "1") : { is_active: true },
         ],
       },
-      select: { name: true, short_name: true },
+      select: { name: true, short_name: true, is_active: true },
     });
     // By the name the list shows, which is the short one: sorted here, before the cut.
     const label = (c: { name: string; short_name: string | null }) => c.short_name?.trim() || c.name;
     const clients = found.sort((a, b) => label(a).localeCompare(label(b), "en", { sensitivity: "base", numeric: true })).slice(0, PICK_LIMIT);
     return res.status(200).json({
       clients: clients.map((c) => c.name),
-      options: clients.map((c) => ({ name: c.name, short_name: c.short_name })),
+      options: clients.map((c) => ({ name: c.name, short_name: c.short_name, archived: !c.is_active })),
     });
   } catch (error) {
     console.error("Error searching clients:", error);
@@ -43,22 +44,12 @@ export const searchClients = async (req: Request, res: Response) => {
   }
 };
 
-/** Everything open on a client that stops its CSM archiving it: orders not closed, bills not paid. */
-async function openWorkOf(name: string) {
-  const mine = { client_name: { equals: name, mode: "insensitive" as const } };
-  const [orders, bills] = await Promise.all([
-    prisma.order.count({ where: { ...mine, status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null } }),
-    prisma.invoice.count({ where: { payment_received_at: null, order: { ...mine, status: { not: "Completed" } } } }),
-  ]);
-  return { orders, bills };
-}
-
 /** GET /api/clients/mine — a CSM's own clients, archived ones too, with what is still open on each. */
 export const myClients = async (req: Request, res: Response) => {
   try {
     const clients = await prisma.client.findMany({
       where: { csm_user_id: req.user!.id },
-      select: { id: true, name: true, short_name: true, contact_person: true, contact_number: true, is_active: true },
+      select: { id: true, code: true, name: true, short_name: true, contact_person: true, contact_number: true, is_active: true },
       orderBy: { name: "asc" },
     });
     const names = new Set(clients.map((c) => c.name.toLowerCase()));
@@ -83,6 +74,14 @@ export const myClients = async (req: Request, res: Response) => {
   }
 };
 
+/** Everything open on a client that stops its CSM archiving it: orders not closed, bills not paid. */
+async function openWorkOf(tx: Prisma.TransactionClient, name: string) {
+  const mine = { client_name: { equals: name, mode: "insensitive" as const } };
+  const orders = await tx.order.count({ where: { ...mine, status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null } });
+  const bills = await tx.invoice.count({ where: { payment_received_at: null, order: { ...mine, status: { not: "Completed" } } } });
+  return { orders, bills };
+}
+
 /**
  * PUT /api/clients/:id/archived {archived} — a CSM archives or restores their own client (owner,
  * 2026-12-25). It takes effect at once and the admins are told. Refused while anything is open on it.
@@ -93,15 +92,18 @@ export const setClientArchived = async (req: Request, res: Response) => {
     const archived = (req.body as { archived?: unknown } | null)?.archived;
     if (!Number.isInteger(id) || typeof archived !== "boolean") return res.status(400).json({ message: "Pick a client." });
     const user = req.user!;
-    const client = await prisma.client.findFirst({ where: { id, csm_user_id: user.id }, select: { id: true, name: true, is_active: true } });
-    if (!client) return res.status(404).json({ message: "That is not one of your clients." });
-    if (client.is_active !== archived) return res.status(200).json({ ok: true });
-    if (archived) {
-      const { orders, bills } = await openWorkOf(client.name);
-      const open = [orders && `${orders} open ${orders === 1 ? "order" : "orders"}`, bills && `${bills} unpaid ${bills === 1 ? "bill" : "bills"}`].filter(Boolean);
-      if (open.length) return res.status(409).json({ message: `${client.name} still has ${open.join(" and ")}. Close them first.` });
-    }
-    await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
+      // An order being saved for this client holds a key lock on its row, so this waits for that
+      // order and then counts it. An order that comes later waits here, then makes it active again.
+      await tx.$queryRaw`SELECT id FROM "Client" WHERE id = ${id} FOR UPDATE`;
+      const client = await tx.client.findFirst({ where: { id, csm_user_id: user.id }, select: { name: true, is_active: true } });
+      if (!client) return { status: 404, message: "That is not one of your clients." };
+      if (client.is_active !== archived) return { status: 200 };
+      if (archived) {
+        const { orders, bills } = await openWorkOf(tx, client.name);
+        const open = [orders && `${orders} open ${orders === 1 ? "order" : "orders"}`, bills && `${bills} unpaid ${bills === 1 ? "bill" : "bills"}`].filter(Boolean);
+        if (open.length) return { status: 409, message: `${client.name} still has ${open.join(" and ")}. Close them first.` };
+      }
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await tx.client.update({ where: { id }, data: { is_active: !archived } });
       await tx.auditLog.create({
@@ -115,9 +117,13 @@ export const setClientArchived = async (req: Request, res: Response) => {
           new_data: { name: client.name, is_active: !archived },
         },
       });
-    });
-    await refreshDrafts();
-    await notifyRole("ADMIN", `Client ${archived ? "archived" : "restored"}: ${client.name}`, `${user.name} ${archived ? "archived this client. It is no longer offered on new orders." : "restored this client."}`, "info").catch(() => {});
+      return { status: 200, changed: client.name };
+    }, { timeout: 60_000, maxWait: 10_000 });
+    if (result.message) return res.status(result.status).json({ message: result.message });
+    if (result.changed) {
+      await refreshDrafts();
+      await notifyRole("ADMIN", `Client ${archived ? "archived" : "restored"}: ${result.changed}`, `${user.name} ${archived ? "archived this client. An order for it makes it active again." : "restored this client."}`, "info").catch(() => {});
+    }
     return res.status(200).json({ ok: true });
   } catch (error) {
     console.error("Error archiving a client:", error);

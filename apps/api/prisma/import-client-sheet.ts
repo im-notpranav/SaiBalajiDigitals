@@ -32,6 +32,7 @@
 import * as xlsx from "xlsx";
 import { dirname, join } from "node:path";
 import type { Prisma } from "@prisma/client";
+import { cleanCode } from "../src/utils/master-names";
 
 type Row = Record<string, unknown>;
 type Problem = { Severity: "Error" | "Warning" | "Info"; Where: string; Problem: string };
@@ -99,8 +100,8 @@ function readSheet(path: string, problems: Problem[]): SheetClient[] {
     const csmUserId = isHouse ? null : (csmIds.get(csmSheet) ?? null);
     const c: SheetClient = {
       row: i + 2,
-      code: text(r["Code"]),
-      oldCode: text(r["Old Code"]),
+      code: cleanCode(r["Code"]),
+      oldCode: cleanCode(r["Old Code"]),
       name: text(r["Client Name"]),
       shortName: text(r["Short Name"]),
       contactPerson: text(r["Contact Person"]),
@@ -300,7 +301,7 @@ function plan(sheet: SheetClient[], data: Loaded, problems: Problem[]) {
   // ---- Clients not in the sheet: in use ones stay (next codes, A-Z); unused ones are archived.
   const inUse = (d: DbClient) => ordersOf(d.name) + d._count.quotations + d._count.recces + d._count.rateCards + d._count.logins;
   const lastNo = Math.max(0, ...sheet.map((c) => Number(c.code.replace(/\D/g, "")) || 0));
-  const prefix = sheet.find((c) => /^[A-Z]+\d+$/i.test(c.code))?.code.replace(/\d+$/, "") ?? "SBD";
+  const prefix = sheet.find((c) => /^[A-Z]+\d+$/i.test(c.code))?.code.replace(/\d+$/, "") ?? "SBDC";
   const width = sheet.find((c) => /\d+$/.test(c.code))?.code.match(/\d+$/)![0].length ?? 3;
   const keptAside = unmatched
     .filter((d) => inUse(d) > 0)

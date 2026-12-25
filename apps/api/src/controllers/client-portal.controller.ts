@@ -6,10 +6,12 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
+import { clientOf, moneySummary } from "./client-billing.controller";
 
 /**
  * The client dashboard (owner, 2026-12-16). A CLIENT login is linked to one client and sees only
- * that client's orders: stores, lines and where each line is. No rates, amounts or staff names.
+ * that client's orders: stores, lines and where each line is. No rates, amounts or staff names;
+ * their own bills are in client-billing.controller.ts.
  * auth.middleware.ts refuses a CLIENT every other route, so nothing else can leak.
  *
  * The Admin makes and manages the logins here too (the /logins routes).
@@ -20,12 +22,6 @@ const serverError = (res: Response, where: string, err: unknown) => {
   console.error(`[client-portal] ${where}:`, err);
   return fail(res, 500, "Something went wrong. Please try again.");
 };
-
-/** The client this login belongs to, or null (then the login sees nothing). */
-async function clientOf(req: Request) {
-  const u = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { client: { select: { id: true, name: true } } } });
-  return u?.client ?? null;
-}
 
 
 /** Where a line is, in the client's words. */
@@ -106,7 +102,7 @@ function view(o: Loaded) {
 export async function myOrders(req: Request, res: Response) {
   try {
     const client = await clientOf(req);
-    if (!client) return res.json({ client: null, orders: [], summary: { orders: 0, in_progress: 0, installed: 0, stores: 0 } });
+    if (!client) return res.json({ client: null, orders: [], summary: { orders: 0, in_progress: 0, installed: 0, stores: 0, billing: 0, payments: 0, due: 0 } });
     const page = Number(req.query.page ?? 1);
     if (!Number.isInteger(page) || page < 1 || page > 1000000) return fail(res,400,"Invalid page.");
     const base = {client_id: client.id, merged_into_id:null};
@@ -118,14 +114,15 @@ export async function myOrders(req: Request, res: Response) {
     const q = String(req.query.q ?? "").trim().slice(0,150);
     const match = {contains:q,mode:"insensitive" as const};
     if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
-    const [rows,total,installed,stores,matched] = await Promise.all([
+    const [rows,total,installed,stores,matched,money] = await Promise.all([
       loadOrders(client.id,filter,(page-1)*25),
       prisma.order.count({where:base}),
       prisma.order.count({where:{...base,...done}}),
       prisma.orderStore.count({where:{order:base}}),
       prisma.order.count({where:{AND:[base,filter]}}),
+      moneySummary(client),
     ]);
-    res.json({client, orders:rows.map(view),page,pages:Math.max(1, Math.ceil(matched/25)),summary:{orders:total, in_progress:total-installed, installed, stores}});
+    res.json({client:{id:client.id,name:client.name}, orders:rows.map(view),page,pages:Math.max(1, Math.ceil(matched/25)),summary:{orders:total, in_progress:total-installed, installed, stores, ...money}});
   } catch (err) {
     serverError(res, "orders", err);
   }
@@ -152,7 +149,7 @@ export async function listLogins(_req: Request, res: Response) {
     const rows = await prisma.user.findMany({
       where: { role: "CLIENT", deleted_at: null },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, username: true, phone: true, email: true, is_active: true, last_login_at: true, client: { select: { id: true, name: true } } },
+      select: { id: true, name: true, username: true, phone: true, email: true, is_active: true, last_login_at: true, client: { select: { id: true, name: true, code: true } } },
     });
     res.json({ logins: rows, privileged: await privileged(_req) });
   } catch (err) {
@@ -234,7 +231,7 @@ export async function exportLogins(_req:Request,res:Response) {
     const book=xlsx.utils.book_new();
     const rows = [["Client ID","Client","Name","Username","Phone","Email","Active","Password"],...logins.map(l=>[l.client_id,l.client?.name,l.name,l.username,l.phone,l.email,l.is_active?"Yes":"No",""])];
     xlsx.utils.book_append_sheet(book,xlsx.utils.aoa_to_sheet(rows),"Client logins");
-    const clients=await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true},orderBy:{name:"asc"}});
+    const clients=await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true,code:true},orderBy:{name:"asc"}});
     xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(clients),"Company IDs");
     res.attachment("client-logins.xlsx").send(xlsx.write(book,{type:"buffer",bookType:"xlsx"}));
   } catch(err){serverError(res,"export logins",err);}

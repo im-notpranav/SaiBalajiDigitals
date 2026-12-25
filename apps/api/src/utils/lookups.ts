@@ -5,6 +5,9 @@
  * in the master's own spelling. A name an order already carries may stay on it even after
  * the admin archives it, so the callers leave unchanged names out of the check.
  *
+ * An archived client is still accepted (owner, 2026-12-25): the order makes it active again
+ * (utils/client-orders.ts). Archived media and locations are not.
+ *
  * Nothing here imports the database client: callers pass theirs (or a transaction), which
  * keeps the rules testable on their own.
  */
@@ -124,8 +127,11 @@ export function spellOrder<T extends OrderNames>(o: T, spell: Speller): T {
 
 const tableOf = (db: any, kind: MasterKind) => (kind === "CLIENT" ? db.client : kind === "MEDIA" ? db.media : db.area);
 
+/** Clients count archived or not; media and locations only while active. */
+const usable = (kind: MasterKind) => (kind === "CLIENT" ? {} : { is_active: true });
+
 /**
- * The active masters matching these names. The database match ignores case; the lookup is
+ * The usable masters matching these names. The database match ignores case; the lookup is
  * keyed exactly by nameKey, so anything the database matched loosely is simply never used.
  */
 export async function loadMasterLookup(db: any, names: MasterName[]): Promise<MasterLookup> {
@@ -134,7 +140,7 @@ export async function loadMasterLookup(db: any, names: MasterName[]): Promise<Ma
     const wanted = [...new Set(names.filter((n) => n.kind === kind).map((n) => n.name.trim()).filter(Boolean))];
     if (wanted.length === 0) continue;
     const rows: { name: string }[] = await tableOf(db, kind).findMany({
-      where: { is_active: true, OR: wanted.map((name) => ({ name: { equals: name, mode: "insensitive" } })) },
+      where: { ...usable(kind), OR: wanted.map((name) => ({ name: { equals: name, mode: "insensitive" } })) },
       select: { name: true },
       orderBy: { name: "asc" },
     });
@@ -143,12 +149,12 @@ export async function loadMasterLookup(db: any, names: MasterName[]): Promise<Ma
   return lookup;
 }
 
-/** Every active master name, for reading a whole sheet at once. */
+/** Every usable master name, for reading a whole sheet at once. */
 export async function loadAllMasterNames(db: any): Promise<MasterLookup> {
   const lookup = emptyLookup();
   for (const kind of KIND_ORDER) {
     const rows: { name: string }[] = await tableOf(db, kind).findMany({
-      where: { is_active: true },
+      where: usable(kind),
       select: { name: true },
       orderBy: { name: "asc" },
     });
@@ -157,7 +163,7 @@ export async function loadAllMasterNames(db: any): Promise<MasterLookup> {
   return lookup;
 }
 
-/** Checks names against the active masters: what is missing, and how to spell the rest. */
+/** Checks names against the usable masters: what is missing, and how to spell the rest. */
 export async function checkMasterNames(db: any, names: MasterName[]): Promise<{ missing: MasterName[]; spell: Speller }> {
   const lookup = await loadMasterLookup(db, names);
   return { missing: missingFrom(lookup, names), spell: spellerOf(lookup) };

@@ -1,5 +1,6 @@
 import { assertNotBlocked, OrderBlockedError } from "../utils/order-blocks";
 import { uniqueClientId } from "../utils/client-owner";
+import { reactivateClient, tellClientOfOrder } from "../utils/client-orders";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -84,6 +85,7 @@ async function makeOrder(tx: any, r: { id: number; client_name: string; csm_user
     },
     include: { stores: true },
   });
+  await reactivateClient(tx, r.client_name, order_no, { id: adminId });
   if (pass?.kind === "exception") {
     const spent = await tx.orderBlockException.updateMany({
       where: { id: pass.id, used_at: null }, data: { used_at: now, used_order_id: order.id },
@@ -132,6 +134,7 @@ async function announce(order: { id: number; order_no: string }, r: { csm_user_i
   const told = new Set([r.csm_user_id, r.requested_by].filter((x): x is number => !!x));
   for (const uid of told)
     await notifyUser(uid, `Lump-sum order ${order.order_no} approved`, `${r.client_name}, ${inr(Number(r.amount))}. It goes straight to billing.`, "success", order.id).catch(() => {});
+  await tellClientOfOrder(order.id);
   await notifyRole("ACCOUNTS", `Ready to bill: ${order.order_no}`, `Lump-sum order for ${r.client_name}, ${inr(Number(r.amount))}.`, "info", order.id).catch(() => {});
 }
 

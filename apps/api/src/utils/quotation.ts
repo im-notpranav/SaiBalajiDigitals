@@ -3,7 +3,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { clientsOpenTo } from "./client-owner";
+import { clientsShownTo } from "./client-owner";
 
 /** GST on every quotation, on the total of its lines. */
 export const GST_RATE = 0.18;
@@ -58,7 +58,7 @@ export function quotationScope(user: { id: number; role: string }): Prisma.Quota
  */
 export function quotableClients(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
-  return { is_active: true, ...clientsOpenTo(user.id) };
+  return clientsShownTo(user.id);
 }
 
 /** "10/12/2026", the date as on the sample quotation. */

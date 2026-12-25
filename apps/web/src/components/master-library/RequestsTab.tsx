@@ -272,7 +272,7 @@ function ApproveDialog({
           {kind === "CLIENT" && !existing && (
             <div className="grid gap-2">
               <Label htmlFor="rq-code">Code <span className="font-normal text-muted-foreground">(optional)</span></Label>
-              <Input id="rq-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={30} className="font-mono uppercase" placeholder="Blank gives the next SBD code" />
+              <Input id="rq-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={30} className="font-mono uppercase" placeholder="Blank gives the next SBDC number" />
               {codeBad && <p className="text-xs text-destructive">Letters, numbers, - and _ only.</p>}
             </div>
           )}

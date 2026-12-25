@@ -1,3 +1,4 @@
+import { liveClientAsk } from "./client-billing.controller";
 import { clientsByShortName } from "../utils/client-short-names";
 import { billAskBlocker, isCashClient } from "../utils/bill-followup";
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
@@ -49,6 +50,7 @@ import {
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { hidesMoney, withoutBills, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
+import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
@@ -525,6 +527,9 @@ export const getOrder = async (req: Request, res: Response) => {
       blocker: billAskBlocker({ ...order, adjustments: approved }, await isCashClient(order.client_name)),
       amount: authorisedRoom({ ...order, adjustments: approved }),
       sent_back: last?.status === "CANCELLED" && last.return_reason ? last.return_reason : null,
+      // The client asked for it from their portal (2026-12-25).
+      client_asked_at: liveClientAsk(order),
+      client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
     const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask };
     return res.status(200).json(serializeDecimals(
@@ -565,9 +570,11 @@ export const startOrder = async (req: Request, res: Response) => {
     if (notTheirs) return res.status(400).json({ message: notTheirs });
 
     const order_no = typedNo ?? (await generateOrderId());
+    let wasArchived = false;
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const created = await tx.order.create({ data: { order_no, client_name, client_id: await uniqueClientId(tx, client_name), created_by: csm.id, creator_name: csm.name, status: "Active" } });
+      wasArchived = await reactivateClient(tx, client_name, order_no, user);
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // The audit trigger only sees updates and deletes, and created_by names the CSM.
       await tx.auditLog.create({
@@ -584,6 +591,8 @@ export const startOrder = async (req: Request, res: Response) => {
     });
 
     await notifyUser(csm.id, `Order ${order.order_no} allotted to you`, `Client: ${client_name}. Add its line items.`, "info", order.id).catch(() => {});
+    await tellClientOfOrder(order.id);
+    if (wasArchived) await tellAdminsReactivated(client_name, order.order_no, user.name);
     return res.status(201).json(serializeDecimals(order));
   } catch (err: any) {
     if (err?.code === "P2002") return res.status(409).json({ message: "That order number is already used. Pick another." });
@@ -701,6 +710,7 @@ export const createOrder = async (req: Request, res: Response) => {
     const proposedAmountChanges = proposed.filter((i: any) => AMOUNT_REMARKS.has(i.remarks));
 
     const order_no = await generateOrderId();
+    let wasArchived = false;
 
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
@@ -728,6 +738,7 @@ export const createOrder = async (req: Request, res: Response) => {
         },
         include: { stores: { orderBy: { s_no: "asc" } } },
       });
+      wasArchived = await reactivateClient(tx, clientName, order_no, user);
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // s_no ascending matches the order the stores were supplied in, so each store's
       // items line up by index. Items carry both ids; the composite key keeps them from
@@ -749,6 +760,8 @@ export const createOrder = async (req: Request, res: Response) => {
     }, { timeout: 60_000, maxWait: 10_000 });
 
     if (blockException) await spendHoldPass(blockException, order.id);
+    await tellClientOfOrder(order.id);
+    if (wasArchived) await tellAdminsReactivated(clientName, order.order_no, user.name);
     if (borrowing?.owner_id) {
       await notifyUser(
         borrowing.owner_id,
@@ -1212,8 +1225,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Only an administrator can set order remarks." });
     }
 
-    // A changed client must be an active one in Master Library, saved in its spelling. The
-    // name already on the order may stay, even if the admin has archived it since.
+    // A changed client must be one in Master Library, saved in its spelling. An archived one
+    // becomes active again.
     let clientName = client_name;
     if (client_name !== undefined && client_name !== order.client_name) {
       const names = await checkMasterNames(prisma, [{ kind: "CLIENT", name: client_name }]);
@@ -1232,6 +1245,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
     if (po_number !== undefined) log("PO Number", order.po_number || "", po_number || "");
     if (order_remark !== undefined) log("Order Remark", order.order_remark || "", order_remark || "");
 
+    const movedTo = clientName !== undefined && clientName !== order.client_name ? clientName : null;
+    let wasArchived = false;
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const o = await tx.order.update({
@@ -1245,10 +1260,13 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
           order_remark: order_remark !== undefined ? order_remark || null : undefined,
         },
       });
+      if (movedTo) wasArchived = await reactivateClient(tx, movedTo, order.order_no, user);
       await recordHeaderChanges(tx, id, user, changes);
       return o;
     });
 
+    if (movedTo) await tellClientOfOrder(id);
+    if (movedTo && wasArchived) await tellAdminsReactivated(movedTo, order.order_no, user.name);
     if (changes.length > 0 && user.role === "CSM") {
       await sendOrderEditEmail(order.order_no, user.name, changes as FieldChange[]);
     }

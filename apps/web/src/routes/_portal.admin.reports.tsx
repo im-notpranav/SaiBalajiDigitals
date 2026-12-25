@@ -20,7 +20,7 @@ function AdminReports() {
       tabs={
         noMoney
           ? ["orders", "csm", "production", "printing", "delay", "allocation", "masters", "system"]
-          : ["orders", "money", "turnover", "csm", "production", "printing", "wastage", "loss", "delay", "allocation", "payments", "masters", "system"]
+          : ["orders", "pending", "outstanding", "money", "turnover", "csm", "production", "printing", "wastage", "loss", "delay", "allocation", "payments", "masters", "system"]
       }
       search={Route.useSearch()}
       onSearch={(search) => navigate({ search, replace: true })}

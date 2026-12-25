@@ -173,6 +173,7 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
                     <CommandItem key={o.name} value={o.name} onSelect={() => pick(o.name)}>
                       <Check className={cn("mr-2 h-4 w-4 shrink-0", value === o.name ? "opacity-100" : "opacity-0")} />
                       <span className="flex-1 truncate" title={kind === "CLIENT" ? undefined : o.name}>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</span>
+                      {o.archived && <span className="ml-2 shrink-0 rounded-full bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-400">Archived</span>}
                       {o.hint && kind !== "CLIENT" && <span className="ml-2 shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
                     </CommandItem>
                   ))}

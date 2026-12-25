@@ -184,11 +184,16 @@ export function findDuplicateGroups<T extends { name: string }>(items: T[], notS
 // Cell values used by the import sheet and the forms
 // ---------------------------------------------------------------------------
 
-/** Client codes: letters, numbers, - and _. Stored in capitals so "bigc" and "BIGC" are one code. */
+/**
+ * Client codes: letters, numbers, - and _. Stored in capitals so "bigc" and "BIGC" are one code.
+ * Clients are numbered SBDC001 on; SBD001 is an employee (owner, 2026-12-25). A sheet that still
+ * has a client's old SBD number is read as its SBDC one.
+ */
+export const CLIENT_CODE_PREFIX = "SBDC";
 export const CODE_PATTERN = /^[A-Z0-9_-]{1,30}$/;
 
 export function cleanCode(raw: unknown): string {
-  return String(raw ?? "").trim().toUpperCase();
+  return String(raw ?? "").trim().toUpperCase().replace(/^SBD(?=\d+$)/, CLIENT_CODE_PREFIX);
 }
 
 /** "Hyderabad" / "Non-local" as typed in a sheet. Undefined for a blank cell, null when it cannot be read. */

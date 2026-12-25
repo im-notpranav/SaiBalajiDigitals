@@ -210,7 +210,7 @@ describe("client names everywhere (2026-12-20)", () => {
     const res = await as(owner).get(`/api/clients?q=${encodeURIComponent(short)}`);
     expect(res.status).toBe(200);
     expect(res.body.clients).toEqual([full]);
-    expect(res.body.options).toEqual([{ name: full, short_name: short }]);
+    expect(res.body.options).toEqual([{ name: full, short_name: short, archived: false }]);
     // Another CSM does not see it.
     expect((await as(other).get(`/api/clients?q=${encodeURIComponent(short)}`)).body.clients).toEqual([]);
   });

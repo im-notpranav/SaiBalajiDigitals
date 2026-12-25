@@ -66,7 +66,12 @@ import { Route as PortalAdminTrackerRouteImport } from './routes/_portal.admin.t
 import { Route as PortalAdminUsersRouteImport } from './routes/_portal.admin.users'
 import { Route as PortalAdminWhatsappRouteImport } from './routes/_portal.admin.whatsapp'
 import { Route as PortalAdminZonesRouteImport } from './routes/_portal.admin.zones'
+import { Route as PortalClientBillingRouteImport } from './routes/_portal.client.billing'
 import { Route as PortalClientDashboardRouteImport } from './routes/_portal.client.dashboard'
+import { Route as PortalClientInProgressRouteImport } from './routes/_portal.client.in-progress'
+import { Route as PortalClientNotificationsRouteImport } from './routes/_portal.client.notifications'
+import { Route as PortalClientOrdersRouteImport } from './routes/_portal.client.orders'
+import { Route as PortalClientPaymentsRouteImport } from './routes/_portal.client.payments'
 import { Route as PortalCostControlAttendanceRouteImport } from './routes/_portal.cost-control.attendance'
 import { Route as PortalCostControlBanksRouteImport } from './routes/_portal.cost-control.banks'
 import { Route as PortalCostControlDashboardRouteImport } from './routes/_portal.cost-control.dashboard'
@@ -428,9 +433,35 @@ const PortalAdminZonesRoute = PortalAdminZonesRouteImport.update({
   path: '/admin/zones',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalClientBillingRoute = PortalClientBillingRouteImport.update({
+  id: '/client/billing',
+  path: '/client/billing',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalClientDashboardRoute = PortalClientDashboardRouteImport.update({
   id: '/client/dashboard',
   path: '/client/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalClientInProgressRoute = PortalClientInProgressRouteImport.update({
+  id: '/client/in-progress',
+  path: '/client/in-progress',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalClientNotificationsRoute =
+  PortalClientNotificationsRouteImport.update({
+    id: '/client/notifications',
+    path: '/client/notifications',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalClientOrdersRoute = PortalClientOrdersRouteImport.update({
+  id: '/client/orders',
+  path: '/client/orders',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalClientPaymentsRoute = PortalClientPaymentsRouteImport.update({
+  id: '/client/payments',
+  path: '/client/payments',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalCostControlAttendanceRoute =
@@ -861,7 +892,12 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
+  '/client/billing': typeof PortalClientBillingRoute
   '/client/dashboard': typeof PortalClientDashboardRoute
+  '/client/in-progress': typeof PortalClientInProgressRoute
+  '/client/notifications': typeof PortalClientNotificationsRoute
+  '/client/orders': typeof PortalClientOrdersRoute
+  '/client/payments': typeof PortalClientPaymentsRoute
   '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/cost-control/banks': typeof PortalCostControlBanksRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
@@ -988,7 +1024,12 @@ export interface FileRoutesByTo {
   '/admin/users': typeof PortalAdminUsersRoute
   '/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/admin/zones': typeof PortalAdminZonesRoute
+  '/client/billing': typeof PortalClientBillingRoute
   '/client/dashboard': typeof PortalClientDashboardRoute
+  '/client/in-progress': typeof PortalClientInProgressRoute
+  '/client/notifications': typeof PortalClientNotificationsRoute
+  '/client/orders': typeof PortalClientOrdersRoute
+  '/client/payments': typeof PortalClientPaymentsRoute
   '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/cost-control/banks': typeof PortalCostControlBanksRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
@@ -1117,7 +1158,12 @@ export interface FileRoutesById {
   '/_portal/admin/users': typeof PortalAdminUsersRoute
   '/_portal/admin/whatsapp': typeof PortalAdminWhatsappRoute
   '/_portal/admin/zones': typeof PortalAdminZonesRoute
+  '/_portal/client/billing': typeof PortalClientBillingRoute
   '/_portal/client/dashboard': typeof PortalClientDashboardRoute
+  '/_portal/client/in-progress': typeof PortalClientInProgressRoute
+  '/_portal/client/notifications': typeof PortalClientNotificationsRoute
+  '/_portal/client/orders': typeof PortalClientOrdersRoute
+  '/_portal/client/payments': typeof PortalClientPaymentsRoute
   '/_portal/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/_portal/cost-control/banks': typeof PortalCostControlBanksRoute
   '/_portal/cost-control/dashboard': typeof PortalCostControlDashboardRoute
@@ -1246,7 +1292,12 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
+    | '/client/billing'
     | '/client/dashboard'
+    | '/client/in-progress'
+    | '/client/notifications'
+    | '/client/orders'
+    | '/client/payments'
     | '/cost-control/attendance'
     | '/cost-control/banks'
     | '/cost-control/dashboard'
@@ -1373,7 +1424,12 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/admin/whatsapp'
     | '/admin/zones'
+    | '/client/billing'
     | '/client/dashboard'
+    | '/client/in-progress'
+    | '/client/notifications'
+    | '/client/orders'
+    | '/client/payments'
     | '/cost-control/attendance'
     | '/cost-control/banks'
     | '/cost-control/dashboard'
@@ -1501,7 +1557,12 @@ export interface FileRouteTypes {
     | '/_portal/admin/users'
     | '/_portal/admin/whatsapp'
     | '/_portal/admin/zones'
+    | '/_portal/client/billing'
     | '/_portal/client/dashboard'
+    | '/_portal/client/in-progress'
+    | '/_portal/client/notifications'
+    | '/_portal/client/orders'
+    | '/_portal/client/payments'
     | '/_portal/cost-control/attendance'
     | '/_portal/cost-control/banks'
     | '/_portal/cost-control/dashboard'
@@ -1980,11 +2041,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAdminZonesRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/client/billing': {
+      id: '/_portal/client/billing'
+      path: '/client/billing'
+      fullPath: '/client/billing'
+      preLoaderRoute: typeof PortalClientBillingRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/client/dashboard': {
       id: '/_portal/client/dashboard'
       path: '/client/dashboard'
       fullPath: '/client/dashboard'
       preLoaderRoute: typeof PortalClientDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/client/in-progress': {
+      id: '/_portal/client/in-progress'
+      path: '/client/in-progress'
+      fullPath: '/client/in-progress'
+      preLoaderRoute: typeof PortalClientInProgressRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/client/notifications': {
+      id: '/_portal/client/notifications'
+      path: '/client/notifications'
+      fullPath: '/client/notifications'
+      preLoaderRoute: typeof PortalClientNotificationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/client/orders': {
+      id: '/_portal/client/orders'
+      path: '/client/orders'
+      fullPath: '/client/orders'
+      preLoaderRoute: typeof PortalClientOrdersRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/client/payments': {
+      id: '/_portal/client/payments'
+      path: '/client/payments'
+      fullPath: '/client/payments'
+      preLoaderRoute: typeof PortalClientPaymentsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/cost-control/attendance': {
@@ -2520,7 +2616,12 @@ interface PortalRouteChildren {
   PortalAdminUsersRoute: typeof PortalAdminUsersRoute
   PortalAdminWhatsappRoute: typeof PortalAdminWhatsappRoute
   PortalAdminZonesRoute: typeof PortalAdminZonesRoute
+  PortalClientBillingRoute: typeof PortalClientBillingRoute
   PortalClientDashboardRoute: typeof PortalClientDashboardRoute
+  PortalClientInProgressRoute: typeof PortalClientInProgressRoute
+  PortalClientNotificationsRoute: typeof PortalClientNotificationsRoute
+  PortalClientOrdersRoute: typeof PortalClientOrdersRoute
+  PortalClientPaymentsRoute: typeof PortalClientPaymentsRoute
   PortalCostControlAttendanceRoute: typeof PortalCostControlAttendanceRoute
   PortalCostControlBanksRoute: typeof PortalCostControlBanksRoute
   PortalCostControlDashboardRoute: typeof PortalCostControlDashboardRoute
@@ -2645,7 +2746,12 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminUsersRoute: PortalAdminUsersRoute,
   PortalAdminWhatsappRoute: PortalAdminWhatsappRoute,
   PortalAdminZonesRoute: PortalAdminZonesRoute,
+  PortalClientBillingRoute: PortalClientBillingRoute,
   PortalClientDashboardRoute: PortalClientDashboardRoute,
+  PortalClientInProgressRoute: PortalClientInProgressRoute,
+  PortalClientNotificationsRoute: PortalClientNotificationsRoute,
+  PortalClientOrdersRoute: PortalClientOrdersRoute,
+  PortalClientPaymentsRoute: PortalClientPaymentsRoute,
   PortalCostControlAttendanceRoute: PortalCostControlAttendanceRoute,
   PortalCostControlBanksRoute: PortalCostControlBanksRoute,
   PortalCostControlDashboardRoute: PortalCostControlDashboardRoute,

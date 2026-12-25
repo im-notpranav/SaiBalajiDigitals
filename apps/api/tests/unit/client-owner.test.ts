@@ -58,10 +58,15 @@ describe("activeRelease", () => {
 });
 
 describe("one client rule for orders and quotations (2026-12-20)", () => {
-  it("a CSM may quote the same clients they may open orders for", async () => {
-    const { clientsOpenTo } = await import("../../src/utils/client-owner");
+  it("a CSM may quote the same clients they may open orders for, their own archived ones included", async () => {
+    const { clientsOpenTo, clientsShownTo } = await import("../../src/utils/client-owner");
     const { quotableClients } = await import("../../src/utils/quotation");
-    expect(quotableClients({ id: 7, role: "CSM" })).toEqual({ is_active: true, ...clientsOpenTo(7) });
+    expect(quotableClients({ id: 7, role: "CSM" })).toEqual(clientsShownTo(7));
+    // Active ones open to them, and archived ones only when they own or back them up (2026-12-25).
+    expect(clientsShownTo(7).OR).toEqual([
+      { is_active: true, ...clientsOpenTo(7) },
+      { is_active: false, OR: [{ csm_user_id: 7 }, { backup_csm_user_id: 7 }] },
+    ]);
   });
   it("clients with no CSM (house companies) are open to every CSM", async () => {
     const { clientsOpenTo } = await import("../../src/utils/client-owner");

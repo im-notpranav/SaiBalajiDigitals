@@ -158,7 +158,7 @@ describe("names come from the Master Library", () => {
     expect((await as(csm).put(`/api/orders/${order.id}`).send({ items: [item] })).status).toBe(400);
   });
 
-  it("keeps an archived name already on an order, but will not take it anew", async () => {
+  it("keeps an archived name already on an order; anew it takes the client, which is active again, not the place", async () => {
     const client = uniq("Old Client ");
     const place = uniq("Old Place ");
     const media = uniq("Old Media ");
@@ -179,9 +179,10 @@ describe("names come from the Master Library", () => {
     const keep = { ...line, id: saved!.id };
     expect((await as(admin).put(`/api/orders/${order.id}`).send({ items: [keep, { ...line, media: "Vinyl" }] })).status).toBe(200);
 
-    // Picking the archived name again elsewhere is refused.
+    // An archived location is refused elsewhere. An archived client is taken and comes back (2026-12-25).
     const { body: other } = await start({ order_no: customNo() });
-    expect((await as(csm).patch(`/api/orders/${other.id}/details`).send({ client_name: client })).status).toBe(400);
+    expect((await as(csm).patch(`/api/orders/${other.id}/details`).send({ client_name: client })).status).toBe(200);
+    expect((await prisma.client.findUniqueOrThrow({ where: { name: client } })).is_active).toBe(true);
     expect((await as(csm).post(`/api/orders/${other.id}/stores`).send({ store_name: "Main", location: place })).status).toBe(400);
   });
 });

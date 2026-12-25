@@ -115,6 +115,17 @@ export const clientsOpenTo = (csmUserId: number, borrowed = false): Prisma.Clien
   ],
 });
 
+/**
+ * The clients a CSM's pick-lists show: the active ones open to them, and the archived ones they
+ * own or back up, which a new order makes active again (owner, 2026-12-25).
+ */
+export const clientsShownTo = (csmUserId: number, borrowed = false): Prisma.ClientWhereInput => ({
+  OR: [
+    { is_active: true, ...clientsOpenTo(csmUserId, borrowed) },
+    { is_active: false, OR: [{ csm_user_id: csmUserId }, { backup_csm_user_id: csmUserId }] },
+  ],
+});
+
 /** "Sai Balaji Digitals", "Others" and blanks in the client sheet mean no single CSM owns it. */
 export const OPEN_CSM_WORDS = new Set(["", "sai balaji digitals", "sbd", "others", "other", "all", "any", "na", "n/a", "-"]);
 
