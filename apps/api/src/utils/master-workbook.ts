@@ -106,6 +106,8 @@ export interface SheetRow {
 export interface RowError {
   row: number;
   message: string;
+  /** The wrong cell's column, counted from 0. */
+  col?: number;
 }
 
 export interface ParsedSheet {
@@ -115,6 +117,9 @@ export interface ParsedSheet {
   errors: RowError[];
   /** Something wrong with the whole sheet, such as no Name column. */
   problem?: string;
+  /** The sheet's own name in the file, and the row its headings are on. */
+  tab?: string;
+  header_row?: number;
 }
 
 const text = (v: unknown) => String(v ?? "").trim();
@@ -132,6 +137,7 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
     out.problem = `The ${SHEET_NAMES[kind]} sheet has no Name column.`;
     return out;
   }
+  out.header_row = firstRowNumber + headerIndex;
   const headings = rows[headerIndex]!.map((h) => heading(h));
   const col = (key: string) => headings.findIndex((h) => COLUMNS[key]!.includes(h));
   const at = {
@@ -158,7 +164,7 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
   data.forEach((r, idx) => {
     if (!filled(r)) return;
     const rowNo = firstRowNumber + headerIndex + idx + 1;
-    const fail = (message: string) => out.errors.push({ row: rowNo, message });
+    const fail = (message: string, col = at.name) => out.errors.push({ row: rowNo, message, ...(col >= 0 ? { col } : {}) });
     const cell = (i: number) => (i === -1 ? "" : text(r[i]));
 
     const name = cleanName(cell(at.name));
@@ -180,32 +186,32 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
 
     if (at.code !== -1 && cell(at.code)) {
       const code = cleanCode(cell(at.code));
-      if (!CODE_PATTERN.test(code)) return fail("Code can only have letters, numbers, - and _ (up to 30).");
+      if (!CODE_PATTERN.test(code)) return fail("Code can only have letters, numbers, - and _ (up to 30).", at.code);
       const other = codes.get(code);
-      if (other) return fail(`Code ${code} is also on row ${other}.`);
+      if (other) return fail(`Code ${code} is also on row ${other}.`, at.code);
       codes.set(code, rowNo);
       entry.code = code;
     }
     if (at.locality !== -1 && cell(at.locality)) {
       const locality = parseLocality(cell(at.locality));
-      if (!locality) return fail("Write BC (Base City) or OBC (Out of Base City).");
+      if (!locality) return fail("Write BC (Base City) or OBC (Out of Base City).", at.locality);
       entry.locality = locality;
     }
     if (at.district !== -1 && cell(at.district)) {
       const district = cleanName(cell(at.district));
-      if (district.length > 100) return fail("District is longer than 100 letters.");
+      if (district.length > 100) return fail("District is longer than 100 letters.", at.district);
       entry.district = district;
     }
     if (at.active !== -1 && cell(at.active)) {
       const active = parseActive(cell(at.active));
-      if (active == null) return fail("Active must be Yes or No.");
+      if (active == null) return fail("Active must be Yes or No.", at.active);
       entry.active = active;
     }
 
     for (const x of extraAt) {
       const v = cell(x.at).replace(/\s+/g, " ");
       if (!v) continue;
-      if (v.length > x.max) return fail(`${x.label} is longer than ${x.max} letters.`);
+      if (v.length > x.max) return fail(`${x.label} is longer than ${x.max} letters.`, x.at);
       (entry.extra ??= {})[x.field] = v;
     }
 
@@ -251,7 +257,7 @@ export function parseMasterWorkbook(file: Buffer): { sheets: Record<MasterKind, 
     const first = sheet["!ref"] ? xlsx.utils.decode_range(sheet["!ref"]).s.r + 1 : 1;
     // Formatted text, not raw values: a code typed as 088 stays "088" when the cell is text.
     const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "", blankrows: true });
-    sheets[kind] = parseMasterSheet(kind, rows, first);
+    sheets[kind] = { ...parseMasterSheet(kind, rows, first), tab: sheetName };
   }
   if (!Object.values(sheets).some((s) => s.found)) {
     return { sheets, fileError: "This file has no Clients, Media or Locations sheet. Download the template and use that." };

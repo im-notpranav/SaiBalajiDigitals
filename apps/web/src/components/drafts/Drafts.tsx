@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { cancelDraft, changeDraft, createDraft, fetchDraft, fetchDrafts, type DraftGap, type DraftView, type UploadDraft } from "@/api/drafts";
 import { MASTER_KIND_LABELS, type MissingName } from "@/api/nameRequests";
 import { ClientName } from "@/components/common/ClientName";
+import { UnfinishedUploads } from "@/components/uploads/UnfinishedUploads";
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -246,6 +247,7 @@ export function DraftsPage({ admin }: { admin?: boolean }) {
   );
   return (
     <>
+      <UnfinishedUploads />
       <ViewTabs label="Drafts" views={VIEWS} value={view} counts={data?.counts} onChange={setView} className="mb-4" />
       {isLoading ? (
         <LoadingState label="Loading drafts…" />

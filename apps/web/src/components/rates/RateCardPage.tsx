@@ -49,6 +49,9 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AutoCreateBox } from "@/components/drafts/Drafts";
+import { FixThis } from "@/components/uploads/FixThis";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
 import {
   LiveChanges,
@@ -111,6 +114,12 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<RateCard | null>(null);
   const [uploading, setUploading] = useState(false);
+  // An upload opened from Drafts shows its dialog by itself.
+  const savedFix = useSavedFix("RATES");
+  useEffect(() => {
+    if (savedFix) setUploading(true);
+  }, [savedFix]);
+  const [doneFix, setDoneFix] = useState(0);
   const isAdmin = mode === "admin";
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -413,7 +422,16 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         <RateDialog isAdmin rate={editing} onClose={() => setEditing(null)} onSaved={refresh} />
       )}
       {uploading && (
-        <UploadDialog isAdmin={isAdmin} onClose={() => setUploading(false)} onSaved={refresh} />
+        <UploadDialog
+          isAdmin={isAdmin}
+          saved={savedFix && savedFix.id !== doneFix ? savedFix : null}
+          onClose={() => {
+            // Opened once from the address; the Upload button then starts afresh.
+            setDoneFix(savedFix?.id ?? 0);
+            setUploading(false);
+          }}
+          onSaved={refresh}
+        />
       )}
     </>
   );
@@ -669,25 +687,51 @@ function RateClientPicker({
 
 function UploadDialog({
   isAdmin,
+  saved,
   onClose,
   onSaved,
 }: {
   isAdmin: boolean;
+  /** One from Drafts, to finish. */
+  saved: FullUploadFix | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const fix = useSheetFix("RATES");
   const [result, setResult] = useState<RateImportResult | null>(null);
   const [auto, setAuto] = useState(true);
+  const short = useShortClient();
   const run = useMutation({
-    mutationFn: (v: { file: File; preview: boolean }) => importRateCards(v.file, v.preview, auto),
-    onSuccess: (r) => {
-      setResult(r);
+    /** `from`: a new file, one from Drafts, or null for the open sheet as corrected. */
+    mutationFn: async (v: { from: File | FullUploadFix | null; preview: boolean }) => {
+      if (!v.from && fix.isEmpty(1)) return null;
+      const file = !v.from ? await fix.toFile() : v.from instanceof File ? await fix.open(v.from, (all) => all.slice(0, 1)) : await fix.resume(v.from);
+      return importRateCards(file, v.preview, auto);
+    },
+    onSuccess: (r): void => {
+      // Every row was removed or saved.
+      if (!r) {
+        void fix.finish();
+        return onClose();
+      }
+      if (!r.applied) {
+        setResult(r);
+        fix.checked(r.wrong_rows);
+        return;
+      }
       if (r.applied) {
         onSaved();
+        const done = new Set([...r.clients, ...r.held].map((c) => c.client.trim().toLowerCase()));
+        fix.clearRows((row, n) => n > 1 && done.has(String(row[r.client_col] ?? "").trim().toLowerCase()));
         if (r.drafts.length) toast.success(`${r.drafts.length} rate card${r.drafts.length === 1 ? "" : "s"} saved as a draft`, { description: "Request the new names on the Drafts page." });
-        if (r.added === 0) return onClose();
+        // The clients with a row still to fix stay here; with none left the dialog closes.
+        const next = (): void => {
+          if (r.wrong_rows > 0) return run.mutate({ from: null, preview: true });
+          void fix.finish();
+          onClose();
+        };
+        if (r.added === 0) return next();
         if (r.waiting)
           toast.success("Sent to the admin", {
             description: `${r.wait_count} of ${r.added} rate${r.added === 1 ? "" : "s"} wait for approval. The rest are live.`,
@@ -696,14 +740,28 @@ function UploadDialog({
           toast.success("Rate card replaced", {
             description: `${r.added} rate${r.added === 1 ? "" : "s"} live, ${r.replaced} old kept as history.`,
           });
-        onClose();
+        next();
       }
     },
-    onError: (e) => toast.error("Upload failed", { description: friendlyError(e) }),
+    onError: (e, v) => {
+      if (v.from instanceof File) {
+        void fix.finish();
+        setResult(null);
+      }
+      toast.error("Upload failed", { description: friendlyError(e) });
+    },
   });
+  const resumed = useRef(0);
+  useEffect(() => {
+    if (!saved || resumed.current === saved.id) return;
+    resumed.current = saved.id;
+    run.mutate({ from: saved, preview: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+  const file = fix.sheets ? fix.fileName : "";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Upload a new rate card</DialogTitle>
           <DialogDescription>
@@ -732,27 +790,39 @@ function UploadDialog({
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
-              setFile(f);
+              e.target.value = "";
+              if (!f) return;
               setResult(null);
-              if (f) run.mutate({ file: f, preview: true });
+              run.mutate({ from: f, preview: true });
             }}
           />
           <Button size="sm" onClick={() => fileRef.current?.click()} disabled={run.isPending}>
             <Upload className="mr-1.5 h-4 w-4" /> {file ? "Pick another file" : "Pick the file"}
           </Button>
-          {file && <span className="truncate text-xs text-muted-foreground">{file.name}</span>}
+          {file && <span className="truncate text-xs text-muted-foreground">{file}</span>}
           {run.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
         {result && !result.applied && (
           <div className="space-y-2 text-sm">
+            <FixThis
+              fix={fix}
+              problems={result.errors}
+              wrongRows={result.wrong_rows}
+              onCheck={() => run.mutate({ from: null, preview: true })}
+              checking={run.isPending}
+              blocks={
+                result.blocks_all ? (
+                  "A row with no client could belong to any card, so nothing can be submitted until it is right."
+                ) : (
+                  <>
+                    <strong>{result.blocked_clients.map(short).join(", ")}</strong> cannot be submitted until {result.wrong_rows === 1 ? "this row is" : "these rows are"} right.
+                    {result.clients.length + result.held.length > 0 && " The other clients below can."}
+                  </>
+                )
+              }
+            />
             <p>
               <strong>{result.row_count}</strong> row{result.row_count === 1 ? "" : "s"} ready
-              {result.error_count > 0 && (
-                <span className="text-destructive">
-                  , {result.error_count} with problems. Fix them and pick the file again: nothing is
-                  saved while a row has a problem.
-                </span>
-              )}
             </p>
             {result.clients.length > 0 && (
               <ul className="rounded-lg border bg-muted/40 p-2 text-xs">
@@ -788,15 +858,6 @@ function UploadDialog({
                 ))}
               </ul>
             )}
-            {result.errors.length > 0 && (
-              <ul className="max-h-40 overflow-y-auto rounded-lg border bg-destructive/5 p-2 text-xs">
-                {result.errors.map((e) => (
-                  <li key={e.row}>
-                    Row {e.row}: {e.message}
-                  </li>
-                ))}
-              </ul>
-            )}
             {result.rows.length > 0 && (
               <ul className="max-h-48 overflow-y-auto rounded-lg border p-2 text-xs tabular-nums">
                 {result.rows.map((r) => (
@@ -814,9 +875,9 @@ function UploadDialog({
           </Button>
           <Button
             disabled={
-              !file || !result || (result.row_count === 0 && result.held.length === 0) || result.error_count > 0 || run.isPending
+              !file || !result || (result.row_count === 0 && result.held.length === 0) || run.isPending
             }
-            onClick={() => file && run.mutate({ file, preview: false })}
+            onClick={() => run.mutate({ from: null, preview: false })}
           >
             {result && result.row_count === 0 && result.held.length > 0
               ? "Save as draft"

@@ -1,3 +1,4 @@
+import { uploadSubmitted } from "@/components/uploads/useSheetFix";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Upload } from "lucide-react";
@@ -31,6 +32,7 @@ function NewOrder() {
     setSaving(true);
     try {
       const res = await createOrder(payload);
+      uploadSubmitted("ORDER_FORM");
       toast.success(`Order ${res.order.order_no} created`, { description: "Order was saved successfully." });
       navigate({ to: "/employee/orders" });
     } catch (err: any) {
@@ -47,6 +49,7 @@ function NewOrder() {
     setSaving(true);
     try {
       await saveFormDraft(waiting!.payload, auto);
+      uploadSubmitted("ORDER_FORM");
       toast.success("Saved as a draft");
       navigate({ to: "/employee/drafts" });
     } catch (err) {

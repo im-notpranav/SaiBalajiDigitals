@@ -178,7 +178,11 @@ export const markQuotationConverted = (id: number, order_id: number, item_ids: n
   });
 
 export async function importQuotationLines(file: File) {
-  const res = await apiClient.post<{ lines: UploadedLine[]; problems: string[] }>(
+  const res = await apiClient.post<{
+    lines: UploadedLine[];
+    problems: string[];
+    errors?: { row: number; message: string; col?: number }[];
+  }>(
     "/quotations/import-lines",
     file,
     { headers: { "Content-Type": "application/octet-stream" } },

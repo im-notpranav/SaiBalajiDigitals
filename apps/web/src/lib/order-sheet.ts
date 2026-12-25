@@ -5,11 +5,14 @@
  * A chain puts the same name in several places, so the name alone does not identify a
  * store — "MG Road, Bengaluru" and "MG Road, Pune" are two stores, not a contradiction.
  *
- * Pure functions — no React, no form types. It takes what `xlsx.utils.sheet_to_json`
- * produces and hands back stores plus human-readable errors.
+ * Pure functions — no React, no form types. It takes the sheet's rows of cells, from Excel's row
+ * 1, and hands back stores plus the wrong rows, each with the cell to correct.
  */
+import type { Cell } from "./sheet-grid";
 
 export interface ParsedItem {
+  /** Excel's number of its row. */
+  row: number;
   media: string;
   /** Text, not a number: the form's Line fields are strings so partial decimals survive. */
   width_inches: string;
@@ -27,7 +30,11 @@ export interface ParsedStore {
 
 export interface SheetParseResult {
   stores: ParsedStore[];
-  errors: string[];
+  errors: { row: number; message: string; col?: number }[];
+  /** The row the headings are on. */
+  headerRow: number;
+  /** The whole file cannot be taken. */
+  fileError?: string;
   /** False when the sheet has no Store Name column — an old five-column file. */
   hadStoreColumn: boolean;
   /** Each different Client Name on the sheet, in the first spelling seen. */
@@ -50,6 +57,9 @@ const H: Record<string, string[]> = {
   rate: ["Rate", "Rate (per Sq.Ft.)", "rate", "RATE"],
 };
 
+/** Where a row keeps its Excel number, apart from its headings. */
+const ROW = Symbol("row");
+
 const cell = (row: any, keys: string[]) => {
   for (const k of keys) if (row[k] !== undefined && String(row[k]).trim() !== "") return row[k];
   return "";
@@ -64,15 +74,21 @@ interface StoreDraft {
   po_number: string;
   poRow: number;
   items: ParsedItem[];
-  firstRow: number;
 }
 
-export function parseOrderSheet(input: any[]): SheetParseResult {
-  const errors: string[] = [];
+export function parseOrderSheet(cells: Cell[][]): SheetParseResult {
+  const errors: SheetParseResult["errors"] = [];
+  const isHead = (v: Cell, keys: string[]) => keys.includes(String(v ?? "").trim());
+  const headAt = Math.max(0, cells.slice(0, 10).findIndex((r) => r.some((v) => isHead(v, H.media!) || isHead(v, H.store!))));
+  const heads = cells[headAt] ?? [];
+  const input = cells.slice(headAt + 1).map((r, i): any => ({ ...Object.fromEntries(heads.map((h, c) => [String(h ?? "").trim(), r[c] ?? ""])), [ROW]: headAt + i + 2 }));
+  const wrong = (row: number, message: string, keys?: string[]) => {
+    const col = keys ? heads.findIndex((h) => isHead(h, keys)) : -1;
+    errors.push({ row, message, ...(col >= 0 ? { col } : {}) });
+  };
 
   // The company's sheet pads some headings with spaces, and keeps formulas on its unused rows.
   const rows = input
-    .map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.trim(), v])))
     .filter((r) => [H.store, H.location, H.media].some((keys) => String(cell(r, keys)).trim() !== ""));
 
   const hadStoreColumn = rows.some((r) => String(cell(r, H.store)).trim() !== "");
@@ -83,11 +99,9 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
     if (client && !clients.has(client.toLowerCase())) clients.set(client.toLowerCase(), client);
   }
 
-  let data = rows;
-  if (rows.length > MAX_ROWS) {
-    errors.push(`This file has ${rows.length} rows. Only the first ${MAX_ROWS} are read — split it into smaller files.`);
-    data = rows.slice(0, MAX_ROWS);
-  }
+  const refuse = (fileError: string): SheetParseResult => ({ stores: [], errors: [], headerRow: headAt + 1, fileError, hadStoreColumn, clients: [] });
+  if (rows.length === 0) return refuse("The sheet is empty. Enter the rows on the first sheet.");
+  if (rows.length > MAX_ROWS) return refuse(`This file has ${rows.length} rows. The most it can take is ${MAX_ROWS}, so split it.`);
 
   // Insertion-ordered, so stores come out in the order they appear in the sheet.
   const drafts = new Map<string, StoreDraft>();
@@ -98,8 +112,8 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
    */
   const lastLocationForName = new Map<string, string>();
 
-  data.forEach((row, idx) => {
-    const rowNum = idx + 2; // the header occupies row 1
+  rows.forEach((row) => {
+    const rowNum: number = row[ROW];
     const storeName = String(cell(row, H.store)).trim();
     const media = String(cell(row, H.media)).trim();
     const location = String(cell(row, H.location)).trim();
@@ -112,7 +126,7 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
     // A sheet that names stores must name one on every row: a blank is a mistake,
     // never "same as the row above".
     if (hadStoreColumn && !storeName) {
-      errors.push(`Row ${rowNum}: Missing Store Name`);
+      wrong(rowNum, "Missing Store Name.", H.store);
       return;
     }
 
@@ -124,7 +138,7 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
 
     // Without a location there is no store to file this row under.
     if (hadStoreColumn && !effectiveLocation) {
-      errors.push(`Row ${rowNum}: store '${storeName}' needs a Location.`);
+      wrong(rowNum, `Store '${storeName}' needs a Location.`, H.location);
       return;
     }
 
@@ -136,7 +150,6 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
         location: effectiveLocation,
         po_number: "", poRow: rowNum,
         items: [],
-        firstRow: rowNum,
       };
       drafts.set(key, draft);
     }
@@ -148,20 +161,23 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
         draft.po_number = storePo;
         draft.poRow = rowNum;
       } else if (draft.po_number !== storePo) {
-        errors.push(`Row ${rowNum}: Store PO Number '${storePo}' conflicts with '${draft.po_number}' used on row ${draft.poRow} for '${draft.store_name}, ${draft.location}'.`);
+        wrong(rowNum, `Store PO Number '${storePo}' conflicts with '${draft.po_number}' used on row ${draft.poRow} for '${draft.store_name}, ${draft.location}'.`, H.storePo);
+        return;
       }
     }
 
     // A row that fails validation is skipped; its store still exists if other rows
     // in the group are good.
-    if (!media) { errors.push(`Row ${rowNum}: Missing Media`); return; }
-    if (!Number.isFinite(w) || w <= 0) { errors.push(`Row ${rowNum}: Invalid Width`); return; }
-    if (!Number.isFinite(h) || h <= 0) { errors.push(`Row ${rowNum}: Invalid Height`); return; }
-    if (!Number.isFinite(q) || q <= 0) { errors.push(`Row ${rowNum}: Invalid Qty`); return; }
-    if (!Number.isInteger(q)) { errors.push(`Row ${rowNum}: Qty must be a whole number`); return; }
-    if (!Number.isFinite(r) || r <= 0) { errors.push(`Row ${rowNum}: Invalid Rate`); return; }
+    const before = errors.length;
+    if (!media) wrong(rowNum, "Missing Media.", H.media);
+    if (!Number.isFinite(w) || w <= 0) wrong(rowNum, "Width must be a number above 0.", H.width);
+    if (!Number.isFinite(h) || h <= 0) wrong(rowNum, "Height must be a number above 0.", H.height);
+    if (!Number.isInteger(q) || q <= 0) wrong(rowNum, "Qty must be a whole number above 0.", H.qty);
+    if (!Number.isFinite(r) || r <= 0) wrong(rowNum, "Rate must be a number above 0.", H.rate);
+    if (errors.length > before) return;
 
     draft.items.push({
+      row: rowNum,
       media,
       width_inches: String(w),
       height_inches: String(h),
@@ -170,11 +186,9 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
     });
   });
 
-  const drafted = [...drafts.values()];
-
-  if (drafted.length > MAX_STORES) {
-    errors.push(`Row ${drafted[MAX_STORES]!.firstRow}: this file has ${drafted.length} stores. An order can hold at most ${MAX_STORES}.`);
-  }
+  // A store with only wrong rows comes in once one of them is right.
+  if (drafts.size > MAX_STORES) return refuse(`This file has ${drafts.size} stores. An order can hold at most ${MAX_STORES}.`);
+  const drafted = [...drafts.values()].filter((d) => d.items.length > 0);
 
   return {
     stores: drafted.map((d) => ({
@@ -184,6 +198,7 @@ export function parseOrderSheet(input: any[]): SheetParseResult {
       items: d.items,
     })),
     errors,
+    headerRow: headAt + 1,
     hadStoreColumn,
     clients: [...clients.values()],
   };

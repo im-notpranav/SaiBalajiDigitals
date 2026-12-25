@@ -263,9 +263,9 @@ function JobStatusChanger({ job }: { job: WorkJob }) {
 }
 
 /** "Abdul (P), Afzal (H), Umar (D)" — compact team line for tables. A job may have no team yet. */
-export function teamLine(members: WorkJob["members"]): string {
-  if (members.length === 0) return "No team yet";
-  return members.map((m) => `${m.name} (${m.slot_role[0]})`).join(", ");
+export function teamLine(job: Pick<WorkJob, "members" | "sub_vendor">): string {
+  const vendor = job.sub_vendor ? [`${job.sub_vendor.name} (sub vendor, ${job.sub_vendor.phone})`] : [];
+  return [...vendor, ...job.members.map((m) => `${m.name} (${m.slot_role[0]})`)].join(", ") || "No team yet";
 }
 
 /** "Ravi", "Ravi +2", or "" — any number of people in the space of one name, for grid boxes. */

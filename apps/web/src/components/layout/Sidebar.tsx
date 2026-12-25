@@ -55,6 +55,8 @@ import {
   ScanSearch,
   KeyRound,
   Fuel,
+  CheckCircle2,
+  Building2,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
@@ -93,6 +95,7 @@ const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) 
 /** The same order as the CSM's menu: orders, lump-sum, recce, quotations, then the rest. */
 const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
+  { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
   { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
   { to: "/admin/recces", label: "Recce & Details", icon: ScanSearch },
   { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
@@ -110,6 +113,7 @@ const MONEY_MODULE = inGroup("Money", [
   { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
   { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
   { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
+  { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
   { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
 ]);
 
@@ -148,6 +152,7 @@ const WORK_ALLOCATION: NavItem[] = (
 
 const FIELD_NAV: NavItem[] = [
   { to: "/field/dashboard", label: "My Work", icon: ClipboardList },
+  { to: "/field/completed", label: "Completed", icon: CheckCircle2 },
   { to: "/field/grid", label: "Weekly Grid", icon: CalendarRange },
   { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
   { to: "/field/attendance", label: "Attendance", icon: Clock },
@@ -209,6 +214,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/recces", label: "Recce & Details", icon: ScanSearch },
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/employee/drafts", label: "Drafts", icon: FileClock },
+    { to: "/employee/completed", label: "Completed", icon: CheckCircle2 },
+    { to: "/employee/clients", label: "My Clients", icon: Building2 },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
     // One order on another CSM's client, with their approval (2026-12-20).
     { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
@@ -234,6 +241,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/production/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { to: "/production/orders", label: "My Orders", icon: ClipboardList },
     { to: "/production/queue", label: "My Queue", icon: Workflow },
+    { to: "/production/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/production/report", label: "My Report", icon: FileBarChart2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/production/notifications", label: "Notifications", icon: Bell },
@@ -247,6 +255,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/accountant/bills", label: "Receivables", icon: Wallet },
     { to: "/accountant/payments", label: "Payment Update", icon: IndianRupee },
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
+    { to: "/accountant/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/accountant/notifications", label: "Notifications", icon: Bell },
@@ -255,6 +264,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   PRODUCTION_MANAGER: [
     { to: "/prod-manager/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { to: "/prod-manager/assign", label: "Assign Work", icon: Workflow },
+    { to: "/prod-manager/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/prod-manager/machines", label: "Machines", icon: Cog },
     { to: "/prod-manager/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
@@ -269,6 +279,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/requests/to-close", label: "To Close", icon: Lock },
     { to: "/cost-control/requests/overdue", label: "Overdue", icon: AlarmClock },
     { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
+    { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
     { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
@@ -282,6 +293,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   DESIGNER: [
     { to: "/designer/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { to: "/designer/orders", label: "Orders", icon: Boxes },
+    { to: "/designer/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/designer/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
@@ -301,6 +313,8 @@ const NAV: Record<UserRole, NavItem[]> = {
   OPERATION_MANAGER: [
     { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
     { to: "/admin/orders", label: "Orders", icon: Boxes },
+    { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
+    { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
     // Attendance is Cost Control's, the Admin's and the Operations Head's.
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/attendance"),
     { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },

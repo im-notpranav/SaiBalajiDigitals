@@ -1,12 +1,12 @@
 /**
  * The order-number rule, as the API checks it (validateCustomOrderNo in
  * apps/api/src/utils/order-sequence.ts): ORD, this financial year's code, then four digits from
- * 0001 to 9999 — e.g. ORD260001. Same messages, so the box and the server never disagree in
+ * 0021 to 9999 — e.g. ORD260123. Same messages, so the box and the server never disagree in
  * words. Change both together.
  */
 
-/** 0001–0012 of each year are kept for typing by hand; the series itself starts at 0013. */
-export const RESERVED_NUMBERS = 12;
+/** 0001–0020 of each year are the general expense numbers; the series itself starts at 0021. */
+export const RESERVED_NUMBERS = 20;
 
 export type OrderNoCheck = { ok: true; order_no: string; number: number } | { ok: false; error: string };
 
@@ -27,5 +27,7 @@ export function checkOrderNo(raw: string, yy: string = currentYearCode()): Order
   if (match[1] !== yy) return { ok: false, error: `This financial year's numbers start ORD${yy}, like ORD${yy}0123.` };
   const number = parseInt(match[2]!, 10);
   if (number < 1) return { ok: false, error: "The last 4 digits run from 0001 to 9999." };
+  if (number <= RESERVED_NUMBERS)
+    return { ok: false, error: `ORD${yy}0001 to ORD${yy}${String(RESERVED_NUMBERS).padStart(4, "0")} are kept for general expenses.` };
   return { ok: true, order_no, number };
 }

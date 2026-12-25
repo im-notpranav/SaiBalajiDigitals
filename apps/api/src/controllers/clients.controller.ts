@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { clientsOpenTo, ownersOf } from "../utils/client-owner";
+import { notifyRole } from "../services/notifications.service";
+import { refreshDrafts } from "../services/upload-drafts";
 import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
@@ -37,6 +39,88 @@ export const searchClients = async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error("Error searching clients:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** Everything open on a client that stops its CSM archiving it: orders not closed, bills not paid. */
+async function openWorkOf(name: string) {
+  const mine = { client_name: { equals: name, mode: "insensitive" as const } };
+  const [orders, bills] = await Promise.all([
+    prisma.order.count({ where: { ...mine, status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null } }),
+    prisma.invoice.count({ where: { payment_received_at: null, order: { ...mine, status: { not: "Completed" } } } }),
+  ]);
+  return { orders, bills };
+}
+
+/** GET /api/clients/mine — a CSM's own clients, archived ones too, with what is still open on each. */
+export const myClients = async (req: Request, res: Response) => {
+  try {
+    const clients = await prisma.client.findMany({
+      where: { csm_user_id: req.user!.id },
+      select: { id: true, name: true, short_name: true, contact_person: true, contact_number: true, is_active: true },
+      orderBy: { name: "asc" },
+    });
+    const names = new Set(clients.map((c) => c.name.toLowerCase()));
+    const [orders, bills] = await Promise.all([
+      prisma.order.groupBy({ by: ["client_name"], where: { status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null }, _count: { _all: true } }),
+      prisma.invoice.findMany({ where: { payment_received_at: null, order: { status: { not: "Completed" } } }, select: { order: { select: { client_name: true } } } }),
+    ]);
+    const openOrders = new Map<string, number>();
+    const unpaid = new Map<string, number>();
+    const add = (m: Map<string, number>, name: string, n: number) => {
+      const key = name.toLowerCase();
+      if (names.has(key)) m.set(key, (m.get(key) ?? 0) + n);
+    };
+    for (const o of orders) add(openOrders, o.client_name, o._count._all);
+    for (const b of bills) add(unpaid, b.order.client_name, 1);
+    return res.status(200).json({
+      clients: clients.map((c) => ({ ...c, open_orders: openOrders.get(c.name.toLowerCase()) ?? 0, unpaid_bills: unpaid.get(c.name.toLowerCase()) ?? 0 })),
+    });
+  } catch (error) {
+    console.error("Error listing a CSM's clients:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * PUT /api/clients/:id/archived {archived} — a CSM archives or restores their own client (owner,
+ * 2026-12-25). It takes effect at once and the admins are told. Refused while anything is open on it.
+ */
+export const setClientArchived = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const archived = (req.body as { archived?: unknown } | null)?.archived;
+    if (!Number.isInteger(id) || typeof archived !== "boolean") return res.status(400).json({ message: "Pick a client." });
+    const user = req.user!;
+    const client = await prisma.client.findFirst({ where: { id, csm_user_id: user.id }, select: { id: true, name: true, is_active: true } });
+    if (!client) return res.status(404).json({ message: "That is not one of your clients." });
+    if (client.is_active !== archived) return res.status(200).json({ ok: true });
+    if (archived) {
+      const { orders, bills } = await openWorkOf(client.name);
+      const open = [orders && `${orders} open ${orders === 1 ? "order" : "orders"}`, bills && `${bills} unpaid ${bills === 1 ? "bill" : "bills"}`].filter(Boolean);
+      if (open.length) return res.status(409).json({ message: `${client.name} still has ${open.join(" and ")}. Close them first.` });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      await tx.client.update({ where: { id }, data: { is_active: !archived } });
+      await tx.auditLog.create({
+        data: {
+          table_name: "Client",
+          record_id: id,
+          action: archived ? "ARCHIVE" : "RESTORE",
+          changed_by: user.id,
+          user_name: user.username,
+          old_data: { name: client.name, is_active: client.is_active },
+          new_data: { name: client.name, is_active: !archived },
+        },
+      });
+    });
+    await refreshDrafts();
+    await notifyRole("ADMIN", `Client ${archived ? "archived" : "restored"}: ${client.name}`, `${user.name} ${archived ? "archived this client. It is no longer offered on new orders." : "restored this client."}`, "info").catch(() => {});
+    return res.status(200).json({ ok: true });
+  } catch (error) {
+    console.error("Error archiving a client:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

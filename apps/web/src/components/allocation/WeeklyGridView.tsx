@@ -347,8 +347,12 @@ export function WeeklyGridView({ mode }: { mode: AllocationMode }) {
 
 /** Per day: how many jobs run, how many people are booked or on leave, and any clashes. */
 function daySummaries(data: WeeklyGrid, rows: WeeklyGrid["rows"]) {
-  return data.dates.map((_, i) => {
+  return data.dates.map((day, i) => {
     const jobs = new Set<number>();
+    // A job with none of our own people on it, such as a sub vendor's, is in no one's row.
+    if (rows.length === data.rows.length) {
+      for (const [id, j] of Object.entries(data.jobs)) if (j.start_date <= day && j.end_date >= day) jobs.add(Number(id));
+    }
     let booked = 0;
     let clashes = 0;
     let leave = 0;
@@ -496,13 +500,15 @@ function DateCalendar({
 }
 
 /** [{ label: "Pasters", names: ["Abdul", "Ravi"] }, { label: "Driver", … }] */
-function teamByRole(members: WorkJob["members"]) {
-  return ROLES.flatMap((r) => {
+function teamByRole({ members, sub_vendor }: Pick<WorkJob, "members" | "sub_vendor">) {
+  const vendor = sub_vendor ? [{ role: "VENDOR", label: "Sub vendor", names: [`${sub_vendor.name}, ${sub_vendor.phone}`] }] : [];
+  const own = ROLES.flatMap((r) => {
     const names = members.filter((m) => m.slot_role === r).map((m) => m.name);
     return names.length
       ? [{ role: r, label: `${FIELD_ROLE_LABELS[r]}${names.length > 1 ? "s" : ""}`, names }]
       : [];
   });
+  return [...vendor, ...own];
 }
 
 /** The day panel's jobs: managers read the jobs list, a CSM the board (shared with his board page). */
@@ -603,7 +609,7 @@ function DayPanel({
           )}
         >
           {jobs.map((j) => {
-            const team = teamByRole(j.members);
+            const team = teamByRole(j);
             return (
               <li key={j.id} className="grid min-w-0 content-start gap-2 rounded-xl border p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">

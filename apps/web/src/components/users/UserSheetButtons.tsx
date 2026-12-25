@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -7,6 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { apiClient, apiDownload } from "@/api/client";
+import { FixThis, type RowProblem } from "@/components/uploads/FixThis";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +32,10 @@ interface ImportResult {
   add: number;
   update: number;
   unchanged: number;
+  /** One for each wrong row. */
   error_count: number;
+  errors: RowProblem[];
+  header_row: number;
   rows: ImportRow[];
 }
 
@@ -49,25 +55,48 @@ const ACTION_STYLE: Record<ImportRow["action"], string> = {
 export function UserSheetButtons() {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
-  const [onlySkipped, setOnlySkipped] = useState(false);
+  // Read as text, so an employee code typed as 088 stays 088.
+  const fix = useSheetFix("STAFF", { text: true });
+  const savedFix = useSavedFix("STAFF");
 
   const run = useMutation({
-    mutationFn: (v: { file: File; preview: boolean }) => sendSheet(v.file, v.preview),
-    onSuccess: (res) => {
-      if (res.applied) {
-        toast.success(`${res.add} added, ${res.update} updated`, res.error_count ? { description: `${res.error_count} rows skipped.` } : undefined);
-        qc.invalidateQueries({ queryKey: ["users"] });
-        setFile(null);
-        setResult(null);
-      } else {
-        setOnlySkipped(false);
-        setResult(res);
-      }
+    /** `from`: a new file, one from Drafts, or null for the open sheet as corrected. */
+    mutationFn: async (v: { from: File | FullUploadFix | null; preview: boolean }) => {
+      if (!v.from && fix.isEmpty(result?.header_row ?? 1)) return null;
+      const file = !v.from ? await fix.toFile() : v.from instanceof File ? await fix.open(v.from, (all) => all.slice(0, 1)) : await fix.resume(v.from);
+      return sendSheet(file, v.preview);
     },
-    onError: (err) => toast.error(friendlyError(err, "Could not read the sheet")),
+    onSuccess: (res) => {
+      if (res && !res.applied) {
+        setResult(res);
+        fix.checked(res.error_count);
+        return;
+      }
+      if (res) {
+        toast.success(`${res.add} added, ${res.update} updated`);
+        qc.invalidateQueries({ queryKey: ["users"] });
+      }
+      void fix.finish();
+      setResult(null);
+    },
+    onError: (err, v) => {
+      if (v.from instanceof File) void fix.finish();
+      toast.error(friendlyError(err, "Could not read the sheet"));
+    },
   });
+  const resumed = useRef(0);
+  useEffect(() => {
+    if (!savedFix || resumed.current === savedFix.id) return;
+    resumed.current = savedFix.id;
+    run.mutate({ from: savedFix, preview: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedFix]);
+  /** With rows still wrong, the sheet stays in Drafts. */
+  const close = () => {
+    fix.close();
+    setResult(null);
+  };
 
   const download = (path: string) => apiDownload(path).catch((err) => toast.error(friendlyError(err, "Could not download")));
 
@@ -81,9 +110,7 @@ export function UserSheetButtons() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
-          if (!f) return;
-          setFile(f);
-          run.mutate({ file: f, preview: true });
+          if (f) run.mutate({ from: f, preview: true });
         }}
       />
       <DropdownMenu>
@@ -106,29 +133,32 @@ export function UserSheetButtons() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={!!result} onOpenChange={(o) => !o && !run.isPending && setResult(null)}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <Dialog open={!!result} onOpenChange={(o) => !o && !run.isPending && close()}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Check the sheet</DialogTitle>
             <DialogDescription>
-              {file && <span className="font-medium text-foreground">{file.name}. </span>}
+              {fix.fileName && <span className="font-medium text-foreground">{fix.fileName}. </span>}
               Nothing is saved yet. A user name already in the app is updated; its password changes only where the Password cell is filled.
             </DialogDescription>
           </DialogHeader>
           {result && (
             <div className="grid gap-3">
+              <FixThis
+                fix={fix}
+                problems={result.errors}
+                wrongRows={result.error_count}
+                headerRow={result.header_row}
+                onCheck={() => run.mutate({ from: null, preview: true })}
+                checking={run.isPending}
+                blocks="Nobody is saved until every row here is right."
+              />
               <div className="flex flex-wrap gap-2 text-sm">
                 <Badge className="bg-success/15 text-success hover:bg-success/15">{result.add} new</Badge>
                 <Badge className="bg-primary/10 text-primary hover:bg-primary/10">{result.update} updated</Badge>
                 <Badge variant="secondary">{result.unchanged} unchanged</Badge>
-                {result.error_count > 0 && <Badge className="bg-destructive/10 text-destructive hover:bg-destructive/10">{result.error_count} skipped</Badge>}
-                {result.error_count > 0 && (
-                  <button type="button" onClick={() => setOnlySkipped((v) => !v)} className="ml-auto text-xs font-medium text-primary hover:underline">
-                    {onlySkipped ? "Show every row" : "Show only skipped rows"}
-                  </button>
-                )}
               </div>
-              {result.rows.length > 0 && (
+              {result.rows.some((r) => r.action !== "error") && (
                 <div className="max-h-[50dvh] overflow-y-auto rounded-lg border">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
@@ -139,10 +169,8 @@ export function UserSheetButtons() {
                       </tr>
                     </thead>
                     <tbody>
-                      {[...result.rows]
-                        .filter((r) => !onlySkipped || r.action === "error")
-                        // Skipped rows first: those are the ones to fix in the sheet.
-                        .sort((a, b) => Number(b.action === "error") - Number(a.action === "error") || a.row - b.row)
+                      {result.rows
+                        .filter((r) => r.action !== "error")
                         .map((r) => (
                         <tr key={r.row} className="border-t">
                           <td className="px-2 py-1.5 tabular-nums text-muted-foreground">{r.row}</td>
@@ -152,7 +180,7 @@ export function UserSheetButtons() {
                           </td>
                           <td className="px-2 py-1.5">
                             <span className={cn("mr-1.5 rounded px-1.5 py-0.5 text-xs font-medium", ACTION_STYLE[r.action])}>
-                              {r.action === "add" ? "New" : r.action === "update" ? "Update" : "Skipped"}
+                              {r.action === "add" ? "New" : "Update"}
                             </span>
                             {r.detail}
                           </td>
@@ -165,8 +193,8 @@ export function UserSheetButtons() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setResult(null)} disabled={run.isPending}>Cancel</Button>
-            <Button disabled={!file || !result || result.add + result.update === 0 || run.isPending} onClick={() => file && run.mutate({ file, preview: false })}>
+            <Button variant="outline" onClick={close} disabled={run.isPending}>Cancel</Button>
+            <Button disabled={!result || result.error_count > 0 || result.add + result.update === 0 || run.isPending} onClick={() => run.mutate({ from: null, preview: false })}>
               {run.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save {result ? result.add + result.update : 0} people
             </Button>

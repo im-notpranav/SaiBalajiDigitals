@@ -118,7 +118,7 @@ Key: **W** = write, **R** = read, **own** = only own records, **–** = no acces
 
 | ID | Rule | Source |
 |---|---|---|
-| BR-01 | The order number is `ORD{YY}{NNNN}`. YY is the year the financial year (1 April – 31 March) started. Numbering restarts at 13 each FY, because 1–12 are reserved for manual use. | `order-sequence.ts` |
+| BR-01 | The order number is `ORD{YY}{NNNN}`. YY is the year the financial year (1 April – 31 March) started. Numbering restarts at 21 each FY, because 1–20 are reserved for general expenses. | `order-sequence.ts` |
 | BR-02 | Order status is **derived** from stores, items and invoices, never set by hand, except `Completed`, which only an Admin sets. | `order-derive.ts` |
 | BR-03 | A CSM may add line items only while the order is Active or Installed. Saved items cannot be edited or removed: flag them and add a corrected line. | orders controller |
 | BR-04 | Header fields stay editable until the order is settled. An Admin may always edit. | `order-status.ts` |

@@ -11,7 +11,7 @@ const fy26 = new Date("2026-11-15T06:00:00Z");
 
 describe("the order-number rule: ORD + this FY's code + 0001–9999", () => {
   it("accepts a good number and gives back its four-digit part", () => {
-    expect(validateCustomOrderNo("ORD260001", fy26)).toEqual({ ok: true, order_no: "ORD260001", number: 1 });
+    expect(validateCustomOrderNo("ORD260021", fy26)).toEqual({ ok: true, order_no: "ORD260021", number: 21 });
     expect(validateCustomOrderNo("ORD260123", fy26)).toEqual({ ok: true, order_no: "ORD260123", number: 123 });
   });
 
@@ -45,8 +45,8 @@ describe("the order-number rule: ORD + this FY's code + 0001–9999", () => {
     expect(validateCustomOrderNo("  ord260123 ", fy26)).toEqual({ ok: true, order_no: "ORD260123", number: 123 });
   });
 
-  it("allows the hand-typed reserved numbers 0001–0012", () => {
-    expect(validateCustomOrderNo("ORD260012", fy26).ok).toBe(true);
+  it("keeps 0001–0020 for general expenses", () => {
+    for (const kept of ["ORD260001", "ORD260012", "ORD260020"]) expect(validateCustomOrderNo(kept, fy26).ok, kept).toBe(false);
   });
 
   it("moves to the new code at midnight 1 April IST", () => {
@@ -66,7 +66,11 @@ describe("the minter never goes past ORD{YY}9999", () => {
   });
 
   it("gives the next free number, skipping ones already typed", async () => {
-    await expect(firstFreeNumber(dbWith(["ORD260014"]), "26", 13)).resolves.toEqual({ number: 15, order_no: "ORD260015" });
+    await expect(firstFreeNumber(dbWith(["ORD260024"]), "26", 23)).resolves.toEqual({ number: 25, order_no: "ORD260025" });
+  });
+
+  it("starts after the numbers kept for general expenses", async () => {
+    await expect(firstFreeNumber(dbWith([]), "26", 0)).resolves.toEqual({ number: 21, order_no: "ORD260021" });
   });
 
   it("can still issue 9999 itself", async () => {

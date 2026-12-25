@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -16,29 +16,46 @@ import {
   previewMasterImport,
   type ImportSheetSummary,
 } from "@/api/masterLibrary";
+import { FixThis } from "@/components/uploads/FixThis";
+import { useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { CountBubble } from "./shared";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
 /**
  * Import in two steps: pick the file and see what would change, then apply. The same file is
- * sent again on apply and checked afresh, so nothing saved depends on a stale preview.
+ * sent again on apply and checked afresh, so nothing saved depends on a stale preview. Nothing is
+ * saved while a row is wrong (owner, 2026-12-25). `saved` is one from Drafts, to finish.
  */
-export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ImportDialog({ open, saved, onClose: onClosed }: { open: boolean; saved: FullUploadFix | null; onClose: () => void }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [picked, setPicked] = useState(false);
   const [wasOpen, setWasOpen] = useState(false);
+  // Read as text, so a code typed as 088 stays 088.
+  const fix = useSheetFix("MASTERS", { text: true });
+  /** With rows still wrong, the file stays in Drafts. */
+  const onClose = () => {
+    fix.close();
+    onClosed();
+  };
 
-  const preview = useMutation({ mutationFn: (f: File) => previewMasterImport(f) });
+  const preview = useMutation({
+    /** A new file, one from Drafts, or null: the open one again, as corrected. */
+    mutationFn: async (from: File | FullUploadFix | null) =>
+      previewMasterImport(!from ? await fix.toFile() : from instanceof File ? await fix.open(from) : await fix.resume(from)),
+    onSuccess: ({ sheets: s }) => fix.checked(s.reduce((n, x) => n + x.error_count, 0)),
+  });
   const apply = useMutation({
-    mutationFn: (f: File) => applyMasterImport(f),
+    mutationFn: async () => applyMasterImport(await fix.toFile()),
     onSuccess: (res) => {
       const added = res.sheets.reduce((s, x) => s + x.add, 0);
       const updated = res.sheets.reduce((s, x) => s + x.update, 0);
       toast.success("Import done", { description: `${added} added, ${updated} updated.` });
       qc.invalidateQueries({ queryKey: masterKeys.all });
-      onClose();
+      void fix.finish();
+      onClosed();
     },
     onError: (err) => toast.error(errorText(err, "Could not import the file")),
   });
@@ -46,7 +63,7 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
   // A fresh start each time the dialog opens.
   if (open && !wasOpen) {
     setWasOpen(true);
-    setFile(null);
+    setPicked(false);
     preview.reset();
     apply.reset();
   } else if (!open && wasOpen) {
@@ -59,18 +76,29 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
       toast.error("Files can be up to 5 MB.");
       return;
     }
-    setFile(f);
+    setPicked(true);
     preview.mutate(f);
   };
+  const resumed = useRef(0);
+  useEffect(() => {
+    if (!open || !saved || resumed.current === saved.id) return;
+    resumed.current = saved.id;
+    setPicked(true);
+    preview.mutate(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, saved]);
 
   const sheets = preview.data?.sheets ?? [];
   const changes = sheets.reduce((s, x) => s + x.add + x.update, 0);
   const errors = sheets.reduce((s, x) => s + x.error_count, 0);
-  const firstWithWork = sheets.find((s) => s.found && (s.add || s.update || s.error_count || s.problem)) ?? sheets.find((s) => s.found);
+  // A sheet that cannot be read at all is put right in Excel.
+  const broken = sheets.some((s) => s.problem);
+  const tabOf = (name: string | null) => (fix.sheets ?? []).findIndex((s) => s.name === name);
+  const firstWithWork = sheets.find((s) => s.found && (s.add || s.update || s.problem)) ?? sheets.find((s) => s.found);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !apply.isPending && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Import names</DialogTitle>
           <DialogDescription>
@@ -89,7 +117,7 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
           }}
         />
 
-        {!file ? (
+        {!picked ? (
           <button
             type="button"
             onClick={() => input.current?.click()}
@@ -108,13 +136,13 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
           <div className="grid min-h-[12rem] gap-3">
             <div className="flex items-center gap-2 rounded-xl border p-2.5 text-sm">
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-success" />
-              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="min-w-0 flex-1 truncate">{fix.fileName || "Reading the file"}</span>
               <Button variant="ghost" size="sm" onClick={() => input.current?.click()} disabled={preview.isPending || apply.isPending}>
                 Choose another
               </Button>
             </div>
 
-            {preview.isPending ? (
+            {preview.isPending && !preview.data ? (
               <div className="grid gap-2" aria-label="Reading the file" role="status">
                 <div className="grid grid-cols-3 gap-2">
                   {[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}
@@ -122,9 +150,18 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
                 <Skeleton className="h-40 rounded-xl" />
               </div>
             ) : preview.error ? (
-              <ErrorState bare title="Could not read this file" error={preview.error} onRetry={() => preview.mutate(file)} />
+              <ErrorState bare title="Could not read this file" error={preview.error} onRetry={() => preview.mutate(null)} />
             ) : preview.data ? (
               <>
+                <FixThis
+                  fix={fix}
+                  problems={sheets.flatMap((s) => s.errors.map((e) => ({ ...e, tab: tabOf(s.tab) })))}
+                  wrongRows={errors}
+                  headerRow={(tab) => sheets.find((s) => tabOf(s.tab) === tab)?.header_row ?? 1}
+                  onCheck={() => preview.mutate(null)}
+                  checking={preview.isPending || apply.isPending}
+                  blocks="No name is saved until every row here is right."
+                />
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {sheets.map((s) => <SheetCard key={s.kind} s={s} />)}
                 </div>
@@ -151,18 +188,16 @@ export function ImportDialog({ open, onClose }: { open: boolean; onClose: () => 
         )}
 
         <DialogFooter className="gap-2 sm:items-center">
-          {!file && (
+          {!picked && (
             <Button variant="link" className="mr-auto px-0" onClick={() => downloadMasterTemplate().catch((e) => toast.error(errorText(e, "Could not download")))}>
               Download the template
             </Button>
           )}
-          {preview.data && errors > 0 && changes > 0 && (
-            <span className="mr-auto text-xs text-muted-foreground">Rows with errors are skipped.</span>
-          )}
+          {broken && <span className="mr-auto text-xs text-destructive">A sheet could not be read. Correct it in Excel and choose the file again.</span>}
           <Button variant="outline" onClick={onClose} disabled={apply.isPending}>Cancel</Button>
-          <Button onClick={() => file && apply.mutate(file)} disabled={!preview.data || changes === 0 || apply.isPending}>
+          <Button onClick={() => apply.mutate()} disabled={!preview.data || preview.isPending || errors > 0 || broken || changes === 0 || apply.isPending}>
             {apply.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {preview.data && changes === 0 ? "Nothing to change" : `Apply${changes ? ` ${changes} change${changes === 1 ? "" : "s"}` : ""}`}
+            {preview.data && !errors && !broken && changes === 0 ? "Nothing to change" : `Apply${changes ? ` ${changes} change${changes === 1 ? "" : "s"}` : ""}`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -198,10 +233,9 @@ function SheetDetail({ s }: { s: ImportSheetSummary }) {
       </p>
     );
   }
-  const rows = [
-    ...s.errors.map((e) => ({ row: e.row, kind: "error" as const, name: "", detail: e.message })),
-    ...s.changes.map((c) => ({ row: c.row, kind: c.action, name: c.name, detail: c.detail })),
-  ].sort((a, b) => a.row - b.row);
+  // The wrong rows are in the red block above.
+  const rows = s.changes.map((c) => ({ row: c.row, kind: c.action, name: c.name, detail: c.detail }));
+  if (rows.length === 0 && s.error_count > 0) return null;
   if (rows.length === 0) return <p className="p-4 text-center text-sm text-muted-foreground">Everything on this sheet is already in the list.</p>;
   return (
     <div className="max-h-[40vh] overflow-y-auto rounded-xl border">
@@ -219,29 +253,22 @@ function SheetDetail({ s }: { s: ImportSheetSummary }) {
             <tr key={`${r.row}-${i}`} className="border-t align-top">
               <td className="px-3 py-1.5 tabular-nums text-muted-foreground">{r.row}</td>
               <td className="px-3 py-1.5">
-                {r.kind === "error" ? (
-                  <Badge variant="outline" className="border-destructive/40 text-destructive">Error</Badge>
-                ) : r.kind === "add" ? (
+                {r.kind === "add" ? (
                   <Badge variant="outline" className="border-success/40 text-success">New</Badge>
                 ) : (
                   <Badge variant="outline" className="border-primary/40 text-primary">Update</Badge>
                 )}
               </td>
               <td className="px-3 py-1.5">
-                {r.kind === "error" ? <span className="text-destructive">{r.detail}</span> : <span className="font-medium">{r.name}</span>}
-                {r.kind !== "error" && r.detail && <div className="text-xs text-muted-foreground sm:hidden">{r.detail}</div>}
+                <span className="font-medium">{r.name}</span>
+                {r.detail && <div className="text-xs text-muted-foreground sm:hidden">{r.detail}</div>}
               </td>
-              <td className="hidden px-3 py-1.5 text-muted-foreground sm:table-cell">{r.kind === "error" ? "" : r.detail}</td>
+              <td className="hidden px-3 py-1.5 text-muted-foreground sm:table-cell">{r.detail}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {(s.more_changes > 0 || s.error_count > s.errors.length) && (
-        <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-          {s.more_changes > 0 && `${s.more_changes} more changes not shown. `}
-          {s.error_count > s.errors.length && `${s.error_count - s.errors.length} more errors not shown.`}
-        </p>
-      )}
+      {s.more_changes > 0 && <p className="border-t px-3 py-2 text-xs text-muted-foreground">{s.more_changes} more changes not shown.</p>}
     </div>
   );
 }

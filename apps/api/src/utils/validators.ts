@@ -507,6 +507,14 @@ const dayString = z
 
 const optionalId = z.number().int().positive().optional().nullable();
 
+/** Work given to an outside vendor ("Others" in the paster picker, 2026-12-25): both or neither. */
+const subVendorFields = {
+  sub_vendor_name: z.string().trim().max(100).optional().nullable(),
+  sub_vendor_phone: z.union([z.literal(""), indianMobile]).optional().nullable(),
+};
+const vendorComplete = (j: { sub_vendor_name?: string | null; sub_vendor_phone?: string | null }) => !j.sub_vendor_name === !j.sub_vendor_phone;
+const VENDOR_MESSAGE = { message: "Enter the sub vendor's name and number.", path: ["sub_vendor_name"] };
+
 export const workJobSchema = z
   .object({
     order_id: optionalId,
@@ -530,7 +538,9 @@ export const workJobSchema = z
      */
     member_roles: z.record(fieldRoleEnum).optional(),
     member_ids: z.array(z.number().int().positive()).max(300).default([]),
+    ...subVendorFields,
   })
+  .refine(vendorComplete, VENDOR_MESSAGE)
   .refine((j) => !j.end_date || j.end_date >= j.start_date, { message: "End date cannot be before start date", path: ["end_date"] })
   .refine((j) => new Set(j.member_ids).size === j.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] });
 
@@ -593,7 +603,8 @@ export const routePlanSchema = z
   .object({
     date: dayString,
     member_roles: z.record(fieldRoleEnum).optional(),
-    member_ids: z.array(z.number().int().positive()).min(1, "Pick the team.").max(50),
+    member_ids: z.array(z.number().int().positive()).max(50),
+    ...subVendorFields,
     stops: z
       .array(
         z.object({
@@ -613,6 +624,8 @@ export const routePlanSchema = z
     /** Book the team even if they already have other work that day. */
     allow_double_booking: z.boolean().default(false),
   })
+  .refine(vendorComplete, VENDOR_MESSAGE)
+  .refine((p) => p.member_ids.length > 0 || !!p.sub_vendor_name, { message: "Pick the team.", path: ["member_ids"] })
   .refine((p) => new Set(p.member_ids).size === p.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] })
   .refine((p) => new Set(p.stops.map((s) => s.order_id)).size === p.stops.length, { message: "The same order is listed twice", path: ["stops"] });
 

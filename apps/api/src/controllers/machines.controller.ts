@@ -237,7 +237,8 @@ export const myMachineQueue = async (req: Request, res: Response) => {
       },
       select: lineSelect,
       orderBy: [{ order: { date: "asc" } }, { id: "asc" }],
-      take: 500,
+      // An order can hold 150 lines a store (owner, 2026-12-25), so this is well above one order.
+      take: 2000,
     });
     const lines = found.flatMap((l) =>
       l.parts.length === 0
@@ -253,85 +254,114 @@ export const myMachineQueue = async (req: Request, res: Response) => {
 };
 
 /**
- * POST /api/production/lines/:id/start — the operator starts a line. From the machine queue the
- * first to start takes it; on a line already given to them it records the start. On a line with
- * several machines they take one machine's part, and `machine_id` says which.
+ * One operator takes one line. From the machine queue the first to start takes it; on a line
+ * already given to them it records the start. On a line with several machines they take one
+ * machine's part, and `asked` says which.
  */
-export const startLine = async (req: Request, res: Response) => {
-  try {
-    const id = Number(req.params.id);
-    const user = req.user!;
-    const wanted = startSchema.safeParse(req.body ?? {});
-    if (!wanted.success) return res.status(400).json({ message: "Pick a machine." });
-    const myMachines = await machineIdsOf(user.id);
-    const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true } } } });
-    if (!line) return res.status(404).json({ message: "Line not found." });
-    if (line.production_completed || line.installed_at) return res.status(400).json({ message: "This line is already made." });
-    if (["Completed", "PaymentReceived"].includes(line.order.status)) return res.status(400).json({ message: "This order is closed." });
+async function takeLine(user: { id: number }, id: number, myMachines: number[], asked?: number): Promise<{ status: number; body: Record<string, unknown> }> {
+  const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true } } } });
+  if (!line) return { status: 404, body: { message: "Line not found." } };
+  if (line.production_completed || line.installed_at) return { status: 400, body: { message: "This line is already made." } };
+  if (["Completed", "PaymentReceived"].includes(line.order.status)) return { status: 400, body: { message: "This order is closed." } };
 
-    if (line.parts.length > 0) {
-      const asked = wanted.data.machine_id;
-      const running = line.parts.some((p) => p.started_by === user.id && !p.completed_at && (!asked || p.machine_id === asked));
-      if (running) return res.json({ ok: true, taken: false });
-      const onMine = line.parts.filter((p) => myMachines.includes(p.machine_id) && (!asked || p.machine_id === asked));
-      if (onMine.length === 0) return res.status(403).json({ message: "This line is not on your machines." });
-      const part = onMine.find(isWaitingPart);
-      if (!part) {
-        const first = onMine[0]!;
-        return res.status(409).json({
-          message: first.returned_at
-            ? "This line was sent to the Production Executive."
-            : first.completed_at
-              ? `${first.machine.name} is already done on this line.`
-              : `${first.starter?.name ?? "Another operator"} already took this line on ${first.machine.name}.`,
-        });
-      }
-      const got = await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-        const now = new Date();
-        const claim = await tx.orderItemMachine.updateMany({
-          where: { order_item_id: id, machine_id: part.machine_id, ...WAITING_PART },
-          data: { started_at: now, started_by: user.id },
-        });
-        if (claim.count === 0) return false;
-        // Someone who finished their part on one machine is working on the line again.
-        await tx.orderItemAssignment.upsert({
-          where: { order_item_id_user_id: { order_item_id: id, user_id: user.id } },
-          create: { order_item_id: id, user_id: user.id, assigned_by: user.id },
-          update: { completed: false, completed_at: null },
-        });
-        await tx.orderItem.updateMany({ where: { id, started_at: null }, data: { started_at: now, started_by: user.id } });
-        return true;
-      });
-      if (!got) return res.status(409).json({ message: "Another operator started this line first." });
-      return res.json({ ok: true, taken: true });
+  if (line.parts.length > 0) {
+    const running = line.parts.some((p) => p.started_by === user.id && !p.completed_at && (!asked || p.machine_id === asked));
+    if (running) return { status: 200, body: { ok: true, taken: false } };
+    const onMine = line.parts.filter((p) => myMachines.includes(p.machine_id) && (!asked || p.machine_id === asked));
+    if (onMine.length === 0) return { status: 403, body: { message: "This line is not on your machines." } };
+    const part = onMine.find(isWaitingPart);
+    if (!part) {
+      const first = onMine[0]!;
+      return { status: 409, body: {
+        message: first.returned_at
+          ? "This line was sent to the Production Executive."
+          : first.completed_at
+            ? `${first.machine.name} is already done on this line.`
+            : `${first.starter?.name ?? "Another operator"} already took this line on ${first.machine.name}.`,
+      } };
     }
-
-    const mine = line.assignments.find((a) => a.user_id === user.id);
-    if (mine) {
-      if (!line.started_at) await prisma.orderItem.update({ where: { id }, data: { started_at: new Date(), started_by: user.id } });
-      return res.json({ ok: true, taken: false });
-    }
-    if (line.assignments.length > 0) {
-      return res.status(409).json({ message: `${line.assignments.map((a) => a.user.name).join(", ")} already took this line.` });
-    }
-    if (!line.machine_id || !myMachines.includes(line.machine_id)) return res.status(403).json({ message: "This line is not on your machines." });
-    if (line.returned_at) return res.status(409).json({ message: "This line was sent to the Production Executive." });
-
-    const taken = await prisma.$transaction(async (tx) => {
+    const got = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      // Only one operator can move started_at off null: that one takes the line.
-      const claim = await tx.orderItem.updateMany({ where: { id, started_at: null }, data: { started_at: new Date(), started_by: user.id } });
+      const now = new Date();
+      const claim = await tx.orderItemMachine.updateMany({
+        where: { order_item_id: id, machine_id: part.machine_id, ...WAITING_PART },
+        data: { started_at: now, started_by: user.id },
+      });
       if (claim.count === 0) return false;
-      const already = await tx.orderItemAssignment.count({ where: { order_item_id: id } });
-      if (already > 0) return false;
-      await tx.orderItemAssignment.create({ data: { order_item_id: id, user_id: user.id, assigned_by: user.id } });
+      // Someone who finished their part on one machine is working on the line again.
+      await tx.orderItemAssignment.upsert({
+        where: { order_item_id_user_id: { order_item_id: id, user_id: user.id } },
+        create: { order_item_id: id, user_id: user.id, assigned_by: user.id },
+        update: { completed: false, completed_at: null },
+      });
+      await tx.orderItem.updateMany({ where: { id, started_at: null }, data: { started_at: now, started_by: user.id } });
       return true;
     });
-    if (!taken) return res.status(409).json({ message: "Another operator started this line first." });
-    return res.json({ ok: true, taken: true });
+    if (!got) return { status: 409, body: { message: "Another operator started this line first." } };
+    return { status: 200, body: { ok: true, taken: true } };
+  }
+
+  const mine = line.assignments.find((a) => a.user_id === user.id);
+  if (mine) {
+    if (!line.started_at) await prisma.orderItem.update({ where: { id }, data: { started_at: new Date(), started_by: user.id } });
+    return { status: 200, body: { ok: true, taken: false } };
+  }
+  if (line.assignments.length > 0) {
+    return { status: 409, body: { message: `${line.assignments.map((a) => a.user.name).join(", ")} already took this line.` } };
+  }
+  if (!line.machine_id || !myMachines.includes(line.machine_id)) return { status: 403, body: { message: "This line is not on your machines." } };
+  if (line.returned_at) return { status: 409, body: { message: "This line was sent to the Production Executive." } };
+
+  const taken = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+    // Only one operator can move started_at off null: that one takes the line.
+    const claim = await tx.orderItem.updateMany({ where: { id, started_at: null }, data: { started_at: new Date(), started_by: user.id } });
+    if (claim.count === 0) return false;
+    const already = await tx.orderItemAssignment.count({ where: { order_item_id: id } });
+    if (already > 0) return false;
+    await tx.orderItemAssignment.create({ data: { order_item_id: id, user_id: user.id, assigned_by: user.id } });
+    return true;
+  });
+  if (!taken) return { status: 409, body: { message: "Another operator started this line first." } };
+  return { status: 200, body: { ok: true, taken: true } };
+}
+
+/** POST /api/production/lines/:id/start {machine_id?} — the operator starts a line (takeLine). */
+export const startLine = async (req: Request, res: Response) => {
+  try {
+    const wanted = startSchema.safeParse(req.body ?? {});
+    if (!wanted.success) return res.status(400).json({ message: "Pick a machine." });
+    const { status, body } = await takeLine(req.user!, Number(req.params.id), await machineIdsOf(req.user!.id), wanted.data.machine_id);
+    return res.status(status).json(body);
   } catch (err) {
     return fail(res, err, "startLine");
+  }
+};
+
+const startManySchema = z.object({
+  lines: z.array(z.object({ id: z.number().int().positive(), machine_id: z.number().int().positive().nullish() })).min(1).max(200),
+});
+
+/**
+ * POST /api/production/lines/start-many {lines: [{id, machine_id?}]} — the operator downloads a
+ * sheet of waiting lines to work from, so those lines become theirs (owner, 2026-12-25). `failed`
+ * lists the ones they did not get, with why; the rest are taken.
+ */
+export const startLines = async (req: Request, res: Response) => {
+  try {
+    const parsed = startManySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Select up to 200 lines at a time." });
+    const machines = await machineIdsOf(req.user!.id);
+    const failed: { id: number; machine_id: number | null; message: string }[] = [];
+    let taken = 0;
+    for (const l of parsed.data.lines) {
+      const r = await takeLine(req.user!, l.id, machines, l.machine_id ?? undefined);
+      if (r.status === 200) taken++;
+      else failed.push({ id: l.id, machine_id: l.machine_id ?? null, message: String(r.body.message) });
+    }
+    return res.json({ taken, failed });
+  } catch (err) {
+    return fail(res, err, "startLines");
   }
 };
 

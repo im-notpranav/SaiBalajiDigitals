@@ -85,6 +85,8 @@ export function serializeJob(job: JobRow) {
     csm_code: job.csmCode,
     csm2_code: job.csm2Code,
     creator: job.creator,
+    /** An outside vendor doing the work, who has no login (2026-12-25). */
+    sub_vendor: job.sub_vendor_name ? { name: job.sub_vendor_name, phone: job.sub_vendor_phone } : null,
     members: job.members.map((m) => ({ user_id: m.user_id, name: m.user.name, phone: m.user.phone, slot_role: m.slot_role })),
     stores: job.stores.map((s) => s.orderStore).sort((a, b) => a.s_no - b.s_no),
     started_at: job.started_at,
@@ -283,6 +285,8 @@ async function resolveJobInput(
       extra_tag: input.extra_tag ? input.extra_tag.toUpperCase() : null,
       instructions: input.instructions || null,
       allow_double_booking: input.allow_double_booking,
+      sub_vendor_name: input.sub_vendor_name || null,
+      sub_vendor_phone: input.sub_vendor_phone || null,
     },
     store_ids: [...new Set(input.store_ids)],
   };
@@ -391,7 +395,8 @@ async function announceNewJob(job: JobRow, title = `New job${onOrder(job)}`) {
   await queueWhatsAppAfter("JOB_ASSIGNED", job.members.map((m) => m.user_id), jobVars(job), jobRef(job));
   const csm = csmUserOf(job);
   if (csm) {
-    const team = job.members.map((m) => m.user.name).join(", ");
+    const vendor = job.sub_vendor_name ? [`${job.sub_vendor_name} (sub vendor, ${job.sub_vendor_phone})`] : [];
+    const team = [...vendor, ...job.members.map((m) => m.user.name)].join(", ");
     await notifyUser(csm, `Team assigned${job.order ? ` for ${job.order.order_no}` : ""}`, `${jobSummary(job)} — ${team}`, "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
     await queueWhatsAppAfter(
       "JOB_UPDATE",
@@ -451,6 +456,8 @@ export const createRoutePlan = async (req: Request, res: Response) => {
             end_date: plan.date,
             member_ids: plan.member_ids,
             member_roles: plan.member_roles,
+            sub_vendor_name: plan.sub_vendor_name,
+            sub_vendor_phone: plan.sub_vendor_phone,
             allow_double_booking: i === 0 ? plan.allow_double_booking : true,
           });
         } catch (err) {
@@ -666,17 +673,25 @@ export const updateJob = async (req: Request, res: Response) => {
 // Status
 // ---------------------------------------------------------------------------
 
+/**
+ * PUT /api/work-jobs/:id/status, and /api/csm-jobs/:id/status for a sub vendor's job only: a sub
+ * vendor has no login, so the job's or the order's CSM may start and complete it (2026-12-25).
+ */
 export const setJobStatus = async (req: Request, res: Response) => {
   try {
     const id = parseId(req.params.id);
     const parsed = workJobStatusSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const { status, reason } = parsed.data;
+    const byCsm = req.user!.role === "CSM";
 
     const { job, from } = await withAudit(req.user!.id, async (tx) => {
       await lockRows(tx, "WorkJob", [id]);
-      const current = await tx.workJob.findUnique({ where: { id } });
+      const current = await tx.workJob.findFirst({ where: byCsm ? { AND: [{ id }, vendorJobsOf(req.user!.id)] } : { id } });
       if (!current) throw new HttpError(404, "Job not found");
+      if (byCsm && (current.status === "COMPLETED" || (status !== "STARTED" && status !== "COMPLETED"))) {
+        throw new HttpError(403, "The Production Manager makes this change.");
+      }
       if (!STATUS_TRANSITIONS[current.status].includes(status)) {
         throw new HttpError(400, `A job that is ${current.status.toLowerCase()} cannot be moved to ${status.toLowerCase()}.`);
       }
@@ -724,8 +739,11 @@ export const setJobStatus = async (req: Request, res: Response) => {
       await notifyPeople(job.members.map((m) => m.user_id), `Job${onOrder(job)} cancelled`, `${jobSummary(job)}. Reason: ${reason}`, "warning", jobLink(job));
       await queueWhatsAppAfter("JOB_CANCELLED", job.members.map((m) => m.user_id), [...jobVars(job), reason], jobRef(job));
     }
+    if (byCsm) {
+      await notifyRole("OPERATION_MANAGER", `Job${onOrder(job)} ${status.toLowerCase()} by the sub vendor`, `${jobSummary(job)} — ${job.sub_vendor_name}, marked by ${req.user!.name}`, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
+    }
     const csm = csmUserOf(job);
-    if (csm && (status === "COMPLETED" || status === "HOLD" || status === "CANCELLED" || (status === "STARTED" && from === "ASSIGNED"))) {
+    if (csm && csm !== req.user!.id && (status === "COMPLETED" || status === "HOLD" || status === "CANCELLED" || (status === "STARTED" && from === "ASSIGNED"))) {
       await notifyUser(csm, `Job${onOrder(job)} ${status === "HOLD" ? "on hold" : status.toLowerCase()}`, jobSummary(job), status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
       await queueWhatsAppAfter(
         "JOB_UPDATE",
@@ -1096,7 +1114,7 @@ async function gridFor(viewer: Viewer, query: Request["query"]) {
             client_name: j.order?.client_name ?? null,
             // The same owner csmUserOf picks: the job's CSM, else its CSM code's person, else the order's CSM.
             csm: j.csmUser?.name ?? j.csmCode?.user?.name ?? j.order?.creator_name ?? null,
-            pasters: names("PASTER"),
+            pasters: [...(j.sub_vendor_name ? [`${j.sub_vendor_name} (sub vendor)`] : []), ...names("PASTER")],
             helpers: names("HELPER"),
             drivers: names("DRIVER"),
             place: jobPlace(j),
@@ -1129,12 +1147,15 @@ export const weeklyGrid = async (req: Request, res: Response) => {
 /** A Paster / Helper / Driver's own jobs: everything not cancelled from two weeks back on. */
 export const myJobs = async (req: Request, res: Response) => {
   try {
+    // ?done=1: the person's Completed page, every job they finished, the newest first (2026-12-25).
+    const done = req.query.done === "1";
     const since = parseDay(addDays(todayIST(), -14));
     const jobs = await prisma.workJob.findMany({
-      where: { members: { some: { user_id: req.user!.id } }, status: { not: "CANCELLED" }, end_date: { gte: since } },
+      where: { members: { some: { user_id: req.user!.id } }, ...(done ? { status: "COMPLETED" as const } : { status: { not: "CANCELLED" as const }, end_date: { gte: since } }) },
       include: jobInclude,
+      ...(done ? { take: 300 } : {}),
       // Route Plan stops (D19) in visit order within the day.
-      orderBy: [{ start_date: "asc" }, { route_seq: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+      orderBy: done ? [{ completed_at: "desc" }, { id: "desc" }] : [{ start_date: "asc" }, { route_seq: { sort: "asc", nulls: "last" } }, { id: "asc" }],
     });
     // Field staff see who to call and where to go, never order amounts.
     const csmIds = [...new Set(jobs.map((j) => csmUserOf(j)).filter(Boolean) as number[])];
@@ -1257,6 +1278,11 @@ export const csmJobsWhere = (userId: number): Prisma.WorkJobWhereInput => ({
   OR: [{ csm_user_id: userId }, { csmCode: { user_id: userId } }, { csm2Code: { user_id: userId } }],
 });
 
+/** Sub vendor jobs this CSM may start and complete: their own, and any on an order they raised. */
+const vendorJobsOf = (userId: number): Prisma.WorkJobWhereInput => ({
+  AND: [{ sub_vendor_name: { not: null } }, { OR: [csmJobsWhere(userId), { order: { created_by: userId } }] }],
+});
+
 /** The Weekly Grid as a CSM sees it: every CSM's jobs, read-only, his own marked `mine`. */
 export const csmWeeklyGrid = async (req: Request, res: Response) => {
   try {
@@ -1288,11 +1314,11 @@ export const csmJobDetails = async (req: Request, res: Response) => {
 export const csmJobs = async (req: Request, res: Response) => {
   try {
     const jobs = await prisma.workJob.findMany({
-      where: { AND: [csmJobsWhere(req.user!.id), { status: { not: "CANCELLED" }, end_date: { gte: parseDay(addDays(todayIST(), -14)) } }] },
+      where: { AND: [{ OR: [csmJobsWhere(req.user!.id), vendorJobsOf(req.user!.id)] }, { status: { not: "CANCELLED" }, end_date: { gte: parseDay(addDays(todayIST(), -14)) } }] },
       include: jobInclude,
       orderBy: [{ start_date: "asc" }, { id: "asc" }],
     });
-    return res.status(200).json({ jobs: jobs.map(serializeJob) });
+    return res.status(200).json({ jobs: jobs.map((j) => ({ ...serializeJob(j), mine: isCsmsJob(j, req.user!.id) })) });
   } catch (err) {
     return sendError(res, err);
   }

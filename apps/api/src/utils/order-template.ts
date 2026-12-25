@@ -98,6 +98,10 @@ export interface TemplateOrder {
 export interface TemplateError {
   row: number;
   message: string;
+  /** The wrong cell's column, counted from 0. */
+  col?: number;
+  /** The row's client as typed; empty when the row names none. */
+  client?: string;
 }
 
 const iso = (y: number, m: number, d: number) => {
@@ -146,7 +150,7 @@ export function parseOrderTemplate(
   masters?: MasterLookup,
   /** A CSM's sheet: every remark needs its Reason, which the admin reads to approve (2026-12-23). */
   reasons = false,
-): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string } {
+): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string; header_row?: number; cols?: Record<string, number> } {
   let rows: unknown[][];
   let firstRowNumber = 1;
   try {
@@ -206,35 +210,38 @@ export function parseOrderTemplate(
   data.forEach((r, idx) => {
     if (!filled(r)) return;
     const rowNo = firstRowNumber + headerIndex + idx + 1;
-    const fail = (message: string) => errors.push({ row: rowNo, message });
+    const fail = (message: string, k?: string) => void errors.push({ row: rowNo, message, client: String(r[at.client!] ?? "").trim(), ...(k && at[k]! >= 0 ? { col: at[k] } : {}) });
     const text = (k: string) => String(r[at[k]!] ?? "").trim();
 
     const client = text("client");
-    if (!client) return fail("Missing Client Name.");
+    if (!client) return fail("Missing Client Name.", "client");
     const clientKey = client.toLowerCase();
 
     const rawDate = r[at.date!];
     const typedDate = String(rawDate ?? "").trim() === "" ? null : dayOf(rawDate);
-    if (String(rawDate ?? "").trim() !== "" && !typedDate) return fail("The Date cannot be read. Use a date like 01/04/2026.");
-    if (typedDate && typedDate > maxDate) return fail("The Date cannot be in the future.");
+    if (String(rawDate ?? "").trim() !== "" && !typedDate) return fail("The Date cannot be read. Use a date like 01/04/2026.", "date");
+    if (typedDate && typedDate > maxDate) return fail("The Date cannot be in the future.", "date");
     const date = typedDate ?? lastDate.get(clientKey);
-    if (!date) return fail(`Missing Date for ${client}.`);
+    if (!date) return fail(`Missing Date for ${client}.`, "date");
     lastDate.set(clientKey, date);
 
     const storeName = text("store");
-    if (!storeName) return fail("Missing Store Name.");
+    if (!storeName) return fail("Missing Store Name.", "store");
     const nameKey = `${clientKey}\u0000${storeName.toLowerCase()}`;
     const location = text("location") || lastLocation.get(nameKey) || "";
-    if (!location) return fail(`Missing Location for ${storeName}.`);
+    if (!location) return fail(`Missing Location for ${storeName}.`, "location");
     lastLocation.set(nameKey, location);
 
     const media = text("media");
     const [w, h, q, rate] = [number(r[at.width!]), number(r[at.height!]), number(r[at.qty!]), number(r[at.rate!])] as [number, number, number, number];
-    if (!media) return fail("Missing Media.");
-    if (!(w > 0)) return fail("Size (W) must be a number above 0.");
-    if (!(h > 0)) return fail("Size (H) must be a number above 0.");
-    if (!(q > 0) || !Number.isInteger(q)) return fail("Qty must be a whole number above 0.");
-    if (!(rate > 0)) return fail("Rate must be a number above 0.");
+    // Every wrong cell of the row is named at once, so it is corrected in one go.
+    const before = errors.length;
+    if (!media) fail("Missing Media.", "media");
+    if (!(w > 0)) fail("Size (W) must be a number above 0.", "width");
+    if (!(h > 0)) fail("Size (H) must be a number above 0.", "height");
+    if (!(q > 0) || !Number.isInteger(q)) fail("Qty must be a whole number above 0.", "qty");
+    if (!(rate > 0)) fail("Rate must be a number above 0.", "rate");
+    if (errors.length > before) return;
 
     // The optional Remark column (D20). Other needs its Reason; a CSM's remark always does.
     let remark: { remarks: string; remarks_other_text: string | null } | null = null;
@@ -244,10 +251,10 @@ export function parseOrderTemplate(
       const key = UPLOAD_REMARKS[said];
       if (key) {
         const reason = at.reason! >= 0 ? text("reason").slice(0, 500) : "";
-        if ((key === "Other" || reasons) && reason.length < (reasons ? 3 : 1)) return fail(`Write the Reason for the "${rawRemark}" remark.`);
+        if ((key === "Other" || reasons) && reason.length < (reasons ? 3 : 1)) return fail(`Write the Reason for the "${rawRemark}" remark.`, "reason");
         remark = { remarks: key, remarks_other_text: reason || null };
       } else if (!EXPORT_ONLY_REMARKS.has(said)) {
-        return fail(`Remark "${rawRemark}" is not one we know. Use ${UPLOAD_REMARK_LABELS.join(", ")}, or leave it empty.`);
+        return fail(`Remark "${rawRemark}" is not one we know. Use ${UPLOAD_REMARK_LABELS.join(", ")}, or leave it empty.`, "remark");
       }
     }
 
@@ -289,7 +296,7 @@ export function parseOrderTemplate(
   const all = [...clients.entries()];
   for (const [, o] of all) {
     if (o.stores.length > MAX_STORES) {
-      errors.push({ row: o.first_row, message: `${o.client_name} has ${o.stores.length} stores. An order can hold at most ${MAX_STORES}.` });
+      errors.push({ row: o.first_row, client: o.client_name, message: `${o.client_name} has ${o.stores.length} stores. An order can hold at most ${MAX_STORES}.` });
     }
   }
   return {
@@ -297,6 +304,8 @@ export function parseOrderTemplate(
     held: all.filter(([key]) => gaps.has(key)).map(([key, o]) => ({ ...o, missing: missingFrom(emptyLookup(), gaps.get(key)!) })),
     errors: errors.sort((a, b) => a.row - b.row),
     rejected,
+    header_row: firstRowNumber + headerIndex,
+    cols: at,
   };
 }
 

@@ -47,6 +47,8 @@ app.use(cookieParser());
 // A payment request with "No need to submit details" carries its bill photo with it (up to 5 MB,
 // a third more as text), so only signed-in people may send a body that large, and only there.
 app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
+// A sheet being corrected is kept cell by cell, up to 5,000 rows.
+app.use("/api/upload-fixes", authenticate, express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "1mb" }));
 // Refusals name clients as the pages do: by short name (owner, 2026-12-25).
 app.use("/api", shortClientMessages);
@@ -114,6 +116,7 @@ import clientPortalRoutes from "./routes/client-portal.routes";
 import clientAccessRoutes from "./routes/client-access.routes";
 import attendanceRoutes from "./routes/attendance.routes";
 import draftsRoutes from "./routes/drafts.routes";
+import uploadFixesRoutes from "./routes/upload-fixes.routes";
 import fuelRoutes from "./routes/fuel.routes";
 import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
@@ -142,6 +145,7 @@ app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/change-requests", changeRequestsRoutes);
 app.use("/api/rate-cards", rateCardsRoutes);
+app.use("/api/upload-fixes", uploadFixesRoutes);
 app.use("/api/machines", machinesRouter);
 app.use("/api/production", productionRouter);
 app.use("/api/order-blocks", orderBlocksRoutes);

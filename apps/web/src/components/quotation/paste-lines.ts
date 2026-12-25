@@ -75,7 +75,7 @@ export function parsePastedLines(text: string): { lines: PastedLine[]; problems:
     });
   });
   if (lines.length > 300) {
-    problems.push(`Only the first 300 lines are taken.`);
+    problems.push(`Paste up to 300 lines at a time.`);
     lines.length = 300;
   }
   return { lines, problems };

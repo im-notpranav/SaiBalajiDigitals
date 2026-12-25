@@ -248,7 +248,8 @@ export function importLines(req: Request, res: Response) {
   const buf = req.body;
   if (!buf || !Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "No file received. Upload the .xlsx file.");
   const out = readLines(buf);
-  if (!out.lines.length && out.problems.length) return res.status(400).json({ message: out.problems[0], problems: out.problems });
+  // With only wrong rows, the page shows them to correct; the file itself being wrong is refused.
+  if (!out.lines.length && out.problems.length && !out.errors?.length) return res.status(400).json({ message: out.problems[0], problems: out.problems });
   res.json(out);
 }
 

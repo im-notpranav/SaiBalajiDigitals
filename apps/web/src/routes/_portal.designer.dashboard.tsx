@@ -52,8 +52,8 @@ function DesignerDashboard() {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            <KpiCard label="Without a Location" value={data.summary.missing} icon={FolderX} accent="orange" hint="Orders in production" cta="See the orders" to="/designer/orders" search={{ design: "missing" }} />
-            <KpiCard label="With a Location" value={data.summary.ready} icon={FolderOpen} accent="info" hint="Orders in production" cta="See the orders" to="/designer/orders" search={{ design: "set" }} />
+            <KpiCard label="Without a Location" value={data.summary.missing} icon={FolderX} accent="orange" hint="Orders in production" cta="See the orders" to="/designer/orders" />
+            <KpiCard label="With a Location" value={data.summary.ready} icon={FolderOpen} accent="info" hint="Orders in production" cta="See the orders" to="/designer/completed" />
             <KpiCard label="Added Today" value={data.summary.set_today} icon={CheckCircle2} accent="success" hint="Locations saved today" />
             <KpiCard label="Added This Month" value={data.summary.set_this_month} icon={CalendarCheck} accent="primary" hint="Locations saved this month" />
           </div>

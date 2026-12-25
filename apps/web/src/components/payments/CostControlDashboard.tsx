@@ -35,7 +35,7 @@ import { PaymentRequestSheet } from "./PaymentRequestSheet";
  */
 
 type ListParams = NonNullable<Parameters<typeof fetchPaymentRequests>[0]>;
-type ListKey = "mine" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "REJECTED" | "paid_month" | "all";
+type ListKey = "mine" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "REJECTED" | "CLOSED" | "paid_month" | "all";
 
 interface ListDef {
   label: string;
@@ -50,6 +50,7 @@ const LISTS: Record<ListKey, ListDef> = {
   PAID: { label: "To Close", empty: "Nothing to close.", params: { status: "PAID" } },
   overdue: { label: "Overdue", empty: "Nothing is overdue.", params: { overdue: "1" } },
   REJECTED: { label: "Rejected", empty: "Nothing was rejected.", params: { status: "REJECTED" } },
+  CLOSED: { label: "Completed", empty: "Nothing completed yet.", params: { status: "CLOSED" } },
   paid_month: { label: "Paid This Month", empty: "Nothing paid this month.", params: { paid: "month" } },
   all: { label: "All Requests", empty: "No requests yet.", params: {} },
 };
@@ -358,7 +359,8 @@ export function CostControlDashboard() {
 
 /** To Approve, To Pay, To Close, Overdue and Rejected, each a page of its own (owner, 2026-12-25). */
 export function CostControlModule({ slug }: { slug: string }) {
-  const found = MODULES.find((m) => m.slug === slug);
+  // Completed has a page and a menu entry, but no tile: nothing on it waits for anyone.
+  const found = slug === "completed" ? { key: "CLOSED" as const, description: "Requests paid, checked and closed." } : MODULES.find((m) => m.slug === slug);
   if (!found) return <ErrorState title="There is no such list" error={null} />;
   return (
     <>

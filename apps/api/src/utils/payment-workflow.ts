@@ -87,7 +87,8 @@ export function paymentEligibility(order: EligibilityOrder): Eligibility {
 /** Roles that raise payment requests: CSMs on their own orders, field staff on their jobs. */
 export const REQUESTER_ROLES = ["CSM", ...FIELD_ROLES] as const;
 export const REVIEWER_ROLES = ["ADMIN", "COST_CONTROL_MANAGER"] as const;
-export const PAYMENT_ROLES = [...REQUESTER_ROLES, ...REVIEWER_ROLES] as const;
+/** The Production Manager (OPERATION_MANAGER) sees and approves general expense requests, nothing else here. */
+export const PAYMENT_ROLES = [...REQUESTER_ROLES, ...REVIEWER_ROLES, "OPERATION_MANAGER"] as const;
 
 export const isReviewerRole = (role: string) => (REVIEWER_ROLES as readonly string[]).includes(role);
 
@@ -133,7 +134,11 @@ export interface WorkflowRequest {
   payee_id?: number | null;
   returned_from: PaymentRequestStatus | null;
   bill_details_required: boolean;
+  /** A general expense (owner, 2026-12-25): no bill, one approval, then it is paid and closed. */
+  order?: { is_general: boolean };
 }
+
+const isGeneral = (r: WorkflowRequest) => !!r.order?.is_general;
 
 /** Facts about a request that live outside its row, gathered by the caller when needed. */
 export interface TransitionContext {
@@ -182,7 +187,10 @@ const actsForCcm = (a: Actor, ctx: TransitionContext) =>
   a.role === "COST_CONTROL_MANAGER" || (a.role === "ADMIN" && !!ctx.noActiveCcm);
 
 const isStageReviewer = (r: WorkflowRequest, a: Actor, ctx: TransitionContext) =>
-  !isParty(r, a) && (STAGE_REVIEWER[r.status] === a.role || (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
+  !isParty(r, a) &&
+  (STAGE_REVIEWER[r.status] === a.role ||
+    (r.status === "ADMIN_REVIEW" && isGeneral(r) && a.role === "OPERATION_MANAGER") ||
+    (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
 const isRequester = (r: WorkflowRequest, a: Actor) => r.requested_by === a.id;
 const isParty = (r: WorkflowRequest, a: Actor) => isRequester(r, a) || (r.payee_id != null && r.payee_id === a.id);
 
@@ -206,7 +214,7 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | 
   APPROVE: {
     from: ["ADMIN_REVIEW", "CCM_REVIEW"],
     allowed: isStageReviewer,
-    to: (r) => (r.status === "ADMIN_REVIEW" ? "CCM_REVIEW" : "PAYMENT_PENDING"),
+    to: (r) => (r.status === "ADMIN_REVIEW" && !isGeneral(r) ? "CCM_REVIEW" : "PAYMENT_PENDING"),
     who: "the reviewer for this stage",
   },
   REJECT: {
@@ -228,7 +236,7 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | 
     to: (r, _a, ctx) =>
       ctx.materialChange || r.status === "REJECTED" ? (ctx.entryStage ?? firstStage(r.route)) : (r.returned_from ?? firstStage(r.route)),
     who: "the requester",
-    blockedBy: (r, ctx) => (!r.bill_details_required && ctx.billCount === 0 ? "Add the bill photo before sending it again." : null),
+    blockedBy: (r, ctx) => (!r.bill_details_required && !isGeneral(r) && ctx.billCount === 0 ? "Add the bill photo before sending it again." : null),
   },
   CANCEL: {
     // The requester may withdraw before anyone has approved it. Reviewers reject instead.

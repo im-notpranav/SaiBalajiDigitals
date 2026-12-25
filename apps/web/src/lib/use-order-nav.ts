@@ -26,6 +26,8 @@ export function paymentsPage(role: UserRole): string | null {
   if (FIELD_ROLES.includes(role)) return "/field/payments";
   if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/payments";
   if (role === "COST_CONTROL_MANAGER") return "/cost-control/dashboard";
+  // The Production Manager approves general expenses only.
+  if (role === "OPERATION_MANAGER") return "/admin/general-expenses";
   return null;
 }
 

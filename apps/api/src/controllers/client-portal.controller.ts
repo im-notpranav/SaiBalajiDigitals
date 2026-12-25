@@ -1,3 +1,4 @@
+import type { RowProblem } from "../utils/upload-problems";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import type { Request, Response } from "express";
@@ -240,23 +241,53 @@ export async function exportLogins(_req:Request,res:Response) {
 }
 
 // Creation only. Existing credentials, staff and company assignments are never overwritten.
+// ?preview=1 checks every row and saves nothing; no login is created while one row is wrong.
 export async function importLogins(req:Request,res:Response) {
   try {
     if (!await privileged(req)) return fail(res,403,"Only a designated admin can import client logins.");
     if (!Buffer.isBuffer(req.body)) return fail(res,400,"Upload the client workbook.");
-    let rows:Record<string,unknown>[];
+    let rows:Record<string,unknown>[]; let heads:string[]=[];
     try {
-      const book=xlsx.read(req.body,{type:"buffer",sheetRows:502});
-      rows=xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{raw:false});
+      const book=xlsx.read(req.body,{type:"buffer",sheetRows:1002});
+      const sheet=book.Sheets[book.SheetNames[0]];
+      // Rows left blank between others are not logins; each row keeps its own number.
+      rows=xlsx.utils.sheet_to_json<Record<string,unknown>>(sheet,{raw:false}).filter(r=>Object.values(r).some(v=>String(v??"").trim()));
+      heads=((xlsx.utils.sheet_to_json(sheet,{header:1,raw:false})[0]??[]) as unknown[]).map(h=>String(h??""));
     } catch {return fail(res,400,"Invalid workbook.");}
     if (!rows.length || rows.length>500) return fail(res,400,"Use 1 to 500 rows.");
     const clients=new Map((await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true}})).map(c=>[c.id,c.name]));
-    const inputs: Prisma.UserCreateManyInput[]=[];
+    const preview=req.query.preview==="1";
+    const errors:RowProblem[]=[];
+    const good:{b:z.infer<typeof loginBody>;active:boolean}[]=[];
+    const names=rows.map(r=>String(r.Username??"").trim().toUpperCase());
+    const taken=new Set((await prisma.user.findMany({where:{username:{in:names.filter(Boolean)}},select:{username:true}})).map(u=>u.username));
+    const FIELD_HEAD:Record<string,string>={client_id:"Client ID",name:"Name",username:"Username",email:"Email",phone:"Phone",password:"Password"};
     for (const [i,r] of rows.entries()) {
+      const row=Number((r as {__rowNum__?:number}).__rowNum__??i+1)+1;
+      const before=errors.length;
+      const wrong=(message:string,head:string)=>{const col=heads.indexOf(head); errors.push({row,message,...(col>=0?{col}:{})});};
       const b=loginBody.safeParse({client_id:Number(r["Client ID"]),name:r.Name,username:r.Username,email:r.Email||null,phone:r.Phone||null,password:r.Password});
-      if (!b.success || !b.data.password || b.data.password.length>72 || !clients.has(b.data.client_id) || (r.Client && r.Client!==clients.get(b.data.client_id))) return fail(res,400,`Check company, name, username, email and password on row ${i+2}.`);
-      inputs.push({...b.data,role:"CLIENT" as const,is_active:String(r.Active??"Yes").trim().toLowerCase()==="yes",password:await bcrypt.hash(b.data.password,PASSWORD_HASH_ROUNDS)});
+      const said=new Set<string>();
+      if (!b.success) for (const issue of b.error.issues) {
+        const f=String(issue.path[0]);
+        if (said.has(f)) continue;
+        said.add(f);
+        wrong(f==="client_id"?"Client ID must be a number from the Company IDs sheet.":f==="password"&&!r.Password?"Set a password.":f==="name"?"Enter the person's name.":f==="username"&&!r.Username?"Enter a username.":issue.message,FIELD_HEAD[f]??"Name");
+      }
+      const id=Number(r["Client ID"]);
+      if (!said.has("client_id") && !clients.has(id)) wrong("No active client has this Client ID.","Client ID");
+      else if (clients.has(id) && r.Client && r.Client!==clients.get(id)) wrong(`Client ID ${id} is ${clients.get(id)}. Correct the ID or the name.`,"Client");
+      if (!said.has("password") && !r.Password) wrong("Set a password.","Password");
+      if (String(r.Password??"").length>72) wrong("The password can have up to 72 characters.","Password");
+      const u=names[i]!;
+      if (u && names.indexOf(u)<i) wrong("Same username is on an earlier row.","Username");
+      else if (u && taken.has(u)) wrong("That username is taken.","Username");
+      if (b.success && errors.length===before) good.push({b:b.data,active:String(r.Active??"Yes").trim().toLowerCase()==="yes"});
     }
+    if (preview) return void res.json({count:good.length,errors:errors.slice(0,200),wrong_rows:new Set(errors.map(e=>e.row)).size,header_row:1});
+    if (errors.length) return void res.status(400).json({message:"Fix the rows with problems first. No logins were created.",errors:errors.slice(0,200)});
+    const inputs: Prisma.UserCreateManyInput[]=[];
+    for (const {b,active} of good) inputs.push({...b,role:"CLIENT" as const,is_active:active,password:await bcrypt.hash(b.password!,PASSWORD_HASH_ROUNDS)});
     const count=await prisma.$transaction(async tx=>{
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
       return (await tx.user.createMany({data:inputs})).count;

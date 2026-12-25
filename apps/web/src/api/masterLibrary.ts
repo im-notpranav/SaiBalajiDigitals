@@ -145,7 +145,10 @@ export interface ImportSheetSummary {
   update: number;
   unchanged: number;
   error_count: number;
-  errors: { row: number; message: string }[];
+  errors: { row: number; message: string; col?: number }[];
+  /** The sheet's own name in the file, and the row its headings are on. */
+  tab: string | null;
+  header_row: number;
   changes: { row: number; name: string; action: "add" | "update"; detail: string }[];
   more_changes: number;
 }
@@ -193,7 +196,7 @@ const sendFile = async (url: string, file: File) =>
 
 /** Reads the file and saves nothing. */
 export const previewMasterImport = (file: File) => sendFile(`${BASE}/import/preview`, file);
-/** The same file again, saved. Rows with errors are skipped. */
+/** The same file again, saved. Refused while a row has a problem. */
 export const applyMasterImport = (file: File) => sendFile(`${BASE}/import`, file);
 
 // --- Name requests ---------------------------------------------------------

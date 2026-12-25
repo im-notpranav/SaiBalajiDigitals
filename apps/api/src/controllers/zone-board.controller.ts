@@ -24,6 +24,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         end_date: true,
         locality: true,
         work_details: true,
+        sub_vendor_name: true,
         area: { select: { id: true, name: true, district: true, locality: true } },
         order: { select: { order_no: true, client_name: true } },
         csmUser: { select: { name: true } },
@@ -44,6 +45,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         area: j.area ? { id: j.area.id, name: j.area.name, district: j.area.district } : null,
         order: j.order,
         csm: j.csmUser?.name ?? j.csmCode?.user?.name ?? null,
+        sub_vendor: j.sub_vendor_name,
         members: j.members.map((m) => ({ user_id: m.user_id, name: m.user.name, role: m.slot_role })),
       })),
     );

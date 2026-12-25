@@ -7,6 +7,7 @@ import {
   csmWeeklyGrid,
   updateCsmJob,
   sendBackJob,
+  setJobStatus,
 } from "../controllers/work-jobs.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 
@@ -25,6 +26,8 @@ router.get("/grid", csmWeeklyGrid);
 router.get("/board", csmDailyBoard);
 router.get("/:id/details", csmJobDetails);
 router.patch("/:id", updateCsmJob);
+// Only a sub vendor's job: the vendor has no login of their own.
+router.put("/:id/status", setJobStatus);
 router.post("/:id/send-back", sendBackJob);
 
 export default router;

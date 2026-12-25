@@ -833,6 +833,8 @@ function importSummary({ sheets, plans }: Awaited<ReturnType<typeof planImport>>
       sheet: SHEET_NAMES[kind],
       found: sheets[kind].found,
       problem: sheets[kind].problem ?? null,
+      tab: sheets[kind].tab ?? null,
+      header_row: sheets[kind].header_row ?? 1,
       add: plan?.adds.length ?? 0,
       update: plan?.updates.length ?? 0,
       unchanged: plan?.unchanged ?? 0,
@@ -856,8 +858,8 @@ export const previewMasterImport = async (req: Request, res: Response) => {
 
 /**
  * POST /api/master-library/import — the same file again, applied. It is planned afresh inside
- * the transaction, so it acts on the list as it is now, not as it was at preview. Rows with
- * errors are skipped; nothing is deleted.
+ * the transaction, so it acts on the list as it is now, not as it was at preview. Nothing is
+ * saved while a row has a problem (owner, 2026-12-25); nothing is deleted.
  */
 export const applyMasterImport = async (req: Request, res: Response) => {
   try {
@@ -866,6 +868,9 @@ export const applyMasterImport = async (req: Request, res: Response) => {
     let csmLink: Awaited<ReturnType<typeof linkCsmNames>> | null = null;
     const plan = await withAudit(user.id, async (tx) => {
       const plan = await planImport(tx, file);
+      if (MASTER_KINDS.some((k) => plan.sheets[k].problem || plan.plans[k]?.errors.length)) {
+        throw new HttpError(400, "Fix the rows with problems first. Nothing was saved.");
+      }
       for (const kind of MASTER_KINDS) {
         const p = plan.plans[kind];
         if (!p || (p.adds.length === 0 && p.updates.length === 0)) continue;

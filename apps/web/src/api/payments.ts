@@ -85,7 +85,8 @@ export type UpiMethod = "UPI_ID" | "MOBILE";
 /** A request has no number of its own; it goes by its order's number. */
 export interface PaymentRequest {
   id: number;
-  order: { id: number; order_no: string; client_name: string; status: string; created_by?: number | null; creator_name?: string };
+  /** is_general: an office expense (ORD{YY}0001 to 0020), its name in client_name. */
+  order: { id: number; order_no: string; client_name: string; status: string; is_general: boolean; created_by?: number | null; creator_name?: string };
   work_job: { id: number; work_details: string | null; start_date: string } | null;
   requester: {
     id: number;
@@ -239,6 +240,8 @@ export interface PaymentPerson {
   /** The job they are on for this order; none for someone not assigned to it. */
   work_job_id?: number;
   pay_to: PayTo | null;
+  /** Why they cannot be paid yet: bills missing on earlier payments. */
+  held?: string | null;
 }
 
 export interface PaymentOrderOption {
@@ -247,6 +250,8 @@ export interface PaymentOrderOption {
   order_no: string;
   client_name: string;
   status: string;
+  /** An office expense: found only by searching, and no bill is needed. */
+  is_general?: boolean;
   eligibility: { eligible: boolean; reason: string };
   jobs: { id: number; work_details: string | null; start_date: string; status: string }[];
 }
@@ -265,7 +270,7 @@ export interface PaymentList {
 }
 
 export const fetchPaymentRequests = (
-  params: { scope?: "queue"; status?: string; q?: string; overdue?: "1"; order_id?: string; paid?: "month" } = {},
+  params: { scope?: "queue"; status?: string; q?: string; overdue?: "1"; order_id?: string; paid?: "month"; general?: "1" } = {},
 ) => apiFetch<PaymentList>("/payment-requests", { params });
 
 export type WaitingStatus = "ADMIN_REVIEW" | "CCM_REVIEW" | "INFO_REQUESTED" | "PAYMENT_PENDING" | "PAID";
@@ -331,6 +336,21 @@ export const fetchPaymentRequest = (id: number) =>
   apiFetch<{ request: PaymentRequest; attachments: PaymentAttachment[]; events: PaymentEvent[] }>(
     `/payment-requests/${id}`,
   );
+
+/** One of the 20 office expense numbers (ORD{YY}0001 to 0020). `name` is blank until the Admin names it. */
+export interface GeneralExpense {
+  id: number;
+  order_no: string;
+  name: string;
+  requests: number;
+  asked: number;
+  paid: number;
+}
+
+export const fetchGeneralExpenses = () => apiFetch<{ expenses: GeneralExpense[] }>("/admin/general-expenses");
+
+export const nameGeneralExpense = (id: number, name: string) =>
+  apiFetch<{ ok: true }>(`/admin/general-expenses/${id}`, { method: "PUT", data: { name } });
 
 export const fetchPaymentOrderOptions = (q: string) =>
   apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null; field_people: PaymentPerson[] }>("/payment-requests/order-options", { params: { q } });
@@ -411,10 +431,10 @@ export const formatWhen = (iso: string | null | undefined) =>
     : "—";
 
 /** Who acts next, in plain words, for a requester reading their own list. */
-export function nextStepFor(r: Pick<PaymentRequest, "status" | "route"> & { is_mine?: boolean }): string {
+export function nextStepFor(r: Pick<PaymentRequest, "status" | "route"> & { is_mine?: boolean; order?: { is_general?: boolean } }): string {
   switch (r.status) {
     case "ADMIN_REVIEW":
-      return "Waiting for the Admin to approve";
+      return r.order?.is_general ? "Waiting for the Admin or the Production Manager to approve" : "Waiting for the Admin to approve";
     case "CCM_REVIEW":
       return "Waiting for Cost Control to approve";
     case "INFO_REQUESTED":

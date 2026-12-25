@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Check, ChevronsUpDown, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -12,20 +13,25 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { FIELD_ROLE_LABELS, type FieldRole } from "@/api/allocation";
+import { FIELD_ROLE_LABELS, type FieldRole, type SubVendor } from "@/api/allocation";
 
 /** The rows of the team, in the order the old Task Log had them. */
 export const TEAM_ROLES: FieldRole[] = ["PASTER", "HELPER", "DRIVER"];
 
 type Person = { id: number; name: string; role: FieldRole; field_roles?: FieldRole[]; emp_code: string | null };
 
+/** A 10-digit Indian mobile number, with or without 0 or +91 in front, as the API takes it. */
+const isMobile = (v: string) => /^(\+?91|0)?[6-9]\d{9}$/.test(v.replace(/[\s-]/g, ""));
+
 /**
  * What is still missing from the team, for the save button's hint; null when it can be saved.
  * Any mix of roles is fine, nobody included (Q17/Q18): only a role marked Required with nobody
  * picked yet holds the save back.
  */
-export function teamShortfall(count: (r: FieldRole) => number, required: (r: FieldRole) => boolean) {
-  const missing = TEAM_ROLES.find((r) => required(r) && count(r) === 0);
+export function teamShortfall(count: (r: FieldRole) => number, required: (r: FieldRole) => boolean, vendor: SubVendor | null = null) {
+  if (vendor && !vendor.name.trim()) return "Enter the sub vendor's name.";
+  if (vendor && !isMobile(vendor.phone)) return "Enter the sub vendor's 10-digit number.";
+  const missing = TEAM_ROLES.find((r) => required(r) && count(r) === 0 && !(r === "PASTER" && vendor));
   return missing ? `Pick a ${FIELD_ROLE_LABELS[missing]}, or choose Not required.` : null;
 }
 
@@ -47,6 +53,8 @@ export function TeamPicker({
   onPickRole,
   onRequired,
   onBlanks,
+  vendor,
+  onVendor,
   driverAside,
 }: {
   staff: Person[];
@@ -63,6 +71,9 @@ export function TeamPicker({
   onPickRole?: (id: number, role: FieldRole) => void;
   onRequired: (role: FieldRole, on: boolean) => void;
   onBlanks: (role: FieldRole, n: number) => void;
+  /** The outside vendor doing the work, chosen as "Others" in the paster list (owner, 2026-12-25). */
+  vendor: SubVendor | null;
+  onVendor: (v: SubVendor | null) => void;
   /** Beside the Drivers on a wide screen, under them on a phone: the job's location. */
   driverAside?: ReactNode;
 }) {
@@ -71,10 +82,11 @@ export function TeamPicker({
 
   const block = (role: FieldRole, narrow = false) => {
     const ids = ofRole(role);
-    const on = required[role] || ids.length > 0;
+    const outside = role === "PASTER" ? vendor : null;
+    const on = required[role] || ids.length > 0 || !!outside;
     const label = FIELD_ROLE_LABELS[role];
     // A required role always shows a dropdown, even before "+" is pressed.
-    const implicit = on && ids.length === 0 && blanks[role] === 0;
+    const implicit = on && ids.length === 0 && !outside && blanks[role] === 0;
     const blankCount = on ? (implicit ? 1 : blanks[role]) : 0;
     const left = staff.filter((s) => (s.field_roles ?? [s.role]).includes(role) && !selected.includes(s.id));
 
@@ -92,6 +104,13 @@ export function TeamPicker({
         onChange([...selected, id]);
         if (!implicit) onBlanks(role, blanks[role] - 1);
       }
+    };
+
+    /** "Others" takes the dropdown it was picked in; the vendor's details open below. */
+    const pickVendor = (slot: number) => {
+      if (slot < ids.length) pick(slot, null);
+      else if (!implicit) onBlanks(role, blanks[role] - 1);
+      onVendor({ name: "", phone: "" });
     };
 
     return (
@@ -114,7 +133,10 @@ export function TeamPicker({
                 type="button"
                 role="radio"
                 aria-checked={on === value}
-                onClick={() => onRequired(role, value)}
+                onClick={() => {
+                  if (!value && outside) onVendor(null);
+                  onRequired(role, value);
+                }}
                 className={cn(
                   "min-h-8 rounded-lg px-3 font-medium transition-colors",
                   on === value
@@ -133,7 +155,7 @@ export function TeamPicker({
               {Array.from({ length: ids.length + blankCount }, (_, slot) => {
                 const id = ids[slot] ?? null;
                 // The first dropdown stays; every other one, and any picked person, can go.
-                const removable = id !== null || slot > 0;
+                const removable = id !== null || slot > 0 || !!outside;
                 return (
                   <PersonSelect
                     key={id ?? `blank-${slot}`}
@@ -146,6 +168,7 @@ export function TeamPicker({
                     onLeave={onLeave}
                     checking={checking}
                     onChange={(next) => pick(slot, next)}
+                    onOthers={role === "PASTER" && !outside ? () => pickVendor(slot) : undefined}
                     onRemove={
                       removable
                         ? () => (id !== null ? pick(slot, null) : onBlanks(role, blanks[role] - 1))
@@ -155,7 +178,22 @@ export function TeamPicker({
                 );
               })}
             </div>
-            {ids.length > 0 && blankCount === 0 && left.length > 0 && (
+            {outside && (
+              <div className="grid gap-2 rounded-xl border border-orange-400/60 bg-orange-500/10 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sub-vendor-name">Sub vendor name *</Label>
+                  <Input id="sub-vendor-name" autoFocus={!outside.name} value={outside.name} maxLength={100} onChange={(e) => onVendor({ ...outside, name: e.target.value })} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sub-vendor-phone">Sub vendor number *</Label>
+                  <Input id="sub-vendor-phone" type="tel" inputMode="tel" value={outside.phone} maxLength={16} placeholder="10-digit mobile" onChange={(e) => onVendor({ ...outside, phone: e.target.value })} />
+                </div>
+                <Button type="button" variant="ghost" size="icon" className="h-10 w-10" aria-label="Remove the sub vendor" onClick={() => onVendor(null)}>
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+            {(ids.length > 0 || outside) && blankCount === 0 && left.length > 0 && (
               <Button
                 type="button"
                 variant="ghost"
@@ -193,6 +231,7 @@ function PersonSelect({
   onLeave,
   checking,
   onChange,
+  onOthers,
   onRemove,
 }: {
   label: string;
@@ -202,6 +241,8 @@ function PersonSelect({
   onLeave: Map<number, string>;
   checking?: boolean;
   onChange: (id: number | null) => void;
+  /** Offers "Others" at the end of the list: an outside vendor instead of our own person. */
+  onOthers?: () => void;
   /** Shows the × that takes this person, or this empty dropdown, off the job. */
   onRemove?: () => void;
 }) {
@@ -262,6 +303,20 @@ function PersonSelect({
                   </CommandItem>
                 ))}
               </CommandGroup>
+              {onOthers && (
+                <CommandGroup forceMount heading="Not our staff">
+                  <CommandItem
+                    forceMount
+                    value="others sub vendor"
+                    onSelect={() => {
+                      setOpen(false);
+                      onOthers();
+                    }}
+                  >
+                    <Plus className="mr-2 h-4 w-4" /> Others (sub vendor)
+                  </CommandItem>
+                </CommandGroup>
+              )}
             </CommandList>
           </Command>
         </PopoverContent>

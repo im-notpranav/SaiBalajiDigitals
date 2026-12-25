@@ -103,7 +103,8 @@ function FieldDashboard() {
   });
 
   const today = data?.today ?? "";
-  const jobs = data?.jobs ?? [];
+  // Finished jobs are on the Completed page (owner, 2026-12-25).
+  const jobs = (data?.jobs ?? []).filter((j) => j.status !== "COMPLETED");
   const current = jobs.filter((j) => j.start_date <= today && j.end_date >= today);
   const upcoming = jobs.filter((j) => j.start_date > today);
   const past = jobs.filter((j) => j.end_date < today).reverse();
@@ -204,8 +205,8 @@ function FieldDashboard() {
       ) : jobs.length === 0 ? (
         <EmptyState
           icon={ClipboardList}
-          title="No jobs assigned to you yet"
-          description="Your work, with CSM, location, team and vehicle."
+          title="No work waiting for you"
+          description="New jobs show here. Finished ones are under Completed."
         />
       ) : (
         <div className="grid gap-6">
@@ -213,7 +214,7 @@ function FieldDashboard() {
           {/* A long run of future jobs is cut to the next few so today's work and the
               rest of the page stay within a thumb's reach. */}
           {upcoming.length > 0 && <JobGroup title="Coming up" jobs={upcoming} limit={4} />}
-          {past.length > 0 && <JobGroup title="Last two weeks" jobs={past} muted limit={2} />}
+          {past.length > 0 && <JobGroup title="Earlier, not completed" jobs={past} muted limit={2} />}
         </div>
       )}
     </>

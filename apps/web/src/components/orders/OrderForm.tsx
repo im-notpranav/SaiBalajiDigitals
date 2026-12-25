@@ -42,6 +42,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { FixThis } from "@/components/uploads/FixThis";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { parseOrderSheet, type ParsedStore, type SheetParseResult } from "@/lib/order-sheet";
 
 interface Line {
@@ -350,12 +353,14 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
     !stores[0]!.lines.some(lineHasContent);
 
   const applyReplace = () => {
+    importDecided.current = true;
     if (pendingImport) setStores(pendingImport.stores.map(toStoreBlock));
     setPendingImport(null);
   };
 
   /** Append, merging into a block for the same store and location — submit rejects duplicates. */
   const applyAppend = () => {
+    importDecided.current = true;
     appendStores(pendingImport?.stores);
     setPendingImport(null);
   };
@@ -448,68 +453,86 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
     }
   };
 
-  /** Parse an uploaded Excel file and merge line items into the form. */
-  const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    // Reset the input so the same file can be re-imported if needed
-    e.target.value = "";
+  // The sheet's wrong rows wait in the red block, and the order with them (owner, 2026-12-25).
+  const sheetFix = useSheetFix("ORDER_FORM");
+  const savedFix = useSavedFix("ORDER_FORM");
+  const [sheetErrors, setSheetErrors] = useState<Pick<SheetParseResult, "errors" | "headerRow">>({ errors: [], headerRow: 1 });
+  const wrongRows = new Set(sheetErrors.errors.map((e) => e.row)).size;
+  /** Rows already on the form, so checking the sheet again adds only the corrected ones. */
+  const takenRows = useRef(new Set<number>());
+  const importDecided = useRef(false);
+  const dropSheet = () => {
+    void sheetFix.finish();
+    setSheetErrors({ errors: [], headerRow: 1 });
+  };
 
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        // Loaded here, not with the page: this library is a large download few visits need.
-        const xlsx = await import("xlsx");
-        const data = new Uint8Array(ev.target?.result as ArrayBuffer);
-        const wb = xlsx.read(data, { type: "array" });
+  /** Reads a new file, one from Drafts, or (null) the open sheet as corrected, into the form. */
+  const readSheet = async (from: File | FullUploadFix | null) => {
+    try {
+      if (from instanceof File) {
         // Look the sheet up by name: older files also carry an example and a guide sheet, and
         // neither of those is data. The current template has its rows on the first sheet.
-        const sheetName = wb.SheetNames.find((n) => n.trim().toLowerCase() === "line items") ?? wb.SheetNames[0];
-        const rows: any[] = xlsx.utils.sheet_to_json(wb.Sheets[sheetName], { defval: "" });
-
-        if (rows.length === 0) {
-          alert("The sheet is empty. Enter the rows on the first sheet.");
-          return;
-        }
-
-        const result = parseOrderSheet(rows);
-
-        // This form is one order, and the template makes one order per client.
-        if (result.clients.length > 1) {
-          alert(`This file has ${result.clients.length} clients, which makes ${result.clients.length} orders. Use Bulk Upload for it.`);
-          return;
-        }
-        if (result.clients.length === 1 && !clientName.trim()) setClientName(result.clients[0]!);
-
-        // Errors first, so the user decides with the problems already in front of them.
-        if (result.errors.length > 0) {
-          alert(`Import found ${result.errors.length} problem(s):\n\n${result.errors.slice(0, 10).join("\n")}${result.errors.length > 10 ? `\n...and ${result.errors.length - 10} more` : ""}`);
-        }
-
-        const totalItems = result.stores.reduce((n, st) => n + st.items.length, 0);
-        if (totalItems === 0) return;
-
-        // An untouched form applies straight away. Otherwise ask first, including for a
-        // sheet with no Store Name column: that arrives as one unnamed store and would
-        // otherwise replace whatever is already typed in.
-        if (isFormUntouched()) {
-          setStores(result.stores.map(toStoreBlock));
-          return;
-        }
-        // Editing a saved order: the file's rows always go after the current line items.
-        if (defaultValues) {
-          appendStores(result.stores);
-          toast.success(`Added ${totalItems} line item${totalItems === 1 ? "" : "s"} from the file`, {
-            description: "Check them, then Save Changes.",
-          });
-          return;
-        }
-        setPendingImport(result);
-      } catch {
-        alert("Could not read the file. Make sure it is a valid .xlsx or .xls file.");
+        await sheetFix.open(from, (all) => [all.find((s) => s.name.trim().toLowerCase() === "line items") ?? all[0]!]);
+      } else if (from) await sheetFix.resume(from);
+      if (!from && sheetFix.isEmpty(sheetErrors.headerRow)) return dropSheet();
+      const result = parseOrderSheet(sheetFix.rows());
+      if (result.fileError) {
+        if (from instanceof File) dropSheet();
+        toast.error("Could not take this file", { description: result.fileError });
+        return;
       }
-    };
-    reader.readAsArrayBuffer(file);
+      // This form is one order, and the template makes one order per client.
+      if (result.clients.length > 1) {
+        if (from instanceof File) dropSheet();
+        toast.error(`This sheet has ${result.clients.length} clients`, { description: `That makes ${result.clients.length} orders. Use Bulk Upload for it.` });
+        return;
+      }
+      if (from) takenRows.current = new Set();
+      if (result.clients.length === 1 && !clientName.trim()) setClientName(result.clients[0]!);
+      setSheetErrors(result);
+      sheetFix.checked(new Set(result.errors.map((e) => e.row)).size);
+
+      const fresh = result.stores
+        .map((s) => ({ ...s, items: s.items.filter((i) => !takenRows.current.has(i.row)) }))
+        .filter((s) => s.items.length > 0);
+      const totalItems = fresh.reduce((n, st) => n + st.items.length, 0);
+      if (totalItems === 0) return;
+      for (const s of fresh) for (const i of s.items) takenRows.current.add(i.row);
+
+      // An untouched form applies straight away. Otherwise ask first, including for a
+      // sheet with no Store Name column: that arrives as one unnamed store and would
+      // otherwise replace whatever is already typed in.
+      if (from && isFormUntouched()) {
+        setStores(fresh.map(toStoreBlock));
+        return;
+      }
+      // Editing a saved order, or corrected rows: they always go after the current line items.
+      if (!from || defaultValues) {
+        appendStores(fresh);
+        toast.success(`Added ${totalItems} line item${totalItems === 1 ? "" : "s"} from the file`, {
+          description: defaultValues ? "Check them, then Save Changes." : undefined,
+        });
+        return;
+      }
+      importDecided.current = false;
+      setPendingImport({ ...result, stores: fresh });
+    } catch (err) {
+      toast.error("Could not read the file", { description: err instanceof Error ? err.message : "Make sure it is a valid Excel file." });
+    }
+  };
+  const resumedFix = useRef(0);
+  useEffect(() => {
+    if (!savedFix || lineItemsLocked || resumedFix.current === savedFix.id) return;
+    resumedFix.current = savedFix.id;
+    void readSheet(savedFix);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedFix]);
+
+  const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset the input so the same file can be re-imported if needed
+    e.target.value = "";
+    if (file) void readSheet(file);
   };
 
   /** A CSM's remark on a new line always carries its reason: the admin decides from it. */
@@ -518,6 +541,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (wrongRows > 0) throw new Error("Correct the rows in the red Fix this block first.");
     if (!clientName.trim()) throw new Error("Client Name is required");
     if (stores.some((s) => !s.store_name.trim() || !s.location.trim())) {
       throw new Error("Every store needs a name and a location.");
@@ -669,6 +693,16 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
           accept=".xlsx,.xls,.csv"
           onChange={handleExcelImport}
           className="hidden"
+        />
+
+        <FixThis
+          fix={sheetFix}
+          problems={sheetErrors.errors}
+          headerRow={sheetErrors.headerRow}
+          hide={["s.no", "date", "order no", "total sft", "amount", "remark", "reason"]}
+          onCheck={() => void readSheet(null)}
+          checking={isSubmitting}
+          blocks={`The other rows are on the form. This order cannot be ${defaultValues ? "saved" : "submitted"} until ${wrongRows === 1 ? "this row is" : "these rows are"} right.`}
         />
 
         {stores.map((store, storeIdx) => (
@@ -1073,16 +1107,21 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
             </div>
           )}
           <div className="p-4">
-            <Button type="submit" size="lg" className="w-full rounded-xl" disabled={isSubmitting || onHold} title={onHold ? "This client is on hold. Request an exception first." : undefined}>
+            <Button type="submit" size="lg" className="w-full rounded-xl" disabled={isSubmitting || onHold || wrongRows > 0} title={wrongRows > 0 ? "Correct the rows in the red Fix this block first." : onHold ? "This client is on hold. Request an exception first." : undefined}>
               <Send className="mr-2 h-4 w-4" />{" "}
-              {isSubmitting ? "Submitting…" : requestMode ? (requestSummary?.needsApproval ? "Save / Send for approval" : "Save Changes") : defaultValues ? "Save Changes" : "Submit Order"}
+              {wrongRows > 0 ? `Fix ${wrongRows} row${wrongRows === 1 ? "" : "s"} first` : isSubmitting ? "Submitting…" : requestMode ? (requestSummary?.needsApproval ? "Save / Send for approval" : "Save Changes") : defaultValues ? "Save Changes" : "Submit Order"}
             </Button>
           </div>
         </div>
       </motion.aside>
       {/* Asked only when the form already has typed content, so an import never
           silently discards someone's work. */}
-      <AlertDialog open={pendingImport !== null} onOpenChange={(o) => { if (!o) setPendingImport(null); }}>
+      <AlertDialog open={pendingImport !== null} onOpenChange={(o) => {
+        if (o) return;
+        // Cancelled: the file is not wanted, nor are its wrong rows.
+        if (!importDecided.current) dropSheet();
+        setPendingImport(null);
+      }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -1096,7 +1135,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col gap-2 sm:flex-row">
-            <AlertDialogCancel onClick={() => setPendingImport(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <Button type="button" variant="outline" onClick={applyAppend}>
               Add as new stores
             </Button>

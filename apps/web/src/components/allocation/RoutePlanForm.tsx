@@ -29,6 +29,7 @@ import {
   type Area,
   type AreaLocality,
   type FieldRole,
+  type SubVendor,
   type JobConflict,
   type JobStore,
   type LeaveClash,
@@ -104,6 +105,7 @@ export function RoutePlanForm() {
   const [date, setDate] = useState(tomorrow);
   const [slots, setSlots] = useState<Record<number, FieldRole>>({});
   const [memberIds, setMemberIds] = useState<number[]>([]);
+  const [vendor, setVendor] = useState<SubVendor | null>(null);
   const [required, setRequired] = useState<Record<FieldRole, boolean>>(NO_ROLES);
   const [blanks, setBlanksState] = useState<Record<FieldRole, number>>(NO_BLANKS);
   const [stops, setStops] = useState<Stop[]>([]);
@@ -295,6 +297,7 @@ export function RoutePlanForm() {
   const reset = () => {
     setDate(addDays(todayIST(), 1));
     setMemberIds([]);
+    setVendor(null);
     setRequired(NO_ROLES);
     setBlanksState(NO_BLANKS);
     setStops([]);
@@ -307,6 +310,8 @@ export function RoutePlanForm() {
         date,
         member_ids: memberIds,
         member_roles: slots,
+        sub_vendor_name: vendor?.name.trim() || null,
+        sub_vendor_phone: vendor?.phone.trim() || null,
         // Picking someone already booked is the go-ahead to book both, as on the job form.
         allow_double_booking: bookAnyway ?? clashing.length > 0,
         stops: stops.map((s) => ({
@@ -342,8 +347,8 @@ export function RoutePlanForm() {
   // What is still missing, said next to the save button rather than left to guess.
   const missing = (() => {
     if (!date) return "Pick the date.";
-    if (memberIds.length === 0) return "Pick the team.";
-    const short = teamShortfall(roleCount, requiredOf);
+    if (memberIds.length === 0 && !vendor) return "Pick the team.";
+    const short = teamShortfall(roleCount, requiredOf, vendor);
     if (short) return short;
     if (stops.length < 2) return stops.length ? "Add at least one more order." : "Add at least two orders.";
     const noArea = stops.findIndex((s) => !s.locality || !s.area_name);
@@ -405,6 +410,8 @@ export function RoutePlanForm() {
             onPickRole={(id, role) => setSlots(old => ({...old, [id]: role}))}
             onRequired={setRoleRequired}
             onBlanks={setBlanks}
+            vendor={vendor}
+            onVendor={setVendor}
           />
           {chosenOnLeave.length > 0 && (
             <p className="flex items-start gap-1.5 text-xs text-destructive">
@@ -585,7 +592,7 @@ export function RoutePlanForm() {
           <Button
             type="button"
             variant="outline"
-            disabled={save.isPending || (stops.length === 0 && memberIds.length === 0)}
+            disabled={save.isPending || (stops.length === 0 && memberIds.length === 0 && !vendor)}
             onClick={reset}
           >
             Start over

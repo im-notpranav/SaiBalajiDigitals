@@ -61,6 +61,12 @@ export const fetchMyMachineQueue = () => apiFetch<{ machines: Machine[]; lines: 
 /** `machine_id` says which machine's part, on a line that is on several. */
 export const startLine = (id: number, machine_id?: number) =>
   apiFetch<{ ok: true; taken: boolean }>(`/production/lines/${id}/start`, { method: "POST", data: { machine_id } });
+/** Takes many waiting lines at once, 200 at most; `failed` lists those someone else got first. */
+export const startLines = (lines: { id: number; machine_id: number | null }[]) =>
+  apiFetch<{ taken: number; failed: { id: number; machine_id: number | null; message: string }[] }>("/production/lines/start-many", { method: "POST", data: { lines } });
+/** Marks this operator's own work complete on many lines at once, 200 at most. */
+export const completeMyLines = (item_ids: number[]) =>
+  apiFetch<{ completed: number; skipped: number }>("/production/lines/complete-many", { method: "POST", data: { item_ids } });
 export const rejectLine = (id: number, reason: string, machine_id?: number) =>
   apiFetch<{ ok: true }>(`/production/lines/${id}/reject`, { method: "POST", data: { reason, machine_id } });
 export const fetchMachineBoard = () => apiFetch<MachineBoardData>("/production/board");

@@ -8,6 +8,7 @@ import { notifyRole, notifyUser } from "../services/notifications.service";
 import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { blockedClients, type RowProblem } from "../utils/upload-problems";
 import { serializeDecimals } from "../utils/serialize";
 import { todayIST } from "../utils/work-allocation";
 import { cardRatesFor, dayOf, managesCard, rateCardClientWhere } from "../utils/rate-card";
@@ -567,7 +568,8 @@ async function retireCard(tx: Db, clientId: number, exceptBatch: string) {
  * sheet's rows as its whole new card; its old rows are retired (REPLACED). The admin's sheet goes
  * live at once. A CSM may list only clients they manage; their sheet waits, one batch per client,
  * for the admin (a newer upload for the same client replaces a batch still waiting). Nothing is
- * applied while any row has a problem.
+ * applied while any row has a problem, except with ?partial=1: then only the clients with a wrong
+ * row wait, and the others are applied (owner, 2026-12-25).
  */
 export const importRateCards = async (req: Request, res: Response) => {
   try {
@@ -581,7 +583,8 @@ export const importRateCards = async (req: Request, res: Response) => {
       rows = first
         ? (xlsx.utils.sheet_to_json(first, {
             header: 1,
-            blankrows: false,
+            // Kept while reading, so the row numbers match the sheet's.
+            blankrows: true,
             defval: "",
           }) as unknown[][])
         : [];
@@ -590,7 +593,7 @@ export const importRateCards = async (req: Request, res: Response) => {
         .status(400)
         .json({ message: "Could not read that file. Upload the .xlsx rate card sheet." });
     }
-    if (rows.length > 5001) return res.status(400).json({ message: "Up to 5,000 rows at a time." });
+    if (rows.filter((r) => r.some((v) => String(v ?? "").trim() !== "")).length > 5001) return res.status(400).json({ message: "Up to 5,000 rows at a time." });
     const head = (rows[0] ?? []).map((h) => String(h).trim().toLowerCase());
     const col = (names: string[]) => head.findIndex((h) => names.includes(h));
     const cClient = col(["client", "client name"]);
@@ -622,7 +625,7 @@ export const importRateCards = async (req: Request, res: Response) => {
       client: string;
       media: string;
     }[] = [];
-    const errors: { row: number; message: string }[] = [];
+    const errors: RowProblem[] = [];
     /** Rows left off the card because the rate varies by job. */
     const skipped: { row: number; message: string }[] = [];
     const seen = new Map<string, number>();
@@ -634,7 +637,8 @@ export const importRateCards = async (req: Request, res: Response) => {
       const row = i + 2;
       const cName = String(r[cClient] ?? "").trim();
       const mName = String(r[cMedia] ?? "").trim();
-      if (!cName && !mName) return;
+      if (!cName && !mName && !String(r[cRate] ?? "").trim()) return;
+      const wrong = (message: string, col?: number) => void errors.push({ row, message, client: cName, ...(col !== undefined && col >= 0 ? { col } : {}) });
       if (cName.toLowerCase().startsWith(EXAMPLE.toLowerCase())) return;
       const c = clientBy.get(cName.toLowerCase());
       const m = mediaBy.get(mName.toLowerCase());
@@ -646,38 +650,24 @@ export const importRateCards = async (req: Request, res: Response) => {
         const missing: MasterName[] = [...(c ? [] : [{ kind: "CLIENT" as const, name: cName }]), ...(m ? [] : [{ kind: "MEDIA" as const, name: mName }])];
         if (missing.length) {
           gaps.set(key, [...(gaps.get(key) ?? []), ...missing]);
-          if (!(rate > 0)) errors.push({ row, message: "Rate must be a number more than zero." });
-          else if (!from) errors.push({ row, message: "Effective from must be a date like 2026-11-22." });
+          if (!(rate > 0)) wrong("Rate must be a number more than zero.", cRate);
+          if (!from) wrong("Effective from must be a date like 2026-11-22.", cFrom);
           return;
         }
       }
-      if (!c)
-        return void errors.push({
-          row,
-          message: `Client "${cName}" is not in the Master Library.`,
-        });
-      if (!mayUse.has(c.id))
-        return void errors.push({
-          row,
-          message: `${c.name}'s rate card is managed by its CSM or the admin.`,
-        });
-      if (!m)
-        return void errors.push({
-          row,
-          message: `Line item "${mName}" is not in the Master Library.`,
-        });
+      if (!cName) return wrong("Missing Client.", cClient);
+      if (!mName) return wrong("Missing Line item.", cMedia);
+      if (!c) return wrong(`Client "${cName}" is not in the Master Library.`, cClient);
+      if (!mayUse.has(c.id)) return wrong(`${c.name}'s rate card is managed by its CSM or the admin.`, cClient);
+      if (!m) return wrong(`Line item "${mName}" is not in the Master Library.`, cMedia);
       if (m.rate_varies) return void skipped.push({ row, message: `${m.name}: ${VARIES}` });
-      if (!(rate > 0))
-        return void errors.push({ row, message: "Rate must be a number more than zero." });
-      if (!from)
-        return void errors.push({ row, message: "Effective from must be a date like 2026-11-22." });
+      if (!(rate > 0)) wrong("Rate must be a number more than zero.", cRate);
+      if (!from) wrong("Effective from must be a date like 2026-11-22.", cFrom);
+      if (!(rate > 0) || !from) return;
       const key = `${c.id}:${m.id}`;
       const earlier = seen.get(key);
       if (earlier)
-        return void errors.push({
-          row,
-          message: `${m.name} for ${c.name} is already on row ${earlier}.`,
-        });
+        return wrong(`${m.name} for ${c.name} is already on row ${earlier}.`, cMedia);
       seen.set(key, row);
       good.push({
         row,
@@ -689,6 +679,16 @@ export const importRateCards = async (req: Request, res: Response) => {
         media: m.name,
       });
     });
+
+    // One client's wrong rows hold back that client only, when the page asks for it.
+    const partial = req.query.partial === "1";
+    const { blocked, blocksAll } = blockedClients(errors);
+    if (partial) {
+      const clear = (name: string) => !blocksAll && !blocked.has(name.toLowerCase());
+      good.splice(0, good.length, ...good.filter((g) => clear(g.client)));
+      for (const key of [...gaps.keys()]) if (!clear(key)) gaps.delete(key);
+      skipped.splice(0, skipped.length, ...skipped.filter((s) => clear(String(rows[s.row - 1]?.[cClient] ?? "").trim())));
+    }
 
     // Per client: how many new rows, and how many live rows the upload retires.
     const byClient = new Map<number, typeof good>();
@@ -721,7 +721,7 @@ export const importRateCards = async (req: Request, res: Response) => {
     }));
 
     const preview = req.query.preview === "1" || req.query.preview === "true";
-    if (!preview && errors.length > 0) {
+    if (!preview && errors.length > 0 && (!partial || (good.length === 0 && !gaps.size))) {
       return res
         .status(400)
         .json({
@@ -835,6 +835,11 @@ export const importRateCards = async (req: Request, res: Response) => {
       clients: summary,
       errors: errors.slice(0, 200),
       error_count: errors.length,
+      wrong_rows: new Set(errors.map((e) => e.row)).size,
+      blocked_clients: [...blocked.values()],
+      blocks_all: blocksAll,
+      header_row: 1,
+      client_col: cClient,
       added,
       replaced,
     });

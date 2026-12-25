@@ -215,6 +215,12 @@ interface CodeRef {
   user: { id: number; name: string } | null;
 }
 
+/** An outside vendor doing a job, picked as "Others" in place of a paster. They have no login. */
+export interface SubVendor {
+  name: string;
+  phone: string;
+}
+
 export interface WorkJob {
   id: number;
   status: WorkJobStatus;
@@ -245,6 +251,7 @@ export interface WorkJob {
   csm2_code: CodeRef | null;
   creator: { id: number; name: string } | null;
   members: { user_id: number; name: string; phone: string | null; slot_role: FieldRole }[];
+  sub_vendor: SubVendor | null;
   stores: JobStore[];
   /** Sent only to a CSM: the job is his (Q10), so he may update its work details and order. */
   mine?: boolean;
@@ -298,6 +305,8 @@ export interface WorkJobInput {
   allow_double_booking: boolean;
   member_ids: number[];
   member_roles?: Record<number, FieldRole>;
+  sub_vendor_name?: string | null;
+  sub_vendor_phone?: string | null;
 }
 
 export interface OrderOption {
@@ -443,6 +452,9 @@ export const fetchCsmOptions = () =>
 export const fetchJobDetails = (id: number) => apiFetch<JobDetails>(`/work-jobs/${id}/details`);
 /** A CSM's own jobs: the ones they are the CSM for. */
 export const fetchCsmJobs = () => apiFetch<{ jobs: WorkJob[] }>("/csm-jobs");
+/** A CSM starts and completes a sub vendor's job: the vendor has no login. */
+export const setVendorJobStatus = (id: number, status: "STARTED" | "COMPLETED") =>
+  apiFetch<WorkJob>(`/csm-jobs/${id}/status`, { method: "PUT", data: { status } });
 /** A CSM reads every job on the grid and board; `mine` marks the ones he may update. */
 export const fetchCsmWeeklyGrid = (from?: string, days = 7) =>
   apiFetch<WeeklyGrid>(`/csm-jobs/grid${qs({ from, days: String(days) })}`);
@@ -457,6 +469,8 @@ export const fetchCsmOrderOptions = (q: string) =>
 export const updateCsmJob = (id: number, data: { work_details?: string | null; order_id?: number }) =>
   apiFetch<WorkJob>(`/csm-jobs/${id}`, { method: "PATCH", data });
 export const fetchMyJobs = () => apiFetch<{ today: string; jobs: MyJob[] }>("/my/work-jobs");
+/** Every job this person has completed, the newest first. */
+export const fetchMyCompletedJobs = () => apiFetch<{ today: string; jobs: MyJob[] }>("/my/work-jobs?done=1");
 /** Field staff: their own row of the Weekly Grid, with no one else's name. */
 export const fetchMyWeeklyGrid = (from?: string, days = 7) =>
   apiFetch<WeeklyGrid>(`/my/work-jobs/grid${qs({ from, days: String(days) })}`);

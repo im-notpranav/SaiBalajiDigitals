@@ -101,7 +101,7 @@ function JobsPage() {
     CSM: (j) => j.csm?.name ?? "",
     Client: (j) => j.order?.client_name ?? "",
     Area: (j) => jobPlace(j) ?? "Not set",
-    Team: (j) => j.members.map((m) => m.name),
+    Team: (j) => [...(j.sub_vendor ? [j.sub_vendor.name] : []), ...j.members.map((m) => m.name)],
     Status: (j) => JOB_STATUS_LABELS[j.status],
   });
 
@@ -254,9 +254,9 @@ function JobsPage() {
                   </TableCell>
                   <TableCell className="max-w-[14rem] text-sm">
                     <div
-                      className={cn("line-clamp-2", j.members.length === 0 && "text-muted-foreground")}
+                      className={cn("line-clamp-2", j.members.length === 0 && !j.sub_vendor && "text-muted-foreground")}
                     >
-                      {teamLine(j.members)}
+                      {teamLine(j)}
                     </div>
                   </TableCell>
                   <TableCell>

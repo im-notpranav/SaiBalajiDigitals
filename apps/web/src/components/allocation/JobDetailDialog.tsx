@@ -124,7 +124,15 @@ export function JobDetailDialog({
                 </span>
               </Row>
               {/* Any number of each role, or nobody yet: only the roles on the job are listed. */}
-              {job.members.length === 0 ? (
+              {job.sub_vendor && (
+                <Row label="Sub vendor">
+                  {job.sub_vendor.name} ·{" "}
+                  <a href={`tel:${job.sub_vendor.phone}`} className="text-primary hover:underline">
+                    {job.sub_vendor.phone}
+                  </a>
+                </Row>
+              )}
+              {job.members.length === 0 && job.sub_vendor ? null : job.members.length === 0 ? (
                 <Row label="Team">No team yet</Row>
               ) : (
                 ROLES.map((r) => {

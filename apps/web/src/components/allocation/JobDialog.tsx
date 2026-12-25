@@ -52,6 +52,7 @@ import {
   type JobConflict,
   type LeaveClash,
   type OrderOption,
+  type SubVendor,
   type WorkJob,
   type WorkJobInput,
 } from "@/api/allocation";
@@ -73,6 +74,7 @@ interface Form {
   csm2_code_id: number | null;
   member_ids: number[];
   member_roles?: Record<number, FieldRole>;
+  vendor: SubVendor | null;
   /** Roles marked Required; a role with people on it counts as required anyway. */
   required: Record<FieldRole, boolean>;
   /** Empty dropdowns opened with "+" under each role. */
@@ -96,6 +98,7 @@ const blankForm = (start: string, members: number[] = []): Form => ({
   csm_user_id: null,
   csm2_code_id: null,
   member_ids: members,
+  vendor: null,
   // Every role starts as Not required (Q17); a person pre-picked from the grid makes theirs required.
   required: { PASTER: false, HELPER: false, DRIVER: false },
   blanks: { PASTER: 0, HELPER: 0, DRIVER: 0 },
@@ -121,6 +124,7 @@ const formFromJob = (job: WorkJob): Form => ({
   csm_user_id: job.csm?.id ?? null,
   csm2_code_id: job.csm2_code?.id ?? null,
   member_ids: job.members.map((m) => m.user_id),
+  vendor: job.sub_vendor && { ...job.sub_vendor },
   member_roles: Object.fromEntries(job.members.map((m) => [m.user_id, m.slot_role])),
   // The roles the job already has show as Required with their people.
   required: {
@@ -294,6 +298,7 @@ export function JobDialog({
   const required = { PASTER: requiredOf("PASTER"), HELPER: requiredOf("HELPER"), DRIVER: requiredOf("DRIVER") };
 
   const trip = !job && !!form.order && form.stops.length > 0;
+  const vendorFields = { sub_vendor_name: form.vendor?.name.trim() || null, sub_vendor_phone: form.vendor?.phone.trim() || null };
   const save = useMutation({
     mutationFn: async (allowOverride?: boolean) => {
       if (trip && form.order) {
@@ -303,6 +308,7 @@ export function JobDialog({
           date: form.start_date,
           member_ids: form.member_ids,
           member_roles: form.member_roles,
+          ...vendorFields,
           allow_double_booking: allowOverride ?? clashing.length > 0,
           stops: [
             {
@@ -335,7 +341,8 @@ export function JobDialog({
         // Picking someone already booked is the go-ahead to book both jobs.
         allow_double_booking: allowOverride ?? clashing.length > 0,
         member_ids: form.member_ids,
-          member_roles: form.member_roles,
+        member_roles: form.member_roles,
+        ...vendorFields,
       };
       return job ? updateWorkJob(job.id, body) : createWorkJob(body);
     },
@@ -348,7 +355,9 @@ export function JobDialog({
           ? `Job${on} updated`
           : saved.members.length
             ? `Job${on} assigned to ${saved.members.length} ${saved.members.length === 1 ? "person" : "people"}`
-            : `Job${on} saved. No team yet.`,
+            : saved.sub_vendor
+              ? `Job${on} given to ${saved.sub_vendor.name}`
+              : `Job${on} saved. No team yet.`,
       );
       qc.invalidateQueries({ queryKey: ["work-jobs"] });
       // The tracker and its "Ready, no team yet" list count the order's open jobs.
@@ -383,9 +392,9 @@ export function JobDialog({
       ? "Fix the dates."
       : trip && end !== form.start_date
         ? "A trip is one day: set the end date to the start date."
-        : trip && form.member_ids.length === 0
+        : trip && form.member_ids.length === 0 && !form.vendor
           ? "Pick the team for the trip."
-          : (teamShortfall(roleCount, requiredOf) ??
+          : (teamShortfall(roleCount, requiredOf, form.vendor) ??
         // Saving before this is known could book someone twice without the warning showing.
         (checking ? "Checking who is free on these dates…" : null));
   const canSave = !missing;
@@ -635,6 +644,8 @@ export function JobDialog({
               onPickRole={(id, role) => setForm(f => ({ ...f, member_roles: { ...f.member_roles, [id]: role } }))}
               onRequired={setRoleRequired}
               onBlanks={setBlanks}
+              vendor={form.vendor}
+              onVendor={(vendor) => setForm((f) => ({ ...f, vendor }))}
               driverAside={
                 // Where: on the Driver row, as the driver is the one who needs to know.
                 <div className="grid content-start gap-2">

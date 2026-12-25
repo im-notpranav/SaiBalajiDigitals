@@ -32,21 +32,23 @@ describe("master library: company sheets", () => {
   it("reads the OMS Clients Data sheet, gives new clients an SBD code, and keeps the details", async () => {
     const a = uniq("Sheet Client A ");
     const b = uniq("Sheet Client B ");
-    const file = book({
-      "OMS Clients Data": [
+    const people = [
         ["S.No", "Client Official Registered Name", "Short Name", "Contact Person", "Contact Number", "Mail ID", "CSM Name"],
         [1, a, "SCA", "Ravi", "9876543210", "ravi@example.com", "Teja"],
         [2, b, "", "", "", "", ""],
         [3, a, "dup", "", "", "", ""],
         [4, "", "", "", "", "", ""],
-      ],
-    });
-    expect((await upload(admin, "/api/master-library/import/preview", file)).status).toBe(403);
-    const preview = await upload(superAdmin, "/api/master-library/import/preview", file);
+    ];
+    const withErrors = book({ "OMS Clients Data": people });
+    const file = book({ "OMS Clients Data": people.slice(0, 3) });
+    expect((await upload(admin, "/api/master-library/import/preview", withErrors)).status).toBe(403);
+    const preview = await upload(superAdmin, "/api/master-library/import/preview", withErrors);
     expect(preview.status).toBe(200);
     const clients = preview.body.sheets.find((s: any) => s.kind === "CLIENT");
     expect(clients.found).toBe(true);
     expect(clients.add).toBe(2);
+    // Nothing is saved while a row is wrong (2026-12-25).
+    expect((await upload(superAdmin, "/api/master-library/import", withErrors)).status).toBe(400);
     expect(await prisma.client.count({ where: { name: a } })).toBe(0);
 
     const applied = await upload(superAdmin, "/api/master-library/import", file);
@@ -109,8 +111,7 @@ describe("users sheet", () => {
     const before = await prisma.user.findUniqueOrThrow({ where: { id: existing.id } });
     const csmCode = `Z${Date.now().toString(36).slice(-5).toUpperCase()}`;
     const csmName = uniq("NEWCSM").toUpperCase();
-    const file = book({
-      "OMS User Template": [
+    const rows0 = [
         ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine"],
         ["Example: 101", "Ravi", "RAVI101", "Operator", "", "9876543210", "", "Change@123", "CNC"],
         ["", "New Operator", newName, "Production Team", "", "9876500001", "", "Secret#123", "Epson, CNC"],
@@ -118,12 +119,15 @@ describe("users sheet", () => {
         ["", "Renamed", existing.username, "Oparation Manager", "", "", "", "", ""],
         ["", "No role", uniq("NOROLE").toUpperCase(), "", "", "", "", "Secret#123", ""],
         ["", "Bad role", uniq("BADROLE").toUpperCase(), "Astronaut", "", "", "", "Secret#123", ""],
-      ],
-    });
-    expect((await upload(admin, "/api/users/import?preview=1", file)).status).toBe(403);
-    const preview = await upload(superAdmin, "/api/users/import?preview=1", file);
+    ];
+    const withErrors = book({ "OMS User Template": rows0 });
+    const file = book({ "OMS User Template": rows0.slice(0, -2) });
+    expect((await upload(admin, "/api/users/import?preview=1", withErrors)).status).toBe(403);
+    const preview = await upload(superAdmin, "/api/users/import?preview=1", withErrors);
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ applied: false, add: 2, update: 1, error_count: 2 });
+    // Nobody is saved while a row is wrong (2026-12-25).
+    expect((await upload(superAdmin, "/api/users/import", withErrors)).status).toBe(400);
     expect(await prisma.user.count({ where: { username: newName } })).toBe(0);
 
     const applied = await upload(superAdmin, "/api/users/import", file);

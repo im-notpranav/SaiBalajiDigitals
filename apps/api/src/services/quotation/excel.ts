@@ -4,6 +4,7 @@
  *   can be pasted into a bulk order upload; the quotation's own details come after Amount;
  * - the blank sheet for bulk-uploading lines, and the reader for it.
  */
+import type { RowProblem } from "../../utils/upload-problems";
 import * as xlsx from "xlsx";
 import { ORDER_TEMPLATE_HEADER } from "../../utils/order-template";
 import { ddmmyyyySlash } from "../../utils/quotation";
@@ -108,7 +109,7 @@ const ALIASES: Record<Field, string[]> = {
 };
 
 /** Reads the uploaded sheet's lines. Rows missing a size or a description are listed as problems. */
-export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: string[] } {
+export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: string[]; errors?: RowProblem[] } {
   let wb: xlsx.WorkBook;
   try {
     wb = xlsx.read(buf, { type: "buffer" });
@@ -117,7 +118,7 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
   }
   const sheet = wb.Sheets[wb.SheetNames[0]];
   if (!sheet) return { lines: [], problems: ["The file has no sheet."] };
-  const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: false, defval: "" });
+  const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true, defval: "" });
   if (!rows.length) return { lines: [], problems: ["The sheet is empty."] };
   const head = (rows[0] as unknown[]).map((h) => key(String(h)));
   const col = Object.fromEntries(Object.entries(ALIASES).map(([f, names]) => [f, head.findIndex((h) => names.includes(h))])) as Record<Field, number>;
@@ -125,6 +126,7 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
   if (needed.some((f) => col[f] < 0)) return { lines: [], problems: [`The sheet needs the columns ${LINES_HEADER.slice(0, 6).join(", ")}.`] };
   const lines: UploadedLine[] = [];
   const problems: string[] = [];
+  const errors: RowProblem[] = [];
   rows.slice(1).forEach((r, i) => {
     const cell = (f: Field) => (col[f] >= 0 ? (r as unknown[])[col[f]] : "");
     const text = (f: Field) => String(cell(f) ?? "").trim();
@@ -143,18 +145,22 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
       qty: n("qty"),
       rate: text("rate") === "" ? null : n("rate"),
     };
-    if (!line.store_name && !line.description && !(line.width_in > 0)) return; // a blank row
+    if (Object.values(col).every((c) => c < 0 || String((r as unknown[])[c] ?? "").trim() === "")) return; // a blank row
     const bad: string[] = [];
-    if (!line.store_name) bad.push("store name");
-    if (!line.area_name) bad.push("area");
-    if (!line.description) bad.push("description");
-    if (!(line.width_in > 0)) bad.push("width");
-    if (!(line.height_in > 0)) bad.push("height");
-    if (!(line.qty > 0)) bad.push("qty");
-    if (line.rate !== null && !(line.rate > 0)) bad.push("rate");
+    const wrong = (f: Field, name: string, message: string) => {
+      bad.push(name);
+      errors.push({ row: line.row, col: col[f], message });
+    };
+    if (!line.store_name) wrong("store_name", "store name", "Missing Store Name.");
+    if (!line.area_name) wrong("area_name", "area", "Missing Area Name.");
+    if (!line.description) wrong("description", "description", "Missing Description.");
+    if (!(line.width_in > 0)) wrong("width_in", "width", "Size (W) must be a number above 0.");
+    if (!(line.height_in > 0)) wrong("height_in", "height", "Size (H) must be a number above 0.");
+    if (!(line.qty > 0)) wrong("qty", "qty", "Qty must be a number above 0.");
+    if (line.rate !== null && !(line.rate > 0)) wrong("rate", "rate", "Rate must be a number above 0, or empty.");
     if (bad.length) problems.push(`Row ${line.row}: check the ${bad.join(", ")}.`);
     else lines.push(line);
   });
   if (lines.length > 300) return { lines: [], problems: ["Up to 300 lines can be uploaded at a time."] };
-  return { lines, problems };
+  return { lines, problems, errors: errors.slice(0, 200) };
 }

@@ -2,6 +2,7 @@ import { guardRoster } from "../utils/roster";
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import * as xlsx from "xlsx";
+import type { RowProblem } from "../utils/upload-problems";
 import { prisma } from "../utils/prisma";
 import { ROLE_LABEL } from "../utils/roles";
 import { indianMobile } from "../utils/validators";
@@ -125,8 +126,8 @@ function sendBook(res: Response, rows: unknown[][], filename: string) {
 }
 
 /**
- * POST /api/users/import[?preview=1] — adds new usernames and updates existing ones. Rows with
- * a problem are listed and skipped; the others are saved together.
+ * POST /api/users/import[?preview=1] — adds new usernames and updates existing ones, all together.
+ * Nothing is saved while any row has a problem (owner, 2026-12-25).
  */
 export const importUsers = async (req: Request, res: Response) => {
   try {
@@ -136,7 +137,7 @@ export const importUsers = async (req: Request, res: Response) => {
     try {
       const wb = xlsx.read(buf, { type: "buffer", sheetRows: 2100, cellFormula: false, cellHTML: false });
       const sheet = wb.Sheets[wb.SheetNames[0]!]!;
-      rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "", blankrows: false });
+      rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "", blankrows: true });
     } catch {
       return res.status(400).json({ message: "Could not read that file. Upload the .xlsx user sheet." });
     }
@@ -145,7 +146,7 @@ export const importUsers = async (req: Request, res: Response) => {
     const heads = rows[headerAt]!.map((h) => cellText(h).toLowerCase());
     const at = Object.fromEntries(Object.entries(COLS).map(([k, names]) => [k, heads.findIndex((h) => names.includes(h))])) as Record<string, number>;
     const data = rows.slice(headerAt + 1);
-    if (data.length > 2000) return res.status(400).json({ message: "Up to 2,000 people at a time." });
+    if (data.filter((r) => r.some((c) => cellText(c))).length > 2000) return res.status(400).json({ message: "Up to 2,000 people at a time." });
 
     const [existing, machines] = await Promise.all([
       prisma.user.findMany({
@@ -162,24 +163,29 @@ export const importUsers = async (req: Request, res: Response) => {
     type Plan = { row: number; userId?: number; data: Record<string, unknown>; password?: string; csmCode?: string; machineIds?: number[] };
     const plans: Plan[] = [];
     const results: RowResult[] = [];
+    const errors: RowProblem[] = [];
 
     data.forEach((r, i) => {
       const row = headerAt + i + 2;
       const get = (k: string) => (at[k]! >= 0 ? cellText(r[at[k]!]) : "");
       const username = get("username").toUpperCase();
       const name = get("name");
-      if (!username && !name) return;
+      // Blank under every heading we read; a stray note in another column is not a person.
+      if (!Object.keys(COLS).some((k) => get(k))) return;
       if (get("emp_code").toLowerCase().startsWith("example") || name.toLowerCase().startsWith("example:")) return;
-      const err = (detail: string) => results.push({ row, username, name, action: "error", detail });
-      if (!/^[A-Z0-9_]{3,50}$/.test(username) || username.startsWith("DELETED_")) return err("User Name must be 3–50 letters, numbers or _.");
-      if (seen.has(username)) return err("Same User Name is on an earlier row.");
+      const err = (detail: string, k?: string) => {
+        results.push({ row, username, name, action: "error", detail });
+        errors.push({ row, message: detail, ...(k && at[k]! >= 0 ? { col: at[k] } : {}) });
+      };
+      if (!/^[A-Z0-9_]{3,50}$/.test(username) || username.startsWith("DELETED_")) return err("User Name must be 3–50 letters, numbers or _.", "username");
+      if (seen.has(username)) return err("Same User Name is on an earlier row.", "username");
       seen.add(username);
 
       const current = byUsername.get(username);
-      if (current?.role === "CLIENT") return err("Client logins cannot be edited in the staff sheet.");
+      if (current?.role === "CLIENT") return err("Client logins cannot be edited in the staff sheet.", "username");
       const roleText = get("role").toLowerCase();
       const role = roleText ? ROLE_WORDS[roleText] : undefined;
-      if (roleText && !role) return err(`Role "${get("role")}" is not known.`);
+      if (roleText && !role) return err(`Role "${get("role")}" is not known.`, "role");
       const update: Record<string, unknown> = {};
       const notes: string[] = [];
       if (name && name !== current?.name) {
@@ -187,14 +193,14 @@ export const importUsers = async (req: Request, res: Response) => {
         if (current) notes.push(`name → ${name}`);
       }
       if (role && role !== current?.role) {
-        if (current?.is_super_admin) return err("The super admin's role is not changed from a sheet.");
+        if (current?.is_super_admin) return err("The super admin's role is not changed from a sheet.", "role");
         update.role = role;
         notes.push(`role ${current ? `${ROLE_LABEL[current.role]} → ` : ""}${ROLE_LABEL[role]}`);
       }
       const phoneText = get("phone");
       if (phoneText) {
         const p = indianMobile.safeParse(phoneText);
-        if (!p.success) return err("Mobile Number must be a 10-digit Indian mobile number.");
+        if (!p.success) return err("Mobile Number must be a 10-digit Indian mobile number.", "phone");
         if (p.data !== current?.phone) {
           update.phone = p.data;
           if (current) notes.push("mobile");
@@ -202,7 +208,7 @@ export const importUsers = async (req: Request, res: Response) => {
       }
       const email = get("email").toLowerCase();
       if (email) {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err("Email ID is not a valid address.");
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err("Email ID is not a valid address.", "email");
         if (email !== current?.email) {
           update.email = email;
           if (current) notes.push("email");
@@ -211,7 +217,7 @@ export const importUsers = async (req: Request, res: Response) => {
       const emp = get("emp_code");
       if (emp && emp.toUpperCase() !== (current?.emp_code ?? "").toUpperCase()) {
         const owner = byEmp.get(emp.toUpperCase());
-        if (owner && owner.id !== current?.id) return err(`Emp Code ${emp} already belongs to ${owner.name}.`);
+        if (owner && owner.id !== current?.id) return err(`Emp Code ${emp} already belongs to ${owner.name}.`, "emp_code");
         update.emp_code = emp.slice(0, 20);
         if (current) notes.push(`emp code ${emp}`);
       }
@@ -222,7 +228,7 @@ export const importUsers = async (req: Request, res: Response) => {
         const ids = new Set<number>();
         for (const word of machineText.split(",").map((w) => w.trim()).filter(Boolean)) {
           const m = machineBy.get(word.toLowerCase());
-          if (!m) return err(`Machine "${word}" is not in the machine list.`);
+          if (!m) return err(`Machine "${word}" is not in the machine list.`, "machine");
           ids.add(m.id);
         }
         const now = new Set(current?.machines.map((m) => m.machine_id) ?? []);
@@ -232,16 +238,16 @@ export const importUsers = async (req: Request, res: Response) => {
         }
       }
       const password = get("password");
-      if (password && password.length < 8) return err("Password must be at least 8 characters.");
+      if (password && password.length < 8) return err("Password must be at least 8 characters.", "password");
       const roleCode = get("role_code").toUpperCase();
       const finalRole = (update.role as string | undefined) ?? current?.role;
-      if (roleCode && !/^[A-Z0-9]{1,20}$/.test(roleCode)) return err("Role Code can only have letters and numbers.");
+      if (roleCode && !/^[A-Z0-9]{1,20}$/.test(roleCode)) return err("Role Code can only have letters and numbers.", "role_code");
 
       if (!current) {
-        if (!name) return err("Employee Name is needed for a new user.");
-        if (!role) return err("Role Name is needed for a new user.");
-        if (!password) return err("Password is needed for a new user.");
-        if (role === "CSM" && !roleCode) return err("Role Code (the CSM code) is needed for a new CSM.");
+        if (!name) return err("Employee Name is needed for a new user.", "name");
+        if (!role) return err("Role Name is needed for a new user.", "role");
+        if (!password) return err("Password is needed for a new user.", "password");
+        if (role === "CSM" && !roleCode) return err("Role Code (the CSM code) is needed for a new CSM.", "role_code");
         plans.push({ row, data: { ...update, username }, password, csmCode: role === "CSM" ? roleCode : undefined, machineIds });
         results.push({ row, username, name, action: "add", detail: `${ROLE_LABEL[role]}${machineIds ? ` · ${machineText}` : ""}` });
         return;
@@ -258,6 +264,9 @@ export const importUsers = async (req: Request, res: Response) => {
     });
 
     const preview = req.query.preview === "1" || req.query.preview === "true";
+    if (!preview && errors.length > 0) {
+      return res.status(400).json({ message: "Fix the rows with problems first. Nothing was saved.", errors: errors.slice(0, 200), error_count: errors.length });
+    }
     if (!preview && plans.length > 0) {
       // Hashed before the transaction: bcrypt is slow.
       const hashed = new Map<number, string>();
@@ -295,6 +304,8 @@ export const importUsers = async (req: Request, res: Response) => {
       update: count("update"),
       unchanged: count("unchanged"),
       error_count: count("error"),
+      errors: errors.slice(0, 200),
+      header_row: headerAt + 1,
       rows: results.filter((r) => r.action !== "unchanged").sort((a, b) => a.row - b.row).slice(0, 500),
     });
   } catch (err: any) {

@@ -263,7 +263,15 @@ export function DailyBoardView({
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {j.members.length === 0 ? (
+                    {j.sub_vendor && (
+                      <span className="rounded-full border border-orange-400/60 bg-orange-500/10 px-2 py-0.5 text-xs">
+                        Sub vendor {j.sub_vendor.name}{" "}
+                        <a href={`tel:${j.sub_vendor.phone}`} className="text-primary">
+                          {j.sub_vendor.phone}
+                        </a>
+                      </span>
+                    )}
+                    {j.members.length === 0 && j.sub_vendor ? null : j.members.length === 0 ? (
                       <span className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground">
                         No team yet
                       </span>

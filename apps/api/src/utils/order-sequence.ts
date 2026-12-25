@@ -25,11 +25,12 @@ export function deriveYY(now: Date = new Date()): string {
 
 /**
  * How many numbers are held back at the start of each financial year. The sequence
- * begins issuing at RESERVED_NUMBERS + 1, leaving 1-12 free to be assigned by hand.
+ * begins issuing at RESERVED_NUMBERS + 1; 1-20 are the general expense numbers
+ * (utils/general-expenses.ts) and are never given to a client's order (owner, 2026-12-25).
  *
  * Exported so the admin settings screen enforces the same floor the minter starts from.
  */
-export const RESERVED_NUMBERS = 12;
+export const RESERVED_NUMBERS = 20;
 
 /**
  * The last number a financial year can issue. Every order number is exactly nine characters,
@@ -70,9 +71,9 @@ export type OrderNoCheck = { ok: true; order_no: string; number: number } | { ok
 
 /**
  * The one rule for an order number someone types (the Allot Order dialog, the Settings series):
- * ORD, this financial year's code, then four digits from 0001 to 9999 — e.g. ORD260001.
+ * ORD, this financial year's code, then four digits from 0021 to 9999 — e.g. ORD260123.
  * Only the current year, so a number can't be parked in a year the series hasn't reached.
- * 0001–0012 are allowed here; they are the ones kept back for typing by hand.
+ * 0001–0020 are refused: they are the general expense numbers.
  *
  * Returns the number trimmed and in capitals. The web mirrors this in lib/order-number.ts
  * with the same messages; change both together.
@@ -91,19 +92,23 @@ export function validateCustomOrderNo(raw: string, now: Date = new Date()): Orde
   if (number < 1) {
     return { ok: false, error: "The last 4 digits run from 0001 to 9999." };
   }
+  if (number <= RESERVED_NUMBERS) {
+    return { ok: false, error: `ORD${yy}0001 to ORD${yy}${String(RESERVED_NUMBERS).padStart(4, "0")} are kept for general expenses.` };
+  }
   return { ok: true, order_no, number };
 }
 
 /**
- * The first number after `last` that no order has. An admin may type a number ahead of the
+ * The first number after `after`, and past the reserved ones, that no order has. An admin may type a number ahead of the
  * sequence, so the next one in line can already be taken. Throws OrderNumbersUsedUpError once
  * nothing up to ORD{YY}9999 is free.
  */
 export async function firstFreeNumber(
   db: { order: { findMany: (args: any) => Promise<{ order_no: string }[]> } },
   yearCode: string,
-  last: number,
+  after: number,
 ) {
+  const last = Math.max(after, RESERVED_NUMBERS);
   // One query for every number already taken above `last` this year, then a scan in memory.
   // Numbers are fixed-width (ORD + 2 + 4 digits), so comparing the strings orders them.
   // The minter calls this under the sequence row lock, so it must stay a single round trip.

@@ -412,7 +412,10 @@ export function NewPaymentRequestDialog({
   const [order, setOrder] = useState<PaymentOrderOption | null>(null);
   const [jobId, setJobId] = useState(NONE);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(null));
-  const [bill, setBill] = useState(true);
+  const [billChoice, setBill] = useState(true);
+  /** An office expense needs no bill, now or later (owner, 2026-12-25). */
+  const general = !!order?.is_general;
+  const bill = billChoice && !general;
   const [key, setKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<{ kind: AttachmentKind; file: File }[]>([]);
@@ -453,7 +456,7 @@ export function NewPaymentRequestDialog({
 
   const billFile = files.find((f) => f.kind === "BILL");
   /** The bill that goes inside the request; the rest are added after it. */
-  const inline = bill ? undefined : billFile;
+  const inline = bill || general ? undefined : billFile;
 
   const save = useMutation({
     mutationFn: async (data: Omit<Parameters<typeof createPaymentRequest>[0], "bill">) =>
@@ -462,7 +465,7 @@ export function NewPaymentRequestDialog({
       // The request exists now; files go up one by one. One failing does not undo it:
       // the requester can add it again from the request.
       const failed: string[] = [];
-      for (const f of files.filter((x) => x !== inline)) {
+      for (const f of general ? [] : files.filter((x) => x !== inline)) {
         setUploading(f.file.name);
         try {
           await uploadPaymentFile(res.request.id, f.kind, f.file);
@@ -495,7 +498,8 @@ export function NewPaymentRequestDialog({
     if (person === OTHER && otherName.trim().length < 2) return setError("Enter the name of the person to pay.");
     const read = readDraft(draft, person === OTHER);
     if ("error" in read) return setError(read.error);
-    if (!bill && !billFile) return setError("Add the bill photo. It is needed when no details are to be submitted later.");
+    if (picked?.held) return setError(`${picked.name} cannot be paid yet. ${picked.held}`);
+    if (!bill && !general && !billFile) return setError("Add the bill photo. It is needed when no details are to be submitted later.");
     save.mutate({
       ...read.input,
       order_id: order.id,
@@ -571,8 +575,8 @@ export function NewPaymentRequestDialog({
                       <SelectGroup key={g.label}>
                         <SelectLabel>{g.label}</SelectLabel>
                         {g.list.map((p) => (
-                          <SelectItem key={p.id} value={String(p.id)}>
-                            {p.name} · {roleLabel(p.slot_role)} · {p.pay_to?.upi_id ?? "no number saved"}
+                          <SelectItem key={p.id} value={String(p.id)} disabled={!!p.held} title={p.held ?? undefined}>
+                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to?.upi_id ?? "no number saved")}
                           </SelectItem>
                         ))}
                       </SelectGroup>
@@ -584,7 +588,7 @@ export function NewPaymentRequestDialog({
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                {order.people.length === 0 && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
+                {order.people.length === 0 && !general && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
                 {picked && (
                   <p className={cn("text-xs", picked.pay_to ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
                     {picked.pay_to ? `${picked.name}'s number is filled in below.` : `No number is saved for ${picked.name}. Enter it below.`}
@@ -603,6 +607,11 @@ export function NewPaymentRequestDialog({
 
           <RequestFields draft={draft} onChange={setDraft} numberOptional={person === OTHER} />
 
+          {general ? (
+            <p className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm">
+              General expense: no bill needed. The Admin or the Production Manager approves it, then Cost Control pays.
+            </p>
+          ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid content-start gap-1.5">
               <Label>Bill Details</Label>
@@ -652,7 +661,8 @@ export function NewPaymentRequestDialog({
               </div>
             </div>
           </div>
-            {files.length > 0 && (
+          )}
+            {!general && files.length > 0 && (
               <ul className="grid gap-1 text-xs">
                 {files.map((f, i) => (
                   <li
@@ -763,7 +773,7 @@ function PaymentOrderPicker({
                       <ClientName name={o.client_name} />
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
-                      {o.eligibility.eligible ? "Open for requests" : o.eligibility.reason}
+                      {o.is_general ? "General expense, no bill needed" : o.eligibility.eligible ? "Open for requests" : o.eligibility.reason}
                     </div>
                   </div>
                   {!o.eligibility.eligible && <Lock className="ml-2 h-3.5 w-3.5 shrink-0" />}

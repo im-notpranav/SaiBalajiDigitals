@@ -1,8 +1,8 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Send, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,7 +33,17 @@ import { friendlyError } from "@/lib/friendly-error";
 import { remarkLabel } from "@/lib/constants";
 import { saveSheetDrafts } from "@/api/drafts";
 import { AutoCreateBox } from "@/components/drafts/Drafts";
-import { RequestNameDialog } from "./AutocompleteComboboxes";
+import { FixThis } from "@/components/uploads/FixThis";
+import { UnfinishedUploads } from "@/components/uploads/UnfinishedUploads";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
+import { ClientCombobox, LocationCombobox, MediaCombobox, RequestNameDialog } from "./AutocompleteComboboxes";
+
+const PICKERS = { CLIENT: ClientCombobox, LOCATION: LocationCombobox, MEDIA: MediaCombobox };
+const COLUMN = { CLIENT: "client", LOCATION: "location", MEDIA: "media" } as const;
+/** Worked out by the system, so not asked for in the Fix this block. */
+const IGNORED = ["s.no", "order no", "total sft", "amount"];
+const same = (a: unknown, b: string) => String(a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
 
 const dayLabel = (d: string) => {
   const [y, m, day] = d.split("-");
@@ -71,7 +81,6 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   const [created, setCreated] = useState<{ order_no: string; client_name: string }[] | null>(null);
   const short = useShortClient();
   const [auto, setAuto] = useState(true);
-  const [fileName, setFileName] = useState<string>();
   const draftsLink = ordersLink === "/admin/orders" ? "/admin/drafts" : "/employee/drafts";
 
   const { data: csmData } = useQuery({
@@ -80,7 +89,12 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
     enabled: pickCsm,
   });
 
+  const fix = useSheetFix("ORDERS");
+  const savedFix = useSavedFix("ORDERS");
+
+  /** Off the screen; an upload with wrong rows stays in Drafts. */
   const clear = () => {
+    fix.close();
     setPreview(null);
     setCsmFor({});
     setAsked(new Set());
@@ -88,43 +102,79 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   };
 
   const read = useMutation({
-    mutationFn: previewBulkOrders,
-    onMutate: () => {
+    /** A new file, one from Drafts, or null: the open sheet again, as corrected. */
+    mutationFn: async (from: File | FullUploadFix | null): Promise<CheckedBulkPreview | null> => {
+      if (!from && fix.isEmpty(preview?.header_row ?? 1)) return null;
+      const file = !from ? await fix.toFile() : from instanceof File ? await fix.open(from, (all) => all.slice(0, 1)) : await fix.resume(from);
+      return previewBulkOrders(file);
+    },
+    onMutate: (from) => {
+      if (!from) return;
       setPreview(null);
       setCreated(null);
       setCsmFor({});
       setAsked(new Set());
     },
-    onSuccess: (p: CheckedBulkPreview) => {
+    onSuccess: (p) => {
+      // Every row was removed or submitted.
+      if (!p) {
+        void fix.finish();
+        return clear();
+      }
       setPreview(p);
+      const all = [...p.orders, ...(p.held ?? [])];
+      fix.checked(p.wrong_rows + all.filter((o) => o.owner_problem).length);
       // Each client's own CSM is picked for the admin by default.
-      setCsmFor(Object.fromEntries([...p.orders, ...(p.held ?? [])].filter((o) => o.client_csm).map((o) => [o.client_name, o.client_csm!.id])));
+      setCsmFor((picked) => ({ ...Object.fromEntries(all.filter((o) => o.client_csm).map((o) => [o.client_name, o.client_csm!.id])), ...picked }));
     },
-    onError: (err) => toast.error("Could not read the file", { description: apiErrorMessage(err, "Please try again.") }),
+    onError: (err, from) => {
+      if (from instanceof File) void fix.finish();
+      toast.error("Could not read the file", { description: friendlyError(err, "Please try again.") });
+    },
   });
+  const resumed = useRef(0);
+  useEffect(() => {
+    if (!savedFix || resumed.current === savedFix.id) return;
+    resumed.current = savedFix.id;
+    read.mutate(savedFix);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedFix]);
+
+  const rowsOf = (list: BulkOrder[]) => {
+    // By the name as typed on the sheet, which may differ in capitals from the order's.
+    const at = preview!.cols.client!;
+    const typed = list.map((o) => String(fix.rows()[o.first_row - 1]?.[at] ?? o.client_name));
+    return (row: unknown[], n: number) => n > preview!.header_row && typed.some((name) => same(row[at], name));
+  };
+  /** Takes clients off the sheet once submitted or not wanted, and checks what is left. */
+  const takeOff = (list: BulkOrder[]) => {
+    fix.clearRows(rowsOf(list));
+    read.mutate(null);
+  };
 
   const save = useMutation({
     mutationFn: async () => {
       const withCsm = <T extends BulkOrder>(list: T[]) => list.map((o) => ({ ...o, csm_user_id: pickCsm ? csmFor[o.client_name] : undefined }));
-      const { orders: made } = orders.length ? await createBulkOrders(withCsm(orders)) : { orders: [] };
+      const { orders: made } = ready.length ? await createBulkOrders(withCsm(ready)) : { orders: [] };
       // The orders are saved by now, so a failure here must not read as "nothing was saved".
-      const kept = held.length ? await saveSheetDrafts(withCsm(held), auto, fileName).then((r) => r.drafts.length).catch((e) => (made.length ? friendlyError(e) : Promise.reject(e))) : 0;
+      const kept = readyHeld.length ? await saveSheetDrafts(withCsm(readyHeld), auto, fix.fileName || undefined).then((r) => r.drafts.length).catch((e) => (made.length ? friendlyError(e) : Promise.reject(e))) : 0;
       return { made, kept };
     },
     onSuccess: ({ made, kept }) => {
       if (typeof kept === "string") {
         setCreated(made);
         toast.error(`${made.length} order(s) created, but the draft was not saved`, { description: kept });
-        setPreview((p) => p && { ...p, orders: [] });
+        takeOff(ready);
         qc.invalidateQueries({ queryKey: ["orders"] });
         return;
       }
-      setCreated(made.length ? made : null);
+      setCreated((before) => (made.length ? [...(before ?? []), ...made] : before));
       qc.invalidateQueries({ queryKey: ["drafts"] });
       toast.success([made.length && `${made.length} order(s) created`, kept && `${kept} saved as draft`].filter(Boolean).join(", "), kept ? { action: { label: "See drafts", onClick: () => void navigate({ to: draftsLink }) } } : undefined);
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["order-sequence"] });
-      clear();
+      // Clients with a row still to fix stay on the screen; with none left it clears itself.
+      takeOff([...ready, ...readyHeld]);
     },
     onError: (err) => {
       if (!toastMissingNames(err, { isAdmin })) toast.error("Nothing was saved", { description: apiErrorMessage(err, "Please try again.") });
@@ -142,8 +192,6 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   const orders = preview?.orders ?? [];
   const held = preview?.held ?? [];
   const everyOrder = [...orders, ...held];
-  const hasErrors = (preview?.error_count ?? 0) > 0;
-  const everyCsmPicked = !pickCsm || everyOrder.every((o) => csmFor[o.client_name]);
   /** A client this person may not order for (D8), or a CSM picked who does not own it. */
   const ownerIssue = (o: (typeof orders)[number]) => {
     if (o.owner_problem) return o.owner_problem;
@@ -152,8 +200,12 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
     if (picked === o.client_csm.id || picked === o.client_backup_csm?.id) return null;
     return `${short(o.client_name)} is ${o.client_csm.name}'s client${o.client_backup_csm ? ` (backup ${o.client_backup_csm.name})` : ""}. Pick them.`;
   };
-  const anyOwnerIssue = everyOrder.some((o) => ownerIssue(o));
-  const canSave = everyOrder.length > 0 && !hasErrors && everyCsmPicked && !anyOwnerIssue && !save.isPending;
+  // A client that is not theirs holds back only its own order, as a wrong row does.
+  const ready = orders.filter((o) => !ownerIssue(o));
+  const readyHeld = held.filter((o) => !ownerIssue(o));
+  const everyCsmPicked = !pickCsm || [...ready, ...readyHeld].every((o) => csmFor[o.client_name]);
+  const busy = save.isPending || read.isPending;
+  const canSave = ready.length + readyHeld.length > 0 && everyCsmPicked && !busy;
   // A client naming something not in Master Library waits whole as a draft; the others are created.
   const missingNames = preview?.missing_names ?? [];
   const rejectedRows = preview?.rejected_rows ?? [];
@@ -179,6 +231,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
           <li>The first date on a client's rows is the order date.</li>
           <li>S.No, Order No, Total SFT and Amount in the file are ignored. The system gives the number and works out the SFT and Amount.</li>
           <li>A new client, location or line item keeps that client's order as a <strong>draft</strong> until the admin approves the name.</li>
+          <li>A row with a mistake is left out and shown in red. Its client's order can be submitted once you <strong>fix</strong> it.</li>
           <li>Nothing is saved until you check the orders below and press create.</li>
         </ul>
         <div className="mt-4 flex flex-col sm:flex-row gap-3 sm:items-center">
@@ -193,10 +246,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
             disabled={read.isPending || save.isPending}
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) {
-                setFileName(file.name);
-                read.mutate(file);
-              }
+              if (file) read.mutate(file);
             }}
             className="block w-full min-w-0 text-sm sm:w-auto sm:flex-1 file:mr-3 file:rounded-lg file:border file:bg-muted file:px-3 file:py-1.5 file:text-sm"
           />
@@ -222,28 +272,28 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
         </section>
       )}
 
-      {hasErrors && (
-        <section className="rounded-xl border border-destructive/30 bg-destructive/5 overflow-hidden">
-          <div className="flex items-center gap-2 p-4 font-semibold text-destructive">
-            <AlertTriangle className="h-5 w-5" /> {preview!.error_count} problem(s). Fix the file and upload it again.
-          </div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-24">Sheet row</TableHead>
-                <TableHead>Problem</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {preview!.errors.map((e, i) => (
-                <TableRow key={i}>
-                  <TableCell className="font-medium">Row {e.row}</TableCell>
-                  <TableCell>{e.message}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </section>
+      {!preview && !read.isPending && <UnfinishedUploads kind="ORDERS" />}
+
+      {preview && (
+        <FixThis
+          fix={fix}
+          problems={preview.errors}
+          wrongRows={preview.wrong_rows}
+          headerRow={preview.header_row}
+          hide={IGNORED}
+          onCheck={() => read.mutate(null)}
+          checking={busy}
+          blocks={
+            preview.blocks_all ? (
+              "A row with no client name could belong to any order, so no order can be submitted until it is right."
+            ) : (
+              <>
+                <strong>{preview.blocked_clients.map(short).join(", ")}</strong> cannot be submitted until {preview.wrong_rows === 1 ? "this row is" : "these rows are"} right.
+                {everyOrder.length > 0 && " The other clients below can."}
+              </>
+            )
+          }
+        />
       )}
 
       {rejectedCount > 0 && (
@@ -254,7 +304,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                 <AlertTriangle className="h-5 w-5 text-warning" /> {held.length} order(s) wait for the admin: names not in Master Library
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {isAdmin ? "Add these names in Master Library. " : "Request each name. "}
+                {isAdmin ? "Add these names in Master Library, or pick the right one here. " : "Request each name, or pick the right one here. "}
                 The orders are saved as drafts, so you do not upload the sheet again.
               </p>
             </div>
@@ -280,15 +330,30 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                   <TableHead className="w-24">Type</TableHead>
                   <TableHead>Name</TableHead>
                   <TableHead>Sheet rows</TableHead>
+                  <TableHead className="min-w-[13rem]">Use a name from the list</TableHead>
                   {!isAdmin && <TableHead className="w-32 text-right">Ask the admin</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {missingNames.map((m) => (
+                {missingNames.map((m) => {
+                  const Picker = PICKERS[m.kind];
+                  return (
                   <TableRow key={nameId(m)}>
                     <TableCell className="text-muted-foreground">{MASTER_KIND_LABELS[m.kind]}</TableCell>
                     <TableCell className="font-medium">{m.name}</TableCell>
                     <TableCell className="text-sm">{rowList(m.rows)}</TableCell>
+                    <TableCell>
+                      <Picker
+                        value=""
+                        disabled={busy}
+                        className="h-9"
+                        onChange={(v) => {
+                          if (!v) return;
+                          for (const row of m.rows) fix.setCell(row, preview!.cols[COLUMN[m.kind]]!, v);
+                          read.mutate(null);
+                        }}
+                      />
+                    </TableCell>
                     {!isAdmin && (
                       <TableCell className="text-right">
                         {asked.has(nameId(m)) ? (
@@ -301,7 +366,8 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                       </TableCell>
                     )}
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -362,6 +428,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                       </div>
                     )}
                   </div>
+                  <div className="flex items-start gap-2">
                   {pickCsm && (
                     <div className="w-full sm:w-56">
                       <Select
@@ -379,6 +446,17 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                       </Select>
                     </div>
                   )}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="shrink-0 text-destructive"
+                      aria-label={`Remove ${short(o.client_name)} from this upload`}
+                      disabled={busy}
+                      onClick={() => window.confirm(`Remove ${short(o.client_name)} from this upload? Its order will not be created.`) && takeOff([o])}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
                 <details className="mt-3">
                   <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Show the rows</summary>
@@ -425,14 +503,14 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
             );
           })}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-            {!hasErrors && !everyCsmPicked && (
+            {!everyCsmPicked && (
               <span className="text-xs text-muted-foreground">Pick a CSM for every order first.</span>
             )}
-            {held.length > 0 && <AutoCreateBox value={auto} onChange={setAuto} className="sm:mr-auto" />}
+            {readyHeld.length > 0 && <AutoCreateBox value={auto} onChange={setAuto} className="sm:mr-auto" />}
             <Button variant="outline" onClick={clear} disabled={save.isPending}>Cancel</Button>
             <Button onClick={() => save.mutate()} disabled={!canSave}>
               {save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
-              {[orders.length > 0 && `Create ${orders.length} order(s)`, held.length > 0 && `${orders.length ? "save" : "Save"} ${held.length} draft(s)`].filter(Boolean).join(" and ")}
+              {[ready.length > 0 && `Create ${ready.length} order(s)`, readyHeld.length > 0 && `${ready.length ? "save" : "Save"} ${readyHeld.length} draft(s)`].filter(Boolean).join(" and ") || "Create orders"}
             </Button>
           </div>
         </section>

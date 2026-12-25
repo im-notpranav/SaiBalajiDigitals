@@ -66,14 +66,14 @@ function SettingsPage() {
   const seq = data?.seq;
   // Null once this year's numbers are used up (past ORD{YY}9999).
   const nextOrderNumber: string | null | undefined = data?.next_order_number;
-  // The server's rule for a typed number, plus the series floor of 0013.
+  // The server's rule for a typed number, plus the series floor of 0021.
   const seriesCheck = checkOrderNo(newOrderNo, seq?.year_code);
   const seriesError = !newOrderNo.trim()
     ? null
     : !seriesCheck.ok
       ? seriesCheck.error
       : seriesCheck.number <= RESERVED_NUMBERS
-        ? `0001–${String(RESERVED_NUMBERS).padStart(4, "0")} are kept for typing by hand. The earliest you can set is ORD${seq?.year_code}${String(RESERVED_NUMBERS + 1).padStart(4, "0")}.`
+        ? `0001–${String(RESERVED_NUMBERS).padStart(4, "0")} are kept for general expenses. The earliest you can set is ORD${seq?.year_code}${String(RESERVED_NUMBERS + 1).padStart(4, "0")}.`
         : null;
 
   return (
@@ -127,7 +127,7 @@ function SettingsPage() {
                       aria-describedby="next_no_hint"
                     />
                     <p id="next_no_hint" className={seriesError ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                      {seriesError ?? `ORD${seq?.year_code ?? ""} and 4 digits, from 0013 to 9999.`}
+                      {seriesError ?? `ORD${seq?.year_code ?? ""} and 4 digits, from 0021 to 9999.`}
                     </p>
                   </div>
                 </div>

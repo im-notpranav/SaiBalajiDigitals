@@ -66,7 +66,7 @@ own list of accounts, areas, vehicles and client names, since it differs from lo
   PaymentFollowUp, EmailRecipient, WorkJob, WorkJobMember, WorkJobStore, LeaveRecord, OvertimeEntry,
   PaymentRequest, PaymentRequestEvent, PaymentAttachment, PaymentAttachmentBlob, WhatsAppMessage, AuditLog.
 - Keep real staff and the masters. Delete test accounts and test rows from the masters.
-- Set `OrderSequence` to `year_code = '26', last_number = 12`, so the next order is `ORD260013`. The
+- Set `OrderSequence` to `year_code = '26', last_number = 20`, so the next order is `ORD260021`. The
   Settings screen refuses a lower number, so this is done directly.
 - Clear the bucket under `prod/` only, and keep any profile picture a kept user points to.
 

@@ -6,7 +6,6 @@ import { FilterChip } from "@/components/dashboard/DashboardBits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebounce } from "@/hooks/use-debounce";
 import { cn } from "@/lib/utils";
 import type { OrdersSearch, OrdersSection } from "./orders-search";
@@ -21,18 +20,20 @@ type SearchField = "any" | "client" | "store" | "order_no";
 /** Orders per page. The API's own default, so a list without a page asks for the same 50. */
 export const ORDERS_PAGE_SIZE = 50;
 
-export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SIZE) {
+/**
+ * A list holds pending orders only; finished ones have a Completed page of their own (owner,
+ * 2026-12-25). A search in the pending list looks through both, so an order number always turns
+ * up. `completed` is for the Completed page. A link may still ask for ?section=all.
+ */
+export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SIZE, completed = false) {
   const navigate = useNavigate();
-  const [section, setSection] = useState<OrdersSection>(search.section ?? "active");
   const [q, setQ] = useState(search.q ?? "");
   const [field, setField] = useState<SearchField>("any");
   const debouncedQ = useDebounce(q, 300);
+  const section: OrdersSection = completed ? "completed" : debouncedQ && !search.waiting ? "all" : search.waiting ? "active" : (search.section ?? "active");
 
   // The page stays mounted when the header's search runs from this same page.
   useEffect(() => setQ(search.q ?? ""), [search.q]);
-  useEffect(() => {
-    if (search.section) setSection(search.section);
-  }, [search.section]);
 
   // The page lives in the URL, so Back, a reload or a shared link return to it.
   const page = search.page ?? 1;
@@ -42,7 +43,7 @@ export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SI
     window.scrollTo({ top: 0 });
   };
 
-  // A new search, tab or filter starts again at page 1.
+  // A new search or filter starts again at page 1.
   const filterKey = [section, field, debouncedQ, search.from, search.to, search.creator, search.waiting].join("|");
   const lastKey = useRef(filterKey);
   useEffect(() => {
@@ -62,9 +63,8 @@ export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SI
   };
   if (debouncedQ) params[field === "any" ? "q" : field] = debouncedQ;
 
-  /** Waiting orders are open ones, so turning the filter on goes to Active. */
+  /** Waiting orders are open ones, so the filter keeps to pending orders. */
   const setWaiting = (on: boolean) => {
-    if (on) setSection("active");
     navigate({
       to: ".",
       search: ((prev: OrdersSearch) => ({ ...prev, waiting: on ? true : undefined, page: undefined })) as never,
@@ -72,7 +72,7 @@ export function useOrdersFilters(search: OrdersSearch, pageSize = ORDERS_PAGE_SI
     });
   };
 
-  return { search, section, setSection, q, setQ, field, setField, debouncedQ, params, page, pageSize, setPage, setWaiting };
+  return { search, section, completed, q, setQ, field, setField, debouncedQ, params, page, pageSize, setPage, setWaiting };
 }
 
 const showDay = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM yyyy");
@@ -89,10 +89,7 @@ export function OrdersFilterBar({
   total,
   shown,
   waiting,
-  activeLabel = "Active",
 }: {
-  /** What this list calls its unfinished orders. */
-  activeLabel?: string;
   filters: ReturnType<typeof useOrdersFilters>;
   total: number;
   shown: number;
@@ -103,7 +100,7 @@ export function OrdersFilterBar({
   waiting?: { label: string; count?: number };
 }) {
   const navigate = useNavigate();
-  const { search, section, setSection, q, setQ, field, setField, debouncedQ, page, setWaiting } = filters;
+  const { search, section, completed, q, setQ, field, setField, debouncedQ, page, setWaiting } = filters;
   const clear = (keys: (keyof OrdersSearch)[]) =>
     navigate({
       to: ".",
@@ -115,22 +112,15 @@ export function OrdersFilterBar({
       replace: true,
     });
 
-  const other: OrdersSection | null = section === "all" ? null : section === "active" ? "completed" : "active";
+  /** A dashboard number that counts finished orders too opens the list with them in. */
+  const linked = !completed && !debouncedQ && section !== "active";
   const hasDates = search.from || search.to;
 
   return (
     <div className="surface-panel mb-4 grid gap-3 p-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Tabs value={section} onValueChange={(v) => setSection(v as OrdersSection)} className="w-full sm:w-[360px]">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="active">{activeLabel}</TabsTrigger>
-            <TabsTrigger value="completed">Completed</TabsTrigger>
-            <TabsTrigger value="all">All</TabsTrigger>
-          </TabsList>
-        </Tabs>
-
         {/* Takes its own line on a phone: the select plus a 200px-minimum search box is
-            wider than the content column at 375px. From `sm` it sits beside the tabs only when
+            wider than the content column at 375px. From `sm` it sits beside the count only when
             both fit (a phone on its side, a folded-out Fold): the basis is its narrowest size. */}
         <div className="flex w-full min-w-0 flex-1 items-center gap-2 sm:w-auto sm:basis-[22rem]">
           <Select value={field} onValueChange={(v) => setField(v as SearchField)}>
@@ -164,22 +154,11 @@ export function OrdersFilterBar({
               {" · "}showing {(page - 1) * filters.pageSize + 1}–{(page - 1) * filters.pageSize + shown}
             </>
           )}
-          {debouncedQ && other && (
-            <>
-              {" · "}
-              <button
-                type="button"
-                onClick={() => setSection(other)}
-                className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Look in {other === "completed" ? "Completed" : activeLabel}
-              </button>
-            </>
-          )}
+          {debouncedQ && section === "all" && " · pending and completed"}
         </div>
       </div>
 
-      {(waiting || hasDates || search.creator) && (
+      {(waiting || hasDates || search.creator || linked) && (
         <div className="flex flex-wrap items-center gap-2">
           {waiting && (
             <button
@@ -203,7 +182,8 @@ export function OrdersFilterBar({
               </span>
             </button>
           )}
-          {(hasDates || search.creator) && <span className="text-xs text-muted-foreground">Showing only:</span>}
+          {(hasDates || search.creator || linked) && <span className="text-xs text-muted-foreground">Showing only:</span>}
+          {linked && <FilterChip label={section === "all" ? "Pending and completed" : "Completed"} onClear={() => clear(["section"])} />}
           {hasDates && (
             <FilterChip
               label={`Dated ${search.from ? showDay(search.from) : "any time"} to ${search.to ? showDay(search.to) : "today"}`}

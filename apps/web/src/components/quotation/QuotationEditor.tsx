@@ -71,6 +71,9 @@ import {
   type Quotation,
   type QuotationInput,
 } from "@/api/quotations";
+import { FixThis, type RowProblem } from "@/components/uploads/FixThis";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { detailRoute, num, storeKey, todayIst, type QuoteBase } from "./quote-shared";
 import { looksLikeRows, parsePastedLines, type PastedLine } from "./paste-lines";
 
@@ -230,7 +233,14 @@ export function QuotationEditor({
   const [stores, setStores] = useState<DraftStore[]>(() =>
     quotation ? groupInto([], quotation.items, (a) => a.trim()) : [blankStore()],
   );
-  const [problems, setProblems] = useState<string[]>([]);
+  // The sheet's wrong rows wait in the red block, and the quotation with them (owner, 2026-12-25).
+  const sheetFix = useSheetFix("QUOTATION");
+  const savedFix = useSavedFix("QUOTATION");
+  const [sheetErrors, setSheetErrors] = useState<RowProblem[]>([]);
+  const [checkingSheet, setCheckingSheet] = useState(false);
+  const wrongRows = new Set(sheetErrors.map((e) => e.row)).size;
+  /** Rows already on the form, so checking the sheet again adds only the corrected ones. */
+  const takenRows = useRef(new Set<number>());
   const [tried, setTried] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -480,6 +490,7 @@ export function QuotationEditor({
       toast.success(quotation ? `Quotation ${q.quote_no} saved.` : `Quotation ${q.quote_no} made.`);
       qc.invalidateQueries({ queryKey: ["quotations"] });
       qc.setQueryData(["quotation", q.id], q);
+      void sheetFix.finish();
       if (quotation && onSaved) onSaved(q);
       else navigate({ to: detailRoute(base), params: { id: String(q.id) } });
     },
@@ -488,6 +499,10 @@ export function QuotationEditor({
 
   /** Saves, or shows what to fix and brings it into view. */
   const trySave = () => {
+    if (wrongRows > 0) {
+      toast.error("Correct the rows in the red Fix this block first.");
+      return;
+    }
     if (!problem) {
       save.mutate();
       return;
@@ -502,19 +517,47 @@ export function QuotationEditor({
     });
   };
 
-  const upload = async (file: File) => {
+  /** Reads a new file, one from Drafts, or (null) the open sheet as corrected, into the form. */
+  const upload = async (from: File | FullUploadFix | null) => {
+    setCheckingSheet(true);
     try {
-      const out = await importQuotationLines(file);
-      setProblems(out.problems);
-      if (!out.lines.length) {
-        toast.error("No lines found in the sheet.");
+      if (!from && sheetFix.isEmpty(1)) {
+        void sheetFix.finish();
+        setSheetErrors([]);
         return;
       }
-      addFlat(out.lines, "the sheet");
+      const file = !from
+        ? await sheetFix.toFile()
+        : from instanceof File
+          ? await sheetFix.open(from, (all) => all.slice(0, 1))
+          : await sheetFix.resume(from);
+      const out = await importQuotationLines(file);
+      if (from) takenRows.current = new Set();
+      const errors = out.errors ?? [];
+      setSheetErrors(errors);
+      sheetFix.checked(new Set(errors.map((e) => e.row)).size);
+      const fresh = out.lines.filter((l) => !takenRows.current.has(l.row));
+      for (const l of fresh) takenRows.current.add(l.row);
+      if (fresh.length) addFlat(fresh, "the sheet");
+      else if (!errors.length && from) toast.error("No lines found in the sheet.");
     } catch (e) {
+      if (from instanceof File) {
+        void sheetFix.finish();
+        setSheetErrors([]);
+      }
       toast.error(friendlyError(e));
+    } finally {
+      setCheckingSheet(false);
     }
   };
+  // Once the areas are loaded, so the sheet's lines are matched to them.
+  const resumedFix = useRef(0);
+  useEffect(() => {
+    if (!savedFix || !options.data || resumedFix.current === savedFix.id) return;
+    resumedFix.current = savedFix.id;
+    void upload(savedFix);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedFix, options.data]);
 
   if (options.isLoading) return <LoadingState label="Loading…" />;
   if (options.error) return <ErrorState error={options.error} onRetry={() => options.refetch()} />;
@@ -709,17 +752,13 @@ export function QuotationEditor({
           />
         </div>
 
-        {problems.length > 0 && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            <span className="flex-1">
-              Left out of the upload: {problems.slice(0, 8).join(" ")}
-              {problems.length > 8 ? ` And ${problems.length - 8} more.` : ""}
-            </span>
-            <button type="button" className="underline" onClick={() => setProblems([])}>
-              Hide
-            </button>
-          </div>
-        )}
+        <FixThis
+          fix={sheetFix}
+          problems={sheetErrors}
+          onCheck={() => void upload(null)}
+          checking={checkingSheet || save.isPending}
+          blocks={`The other rows are on the form. This quotation cannot be saved until ${wrongRows === 1 ? "this row is" : "these rows are"} right.`}
+        />
 
         {view.map((s, i) => {
           const badName = tried && !s.store_name.trim();
@@ -1017,7 +1056,7 @@ export function QuotationEditor({
           >
             Cancel
           </Button>
-          <Button type="button" onClick={trySave} disabled={save.isPending}>
+          <Button type="button" onClick={trySave} disabled={save.isPending || wrongRows > 0}>
             {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
             {!quotation
               ? "Save quotation"
@@ -1196,16 +1235,19 @@ function PasteDialog({
           </p>
         )}
         {out.problems.length > 0 && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            Left out: {out.problems.slice(0, 5).join(" ")}
-            {out.problems.length > 5 ? ` And ${out.problems.length - 5} more.` : ""}
-          </p>
+          <div role="status" className="rounded-xl border-2 border-destructive bg-destructive/10 p-3 text-sm">
+            <p className="font-semibold text-destructive">Fix this in the box above, or delete the row there</p>
+            <ul className="mt-1 text-xs">
+              {out.problems.slice(0, 5).map((p) => <li key={p}>{p}</li>)}
+              {out.problems.length > 5 && <li>And {out.problems.length - 5} more.</li>}
+            </ul>
+          </div>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!out.lines.length} onClick={() => onAdd(out.lines)}>
+          <Button disabled={!out.lines.length || out.problems.length > 0} onClick={() => onAdd(out.lines)}>
             Add {out.lines.length || ""} line{out.lines.length === 1 ? "" : "s"}
           </Button>
         </DialogFooter>

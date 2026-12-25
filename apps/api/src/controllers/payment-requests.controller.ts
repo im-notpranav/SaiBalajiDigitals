@@ -53,6 +53,8 @@ import {
 } from "../utils/payment-files";
 import { moveMoney } from "../utils/bank-ledger";
 import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders, fieldPeople } from "../utils/payment-payees";
+import { generalOrderWhere, searchGeneralOrders } from "../utils/general-expenses";
+import { deriveYY } from "../utils/order-sequence";
 import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
 import { notifyUser as notifyUserNow } from "../services/notifications.service";
 
@@ -106,7 +108,7 @@ type Actor = { id: number; role: string; name?: string; view_only?: boolean };
 /* ------------------------------------------------------------------ shapes */
 
 const requestInclude = {
-  order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, creator_name: true, stores: { select: { store_name: true }, orderBy: { s_no: "asc" } } } },
+  order: { select: { id: true, order_no: true, client_name: true, status: true, is_general: true, created_by: true, creator_name: true, stores: { select: { store_name: true }, orderBy: { s_no: "asc" } } } },
   workJob: { select: { id: true, work_details: true, start_date: true, stores: { select: { orderStore: { select: { store_name: true } } } } } },
   // Only the short name is ever shown on a request (owner, 2026-12-22).
   bank: { select: { id: true, short_name: true } },
@@ -214,7 +216,7 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
       })),
     },
     /** Who approved it for payment at Cost Control's stage. */
-    approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && e.from_status === "CCM_REVIEW").at(-1)?.actor ?? null,
+    approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && (e.from_status === "CCM_REVIEW" || r.order.is_general)).at(-1)?.actor ?? null,
     expense: {
       amount: spent,
       note: r.expense_note,
@@ -269,8 +271,8 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
 const payeeLabel = (r: { upi_method: string; upi_id?: string | null }) =>
   !r.upi_id ? "a number to be entered" : r.upi_method === "MOBILE" ? `UPI mobile ${r.upi_id}` : r.upi_id;
 
-const canSee = (r: { requested_by: number; payee_id: number | null }, actor: Actor) =>
-  isReviewerRole(actor.role) || partiesOf(r).includes(actor.id);
+const canSee = (r: { requested_by: number; payee_id: number | null; order: { is_general: boolean } }, actor: Actor) =>
+  isReviewerRole(actor.role) || partiesOf(r).includes(actor.id) || (actor.role === "OPERATION_MANAGER" && r.order.is_general);
 
 /** Orders this requester may raise requests on: a CSM's own, or field staff's job orders. */
 function requesterOrderWhere(actor: Actor): Prisma.OrderWhereInput {
@@ -290,7 +292,7 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
   if (ids.length === 0) return out;
 
   const [orders, asked, paid] = await Promise.all([
-    db.order.findMany({ where: { id: { in: ids } }, select: { id: true, items: true, adjustments: { where: { status: "Approved" } } } }),
+    db.order.findMany({ where: { id: { in: ids }, OR: [{ is_general: true }, { is_general: false }] }, select: { id: true, is_general: true, items: true, adjustments: { where: { status: "Approved" } } } }),
     db.paymentRequest.groupBy({
       by: ["order_id"],
       where: { order_id: { in: ids }, status: { in: LIVE_PAYMENT_STATUSES } },
@@ -314,7 +316,8 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
       requested,
       paid: Number(p?._sum.paid_amount ?? 0),
       requests: a?._count._all ?? 0,
-      over_value: requested > order_value + 0.005,
+      // Office expenses have no order value to go over.
+      over_value: !o.is_general && requested > order_value + 0.005,
     });
   }
   return out;
@@ -330,10 +333,12 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
 };
 
 async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, parties: number[], orderNo: string,
-  title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[]) {
+  title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[], general = false) {
   if (!role) return;
   const link = `pr/${id}`;
-  const users = await tx.user.findMany({ where: { ...withRole(role), is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
+  // A general expense waits on the Admin or the Production Manager, whoever is first.
+  const who = general && role === "ADMIN" ? { OR: [withRole("ADMIN"), withRole("OPERATION_MANAGER")] } : withRole(role);
+  const users = await tx.user.findMany({ where: { ...who, is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
   if (!users.length) {
     const admins = await tx.user.findMany({where:{...withRole("ADMIN"),is_active:true,deleted_at:null},select:{id:true}});
     if (admins.length) await tx.notification.createMany({data: admins.map(({id:user_id})=>({
@@ -375,7 +380,7 @@ async function notifyAfter(
   // Reviewers are named by stage; Cost Control's stage goes to the Admin while none is active.
   const toReviewers = async (stage: PaymentRequestStatus | null | undefined, title: string, body: string, wa: [WaEvent, unknown[]], k = "info") => {
     const role = await reviewerRoleFor(tx, stage);
-    await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1]);
+    await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1], r.order.is_general);
   };
   const who = [no, amount, forWhom];
 
@@ -391,6 +396,12 @@ async function notifyAfter(
           [no, amount, "approved by the Admin", "It is now with Cost Control for review"],
         ]);
       } else {
+        if (r.order.is_general) {
+          await toReviewers("CCM_REVIEW", "General expense to pay", `${about} Approved by ${actor.name ?? "the Admin"}.`, [
+            "PAYMENT_TO_REVIEW",
+            [...who, `Approved by ${actor.name ?? "the Admin"}`],
+          ]);
+        }
         await toBoth("Payment request approved", `${no}: ${amount} will be paid to ${payTo}.`, [
           "PAYMENT_UPDATE",
           [no, amount, "approved", `It will be paid to ${payTo}`],
@@ -460,18 +471,31 @@ export const orderOptions = async (req: Request, res: Response) => {
     // Below the order's own team come all the others in the field (owner, 2026-12-24).
     const others = actor.role === "CSM" ? await fieldPeople(prisma) : [];
     const payTo = await defaultPayTo(prisma, [actor.id, ...[...people.values()].flat().map((p) => p.id), ...others.map((p) => p.id)]);
+    // Whoever is held for missing bills cannot be paid more until they bring them (owner, 2026-12-25).
+    const held = new Map(actor.role === "CSM" ? (await blockedRequesters()).filter((b) => !b.pass).map((b) => [b.user.id, b.reason]) : []);
     const options = orders.map((o) => ({
       id: o.id,
       order_no: o.order_no,
       client_name: o.client_name,
       status: o.status,
       eligibility: paymentEligibility(o),
-      people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null })),
+      people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null, held: held.get(p.id) ?? null })),
       jobs: o.workJobs.map((j) => ({ ...j, start_date: j.start_date.toISOString().slice(0, 10) })),
     }));
     // Open orders first; newest first within each group.
     options.sort((a, b) => Number(b.eligibility.eligible) - Number(a.eligibility.eligible));
-    return res.json({ orders: options, my_pay_to: payTo.get(actor.id) ?? null, field_people: others.map((p) => ({ ...p, pay_to: payTo.get(p.id) ?? null })) });
+    const general = (q ? await searchGeneralOrders(q) : []).map((o) => ({
+      ...o,
+      is_general: true,
+      eligibility: { eligible: true, reason: "General expense" },
+      people: [],
+      jobs: [],
+    }));
+    return res.json({
+      orders: [...general, ...options],
+      my_pay_to: payTo.get(actor.id) ?? null,
+      field_people: others.map((p) => ({ ...p, pay_to: payTo.get(p.id) ?? null, held: held.get(p.id) ?? null })),
+    });
   } catch (err) {
     return sendError(res, err);
   }
@@ -506,29 +530,34 @@ export const createRequest = async (req: Request, res: Response) => {
       return res.status(200).json({ request: serializeRequest(existing, actor, undefined, await overdueDays()), duplicate: true });
     }
 
-    // Too many paid requests still waiting on bills (D11): blocked unless the admin allowed one more.
-    const block = await billBlockOf(actor.id);
-    if (block.blocked && !block.pass) throw new HttpError(409, block.reason!, { bill_block: block });
-
     const forOther = !!body.payee_name || (!!body.payee_id && body.payee_id !== actor.id);
+    // Paid on two orders and no bill for either: that person gets no more money until the bills are in,
+    // whoever asks (owner, 2026-12-25), unless the admin allowed one more.
+    const paidTo = forOther ? (body.payee_id ?? null) : actor.id;
+    const block = paidTo ? await billBlockOf(paidTo) : null;
+    if (block?.blocked && !block.pass) throw new HttpError(409, paidTo === actor.id ? block.reason! : `This person cannot be paid yet. ${block.reason}`, { bill_block: block });
+
+    // Asked for by order, not trusted from the form: a general expense needs no bill, now or later.
+    const general = !!(await prisma.order.findUnique({ where: { id: body.order_id }, select: { is_general: true } }))?.is_general;
+    const billLater = !general && body.bill_details_required;
     if (forOther && actor.role !== "CSM") throw new HttpError(403, "Only a CSM can ask for someone else.");
     if (!body.upi_id && !body.payee_name) throw new HttpError(400, "Enter the number or UPI ID to pay.");
-    const bill = body.bill_details_required ? null : readBill(body.bill);
-    if (!body.bill_details_required && !bill) throw new HttpError(400, "Add the bill photo. It is needed when no details are to be submitted later.");
+    const bill = billLater ? null : readBill(body.bill);
+    if (!general && !billLater && !bill) throw new HttpError(400, "Add the bill photo. It is needed when no details are to be submitted later.");
     const store = currentStore();
     if (bill) storedBill = await store.prepare("new", bill.data, bill.mime);
 
     const created = await withAudit(actor.id, async (tx) => {
       // The admin's one extra request is spent by this one.
-      if (block.blocked && block.pass) await tx.user.update({ where: { id: actor.id }, data: { payment_bill_pass: false } });
+      if (paidTo && block?.blocked && block.pass) await tx.user.update({ where: { id: paidTo }, data: { payment_bill_pass: false } });
       const order = await tx.order.findFirst({
-        where: { AND: [{ id: body.order_id }, requesterOrderWhere(actor)] },
+        where: { AND: [{ id: body.order_id }, general ? generalOrderWhere(deriveYY()) : requesterOrderWhere(actor)] },
         include: eligibilityInclude,
       });
       if (!order) {
         throw new HttpError(404, "Order not found, or it is not one you can raise a payment request for.");
       }
-      const eligibility = paymentEligibility(order);
+      const eligibility = general ? { eligible: true, reason: "" } : paymentEligibility(order);
       if (!eligibility.eligible) throw new HttpError(409, eligibility.reason, { eligibility });
 
       if (body.work_job_id) {
@@ -547,7 +576,7 @@ export const createRequest = async (req: Request, res: Response) => {
         jobId ??= person?.work_job_id ?? null;
       }
 
-      const route = routeFor(body.bill_details_required);
+      const route = routeFor(billLater);
       const adminThreshold = await getSetting("payment_admin_threshold");
       const status = entryStage(route, body.amount, adminThreshold);
       const overLimit = status === "ADMIN_REVIEW" && route === "CCM_ONLY";
@@ -566,7 +595,7 @@ export const createRequest = async (req: Request, res: Response) => {
           category: body.category ?? null,
           purpose: body.purpose,
           remarks: body.remarks || null,
-          bill_details_required: body.bill_details_required,
+          bill_details_required: billLater,
           route,
           status,
           idempotency_key: body.idempotency_key,
@@ -578,7 +607,7 @@ export const createRequest = async (req: Request, res: Response) => {
               actor_id: actor.id,
               actor_role: actor.role as Role,
               note: [
-                body.bill_details_required ? "Need to submit details" : "No need to submit details",
+                general ? "General expense, no bill needed" : billLater ? "Need to submit details" : "No need to submit details",
                 overLimit ? `Over the ${formatRupees(adminThreshold)} Admin review limit` : null,
               ]
                 .filter(Boolean)
@@ -614,7 +643,7 @@ export const createRequest = async (req: Request, res: Response) => {
           data: {
             user_id: payeeId,
             title: "Payment asked for you",
-            body: `${actor.name} asked for ${formatRupees(body.amount)} for you on ${order.order_no}.${body.bill_details_required ? " Either of you can add the bill." : ""}`,
+            body: `${actor.name} asked for ${formatRupees(body.amount)} for you on ${order.order_no}.${billLater ? " Either of you can add the bill." : ""}`,
             kind: "info",
             link: `pr/${row.id}`,
           },
@@ -633,10 +662,13 @@ export const createRequest = async (req: Request, res: Response) => {
           payeeAndAsker(row),
           overLimit
             ? "New request over the Admin review limit"
-            : body.bill_details_required
-              ? "New request, details to be submitted"
-              : "New request, bill attached",
+            : general
+              ? `General expense: ${order.client_name}`
+              : billLater
+                ? "New request, details to be submitted"
+                : "New request, bill attached",
         ],
+        general,
       );
       return tx.paymentRequest.findUniqueOrThrow({ where: { id: row.id }, include: requestInclude });
     });
@@ -704,6 +736,7 @@ export const allowOneMore = async (req: Request, res: Response) => {
 /** What each reviewer has to act on. */
 const QUEUE: Partial<Record<string, PaymentRequestStatus[]>> = {
   ADMIN: ["ADMIN_REVIEW"],
+  OPERATION_MANAGER: ["ADMIN_REVIEW"],
   COST_CONTROL_MANAGER: ["CCM_REVIEW", "PAYMENT_PENDING", "PAID"],
 };
 
@@ -721,7 +754,9 @@ export const listRequests = async (req: Request, res: Response) => {
   try {
     const actor = req.user!;
     const reviewer = isReviewerRole(actor.role);
-    const own: Prisma.PaymentRequestWhereInput = reviewer ? {} : { OR: [{ requested_by: actor.id }, { payee_id: actor.id }] };
+    // The Production Manager approves general expenses, and sees no other request.
+    const generalOnly = actor.role === "OPERATION_MANAGER";
+    const own: Prisma.PaymentRequestWhereInput = reviewer ? {} : generalOnly ? { order: { is_general: true } } : { OR: [{ requested_by: actor.id }, { payee_id: actor.id }] };
     // The financial year picked in the top bar (change list 2026-12-12 B): requests raised in it,
     // and in the current FY also every one still open, which carries forward.
     const fy = req.fy;
@@ -734,7 +769,8 @@ export const listRequests = async (req: Request, res: Response) => {
     const and: Prisma.PaymentRequestWhereInput[] = [base];
 
     const ccmMissing = await noActiveCcm(prisma);
-    const queue = reviewer && req.query.scope === "queue";
+    const queue = (reviewer || generalOnly) && req.query.scope === "queue";
+    if (req.query.general === "1") and.push({ order: { is_general: true } });
     if (queue) {
       and.push({ requested_by: { not: actor.id }, OR: [{ payee_id: null }, { payee_id: { not: actor.id } }], status: { in: queueFor(actor.role, ccmMissing) } });
     }
@@ -896,7 +932,8 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       const changes: string[] = [];
       let bankName: string | null = null;
       // Cost Control says which account pays before approving (owner, 2026-12-22).
-      if (action === "APPROVE" && check.to === "PAYMENT_PENDING") {
+      // A general expense is approved by someone else, so its bank is picked when it is paid.
+      if (action === "APPROVE" && check.to === "PAYMENT_PENDING" && !r.order.is_general) {
         if (!approveBody?.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
         const bank = await activeBank(tx, approveBody.bank_id);
         data.bank_id = bank.id;
@@ -1245,7 +1282,7 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     const checkAllowed = async (db: Pick<Prisma.TransactionClient, "paymentRequest" | "paymentAttachment">) => {
       const r = await db.paymentRequest.findUnique({
         where: { id },
-        select: { id: true, order_id: true, status: true, requested_by: true, payee_id: true },
+        select: { id: true, order_id: true, status: true, requested_by: true, payee_id: true, order: { select: { is_general: true } } },
       });
       if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
 
@@ -1329,7 +1366,7 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     const fileId = parseId(req.params.fileId);
     const file = await prisma.paymentAttachment.findFirst({
       where: { id: fileId, request_id: id, deleted_at: null },
-      include: { request: { select: { requested_by: true, payee_id: true } } },
+      include: { request: { select: { requested_by: true, payee_id: true, order: { select: { is_general: true } } } } },
     });
     if (!file || !canSee(file.request, actor)) throw new HttpError(404, "File not found");
 
@@ -1361,7 +1398,7 @@ export const removeAttachment = async (req: Request, res: Response) => {
     await withAudit(actor.id, async (tx) => {
       const file = await tx.paymentAttachment.findFirst({
         where: { id: fileId, request_id: id, deleted_at: null },
-        include: { request: { select: { id: true, status: true, requested_by: true, payee_id: true, bill_details_required: true } } },
+        include: { request: { select: { id: true, status: true, requested_by: true, payee_id: true, bill_details_required: true, order: { select: { is_general: true } } } } },
       });
       if (!file || !canSee(file.request, actor)) throw new HttpError(404, "File not found");
       const approvedOnce = await approvedOnceOn(tx, id);

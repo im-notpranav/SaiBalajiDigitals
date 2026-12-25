@@ -126,11 +126,26 @@ const operatorPending = (userId: number) => ({
  */
 const pendingOf = (req: Request) => {
   if (req.query.section !== "all" || req.query.status) return null;
-  return req.user!.role === "PRODUCTION" ? operatorPending(req.user!.id) : { status: { in: OPEN_STATUSES } };
+  return req.user!.role === "PRODUCTION" ? operatorPending(req.user!.id) : (partPending(req.user!.role) ?? { status: { in: OPEN_STATUSES } });
+};
+
+/**
+ * Work still to do on this role's own part of an order (owner, 2026-12-25): when it is done the
+ * order moves to their Completed page, however far the rest of the order is. Null for the roles
+ * whose part ends when the order closes: the CSM, the Accountant and the Admin.
+ */
+const partPending = (role: string): Prisma.OrderWhereInput | null => {
+  // The Production Manager is done once every store is installed.
+  if (role === "OPERATION_MANAGER")
+    return { status: { in: ["Active", "Pending"] }, OR: [{ stores: { none: {} } }, { stores: { some: { installed_at: null } } }] };
+  // The Production Executive is done once every line for production is made.
+  if (role === "PRODUCTION_MANAGER") return { status: "Active", items: { some: { NOT: OTHERS_LINE, production_completed: false } } };
+  if (role === "DESIGNER") return { status: { in: OPEN_STATUSES }, OR: [{ design_path: null }, { design_path: "" }] };
+  return null;
 };
 
 async function filteredOrders(req: Request, filters: Record<string, unknown>) {
-    const { section, order_no, client, store, status, q, creator, from, to, waiting, design } = filters;
+    const { section, order_no, client, store, status, q, creator, from, to, waiting, design, order_id } = filters;
     const user = req.user!;
 
     const where: any = {};
@@ -143,6 +158,9 @@ async function filteredOrders(req: Request, filters: Record<string, unknown>) {
     if (section === "active") where.status = { in: OPEN_STATUSES };
     if (section === "completed") where.status = { in: CLOSED_STATUSES };
 
+    const part = partPending(user.role);
+    if (part && section === "completed") delete where.status;
+    if (order_id && Number.isInteger(Number(order_id))) where.id = Number(order_id);
     if (order_no) where.order_no = { contains: String(order_no), mode: "insensitive" };
     if (client) where.client_name = { contains: String(client), mode: "insensitive" };
     if (status) where.status = status;
@@ -192,6 +210,8 @@ async function filteredOrders(req: Request, filters: Record<string, unknown>) {
     if (user.role === "ACCOUNTS") {
       andClauses.push({ OR: [{ stores: { some: { installed_at: { not: null } } } }, { invoices: { some: {} } }, { payments: { some: {} } }] });
     }
+    if (part && section === "active") andClauses.push(part);
+    if (part && section === "completed") andClauses.push({ NOT: part });
     // The financial year picked in the top bar (change list 2026-12-12 B).
     if (req.fy) andClauses.push(fyOrderWhere(req.fy));
     if (andClauses.length > 0) where.AND = andClauses;
@@ -205,13 +225,14 @@ async function filteredOrders(req: Request, filters: Record<string, unknown>) {
       else {
         delete where.status;
         if (section === "active") andClauses.push(operatorPending(user.id));
-        if (section === "completed") andClauses.push({ NOT: operatorPending(user.id) });
+        // Also an order with some of their lines finished and others to do: Completed lists the finished ones.
+        if (section === "completed") andClauses.push({ OR: [{ NOT: operatorPending(user.id) }, { items: { some: { assignments: { some: { user_id: user.id, completed: true } } } } }] });
         if (andClauses.length > 0) where.AND = andClauses;
       }
     }
 
     if (user.role === "PRODUCTION_MANAGER") {
-      where.status = { in: OPEN_STATUSES };
+      if (section !== "completed" && !order_id) where.status = { in: OPEN_STATUSES };
       // An order an admin has started has nothing to assign until its CSM adds items.
       // One with only lines given to others is not for production at all (2026-12-25).
       where.items = { some: { NOT: OTHERS_LINE } };
@@ -2792,6 +2813,51 @@ export const completeOrderItem = async (req: Request, res: Response) => {
     });
     return res.status(200).json({id:itemId, production_completed:nowComplete,
       assignments:fresh?.assignments.filter(a=>!personal || a.user_id===user.id)});
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+const completeLinesSchema = z.object({ item_ids: z.array(z.number().int().positive()).min(1).max(200) });
+
+/**
+ * POST /api/production/lines/complete-many {item_ids} — an operator marks their own work on many
+ * lines complete at once, after ticking them off on a printed sheet (owner, 2026-12-25). Lines on
+ * hold, not theirs, or already finished are left out and counted. The CSM hears once per order.
+ */
+export const completeMyLines = async (req: Request, res: Response) => {
+  try {
+    const parsed = completeLinesSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Select up to 200 lines at a time." });
+    const ids = [...new Set(parsed.data.item_ids)];
+    const user = req.user!;
+    const items = await prisma.orderItem.findMany({
+      where: { id: { in: ids }, is_flagged: false, order: { status: "Active" }, assignments: { some: { user_id: user.id, completed: false } } },
+      select: { id: true, production_completed: true, order: { select: { id: true, order_no: true, client_name: true, created_by: true } } },
+    });
+    const produced = new Map<number, number>();
+    for (const item of items) {
+      const nowComplete = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+        await tx.orderItemAssignment.updateMany({
+          where: { order_item_id: item.id, user_id: user.id, completed: false },
+          data: { completed: true, completed_at: new Date(), confirmed_by: user.id, confirmation_reason: null },
+        });
+        await markParts(tx, item.id, [user.id], true);
+        return syncItemCompletion(tx, item.id);
+      });
+      if (nowComplete && !item.production_completed) produced.set(item.order.id, (produced.get(item.order.id) ?? 0) + 1);
+    }
+    for (const order of new Map(items.map((i) => [i.order.id, i.order])).values()) {
+      const n = produced.get(order.id);
+      if (!n) continue;
+      if (order.created_by) {
+        await notifyUser(order.created_by, `${n} ${n === 1 ? "item" : "items"} produced on ${order.order_no}`, `${user.name} finished ${n === 1 ? "it" : "them"}.`, "success", order.id);
+      }
+      await tellCreatorIfProductionDone(order, user.name);
+    }
+    return res.json({ completed: items.length, skipped: ids.length - items.length });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

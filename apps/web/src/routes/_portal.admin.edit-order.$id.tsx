@@ -1,3 +1,4 @@
+import { uploadSubmitted } from "@/components/uploads/useSheetFix";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -82,6 +83,7 @@ function EditOrderAdmin() {
 
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["order", id] });
+      uploadSubmitted("ORDER_FORM");
       toast.success(`Order ${order.order_no} updated`, { description: "Changes saved successfully by Admin." });
       navigate({ to: "/admin/orders" });
     } catch (err: any) {

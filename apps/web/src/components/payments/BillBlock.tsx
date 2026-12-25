@@ -7,9 +7,9 @@ import { friendlyError } from "@/lib/friendly-error";
 import { formatRupees, roleLabel } from "@/api/payments";
 
 /**
- * Payment bill block (role review D11). A requester with three paid requests still waiting on
- * bills, or one waiting more than 21 days since it was paid, cannot raise another until they
- * upload the bills, unless the admin allows one more.
+ * Payment bill block (role review D11). Field staff paid on two orders with no bill for
+ * either, or with one bill waiting more than 21 days, cannot be paid again until a bill is
+ * uploaded, whoever asks, unless the admin allows one more. An order has no limit of its own.
  */
 
 export interface WaitingBill {
@@ -109,8 +109,8 @@ export function BlockedRequesters() {
         <FileWarning className="h-4 w-4 text-destructive" /> Held for missing bills
       </div>
       <p className="mb-3 text-xs text-muted-foreground">
-        These people cannot raise a request until they upload the bills for requests already paid.
-        You can let one raise one more.
+        These people cannot be paid again until they upload the bills for requests already paid.
+        You can allow one more.
       </p>
       <div className="grid gap-2">
         {users.map((u) => (

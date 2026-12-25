@@ -87,19 +87,13 @@ export const updateOrderSequence = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Sequence is locked. Unlock it first to make adjustments." });
       }
 
-      // The same rule a typed order number follows: ORD + this year's code + 0001–9999.
+      // The same rule a typed order number follows: ORD + this year's code + 0021–9999.
       const check = validateCustomOrderNo(String(next_order_number));
       if (!check.ok) {
         return res.status(400).json({ message: check.error });
       }
 
       const new_last_number = check.number - 1;
-
-      if (new_last_number < RESERVED_NUMBERS) {
-        return res.status(400).json({
-          message: `The first ${RESERVED_NUMBERS} numbers of each financial year are reserved. The earliest you can set is ORD${current_year_code}${String(RESERVED_NUMBERS + 1).padStart(4, "0")}.`,
-        });
-      }
 
       if (new_last_number < current_last_number) {
         return res.status(400).json({ message: "Cannot set next order number lower than current sequence. Risk of duplicates." });

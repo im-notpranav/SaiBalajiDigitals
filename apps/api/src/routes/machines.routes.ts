@@ -10,8 +10,10 @@ import {
   setMediaMachine,
   setOperatorMachine,
   startLine,
+  startLines,
   updateMachine,
 } from "../controllers/machines.controller";
+import { completeMyLines } from "../controllers/orders.controller";
 import { authenticate, authorize, requireSuperAdmin } from "../middlewares/auth.middleware";
 
 /** /api/machines: the machine master. Only the super admin edits it; the PM sets operators' machines. */
@@ -28,6 +30,8 @@ machinesRouter.put("/operators/:id", authorize("ADMIN", "PRODUCTION_MANAGER"), s
 export const productionRouter = Router();
 productionRouter.use(authenticate);
 productionRouter.get("/machine-queue", authorize("PRODUCTION"), myMachineQueue);
+productionRouter.post("/lines/start-many", authorize("PRODUCTION"), startLines);
+productionRouter.post("/lines/complete-many", authorize("PRODUCTION"), completeMyLines);
 productionRouter.post("/lines/:id/start", authorize("PRODUCTION"), startLine);
 productionRouter.post("/lines/:id/reject", authorize("PRODUCTION"), rejectLine);
 productionRouter.get("/board", authorize("PRODUCTION_MANAGER", "ADMIN"), machineBoard);

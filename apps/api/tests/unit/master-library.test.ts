@@ -155,7 +155,7 @@ describe("parseMasterSheet", () => {
       ["Spar-Hyper", "SP"],
       ["S.P.A.R", ""],
     ]);
-    expect(sheet.errors).toEqual([
+    expect(sheet.errors).toMatchObject([
       { row: 2, message: expect.stringMatching(/Code can only have/) },
       { row: 3, message: "Missing Name." },
       { row: 5, message: "Same name as row 4." },
@@ -178,7 +178,7 @@ describe("parseMasterSheet", () => {
       { row: 3, name: "Warangal", locality: "NON_LOCAL", district: "Warangal", active: false },
       { row: 5, name: "Kompally" },
     ]);
-    expect(sheet.errors).toEqual([{ row: 4, message: "Write BC (Base City) or OBC (Out of Base City)." }]);
+    expect(sheet.errors).toEqual([{ row: 4, col: 1, message: "Write BC (Base City) or OBC (Out of Base City)." }]);
   });
 });
 

@@ -5,6 +5,7 @@ import { useCallback, type KeyboardEvent, type MouseEvent } from "react";
 export interface RowLinkTarget {
   to: string;
   params: Record<string, string>;
+  search?: Record<string, unknown>;
 }
 
 /** Clicks on these keep their own meaning and never open the row. */
@@ -71,9 +72,9 @@ export function useRowLink() {
     (target: RowLinkTarget | null | undefined): RowProps => {
       if (!target) return {};
 
-      const open = () => navigate({ to: target.to, params: target.params } as never);
+      const open = () => navigate({ to: target.to, params: target.params, search: target.search } as never);
       const openInNewTab = () => {
-        const { href } = router.buildLocation({ to: target.to, params: target.params } as never);
+        const { href } = router.buildLocation({ to: target.to, params: target.params, search: target.search } as never);
         window.open(href, "_blank", "noopener");
       };
 

@@ -40,7 +40,7 @@ describe("a CSM asks for the paster on the order", () => {
     const { order, job } = await orderWithTeam();
     const opts = await as(csm).get(`/api/payment-requests/order-options?q=${order.order_no}`);
     expect(opts.body.orders[0].people).toEqual([
-      { id: paster.id, name: paster.name, slot_role: "PASTER", work_job_id: job.id, pay_to: { upi_method: "MOBILE", upi_id: "9876543210" } },
+      { id: paster.id, name: paster.name, slot_role: "PASTER", work_job_id: job.id, pay_to: { upi_method: "MOBILE", upi_id: "9876543210" }, held: null },
     ]);
 
     const res = await post(csm, order.id, { payee_id: paster.id });

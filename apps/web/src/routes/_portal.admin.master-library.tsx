@@ -13,6 +13,7 @@ import { MasterListTab, entriesQuery } from "@/components/master-library/MasterL
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
 import { ImportDialog } from "@/components/master-library/ImportDialog";
+import { useSavedFix } from "@/components/uploads/useSheetFix";
 import { MachineSetupPage } from "@/components/production/MachineSetupPage";
 import { BanksPanel } from "@/components/payments/Banks";
 import { banksQuery } from "@/api/banks";
@@ -51,6 +52,11 @@ function Library() {
   const navigate = Route.useNavigate();
   const tab: Tab = Route.useSearch().tab ?? "clients";
   const [importing, setImporting] = useState(false);
+  // An import opened from Drafts shows its dialog by itself.
+  const savedFix = useSavedFix("MASTERS");
+  useEffect(() => {
+    if (savedFix) setImporting(true);
+  }, [savedFix]);
 
   // Every tab's list starts loading with the page, so switching tabs is instant.
   useEffect(() => {
@@ -127,7 +133,7 @@ function Library() {
         <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
       </Tabs>
 
-      <ImportDialog open={importing} onClose={() => setImporting(false)} />
+      <ImportDialog open={importing} saved={savedFix} onClose={() => setImporting(false)} />
     </>
   );
 }

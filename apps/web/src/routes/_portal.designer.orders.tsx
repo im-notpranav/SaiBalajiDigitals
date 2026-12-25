@@ -9,39 +9,26 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { TableStateRow } from "@/components/layout/PageStates";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { OrdersFilterBar, OrdersPager, useOrdersFilters } from "@/components/orders/OrdersListFilters";
-import { parseOrdersSearch, type OrdersSearch } from "@/components/orders/orders-search";
+import { parseOrdersSearch } from "@/components/orders/orders-search";
 import { OrderStageBadge } from "@/components/orders/StatusBadge";
 import { DesignPathEditor } from "@/components/production/DesignPath";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useRowLink } from "@/hooks/useRowLink";
 import { storeLabel } from "@/lib/stores";
 
-type DesignFilter = "missing" | "set";
-type Search = OrdersSearch & { design?: DesignFilter };
-
 export const Route = createFileRoute("/_portal/designer/orders")({
   head: () => ({ meta: [{ title: "Orders — SBD CRM" }] }),
-  validateSearch: (search: Record<string, unknown>): Search => ({
-    ...parseOrdersSearch(search),
-    design: search.design === "missing" || search.design === "set" ? search.design : undefined,
-  }),
+  validateSearch: parseOrdersSearch,
   component: DesignerOrders,
 });
 
-const VIEWS: { key: DesignFilter | undefined; label: string }[] = [
-  { key: undefined, label: "All" },
-  { key: "missing", label: "Without a location" },
-  { key: "set", label: "With a location" },
-];
-
+/** Orders still without a design location; the ones done are on the Completed page. */
 function DesignerOrders() {
-  const { design, ...search } = Route.useSearch();
-  const navigate = Route.useNavigate();
-  const filters = useOrdersFilters(search);
-  const params = { ...filters.params, design };
+  const filters = useOrdersFilters(Route.useSearch());
+  const { params } = filters;
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["orders", "designer", params],
-    queryFn: () => fetchOrders(params as never),
+    queryFn: () => fetchOrders(params),
     placeholderData: keepPreviousData,
   });
   const link = useRowLink();
@@ -56,26 +43,9 @@ function DesignerOrders() {
 
   return (
     <>
-      <PageHeader title="Orders" description="Every order. Add the location of its design files." crumbs={[{ label: "Designer", to: "/designer/dashboard" }, { label: "Orders" }]} />
+      <PageHeader title="Orders" description="Orders still without a design location. Search finds every order." crumbs={[{ label: "Designer", to: "/designer/dashboard" }, { label: "Orders" }]} />
       <OrdersFilterBar filters={filters} total={data?.pagination.total ?? 0} shown={orders.length} />
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Design files">
-        {VIEWS.map((v) => (
-          <button
-            key={v.label}
-            type="button"
-            aria-pressed={design === v.key}
-            onClick={() => navigate({ search: (prev: Search) => ({ ...prev, design: v.key, page: undefined }), replace: true })}
-            className={
-              design === v.key
-                ? "min-h-9 rounded-full border border-primary bg-primary/10 px-3 text-xs font-medium text-primary"
-                : "min-h-9 rounded-full border px-3 text-xs font-medium text-muted-foreground hover:bg-muted/50"
-            }
-          >
-            {v.label}
-          </button>
-        ))}
-        {t.clearFilters}
-      </div>
+      <div className="mb-3 empty:hidden">{t.clearFilters}</div>
       <div className="surface-panel overflow-hidden p-0">
         <Table>
           <TableHeader>

@@ -1,3 +1,4 @@
+import type { RowProblem } from "@/components/uploads/FixThis";
 import { apiFetch, apiDownload, apiClient } from "./client";
 import type { CreateOrderInput, Invoice, Order, OrderStore } from "@sb-oms/shared-types";
 
@@ -34,8 +35,17 @@ export interface BulkOrder {
 }
 export interface BulkPreview {
   orders: BulkOrder[];
-  errors: { row: number; message: string }[];
+  errors: RowProblem[];
   error_count: number;
+  /** Rows with at least one problem. */
+  wrong_rows: number;
+  /** Clients with a wrong row: not among `orders` until it is right (2026-12-25). */
+  blocked_clients: string[];
+  /** A wrong row names no client, so every order waits. */
+  blocks_all: boolean;
+  header_row: number;
+  /** Where each column is, counted from 0. */
+  cols: Record<string, number>;
 }
 
 export async function downloadOrderTemplate() {
@@ -43,7 +53,7 @@ export async function downloadOrderTemplate() {
 }
 
 export async function previewBulkOrders(file: File): Promise<BulkPreview> {
-  const res = await apiClient.post<BulkPreview>("/orders/bulk/preview", file, {
+  const res = await apiClient.post<BulkPreview>("/orders/bulk/preview?partial=1", file, {
     headers: { "Content-Type": "application/octet-stream" },
   });
   return res.data;

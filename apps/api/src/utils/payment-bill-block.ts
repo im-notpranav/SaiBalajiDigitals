@@ -1,14 +1,18 @@
+import type { Role } from "@prisma/client";
 import { prisma } from "./prisma";
+import { FIELD_ROLES } from "./roles";
 
 /**
- * Payment bill block (role review D11, 2026-12-11). A request raised "with bill details" is
- * paid first and closed once its bill is uploaded. A requester may not raise another while
- * three of their paid requests still wait on bills, or while any one has waited more than
- * 21 days since it was paid. The admin can let them raise one more at a time
- * (User.payment_bill_pass, spent by the next request).
+ * Payment bill block (role review D11, 2026-12-11; per person, 2026-12-25). It holds the person
+ * paid, never the order: any number of requests may be raised on one order. A paster, helper or
+ * driver who was paid on two orders and brought no bill for them gets no more money, whether they
+ * or a CSM ask, and nor does one with a bill more than 21 days late. A CSM is never held. The
+ * admin can let a person have one more request at a time (User.payment_bill_pass, spent by the
+ * next request).
  */
 
-export const BILL_BLOCK_COUNT = 3;
+/** Orders, not requests: several requests on one order count once. */
+export const BILL_BLOCK_ORDERS = 2;
 export const BILL_BLOCK_DAYS = 21;
 const DAY_MS = 86_400_000;
 
@@ -29,22 +33,28 @@ export interface BillBlock {
   pass: boolean;
 }
 
-/** Paid requests of one or more requesters still waiting on a bill, oldest paid first. */
+/** Paid, details to be submitted, and no bill yet. */
+const NO_BILL = { status: "PAID", bill_details_required: true, attachments: { none: { kind: "BILL", deleted_at: null } } } as const;
+const FIELD = FIELD_ROLES as readonly Role[];
+const inField = (u: { role: Role; extra_roles: Role[] }) => [u.role, ...u.extra_roles].some((x) => FIELD.includes(x));
+/** Who got the money. Someone given only by name is nobody the app can hold. */
+const paidPerson = (x: { requested_by: number; payee_id: number | null }) => x.payee_id ?? x.requested_by;
+
+/** Money paid to these people still waiting on a bill, oldest paid first. */
 async function waitingBills(userIds: number[], now: Date) {
   const rows = await prisma.paymentRequest.findMany({
     where: {
-      requested_by: { in: userIds },
-      status: "PAID",
-      bill_details_required: true,
-      attachments: { none: { kind: "BILL", deleted_at: null } },
+      ...NO_BILL,
+      payee_name: null,
+      OR: [{ payee_id: { in: userIds } }, { payee_id: null, requested_by: { in: userIds } }],
     },
-    select: { id: true, requested_by: true, amount: true, paid_at: true, status_changed_at: true, order: { select: { order_no: true } } },
+    select: { id: true, requested_by: true, payee_id: true, amount: true, paid_at: true, status_changed_at: true, order: { select: { order_no: true } } },
     orderBy: { paid_at: "asc" },
   });
   return rows.map((r) => {
     const paid = r.paid_at ?? r.status_changed_at;
     return {
-      requested_by: r.requested_by,
+      person: paidPerson(r),
       bill: {
         id: r.id,
         order_no: r.order.order_no,
@@ -58,42 +68,35 @@ async function waitingBills(userIds: number[], now: Date) {
 
 export function blockFrom(waiting: WaitingBill[], pass: boolean): BillBlock {
   const old = waiting.filter((w) => w.days > BILL_BLOCK_DAYS);
+  const orders = [...new Set(waiting.map((w) => w.order_no))];
   const reason =
     old.length > 0
-      ? `A paid request has waited ${old[0]!.days} days for its bill (more than ${BILL_BLOCK_DAYS}). Upload the bill first.`
-      : waiting.length >= BILL_BLOCK_COUNT
-        ? `${waiting.length} paid requests are waiting for bills. Upload them before raising another.`
+      ? `The bill for ${old[0]!.order_no} has been waiting ${old[0]!.days} days (more than ${BILL_BLOCK_DAYS}). Submit it first.`
+      : orders.length >= BILL_BLOCK_ORDERS
+        ? `Bills are not submitted yet for ${orders.length} orders: ${orders.join(", ")}. Submit one first.`
         : null;
   return { blocked: reason !== null, reason, waiting, pass };
 }
 
-/** One requester's block. */
+/** One person's block. Only field staff are ever held. */
 export async function billBlockOf(userId: number, now = new Date()): Promise<BillBlock> {
-  const [rows, user] = await Promise.all([
-    waitingBills([userId], now),
-    prisma.user.findUnique({ where: { id: userId }, select: { payment_bill_pass: true } }),
-  ]);
-  return blockFrom(
-    rows.map((r) => r.bill),
-    !!user?.payment_bill_pass,
-  );
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, extra_roles: true, payment_bill_pass: true } });
+  if (!user || !inField(user)) return { blocked: false, reason: null, waiting: [], pass: false };
+  return blockFrom((await waitingBills([userId], now)).map((r) => r.bill), user.payment_bill_pass);
 }
 
-/** Every requester blocked now, for the admin. */
+/** Every person held now, for the admin and the CSM's request form. */
 export async function blockedRequesters(now = new Date()) {
-  const rows = await prisma.paymentRequest.findMany({
-    where: { status: "PAID", bill_details_required: true, attachments: { none: { kind: "BILL", deleted_at: null } } },
-    select: { requested_by: true },
-    distinct: ["requested_by"],
-  });
-  const ids = rows.map((r) => r.requested_by);
+  const rows = await prisma.paymentRequest.findMany({ where: { ...NO_BILL, payee_name: null }, select: { requested_by: true, payee_id: true } });
+  const ids = [...new Set(rows.map(paidPerson))];
   if (ids.length === 0) return [];
   const [bills, users] = await Promise.all([
     waitingBills(ids, now),
-    prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, role: true, payment_bill_pass: true } }),
+    prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, role: true, extra_roles: true, payment_bill_pass: true } }),
   ]);
   return users
-    .map((u) => ({ user: { id: u.id, name: u.name, role: u.role }, ...blockFrom(bills.filter((b) => b.requested_by === u.id).map((b) => b.bill), u.payment_bill_pass) }))
+    .filter(inField)
+    .map((u) => ({ user: { id: u.id, name: u.name, role: u.role }, ...blockFrom(bills.filter((b) => b.person === u.id).map((b) => b.bill), u.payment_bill_pass) }))
     .filter((b) => b.blocked)
     .sort((a, b) => (b.waiting[0]?.days ?? 0) - (a.waiting[0]?.days ?? 0));
 }

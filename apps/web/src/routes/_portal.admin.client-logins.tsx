@@ -1,7 +1,7 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { apiFetch, apiDownload } from "@/api/client";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Loader2, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -23,6 +23,9 @@ import {
 import { fetchClientLogins, saveClientLogin, type ClientLogin } from "@/api/clientPortal";
 import { fetchQuotationOptions } from "@/api/quotations";
 import { friendlyError } from "@/lib/friendly-error";
+import { FixThis, type RowProblem } from "@/components/uploads/FixThis";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/client-logins")({
@@ -235,6 +238,8 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
 }
 
 
+interface LoginCheck {count:number;errors:RowProblem[];wrong_rows:number}
+
 function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}) {
   const [open,setOpen]=useState(false);
   const {data,refetch,isError}=useQuery({
@@ -242,11 +247,33 @@ function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}
     queryFn:()=>apiFetch<{orders:{id:number;client_name:string;order_no:string}[]}>("/client-portal/unlinked")
   });
   const {data:opts}=useQuery({queryKey:["quotation-options"],queryFn:fetchQuotationOptions,enabled:open});
+  const fix=useSheetFix("CLIENT_LOGINS",{text:true});
+  const savedFix=useSavedFix("CLIENT_LOGINS");
+  const [checked,setChecked]=useState<LoginCheck|null>(null);
+  // Checked first and created on a second press, so a wrong row is corrected here (2026-12-25).
   const bulk=useMutation({
-    mutationFn:(file:File)=>apiFetch<{count:number}>("/client-portal/import",{method:"POST",data:file,headers:{"Content-Type":"application/octet-stream"}}),
-    onSuccess:({count})=>{toast.success(count+" logins created."); refresh()},
-    onError:e=>toast.error(friendlyError(e)),
+    mutationFn:async({from,preview}:{from:File|FullUploadFix|null;preview:boolean})=>{
+      if(!from && fix.isEmpty(1)) return null;
+      const file=!from?await fix.toFile():from instanceof File?await fix.open(from,all=>all.slice(0,1)):await fix.resume(from);
+      return {preview,...await apiFetch<LoginCheck>("/client-portal/import"+(preview?"?preview=1":""),{method:"POST",data:file,headers:{"Content-Type":"application/octet-stream"}})};
+    },
+    onSuccess:r=>{
+      if(r?.preview){setChecked(r); fix.checked(r.wrong_rows); return}
+      if(r){toast.success(r.count+" logins created."); refresh()}
+      void fix.finish(); setChecked(null);
+    },
+    onError:(e,v)=>{
+      if(v.from instanceof File){void fix.finish(); setChecked(null)}
+      toast.error(friendlyError(e));
+    },
   });
+  const resumed=useRef(0);
+  useEffect(()=>{
+    if(!privileged||!savedFix||resumed.current===savedFix.id) return;
+    resumed.current=savedFix.id;
+    bulk.mutate({from:savedFix,preview:true});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[privileged,savedFix]);
   const link=useMutation({
     mutationFn:({id,client_id,client_name}:{id:number;client_id:number;client_name:string})=>apiFetch("/client-portal/unlinked/"+id,{method:"POST",data:{client_id,client_name}}),
     onSuccess:()=>{toast.success("Company confirmed.");void refetch()},
@@ -262,10 +289,19 @@ function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}
       <span>To create up to 500 logins, export the workbook, replace all data rows with new logins and enter initial passwords. Existing usernames will be refused.</span>
       <Input type="file" accept=".xlsx" disabled={bulk.isPending} onChange={e=>{
         const file=e.target.files?.[0]; e.target.value="";
-        if(file && window.confirm("Create the new logins from "+file.name+"?")) bulk.mutate(file);
+        if(file) bulk.mutate({from:file,preview:true});
       }}/>
-      {bulk.isPending && <span>Creating logins…</span>}
+      {bulk.isPending && <span>Working…</span>}
     </label>}
+    {privileged && checked && <div className="space-y-3">
+      <FixThis fix={fix} problems={checked.errors} wrongRows={checked.wrong_rows} checking={bulk.isPending}
+        onCheck={()=>bulk.mutate({from:null,preview:true})} blocks="No login is created until every row here is right."/>
+      <div className="flex flex-wrap items-center gap-2">
+        <span>{fix.fileName}: {checked.count} login{checked.count===1?"":"s"} ready</span>
+        <Button size="sm" disabled={bulk.isPending||checked.wrong_rows>0||!checked.count} onClick={()=>bulk.mutate({from:null,preview:false})}>Create {checked.count} login{checked.count===1?"":"s"}</Button>
+        <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={()=>{fix.close(); setChecked(null)}}>Cancel</Button>
+      </div>
+    </div>}
     {open && <div>
       <p>Orders without a confirmed company stay hidden from clients. Review up to 50 at a time.</p>
       {data?.orders.map(o=><form key={o.id} className="flex flex-wrap items-center gap-2 border-t py-2" onSubmit={e=>{

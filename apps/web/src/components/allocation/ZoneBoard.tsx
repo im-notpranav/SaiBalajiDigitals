@@ -561,7 +561,8 @@ function ZoneJobCard({ job, onOpen }: { job: ZoneJob; onOpen: () => void }) {
         <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-2">
           <dt className="text-xs leading-5 text-muted-foreground">Team</dt>
           <dd>
-            {job.members.length === 0 ? (
+            {job.sub_vendor && <div className="text-xs">Sub vendor {job.sub_vendor}</div>}
+            {job.members.length === 0 && job.sub_vendor ? null : job.members.length === 0 ? (
               <span className="text-muted-foreground">No one yet</span>
             ) : (
               <ul className="flex flex-wrap gap-1.5">

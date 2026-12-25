@@ -127,7 +127,6 @@ function ProductionDashboard() {
               hint="Assigned to you, not finished"
               cta="Open the list"
               to="/production/queue"
-              search={{ filter: "todo" }}
             />
             <KpiCard
               label="SFT To Do"
@@ -137,7 +136,6 @@ function ProductionDashboard() {
               hint="Square feet left in those items"
               cta="Open the list"
               to="/production/queue"
-              search={{ filter: "todo" }}
             />
             <KpiCard
               label="On Hold"
@@ -156,8 +154,7 @@ function ProductionDashboard() {
               accent="success"
               hint="Your part done, order still active"
               cta="See which"
-              to="/production/queue"
-              search={{ filter: "done" }}
+              to="/production/completed"
             />
           </div>
 

@@ -1,3 +1,4 @@
+import type { RowProblem } from "@/components/uploads/FixThis";
 import { apiClient, apiDownload, apiFetch } from "./client";
 
 /** REPLACED: retired by a newer uploaded card; kept as history. */
@@ -38,8 +39,14 @@ export interface RateImportResult {
   drafts: number[];
   /** Rows left out because their rate varies by job. */
   skipped: { row: number; message: string }[];
-  errors: { row: number; message: string }[];
+  errors: RowProblem[];
   error_count: number;
+  wrong_rows: number;
+  /** Clients with a wrong row: their card waits, the others are saved (2026-12-25). */
+  blocked_clients: string[];
+  /** A wrong row names no client, so every card waits. */
+  blocks_all: boolean;
+  client_col: number;
   added: number;
   replaced: number;
 }
@@ -122,7 +129,7 @@ export const downloadRateExport = (client?: string) =>
 export const importRateCards = async (file: File, preview: boolean, auto = true) =>
   (
     await apiClient.post<RateImportResult>(`${BASE}/import`, file, {
-      params: { drafts: 1, auto: auto ? 1 : 0, name: file.name, ...(preview && { preview: 1 }) },
+      params: { drafts: 1, partial: 1, auto: auto ? 1 : 0, name: file.name, ...(preview && { preview: 1 }) },
       headers: { "Content-Type": "application/octet-stream" },
     })
   ).data;

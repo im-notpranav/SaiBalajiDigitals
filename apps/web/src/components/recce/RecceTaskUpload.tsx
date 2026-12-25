@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileUp, Loader2, Plus, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, Download, FileUp, Loader2, Plus, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -24,6 +24,8 @@ import {
 } from "@/api/recces";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
+import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
+import type { FullUploadFix } from "@/api/uploadFixes";
 
 /** A row on the screen. `written` is the person named in the sheet, when nobody matched. */
 type Row = RecceTaskRow & { key: number; written: string };
@@ -65,20 +67,44 @@ const blankRow = (): Row => ({
  */
 export function RecceTaskUpload() {
   const [open, setOpen] = useState(false);
+  // One opened from Drafts shows by itself, once.
+  const saved = useSavedFix("RECCE");
+  const [doneFix, setDoneFix] = useState(0);
+  useEffect(() => {
+    if (saved) setOpen(true);
+  }, [saved]);
   return (
     <>
       <Button size="sm" onClick={() => setOpen(true)}>
         <FileUp className="mr-1.5 h-4 w-4" />
         Assign Recce
       </Button>
-      {open && <AssignDialog onClose={() => setOpen(false)} />}
+      {open && (
+        <AssignDialog
+          saved={saved && saved.id !== doneFix ? saved : null}
+          onClose={() => {
+            setDoneFix(saved?.id ?? 0);
+            setOpen(false);
+          }}
+        />
+      )}
     </>
   );
 }
 
-function AssignDialog({ onClose }: { onClose: () => void }) {
-  const [client, setClient] = useState("");
-  const [rows, setRows] = useState<Row[] | null>(null);
+function AssignDialog({ saved, onClose }: { saved: FullUploadFix | null; onClose: () => void }) {
+  const context = saved?.data.context as { client?: string; rows?: Row[] } | undefined;
+  const [client, setClient] = useState(context?.client ?? "");
+  const [rows, setRows] = useState<Row[] | null>(() => context?.rows?.map((r) => ({ ...r, key: nextKey++ })) ?? null);
+  const [fileName, setFileName] = useState(saved?.file_name ?? "Recce List.xlsx");
+  const fix = useSheetFix("RECCE");
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!saved || resumed.current) return;
+    resumed.current = true;
+    void fix.resume(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
@@ -112,6 +138,7 @@ function AssignDialog({ onClose }: { onClose: () => void }) {
       toast.success(
         `${r.created} Recce${r.created === 1 ? "" : "s"} assigned: ${r.pasters.map((p) => `${p.name} ${p.count}`).join(", ")}.`,
       );
+      void fix.finish();
       onClose();
     },
     onError: (e) => setError(friendlyError(e)),
@@ -123,11 +150,18 @@ function AssignDialog({ onClose }: { onClose: () => void }) {
     setError(null);
     setRows((list) => list!.map((r) => (r.key === key ? { ...r, ...next } : r)));
   };
+  const ready = !!options.data;
+  // Kept in Drafts from the first wrong row, and after every correction.
+  useEffect(() => {
+    if (rows && ready && resumed.current === !!saved) fix.keep(fileName, wrong, { client, rows });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, wrong, client, ready]);
   const busy = read.isPending || assign.isPending;
-  // Corrections are typed work: closing with rows on the screen asks first.
+  // Corrections are typed work: closing asks first, unless they are kept in Drafts.
   const close = () => {
     if (busy) return;
-    if (rows?.length && !window.confirm("Close without assigning these Recces?")) return;
+    if (fix.saved === "yes") toast.info("Kept in Drafts. Open it there to finish.");
+    else if (rows?.length && !window.confirm("Close without assigning these Recces?")) return;
     onClose();
   };
 
@@ -173,6 +207,19 @@ function AssignDialog({ onClose }: { onClose: () => void }) {
           </p>
         )}
 
+        {wrong > 0 && (
+          <div role="status" className="rounded-xl border-2 border-destructive bg-destructive/10 p-3 text-sm">
+            <p className="flex items-center gap-2 font-semibold text-destructive">
+              <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden /> Fix this: {wrong} of {rows!.length} stores
+            </p>
+            <p className="mt-1">
+              Nothing can be assigned until every store in red is corrected or removed.
+              {fix.saved === "yes" && " Saved in Drafts, so you can close this and finish later."}
+            </p>
+            {fix.saved === "failed" && <p className="mt-1 font-medium text-destructive">This could not be saved in Drafts. Finish it before you close the page.</p>}
+          </div>
+        )}
+
         {rows && options.data && (
           <div className="-mx-1 min-h-0 flex-1 overflow-auto px-1">
             <ul className="grid gap-3">
@@ -185,7 +232,7 @@ function AssignDialog({ onClose }: { onClose: () => void }) {
                   areas={options.data.areas}
                   people={people}
                   onChange={(next) => change(r.key, next)}
-                  onRemove={() => setRows(rows.filter((x) => x.key !== r.key))}
+                  onRemove={() => window.confirm(`Remove store ${i + 1}${r.store_name ? ` (${r.store_name})` : ""} from this upload?`) && setRows(rows.filter((x) => x.key !== r.key))}
                 />
               ))}
             </ul>
@@ -210,6 +257,9 @@ function AssignDialog({ onClose }: { onClose: () => void }) {
             e.target.value = "";
             if (!f) return;
             setError(null);
+            // A new file takes the place of the one before.
+            void fix.finish();
+            setFileName(f.name);
             read.mutate(f);
           }}
         />

@@ -23,6 +23,7 @@ import { MachineParts } from "@/components/production/MachinePicker";
 import { Size } from "@/components/common/Size";
 import { fetchMyMachineQueue } from "@/api/machines";
 import { ViewTabs } from "@/components/common/ViewTabs";
+import { SelectLines } from "@/components/production/SelectLines";
 import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,8 +32,8 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { completeOrderItem, returnOrderItem } from "@/api/orders";
-import { CheckCircle2, CornerUpLeft, Flag, Loader2, Undo2 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { CheckCircle2, CornerUpLeft, Flag, Loader2 } from "lucide-react";
+import { useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -54,13 +55,12 @@ import { ROW_CLASS, useRowLink } from "@/hooks/useRowLink";
 /** Orders drawn at once; a very long queue would freeze a phone. */
 const ORDERS_SHOWN = 20;
 
-type QueueFilter = "all" | "todo" | "flagged" | "done";
+/** Finished lines are not in the queue: they are on the Completed page (owner, 2026-12-25). */
+type QueueFilter = "all" | "flagged";
 
 const QUEUE_FILTERS: { key: QueueFilter; label: string; empty: string }[] = [
-  { key: "all", label: "All", empty: "Nothing assigned to you right now" },
-  { key: "todo", label: "To do", empty: "Nothing left to do. Well done." },
+  { key: "all", label: "To do", empty: "Nothing left to do" },
   { key: "flagged", label: "On hold", empty: "None of your items are on hold" },
-  { key: "done", label: "Finished", empty: "You haven't finished any items on active orders yet" },
 ];
 
 export const Route = createFileRoute("/_portal/production/queue")({
@@ -106,19 +106,13 @@ function ProductionQueue() {
   // What waits on their machines is a list of its own: above this one, it pushed their own work
   // off the screen. With nothing of their own to do, the page opens on it.
   const { data: machineQueue } = useQuery({ queryKey: ["machine-queue"], queryFn: fetchMyMachineQueue, refetchInterval: 30_000 });
-  const [picked, setPicked] = useState<"mine" | "machine" | null>(null);
+  const [picked, setPicked] = useState<"mine" | "machine" | "select" | null>(null);
   const list = picked ?? (filter === "all" && data && toDo === 0 && (machineQueue?.lines.length ?? 0) > 0 ? "machine" : "mine");
   const shows = (item: OrderItem) =>
-    filter === "all" ||
-    (filter === "todo" && !isMineDone(item)) ||
-    (filter === "flagged" && !isMineDone(item) && !!item.is_flagged) ||
-    (filter === "done" && isMineDone(item));
+    !isMineDone(item) && (filter === "all" || !!item.is_flagged);
   const countOf = (key: QueueFilter) => {
     const all = orders.flatMap((o) => o.items ?? []);
-    if (key === "todo") return all.filter((i) => !isMineDone(i)).length;
-    if (key === "flagged") return all.filter((i) => !isMineDone(i) && i.is_flagged).length;
-    if (key === "done") return all.filter(isMineDone).length;
-    return all.length;
+    return all.filter((i) => !isMineDone(i) && (key === "all" || i.is_flagged)).length;
   };
   const shownOrders = orders.filter((o) => (o.items ?? []).some(shows));
   const shownItems = orders.flatMap((o) => o.items ?? []).filter(shows).length;
@@ -136,27 +130,9 @@ function ProductionQueue() {
     </>
   );
 
-  /** Mark complete, or the done state with a reopen button. */
+  /** Send back, or mark complete. */
   const actionFor = (order: (typeof orders)[number], item: OrderItem) => (
     <>
-      {isMineDone(item) ? (
-        <div className="flex items-center justify-end gap-2">
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
-            <CheckCircle2 className="h-3.5 w-3.5" /> {item.production_completed ? "Complete" : "Done (mine)"}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-9 w-9 md:h-7 md:w-7"
-            title="Reopen"
-            aria-label={`Reopen item ${item.s_no}, ${item.media}`}
-            disabled={completeMutation.isPending}
-            onClick={() => completeMutation.mutate({ orderId: order.id, itemId: item.id!, done: false })}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      ) : (
         <div className="flex items-center justify-end gap-1.5">
           <Button
             size="sm"
@@ -178,7 +154,6 @@ function ProductionQueue() {
             Mark complete
           </Button>
         </div>
-      )}
     </>
   );
 
@@ -195,13 +170,14 @@ function ProductionQueue() {
           views={[
             { key: "mine", label: "My queue" },
             { key: "machine", label: "Machine queue" },
+            { key: "select", label: "Select and print" },
           ]}
           value={list}
           counts={{ mine: toDo, machine: machineQueue?.lines.length ?? 0 }}
           onChange={setPicked}
         />
       </div>
-      {list === "machine" ? <MachineQueuePanel /> : <>
+      {list === "machine" ? <MachineQueuePanel /> : list === "select" ? <SelectLines /> : <>
       {totalItems > 0 && <WorkFilterBar value={filters} onChange={setFilters} orders={everyOrder} withQueue={false} label="Search my queue" />}
 
       {totalItems > 0 && (
@@ -235,18 +211,14 @@ function ProductionQueue() {
         />
       ) : (
         <div className="space-y-4">
-          {shownOrders.slice(0, limit).map((order, n, list) => {
+          {shownOrders.slice(0, limit).map((order) => {
             const allItems = order.items ?? [];
-            const items = [...allItems.filter(shows)].sort((a, b) => Number(isMineDone(a)) - Number(isMineDone(b)));
+            const items = allItems.filter(shows);
             const done = allItems.filter(isMineDone).length;
-            const left = mineLeft(order);
             const { className: _link, ...open } = link({ to: "/production/orders/$id", params: { id: String(order.id) } });
-            const startsFinished = left === 0 && n > 0 && mineLeft(list[n - 1]!) > 0;
 
             return (
-              <Fragment key={order.id}>
-              {startsFinished && <h3 className="pt-2 text-sm font-semibold text-muted-foreground">Finished</h3>}
-              <section className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
+              <section key={order.id} className={cn("surface-panel overflow-hidden p-0", lateEdge(order.date, done === allItems.length))}>
                 <div {...open} className={cn("flex flex-wrap items-center justify-between gap-3 border-b p-3 transition-colors hover:bg-muted/40 sm:p-4", ROW_CLASS)}>
                   <div>
                     <h3 className="font-semibold">
@@ -325,7 +297,6 @@ function ProductionQueue() {
                   </Table>
                 </div>
               </section>
-              </Fragment>
             );
           })}
           {shownOrders.length > limit && (

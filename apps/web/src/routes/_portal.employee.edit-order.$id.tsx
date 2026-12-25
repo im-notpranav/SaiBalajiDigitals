@@ -1,3 +1,4 @@
+import { uploadSubmitted } from "@/components/uploads/useSheetFix";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -138,6 +139,7 @@ function EditOrderEmployee() {
     queryClient.invalidateQueries({ queryKey: ["orders"] });
     queryClient.invalidateQueries({ queryKey: ["order", id] });
     queryClient.invalidateQueries({ queryKey: ["change-requests"] });
+    uploadSubmitted("ORDER_FORM");
     toast.success(message, { description });
     navigate({ to: "/employee/orders/$id", params: { id } });
   };
@@ -283,6 +285,7 @@ function EditOrderEmployee() {
 
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["order", id] });
+      uploadSubmitted("ORDER_FORM");
       toast.success(`Order ${order.order_no} updated`, { description: "Changes saved successfully." });
       navigate({ to: "/employee/orders" });
     } catch (err: any) {

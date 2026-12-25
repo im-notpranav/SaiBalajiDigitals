@@ -132,12 +132,16 @@ describe("several default machines on a line item", () => {
     };
     const send = (path: string, file: Buffer) =>
       as(admin).post(`/api/master-library/${path}`).set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").send(file);
-    const file = sheet([["Dec25 Neon", "CNC, UV Machine"], [media.name, "Epson + CNC"], ["Dec25 Bad", "CNC, Nothing"]]);
-    const applied = await send("import", file);
-    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
-    const summary = applied.body.sheets.find((s: any) => s.kind === "MEDIA");
+    const rows = [["Dec25 Neon", "CNC, UV Machine"], [media.name, "Epson + CNC"], ["Dec25 Bad", "CNC, Nothing"]];
+    const looked = await send("import/preview", sheet(rows));
+    const summary = looked.body.sheets.find((s: any) => s.kind === "MEDIA");
     expect(summary).toMatchObject({ add: 1, update: 1, error_count: 1 });
     expect(summary.errors[0].message).toContain('"Nothing"');
+    // Nothing is saved while a row is wrong (2026-12-25).
+    expect((await send("import", sheet(rows))).status).toBe(400);
+    const file = sheet(rows.slice(0, 2));
+    const applied = await send("import", file);
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
     const neon = await prisma.media.findUniqueOrThrow({ where: { name: "Dec25 Neon" }, include: { machines: true } });
     expect(neon.machines.map((m) => m.machine_id).sort((a, b) => a - b)).toEqual(sorted(cnc.id, uv.id));
     // The same file again changes nothing.

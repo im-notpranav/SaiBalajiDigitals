@@ -125,22 +125,25 @@ describe("payment bill block (D11)", () => {
       },
     });
   };
-  const raise = async (by: typeof csm) => {
-    const { order } = await makeOrder(by);
-    return as(by)
+  /** The CSM asks for this person: the limit is on who is paid (2026-12-25). */
+  const raise = async (who: typeof csm) => {
+    const { order } = await makeOrder(csm);
+    return as(csm)
       .post("/api/payment-requests")
-      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel", order_id: order.id, amount: 200, bill_details_required: false, bill: testBill(), idempotency_key: uniq("idem-key-") });
+      .send({ upi_method: "UPI_ID", upi_id: "test@okaxis", purpose: "Travel", order_id: order.id, amount: 200, payee_id: who.id, bill_details_required: false, bill: testBill(), idempotency_key: uniq("idem-key-") });
   };
 
-  it("blocks at three paid requests waiting on bills; the admin can allow one more", async () => {
-    const who = await makeUser("CSM");
-    for (let i = 0; i < 2; i++) await paidWithoutBill(who, 1);
+  it("blocks a person at two orders waiting on bills; the admin can allow one more", async () => {
+    const who = await makeUser("PASTER");
+    const first = await paidWithoutBill(who, 1);
+    // A second request on the same order is still one order.
+    await prisma.paymentRequest.create({ data: { ...(({ id: _id, ...rest }) => rest)(first), idempotency_key: uniq("idem-") } as any });
     expect((await raise(who)).status).toBe(201);
     await paidWithoutBill(who, 1);
 
     const blocked = await raise(who);
     expect(blocked.status).toBe(409);
-    expect(blocked.body.message).toMatch(/3 paid requests are waiting for bills/);
+    expect(blocked.body.message).toMatch(/Bills are not submitted yet for 2 orders/);
     expect(blocked.body.bill_block.waiting).toHaveLength(3);
     expect((await as(who).get("/api/payment-requests/bill-block")).body.blocked).toBe(true);
 
@@ -155,7 +158,7 @@ describe("payment bill block (D11)", () => {
   });
 
   it("blocks when one has waited over 21 days since it was paid", async () => {
-    const who = await makeUser("CSM");
+    const who = await makeUser("HELPER");
     await paidWithoutBill(who, 20);
     expect((await raise(who)).status).toBe(201);
     await paidWithoutBill(who, 22);
@@ -164,8 +167,14 @@ describe("payment bill block (D11)", () => {
     expect(blocked.body.message).toMatch(/22 days/);
   });
 
-  it("an uploaded bill clears it", async () => {
+  it("never holds a CSM, however many are waiting", async () => {
     const who = await makeUser("CSM");
+    for (let i = 0; i < 4; i++) await paidWithoutBill(who, 30);
+    expect((await as(who).get("/api/payment-requests/bill-block")).body.blocked).toBe(false);
+  });
+
+  it("an uploaded bill clears it", async () => {
+    const who = await makeUser("PASTER");
     const old = await paidWithoutBill(who, 30);
     expect((await raise(who)).status).toBe(409);
     await prisma.paymentAttachment.create({

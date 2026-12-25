@@ -156,6 +156,7 @@ model User {
   attendanceReviewed   Attendance[]          @relation("AttendanceReviewer")
   designFolders        Order[]               @relation("OrderDesignSetter")
   drafts               UploadDraft[]         @relation("DraftOwner")
+  upload_fixes         UploadFix[]
   orders               Order[]
   changeLogs           OrderChangeLog[]
   notifications        Notification[]
@@ -352,6 +353,10 @@ model Order {
   /// A lump-sum order (D17): one line, amount only, no production or installation; made
   /// when the admin approves its LumpSumRequest.
   is_lump_sum         Boolean           @default(false)
+  /// One of the 20 numbers a year kept for office expenses (2026-12-25). Only payment requests hang
+  /// on it: client_name is the name the admin gave it, and every order list leaves it out
+  /// (utils/prisma.ts).
+  is_general          Boolean           @default(false)
   lumpSumRequest      LumpSumRequest?
   created_at          DateTime          @default(now())
   updated_at          DateTime          @updatedAt
@@ -1163,6 +1168,10 @@ model WorkJob {
   routePlan            RoutePlan?       @relation(fields: [route_plan_id], references: [id], onDelete: SetNull)
   route_seq            Int?
   members              WorkJobMember[]
+  /// Work given to an outside vendor ("Others" in the paster picker, 2026-12-25). They have no
+  /// login: the Production Manager or the job's CSM starts and completes the job.
+  sub_vendor_name      String?
+  sub_vendor_phone     String?
   stores               WorkJobStore[]
   overtime             OvertimeEntry[]
   paymentRequests      PaymentRequest[]
@@ -1609,6 +1618,28 @@ model UploadDraft {
 
   @@index([owner_id, status])
   @@index([status])
+}
+
+/// An uploaded sheet with rows still to correct, kept until its uploader fixes and submits it.
+model UploadFix {
+  id          Int      @id @default(autoincrement())
+  /// ORDERS, RATES, ORDER_FORM, QUOTATION, RECCE, STAFF, CLIENT_LOGINS or MASTERS.
+  kind        String
+  owner_id    Int
+  owner       User     @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  /// The role the owner worked in, since the page to go back to belongs to that role.
+  owner_role  String
+  file_name   String?
+  /// The page the sheet was uploaded on, to open it there again.
+  path        String
+  /// Rows still wrong. 0: all corrected, but not submitted yet.
+  wrong_count Int
+  /// The sheet's cells as corrected so far. Password cells are never kept.
+  data        Json
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([owner_id, updated_at])
 }
 
 /// Money the company pays out by UPI, to the requester or to someone a CSM asked for. Never

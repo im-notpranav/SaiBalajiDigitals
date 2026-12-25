@@ -1,7 +1,7 @@
 import { useShortClient } from "@/components/common/ClientName";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { fetchOrders } from "@/api/orders";
@@ -36,6 +36,8 @@ function ProdManagerAssignPage() {
   const { order: orderId, filter } = Route.useSearch();
   const navigate = Route.useNavigate();
   const [q, setQ] = useState("");
+  /** Finished orders are on the Completed page; a search looks through those still open too. */
+  const searching = q.trim() !== "";
   /** The order whose items are ticked; ticking in another order starts over there. */
   const [activeOrder, setActiveOrder] = useState<number | null>(null);
   /** Orders ticked to be marked complete together. */
@@ -43,8 +45,9 @@ function ProdManagerAssignPage() {
   const [confirming, setConfirming] = useState(false);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["orders", "prod-manager"],
-    queryFn: () => fetchOrders({ limit: ORDER_LIMIT, items: "full" }),
+    queryKey: ["orders", "prod-manager", orderId ?? null, searching],
+    queryFn: () => fetchOrders({ limit: ORDER_LIMIT, items: "full", ...(orderId ? { order_id: orderId } : searching ? {} : { section: "active" }) }),
+    placeholderData: keepPreviousData,
   });
 
   const { data: machineData } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines });

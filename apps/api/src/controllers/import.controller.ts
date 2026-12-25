@@ -5,6 +5,7 @@ import { checkMasterNames, groupMissingNames, loadAllMasterNames, missingNamesBo
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../utils/order-sequence";
 import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../utils/order-template";
+import { blockedClients } from "../utils/upload-problems";
 import { bulkOrdersSchema } from "../utils/validators";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -42,6 +43,10 @@ export const orderTemplate = async (req: Request, res: Response) => {
  * A client whose rows name a client, location or media missing from the Master Library is held
  * whole (owner, 2026-12-22), to be saved as a draft. Its missing names are listed per row, and
  * per name with its rows, so the CSM can ask the admin for each name once.
+ *
+ * With ?partial=1 a client with a wrong row is left out of the orders, and named in
+ * `blocked_clients` until its rows are right (owner, 2026-12-25). A wrong row with no client
+ * could belong to any of them, so it holds back every order (`blocks_all`).
  */
 export const previewBulkOrders = async (req: Request, res: Response) => {
   try {
@@ -49,8 +54,13 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
-    const { orders, held, errors, rejected, fileError } = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN");
+    const parsed = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN");
+    const { errors, rejected, fileError } = parsed;
     if (fileError) return res.status(400).json({ message: fileError });
+    const { blocked, blocksAll } = blockedClients(errors);
+    const clear = (o: { client_name: string }) => req.query.partial !== "1" || (!blocksAll && !blocked.has(o.client_name.toLowerCase()));
+    const orders = parsed.orders.filter(clear);
+    const held = parsed.held.filter(clear);
     const numbers = await previewOrderNumbers(orders.length);
     // Each client's CSM: an admin's screen picks them by default; a CSM sees a client that is not theirs.
     const user = req.user!;
@@ -71,6 +81,11 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
       })),
       errors: errors.slice(0, 200),
       error_count: errors.length,
+      wrong_rows: new Set(errors.map((e) => e.row)).size,
+      blocked_clients: [...blocked.values()],
+      blocks_all: blocksAll,
+      header_row: parsed.header_row,
+      cols: parsed.cols,
       rejected_rows: rejected,
       rejected_count: rejected.length,
       missing_names: groupMissingNames(rejected),

@@ -183,7 +183,7 @@ export function PaymentRequestSheet({
                 </button> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
               </div>
             </div>
-            {reviewer && (
+            {reviewer && !r.order.is_general && (
               <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setPeek(true)}>
                 <ClipboardList className="mr-1.5 h-4 w-4" aria-hidden /> View Order Details
               </Button>
@@ -211,7 +211,7 @@ export function PaymentRequestSheet({
                 <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
                   {r.work_job && <Row label="Field job">{r.work_job.work_details} · {formatJobDates(r.work_job.start_date, r.work_job.start_date)}</Row>}
                   <Row label="Requested by">{r.requester.name} · {roleLabel(r.requester.role)}{r.requester.phone ? ` · ${r.requester.phone}` : ""}</Row>
-                  <Row label="Details">{r.bill_details_required ? "Bill and expenses needed before closing" : "Not needed, the bill came with the request"}</Row>
+                  <Row label="Details">{r.order.is_general ? "General expense, no bill needed" : r.bill_details_required ? "Bill and expenses needed before closing" : "Not needed, the bill came with the request"}</Row>
                   {r.remarks && <Row label="Notes">{r.remarks}</Row>}
                   {r.bank && <Row label="Paid from">{r.bank.short_name}</Row>}
                   {r.paid_at && <Row label="Paid">{formatRupees(r.paid_amount)}{r.payment_reference ? ` · ref ${r.payment_reference}` : ""} · {r.payer?.name} · {formatWhen(r.paid_at)}</Row>}
@@ -386,7 +386,7 @@ function ActionDialog({
 
   const descriptions: Record<PaymentActionName, string> = {
     APPROVE:
-      request.status === "ADMIN_REVIEW"
+      request.status === "ADMIN_REVIEW" && !request.order.is_general
         ? "It moves on to Cost Control for their approval."
         : "It moves to payment pending. Pay it, then mark it paid here.",
     REJECT:

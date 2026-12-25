@@ -103,7 +103,7 @@ export function OrderLinkedWork({
                       <span className="flex items-center gap-1">
                         {jobPlace(j) ?? "Location not set"} <LocalityTag locality={j.locality} />
                       </span>
-                      <span>· {teamCounts(j.members) || "No team"}</span>
+                      <span>· {[j.sub_vendor && `Sub vendor ${j.sub_vendor.name}`, teamCounts(j.members)].filter(Boolean).join(" · ") || "No team"}</span>
                     </div>
                     {j.status === "HOLD" && j.field_flag && j.field_flag_reason && (
                       <div className="text-xs text-destructive">Team says: {j.field_flag_reason}</div>
