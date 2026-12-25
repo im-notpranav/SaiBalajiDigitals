@@ -15,6 +15,7 @@ import {
   orderAdjustmentValue,
 } from "../utils/order-totals";
 import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
+import { billTotal } from "../utils/order-billing";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
 import { delayReport, lossReport, wastageReport, printingReport, turnoverReport, type Viewer } from "./reports-extra";
@@ -78,6 +79,7 @@ const OVERDUE_DAYS = 5;
 const INVOICE_FIELDS = {
   invoice_no: true,
   bill_amount: true,
+  tax_amount: true,
   billing_date: true,
   billing_completed_at: true,
   amount_received: true,
@@ -392,7 +394,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
 
   type Inv = (typeof invoices)[number];
   const billedAt = (i: Inv) => i.billing_date ?? i.created_at;
-  const due = (i: Inv) => round2(num(i.bill_amount) - num(i.amount_received));
+  const due = (i: Inv) => round2(billTotal(i) - num(i.amount_received));
 
   const billed = invoices.filter((i) => inRange(billedAt(i), r));
   const collected = invoices.filter((i) => i.amount_received != null && inRange(i.payment_received_at, r));
@@ -430,7 +432,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const byMonth = new Map(months.map((m) => [m, { month: m, label: monthLabel(m), billed: 0, received: 0 }]));
   for (const i of billed) {
     const row = byMonth.get(istMonth(billedAt(i)));
-    if (row) row.billed = round2(row.billed + num(i.bill_amount));
+    if (row) row.billed = round2(row.billed + billTotal(i));
   }
   for (const p of received) {
     const row = byMonth.get(istMonth(p.paid_on));
@@ -452,7 +454,8 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
 
   const shortBilled = pendingOrders
     .map((o) => {
-      const expected = computeTotals(o.items, o.adjustments).total_amount;
+      // The tax on its bills is owed too (2026-12-25).
+      const expected = round2(computeTotals(o.items, o.adjustments).total_amount + sum(o.invoices, (i) => num(i.tax_amount)));
       const receivedSum = sum(o.invoices, (i) => num(i.amount_received));
       return {
         order_id: o.id,
@@ -460,7 +463,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
         client_name: o.client_name,
         creator_name: o.creator_name,
         expected,
-        billed: sum(o.invoices, (i) => num(i.bill_amount)),
+        billed: sum(o.invoices, billTotal),
         received: receivedSum,
         gap: round2(expected - receivedSum),
       };
@@ -477,7 +480,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const collectionDays = collected.map((i) => calendarDays(billedAt(i), i.payment_received_at!));
 
   const kpis = {
-    billed: sum(billed, (i) => num(i.bill_amount)),
+    billed: sum(billed, billTotal),
     invoices_raised: billed.length,
     received: sum(received, (p) => num(p.amount)),
     payments: received.filter((p) => num(p.amount) > 0).length,
@@ -503,7 +506,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
       invoice_no: i.invoice_no,
       billed_on: billedAt(i),
       days: calendarDays(billedAt(i)),
-      bill_amount: num(i.bill_amount),
+      bill_amount: billTotal(i),
       received: num(i.amount_received),
       due: due(i),
       follow_ups: lastFollowUp.get(i.order_id)?.count ?? 0,
@@ -608,7 +611,7 @@ async function csmReport(r: ReportRange, f: Filters): Promise<Built> {
     prisma.order.findMany({ where: { ...clientOnly, status: { in: OPEN_STATUSES } }, include: ORDER_INCLUDE }),
     prisma.invoice.findMany({
       where: { order: { ...clientOnly, status: { not: "Completed" } } },
-      select: { bill_amount: true, amount_received: true, order: { select: { created_by: true } } },
+      select: { bill_amount: true, tax_amount: true, amount_received: true, order: { select: { created_by: true } } },
     }),
     prisma.workJob.findMany({
       where: { start_date: { lte: r.dateTo }, end_date: { gte: r.dateFrom } },
@@ -664,7 +667,7 @@ async function csmReport(r: ReportRange, f: Filters): Promise<Built> {
       overdue_now: mineOpen.filter((o) => (currentStage(o)?.days_in_stage ?? 0) > OVERDUE_DAYS).length,
       outstanding: sum(
         invoices.filter((i) => i.order.created_by === u.id),
-        (i) => Math.max(0, num(i.bill_amount) - num(i.amount_received)),
+        (i) => Math.max(0, billTotal(i) - num(i.amount_received)),
       ),
       jobs: myJobs.length,
       jobs_completed: myJobs.filter((j) => j.status === "COMPLETED").length,
@@ -1214,10 +1217,11 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
 
   // By the person the money went to, not the CSM who asked for them (owner, 2026-12-24).
   const people = new Map<string, { key: string; name: string; role: string | null; requests: number; requested: number; paid: number }>();
+  const personKey = (p: Req) => (!p.payee && p.payee_name ? `name:${payeeName(p).trim().toLowerCase()}` : String(p.payee?.id ?? p.requested_by));
   const person = (p: Req) => {
     const name = payeeName(p);
     const typed = !p.payee && !!p.payee_name;
-    const key = typed ? `name:${name.trim().toLowerCase()}` : String(p.payee?.id ?? p.requested_by);
+    const key = personKey(p);
     const x = people.get(key) ?? { key, name, role: typed ? null : (p.payee ?? p.requester).role, requests: 0, requested: 0, paid: 0 };
     people.set(key, x);
     return x;
@@ -1294,6 +1298,32 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
     people: peopleRows.slice(0, 25),
     orders: topOrders,
     open: openRows.slice(0, 50),
+    /** Every request behind the figures, so that each one opens its own list (owner, 2026-12-25). */
+    requests: requests
+      .map((p) => ({
+        request_id: p.id,
+        order_id: p.order_id,
+        order_no: p.order.order_no,
+        client_name: p.order.client_name,
+        payee: payeeName(p),
+        payee_key: personKey(p),
+        requester: p.requester.name,
+        category: p.category,
+        route: p.route,
+        status: p.status,
+        amount: num(p.amount),
+        paid: p.paid_at ? paidValue(p) : 0,
+        created_at: p.created_at,
+        paid_at: p.paid_at,
+        created_month: istMonth(p.created_at),
+        paid_month: p.paid_at ? istMonth(p.paid_at) : null,
+        days_to_pay: p.paid_at ? round1((p.paid_at.getTime() - p.created_at.getTime()) / DAY_MS) : null,
+        days: calendarDays(p.status_changed_at),
+        raised_in: inRange(p.created_at, r),
+        paid_in: !!p.paid_at && inRange(p.paid_at, r),
+        open: (OPEN_PAYMENT_STATUSES as string[]).includes(p.status),
+      }))
+      .sort((a, b) => b.created_at.getTime() - a.created_at.getTime()),
   };
   const sheets: Sheet[] = [
     summarySheet(r, f, [

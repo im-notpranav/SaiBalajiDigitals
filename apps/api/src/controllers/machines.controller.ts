@@ -14,6 +14,9 @@ import {
   sendLineBack,
   setLineMachines,
 } from "../utils/line-machines";
+import { OTHERS_LINE } from "../utils/install";
+import { recomputeOrderStatus } from "../utils/order-derive";
+import { announceInstalled } from "./orders.controller";
 import { machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 
 /**
@@ -80,6 +83,7 @@ export const listMachines = async (_req: Request, res: Response) => {
         name: m.name,
         is_active: m.is_active,
         sort_order: m.sort_order,
+        no_production: m.no_production,
         operator_count: m._count.workedBy,
         media_count: m._count.media,
       })),
@@ -201,6 +205,7 @@ const lineSelect = {
   returned_at: true,
   is_flagged: true,
   production_completed: true,
+  installed_at: true,
   orderStore: { select: { s_no: true, store_name: true, location: true } },
   order: { select: { id: true, order_no: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
   assignments: { select: { user_id: true, completed: true, assigned_at: true, user: { select: { id: true, name: true } } } },
@@ -223,6 +228,7 @@ export const myMachineQueue = async (req: Request, res: Response) => {
     const found = await prisma.orderItem.findMany({
       where: {
         production_completed: false,
+        installed_at: null,
         order: OPEN_ORDER,
         OR: [
           { machine_id: { in: ids }, returned_at: null, assignments: { none: {} }, parts: { none: {} } },
@@ -260,7 +266,7 @@ export const startLine = async (req: Request, res: Response) => {
     const myMachines = await machineIdsOf(user.id);
     const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true } } } });
     if (!line) return res.status(404).json({ message: "Line not found." });
-    if (line.production_completed) return res.status(400).json({ message: "This line is already made." });
+    if (line.production_completed || line.installed_at) return res.status(400).json({ message: "This line is already made." });
     if (["Completed", "PaymentReceived"].includes(line.order.status)) return res.status(400).json({ message: "This order is closed." });
 
     if (line.parts.length > 0) {
@@ -378,17 +384,20 @@ export const changeLineMachine = async (req: Request, res: Response) => {
     const parsed = lineMachinesSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Pick a machine." });
     const machineIds = [...new Set(parsed.data.machine_ids)];
-    const line = await prisma.orderItem.findUnique({ where: { id }, include: lineMachinesInclude });
+    const line = await prisma.orderItem.findUnique({ where: { id }, include: { ...lineMachinesInclude, order: { select: { id: true, order_no: true, client_name: true, status: true } } } });
     if (!line) return res.status(404).json({ message: "Line not found." });
-    if (line.production_completed) return res.status(400).json({ message: "This line is already made." });
+    if (line.production_completed || line.installed_at) return res.status(400).json({ message: "This line is already made." });
     if ((await prisma.machine.count({ where: { id: { in: machineIds }, is_active: true } })) !== machineIds.length) {
       return res.status(400).json({ message: "Pick an active machine." });
     }
     const user = req.user!;
-    await prisma.$transaction(async (tx) => {
+    const status = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await setLineMachines(tx, line, machineIds);
+      // A line given to others is installed at once (2026-12-25).
+      return recomputeOrderStatus(tx, line.order_id);
     });
+    if (status === "Installed" && line.order.status === "Active") await announceInstalled(line.order, user);
     const fresh = await prisma.orderItem.findUnique({ where: { id }, select: lineSelect });
     return res.json({ line: serializeDecimals(fresh) });
   } catch (err) {
@@ -403,14 +412,14 @@ export const changeLineMachine = async (req: Request, res: Response) => {
 export const machineBoard = async (_req: Request, res: Response) => {
   try {
     const [machines, operators, lines] = await Promise.all([
-      prisma.machine.findMany({ where: { is_active: true }, orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
+      prisma.machine.findMany({ where: { is_active: true, no_production: false }, orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
       prisma.user.findMany({
         where: { ...withRole("PRODUCTION"), is_active: true, deleted_at: null },
         orderBy: { name: "asc" },
         select: { id: true, name: true, machines: { select: { machine_id: true } } },
       }),
       prisma.orderItem.findMany({
-        where: { production_completed: false, order: OPEN_ORDER },
+        where: { production_completed: false, installed_at: null, order: OPEN_ORDER, NOT: OTHERS_LINE },
         select: lineSelect,
         orderBy: [{ order: { date: "asc" } }, { id: "asc" }],
         take: 2000,

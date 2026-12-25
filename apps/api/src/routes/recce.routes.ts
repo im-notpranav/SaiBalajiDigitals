@@ -23,7 +23,9 @@ import {
   updateRecceSettings,
   updateWork,
   uploadPhoto,
-  importTasks,
+  assignTasks,
+  previewTasks,
+  taskOptions,
   tasksTemplateFile,
 } from "../controllers/recce.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -56,7 +58,9 @@ router.post("/export/pptx", authorize("ADMIN", "CSM"), express.json(), exportPpt
 router.post("/export/xlsx", authorize("ADMIN", "CSM"), express.json(), exportXlsx);
 
 router.get("/tasks-template", authorize("ADMIN", "CSM"), tasksTemplateFile);
-router.post("/import-tasks", authorize("ADMIN", "CSM"), rawUpload(5 * 1024 * 1024, "5 MB"), importTasks);
+router.get("/task-options", authorize("ADMIN", "CSM"), taskOptions);
+router.post("/tasks/preview", authorize("ADMIN", "CSM"), rawUpload(5 * 1024 * 1024, "5 MB"), previewTasks);
+router.post("/tasks/assign", authorize("ADMIN", "CSM"), express.json(), assignTasks);
 router.get("/", listRecces);
 router.post("/", authorize(...FIELD), createRecce);
 router.get("/:id", getRecce);

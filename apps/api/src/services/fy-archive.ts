@@ -8,6 +8,7 @@ import { CLOSED_STATUSES } from "../utils/order-status";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
 import { FIRST_FY, currentFyStartYear, fyOf, fyOrderWhere, type Fy } from "../utils/fy";
 import { itemBillable } from "../utils/order-totals";
+import { billTotal } from "../utils/order-billing";
 import { ADMIN_EMAIL, BREVO_API_KEY } from "../utils/config";
 import { bumpResponseCache } from "../utils/response-cache";
 import { sendFyArchiveEmail } from "./email.service";
@@ -209,7 +210,7 @@ export async function buildFyWorkbook(fy: Fy) {
         orderBy: [{ orderStore: { s_no: "asc" } }, { s_no: "asc" }],
       },
       invoices: {
-        select: { invoice_no: true, bill_amount: true, billing_date: true, amount_received: true, payment_received_at: true },
+        select: { invoice_no: true, bill_amount: true, tax_amount: true, billing_date: true, amount_received: true, payment_received_at: true },
         orderBy: { id: "asc" },
       },
       payments: {
@@ -273,7 +274,7 @@ export async function buildFyWorkbook(fy: Fy) {
     }),
     prisma.daySheetEntry.findMany({
       where: { day: { gte: firstDay(fy), lte: lastDay(fy) } },
-      select: { day: true, activity: true, client_name: true, note: true, time: true, user: { select: { name: true } } },
+      select: { day: true, activity: true, client_name: true, area: true, note: true, remarks: true, time: true, completed_at: true, user: { select: { name: true } } },
       orderBy: { day: "asc" },
     }),
   ]);
@@ -383,12 +384,14 @@ export async function buildFyWorkbook(fy: Fy) {
         "Order No": o.order_no,
         "Invoice No": b.invoice_no,
         "Bill Amount": num(b.bill_amount),
+        Tax: num(b.tax_amount),
+        Total: billTotal(b),
         "Billing Date": istDay(b.billing_date),
         "Amount Received": num(b.amount_received),
         "Received On": istDay(b.payment_received_at),
       })),
     ),
-    ["Order No", "Invoice No", "Bill Amount", "Billing Date", "Amount Received", "Received On"],
+    ["Order No", "Invoice No", "Bill Amount", "Tax", "Total", "Billing Date", "Amount Received", "Received On"],
   );
 
   // The payment ledger goes with its orders when the year is cleared, so it is kept here.
@@ -474,10 +477,13 @@ export async function buildFyWorkbook(fy: Fy) {
       Day: day(d.day),
       Activity: d.activity,
       Client: short(d.client_name ?? ""),
+      Area: d.area ?? "",
       Note: d.note,
+      Remarks: d.remarks ?? "",
       Time: d.time ?? "",
+      "Completed On": istDay(d.completed_at),
     })),
-    ["Person", "Day", "Activity", "Client", "Note", "Time"],
+    ["Person", "Day", "Activity", "Client", "Area", "Note", "Remarks", "Time", "Completed On"],
   );
 
   const buffer: Buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx", compression: true });

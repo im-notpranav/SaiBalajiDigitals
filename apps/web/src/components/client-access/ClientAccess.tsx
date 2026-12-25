@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import {
   approveClientAccess,
   askClientAccess,
@@ -43,6 +43,7 @@ function StatusTag({ s }: { s: ClientAccessStatus }) {
 
 /** One ask, with the buttons the viewer may use on it. */
 function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "history" }) {
+  const short = useShortClient();
   const qc = useQueryClient();
   const self = a.requester.id === useAuth().user?.id;
   const [rejecting, setRejecting] = useState(false);
@@ -54,7 +55,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
   };
   const approve = useMutation({
     mutationFn: () => approveClientAccess(a.id),
-    onSuccess: () => { toast.success(`${a.requester.name} may open one order for ${a.client.name}`); done(); },
+    onSuccess: () => { toast.success(`${a.requester.name} may open one order for ${short(a.client.name)}`); done(); },
     onError: (e) => toast.error("Could not approve", { description: friendlyError(e) }),
   });
   const reject = useMutation({
@@ -117,7 +118,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
       </div>
       <ReviewDialog
         open={reviewing}
-        title={`One order for ${a.client.name}`}
+        title={`One order for ${short(a.client.name)}`}
         description={`${a.requester.name} asks to open one order for this client.`}
         facts={[
           ["Asked by", a.requester.name],
@@ -177,7 +178,9 @@ function AskForm() {
   const shown = useMemo(() => {
     const t = query.trim().toLowerCase();
     if (!t) return [];
-    return clients.filter((c) => `${c.name} ${c.short_name ?? ""} ${c.owner?.name ?? ""}`.toLowerCase().includes(t)).slice(0, 8);
+    return clients.filter((c) => `${c.name} ${c.short_name ?? ""} ${c.owner?.name ?? ""}`.toLowerCase().includes(t))
+      .sort((a, b) => (a.short_name || a.name).localeCompare(b.short_name || b.name, "en", { sensitivity: "base", numeric: true }))
+      .slice(0, 8);
   }, [clients, query]);
   const client = clients.find((c) => c.id === picked) ?? null;
   const ask = useMutation({

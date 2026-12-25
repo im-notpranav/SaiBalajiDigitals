@@ -26,7 +26,9 @@ export const getMyNotifications = async (req: Request, res: Response) => {
         take: MAX_READ,
       }),
     ]);
-    return res.status(200).json({ notifications: await withShortClients([...unread, ...read]) });
+    const notes = [...unread, ...read];
+    // Accounts read full client names everywhere (owner, 2026-12-25).
+    return res.status(200).json({ notifications: req.user!.role === "ACCOUNTS" ? notes : await withShortClients(notes) });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

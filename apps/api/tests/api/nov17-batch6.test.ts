@@ -68,7 +68,7 @@ describe("day sheets", () => {
     const sheet = await as(csm).get(`/api/day-sheets?day=${today()}`);
     expect(sheet.status).toBe(200);
     expect(sheet.body.entries.map((e: any) => e.note)).toContain("Called about payment");
-    expect(sheet.body.orders.map((x: any) => x.id)).toContain(o.id);
+    expect(sheet.body.rows.filter((r: any) => r.kind === "order").map((r: any) => r.ref_id)).toContain(o.id);
 
     expect((await as(otherCsm).get(`/api/day-sheets?user=${csm.id}`)).status).toBe(403);
     expect((await as(otherCsm).delete(`/api/day-sheets/${add.body.entry.id}`)).status).toBe(404);

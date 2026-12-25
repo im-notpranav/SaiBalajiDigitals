@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { EPSILON } from "./order-billing";
+import { billTotal, EPSILON } from "./order-billing";
 
 /**
  * Payments belong to the order; bills are a separate thing (owner, 2026-12-22). A client may pay
@@ -46,7 +46,7 @@ export async function applyAdvance(tx: Prisma.TransactionClient, orderId: number
   for (const inv of invoices) {
     if (left < EPSILON) break;
     const received = Number(inv.amount_received ?? 0);
-    const due = round2(Number(inv.bill_amount ?? 0) - received);
+    const due = round2(billTotal(inv) - received);
     if (due < EPSILON) continue;
     const put = Math.min(due, left);
     left = round2(left - put);

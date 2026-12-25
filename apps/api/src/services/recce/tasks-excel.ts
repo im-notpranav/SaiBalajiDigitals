@@ -1,31 +1,32 @@
 /**
- * Recce tasks from Excel (owner, 2026-12-16): the Admin or a CSM uploads the stores to survey,
- * one row each, and each row becomes a draft Recce on the named Paster's list to fill in.
+ * Recce tasks from Excel (owner, 2026-12-16; the owner's own template since 2026-12-25). The
+ * client is picked on the screen, so the sheet holds only its stores, one row each. Rows are
+ * returned as they are, right or wrong: the CSM corrects them on the screen before assigning.
  */
 import * as xlsx from "xlsx";
 
-export const TASKS_HEADER = ["Client", "Store Name", "Area", "Address", "Manager Name", "Manager Phone", "Paster", "Notes"];
+export const TASKS_HEADER = ["S.No", "Store Name", "Area Name", "Manager Name", "Contact Number", "Location Details", "Paster Name", "Remarks"];
 
 export function tasksTemplate(): Buffer {
-  const ws = xlsx.utils.aoa_to_sheet([
-    TASKS_HEADER,
-    ["Big C Mobiles", "Big C Hanamkonda", "Warangal", "Main Road, Hanamkonda", "Ravi", "9876543210", "RAMU", "Front board and two glass stickers"],
-  ]);
-  ws["!cols"] = TASKS_HEADER.map((h) => ({ wch: h === "Address" || h === "Notes" ? 36 : 20 }));
+  const ws = xlsx.utils.aoa_to_sheet([TASKS_HEADER]);
+  ws["!cols"] = TASKS_HEADER.map((h) => ({ wch: h === "S.No" ? 6 : h === "Location Details" || h === "Remarks" ? 36 : 20 }));
   const wb = xlsx.utils.book_new();
-  xlsx.utils.book_append_sheet(wb, ws, "Recce tasks");
+  xlsx.utils.book_append_sheet(wb, ws, "Recce List");
   return xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
 export interface TaskRow {
+  /** The row in the sheet, the header being row 1. */
   row: number;
+  /** Only in sheets made from the template before 2026-12-25. */
   client: string;
   store_name: string;
   area_name: string;
+  /** An address, or a Google Maps link. */
   address: string;
   manager_name: string;
   manager_phone: string;
-  /** The Paster's username, employee code or full name. */
+  /** The Paster's or Helper's full name, username or employee code. */
   paster: string;
   notes: string;
 }
@@ -35,51 +36,54 @@ const key = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 const ALIASES: Record<Field, string[]> = {
   client: ["client", "clientname"],
   store_name: ["storename", "store"],
-  area_name: ["area", "areaname", "location"],
-  address: ["address", "storeaddress"],
+  area_name: ["areaname", "area"],
+  address: ["locationdetails", "location", "address", "storeaddress"],
   manager_name: ["managername", "manager", "storemanager"],
-  manager_phone: ["managerphone", "managernumber", "phone", "mobile", "contactnumber"],
-  paster: ["paster", "assignto", "assignedto", "pastername", "username"],
-  notes: ["notes", "note", "remarks", "remark"],
+  manager_phone: ["contactnumber", "contactno", "contact", "managerphone", "managernumber", "phone", "phonenumber", "mobile", "mobilenumber"],
+  paster: ["pastername", "paster", "helpername", "assignto", "assignedto", "username"],
+  notes: ["remarks", "remark", "notes", "note"],
 };
 
 export const MAX_TASK_ROWS = 300;
 
-export function readTasks(buf: Buffer): { rows: TaskRow[]; problems: string[] } {
+export function readTasks(buf: Buffer): { rows: TaskRow[]; problem?: string } {
   let wb: xlsx.WorkBook;
   try {
     wb = xlsx.read(buf, { type: "buffer" });
   } catch {
-    return { rows: [], problems: ["The file could not be read. Upload the .xlsx sheet."] };
+    return { rows: [], problem: "The file could not be read. Upload the .xlsx sheet." };
   }
   const sheet = wb.Sheets[wb.SheetNames[0]];
-  if (!sheet) return { rows: [], problems: ["The file has no sheet."] };
-  const raw = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: false, defval: "", raw: false });
-  if (raw.length < 2) return { rows: [], problems: ["The sheet has no rows under the header."] };
-  const head = (raw[0] as unknown[]).map((h) => key(String(h)));
-  const col = Object.fromEntries(Object.entries(ALIASES).map(([f, names]) => [f, head.findIndex((h) => names.includes(h))])) as Record<Field, number>;
-  const needed: Field[] = ["client", "store_name", "area_name", "paster"];
-  if (needed.some((f) => col[f] < 0)) return { rows: [], problems: ["The sheet needs the columns Client, Store Name, Area and Paster. Download the template."] };
-  if (raw.length - 1 > MAX_TASK_ROWS) return { rows: [], problems: [`Upload at most ${MAX_TASK_ROWS} rows at a time.`] };
+  if (!sheet) return { rows: [], problem: "The file has no sheet." };
+  // Blank rows are kept while reading, so that the row numbers match the sheet's.
+  const raw = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true, defval: "", raw: false });
+  // A title may stand above the header.
+  const top = raw.slice(0, 10).findIndex((r) => r.some((h) => ALIASES.store_name.includes(key(String(h)))));
+  if (top < 0) return { rows: [], problem: "The sheet needs a Store Name column. Download the template." };
+  const head = raw[top].map((h) => key(String(h)));
+  const col = Object.fromEntries(
+    Object.entries(ALIASES).map(([f, names]) => [f, names.map((n) => head.indexOf(n)).find((i) => i >= 0) ?? -1]),
+  ) as Record<Field, number>;
+  const first = xlsx.utils.decode_range(sheet["!ref"] ?? "A1").s.r;
   const rows: TaskRow[] = [];
-  const problems: string[] = [];
-  raw.slice(1).forEach((r, i) => {
-    const text = (f: Field) => (col[f] >= 0 ? String((r as unknown[])[col[f]] ?? "").trim() : "");
+  raw.slice(top + 1).forEach((r, i) => {
+    const text = (f: Field, max: number) => (col[f] >= 0 ? String(r[col[f]] ?? "").trim().slice(0, max) : "");
     const row: TaskRow = {
-      row: i + 2,
-      client: text("client"),
-      store_name: text("store_name").slice(0, 100),
-      area_name: text("area_name"),
-      address: text("address").slice(0, 300),
-      manager_name: text("manager_name").slice(0, 100),
-      manager_phone: text("manager_phone").replace(/[^\d+]/g, "").slice(0, 15),
-      paster: text("paster"),
-      notes: text("notes").slice(0, 500),
+      row: first + top + i + 2,
+      client: text("client", 200),
+      store_name: text("store_name", 120),
+      area_name: text("area_name", 80),
+      address: text("address", 300),
+      manager_name: text("manager_name", 80),
+      manager_phone: text("manager_phone", 40).replace(/[^\d+]/g, "").slice(0, 20),
+      paster: text("paster", 100),
+      notes: text("notes", 1000),
     };
-    if (!row.client && !row.store_name && !row.paster) return;
-    const missing = needed.filter((f) => !row[f]);
-    if (missing.length) problems.push(`Row ${row.row}: fill ${missing.map((f) => TASKS_HEADER[Object.keys(ALIASES).indexOf(f)]).join(", ")}.`);
-    else rows.push(row);
+    // A row with only a serial number is an empty one.
+    const { row: _row, ...cells } = row;
+    if (Object.values(cells).some(Boolean)) rows.push(row);
   });
-  return { rows, problems };
+  if (!rows.length) return { rows, problem: "The sheet has no rows under the header." };
+  if (rows.length > MAX_TASK_ROWS) return { rows: [], problem: `Upload at most ${MAX_TASK_ROWS} rows at a time.` };
+  return { rows };
 }

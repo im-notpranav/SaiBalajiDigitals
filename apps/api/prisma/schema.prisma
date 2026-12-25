@@ -233,6 +233,8 @@ model User {
   nameRequestsDecided  MasterNameRequest[]   @relation("MasterDecider")
   reccesMade           Recce[]               @relation("RecceCreator")
   reccesLinked         Recce[]               @relation("RecceLinker")
+  reccesAssigned       Recce[]               @relation("RecceAssigner")
+  daySheetRemarks      DaySheetRemark[]
   quotationsMade       Quotation[]           @relation("QuotationCreator")
 
   @@index([client_id])
@@ -312,6 +314,8 @@ model Order {
   remarks_other_text  String?
   /// Optional free remark the CSM adds when creating the order (not a closing remark).
   order_remark        String?
+  /// What the work is, typed by the CSM on the day sheet and shown to everyone on the order (2026-12-25).
+  work_details            String?
   /// Running notes thread anyone working on the order can add to.
   notes               OrderNote[]
   /// "Request Change" requests a CSM raised on this order.
@@ -417,6 +421,7 @@ model BillRequest {
   asked_note    String?
   invoice_no    String?
   bill_amount   Decimal?          @db.Decimal(10, 2)
+  tax_amount    Decimal?          @db.Decimal(10, 2)
   billing_date  DateTime?
   store_ids     Int[]             @default([])
   submitted_at  DateTime?
@@ -619,6 +624,8 @@ model Invoice {
   order                Order        @relation(fields: [order_id], references: [id], onDelete: Cascade)
   invoice_no           String
   bill_amount          Decimal      @db.Decimal(10, 2)
+  /// Tax typed by the accountant (2026-12-25). bill_amount is before tax; the client pays both.
+  tax_amount           Decimal      @default(0) @db.Decimal(10, 2)
   billing_date         DateTime?
   billing_completed_at DateTime?
   amount_received      Decimal?     @db.Decimal(10, 2)
@@ -899,6 +906,8 @@ model Machine {
   name       String      @unique
   is_active  Boolean     @default(true)
   sort_order Int         @default(0)
+  /// Work given to others (2026-12-25): a line on it is marked installed at once and production never sees it.
+  no_production Boolean  @default(false)
   created_at DateTime    @default(now())
   updated_at DateTime    @default(now()) @updatedAt
   media      Media[]     @relation("MediaDefaultMachine")
@@ -1813,10 +1822,32 @@ model DaySheetEntry {
   /// Time of day as HH:MM, when given.
   time        String?
   order_id    Int?
+  /// A manual job's own columns (2026-12-25). `note` is its work details.
+  area        String?
+  remarks     String?
+  /// Only manual jobs are completed on the day sheet; the rest follow their order.
+  completed_at DateTime?
+  remind_at   DateTime?
+  reminded_at DateTime?
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
 
   @@index([user_id, day])
+  @@index([remind_at])
+}
+
+/// What a person writes in the Remarks column of their day sheet, beside work the system lists by
+/// itself (2026-12-25). `kind` and `ref_id` name the row; the kinds are in services/day-sheet.ts.
+model DaySheetRemark {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  kind       String
+  ref_id     Int
+  remark     String
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, kind, ref_id])
 }
 
 /// A CSM asks to raise an order for a client that is blocked (an old open order or an old
@@ -1919,6 +1950,9 @@ model Recce {
   status        RecceStatus @default(DRAFT)
   created_by    Int
   creator       User        @relation("RecceCreator", fields: [created_by], references: [id], onDelete: Restrict)
+  /// The CSM or Admin who gave it to the paster from an uploaded sheet; empty when the paster started it.
+  assigned_by   Int?
+  assigner      User?       @relation("RecceAssigner", fields: [assigned_by], references: [id], onDelete: SetNull)
   client_id     Int?
   client        Client?     @relation(fields: [client_id], references: [id], onDelete: SetNull)
   /// Copied from the client at the time, so the report keeps its name if the master changes.

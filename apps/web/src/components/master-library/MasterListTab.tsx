@@ -86,12 +86,14 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const [missingOnly, setMissingOnly] = useState(false);
   const [needsCsmOnly, setNeedsCsmOnly] = useState(false);
   const [noCodeOnly, setNoCodeOnly] = useState(false);
+  /** Clients with no short name show their full one everywhere (owner, 2026-12-25). */
+  const [noShortOnly, setNoShortOnly] = useState(false);
   const [addedFrom, setAddedFrom] = useState("");
   const [addedTo, setAddedTo] = useState("");
-  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || !!addedFrom || !!addedTo;
+  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || noShortOnly || !!addedFrom || !!addedTo;
   const clearFilters = () => {
     setSort("az"); setCsmFilter("all"); setMachineFilter("all"); setRateFilter("all");
-    setOnHoldOnly(false); setNoContactOnly(false); setMissingOnly(false); setNeedsCsmOnly(false); setNoCodeOnly(false); setAddedFrom(""); setAddedTo("");
+    setOnHoldOnly(false); setNoContactOnly(false); setMissingOnly(false); setNeedsCsmOnly(false); setNoCodeOnly(false); setNoShortOnly(false); setAddedFrom(""); setAddedTo("");
   };
   const [editing, setEditing] = useState<MasterEntry | null>(null);
   const [adding, setAdding] = useState(false);
@@ -106,7 +108,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   // Long lists draw in pages, so typing in the search box stays quick on a phone.
   const [limit, setLimit] = useState(PAGE);
   const [filterKey, setFilterKey] = useState("");
-  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${missingOnly}|${needsCsmOnly}|${noCodeOnly}|${addedFrom}|${addedTo}`;
+  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${missingOnly}|${needsCsmOnly}|${noCodeOnly}|${noShortOnly}|${addedFrom}|${addedTo}`;
   if (key !== filterKey) {
     setFilterKey(key);
     setLimit(PAGE);
@@ -122,6 +124,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       onHold: all.filter((e) => e.is_active && e.on_hold).length,
       noContact: all.filter((e) => e.is_active && !e.contact_person && !e.contact_number && !e.email).length,
       noCode: all.filter((e) => e.is_active && !e.code).length,
+      noShort: all.filter((e) => e.is_active && !e.short_name?.trim()).length,
       missing: all.filter((e) => e.is_active && (e.details_missing?.length ?? 0) > 0).length,
       needsCsm: all.filter((e) => e.is_active && e.needs_csm).length,
     }),
@@ -148,6 +151,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           (!missingOnly || (e.details_missing?.length ?? 0) > 0) &&
           (!needsCsmOnly || !!e.needs_csm) &&
           (!noCodeOnly || !e.code) &&
+          (!noShortOnly || !e.short_name?.trim()) &&
           (machineFilter === "all" || (machineFilter === "none" ? !e.default_machine_ids?.length : !!e.default_machine_ids?.includes(Number(machineFilter)))) &&
           (rateFilter === "all" || (rateFilter === "yes" ? (e.rate_cards ?? 0) > 0 : (e.rate_cards ?? 0) === 0)) &&
           (!addedFrom || addedDay(e) >= addedFrom) &&
@@ -155,7 +159,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       ).sort((a, b) =>
         sort === "za" ? b.name.localeCompare(a.name) : sort === "new" ? addedTime(b) - addedTime(a) : sort === "old" ? addedTime(a) - addedTime(b) : a.name.localeCompare(b.name),
       ),
-    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
+    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, noShortOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
   );
   const t = useTableTools(listed, {
     Name: (e) => e.name,
@@ -294,6 +298,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             <FilterPill tone="warning" active={onHoldOnly} onClick={() => setOnHoldOnly((v) => !v)} count={data ? counts.onHold : undefined}>On hold</FilterPill>
             <FilterPill active={noContactOnly} onClick={() => setNoContactOnly((v) => !v)} count={data ? counts.noContact : undefined}>No contact</FilterPill>
             <FilterPill active={noCodeOnly} onClick={() => setNoCodeOnly((v) => !v)} count={data ? counts.noCode : undefined}>No code</FilterPill>
+            <FilterPill tone="warning" active={noShortOnly} onClick={() => setNoShortOnly((v) => !v)} count={data ? counts.noShort : undefined}>No short name</FilterPill>
             <FilterPill active={missingOnly} onClick={() => setMissingOnly((v) => !v)} count={data ? counts.missing : undefined}>Details missing</FilterPill>
             <FilterPill tone="warning" active={needsCsmOnly} onClick={() => setNeedsCsmOnly((v) => !v)} count={data ? counts.needsCsm : undefined}>Needs a CSM</FilterPill>
           </div>

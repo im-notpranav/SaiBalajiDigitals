@@ -1,3 +1,4 @@
+import { useShortClient } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -174,6 +175,7 @@ export function MachineBoard() {
 }
 
 function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
+  const short = useShortClient();
   const days = ageDays(l.order.date);
   const who = l.assignments.filter((a) => !a.completed).map((a) => a.user.name);
   return (
@@ -184,7 +186,7 @@ function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
         </Link>
         <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", ageTone(days))}>{days}d</span>
       </div>
-      <div className="truncate" title={`${l.media} · ${l.order.client_name}`}>
+      <div className="truncate" title={`${l.media} · ${short(l.order.client_name)}`}>
         <span className="font-medium">{l.media}</span> <span className="whitespace-nowrap text-muted-foreground">{lineSize(l)}</span>
       </div>
       <MachineParts parts={l.parts} />

@@ -298,6 +298,8 @@ export interface PaymentDashboardData {
   stages: Record<WaitingStatus, { count: number; amount: number; oldest_days: number; overdue: number }>;
   waiting_on_you: { owner: TimerOwner | null; count: number; overdue: number; amount: number };
   overdue: { total: number; by_kind: Partial<Record<TimerKind, number>>; items: OverdueItem[] };
+  /** Turned down, among the requests raised in the financial year shown. */
+  rejected: MoneyCount;
   bills_missing: number;
   money: {
     paid_this_month: MoneyCount;

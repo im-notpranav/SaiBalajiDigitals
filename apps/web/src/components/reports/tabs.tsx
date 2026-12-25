@@ -1,5 +1,9 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import type { RowLinkTarget } from "@/hooks/useRowLink";
+import { useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PaymentRequestSheet } from "@/components/payments/PaymentRequestSheet";
+import { useAuth } from "@/lib/auth-store";
 import { CATEGORY_LABELS, type PaymentCategory } from "@/api/payments";
 import { remarkLabel, roleLabel } from "@/lib/constants";
 import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, TrendChart, fmt, words, type Column } from "./parts";
@@ -516,46 +520,96 @@ export function AllocationTab({ data, orderLink }: TabProps) {
 
 const ROUTE: Record<string, string> = { ADMIN_THEN_CCM: "Admin, then Cost Control", CCM_ONLY: "Cost Control only" };
 
+/** One request, as the report sends it for the lists behind its figures. */
+interface ReportRequest {
+  request_id: number;
+  order_id: number;
+  order_no: string;
+  client_name: string;
+  payee: string;
+  payee_key: string;
+  requester: string;
+  category: string | null;
+  route: string;
+  status: string;
+  amount: number;
+  paid: number;
+  created_at: string;
+  paid_at: string | null;
+  created_month: string;
+  paid_month: string | null;
+  days_to_pay: number | null;
+  days: number;
+  /** Raised in the range, paid in the range, still open now. */
+  raised_in: boolean;
+  paid_in: boolean;
+  open: boolean;
+}
+
+/** Those who may open a payment request from the report. */
+const OPENS_REQUESTS = ["ADMIN", "OPERATIONS_HEAD", "COST_CONTROL_MANAGER"];
+
+/** Every figure opens the requests behind it (owner, 2026-12-25). */
 export function PaymentsTab({ data, orderLink }: TabProps) {
   const k = data.kpis;
   const link = linkOf(orderLink);
+  const { user } = useAuth();
+  const [segment, setSegment] = useState<{ title: string; rows: ReportRequest[] } | null>(null);
+  const [requestId, setRequestId] = useState<number | null>(null);
+  const requests: ReportRequest[] = data.requests ?? [];
+  const canOpen = OPENS_REQUESTS.includes(user?.role ?? "");
+  const show = (title: string, keep: (r: ReportRequest) => boolean) => () => setSegment({ title, rows: requests.filter(keep) });
+  /** Requests raised in the range that share a value, for the three breakdowns. */
+  const bar = (s: any, label: string, key: "status" | "category" | "route") => ({
+    label,
+    value: s.amount,
+    sub: `${s.count}`,
+    onClick: show(label, (r) => r.raised_in && (r[key] ?? "UNSET") === s.key),
+  });
   return (
     <div className="space-y-4">
       <StatGrid
         items={[
-          { label: "Requests raised", value: fmt.n(k.requests), hint: `${fmt.inr(k.requested)} asked for` },
-          { label: "Paid", value: fmt.inr(k.paid), hint: `${fmt.n(k.paid_count)} requests paid in the range`, accent: "success" },
-          { label: "Open now", value: fmt.n(k.open), hint: `${fmt.inr(k.open_amount)} waiting`, accent: "orange" },
-          { label: "Days to pay", value: fmt.days(k.avg_days_to_pay), hint: "Average, raised to paid", accent: "info" },
-          { label: "Stuck over 7 days", value: fmt.n(k.stuck_7), hint: "Open, and in the same step that long", accent: "warning" },
-          { label: "Rejected or cancelled", value: fmt.n(k.rejected + k.cancelled), hint: `${k.rejected} rejected · ${k.cancelled} cancelled` },
+          { label: "Requests raised", value: fmt.n(k.requests), hint: `${fmt.inr(k.requested)} asked for`, onClick: show("Requests raised", (r) => r.raised_in) },
+          { label: "Paid", value: fmt.inr(k.paid), hint: `${fmt.n(k.paid_count)} requests paid in the range`, accent: "success", onClick: show("Paid", (r) => r.paid_in) },
+          { label: "Open now", value: fmt.n(k.open), hint: `${fmt.inr(k.open_amount)} waiting`, accent: "orange", onClick: show("Open now", (r) => r.open) },
+          { label: "Days to pay", value: fmt.days(k.avg_days_to_pay), hint: "Average, raised to paid", accent: "info", onClick: show("Days to pay", (r) => r.paid_in) },
+          { label: "Stuck over 7 days", value: fmt.n(k.stuck_7), hint: "Open, and in the same step that long", accent: "warning", onClick: show("Stuck over 7 days", (r) => r.open && r.days > 7) },
+          { label: "Rejected", value: fmt.n(k.rejected), hint: "Raised in the range", accent: "orange", onClick: show("Rejected", (r) => r.raised_in && r.status === "REJECTED") },
+          { label: "Cancelled", value: fmt.n(k.cancelled), hint: "Raised in the range", onClick: show("Cancelled", (r) => r.raised_in && r.status === "CANCELLED") },
         ]}
       />
-      <Panel title="Requested and paid" description="Each month.">
+      <Panel title="Requested and paid" description="Each month. Click a bar to see its requests.">
         <TrendChart
           data={data.by_month}
           money
           series={[
             { key: "requested", label: "Requested", color: COLORS.primary },
-            { key: "paid", label: "Paid", color: COLORS.success },
+            { key: "paid", label: "Paid", color: COLORS.orange },
           ]}
+          onPick={(series, m) =>
+            series === "paid"
+              ? show(`Paid in ${m.label}`, (r) => r.paid_in && r.paid_month === m.month)()
+              : show(`Requested in ${m.label}`, (r) => r.raised_in && r.created_month === m.month)()
+          }
         />
       </Panel>
       <div className={grid3}>
         <Panel title="By status" description="Requests raised in the range, where they are now.">
-          <BarList rows={data.by_status.map((s: any) => ({ label: words(s.key), value: s.amount, sub: `${s.count}` }))} format={fmt.inr} />
+          <BarList rows={data.by_status.map((s: any) => bar(s, words(s.key), "status"))} format={fmt.inr} />
         </Panel>
         <Panel title="By category">
-          <BarList rows={data.by_category.map((s: any) => ({ label: s.key === "UNSET" ? "Not set" : words(s.key), value: s.amount, sub: `${s.count}` }))} format={fmt.inr} color={COLORS.orange} />
+          <BarList rows={data.by_category.map((s: any) => bar(s, s.key === "UNSET" ? "Not set" : words(s.key), "category"))} format={fmt.inr} color={COLORS.orange} />
         </Panel>
         <Panel title="By route" description="Fixed by whether bill details were given.">
-          <BarList rows={data.by_route.map((s: any) => ({ label: ROUTE[s.key] ?? words(s.key), value: s.amount, sub: `${s.count}` }))} format={fmt.inr} color={COLORS.info} />
+          <BarList rows={data.by_route.map((s: any) => bar(s, ROUTE[s.key] ?? words(s.key), "route"))} format={fmt.inr} color={COLORS.info} />
         </Panel>
       </div>
-      <Panel title="Open requests" description="The newest first. Click a row to open the order.">
+      <Panel title="Open requests" description={`The newest first. Click a row to open the ${orderLink ? "order" : "request"}.`}>
         <DataTable
           rows={data.open}
           rowLink={link}
+          onRow={!orderLink && canOpen ? (r) => setRequestId(r.request_id) : undefined}
           empty="No open requests."
           columns={[
             orderCell,
@@ -572,6 +626,7 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
         <Panel title="Paid to" description="The person the money went to, asked for and paid in the range.">
           <DataTable
             rows={data.people}
+            onRow={(p) => show(`Paid to ${p.name}`, (r) => r.payee_key === p.key && (r.raised_in || r.paid_in))()}
             columns={[
               { key: "name", label: "Name", className: "font-medium" },
               { key: "role", label: "Role", render: (r) => (r.role ? roleLabel(r.role) : "Not a user") },
@@ -584,7 +639,7 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
         <Panel title="Orders that cost the most" description="Paid in the range, against the order's value.">
           <DataTable
             rows={data.orders}
-            rowLink={link}
+            onRow={(o) => show(`Paid on ${o.order_no}`, (r) => r.paid_in && r.order_id === o.order_id)()}
             columns={[
               orderCell,
               clientCell,
@@ -595,6 +650,41 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
           />
         </Panel>
       </div>
+      <Dialog open={!!segment} onOpenChange={(o) => !o && setSegment(null)}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-6xl">
+          <DialogHeader>
+            <DialogTitle>{segment?.title}</DialogTitle>
+            <DialogDescription>
+              {segment &&
+                `${segment.rows.length} request${segment.rows.length === 1 ? "" : "s"} · ${fmt.inr(segment.rows.reduce((n, r) => n + r.amount, 0))} asked for · ${fmt.inr(segment.rows.reduce((n, r) => n + r.paid, 0))} paid`}
+            </DialogDescription>
+          </DialogHeader>
+          {segment && (
+            <div className="px-4 sm:px-5">
+              <DataTable
+                rows={segment.rows}
+                limit={50}
+                empty="No requests here."
+                onRow={canOpen ? (r) => setRequestId(r.request_id) : undefined}
+                columns={[
+                  orderCell,
+                  clientCell,
+                  { key: "payee", label: "Pay to", className: "font-medium" },
+                  { key: "requester", label: "Asked by" },
+                  { key: "category", label: "Details for Expenses", render: (r) => CATEGORY_LABELS[r.category as PaymentCategory] ?? "—" },
+                  { key: "status", label: "Step", render: (r) => words(r.status) },
+                  { key: "created_at", label: "Raised", render: (r) => fmt.date(r.created_at) },
+                  { key: "paid_at", label: "Paid on", render: (r) => fmt.date(r.paid_at) },
+                  { key: "days_to_pay", label: "Days to pay", align: "right" },
+                  { key: "amount", label: "Amount", align: "right", render: (r) => fmt.inr(r.amount) },
+                  { key: "paid", label: "Paid", align: "right", render: (r) => fmt.inr(r.paid) },
+                ]}
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <PaymentRequestSheet requestId={requestId} onClose={() => setRequestId(null)} />
     </div>
   );
 }

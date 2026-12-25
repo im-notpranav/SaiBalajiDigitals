@@ -31,7 +31,7 @@ export interface EligibilityOrder {
   status: OrderStatus;
   /** Closed by itself because there was nothing to bill. */
   closed_auto?: boolean;
-  items: (GivenLine & { production_completed?: boolean | null; order_store_id?: number | null })[];
+  items: (GivenLine & { production_completed?: boolean | null; order_store_id?: number | null; machine?: { no_production: boolean } | null })[];
   stores?: { id?: number; no_printing?: boolean | null; invoice_id: number | null }[];
   invoices?: unknown[];
 }
@@ -68,8 +68,11 @@ export function paymentEligibility(order: EligibilityOrder): Eligibility {
   if (!order.items.some((i) => (i.assignments?.length ?? 0) > 0)) {
     return { eligible: true, reason: "No items are tracked through production, so the order is open." };
   }
-  const assigned = givenLines(order);
-  const done = assigned.filter((i) => i.production_completed).length;
+  // Installed work is finished, a direct-install store prints nothing, and work given to others is
+  // not made here: none of them holds a request up (owner, 2026-12-25).
+  const direct = new Set((order.stores ?? []).filter((s) => s.no_printing).map((s) => s.id));
+  const assigned = givenLines(order).filter((i) => !direct.has(i.order_store_id ?? -1) && !((i.assignments?.length ?? 0) === 0 && i.machine?.no_production));
+  const done = assigned.filter((i) => i.production_completed || i.installed_at).length;
   if (done < assigned.length) {
     return {
       eligible: false,

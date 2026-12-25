@@ -20,6 +20,9 @@ export function storeSubLabel(order: Pick<Order, "stores" | "store_count">): str
   return stores[0]?.location ?? "";
 }
 
+/** What a bill asks for: its amount and its tax (owner, 2026-12-25). */
+export const invoiceTotal = (i: { bill_amount?: unknown; tax_amount?: unknown }) => Math.round((Number(i.bill_amount ?? 0) + Number(i.tax_amount ?? 0)) * 100) / 100;
+
 /** The roll-up of an order's invoices; billing figures no longer live on the order. */
 export function billingRollup(order: Pick<Order, "invoices">) {
   const invoices = order.invoices ?? [];
@@ -29,7 +32,7 @@ export function billingRollup(order: Pick<Order, "invoices">) {
   };
   return {
     invoice_no: invoices.length ? invoices.map((i) => i.invoice_no).join(", ") : null,
-    bill_amount: invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0), 0),
+    bill_amount: invoices.reduce((s, i) => s + invoiceTotal(i), 0),
     amount_received: invoices.reduce((s, i) => s + Number(i.amount_received ?? 0), 0),
     /** Set only once every invoice on the order has been raised in full. */
     billing_completed_at:

@@ -6,7 +6,7 @@ const reopenInclude = {
   items: true,
   adjustments: { where: { status: "Approved" as const } },
   stores: { select: { installed_at: true, invoice_id: true } },
-  invoices: { select: { bill_amount: true, amount_received: true } },
+  invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
 } satisfies Prisma.OrderInclude;
 type ReopenOrder = Prisma.OrderGetPayload<{ include: typeof reopenInclude }>;
 

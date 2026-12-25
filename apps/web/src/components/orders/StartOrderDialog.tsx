@@ -1,3 +1,4 @@
+import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -184,7 +185,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
             </Select>
             {owners?.csm ? (
               <p className="text-xs text-muted-foreground">
-                {owners.name} is {owners.csm.name}&rsquo;s client{owners.backup ? `, with ${owners.backup.name} as backup` : ""}.
+                <ClientName name={owners.name} /> is {owners.csm.name}&rsquo;s client{owners.backup ? `, with ${owners.backup.name} as backup` : ""}.
               </p>
             ) : owners ? (
               <p className="text-xs text-muted-foreground">An open client: any CSM.</p>

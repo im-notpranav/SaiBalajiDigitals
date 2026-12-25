@@ -28,7 +28,7 @@ function AccountantOrders() {
     <>
       <PageHeader
         title="All Orders"
-        description="Orders with at least one store installed, billed or paid. Open Payment Update to find any other order."
+        description="Orders with at least one store installed, billed or paid. Click an order for its details and bills. Open Payment Update to find any other order."
         crumbs={[{ label: "Accountant" }, { label: "All Orders" }]}
         actions={
           <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
@@ -47,7 +47,8 @@ function AccountantOrders() {
         error={error}
         onRetry={() => refetch()}
         orders={data?.orders || []} 
-        showCreator 
+        showCreator
+        rowLink={(o) => ({ to: "/accountant/billing/$id", params: { id: String(o.id) } })}
       />
       <OrdersPager filters={filters} total={data?.pagination?.total || 0} />
     </>

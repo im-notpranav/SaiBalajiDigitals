@@ -1,11 +1,11 @@
-import { isValidElement, useState, type ReactNode } from "react";
+import { isValidElement, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ColumnValues } from "@/components/common/ColumnFilter";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { useRowLink, type RowLinkTarget } from "@/hooks/useRowLink";
+import { rowOpen, useRowLink, type RowLinkTarget } from "@/hooks/useRowLink";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -62,13 +62,15 @@ export interface Stat {
   value: string | number;
   hint?: string;
   accent?: "primary" | "success" | "warning" | "info" | "orange";
+  /** Opens what is behind the figure. */
+  onClick?: () => void;
 }
 
 export function StatGrid({ items }: { items: Stat[] }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       {items.map((s) => (
-        <KpiCard key={s.label} label={s.label} value={s.value} hint={s.hint} accent={s.accent ?? "primary"} />
+        <KpiCard key={s.label} label={s.label} value={s.value} hint={s.hint} accent={s.accent ?? "primary"} onClick={s.onClick} />
       ))}
     </div>
   );
@@ -121,6 +123,7 @@ export function DataTable<T extends Record<string, any>>({
   rows,
   columns,
   rowLink,
+  onRow,
   empty = "Nothing in this range.",
   limit = 10,
   filters = true,
@@ -129,6 +132,8 @@ export function DataTable<T extends Record<string, any>>({
   rows: T[];
   columns: Column<T>[];
   rowLink?: (row: T) => RowLinkTarget | null;
+  /** For rows that open something on this page rather than a page of their own. */
+  onRow?: (row: T) => void;
   empty?: string;
   limit?: number;
   /** Search and column filters; off only for a table too small to need them. */
@@ -164,9 +169,9 @@ export function DataTable<T extends Record<string, any>>({
           <TableBody>
             {shown.length === 0 && <NoMatch cols={columns.length} />}
             {shown.map((row, i) => {
-              const { className, ...handlers } = linkProps(rowLink?.(row));
+              const { className, ...handlers } = onRow ? rowOpen(() => onRow(row)) : linkProps(rowLink?.(row));
               return (
-                <TableRow key={row.key ?? row.id ?? row.order_id ?? row.user_id ?? i} {...handlers} className={className}>
+                <TableRow key={row.key ?? row.id ?? row.request_id ?? row.order_id ?? row.user_id ?? i} {...handlers} className={className}>
                   {columns.map((c) => (
                     <TableCell
                       key={c.key}
@@ -199,7 +204,7 @@ export function BarList({
   color = "var(--color-primary)",
   empty = "Nothing in this range.",
 }: {
-  rows: { label: string; value: number; sub?: string }[];
+  rows: { label: string; value: number; sub?: string; onClick?: () => void }[];
   format?: (v: number) => string;
   color?: string;
   empty?: string;
@@ -209,7 +214,20 @@ export function BarList({
   return (
     <ul className="space-y-2.5">
       {rows.map((r) => (
-        <li key={r.label}>
+        <li
+          key={r.label}
+          {...(r.onClick && {
+            role: "button",
+            tabIndex: 0,
+            onClick: r.onClick,
+            onKeyDown: (e: KeyboardEvent) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              r.onClick!();
+            },
+            className: "-mx-1.5 cursor-pointer rounded-md px-1.5 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          })}
+        >
           <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
             <span className="min-w-0 truncate font-medium" title={r.label}>
               {r.label}
@@ -248,11 +266,14 @@ export function TrendChart({
   series,
   money = false,
   xKey = "label",
+  onPick,
 }: {
   data: Record<string, any>[];
   series: { key: string; label: string; color: string }[];
   money?: boolean;
   xKey?: string;
+  /** A bar was clicked: its series and its row of `data`. */
+  onPick?: (series: string, row: Record<string, any>) => void;
 }) {
   return (
     <div className="h-64 sm:h-72">
@@ -275,7 +296,7 @@ export function TrendChart({
           />
           {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
           {series.map((s) => (
-            <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[6, 6, 0, 0]} isAnimationActive={false} />
+            <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[6, 6, 0, 0]} isAnimationActive={false} cursor={onPick ? "pointer" : undefined} onClick={onPick && ((bar: { payload?: Record<string, any> }) => bar.payload && onPick(s.key, bar.payload))} />
           ))}
         </BarChart>
       </ResponsiveContainer>

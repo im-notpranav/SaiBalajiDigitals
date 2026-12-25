@@ -83,7 +83,7 @@ function OrderDetailEmployee() {
 
   const assignedItems: OrderItem[] = givenLines(order);
   const hasProduction = assignedItems.length > 0;
-  const allProduced = hasProduction && assignedItems.every((i: OrderItem) => i.production_completed);
+  const allProduced = hasProduction && assignedItems.every((i: OrderItem) => i.production_completed || i.installed_at);
 
   // Installation is the employee's hand-off to billing — only for produced orders.
   // A multi-store order is installed store by store, from the store headings above.
@@ -120,12 +120,12 @@ function OrderDetailEmployee() {
       </div>
     ) : hasProduction && order.status === "Active" && storeCount > 1 ? (
       <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
-        This order covers {storeCount} stores. Tick the installed ones above and mark them together.
+        This order covers {storeCount} stores. Tick the installed ones above and mark them together, even one still in production.
         Accounts is told once the last store is installed.
       </div>
     ) : hasProduction && order.status === "Active" ? (
       <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
-        Installation can be confirmed once all assigned items are produced.
+        Work is still in production. If it is already up, mark the store or a line installed above.
       </div>
     ) : null;
 

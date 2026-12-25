@@ -1,20 +1,26 @@
-import { ClientName, useShortClient } from "@/components/common/ClientName";
+import { useShortClient } from "@/components/common/ClientName";
+import { NoMatch, useTableTools } from "@/components/common/TableTools";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Plus, Trash2 } from "lucide-react";
+import { format } from "date-fns";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { BellRing, CheckCircle2, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { AgingBadge } from "@/components/dashboard/DashboardBits";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/api/client";
-import { isViewOnly, useAuth } from "@/lib/auth-store";
+import { FIELD_ROLES, isViewOnly, useAuth, type UserRole } from "@/lib/auth-store";
+import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
-import { inr } from "@/lib/format";
+import { orderPage, paymentsPage } from "@/lib/use-order-nav";
 import { cn } from "@/lib/utils";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,35 +34,74 @@ export const Route = createFileRoute("/_portal/day-sheet")({
   component: DaySheetPage,
 });
 
-const ACTIVITIES = ["Follow-up", "Visit", "Call", "Meeting", "Note", "Other"] as const;
-const FIELD = new Set(["PASTER", "HELPER", "DRIVER"]);
 const VIEW_ALL = new Set(["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"]);
 
+/** Work the system lists by itself. */
+interface WorkRow {
+  kind: "order" | "production" | "design" | "line" | "job" | "recce" | "bill" | "payment";
+  ref_id: number;
+  date: string;
+  order_id: number | null;
+  order_no: string | null;
+  client_name: string | null;
+  area: string | null;
+  work: string | null;
+  status: string;
+  done_at: string | null;
+  ageing: number;
+  remark: string | null;
+}
+/** A job the person wrote themself. Only these are completed here. */
 interface Entry {
   id: number;
-  activity: string;
+  day: string;
   client_name: string | null;
+  area: string | null;
   note: string;
+  remarks: string | null;
   time: string | null;
+  order_id: number | null;
+  order_no: string | null;
+  remind_at: string | null;
+  reminded_at: string | null;
+  completed_at: string | null;
+  ageing: number;
 }
 interface Sheet {
   day: string;
   person: { id: number; name: string; role: string };
+  rows: WorkRow[];
   entries: Entry[];
-  orders: { id: number; order_no: string; client_name: string; status: string; value: number; what: string }[];
-  jobs: { id: number; status: string; order_id: number | null; order_no: string | null; client_name: string | null; area: string | null; work_details: string | null; completion_note: string | null }[];
   can_edit: boolean;
+}
+/** One line of the sheet, listed or written. */
+interface Row {
+  key: string;
+  day: string;
+  order_id: number | null;
+  order_no: string | null;
+  client: string;
+  area: string;
+  work: string;
+  status: string;
+  done: boolean;
+  ageing: number;
+  remark: string;
+  listed?: WorkRow;
+  entry?: Entry;
 }
 
 const IST_MS = 330 * 60_000;
-const todayIst = () => new Date(Date.now() + IST_MS).toISOString().slice(0, 10);
+const istDay = (iso: string) => new Date(new Date(iso).getTime() + IST_MS).toISOString().slice(0, 10);
+const todayIst = () => istDay(new Date().toISOString());
 const shift = (day: string, n: number) => new Date(new Date(`${day}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
 const longDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+const DAY_SHEET_AGES = { warn: 3, severe: 7 };
 
 /**
- * One person's day. A CSM's sheet lists the orders they raised or changed by itself, and
- * they add their other work (follow-ups, visits, calls). A paster's lists the jobs they were
- * on, with a note of the work done. Admin and OM pick anyone.
+ * One person's day, for every employee (owner, 2026-12-25): the work given to them that day, what
+ * is still unfinished from before, and the manual jobs they add. They write a remark beside each.
  */
 function DaySheetPage() {
   const { user } = useAuth();
@@ -81,7 +126,11 @@ function DaySheetPage() {
     <>
       <PageHeader
         title={viewAll ? "Day Sheets" : "My Day Sheet"}
-        description={viewAll ? "What each person did on a day: their orders or jobs, and the rows they wrote." : "What you did today. Orders and jobs show by themselves; add the rest."}
+        description={
+          viewAll
+            ? "Pick an employee to see their work for a day, and what is still unfinished from before."
+            : "Your work for the day, and what is still unfinished from before. Add your own jobs too."
+        }
         crumbs={[{ label: "Day Sheet" }]}
       />
       <div className="surface-panel mb-4 flex flex-col gap-3 p-3 sm:flex-row sm:items-end">
@@ -90,7 +139,7 @@ function DaySheetPage() {
             <ChevronLeft className="h-4 w-4" />
           </Button>
           <label className="grid gap-1">
-            <span className="text-xs font-semibold text-muted-foreground">Day</span>
+            <span className="text-xs font-semibold text-muted-foreground">Date</span>
             <Input type="date" value={day} max={todayIst()} onChange={(e) => DAY_RE.test(e.target.value) && set({ day: e.target.value })} className="w-40" />
           </label>
           <Button variant="outline" size="icon" aria-label="Next day" disabled={day >= todayIst()} onClick={() => set({ day: shift(day, 1) })}>
@@ -103,16 +152,16 @@ function DaySheetPage() {
           )}
         </div>
         {viewAll && (
-          <label className="grid gap-1 sm:w-72">
-            <span className="text-xs font-semibold text-muted-foreground">Person</span>
+          <label className="grid gap-1 sm:w-80">
+            <span className="text-xs font-semibold text-muted-foreground">Employee</span>
             <Select value={who ? String(who) : "me"} onValueChange={(v) => set({ user: v === "me" ? undefined : Number(v) })}>
-              <SelectTrigger aria-label="Person"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Employee"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="me">Me</SelectItem>
-                {(people.data?.people ?? []).map((p) => (
+                {(people.data?.people ?? []).filter((p) => p.id !== user?.id).map((p) => (
                   <SelectItem key={p.id} value={String(p.id)}>
-                    {p.name} · {p.role === "PRODUCTION" ? "Operator" : p.role.charAt(0) + p.role.slice(1).toLowerCase()}
-                    {p.entries ? ` (${p.entries})` : ""}
+                    {p.name} · {roleLabel(p.role)}
+                    {p.entries ? ` (${p.entries} manual)` : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -127,182 +176,322 @@ function DaySheetPage() {
       ) : error || !data ? (
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
-        <SheetBody sheet={isViewOnly(user?.role) ? { ...data, can_edit: false } : data} orderBase={user?.role === "CSM" ? "/employee/orders/$id" : "/admin/orders/$id"} />
+        <SheetTable key={`${data.person.id}-${data.day}`} sheet={isViewOnly(user?.role) ? { ...data, can_edit: false } : data} role={(user?.role ?? "CSM") as UserRole} />
       )}
     </>
   );
 }
 
-function SheetBody({ sheet, orderBase }: { sheet: Sheet; orderBase: "/employee/orders/$id" | "/admin/orders/$id" }) {
+type Show = "all" | "today" | "older" | "done";
+
+function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
   const short = useShortClient();
-  const isField = FIELD.has(sheet.person.role);
-  return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-      <section className="surface-panel p-3 sm:p-4">
-        <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-          {isField ? "Jobs that day" : "Orders that day"}
-          <span className="rounded-full bg-muted px-2 text-xs font-medium tabular-nums text-muted-foreground">
-            {isField ? sheet.jobs.length : sheet.orders.length}
-          </span>
-        </h2>
-        {isField ? (
-          sheet.jobs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No jobs booked.</p>
-          ) : (
-            <ul className="divide-y text-sm">
-              {sheet.jobs.map((j) => (
-                <li key={j.id} className="py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-primary">{j.order_no ?? `Job ${j.id}`}</span>
-                    <span className="text-xs text-muted-foreground">{j.status.charAt(0) + j.status.slice(1).toLowerCase().replace(/_/g, " ")}</span>
-                  </div>
-                  <div>{[short(j.client_name), j.area].filter(Boolean).join(" · ") || "—"}</div>
-                  {(j.work_details || j.completion_note) && <div className="text-xs text-muted-foreground">{j.completion_note || j.work_details}</div>}
-                </li>
-              ))}
-            </ul>
-          )
-        ) : sheet.orders.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No orders raised or changed.</p>
+  const qc = useQueryClient();
+  const [show, setShow] = useState<Show>("all");
+  const [form, setForm] = useState<Entry | "new" | null>(null);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["day-sheets"] });
+  const failed = (err: unknown) => toast.error(friendlyError(err, "Could not save it"));
+
+  const all = useMemo<Row[]>(() => {
+    const listed = sheet.rows.map((r): Row => ({
+      key: `${r.kind}-${r.ref_id}`, day: istDay(r.date), order_id: r.order_id, order_no: r.order_no, client: r.client_name ?? "", area: r.area ?? "",
+      work: r.work ?? "", status: r.status, done: !!r.done_at, ageing: r.ageing, remark: r.remark ?? "", listed: r,
+    }));
+    const written = sheet.entries.map((e): Row => ({
+      key: `manual-${e.id}`, day: e.day.slice(0, 10), order_id: e.order_id, order_no: e.order_no, client: e.client_name ?? "", area: e.area ?? "",
+      work: e.note, status: e.completed_at ? "Completed" : "Pending", done: !!e.completed_at, ageing: e.ageing, remark: e.remarks ?? "", entry: e,
+    }));
+    return [...listed, ...written].sort((a, b) => Number(a.done) - Number(b.done) || a.day.localeCompare(b.day));
+  }, [sheet]);
+  const views: Record<Show, Row[]> = {
+    all,
+    today: all.filter((r) => r.day === sheet.day),
+    older: all.filter((r) => r.day < sheet.day && !r.done),
+    done: all.filter((r) => r.done),
+  };
+  const t = useTableTools(
+    views[show],
+    {
+      Date: { date: (r) => r.day },
+      "Order No": (r) => r.order_no ?? "None",
+      Client: (r) => r.client || "None",
+      Area: (r) => r.area || "None",
+      Status: (r) => r.status,
+      Ageing: { number: (r) => r.ageing, unit: "days" },
+    },
+    { more: (r) => `${r.work} ${r.remark}`, placeholder: "Search order, client, area or work" },
+  );
+
+  const patch = useMutation({
+    mutationFn: ({ id, ...data }: { id: number; completed?: boolean; remarks?: string }) => apiFetch(`/day-sheets/${id}`, { method: "PATCH", data }),
+    onSuccess: refresh,
+    onError: failed,
+  });
+  const remove = useMutation({ mutationFn: (id: number) => apiFetch(`/day-sheets/${id}`, { method: "DELETE" }), onSuccess: refresh, onError: failed });
+  const saveRemark = async (r: Row, text: string) => {
+    if (r.entry) await apiFetch(`/day-sheets/${r.entry.id}`, { method: "PATCH", data: { remarks: text || null } });
+    else await apiFetch("/day-sheets/remark", { method: "PUT", data: { kind: r.listed!.kind, ref_id: r.listed!.ref_id, remark: text } });
+    await refresh();
+  };
+  const saveWork = async (r: Row, text: string) => {
+    await apiFetch(`/day-sheets/orders/${r.order_id}/work`, { method: "PUT", data: { work_details: text } });
+    await refresh();
+  };
+
+  /** Where a row's order number leads for whoever is reading, if they have a page for it. */
+  const hrefOf = (r: Row): string | null => {
+    if (r.listed?.kind === "payment") {
+      const page = paymentsPage(role);
+      return page && `${page}?open=${r.listed.ref_id}`;
+    }
+    if (r.listed?.kind === "recce" && FIELD_ROLES.includes(role) && sheet.can_edit) return `/field/recce/${r.listed.ref_id}`;
+    return r.order_id ? orderPage(role, String(r.order_id)) : null;
+  };
+  const orderNo = (r: Row) => {
+    const label = r.order_no ?? (r.listed?.kind === "recce" ? "Open recce" : null);
+    if (!label) return <span className="text-muted-foreground">–</span>;
+    const href = hrefOf(r);
+    return href ? <Link to={href} className="font-mono text-xs font-semibold text-primary hover:underline">{label}</Link> : <span className="font-mono text-xs font-semibold">{label}</span>;
+  };
+  // The CSM writes the work details of their own orders on the sheet.
+  const work = (r: Row) => (
+    <EditText value={r.work} label="Work details" editable={sheet.can_edit && r.listed?.kind === "order"} onSave={(v) => saveWork(r, v)}>
+      {r.entry?.remind_at && !r.done && (
+        <span className="mt-0.5 flex items-center gap-1 text-xs text-brand-orange">
+          <BellRing className="h-3 w-3" aria-hidden /> {r.entry.reminded_at ? "Reminded" : "Reminder"} {format(new Date(r.entry.remind_at), "dd MMM, h:mm a")}
+        </span>
+      )}
+    </EditText>
+  );
+  const remark = (r: Row) => <EditText value={r.remark} label="Remarks" editable={sheet.can_edit} max={1000} onSave={(v) => saveRemark(r, v)} />;
+  const status = (r: Row) => (
+    <span className={cn("inline-block rounded-full px-2 py-0.5 text-xs font-medium", r.done ? "bg-success/15 text-success" : "bg-brand-orange/15 text-brand-orange")}>{r.status}</span>
+  );
+  const actions = (r: Row) => {
+    if (!r.entry || !sheet.can_edit) return null;
+    const e = r.entry;
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {r.done ? (
+          <Button size="sm" variant="ghost" disabled={patch.isPending} onClick={() => patch.mutate({ id: e.id, completed: false })}>
+            <RotateCcw aria-hidden /> Reopen
+          </Button>
         ) : (
-          <ul className="divide-y text-sm">
-            {sheet.orders.map((o) => (
-              <li key={o.id} className="flex items-start justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <Link to={orderBase} params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">
-                    {o.order_no}
-                  </Link>
-                  <div className="truncate"><ClientName name={o.client_name} /></div>
-                  <div className="text-xs text-muted-foreground">{o.what}</div>
+          <Button size="sm" disabled={patch.isPending} onClick={() => patch.mutate({ id: e.id, completed: true })}>
+            <CheckCircle2 aria-hidden /> Complete
+          </Button>
+        )}
+        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this job" onClick={() => setForm(e)}><Pencil className="h-3.5 w-3.5" /></Button>
+        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Remove this job" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove this job from your day sheet?")) remove.mutate(e.id); }}>
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    );
+  };
+  const TH = "whitespace-nowrap px-3 py-2.5 text-left text-xs font-medium text-muted-foreground";
+  const TD = "px-3 py-2.5 align-top text-sm";
+
+  return (
+    <section className="surface-panel overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 border-b p-3">
+        <ViewTabs
+          label="Work shown"
+          views={[{ key: "all", label: "All" }, { key: "today", label: "This date" }, { key: "older", label: "Pending from before" }, { key: "done", label: "Finished" }]}
+          value={show}
+          counts={{ all: views.all.length, today: views.today.length, older: views.older.length, done: views.done.length }}
+          onChange={setShow}
+        />
+        <div className="min-w-64 flex-1">{t.bar}</div>
+        {sheet.can_edit && <Button onClick={() => setForm("new")}><Plus aria-hidden /> Add Job</Button>}
+      </div>
+      {views[show].length === 0 ? (
+        <div className="p-6"><EmptyState title="Nothing here" description={sheet.can_edit ? "No work is listed for this date. Add a job of your own if you did other work." : "No work is listed for this date."} /></div>
+      ) : (
+        <>
+          <ol className="divide-y md:hidden">
+            {t.rows.map((r, i) => (
+              <li key={r.key} className="grid gap-1.5 p-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs tabular-nums text-muted-foreground">{i + 1}.</span>
+                  {orderNo(r)}
+                  <span className="ml-auto flex items-center gap-1.5">{status(r)}<AgingBadge days={r.ageing} thresholds={DAY_SHEET_AGES} /></span>
                 </div>
-                <span className="whitespace-nowrap text-xs tabular-nums">{inr(o.value)}</span>
+                <div className="text-xs text-muted-foreground">{[shortDay(r.day), short(r.client), r.area].filter(Boolean).join(" · ")}</div>
+                {work(r)}
+                <div className="flex gap-1 text-xs"><span className="shrink-0 pt-0.5 text-muted-foreground">Remarks:</span>{remark(r)}</div>
+                {actions(r)}
               </li>
             ))}
-          </ul>
-        )}
-      </section>
-      <Rows sheet={sheet} isField={isField} />
+          </ol>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b bg-muted/30">
+                  <th className={TH}>S.No</th>
+                  <th className={TH}>{sheet.person.role === "CSM" ? "Order date" : "Assigned on"}{t.filter("Date")}</th>
+                  <th className={TH}>Order No{t.filter("Order No")}</th>
+                  <th className={TH}>Client{t.filter("Client")}</th>
+                  <th className={TH}>Area{t.filter("Area")}</th>
+                  <th className={TH}>Work details</th>
+                  <th className={TH}>Status{t.filter("Status")}</th>
+                  <th className={TH}>Ageing{t.filter("Ageing")}</th>
+                  <th className={TH}>Remarks</th>
+                  {sheet.can_edit && <th className={TH}><span className="sr-only">Actions</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {t.rows.length === 0 && <NoMatch cols={sheet.can_edit ? 10 : 9} />}
+                {t.rows.map((r, i) => (
+                  <tr key={r.key} className="border-b last:border-0 hover:bg-muted/20">
+                    <td className={cn(TD, "tabular-nums text-muted-foreground")}>{i + 1}</td>
+                    <td className={cn(TD, "whitespace-nowrap")}>{shortDay(r.day)}</td>
+                    <td className={cn(TD, "whitespace-nowrap")}>{orderNo(r)}</td>
+                    <td className={TD}>{short(r.client) || "–"}</td>
+                    <td className={TD}>{r.area || "–"}</td>
+                    <td className={cn(TD, "min-w-56 max-w-md")}>{work(r)}</td>
+                    <td className={cn(TD, "whitespace-nowrap")}>{status(r)}</td>
+                    <td className={TD}><AgingBadge days={r.ageing} thresholds={DAY_SHEET_AGES} /></td>
+                    <td className={cn(TD, "min-w-44 max-w-xs")}>{remark(r)}</td>
+                    {sheet.can_edit && <td className={cn(TD, "whitespace-nowrap")}>{actions(r)}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {form && <JobDialog entry={form === "new" ? null : form} day={sheet.day} onClose={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />}
+    </section>
+  );
+}
+
+/** Text that opens for typing on a click. Enter or leaving it saves; Escape puts it back. */
+function EditText({ value, label, editable, max = 2000, onSave, children }: { value: string; label: string; editable: boolean; max?: number; onSave: (v: string) => Promise<void>; children?: React.ReactNode }) {
+  const [text, setText] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const cancelled = useRef(false);
+  const editing = text !== null;
+  useEffect(() => {
+    if (editing) box.current?.focus();
+  }, [editing]);
+  const save = async () => {
+    if (cancelled.current || text === null || saving) return;
+    if (text.trim() === value.trim()) return setText(null);
+    setSaving(true);
+    try {
+      await onSave(text.trim());
+      setText(null);
+    } catch (err) {
+      toast.error(friendlyError(err, "Could not save it"));
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (editing)
+    return (
+      <Textarea
+        ref={box}
+        value={text}
+        rows={2}
+        maxLength={max}
+        aria-label={label}
+        disabled={saving}
+        className="min-h-[52px] text-sm"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void save();
+          } else if (e.key === "Escape") {
+            cancelled.current = true;
+            setText(null);
+          }
+        }}
+      />
+    );
+  const open = () => {
+    cancelled.current = false;
+    setText(value);
+  };
+  return (
+    <div className="min-w-0">
+      {editable ? (
+        <button type="button" onClick={open} aria-label={`${value ? "Edit" : "Add"} ${label.toLowerCase()}`} className="-mx-1 w-full rounded px-1 py-0.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {value ? <span className="whitespace-pre-wrap break-words">{value}</span> : <span className="text-xs text-primary">Add {label.toLowerCase()}</span>}
+        </button>
+      ) : (
+        <span className="whitespace-pre-wrap break-words">{value || "–"}</span>
+      )}
+      {children}
     </div>
   );
 }
 
-function Rows({ sheet, isField }: { sheet: Sheet; isField: boolean }) {
-  const qc = useQueryClient();
-  const [activity, setActivity] = useState<string>(isField ? "Note" : "Follow-up");
-  const [client, setClient] = useState("");
-  const [time, setTime] = useState("");
-  const [note, setNote] = useState("");
-  const refresh = () => qc.invalidateQueries({ queryKey: ["day-sheets"] });
-  const add = useMutation({
-    mutationFn: () =>
-      apiFetch("/day-sheets", {
-        method: "POST",
-        data: { day: sheet.day, activity: isField ? "Note" : activity, client_name: client.trim() || null, time: time || null, note: note.trim() },
-      }),
-    onSuccess: () => {
-      setNote("");
-      setClient("");
-      setTime("");
-      refresh();
-      toast.success("Added to the day sheet");
-    },
-    onError: (err) => toast.error(friendlyError(err, "Could not add it")),
-  });
-  const remove = useMutation({
-    mutationFn: (id: number) => apiFetch(`/day-sheets/${id}`, { method: "DELETE" }),
-    onSuccess: refresh,
-    onError: (err) => toast.error(friendlyError(err, "Could not remove it")),
-  });
+const localInput = (iso: string | null) => (iso ? format(new Date(iso), "yyyy-MM-dd'T'HH:mm") : "");
 
+/** A manual job, with a reminder when one is wanted. */
+function JobDialog({ entry, day, onClose, onSaved }: { entry: Entry | null; day: string; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    note: entry?.note ?? "",
+    order_no: entry?.order_no ?? "",
+    client_name: entry?.client_name ?? "",
+    area: entry?.area ?? "",
+    remarks: entry?.remarks ?? "",
+    remind_at: localInput(entry?.remind_at ?? null),
+  });
+  const put = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((c) => ({ ...c, [k]: e.target.value }));
+  const save = useMutation({
+    mutationFn: () => {
+      const data: Record<string, unknown> = {
+        note: f.note.trim(), order_no: f.order_no.trim() || null, client_name: f.client_name.trim() || null, area: f.area.trim() || null, remarks: f.remarks.trim() || null,
+      };
+      // Left out when unchanged, so an old reminder that has gone off does not block the edit.
+      if (f.remind_at !== localInput(entry?.remind_at ?? null)) data.remind_at = f.remind_at ? new Date(f.remind_at).toISOString() : null;
+      return entry ? apiFetch(`/day-sheets/${entry.id}`, { method: "PATCH", data }) : apiFetch("/day-sheets", { method: "POST", data: { ...data, day } });
+    },
+    onSuccess: () => {
+      toast.success(entry ? "Job saved" : "Job added to your day sheet");
+      onSaved();
+    },
+    onError: (err) => toast.error(friendlyError(err, "Could not save it")),
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (f.note.trim() && !save.isPending) save.mutate();
+  };
   return (
-    <section className="surface-panel p-3 sm:p-4">
-      <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-        {isField ? "Work done" : "Other work"}
-        <span className="rounded-full bg-muted px-2 text-xs font-medium tabular-nums text-muted-foreground">{sheet.entries.length}</span>
-      </h2>
-      {sheet.entries.length === 0 ? (
-        <EmptyState title="Nothing written" description={sheet.can_edit ? (isField ? "Add a note of the work you did." : "Add follow-ups, visits and calls.") : undefined} />
-      ) : (
-        <ul className="mb-4 divide-y text-sm">
-          {[...sheet.entries]
-            // Rows with a time in time order; rows without one keep the order they were written in.
-            .sort((a, b) => (a.time && b.time ? a.time.localeCompare(b.time) : a.time ? -1 : b.time ? 1 : 0))
-            .map((e) => (
-            <li key={e.id} className="flex items-start gap-2 py-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                  {!isField && <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{e.activity}</span>}
-                  {e.time && <span>{e.time}</span>}
-                  {e.client_name && <span>· <ClientName name={e.client_name} /></span>}
-                </div>
-                <p className="mt-0.5 whitespace-pre-wrap">{e.note}</p>
-              </div>
-              {sheet.can_edit && (
-                <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label="Remove this row" disabled={remove.isPending} onClick={() => remove.mutate(e.id)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {sheet.can_edit && (
-        <form
-          className={cn("grid gap-3 border-t pt-3", sheet.entries.length === 0 && "mt-3")}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (note.trim()) add.mutate();
-          }}
-        >
-          {!isField && (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="grid gap-1.5">
-                <Label>Activity</Label>
-                <Select value={activity} onValueChange={setActivity}>
-                  <SelectTrigger aria-label="Activity"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {ACTIVITIES.map((a) => (
-                      <SelectItem key={a} value={a}>{a}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="ds-client">Client</Label>
-                <Input id="ds-client" value={client} onChange={(e) => setClient(e.target.value)} maxLength={200} />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="ds-time">Time</Label>
-                <Input id="ds-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-              </div>
-            </div>
-          )}
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{entry ? "Edit job" : "Add a job"}</DialogTitle>
+          <DialogDescription>{entry ? "Change the job or its reminder." : `It goes on the day sheet of ${shortDay(day)} and stays there until you complete it.`}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="grid gap-3">
           <div className="grid gap-1.5">
-            <Label htmlFor="ds-note">{isField ? "What you did" : "Note"}</Label>
-            <Textarea
-              id="ds-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && note.trim() && !add.isPending) {
-                  e.preventDefault();
-                  add.mutate();
-                }
-              }}
-              maxLength={2000}
-              className="min-h-[70px]"
-              placeholder={isField ? "e.g. Installed 4 boards at the store, 1 left for tomorrow" : "e.g. Called about the pending payment, promised by Friday"}
-            />
-            <p className="text-[11px] text-muted-foreground">Ctrl + Enter adds it.</p>
+            <Label htmlFor="ds-note">Work details *</Label>
+            <Textarea id="ds-note" value={f.note} onChange={put("note")} maxLength={2000} required autoFocus className="min-h-[70px]" placeholder="e.g. Call the store manager about the site visit" />
           </div>
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!note.trim() || add.isPending}>
-              {add.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-              Add
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-1.5"><Label htmlFor="ds-order">Order No</Label><Input id="ds-order" value={f.order_no} onChange={put("order_no")} maxLength={60} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ds-client">Client</Label><Input id="ds-client" value={f.client_name} onChange={put("client_name")} maxLength={200} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ds-area">Area</Label><Input id="ds-area" value={f.area} onChange={put("area")} maxLength={200} /></div>
+          </div>
+          <div className="grid gap-1.5"><Label htmlFor="ds-remarks">Remarks</Label><Input id="ds-remarks" value={f.remarks} onChange={put("remarks")} maxLength={1000} /></div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="ds-remind">Remind me on</Label>
+            <Input id="ds-remind" type="datetime-local" value={f.remind_at} onChange={put("remind_at")} className="sm:w-64" />
+            <p className="text-xs text-muted-foreground">You get a notification at this time if the job is not completed. Leave it blank for no reminder.</p>
+          </div>
+          <DialogFooter className="gap-2 sm:space-x-0">
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={!f.note.trim() || save.isPending}>
+              {save.isPending && <Loader2 className="animate-spin" aria-hidden />} {entry ? "Save" : "Add Job"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
-      )}
-    </section>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -43,9 +43,12 @@ describe("short client names", () => {
 
   it("show in notifications, in the Excel files, and are found by search", async () => {
     const { order } = await orderFor({ installed: true });
-    await prisma.notification.create({ data: { user_id: accounts.id, title: `Old note for ${full}`, body: `${full} is installed.` } });
-    const notes = (await as(accounts).get("/api/notifications")).body.notifications;
-    expect(notes[0]).toMatchObject({ title: `Old note for ${short}`, body: `${short} is installed.` });
+    // Accounts read the full name; everyone else the short one (owner, 2026-12-25).
+    for (const [u, shown] of [[csm, short], [accounts, full]] as const) {
+      await prisma.notification.create({ data: { user_id: u.id, title: `Old note for ${full}`, body: `${full} is installed.` } });
+      const notes = (await as(u).get("/api/notifications")).body.notifications;
+      expect(notes[0]).toMatchObject({ title: `Old note for ${shown}`, body: `${shown} is installed.` });
+    }
 
     expect((await as(accounts).get(`/api/billing/payment-orders?q=${short}`)).body.orders.map((o: any) => o.id)).toContain(order.id);
     expect((await as(csm).get(`/api/orders?q=${short}`)).body.total).toBeGreaterThan(0);

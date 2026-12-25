@@ -9,7 +9,7 @@ export const notificationsPath = (role: UserRole) =>
   roleHome[role].replace(/\/[^/]+$/, "/notifications");
 
 /** The order page each role can open, if any. */
-function orderPage(role: UserRole, orderId: string): string | null {
+export function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "CSM") return `/employee/orders/${orderId}`;
   if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD")
     return `/admin/orders/${orderId}`;
@@ -21,7 +21,7 @@ function orderPage(role: UserRole, orderId: string): string | null {
 }
 
 /** Each role's payment requests page. */
-function paymentsPage(role: UserRole): string | null {
+export function paymentsPage(role: UserRole): string | null {
   if (role === "CSM") return "/employee/payments";
   if (FIELD_ROLES.includes(role)) return "/field/payments";
   if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/payments";
@@ -94,6 +94,8 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = orderPage(role, a!);
     if (page) return page;
   }
+  // A reminder set on a manual job (2026-12-25).
+  if (kind === "daysheet") return "/day-sheet";
   if (kind === "leave") {
     if (isManager) return `/admin/leave${focus(a)}`;
     if (isField) return `/field/leave${focus(a)}`;

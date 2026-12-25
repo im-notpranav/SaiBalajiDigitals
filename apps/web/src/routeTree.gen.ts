@@ -116,6 +116,7 @@ import { Route as PortalAdminOrdersIdRouteImport } from './routes/_portal.admin.
 import { Route as PortalAdminQuotationsIdRouteImport } from './routes/_portal.admin.quotations_.$id'
 import { Route as PortalAdminQuotationsNewRouteImport } from './routes/_portal.admin.quotations_.new'
 import { Route as PortalCostControlOrdersIdRouteImport } from './routes/_portal.cost-control.orders_.$id'
+import { Route as PortalCostControlRequestsListRouteImport } from './routes/_portal.cost-control.requests.$list'
 import { Route as PortalDesignerOrdersIdRouteImport } from './routes/_portal.designer.orders_.$id'
 import { Route as PortalEmployeeEditOrderIdRouteImport } from './routes/_portal.employee.edit-order.$id'
 import { Route as PortalEmployeeOrdersIdRouteImport } from './routes/_portal.employee.orders_.$id'
@@ -688,6 +689,12 @@ const PortalCostControlOrdersIdRoute =
     path: '/cost-control/orders/$id',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalCostControlRequestsListRoute =
+  PortalCostControlRequestsListRouteImport.update({
+    id: '/cost-control/requests/$list',
+    path: '/cost-control/requests/$list',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalDesignerOrdersIdRoute = PortalDesignerOrdersIdRouteImport.update({
   id: '/designer/orders_/$id',
   path: '/designer/orders/$id',
@@ -846,6 +853,7 @@ export interface FileRoutesByFullPath {
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
   '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
+  '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
@@ -963,6 +971,7 @@ export interface FileRoutesByTo {
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
   '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
+  '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
@@ -1082,6 +1091,7 @@ export interface FileRoutesById {
   '/_portal/admin/quotations_/$id': typeof PortalAdminQuotationsIdRoute
   '/_portal/admin/quotations_/new': typeof PortalAdminQuotationsNewRoute
   '/_portal/cost-control/orders_/$id': typeof PortalCostControlOrdersIdRoute
+  '/_portal/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/_portal/designer/orders_/$id': typeof PortalDesignerOrdersIdRoute
   '/_portal/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
   '/_portal/employee/orders_/$id': typeof PortalEmployeeOrdersIdRoute
@@ -1201,6 +1211,7 @@ export interface FileRouteTypes {
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
     | '/cost-control/orders/$id'
+    | '/cost-control/requests/$list'
     | '/designer/orders/$id'
     | '/employee/edit-order/$id'
     | '/employee/orders/$id'
@@ -1318,6 +1329,7 @@ export interface FileRouteTypes {
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
     | '/cost-control/orders/$id'
+    | '/cost-control/requests/$list'
     | '/designer/orders/$id'
     | '/employee/edit-order/$id'
     | '/employee/orders/$id'
@@ -1436,6 +1448,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/quotations_/$id'
     | '/_portal/admin/quotations_/new'
     | '/_portal/cost-control/orders_/$id'
+    | '/_portal/cost-control/requests/$list'
     | '/_portal/designer/orders_/$id'
     | '/_portal/employee/edit-order/$id'
     | '/_portal/employee/orders_/$id'
@@ -2205,6 +2218,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalCostControlOrdersIdRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/cost-control/requests/$list': {
+      id: '/_portal/cost-control/requests/$list'
+      path: '/cost-control/requests/$list'
+      fullPath: '/cost-control/requests/$list'
+      preLoaderRoute: typeof PortalCostControlRequestsListRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/designer/orders_/$id': {
       id: '/_portal/designer/orders_/$id'
       path: '/designer/orders/$id'
@@ -2375,6 +2395,7 @@ interface PortalRouteChildren {
   PortalAdminQuotationsIdRoute: typeof PortalAdminQuotationsIdRoute
   PortalAdminQuotationsNewRoute: typeof PortalAdminQuotationsNewRoute
   PortalCostControlOrdersIdRoute: typeof PortalCostControlOrdersIdRoute
+  PortalCostControlRequestsListRoute: typeof PortalCostControlRequestsListRoute
   PortalDesignerOrdersIdRoute: typeof PortalDesignerOrdersIdRoute
   PortalEmployeeEditOrderIdRoute: typeof PortalEmployeeEditOrderIdRoute
   PortalEmployeeOrdersIdRoute: typeof PortalEmployeeOrdersIdRoute
@@ -2490,6 +2511,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminQuotationsIdRoute: PortalAdminQuotationsIdRoute,
   PortalAdminQuotationsNewRoute: PortalAdminQuotationsNewRoute,
   PortalCostControlOrdersIdRoute: PortalCostControlOrdersIdRoute,
+  PortalCostControlRequestsListRoute: PortalCostControlRequestsListRoute,
   PortalDesignerOrdersIdRoute: PortalDesignerOrdersIdRoute,
   PortalEmployeeEditOrderIdRoute: PortalEmployeeEditOrderIdRoute,
   PortalEmployeeOrdersIdRoute: PortalEmployeeOrdersIdRoute,

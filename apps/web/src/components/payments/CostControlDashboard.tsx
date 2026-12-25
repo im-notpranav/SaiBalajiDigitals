@@ -1,6 +1,7 @@
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Download, Search } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -28,12 +29,13 @@ import { LiveBalances } from "./BankBalances";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
 
 /**
- * The Cost Control Manager's home, cut down to one job (owner, 2026-12-22): four tiles say what
- * is waiting, one table lists it. A tile or a button above the table picks what the table shows.
+ * The Cost Control Manager's home, cut down to one job (owner, 2026-12-22): tiles say what is
+ * waiting, one table lists it. Each tile opens a page of its own (2026-12-25); the buttons above
+ * the table pick what the table shows.
  */
 
 type ListParams = NonNullable<Parameters<typeof fetchPaymentRequests>[0]>;
-type ListKey = "mine" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "paid_month" | "all";
+type ListKey = "mine" | "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "REJECTED" | "paid_month" | "all";
 
 interface ListDef {
   label: string;
@@ -47,9 +49,20 @@ const LISTS: Record<ListKey, ListDef> = {
   PAYMENT_PENDING: { label: "To Pay", empty: "Nothing to pay.", params: { status: "PAYMENT_PENDING" } },
   PAID: { label: "To Close", empty: "Nothing to close.", params: { status: "PAID" } },
   overdue: { label: "Overdue", empty: "Nothing is overdue.", params: { overdue: "1" } },
+  REJECTED: { label: "Rejected", empty: "Nothing was rejected.", params: { status: "REJECTED" } },
   paid_month: { label: "Paid This Month", empty: "Nothing paid this month.", params: { paid: "month" } },
   all: { label: "All Requests", empty: "No requests yet.", params: {} },
 };
+
+type ModuleKey = "CCM_REVIEW" | "PAYMENT_PENDING" | "PAID" | "overdue" | "REJECTED";
+/** The lists with a tile, a menu entry and a page of their own. */
+const MODULES: { key: ModuleKey; slug: string; description: string }[] = [
+  { key: "CCM_REVIEW", slug: "to-approve", description: "Requests waiting for your approval." },
+  { key: "PAYMENT_PENDING", slug: "to-pay", description: "Approved requests waiting to be paid." },
+  { key: "PAID", slug: "to-close", description: "Paid requests whose expenses are still to be checked and closed." },
+  { key: "overdue", slug: "overdue", description: "Requests that have waited in one step for too long." },
+  { key: "REJECTED", slug: "rejected", description: "Requests that were turned down. Open one to see why." },
+];
 
 /** The lists with no tile of their own. */
 const BUTTONS: ListKey[] = ["mine", "paid_month", "all"];
@@ -99,8 +112,8 @@ const isDone = (r: PaymentRequest) => r.status === "CLOSED" || r.status === "REJ
 const SHOWN = 30;
 const TH = "whitespace-nowrap px-3 py-2.5 font-medium text-muted-foreground";
 
-export function CostControlDashboard() {
-  const [list, setList] = useState<ListKey>(listFromUrl);
+/** One list of requests, with its search, filters and Excel. `buttons` switch to the other lists. */
+function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?: ListKey[]; onList?: (key: ListKey) => void }) {
   const [openId, setOpenId] = useOpenFromUrl();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -111,9 +124,6 @@ export function CostControlDashboard() {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
-
-  const dashQuery = useQuery({ queryKey: ["payment-requests", "dashboard"], queryFn: fetchPaymentDashboard });
-  const dash = dashQuery.data;
 
   const def = LISTS[list];
   const params: ListParams = { ...def.params, q: debouncedQ || undefined };
@@ -177,58 +187,15 @@ export function CostControlDashboard() {
       })),
     ).catch(() => toast.error("Could not make the Excel file"));
 
-  const threshold = dash?.threshold ?? listQuery.data?.threshold ?? 10;
+  const threshold = listQuery.data?.threshold ?? 10;
   // Red once past the overdue limit, amber from half-way there.
   const aging: AgingThresholds = { warn: Math.max(1, Math.floor(threshold / 2)), severe: threshold };
 
-  const show = (key: ListKey) => {
-    setList(key);
-    setShowAll(false);
-  };
-
-  const tiles: { key: ListKey; count: number; sub: string; tone: string }[] = dash
-    ? [
-        { key: "CCM_REVIEW", count: dash.stages.CCM_REVIEW.count, sub: formatCurrency(dash.stages.CCM_REVIEW.amount), tone: "text-blue-600 dark:text-blue-400" },
-        { key: "PAYMENT_PENDING", count: dash.stages.PAYMENT_PENDING.count, sub: formatCurrency(dash.stages.PAYMENT_PENDING.amount), tone: "text-orange-600 dark:text-orange-400" },
-        { key: "PAID", count: dash.stages.PAID.count, sub: formatCurrency(dash.stages.PAID.amount), tone: "text-blue-600 dark:text-blue-400" },
-        { key: "overdue", count: new Set(dash.overdue.items.map((i) => i.id)).size, sub: `Over ${threshold} working days`, tone: "text-red-600 dark:text-red-400" },
-      ]
-    : [];
-
   return (
     <>
-      <PageHeader title="Cost Control" description="Approve, pay and close payment requests." crumbs={[{ label: "Dashboard" }]} />
-
-      {dashQuery.isLoading ? (
-        <LoadingState className="mb-4" label="Loading…" />
-      ) : !dash ? (
-        <ErrorState className="mb-4" title="Couldn't load the totals" error={dashQuery.error} onRetry={() => dashQuery.refetch()} />
-      ) : (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {tiles.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              aria-pressed={list === t.key}
-              onClick={() => show(list === t.key ? "mine" : t.key)}
-              className={cn(
-                "rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                list === t.key && "border-primary ring-1 ring-primary",
-              )}
-            >
-              <span className="block text-sm font-medium">{LISTS[t.key].label}</span>
-              <span className={cn("mt-1 block text-2xl font-bold tabular-nums", t.tone)}>{t.count}</span>
-              <span className="block text-xs text-muted-foreground">{t.sub}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="mb-4"><LiveBalances canEdit /></div>
-
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        {BUTTONS.map((key) => (
-          <Button key={key} size="sm" variant={list === key ? "default" : "outline"} aria-pressed={list === key} onClick={() => show(key)}>
+        {buttons.map((key) => (
+          <Button key={key} size="sm" variant={list === key ? "default" : "outline"} aria-pressed={list === key} onClick={() => { onList?.(key); setShowAll(false); }}>
             {LISTS[key].label}
           </Button>
         ))}
@@ -339,6 +306,65 @@ export function CostControlDashboard() {
         requestId={openId}
         onClose={() => setOpenId(null)}
       />
+    </>
+  );
+}
+
+/** The tiles, each the way into its own page; the open page's tile is marked. */
+function StageTiles({ current }: { current?: ListKey }) {
+  const { data: dash, isLoading, error, refetch } = useQuery({ queryKey: ["payment-requests", "dashboard"], queryFn: fetchPaymentDashboard });
+  if (isLoading) return <LoadingState className="mb-4" label="Loading…" />;
+  if (!dash) return <ErrorState className="mb-4" title="Couldn't load the totals" error={error} onRetry={() => refetch()} />;
+  const figures: Record<ModuleKey, { count: number; sub: string; tone: string }> = {
+    CCM_REVIEW: { count: dash.stages.CCM_REVIEW.count, sub: formatCurrency(dash.stages.CCM_REVIEW.amount), tone: "text-blue-600 dark:text-blue-400" },
+    PAYMENT_PENDING: { count: dash.stages.PAYMENT_PENDING.count, sub: formatCurrency(dash.stages.PAYMENT_PENDING.amount), tone: "text-orange-600 dark:text-orange-400" },
+    PAID: { count: dash.stages.PAID.count, sub: formatCurrency(dash.stages.PAID.amount), tone: "text-blue-600 dark:text-blue-400" },
+    overdue: { count: new Set(dash.overdue.items.map((i) => i.id)).size, sub: `Over ${dash.threshold} working days`, tone: "text-red-600 dark:text-red-400" },
+    REJECTED: { count: dash.rejected.count, sub: formatCurrency(dash.rejected.amount), tone: "text-orange-600 dark:text-orange-400" },
+  };
+  return (
+    <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+      {MODULES.map(({ key, slug }) => (
+        <Link
+          key={key}
+          to="/cost-control/requests/$list"
+          params={{ list: slug }}
+          aria-current={current === key ? "page" : undefined}
+          className={cn(
+            "rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            current === key && "border-primary ring-1 ring-primary",
+          )}
+        >
+          <span className="block text-sm font-medium">{LISTS[key].label}</span>
+          <span className={cn("mt-1 block text-2xl font-bold tabular-nums", figures[key].tone)}>{figures[key].count}</span>
+          <span className="block text-xs text-muted-foreground">{figures[key].sub}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+export function CostControlDashboard() {
+  const [list, setList] = useState<ListKey>(listFromUrl);
+  return (
+    <>
+      <PageHeader title="Cost Control" description="Approve, pay and close payment requests." crumbs={[{ label: "Dashboard" }]} />
+      <StageTiles />
+      <div className="mb-4"><LiveBalances canEdit /></div>
+      <RequestsTable list={list} buttons={BUTTONS} onList={setList} />
+    </>
+  );
+}
+
+/** To Approve, To Pay, To Close, Overdue and Rejected, each a page of its own (owner, 2026-12-25). */
+export function CostControlModule({ slug }: { slug: string }) {
+  const found = MODULES.find((m) => m.slug === slug);
+  if (!found) return <ErrorState title="There is no such list" error={null} />;
+  return (
+    <>
+      <PageHeader title={LISTS[found.key].label} description={found.description} crumbs={[{ label: "Cost Control", to: "/cost-control/dashboard" }, { label: LISTS[found.key].label }]} />
+      <StageTiles current={found.key} />
+      <RequestsTable key={found.key} list={found.key} />
     </>
   );
 }

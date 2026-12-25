@@ -84,9 +84,9 @@ function Body({ data }: { data: OrderPaymentPicture }) {
   const closed = data.order.status === "Completed";
   const cards: [string, number, string, string][] = [
     ["Order value", f.value, "text-foreground", `${data.stores.filter((s) => s.installed_at).length} of ${data.stores.length} stores installed`],
-    ["Billed", f.billed, "text-blue-600 dark:text-blue-400", f.left_to_bill > 0 ? `${inr(f.left_to_bill)} left to bill` : "Billed in full"],
+    ["Billed", f.billed, "text-blue-600 dark:text-blue-400", `${f.tax > 0 ? `Plus ${inr(f.tax)} tax. ` : ""}${f.left_to_bill > 0 ? `${inr(f.left_to_bill)} left to bill` : "Billed in full"}`],
     ["Received", f.received, "text-success", f.advance > 0 ? `${inr(f.advance)} is advance, not on a bill yet` : "All set against bills"],
-    ["Balance to receive", f.short, f.short > 0 ? "text-orange-600 dark:text-orange-400" : "text-success", f.short > 0 ? "Order value less received" : "Nothing left to receive"],
+    ["Balance to receive", f.short, f.short > 0 ? "text-orange-600 dark:text-orange-400" : "text-success", f.short > 0 ? f.tax > 0 ? "Order value and tax, less received" : "Order value less received" : "Nothing left to receive"],
   ];
   return (
     <div className="space-y-5">
@@ -200,7 +200,7 @@ function PayForm({ data }: { data: OrderPaymentPicture }) {
                 ? `Advance: no bill is raised yet. It goes to the first bill by itself. ${inr(short - n)} will be left.`
                 : kind === "part"
                   ? `Part payment: it goes to the oldest unpaid bill. ${inr(short - n)} will be left.`
-                  : "Payments on an order cannot go above its value."}
+                  : "Payments on an order cannot go above its value and the tax on its bills."}
         </p>
         <Button type="submit" disabled={!kind || kind === "over" || save.isPending}>
           {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />} Record payment
@@ -259,11 +259,11 @@ function Bills({ data, closed }: { data: OrderPaymentPicture; closed: boolean })
     data.bills,
     {
       Date: { date: (b) => b.billing_date },
-      Amount: { number: (b) => b.bill_amount, unit: "₹" },
+      Amount: { number: (b) => b.total, unit: "₹" },
       Received: { number: (b) => b.received, unit: "₹" },
       Due: { number: (b) => b.due, unit: "₹" },
     },
-    { more: (b) => `${b.invoice_no} ${b.bill_amount}`, placeholder: "Search bill number or amount" },
+    { more: (b) => `${b.invoice_no} ${b.bill_amount} ${b.total}`, placeholder: "Search bill number or amount" },
   );
   const source = data.bills.find((b) => b.id === from);
   const targets = data.bills.filter((b) => b.id !== from && b.due > 0);
@@ -304,7 +304,10 @@ function Bills({ data, closed }: { data: OrderPaymentPicture; closed: boolean })
                     <span className="font-medium">{b.invoice_no}</span>
                     <span className="block text-xs text-muted-foreground">{day(b.billing_date)}</span>
                   </td>
-                  <td className={cn(TD, "text-right tabular-nums")}>{inr(b.bill_amount)}</td>
+                  <td className={cn(TD, "text-right tabular-nums")}>
+                    {inr(b.total)}
+                    {b.tax_amount > 0 && <span className="block text-xs text-muted-foreground">{inr(b.bill_amount)} + {inr(b.tax_amount)} tax</span>}
+                  </td>
                   <td className={cn(TD, "text-right tabular-nums")}>{b.received > 0 ? inr(b.received) : "–"}</td>
                   <td className={cn(TD, "text-right font-semibold tabular-nums", b.due > 0 ? "text-orange-600 dark:text-orange-400" : "text-success")}>{b.due > 0 ? inr(b.due) : "Paid"}</td>
                   <td className={cn(TD, "text-right")}>

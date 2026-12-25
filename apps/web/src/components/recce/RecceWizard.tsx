@@ -15,6 +15,7 @@ import {
   MapPin,
   MapPinned,
   Pencil,
+  Phone,
   Plus,
   Search,
   Send,
@@ -47,6 +48,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
+import { isLink, storeMapHref } from "@/lib/store-map";
 import {
   finishPhoto,
   loadPhoto,
@@ -268,6 +270,7 @@ export function RecceWizard({ recce }: { recce: Recce | null }) {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-24">
+      {recce?.assigned_by && <TaskDetails recce={recce} />}
       <ol className="grid grid-cols-4 gap-1.5" aria-label="Steps">
         {STEPS.map((s, i) => (
           <li key={s}>
@@ -313,6 +316,58 @@ export function RecceWizard({ recce }: { recce: Recce | null }) {
       )}
       {recce && step === 3 && <ReviewStep recce={recce} onChange={keep} onEdit={setStep} />}
     </div>
+  );
+}
+
+/** What the office gave with the task: who to meet, how to call them and how to get there. */
+function TaskDetails({ recce: r }: { recce: Recce }) {
+  return (
+    <Card>
+      <CardContent className="space-y-3 p-4">
+        <div>
+          <p className="font-semibold">{r.store_name}</p>
+          <p className="text-sm text-muted-foreground">
+            {[r.client_label, r.area_name].filter(Boolean).join(" · ")} · Given by {r.assigned_by}
+          </p>
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <dt className="text-muted-foreground">Manager</dt>
+          <dd>{r.manager_name || "–"}</dd>
+          <dt className="text-muted-foreground">Phone</dt>
+          <dd>
+            {r.manager_phone ? (
+              <a className="font-medium text-primary underline underline-offset-2" href={`tel:${r.manager_phone}`}>
+                {r.manager_phone}
+              </a>
+            ) : (
+              "–"
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Location</dt>
+          <dd className="min-w-0 break-words">{r.address ? (isLink(r.address) ? "Google Maps link" : r.address) : "–"}</dd>
+          {r.notes && (
+            <>
+              <dt className="text-muted-foreground">Remarks</dt>
+              <dd className="whitespace-pre-wrap break-words">{r.notes}</dd>
+            </>
+          )}
+        </dl>
+        <div className="flex gap-2">
+          {r.manager_phone && (
+            <Button asChild className="h-11 flex-1">
+              <a href={`tel:${r.manager_phone}`}>
+                <Phone className="mr-2 h-4 w-4" /> Call manager
+              </a>
+            </Button>
+          )}
+          <Button asChild variant="outline" className="h-11 flex-1">
+            <a href={storeMapHref(r)} target="_blank" rel="noreferrer">
+              <MapPinned className="mr-2 h-4 w-4" /> Open map
+            </a>
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -391,7 +446,9 @@ function StoreStep({
         return;
       }
       setF((prev) => {
-        const mayReplace = !prev.address.trim() || prev.address === autoAddress.current;
+        // A map link the office gave is not an address: the found one takes its place.
+        const mayReplace =
+          !prev.address.trim() || isLink(prev.address) || prev.address === autoAddress.current;
         if (!mayReplace) return prev;
         autoAddress.current = found.address;
         return {

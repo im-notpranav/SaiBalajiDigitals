@@ -72,9 +72,10 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-6">
         <Figure label="Order value" value={inr(billing.value)} />
         <Figure label="Billed" value={inr(billing.billed)} />
+        <Figure label="Tax on bills" value={inr(billing.tax)} />
         <Figure
           label="Left to bill"
           value={inr(billing.left_to_bill)}

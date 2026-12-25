@@ -368,7 +368,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                         value={csmFor[o.client_name] ? String(csmFor[o.client_name]) : undefined}
                         onValueChange={(v) => setCsmFor((m) => ({ ...m, [o.client_name]: Number(v) }))}
                       >
-                        <SelectTrigger aria-label={`CSM for ${o.client_name}`}>
+                        <SelectTrigger aria-label={`CSM for ${short(o.client_name)}`}>
                           <SelectValue placeholder="Pick a CSM" />
                         </SelectTrigger>
                         <SelectContent>

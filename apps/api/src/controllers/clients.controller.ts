@@ -4,11 +4,11 @@ import { clientsOpenTo, ownersOf } from "../utils/client-owner";
 import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
-const PICK_LIMIT = 50;
+const PICK_LIMIT = 500;
 
 /**
  * GET /api/clients?q= — the client pick-list on orders. Only the admin adds clients (Master
- * Library), so archived ones are left out and the list runs A to Z. A CSM sees only the
+ * Library), so archived ones are left out and the list runs A to Z by the name shown. A CSM sees only the
  * clients they may open orders for: their own, those they back up, and clients with no CSM.
  * Typing matches the full name, the short name or the code ("Samsung" finds "Cheil India Pvt
  * Ltd"); the order always takes the full name. `options` carries each short name beside it.
@@ -18,7 +18,7 @@ export const searchClients = async (req: Request, res: Response) => {
     const q = String(req.query.q || "").trim().slice(0, 100);
     const user = req.user!;
     const has = { contains: q, mode: "insensitive" as const };
-    const clients = await prisma.client.findMany({
+    const found = await prisma.client.findMany({
       where: {
         is_active: true,
         AND: [
@@ -26,10 +26,11 @@ export const searchClients = async (req: Request, res: Response) => {
           ...(user.role === "CSM" ? [clientsOpenTo(user.id, req.query.standard === "1")] : []),
         ],
       },
-      orderBy: { name: "asc" },
       select: { name: true, short_name: true },
-      take: PICK_LIMIT,
     });
+    // By the name the list shows, which is the short one: sorted here, before the cut.
+    const label = (c: { name: string; short_name: string | null }) => c.short_name?.trim() || c.name;
+    const clients = found.sort((a, b) => label(a).localeCompare(label(b), "en", { sensitivity: "base", numeric: true })).slice(0, PICK_LIMIT);
     return res.status(200).json({
       clients: clients.map((c) => c.name),
       options: clients.map((c) => ({ name: c.name, short_name: c.short_name })),

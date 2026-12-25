@@ -85,12 +85,16 @@ describe("installing line by line", () => {
     expect((await put(csm, [store.id, 999999])).status).toBe(409);
     expect((await storeOf(store.id)).installed_at).toBeNull();
 
-    const res = await put(csm, ids);
+    // The Production Manager waits for the print; the CSM need not (owner, 2026-12-25).
+    const res = await put(pm, ids);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ installed: 2, status: "Active", skipped: [{ store_id: more[1]!.id }] });
 
-    await prisma.orderItem.updateMany({ where: { order_store_id: more[1]!.id }, data: { production_completed: true } });
-    expect((await put(pm, ids)).body).toMatchObject({ installed: 1, status: "Installed" });
+    expect((await put(csm, ids)).body).toMatchObject({ installed: 1, status: "Installed" });
+    // The operator's work on it is closed as finished.
+    const line = await prisma.orderItem.findFirstOrThrow({ where: { order_store_id: more[1]!.id }, include: { assignments: true } });
+    expect(line.production_completed).toBe(true);
+    expect(line.assignments.every((a) => a.completed)).toBe(true);
   });
 
   it("marks every line when the whole store is marked, by the Production Manager too", async () => {

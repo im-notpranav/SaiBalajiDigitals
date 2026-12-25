@@ -42,7 +42,7 @@ export interface OrderPaymentPicture {
   order: { id: number; order_no: string; client_name: string; csm_name: string; status: string; date: string };
   stores: { id: number; s_no: number; store_name: string; location: string; installed_at: string | null; invoice_id: number | null }[];
   figures: BillingFigures & { advance: number; installed_value: number };
-  bills: { id: number; invoice_no: string; bill_amount: number; billing_date: string | null; is_cash: boolean; received: number; due: number }[];
+  bills: { id: number; invoice_no: string; bill_amount: number; tax_amount: number; total: number; billing_date: string | null; is_cash: boolean; received: number; due: number }[];
   payments: { id: number; amount: number; paid_on: string; method: string | null; reference: string | null; note: string | null; recorded_by: string | null; created_at: string }[];
   follow_ups: { id: number; note: string; created_at: string; author: { id: number; name: string } | null }[];
 }
@@ -80,6 +80,7 @@ export interface BillRequest {
   return_reason: string | null;
   invoice_no: string | null;
   bill_amount: number | null;
+  tax_amount: number | null;
   billing_date: string | null;
   store_ids: number[];
   file_name: string | null;
@@ -118,7 +119,7 @@ export const uploadBillFile = (id: number, file: File) =>
   });
 
 /** Accounts makes the bill the CSM asked for. Its file goes up first. */
-export const makeBill = (id: number, data: { invoice_no: string; bill_amount: number; billing_date: string; store_ids: number[] }) =>
+export const makeBill = (id: number, data: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: string; store_ids: number[] }) =>
   apiFetch(`/billing/requests/${id}/bill`, { method: "POST", data });
 
 /** Accounts sends a request back with a reason; the CSM takes theirs back without one. */

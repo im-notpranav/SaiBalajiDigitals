@@ -157,6 +157,7 @@ function ClientSettings() {
 }
 
 function ClientRow({ client }: { client: ClientBlockSettings }) {
+  const short = useShortClient();
   const qc = useQueryClient();
   const viewOnly = isViewOnly(useAuth().user?.role);
   const [pending, setPending] = useState(String(client.pending_block_days));
@@ -186,7 +187,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
     mutationFn: () => clearHoldRelease(client.id),
     onSuccess: (res) => {
       put(res.client);
-      toast.success(`Release ended for ${client.name}`);
+      toast.success(`Release ended for ${short(client.name)}`);
     },
     onError: (err) => toast.error(friendlyError(err, "Could not end the release")),
   });
@@ -211,7 +212,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
         </div>
       </td>
       <td className="px-3 py-1.5">
-        <Switch checked={client.block_orders} disabled={viewOnly || save.isPending} onCheckedChange={(v) => save.mutate({ block_orders: v })} aria-label={`Block orders for ${client.name}`} />
+        <Switch checked={client.block_orders} disabled={viewOnly || save.isPending} onCheckedChange={(v) => save.mutate({ block_orders: v })} aria-label={`Block orders for ${short(client.name)}`} />
       </td>
       <td className="px-3 py-1.5">
         <Input
@@ -222,7 +223,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
           disabled={viewOnly || !client.block_orders}
           onChange={(e) => setPending(e.target.value)}
           onBlur={() => commit("pending_block_days", pending)}
-          aria-label={`Open-order days for ${client.name}`}
+          aria-label={`Open-order days for ${short(client.name)}`}
         />
       </td>
       <td className="px-3 py-1.5">
@@ -234,7 +235,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
           disabled={viewOnly || !client.block_orders}
           onChange={(e) => setPayment(e.target.value)}
           onBlur={() => commit("payment_block_days", payment)}
-          aria-label={`Unpaid-bill days for ${client.name}`}
+          aria-label={`Unpaid-bill days for ${short(client.name)}`}
         />
       </td>
       <td className="whitespace-nowrap px-3 py-1.5 text-xs">
@@ -276,6 +277,7 @@ function ClientRow({ client }: { client: ClientBlockSettings }) {
 const todayIST = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 function ReleaseDialog({ client, onClose, onSaved }: { client: ClientBlockSettings; onClose: () => void; onSaved: (c: ClientBlockSettings) => void }) {
+  const short = useShortClient();
   const r = client.release;
   const [orders, setOrders] = useState(r?.orders_left != null ? String(r.orders_left) : "");
   const [until, setUntil] = useState(r?.until ? new Date(new Date(r.until).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "");
@@ -287,7 +289,7 @@ function ReleaseDialog({ client, onClose, onSaved }: { client: ClientBlockSettin
     mutationFn: () => setHoldRelease(client.id, { orders: n, until: until || null, note: note.trim() || null }),
     onSuccess: (res) => {
       onSaved(res.client);
-      toast.success(`Hold released for ${client.name}`, { description: res.client.csmUser ? `${res.client.csmUser.name} has been told.` : undefined });
+      toast.success(`Hold released for ${short(client.name)}`, { description: res.client.csmUser ? `${res.client.csmUser.name} has been told.` : undefined });
       onClose();
     },
     onError: (err) => toast.error(friendlyError(err, "Could not release the hold")),
@@ -296,7 +298,7 @@ function ReleaseDialog({ client, onClose, onSaved }: { client: ClientBlockSettin
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Release the hold on {client.name}</DialogTitle>
+          <DialogTitle>Release the hold on <ClientName name={client.name} /></DialogTitle>
           <DialogDescription>
             Every CSM of this client may open new orders while it is on hold: for a number of orders, until a date, or both (whichever runs out first).
           </DialogDescription>

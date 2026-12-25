@@ -16,11 +16,68 @@ export interface InstallLine {
   assignments: unknown[];
 }
 
-/** Why this line cannot be marked installed yet, or null. A direct-install store prints nothing. */
-export function lineInstallBlocker(line: InstallLine, noPrinting: boolean): string | null {
+/**
+ * Why this line cannot be marked installed yet, or null. `skipProduction` is for a direct-install
+ * store, which prints nothing, and for the order's CSM or an admin, who may install a line that is
+ * still being made (owner, 2026-12-25).
+ */
+export function lineInstallBlocker(line: InstallLine, skipProduction: boolean): string | null {
   if (line.installed_at) return "This line is already installed.";
-  if (!noPrinting && line.assignments.length > 0 && !line.production_completed) return "This line is still being printed.";
+  if (!skipProduction && line.assignments.length > 0 && !line.production_completed) return "This line is still being printed.";
   return null;
+}
+
+/** A line given only to others: nothing to make here, so it is installed at once (owner, 2026-12-25). */
+export const OTHERS_LINE = {
+  machine: { no_production: true },
+  parts: { none: { machine: { no_production: false } } },
+} satisfies Prisma.OrderItemWhereInput;
+
+/**
+ * Installs the order's lines given to others. A store whose installation was taken back is left to
+ * the CSM. A line on Others and on a machine of ours too waits only for ours.
+ */
+export async function installOthers(tx: Tx, orderId: number) {
+  await tx.orderItemMachine.updateMany({
+    where: { orderItem: { order_id: orderId }, machine: { no_production: true }, completed_at: null },
+    data: { completed_at: new Date(), returned_at: null },
+  });
+  const lines = await tx.orderItem.findMany({
+    where: { order_id: orderId, installed_at: null, returned_at: null, ...OTHERS_LINE, order: { status: "Active" }, orderStore: { auto_install_undone_at: null } },
+    select: { id: true, order_store_id: true },
+  });
+  const byStore = new Map<number, number[]>();
+  for (const l of lines) byStore.set(l.order_store_id, [...(byStore.get(l.order_store_id) ?? []), l.id]);
+  for (const [storeId, ids] of byStore) await installLines(tx, storeId, ids, null);
+}
+
+/** Work still open on lines being installed is closed as finished, and the order's history says so. */
+async function closeOpenWork(tx: Tx, storeId: number, itemIds: number[] | null, by: number | null, at: Date) {
+  const open = await tx.orderItem.findMany({
+    where: { order_store_id: storeId, installed_at: null, production_completed: false, assignments: { some: {} }, ...(itemIds ? { id: { in: itemIds } } : {}) },
+    select: { id: true, order_id: true, s_no: true, media: true, orderStore: { select: { store_name: true } } },
+  });
+  if (open.length === 0) return;
+  const ids = open.map((i) => i.id);
+  await tx.orderItemAssignment.updateMany({
+    where: { order_item_id: { in: ids }, completed: false },
+    data: { completed: true, completed_at: at, confirmed_by: by, confirmation_reason: "Marked installed during production" },
+  });
+  await tx.orderItemMachine.updateMany({ where: { order_item_id: { in: ids }, completed_at: null }, data: { completed_at: at, returned_at: null } });
+  await tx.orderItem.updateMany({
+    where: { id: { in: ids } },
+    data: { production_completed: true, production_completed_at: at, returned_at: null, returned_reason: null, returned_by: null },
+  });
+  await tx.orderChangeLog.createMany({
+    data: open.map((i) => ({
+      order_id: i.order_id,
+      order_item_id: i.id,
+      changed_by: by,
+      field_changed: "Installed during production",
+      old_value: "In production",
+      new_value: `Line ${i.s_no} (${i.media}), ${i.orderStore.store_name}: closed as finished and installed`,
+    })),
+  });
 }
 
 /**
@@ -35,6 +92,7 @@ export async function installLines(
   opts: { auto?: boolean; at?: Date } = {},
 ): Promise<boolean> {
   const at = opts.at ?? new Date();
+  await closeOpenWork(tx, storeId, itemIds, by, at);
   await tx.orderItem.updateMany({
     where: { order_store_id: storeId, installed_at: null, ...(itemIds ? { id: { in: itemIds } } : {}) },
     data: { installed_at: at, installed_by: by },

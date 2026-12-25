@@ -1,6 +1,7 @@
 import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { fetchRecces } from "@/api/recces";
+import { storeMapHref } from "@/lib/store-map";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -652,11 +653,11 @@ function RecceTodo() {
       </div>
       <ul className="divide-y">
         {rows.map((r) => (
-          <li key={r.id}>
+          <li key={r.id} className="flex items-center gap-2 pr-4">
             <Link
               to="/field/recce/$id"
               params={{ id: String(r.id) }}
-              className="flex items-center gap-3 px-4 py-3 transition hover:bg-muted/50"
+              className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 transition hover:bg-muted/50"
             >
               <Store className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
@@ -666,9 +667,28 @@ function RecceTodo() {
                 <span className="block truncate text-xs text-muted-foreground">
                   {[r.area_name, r.client_label].filter(Boolean).join(" · ")}
                 </span>
+                {(r.manager_name || r.manager_phone) && (
+                  <span className="block truncate text-xs text-muted-foreground">
+                    Manager: {[r.manager_name, r.manager_phone].filter(Boolean).join(" · ")}
+                  </span>
+                )}
               </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             </Link>
+            {/* Call and map sit beside the link, so a tap on them does not open the Recce. */}
+            {r.store_name && (
+              <a
+                href={storeMapHref(r)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Map to ${r.store_name}`}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-primary transition-colors active:bg-accent"
+              >
+                <MapPin className="h-4 w-4" />
+              </a>
+            )}
+            {r.manager_phone && (
+              <CallLink phone={r.manager_phone} name={r.manager_name || r.store_name} />
+            )}
           </li>
         ))}
       </ul>

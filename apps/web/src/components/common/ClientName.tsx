@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { apiFetch } from "@/api/client";
 
 /**
- * Every list shows the client's short name, for every role (owner, 2026-12-22, replacing the
- * 2026-12-20 rule that kept full names for Accounts). Bills and quotation documents still print
- * the full name. Orders store the full name, so the short one is looked up.
+ * The full client name is shown only in Quotations and to Accounts (owner, 2026-12-25); every
+ * other page shows the short name, without the full one even on hover. A client with no short
+ * name keeps its full one; the Master Library lists those. Orders store the full name, so the
+ * short one is looked up.
  */
 export function useClientShortNames() {
   return useQuery({
@@ -15,23 +17,21 @@ export function useClientShortNames() {
   });
 }
 
-/** The short name for a full client name, or the full name when it has none. */
+/** Pages that show clients in full: the accountant's own, and quotations. */
+const FULL_NAME_PAGES = /^\/accountant\/|\/quotations(\/|$)/;
+
+/** What to call a client on this page: the short name, or the full one where that is shown. */
 export function useShortClient() {
   const { data } = useClientShortNames();
+  const inFull = useRouterState({ select: (s) => FULL_NAME_PAGES.test(s.location.pathname) });
   return (name: string | null | undefined) => {
     const full = (name ?? "").trim();
-    return (full && data?.[full.toLowerCase()]) || full;
+    return (!inFull && full && data?.[full.toLowerCase()]) || full;
   };
 }
 
-/** A client's short name, with the full name on hover. */
+/** A client's name as this page shows it. */
 export function ClientName({ name, className }: { name: string | null | undefined; className?: string }) {
   const short = useShortClient();
-  const full = (name ?? "").trim();
-  const shown = short(full);
-  return (
-    <span className={className} title={shown !== full ? full : undefined}>
-      {shown}
-    </span>
-  );
+  return <span className={className}>{short(name)}</span>;
 }

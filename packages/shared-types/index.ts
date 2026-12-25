@@ -163,7 +163,9 @@ export interface Invoice {
   id: number;
   order_id: number;
   invoice_no: string;
+  /** Before tax. */
   bill_amount: number;
+  tax_amount?: number;
   billing_date?: string | null;
   billing_completed_at?: string | null;
   amount_received?: number | null;

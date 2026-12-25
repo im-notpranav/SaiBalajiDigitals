@@ -213,7 +213,7 @@ export const setStorePrinting = (orderId: number, storeId: number, noPrinting: b
 
 export async function createInvoice(
   orderId: number,
-  data: { invoice_no: string; bill_amount: number; billing_date: string; store_ids: number[] }
+  data: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: string; store_ids: number[] }
 ) {
   return apiFetch<Invoice & { covered_total: number }>(`/orders/${orderId}/invoices`, { method: "POST", data });
 }
@@ -233,7 +233,7 @@ export async function recordInvoicePayment(
 export async function editInvoiceBilling(
   orderId: number,
   invoiceId: number,
-  data: { invoice_no?: string; bill_amount?: number; billing_date?: string; store_ids?: number[] }
+  data: { invoice_no?: string; bill_amount?: number; tax_amount?: number; billing_date?: string; store_ids?: number[] }
 ) {
   return apiFetch<Invoice>(`/orders/${orderId}/invoices/${invoiceId}/billing`, { method: "PATCH", data });
 }

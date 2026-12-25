@@ -268,3 +268,6 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER order_item_media_parts
   AFTER INSERT OR UPDATE OF media ON "OrderItem"
   FOR EACH ROW EXECUTE FUNCTION order_item_media_parts();
+
+-- 20270106000000_day_sheets_bill_tax
+ALTER TABLE "Invoice" ADD CONSTRAINT "Invoice_tax_check" CHECK ("tax_amount" >= 0);

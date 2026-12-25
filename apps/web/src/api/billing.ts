@@ -8,7 +8,10 @@ import { apiFetch } from "./client";
 /** What an order is worth and where its bills stand, as GET /orders/:id returns it. */
 export interface BillingFigures {
   value: number;
+  /** Before tax, like the value. */
   billed: number;
+  /** Tax on the bills, received on top of the value. */
+  tax: number;
   received: number;
   left_to_bill: number;
   outstanding: number;

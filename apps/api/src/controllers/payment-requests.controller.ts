@@ -129,7 +129,7 @@ const requestInclude = {
 type RequestRow = Prisma.PaymentRequestGetPayload<{ include: typeof requestInclude }>;
 
 const eligibilityInclude = {
-  items: { select: { production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
+  items: { select: { production_completed: true, order_store_id: true, machine_id: true, machine: { select: { no_production: true } }, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
   stores: { select: { id: true, no_printing: true, invoice_id: true } },
   invoices: { select: { id: true } },
 } satisfies Prisma.OrderInclude;
@@ -1427,7 +1427,8 @@ export const dashboard = async (req: Request, res: Response) => {
     const now = new Date();
     const { thisMonth, lastMonth } = istMonthStarts(now);
 
-    const [open, paidThis, paidLast, askedThis, byCategory] = await Promise.all([
+    const fy = req.fy;
+    const [open, paidThis, paidLast, askedThis, byCategory, rejected] = await Promise.all([
       prisma.paymentRequest.findMany({
         where: { status: { in: WAITING } },
         select: {
@@ -1449,6 +1450,7 @@ export const dashboard = async (req: Request, res: Response) => {
       prisma.paymentRequest.aggregate({ where: { paid_at: { gte: lastMonth, lt: thisMonth } }, _sum: { paid_amount: true }, _count: { _all: true } }),
       prisma.paymentRequest.aggregate({ where: { created_at: { gte: thisMonth }, status: { not: "CANCELLED" } }, _sum: { amount: true }, _count: { _all: true } }),
       prisma.paymentRequest.groupBy({ by: ["category"], where: { paid_at: { gte: thisMonth } }, _sum: { paid_amount: true }, _count: { _all: true } }),
+      prisma.paymentRequest.aggregate({ where: { status: "REJECTED", ...(fy ? { created_at: { gte: fy.start, lt: fy.end } } : {}) }, _sum: { amount: true }, _count: { _all: true } }),
     ]);
 
     const stages = Object.fromEntries(
@@ -1488,6 +1490,7 @@ export const dashboard = async (req: Request, res: Response) => {
       stages,
       waiting_on_you: { owner: mine, ...waitingOnYou },
       overdue: { total: overdueItems.length, by_kind: byKind, items: overdueItems.slice(0, 100) },
+      rejected: { amount: Number(rejected._sum.amount ?? 0), count: rejected._count._all },
       bills_missing: billsMissing,
       money: {
         paid_this_month: { amount: Number(paidThis._sum.paid_amount ?? 0), count: paidThis._count._all },

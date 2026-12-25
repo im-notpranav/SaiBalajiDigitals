@@ -93,6 +93,7 @@ const STATUS_STYLE: Record<string, string> = {
  * show under "CSM changes", with an Undo on each.
  */
 export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
+  const short = useShortClient();
   const qc = useQueryClient();
   // A notification opens the page on one client's card, or on what waits for approval.
   const search = useSearch({ strict: false }) as { client?: unknown; view?: unknown };
@@ -381,7 +382,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
                             onClick={() => {
                               if (
                                 window.confirm(
-                                  `Remove ${r.media.name} at ${r.client.name} (${inr(r.rate)})? Lines already priced keep their rate.`,
+                                  `Remove ${r.media.name} at ${short(r.client.name)} (${inr(r.rate)})? Lines already priced keep their rate.`,
                                 )
                               )
                                 remove.mutate(r.id);
@@ -431,6 +432,7 @@ function RateDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const short = useShortClient();
   const [client, setClient] = useState(rate?.client.name ?? initialClient);
   const [media, setMedia] = useState(rate?.media.name ?? "");
   const [value, setValue] = useState(rate ? String(rate.rate) : "");
@@ -481,7 +483,7 @@ function RateDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {rate ? `Edit ${rate.media.name} at ${rate.client.name}` : "Add a rate"}
+            {rate ? `Edit ${rate.media.name} at ${short(rate.client.name)}` : "Add a rate"}
           </DialogTitle>
           <DialogDescription>
             {isAdmin
@@ -597,8 +599,8 @@ function RateClientPicker({
     queryFn: fetchRateCardClients,
     staleTime: 60_000,
   });
-  const clients = data?.clients ?? [];
   const short = useShortClient();
+  const clients = [...(data?.clients ?? [])].sort((a, b) => short(a.name).localeCompare(short(b.name), "en", { sensitivity: "base", numeric: true }));
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

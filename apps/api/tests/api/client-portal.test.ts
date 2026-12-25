@@ -100,33 +100,58 @@ describe("client dashboard", () => {
 });
 
 describe("Recce tasks from Excel", () => {
+  const HEAD = ["S.No", "Store Name", "Area Name", "Manager Name", "Contact Number", "Location Details", "Paster Name", "Remarks"];
   const sheet = (rows: unknown[][]) => {
     const wb = xlsx.utils.book_new();
-    xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([["Client", "Store Name", "Area", "Address", "Manager Name", "Manager Phone", "Paster", "Notes"], ...rows]), "T");
+    xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([HEAD, ...rows]), "T");
     return xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
   };
-  const upload = (u: U, buf: Buffer) => as(u).post("/api/recces/import-tasks").set("Content-Type", "application/octet-stream").send(buf);
+  let clientId: number;
+  beforeAll(async () => {
+    clientId = (await prisma.client.findFirstOrThrow({ where: { name: { equals: "Test client", mode: "insensitive" } } })).id;
+  });
+  const preview = (u: U, buf: Buffer) => as(u).post(`/api/recces/tasks/preview?client_id=${clientId}`).set("Content-Type", "application/octet-stream").send(buf);
+  const assign = (u: U, rows: unknown[]) => as(u).post("/api/recces/tasks/assign").send({ client_id: clientId, rows });
 
-  it("refuses the whole sheet when a row is wrong", async () => {
-    const res = await upload(admin, sheet([
-      ["Test client", "Store A", "Warangal", "", "", "", paster.username, ""],
-      ["Test client", "Store B", uniq("Nowhere "), "", "", "", paster.username, ""],
+  it("reads the sheet back with what it could not match, and makes nothing", async () => {
+    const before = await prisma.recce.count();
+    const place = uniq("Nowhere ");
+    const res = await preview(admin, sheet([
+      [1, "Store A", "warangal", "Ravi", "98765 43210", "Main Road", paster.name.toLowerCase(), "Front board"],
+      [2, "", place, "", "", "", "Nobody Here", ""],
+      [3],
     ]));
-    expect(res.status).toBe(400);
-    expect(res.body.problems.join(" ")).toMatch(/Row 3/);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.rows).toHaveLength(2);
+    expect(res.body.rows[0]).toMatchObject({ row: 2, store_name: "Store A", area_name: "Warangal", manager_name: "Ravi", manager_phone: "9876543210", address: "Main Road", paster_id: paster.id, notes: "Front board" });
+    expect(res.body.rows[1]).toMatchObject({ row: 3, store_name: "", area_name: place, paster: "Nobody Here", paster_id: null });
+    expect(await prisma.recce.count()).toBe(before);
   });
 
-  it("makes a draft Recce on the Paster's list for each row", async () => {
+  it("assigns nothing while a row is wrong, then gives the corrected rows to the paster", async () => {
     const store = uniq("Store ");
-    const res = await upload(admin, sheet([["test CLIENT", store, "warangal", "Main Road", "Ravi", "98765 43210", paster.username.toLowerCase(), "Front board"]]));
+    const good = { store_name: store, area_name: "Warangal", address: "Main Road", manager_name: "Ravi", manager_phone: "9876543210", paster_id: paster.id, notes: "Front board" };
+    const refused = await assign(admin, [good, { ...good, store_name: "", area_name: uniq("Nowhere "), paster_id: null }]);
+    expect(refused.status).toBe(400);
+    expect(refused.body.problems.map((p: { row: number; field: string }) => [p.row, p.field])).toEqual([[1, "store_name"], [1, "area_name"], [1, "paster_id"]]);
+    expect(await prisma.recce.count({ where: { store_name: store } })).toBe(0);
+
+    const res = await assign(admin, [good]);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.created).toBe(1);
     const list = await as(paster).get("/api/recces").query({ status: "DRAFT" });
     const row = list.body.recces.find((r: { store_name: string }) => r.store_name === store);
-    expect(row).toMatchObject({ area_name: "Warangal", client_name: "Test client" });
+    expect(row).toMatchObject({ area_name: "Warangal", manager_name: "Ravi", manager_phone: "9876543210", address: "Main Road", notes: "Front board" });
+    // Whoever gave it out can follow it until it is submitted; another CSM cannot.
+    const given = async (u: U) => (await as(u).get("/api/recces").query({ assigned: "1" })).body.recces.map((r: { id: number }) => r.id);
+    expect(await given(admin)).toContain(row.id);
+    expect(await given(await makeUser("CSM"))).not.toContain(row.id);
+    const open = await as(paster).get(`/api/recces/${row.id}`);
+    expect(open.body).toMatchObject({ assigned_by: admin.name, manager_phone: "9876543210", can_edit: true });
   });
 
   it("is refused to a Paster", async () => {
-    expect((await upload(paster, sheet([]))).status).toBe(403);
+    expect((await preview(paster, sheet([]))).status).toBe(403);
+    expect((await assign(paster, [])).status).toBe(403);
   });
 });

@@ -1,5 +1,6 @@
 // Config import must come first — it loads dotenv and validates required env vars.
 import { CLIENT_URL, NODE_ENV } from "./utils/config";
+import { shortClientMessages } from "./middlewares/short-client-messages";
 
 import express from "express";
 import compression from "compression";
@@ -47,6 +48,8 @@ app.use(cookieParser());
 // a third more as text), so only signed-in people may send a body that large, and only there.
 app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "1mb" }));
+// Refusals name clients as the pages do: by short name (owner, 2026-12-25).
+app.use("/api", shortClientMessages);
 
 // AskEva's delivery reports arrive in bursts from a few addresses, so the webhook sits ahead
 // of the per-IP limiter. It needs no login; a shared secret guards it instead.

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, type Fy } from "../utils/fy";
 import { FinanceConflict, lockFinance } from "../utils/finance-guard";
-import { authorisedRoom, billingFigures, EPSILON, installedValue } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, billTotal, EPSILON, installedValue } from "../utils/order-billing";
 import { orderMoney } from "../utils/order-payments";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { businessDaysBetween } from "../utils/order-stage";
@@ -64,7 +64,7 @@ const MONEY_SELECT = {
   billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] as BillRequestStatus[] } }, select: { id: true }, take: 1 },
   items: { select: { id: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
   adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true, order_store_id: true } },
-  invoices: { select: { bill_amount: true, amount_received: true } },
+  invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
   payments: { select: { amount: true, paid_on: true } },
   stores: { select: { id: true, store_name: true, installed_at: true } },
 } satisfies Prisma.OrderSelect;
@@ -143,8 +143,8 @@ async function paymentPicture(orderId: number) {
     stores: o.stores,
     figures: { ...billingFigures(o), installed_value: installedValue(o) },
     bills: o.invoices.map((i) => ({
-      id: i.id, invoice_no: i.invoice_no, bill_amount: Number(i.bill_amount), billing_date: i.billing_date, is_cash: i.is_cash,
-      received: Number(i.amount_received ?? 0), due: round2(Math.max(0, Number(i.bill_amount) - Number(i.amount_received ?? 0))),
+      id: i.id, invoice_no: i.invoice_no, bill_amount: Number(i.bill_amount), tax_amount: Number(i.tax_amount), total: billTotal(i), billing_date: i.billing_date, is_cash: i.is_cash,
+      received: Number(i.amount_received ?? 0), due: round2(Math.max(0, billTotal(i) - Number(i.amount_received ?? 0))),
     })),
     payments: o.payments.map((p) => ({
       id: p.id, amount: Number(p.amount), paid_on: p.paid_on, method: p.method, reference: p.reference, note: p.note,
@@ -199,8 +199,8 @@ export const recordOrderPayment = async (req: Request, res: Response) => {
         throw new HttpError(409, "A payment was just recorded on this order. Check it before adding another.");
       if (p.amount > f.short + EPSILON)
         throw new HttpError(400, f.short < EPSILON
-          ? `The order's ${inr(f.value)} is already received in full.`
-          : `Only ${inr(f.short)} of the order's ${inr(f.value)} is still to be received.`);
+          ? `The order's ${inr(round2(f.value + f.tax))} is already received in full.`
+          : `Only ${inr(f.short)} of the order's ${inr(round2(f.value + f.tax))} is still to be received${f.tax ? ", tax included" : ""}.`);
       await setActor(tx, user.id);
       await tx.orderPayment.create({
         data: { order_id: id, amount: p.amount, paid_on: p.paid_on, method: p.method ?? null, reference: p.reference || null, note: p.note || null, recorded_by: user.id },
@@ -253,7 +253,7 @@ export const moveOrderPayment = async (req: Request, res: Response) => {
       if (!from || !to || from.id === to.id) throw new HttpError(400, "Pick two different bills of this order.");
       if (m.amount > Number(from.amount_received ?? 0) + EPSILON)
         throw new HttpError(400, `Bill ${from.invoice_no} has only ${inr(Number(from.amount_received ?? 0))} on it.`);
-      const room = round2(Number(to.bill_amount) - Number(to.amount_received ?? 0));
+      const room = round2(billTotal(to) - Number(to.amount_received ?? 0));
       if (m.amount > room + EPSILON) throw new HttpError(400, `Bill ${to.invoice_no} has only ${inr(Math.max(0, room))} left to pay.`);
       await setActor(tx, user.id);
       await setReceived(tx, from.id, Number(from.amount_received) - m.amount, user.id);
@@ -327,7 +327,7 @@ const requestInclude = {
       items: true,
       adjustments: { where: { status: "Approved" as const } },
       stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
-      invoices: { select: { id: true, bill_amount: true, amount_received: true } },
+      invoices: { select: { id: true, bill_amount: true, tax_amount: true, amount_received: true } },
     },
   },
   csm: { select: { id: true, name: true } },
@@ -342,7 +342,7 @@ function requestOut(r: RequestRow) {
     id: r.id, status: r.status, order_id: order.id, order_no: order.order_no, client_name: order.client_name,
     csm_id: r.csm_id, csm_name: r.csm?.name ?? order.creator_name, asked_by: r.asker?.name ?? null, asked_note: r.asked_note,
     created_at: r.created_at, decided_at: r.decided_at, return_reason: r.return_reason,
-    invoice_no: r.invoice_no, bill_amount: r.bill_amount == null ? null : Number(r.bill_amount), billing_date: r.billing_date, store_ids: r.store_ids,
+    invoice_no: r.invoice_no, bill_amount: r.bill_amount == null ? null : Number(r.bill_amount), tax_amount: r.tax_amount == null ? null : Number(r.tax_amount), billing_date: r.billing_date, store_ids: r.store_ids,
     file_name: r.file_name, file_size: r.file_size, invoice: r.invoice,
     days_waiting: businessDaysBetween(r.created_at, r.decided_at ?? new Date()),
     order_value: billingFigures(order).value,
@@ -526,6 +526,8 @@ export const getBillFile = async (req: Request, res: Response) => {
 const billBody = z.object({
   invoice_no: z.string().trim().min(1, "Enter the bill number.").max(50),
   bill_amount: money,
+  /** In rupees; the client pays the amount and the tax (owner, 2026-12-25). */
+  tax_amount: z.coerce.number({ invalid_type_error: "Enter the tax, or 0." }).finite().min(0, "The tax cannot be below zero.").max(99_999_999).multipleOf(0.01, "Use at most two decimals.").default(0),
   billing_date: z.coerce.date({ invalid_type_error: "Pick the bill date." }).refine((d) => d.getTime() <= Date.now() + 86_400_000, "The bill date cannot be in the future."),
   store_ids: z.array(z.number().int().positive()).max(500).default([]),
 });
@@ -547,7 +549,7 @@ export const makeRequestedBill = async (req: Request, res: Response) => {
     });
     // The order's CSM hears from raiseBill; a backup who asked instead is told here.
     if (r.asked_by && r.asked_by !== r.order.created_by && r.asked_by !== user.id)
-      await notifyUser(r.asked_by, `Invoice ${b.invoice_no} raised on ${r.order.order_no}`, `Billed ${inr(b.bill_amount)}.`, "success", r.order_id).catch(() => {});
+      await notifyUser(r.asked_by, `Invoice ${b.invoice_no} raised on ${r.order.order_no}`, `Billed ${inr(round2(b.bill_amount + b.tax_amount))}${b.tax_amount ? ` with ${inr(b.tax_amount)} tax` : ""}.`, "success", r.order_id).catch(() => {});
     return res.status(201).json(serializeDecimals(invoice));
   } catch (err) {
     const refused = billRefusal(err);

@@ -5,7 +5,7 @@ import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
-import { billingFigures, authorisedRoom, systemBills } from "../utils/order-billing";
+import { billingFigures, billTotal, authorisedRoom, systemBills } from "../utils/order-billing";
 import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
@@ -585,7 +585,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       accountsExtras(now, req.fy),
       collectedBetween(monthStart, new Date(now.getTime() + 86_400_000)),
       collectedBetween(lastMonthStart, monthStart),
-      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, order: { select: { client_name: true } } } }),
+      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, tax_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, order: { select: { client_name: true } } } }),
       prisma.client.findMany({ select: { name: true, credit_days: true } }),
     ]);
     const cash = new Set(cashClients.map((c) => c.name.toLowerCase()));
@@ -644,7 +644,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const creditOf = new Map(credit.map((c) => [c.name.toLowerCase(), c.credit_days]));
     const ageing = { not_due: 0, d30: 0, d60: 0, over60: 0 };
     for (const i of unpaid) {
-      const due = Number(i.bill_amount ?? 0) - Number(i.amount_received ?? 0);
+      const due = billTotal(i) - Number(i.amount_received ?? 0);
       if (due < 0.005) continue;
       const days = i.is_cash ? 0 : (creditOf.get(i.order.client_name.toLowerCase()) ?? 30);
       const late = Math.floor((now.getTime() + IST_OFFSET_MS) / 86_400_000) - Math.floor(((i.billing_date ?? i.created_at).getTime() + IST_OFFSET_MS) / 86_400_000) - days;
@@ -716,7 +716,7 @@ async function adminWaitingData() {
     prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
     prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
     prisma.closeRequest.count({ where: { status: "Requested" } }),
-    prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true } }),
+    prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true, tax_amount: true } }),
     collectedBetween(monthStart, new Date(Date.now() + 86_400_000)),
     overdueBills(),
     prisma.masterNameRequest.count({ where: { status: "PENDING" } }),
@@ -745,7 +745,7 @@ async function adminWaitingData() {
       { key: "locations", label: "Locations to confirm", count: locations, to: "/admin/master-library?tab=locations" },
     ],
     money: {
-      billed_month: round(Number(billed._sum.bill_amount ?? 0)),
+      billed_month: round(billTotal({ bill_amount: billed._sum.bill_amount, tax_amount: billed._sum.tax_amount })),
       collected_month: round(collected),
       overdue_count: overdue.length,
       overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),

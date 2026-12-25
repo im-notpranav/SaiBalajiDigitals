@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -171,6 +171,7 @@ function CardReview({
   isAdmin: boolean;
   onDone: () => void;
 }) {
+  const short = useShortClient();
   const qc = useQueryClient();
   const [ticked, setTicked] = useState<Set<number>>(() => new Set(card.rates.map((r) => r.id)));
   const [edits, setEdits] = useState<Record<number, string>>({});
@@ -200,7 +201,7 @@ function CardReview({
         note: note.trim() || null,
       }),
     onSuccess: (r) => {
-      toast.success(`${card.client.name}: card approved`, {
+      toast.success(`${short(card.client.name)}: card approved`, {
         description: `${r.approved} rate${r.approved === 1 ? "" : "s"} live${r.left_out ? `, ${r.left_out} left out` : ""}. ${byNames(card) || "The CSM"} has been told.`,
       });
       after();
@@ -223,7 +224,7 @@ function CardReview({
       // a phone and a laptop alike. overflow-clip keeps the rounded corners without making the
       // card a scroll box, which would stop the buttons sticking.
       className="surface-panel scroll-mt-28 overflow-clip p-0"
-      aria-label={`${card.client.name} rate card`}
+      aria-label={`${short(card.client.name)} rate card`}
     >
       <header className="border-b px-4 py-3">
         <p className="text-base font-semibold"><ClientName name={card.client.name} /></p>
@@ -407,11 +408,12 @@ function RejectCardDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const short = useShortClient();
   const [note, setNote] = useState("");
   const reject = useMutation({
     mutationFn: () => rejectWaitingCard(card.client.id, note.trim()),
     onSuccess: () => {
-      toast.success(`${card.client.name}: card rejected`, {
+      toast.success(`${short(card.client.name)}: card rejected`, {
         description: `${byNames(card) || "The CSM"} has been told.`,
       });
       onClose();
@@ -423,7 +425,7 @@ function RejectCardDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Reject {card.client.name}&rsquo;s card</DialogTitle>
+          <DialogTitle>Reject <ClientName name={card.client.name} />&rsquo;s card</DialogTitle>
           <DialogDescription>
             All {card.rates.length} rates waiting are rejected.
             {card.replaces_live ? " The live card stays as it is." : ""}
@@ -464,6 +466,7 @@ function RejectCardDialog({
 
 /** The admin's view of CSMs' rate changes that went live without approval, with Undo. */
 export function LiveChanges({ client, onDone }: { client: string; onDone: () => void }) {
+  const short = useShortClient();
   const [days, setDays] = useState(7);
   const qc = useQueryClient();
   const { data, isLoading, error, refetch } = useQuery({
@@ -491,7 +494,7 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
     mutationFn: (r: LiveChange) => undoLiveChange(r.id),
     onSuccess: (_d, r) => {
       toast.success("Change undone", {
-        description: `${r.media} at ${r.client.name}: the rate before it applies again. ${r.by ?? "The CSM"} has been told.`,
+        description: `${r.media} at ${short(r.client.name)}: the rate before it applies again. ${r.by ?? "The CSM"} has been told.`,
       });
       qc.invalidateQueries({ queryKey: ["rate-card-changes"] });
       onDone();
@@ -609,7 +612,7 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
                               : "The line item has no rate again.";
                           if (
                             window.confirm(
-                              `Undo ${r.media} at ${r.client.name} (${inr(r.rate)})? ${back}`,
+                              `Undo ${r.media} at ${short(r.client.name)} (${inr(r.rate)})? ${back}`,
                             )
                           )
                             undo.mutate(r);

@@ -3,6 +3,7 @@ import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { CsmCodeSuffix } from "@/components/orders/CsmTag";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -27,7 +28,7 @@ import { ChangeRequestsPanel } from "./RequestChange";
 import { OrderBillAsk, OrderBills } from "@/components/billing/BillRequests";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { Link } from "@tanstack/react-router";
-import { StoreCards } from "./StoreCards";
+import { inProduction, StoreCards } from "./StoreCards";
 import { OrderViewToggle, SimpleOrder, storeNo } from "./SimpleOrder";
 import { Size } from "@/components/common/Size";
 import { useOrderView } from "@/lib/use-order-view";
@@ -71,6 +72,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
    */
   const canInstall =
     order.status === "Active" && (isAdmin || userRole === "OPERATION_MANAGER" || (userRole === "CSM" && isCreator));
+  /** The CSM and an admin may install work that is still being made; it is closed as finished (owner, 2026-12-25). */
+  const canInstallUnmade = canInstall && userRole !== "OPERATION_MANAGER";
+  const [unmade, setUnmade] = useState<{ what: string; run: (yes: boolean) => void } | null>(null);
+  /** Asks first when the work is still in production. */
+  const confirmUnmade = (what: string | null) =>
+    what === null ? Promise.resolve(true) : new Promise<boolean>((resolve) => setUnmade({ what, run: (yes) => { setUnmade(null); resolve(yes); } }));
+  const lineInProduction = (i: OrderItem) => !i.installed_at && !i.production_completed && (i.assignments?.length ?? 0) > 0 && !storeOf(i)?.no_printing;
   /** The CSM sends an installation back, with a reason, until the store is on a bill. */
   const canSendBack = order.status !== "Completed" && (isAdmin || (userRole === "CSM" && isCreator));
   const [sendBack, setSendBack] = useState<{ storeId: number; label: string; itemId?: number } | null>(null);
@@ -123,6 +131,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   /** Every ticked store at once (owner, 2026-12-22). Resolves true when any was marked. */
   const handleInstallStores = async (ids: number[]) => {
+    const open = (order.stores ?? []).filter((s: OrderStore) => ids.includes(s.id) && inProduction(s));
+    if (!(await confirmUnmade(open.length ? open.map((s: OrderStore) => s.store_name).join(", ") : null))) return false;
     setIsSubmitting(true);
     try {
       const { installed, skipped } = await markStoresInstalled(order.id, ids);
@@ -141,6 +151,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   };
 
   const handleInstallLine = async (item: OrderItem) => {
+    if (!(await confirmUnmade(lineInProduction(item) ? `Line ${item.s_no} (${item.media})` : null))) return;
     setIsSubmitting(true);
     try {
       const res = await markLineInstalled(order.id, item.id!);
@@ -340,7 +351,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       ) : (
         canInstall &&
         store &&
-        !store.installed_at && (
+        !store.installed_at &&
+        (canInstallUnmade || !lineInProduction(item)) && (
           <Button
             size="sm"
             variant="outline"
@@ -717,6 +729,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         </div>
       </motion.section>
 
+      {/* Near the top, so a bill is found without looking for it (owner, 2026-12-25). */}
+      {hasFinancials && (userRole === "CSM" || isAdmin || userRole === "ACCOUNTS") && <OrderBills order={order} />}
+
       <motion.section
         initial={false}
         animate={{ opacity: 1, y: 0 }}
@@ -745,6 +760,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             viewToggle={<OrderViewToggle value={view} onChange={setView} />}
             stores={stores}
             canInstall={canInstall}
+            canInstallUnmade={canInstallUnmade}
             busy={isSubmitting}
             showMoney={hasFinancials}
             onInstall={handleInstallStores}
@@ -789,6 +805,21 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         )}
       </motion.section>
 
+      <AlertDialog open={!!unmade} onOpenChange={(o) => { if (!o) unmade?.run(false); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Still in production. Mark installed?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {unmade?.what} is not finished by the operator yet. Marking it installed closes that work as finished, and the order's history records it.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => unmade?.run(true)}>Mark installed</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <SendBackDialog
         target={sendBack?.label ?? null}
         isSubmitting={isSubmitting}
@@ -797,7 +828,6 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       />
 
       {(userRole === "CSM" || isAdmin) && <OrderBillAsk order={order} />}
-      {hasFinancials && (userRole === "CSM" || isAdmin || userRole === "ACCOUNTS") && <OrderBills order={order} />}
       {hasFinancials && <OrderBillingPanel order={order} userRole={userRole} />}
 
       {related}

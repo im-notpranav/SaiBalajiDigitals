@@ -31,7 +31,7 @@ import {
 import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey } from "../utils/master-names";
 import { notifyNameRequested, notifyUser } from "../services/notifications.service";
-import { type TaskRow, readTasks, tasksTemplate } from "../services/recce/tasks-excel";
+import { MAX_TASK_ROWS, readTasks, tasksTemplate } from "../services/recce/tasks-excel";
 import { quotableClients } from "../utils/quotation";
 import { mergedPdf, mergedPptx, recceWorkbook } from "../services/recce/export";
 import { AddressLookupOff, findAddress, placeDetails, searchPlaces } from "../services/recce/geocode";
@@ -55,6 +55,7 @@ const serverError = (res: Response, where: string, err: unknown) => {
 
 const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
+  assigner: { select: { name: true } },
   client: { select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true, phone: true } } } },
   order: { select: { id: true, order_no: true } },
   works: { orderBy: { seq: "asc" as const } },
@@ -121,6 +122,8 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     notes: r.notes,
     order: r.order,
     creator: { id: r.creator.id, name: r.creator.name },
+    /** The CSM or Admin who gave it out; null when the paster started it. */
+    assigned_by: r.assigner?.name ?? null,
     created_at: r.created_at,
     submitted_at: r.submitted_at,
     purged_at: r.purged_at,
@@ -250,6 +253,8 @@ const listQuery = z.object({
   status: z.enum(["DRAFT", "SUBMITTED"]).optional(),
   /** "available": the PDF and PPT can still be made; "cleared": photos gone after 60 days. */
   files: z.enum(["available", "cleared"]).optional(),
+  /** Recces given to a Paster or Helper from the office and not submitted yet. */
+  assigned: z.literal("1").optional(),
   q: z.string().trim().max(100).optional(),
   client_id: z.coerce.number().int().positive().optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -265,7 +270,11 @@ export async function listRecces(req: Request, res: Response) {
   try {
     const a = actor(req);
     const office = a.role === "ADMIN" || a.role === "CSM";
-    const and: Prisma.RecceWhereInput[] = [recceScope(a)];
+    // A CSM sees what they gave out themselves, though the Paster's own drafts stay hidden.
+    const and: Prisma.RecceWhereInput[] =
+      q.assigned && office
+        ? [{ status: "DRAFT", assigned_by: a.role === "CSM" ? a.id : { not: null } }]
+        : [recceScope(a)];
     if (q.status) and.push({ status: q.status });
     if (q.client_id) and.push({ client_id: q.client_id });
     if (q.files === "available") and.push({ status: "SUBMITTED", purged_at: null });
@@ -319,6 +328,12 @@ export async function listRecces(req: Request, res: Response) {
         client_label: clientLabel(r.client_name, r.client?.short_name),
         store_name: r.store_name,
         area_name: r.area_name,
+        address: r.address,
+        manager_name: r.manager_name,
+        manager_phone: r.manager_phone,
+        lat: r.lat,
+        lng: r.lng,
+        notes: r.notes,
         creator: r.creator,
         order: r.order,
         created_at: r.created_at,
@@ -360,6 +375,8 @@ const optText = (max: number) =>
     .nullish()
     .transform((v) => (v ? v : null));
 
+const PHONE_RE = /^[+\d][\d\s-]{5,18}$/;
+
 const headerBody = z
   .object({
     client_id: z.number().int().positive().nullable(),
@@ -367,7 +384,7 @@ const headerBody = z
     area_name: z.string().trim().max(80),
     address: optText(300),
     manager_name: optText(80),
-    manager_phone: optText(20).refine((v) => !v || /^[+\d][\d\s-]{5,18}$/.test(v), "Enter a valid phone number."),
+    manager_phone: optText(20).refine((v) => !v || PHONE_RE.test(v), "Enter a valid phone number."),
     lat: z.number().min(-90).max(90).nullable(),
     lng: z.number().min(-180).max(180).nullable(),
     accuracy_m: z.number().min(0).max(100_000).nullable(),
@@ -868,67 +885,149 @@ export function tasksTemplateFile(_req: Request, res: Response) {
   res.send(tasksTemplate());
 }
 
+/** Those a recce can be given to: active Pasters and Helpers (a Helper since 2026-12-20). */
+const surveyors = () =>
+  prisma.user.findMany({
+    where: { is_active: true, deleted_at: null, OR: [{ role: { in: ["PASTER", "HELPER"] } }, { extra_roles: { hasSome: ["PASTER", "HELPER"] } }] },
+    select: { id: true, name: true, username: true, emp_code: true },
+    orderBy: { name: "asc" },
+  });
+const activeAreas = () => prisma.area.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } });
+const findArea = (areas: { name: string }[], name: string) =>
+  areas.find((a) => lowerKey(a.name) === lowerKey(name)) ?? areas.find((a) => nameKey(a.name) === nameKey(name));
+
+/** What the upload screen picks from: the CSM's clients A to Z, the areas and the people. */
+export async function taskOptions(req: Request, res: Response) {
+  try {
+    const [clients, areas, people] = await Promise.all([
+      prisma.client.findMany({ where: quotableClients(actor(req)), select: { id: true, name: true, short_name: true } }),
+      activeAreas(),
+      surveyors(),
+    ]);
+    res.json({
+      clients: clients
+        .map((c) => ({ id: c.id, label: clientLabel(c.name, c.short_name) }))
+        .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true })),
+      areas: areas.map((a) => a.name),
+      people: people.map((p) => ({ id: p.id, name: p.name, username: p.username })),
+    });
+  } catch (err) {
+    serverError(res, "task options", err);
+  }
+}
+
 /**
- * The Admin or a CSM uploads stores to survey (2026-12-16). Every row must be right before any is
- * made: the client one they look after, the area from Locations, the Paster an active one. Each
- * row becomes a draft Recce owned by that Paster, who finds it on their dashboard and Recce list.
+ * Reads the uploaded sheet for the client picked first (owner, 2026-12-25). Nothing is made: the
+ * rows go back with the area and the person matched where they can be, so that the CSM corrects
+ * the rest on the screen before assigning.
  */
-export async function importTasks(req: Request, res: Response) {
+export async function previewTasks(req: Request, res: Response) {
   const buf = req.body as Buffer;
   if (!Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "Choose the Excel file.");
+  const clientId = idOf(req.query.client_id);
+  if (!clientId) return fail(res, 400, "Pick the client first.");
   try {
-    const { rows, problems } = readTasks(buf);
-    if (!rows.length && !problems.length) return fail(res, 400, "The sheet has no rows to add.");
-    const me = actor(req);
-    const [clients, areas, pasters] = await Promise.all([
-      prisma.client.findMany({ where: quotableClients(me), select: { id: true, name: true, short_name: true } }),
-      prisma.area.findMany({ where: { is_active: true }, select: { name: true } }),
-      prisma.user.findMany({
-        // A Helper takes recce tasks as a Paster does (2026-12-20).
-        where: { is_active: true, deleted_at: null, OR: [{ role: { in: ["PASTER", "HELPER"] } }, { extra_roles: { hasSome: ["PASTER", "HELPER"] } }] },
-        select: { id: true, name: true, username: true, emp_code: true },
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: clientId }, quotableClients(actor(req))] }, select: { name: true, short_name: true } });
+    if (!client) return fail(res, 400, "Pick a client you look after.");
+    const { rows, problem } = readTasks(buf);
+    if (problem) return fail(res, 400, problem);
+    const other = rows.find((r) => r.client && ![client.name, client.short_name ?? ""].some((n) => n && lowerKey(n) === lowerKey(r.client)));
+    if (other) return fail(res, 400, `Row ${other.row} is for "${other.client}", not the client you picked. Upload one client at a time.`);
+    const [areas, people] = await Promise.all([activeAreas(), surveyors()]);
+    res.json({
+      rows: rows.map(({ client: _client, paster, ...r }) => {
+        const p = paster.toUpperCase();
+        const byLogin = people.filter((u) => u.username === p || (u.emp_code && u.emp_code.toUpperCase() === p));
+        const named = byLogin.length ? byLogin : people.filter((u) => lowerKey(u.name) === lowerKey(paster));
+        return {
+          ...r,
+          area_name: findArea(areas, r.area_name)?.name ?? r.area_name,
+          /** As written in the sheet, shown when nobody (or more than one person) matches it. */
+          paster,
+          paster_id: paster && named.length === 1 ? named[0].id : null,
+        };
       }),
+    });
+  } catch (err) {
+    serverError(res, "preview tasks", err);
+  }
+}
+
+const assignBody = z.object({
+  client_id: z.number().int().positive(),
+  rows: z
+    .array(
+      z.object({
+        store_name: z.string().trim().max(120),
+        area_name: z.string().trim().max(80),
+        address: optText(300),
+        manager_name: optText(80),
+        manager_phone: optText(20),
+        paster_id: z.number().int().positive().nullable(),
+        notes: optText(1000),
+      }),
+    )
+    .min(1, "There are no rows to assign.")
+    .max(MAX_TASK_ROWS, `Assign at most ${MAX_TASK_ROWS} rows at a time.`),
+});
+
+/**
+ * Gives the corrected rows out (owner, 2026-12-25). Every row must be right before any is made.
+ * Each becomes a draft Recce owned by its Paster or Helper, who finds it on their dashboard and
+ * Recce list with the manager, the phone number and the place already filled in.
+ */
+export async function assignTasks(req: Request, res: Response) {
+  const parsed = assignBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the rows.");
+  const { client_id, rows } = parsed.data;
+  try {
+    const [client, areas, people] = await Promise.all([
+      prisma.client.findFirst({ where: { AND: [{ id: client_id }, quotableClients(actor(req))] }, select: { id: true, name: true, short_name: true } }),
+      activeAreas(),
+      surveyors(),
     ]);
-    const made: { row: TaskRow; client: { id: number; name: string }; area: string; paster: { id: number; name: string } }[] = [];
-    for (const r of rows) {
-      const client = clients.find((c) => lowerKey(c.name) === lowerKey(r.client) || (c.short_name && lowerKey(c.short_name) === lowerKey(r.client)));
-      const area = areas.find((a) => lowerKey(a.name) === lowerKey(r.area_name) || nameKey(a.name) === nameKey(r.area_name));
-      const p = r.paster.toUpperCase();
-      const byLogin = pasters.filter((u) => u.username === p || (u.emp_code && u.emp_code.toUpperCase() === p));
-      const named = byLogin.length ? byLogin : pasters.filter((u) => lowerKey(u.name) === lowerKey(r.paster));
-      if (!client) problems.push(`Row ${r.row}: "${r.client}" is not a client you look after.`);
-      if (!area) problems.push(`Row ${r.row}: the area "${r.area_name}" is not in Locations.`);
-      if (named.length !== 1) problems.push(`Row ${r.row}: ${named.length ? `more than one Paster is called "${r.paster}". Use the username.` : `no active Paster "${r.paster}". Use their username or employee code.`}`);
-      if (client && area && named.length === 1) made.push({ row: r, client, area: area.name, paster: named[0] });
-    }
-    if (problems.length) return res.status(400).json({ message: problems[0], problems });
+    if (!client) return fail(res, 400, "Pick a client you look after.");
+    /** `row` counts from 0, as the rows were sent. */
+    const problems: { row: number; field: string; message: string }[] = [];
+    const made = rows.map((r, row) => {
+      const area = r.area_name ? findArea(areas, r.area_name) : undefined;
+      const person = people.find((p) => p.id === r.paster_id);
+      if (!r.store_name) problems.push({ row, field: "store_name", message: "Enter the store name." });
+      if (!area) problems.push({ row, field: "area_name", message: r.area_name ? `"${r.area_name}" is not in Locations.` : "Pick the area." });
+      if (r.manager_phone && !PHONE_RE.test(r.manager_phone)) problems.push({ row, field: "manager_phone", message: "Enter a valid phone number." });
+      if (!person) problems.push({ row, field: "paster_id", message: "Pick an active Paster or Helper." });
+      return { r, area: area?.name ?? "", person };
+    });
+    if (problems.length) return res.status(400).json({ message: `Row ${problems[0].row + 1}: ${problems[0].message}`, problems });
     const ids = await prisma.$transaction(
       made.map((m) =>
         prisma.recce.create({
           data: {
-            created_by: m.paster.id,
-            client_id: m.client.id,
-            client_name: m.client.name,
-            store_name: m.row.store_name,
+            created_by: m.person!.id,
+            assigned_by: req.user!.id,
+            client_id: client.id,
+            client_name: client.name,
+            store_name: m.r.store_name,
             area_name: m.area,
-            address: m.row.address || null,
-            manager_name: m.row.manager_name || null,
-            manager_phone: m.row.manager_phone || null,
-            notes: [m.row.notes, `Task uploaded by ${req.user!.name}.`].filter(Boolean).join("\n"),
+            address: m.r.address,
+            manager_name: m.r.manager_name,
+            manager_phone: m.r.manager_phone,
+            notes: m.r.notes,
           },
           select: { id: true },
         }),
       ),
     );
+    const label = clientLabel(client.name, client.short_name);
     await Promise.all(
       made.map((m, i) =>
-        notifyUser(m.paster.id, "New Recce to do", `${m.row.store_name}, ${m.area} for ${m.client.name}.`, "info", null, `/field/recce/${ids[i].id}`).catch(() => undefined),
+        notifyUser(m.person!.id, "New Recce to do", `${m.r.store_name}, ${m.area} for ${label}.`, "info", null, `/field/recce/${ids[i].id}`).catch(() => undefined),
       ),
     );
-    const perPaster = new Map<string, number>();
-    for (const m of made) perPaster.set(m.paster.name, (perPaster.get(m.paster.name) ?? 0) + 1);
-    res.status(201).json({ created: made.length, pasters: [...perPaster].map(([name, count]) => ({ name, count })) });
+    const perPerson = new Map<number, { name: string; count: number }>();
+    for (const m of made) perPerson.set(m.person!.id, { name: m.person!.name, count: (perPerson.get(m.person!.id)?.count ?? 0) + 1 });
+    res.status(201).json({ created: made.length, pasters: [...perPerson.values()] });
   } catch (err) {
-    serverError(res, "import tasks", err);
+    serverError(res, "assign tasks", err);
   }
 }

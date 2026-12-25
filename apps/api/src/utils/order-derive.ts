@@ -15,6 +15,8 @@ import type { OrderStatus } from "@prisma/client";
 import { computeTotals, isConfirmedLoss } from "./order-totals";
 import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 import { applyAdvance } from "./order-payments";
+import { billTotal } from "./order-billing";
+import { installOthers } from "./install";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
 const EPSILON = 0.005;
@@ -27,7 +29,7 @@ interface DerivableOrder {
   /** Whole-order Extra / Less Amounts; only Approved rows move the total. */
   adjustments?: any[];
   stores: { installed_at: Date | null; invoice_id: number | null }[];
-  invoices: { bill_amount: any; amount_received: any }[];
+  invoices: { bill_amount: any; tax_amount: any; amount_received: any }[];
 }
 
 /**
@@ -64,15 +66,15 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
     if (order.invoices.length === 0) return "Installed";
   }
 
-  // Every invoice settled in full, against the order's full billable value.
+  // Every invoice settled in full with its tax, against the order's full billable value.
   const allPaid = order.invoices.length > 0 &&
-    order.invoices.every((i) => eq(Number(i.amount_received ?? 0), Number(i.bill_amount ?? 0)));
+    order.invoices.every((i) => eq(Number(i.amount_received ?? 0), billTotal(i)));
   if (fullyBilled && allPaid) return "PaymentReceived";
 
   // Billed short, or someone has part-paid: either way it needs chasing.
   const anyPartPaid = order.invoices.some((i) => {
     const received = Number(i.amount_received ?? 0);
-    return received > 0 && !eq(received, Number(i.bill_amount ?? 0));
+    return received > 0 && !eq(received, billTotal(i));
   });
   if (!fullyBilled || anyPartPaid) return "Pending";
 
@@ -140,6 +142,7 @@ async function closeIfFree(tx: any, order: any): Promise<boolean> {
  * `app.current_user_id` so the audit trigger attributes the write.
  */
 export async function recomputeOrderStatus(tx: any, orderId: number): Promise<OrderStatus> {
+  await installOthers(tx, orderId);
   // Money already on the order pays its bills first, so the status below sees them paid.
   await applyAdvance(tx, orderId);
   const order = await tx.order.findUnique({

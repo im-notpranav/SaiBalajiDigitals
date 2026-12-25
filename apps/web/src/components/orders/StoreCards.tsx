@@ -28,12 +28,12 @@ const PAGE = 25;
 
 const itemsOf = (s: OrderStore): OrderItem[] => s.items ?? [];
 const madeOf = (s: OrderStore) => itemsOf(s).filter((i) => i.production_completed || i.installed_at).length;
-/** The server refuses a store with a line given to an operator and not finished. */
-const blocked = (s: OrderStore) => !s.no_printing && itemsOf(s).some((i) => !i.installed_at && (i.assignments?.length ?? 0) > 0 && !i.production_completed);
+/** A line given to an operator and not finished. Only the order's CSM and an admin may install it. */
+export const inProduction = (s: OrderStore) => !s.no_printing && itemsOf(s).some((i) => !i.installed_at && (i.assignments?.length ?? 0) > 0 && !i.production_completed);
 const stateOf = (s: OrderStore): State => {
   if (s.installed_at) return "INSTALLED";
   if (s.no_printing || (itemsOf(s).length > 0 && madeOf(s) === itemsOf(s).length)) return "READY";
-  return blocked(s) || madeOf(s) > 0 ? "PRINTING" : "WAITING";
+  return inProduction(s) || madeOf(s) > 0 ? "PRINTING" : "WAITING";
 };
 const inView = (state: State, view: View) =>
   view === "all" || (view === "ready" ? state === "READY" : view === "installed" ? state === "INSTALLED" : state === "PRINTING" || state === "WAITING");
@@ -45,6 +45,7 @@ const inView = (state: State, view: View) =>
 export function StoreCards({
   stores,
   canInstall,
+  canInstallUnmade,
   busy,
   showMoney,
   onInstall,
@@ -55,6 +56,8 @@ export function StoreCards({
 }: {
   stores: OrderStore[];
   canInstall: boolean;
+  /** Also stores still in production: the order's CSM and an admin (owner, 2026-12-25). */
+  canInstallUnmade: boolean;
   busy: boolean;
   showMoney: boolean;
   onInstall: (ids: number[]) => Promise<boolean>;
@@ -79,7 +82,7 @@ export function StoreCards({
     return terms.every((t) => text.includes(t));
   });
   const shown = found.slice(0, limit);
-  const canTick = (r: (typeof rows)[number]) => canInstall && r.state !== "INSTALLED" && !blocked(r.s);
+  const canTick = (r: (typeof rows)[number]) => canInstall && r.state !== "INSTALLED" && (canInstallUnmade || !inProduction(r.s));
   // Only what can still be marked, so a store installed meanwhile drops out.
   const picked = rows.filter((r) => ticked.has(r.s.id) && canTick(r));
   const readyFound = found.filter((r) => r.state === "READY" && canTick(r));

@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
-import { authorisedRoom, billingFigures, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, billTotal, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
@@ -267,6 +267,7 @@ export interface OverdueBill {
   billing_date: string;
   due_date: string;
   credit_days: number;
+  /** Tax included: what the client owes on the bill. */
   bill_amount: number;
   amount_received: number;
   outstanding: number;
@@ -284,6 +285,7 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
       id: true,
       invoice_no: true,
       bill_amount: true,
+      tax_amount: true,
       amount_received: true,
       billing_date: true,
       order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
@@ -294,7 +296,7 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
   const today = istDay(now);
   const out: OverdueBill[] = [];
   for (const i of invoices) {
-    const bill = Number(i.bill_amount ?? 0);
+    const bill = billTotal(i);
     const received = Number(i.amount_received ?? 0);
     const outstanding = Math.round((bill - received) * 100) / 100;
     if (outstanding < 0.005) continue;
@@ -446,7 +448,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       items: true,
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
-      invoices: { select: { bill_amount: true, amount_received: true } },
+      invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
       creator: { select: { is_active: true } },
       billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
@@ -522,6 +524,8 @@ export interface BillRow {
   client_name: string;
   csm_id: number | null;
   csm_name: string;
+  tax_amount: number;
+  /** Tax included: what the client owes on the bill. */
   bill_amount: number;
   amount_received: number;
   outstanding: number;
@@ -550,6 +554,7 @@ export const getBills = async (req: Request, res: Response) => {
         invoice_no: true,
         is_cash: true,
         bill_amount: true,
+        tax_amount: true,
         amount_received: true,
         billing_date: true,
         created_at: true,
@@ -564,7 +569,7 @@ export const getBills = async (req: Request, res: Response) => {
     const fy = req.fy;
     const all: BillRow[] = [];
     for (const i of invoices) {
-      const bill = Number(i.bill_amount ?? 0);
+      const bill = billTotal(i);
       const received = Number(i.amount_received ?? 0);
       const outstanding = Math.round(Math.max(0, bill - received) * 100) / 100;
       const closed = i.order.status === "Completed" && outstanding >= 0.005;
@@ -584,6 +589,7 @@ export const getBills = async (req: Request, res: Response) => {
         client_name: i.order.client_name,
         csm_id: i.order.created_by,
         csm_name: i.order.creator_name,
+        tax_amount: Number(i.tax_amount),
         bill_amount: bill,
         amount_received: received,
         outstanding: closed ? 0 : outstanding,

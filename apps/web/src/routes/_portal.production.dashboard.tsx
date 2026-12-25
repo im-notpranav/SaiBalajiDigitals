@@ -186,7 +186,7 @@ function ProductionDashboard() {
                       <Link
                         to="/production/orders/$id"
                         params={{ id: String(o.id) }}
-                        aria-label={`Open order ${o.order_no}, ${o.client_name}. ${finished} of ${total} of your items finished${held ? ", on hold" : ""}`}
+                        aria-label={`Open order ${o.order_no}, ${short(o.client_name)}. ${finished} of ${total} of your items finished${held ? ", on hold" : ""}`}
                         className={cn(
                           "group grid gap-2 rounded-xl border bg-card p-4 transition-[color,background-color,border-color,box-shadow,opacity,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                           lateEdge(o.date, left === 0),

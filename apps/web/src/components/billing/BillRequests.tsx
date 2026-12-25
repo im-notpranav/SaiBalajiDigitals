@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
+import { invoiceTotal } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 
 /**
@@ -121,29 +122,48 @@ interface OrderBillState {
   order_no: string;
   bill_request?: { id: number; created_at: string; asker: { name: string } | null } | null;
   bill_ask?: { blocker: string | null; amount: number; sent_back: string | null } | null;
-  invoices?: { id: number; invoice_no: string | null; bill_amount: number | string | null; billing_date: string | null; billRequest?: { id: number; file_name: string | null } | null }[];
+  stores?: { store_name: string; invoice_id?: number | null }[];
+  invoices?: { id: number; invoice_no: string | null; bill_amount: number | string | null; tax_amount?: number | string | null; amount_received?: number | string | null; billing_date: string | null; billRequest?: { id: number; file_name: string | null } | null }[];
 }
 
 /** The order's bills, each with its file, for the people who asked for them. */
 export function OrderBills({ order }: { order: OrderBillState }) {
   const bills = order.invoices ?? [];
-  if (!bills.length) return null;
   return (
     <section className="surface-panel p-3 sm:p-4" aria-label="Bills on this order">
-      <h2 className="mb-2 text-sm font-semibold">Bills</h2>
+      <h2 className="mb-2 text-sm font-semibold">Bills{bills.length > 0 && ` (${bills.length})`}</h2>
+      {bills.length === 0 && <p className="text-sm text-muted-foreground">No bill is made for this order yet.</p>}
       <ul className="divide-y text-sm">
-        {bills.map((b) => (
-          <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
-            <span className="font-mono font-medium">{b.invoice_no}</span>
-            <span className="font-semibold tabular-nums">{formatCurrency(Number(b.bill_amount ?? 0))}</span>
-            <span className="text-xs text-muted-foreground">{day(b.billing_date)}</span>
+        {bills.map((b) => {
+          const tax = Number(b.tax_amount ?? 0);
+          const total = invoiceTotal(b);
+          const received = Number(b.amount_received ?? 0);
+          const names = (order.stores ?? []).filter((s) => s.invoice_id === b.id).map((s) => s.store_name);
+          return (
+          <li key={b.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 py-2.5">
+            <span className="min-w-0">
+              <span className="block font-mono font-medium">{b.invoice_no}</span>
+              <span className="block text-xs text-muted-foreground">{day(b.billing_date)}</span>
+            </span>
+            <span>
+              <span className="block font-semibold tabular-nums">{formatCurrency(total)}</span>
+              <span className="block text-xs tabular-nums text-muted-foreground">{tax > 0 ? `${formatCurrency(Number(b.bill_amount ?? 0))} + ${formatCurrency(tax)} tax` : "No tax added"}</span>
+            </span>
+            <span>
+              <span className={cn("block font-medium", received >= total - 0.005 ? "text-success" : "text-orange-600 dark:text-orange-400")}>
+                {received >= total - 0.005 ? "Paid" : `${formatCurrency(total - received)} due`}
+              </span>
+              <span className="block text-xs tabular-nums text-muted-foreground">{formatCurrency(received)} received</span>
+            </span>
+            {names.length > 0 && <span className="min-w-0 max-w-xs truncate text-xs text-muted-foreground" title={names.join(", ")}>{names.join(", ")}</span>}
             {b.billRequest?.file_name && (
               <Button size="sm" variant="outline" className="ml-auto" onClick={() => openBillFile(b.billRequest!.id).catch((err) => toast.error("Couldn't open the bill", { description: friendlyError(err) }))}>
                 <FileText aria-hidden /> Open bill
               </Button>
             )}
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
@@ -424,7 +444,7 @@ export function BillRequestDialog({ request: r, as, onClose }: { request: BillRe
     ["Requested", `${day(r.created_at)}${r.asked_by && r.asked_by !== r.csm_name ? ` by ${r.asked_by}` : ""}`],
     ["Installed", r.lines_installed >= r.line_count ? "All lines" : `${r.lines_installed} of ${r.line_count} lines`],
     ...(r.status === "CONFIRMED"
-      ? ([["Bill number", r.invoice?.invoice_no ?? r.invoice_no ?? "–"], ["Amount", formatCurrency(r.bill_amount ?? 0)], ["Bill date", day(r.billing_date)], ["Stores", names.join(", ") || "None named"]] as [string, string][])
+      ? ([["Bill number", r.invoice?.invoice_no ?? r.invoice_no ?? "–"], ["Amount", formatCurrency(r.bill_amount ?? 0)], ["Tax", formatCurrency(r.tax_amount ?? 0)], ["Total", formatCurrency(invoiceTotal(r))], ["Bill date", day(r.billing_date)], ["Stores", names.join(", ") || "None named"]] as [string, string][])
       : []),
   ];
 
@@ -478,6 +498,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
   // A request from before 2026-12-24 may carry what its CSM had already filled in.
   const [no, setNo] = useState(r.invoice_no ?? "");
   const [amount, setAmount] = useState(String(Math.min(r.bill_amount ?? r.can_bill_now, r.can_bill_now)));
+  const [tax, setTax] = useState(r.tax_amount == null ? "" : String(r.tax_amount));
   const [on, setOn] = useState(r.billing_date ? format(new Date(r.billing_date), "yyyy-MM-dd") : today);
   const free = r.stores.filter((s) => s.installed_at && s.invoice_id == null);
   const [stores, setStores] = useState<number[]>(r.store_ids.length ? r.store_ids.filter((id) => free.some((s) => s.id === id)) : free.map((s) => s.id));
@@ -485,7 +506,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
   const make = useMutation({
     mutationFn: async () => {
       if (file) await uploadBillFile(r.id, file);
-      await makeBill(r.id, { invoice_no: no.trim(), bill_amount: Number(amount), billing_date: on, store_ids: stores });
+      await makeBill(r.id, { invoice_no: no.trim(), bill_amount: Number(amount), tax_amount: Number(tax || 0), billing_date: on, store_ids: stores });
     },
     onSuccess: () => onDone(no.trim()),
     onError,
@@ -498,10 +519,15 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
   };
   return (
     <form onSubmit={submit} className="space-y-4 border-t pt-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs font-medium">Invoice number<Input value={no} onChange={(e) => setNo(e.target.value)} maxLength={50} required autoFocus /></label>
-        <label className="space-y-1 text-xs font-medium">Amount (₹)<Input type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={over} /></label>
         <label className="space-y-1 text-xs font-medium">Bill date<Input type="date" max={today} value={on} onChange={(e) => setOn(e.target.value)} required /></label>
+        <label className="space-y-1 text-xs font-medium">Amount before tax (₹)<Input type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={over} /></label>
+        <label className="space-y-1 text-xs font-medium">Tax amount (₹)<Input type="number" step="0.01" min="0" value={tax} onChange={(e) => setTax(e.target.value)} placeholder="0" /></label>
+      </div>
+      <div className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-sm">
+        <span className="text-muted-foreground">Total to receive</span>
+        <span className="font-semibold tabular-nums">{formatCurrency(invoiceTotal({ bill_amount: amount || 0, tax_amount: tax || 0 }))}</span>
       </div>
       {over && <p role="alert" className="text-xs text-destructive">Only {formatCurrency(r.can_bill_now)} can be billed now.</p>}
       {free.length > 0 && (

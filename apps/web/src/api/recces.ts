@@ -50,6 +50,8 @@ export interface Recce {
   notes: string | null;
   order: { id: number; order_no: string } | null;
   creator: { id: number; name: string };
+  /** The CSM or Admin who gave it out; null when the paster started it. */
+  assigned_by: string | null;
   created_at: string;
   submitted_at: string | null;
   /** When the clean-up deleted the photos (60 days after submit). */
@@ -80,6 +82,12 @@ export interface RecceRow {
   client_label: string;
   store_name: string;
   area_name: string;
+  address: string | null;
+  manager_name: string | null;
+  manager_phone: string | null;
+  lat: number | null;
+  lng: number | null;
+  notes: string | null;
   creator: { id: number; name: string };
   order: { id: number; order_no: string } | null;
   created_at: string;
@@ -131,6 +139,8 @@ export interface WorkInput {
 export interface RecceFilters {
   status?: RecceStatus | "";
   files?: "available" | "cleared" | "";
+  /** Given out from the office and not submitted yet. */
+  assigned?: "1";
   q?: string;
   from?: string;
   to?: string;
@@ -342,13 +352,37 @@ export const saveRecceContacts = (contacts: RecceContacts, social: RecceSocial) 
 export const saveRecceHouseAdmin = (house_admin_id: number) =>
   apiFetch<RecceSettings>("/recces/settings", { method: "PUT", data: { house_admin_id } });
 
-/* Recce tasks from Excel (2026-12-16): each row becomes a draft on the named Paster's list. */
+/* Recce tasks from Excel (2026-12-16): read for the client picked, corrected
+   on the screen, then given to the Paster or Helper of each row (2026-12-25). */
 export const downloadRecceTasksTemplate = () => apiDownload("/recces/tasks-template");
-export async function importRecceTasks(file: File) {
-  const res = await apiClient.post<{ created: number; pasters: { name: string; count: number }[] }>(
-    "/recces/import-tasks",
+export interface RecceTaskOptions {
+  /** The CSM's clients, A to Z by the name shown. */
+  clients: { id: number; label: string }[];
+  areas: string[];
+  people: { id: number; name: string; username: string }[];
+}
+export interface RecceTaskRow {
+  store_name: string;
+  area_name: string;
+  address: string;
+  manager_name: string;
+  manager_phone: string;
+  paster_id: number | null;
+  notes: string;
+}
+/** A row as read from the sheet; `paster` is the name written there. */
+export type RecceTaskPreviewRow = RecceTaskRow & { row: number; paster: string };
+export const fetchRecceTaskOptions = () => apiFetch<RecceTaskOptions>("/recces/task-options");
+export async function previewRecceTasks(clientId: number, file: File) {
+  const res = await apiClient.post<{ rows: RecceTaskPreviewRow[] }>(
+    `/recces/tasks/preview?client_id=${clientId}`,
     file,
     { headers: { "Content-Type": "application/octet-stream" } },
   );
-  return res.data;
+  return res.data.rows;
 }
+export const assignRecceTasks = (client_id: number, rows: RecceTaskRow[]) =>
+  apiFetch<{ created: number; pasters: { name: string; count: number }[] }>("/recces/tasks/assign", {
+    method: "POST",
+    data: { client_id, rows },
+  });
