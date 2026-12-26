@@ -816,199 +816,202 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
               <div
                 key={line.id}
                 data-line-id={line.id}
-                className={`rounded-xl border p-2.5 transition-colors ${lineState === "new" ? "border-emerald-500/40 bg-emerald-500/[0.04]" : lineState === "changed" ? "border-amber-500/50 bg-amber-500/[0.06]" : "bg-background/60"}`}
+                className={`@container rounded-xl border p-2.5 transition-colors ${lineState === "new" ? "border-emerald-500/40 bg-emerald-500/[0.04]" : lineState === "changed" ? "border-amber-500/50 bg-amber-500/[0.06]" : "bg-background/60"}`}
               >
-                {lineState && (
-                  <div className="mb-1.5 flex items-center gap-1.5 sm:pl-8">
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${lineState === "new" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300"}`}
-                    >
-                      {lineState === "new" ? "New · saves at once" : "Changed · needs approval"}
-                    </span>
-                  </div>
-                )}
-                {/* Line 1: what is being made. */}
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_repeat(4,5.5rem)] sm:items-center">
-                  <span className="hidden text-center text-xs tabular-nums text-muted-foreground sm:block" aria-hidden>
+                <div className="flex gap-2">
+                  <span className="hidden h-9 w-6 shrink-0 items-center justify-center text-xs tabular-nums text-muted-foreground sm:flex" aria-hidden>
                     {idx + 1}
                   </span>
-                  <div className={`col-span-4 sm:col-span-1 ${isReadOnlyItem ? "pointer-events-none opacity-50" : ""}`}>
-                    <Label htmlFor={`media-${line.id}`} className="sr-only">Media, item {idx + 1}</Label>
-                    <MediaCombobox
-                      keepAsked={!defaultValues}
-                      id={`media-${line.id}`}
-                      value={line.media}
-                      onChange={(val) => {
-                        // Take the card rate when the box is empty or still holds the old item's card rate.
-                        const before = cardFor(line.media);
-                        const card = cardFor(val);
-                        const fill = card != null && (!line.rate || (before != null && numOf(line.rate) === before));
-                        update(store.id, line.id, fill ? { media: val, rate: String(card) } : { media: val });
-                      }}
-                      className="h-9"
-                      disabled={isReadOnlyItem}
-                    />
-                  </div>
-                  <LineInput
-                    aria-label="Width in inches"
-                    title="Width in inches"
-                    inputMode="decimal"
-                    placeholder="Width"
-                    value={line.width_inches}
-                    onChange={(e) => update(store.id, line.id, { width_inches: sanitizeDecimal(e.target.value) })}
-                    onBlur={() => update(store.id, line.id, { width_inches: normalizeDecimal(line.width_inches) })}
-                    disabled={isReadOnlyItem}
-                  />
-                  <LineInput
-                    aria-label="Height in inches"
-                    title="Height in inches"
-                    inputMode="decimal"
-                    placeholder="Height"
-                    value={line.height_inches}
-                    onChange={(e) => update(store.id, line.id, { height_inches: sanitizeDecimal(e.target.value) })}
-                    onBlur={() => update(store.id, line.id, { height_inches: normalizeDecimal(line.height_inches) })}
-                    disabled={isReadOnlyItem}
-                  />
-                  <LineInput
-                    aria-label="Quantity"
-                    title="Quantity"
-                    placeholder="Qty"
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={line.qty || ""}
-                    onChange={(e) => update(store.id, line.id, { qty: Number(e.target.value) })}
-                    disabled={isReadOnlyItem}
-                  />
-                  <LineInput
-                    aria-label="Rate in rupees"
-                    title="Rate in rupees per sft"
-                    inputMode="decimal"
-                    placeholder="Rate ₹"
-                    value={line.rate}
-                    onChange={(e) => update(store.id, line.id, { rate: sanitizeDecimal(e.target.value) })}
-                    onBlur={() => update(store.id, line.id, { rate: normalizeDecimal(line.rate) })}
-                    disabled={isReadOnlyItem}
-                  />
-                </div>
-
-                {/* Line 2: the line's PO, loss remark, then what the line comes to. */}
-                <div className="mt-2 flex flex-wrap items-center gap-2 sm:pl-8">
-                  {linePo && (
-                    // Open on locked lines too: a PO often arrives after the bill.
-                    <Input
-                      aria-label={`Line PO, item ${idx + 1}`}
-                      title="PO for this line item only"
-                      placeholder="Line PO (optional)"
-                      autoComplete="off"
-                      maxLength={50}
-                      value={line.po_number}
-                      onChange={(e) => update(store.id, line.id, { po_number: e.target.value })}
-                      className="h-8 w-full text-xs sm:w-44"
-                    />
-                  )}
-                  {(() => {
-                    const card = cardFor(line.media);
-                    if (card == null) return null;
-                    const differs = line.rate !== "" && numOf(line.rate) !== card && !line.originalId;
-                    if (!differs)
-                      return <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">Rate card ₹{card}</span>;
-                    // The typed rate is billed either way; the user says whether the card changes too.
-                    const choice = (on: boolean, label: string, hint: string) => (
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={!!line.updateCard === on}
-                        title={hint}
-                        onClick={() => update(store.id, line.id, { updateCard: on })}
-                        className={`rounded px-1.5 py-0.5 font-medium transition-colors ${!!line.updateCard === on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {label}
-                      </button>
-                    );
-                    return (
-                      <span className="inline-flex flex-wrap items-center gap-1 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-amber-300">
-                        Rate card ₹{card} · ₹{numOf(line.rate)} typed:
-                        <span role="radiogroup" aria-label={`Rate card for ${line.media}`} className="inline-flex rounded bg-amber-500/10 p-0.5">
-                          {choice(false, "This order only", "Bill this rate on this order; the rate card stays as it is.")}
-                          {choice(
-                            true,
-                            "Update rate card",
-                            isAdmin ? "Bill this rate and make it the card rate from today." : "Bill this rate and put it on the rate card. The admin approves it if it is below the standard rate.",
-                          )}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    {/* Line 1: what is being made, its PO and its remark. */}
+                    <div className="flex flex-wrap items-center gap-2 @lg:flex-nowrap">
+                      <div className={`min-w-0 flex-1 ${isReadOnlyItem ? "pointer-events-none opacity-50" : ""}`}>
+                        <Label htmlFor={`media-${line.id}`} className="sr-only">Media, item {idx + 1}</Label>
+                        <MediaCombobox
+                          keepAsked={!defaultValues}
+                          id={`media-${line.id}`}
+                          value={line.media}
+                          onChange={(val) => {
+                            // Take the card rate when the box is empty or still holds the old item's card rate.
+                            const before = cardFor(line.media);
+                            const card = cardFor(val);
+                            const fill = card != null && (!line.rate || (before != null && numOf(line.rate) === before));
+                            update(store.id, line.id, fill ? { media: val, rate: String(card) } : { media: val });
+                          }}
+                          className="h-9"
+                          disabled={isReadOnlyItem}
+                        />
+                      </div>
+                      {lineState && (
+                        <span
+                          title={lineState === "new" ? "Saves at once" : "Goes to the admin for approval"}
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${lineState === "new" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300"}`}
+                        >
+                          {lineState === "new" ? "New" : "Needs approval"}
                         </span>
-                        {line.updateCard && <span className="text-[10px]">{isAdmin ? "card changes from today" : "card changes, or waits if below the standard"}</span>}
-                      </span>
-                    );
-                  })()}
-                  {showLoss && (
-                    <Select value={line.remarks ?? "none"} onValueChange={(v) => update(store.id, line.id, { remarks: v === "none" ? null : v })}>
-                      <SelectTrigger aria-label={lossLabel} title={lossLabel} className="h-8 min-w-0 flex-1 text-xs sm:w-44 sm:flex-none">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">{NORMAL_REMARK_LABEL}</SelectItem>
-                        <SelectGroup>
-                          <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Not billed</SelectLabel>
-                          {LOSS_REMARK_TYPES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Amount change</SelectLabel>
-                          {ADJUSTMENT_REMARK_TYPES
-                            // Revised corrects a saved line, and only an admin does that. Extra / Less
-                            // belong to the whole order now; a line keeps one only if it already had it.
-                            .filter((r) =>
-                              r.value === line.remarks || (r.value === "Revised" && isAdmin && !!line.originalId),
-                            )
-                            .map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                  {showLoss && line.remarks === "LessAmount" && (
-                    <Select value={line.lessMode} onValueChange={(v) => update(store.id, line.id, { lessMode: v as Line["lessMode"] })}>
-                      <SelectTrigger aria-label="How the Less Amount is entered" className="h-8 w-28 shrink-0 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="discount">Discount</SelectItem>
-                        <SelectItem value="newAmount">New amount</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  )}
-                  {showLoss && isAmountRemark(line.remarks) && (
-                    <LineInput
-                      aria-label={line.remarks === "ExtraAmount" ? "Extra amount in rupees" : line.lessMode === "newAmount" ? "New line amount in rupees" : "Discount in rupees"}
-                      title={line.remarks === "ExtraAmount" ? "Added to this line" : line.lessMode === "newAmount" ? "What the line should come to" : "Taken off this line"}
-                      inputMode="decimal"
-                      placeholder={line.remarks === "ExtraAmount" ? "extra" : line.lessMode === "newAmount" ? "new amt" : "discount"}
-                      className="!h-8 w-28 text-xs"
-                      value={line.adjustment_amount}
-                      onChange={(e) => update(store.id, line.id, { adjustment_amount: sanitizeDecimal(e.target.value) })}
-                      onBlur={() => update(store.id, line.id, { adjustment_amount: normalizeDecimal(line.adjustment_amount) })}
-                    />
-                  )}
-                  <div className="ml-auto flex shrink-0 items-center gap-2 text-xs sm:gap-3">
-                    <span className="tabular-nums text-muted-foreground">{(getSft(line) * line.qty).toFixed(2)} sft</span>
-                    {getLineBillable(line) !== lineTotal && (
-                      <span className="tabular-nums text-muted-foreground line-through">{inr(lineTotal)}</span>
-                    )}
-                    <span className="min-w-[4.5rem] text-right font-semibold tabular-nums">{inr(getLineBillable(line))}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => removeLine(store.id, line.id)}
-                      // A saved line can't be deleted from here (the API only adds and updates
-                      // lines), so removing it would look done and quietly come back. Mark it
-                      // with a remark instead.
-                      // In request mode the removal goes to the admin with the rest of the changes.
-                      disabled={store.lines.length === 1 || isReadOnlyItem || (!!line.originalId && !requestMode)}
-                      aria-label={`Remove item ${idx + 1}`}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                      )}
+                      {linePo && (
+                        // Open on locked lines too: a PO often arrives after the bill.
+                        <Input
+                          aria-label={`Line PO, item ${idx + 1}`}
+                          title="PO for this line item only"
+                          placeholder="Line PO"
+                          autoComplete="off"
+                          maxLength={50}
+                          value={line.po_number}
+                          onChange={(e) => update(store.id, line.id, { po_number: e.target.value })}
+                          className="order-last h-9 w-full text-xs @lg:order-none @lg:w-28 @2xl:w-40"
+                        />
+                      )}
+                      {showLoss && (
+                        <Select value={line.remarks ?? "none"} onValueChange={(v) => update(store.id, line.id, { remarks: v === "none" ? null : v })}>
+                          <SelectTrigger aria-label={lossLabel} title={lossLabel} className="h-9 w-24 shrink-0 text-xs @lg:w-32 @2xl:w-44">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">{NORMAL_REMARK_LABEL}</SelectItem>
+                            <SelectGroup>
+                              <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Not billed</SelectLabel>
+                              {LOSS_REMARK_TYPES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+                            </SelectGroup>
+                            <SelectGroup>
+                              <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Amount change</SelectLabel>
+                              {ADJUSTMENT_REMARK_TYPES
+                                // Revised corrects a saved line, and only an admin does that. Extra / Less
+                                // belong to the whole order now; a line keeps one only if it already had it.
+                                .filter((r) =>
+                                  r.value === line.remarks || (r.value === "Revised" && isAdmin && !!line.originalId),
+                                )
+                                .map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0"
+                        onClick={() => removeLine(store.id, line.id)}
+                        // A saved line can't be deleted from here (the API only adds and updates
+                        // lines), so removing it would look done and quietly come back. Mark it
+                        // with a remark instead.
+                        // In request mode the removal goes to the admin with the rest of the changes.
+                        disabled={store.lines.length === 1 || isReadOnlyItem || (!!line.originalId && !requestMode)}
+                        aria-label={`Remove item ${idx + 1}`}
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
+
+                    {/* Line 2: size, quantity and rate, then what the line comes to. */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="grid min-w-0 flex-1 basis-44 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.2fr)] gap-1.5 @lg:w-72 @lg:flex-none @lg:gap-2 @2xl:w-96">
+                        <LineInput
+                          className="px-1.5 @2xl:px-3"
+                          aria-label="Width in inches"
+                          title="Width in inches"
+                          inputMode="decimal"
+                          placeholder="Width"
+                          value={line.width_inches}
+                          onChange={(e) => update(store.id, line.id, { width_inches: sanitizeDecimal(e.target.value) })}
+                          onBlur={() => update(store.id, line.id, { width_inches: normalizeDecimal(line.width_inches) })}
+                          disabled={isReadOnlyItem}
+                        />
+                        <LineInput
+                          className="px-1.5 @2xl:px-3"
+                          aria-label="Height in inches"
+                          title="Height in inches"
+                          inputMode="decimal"
+                          placeholder="Height"
+                          value={line.height_inches}
+                          onChange={(e) => update(store.id, line.id, { height_inches: sanitizeDecimal(e.target.value) })}
+                          onBlur={() => update(store.id, line.id, { height_inches: normalizeDecimal(line.height_inches) })}
+                          disabled={isReadOnlyItem}
+                        />
+                        <LineInput
+                          className="px-1.5 @2xl:px-3"
+                          aria-label="Quantity"
+                          title="Quantity"
+                          placeholder="Qty"
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={line.qty || ""}
+                          onChange={(e) => update(store.id, line.id, { qty: Number(e.target.value) })}
+                          disabled={isReadOnlyItem}
+                        />
+                        <LineInput
+                          className="px-1.5 @2xl:px-3"
+                          aria-label="Rate in rupees"
+                          title="Rate in rupees per sft"
+                          inputMode="decimal"
+                          placeholder="Rate ₹"
+                          value={line.rate}
+                          onChange={(e) => update(store.id, line.id, { rate: sanitizeDecimal(e.target.value) })}
+                          onBlur={() => update(store.id, line.id, { rate: normalizeDecimal(line.rate) })}
+                          disabled={isReadOnlyItem}
+                        />
+                      </div>
+                      {(() => {
+                        const card = cardFor(line.media);
+                        if (card == null) return null;
+                        const differs = line.rate !== "" && numOf(line.rate) !== card && !line.originalId;
+                        if (!differs)
+                          // On a phone there is no room beside the sizes; the rate box already holds the card rate.
+                          return <span className="hidden shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground @lg:block">Rate card ₹{card}</span>;
+                        // The typed rate is billed either way; the user says whether the card changes too.
+                        return (
+                          <Select value={line.updateCard ? "card" : "order"} onValueChange={(v) => update(store.id, line.id, { updateCard: v === "card" })}>
+                            <SelectTrigger
+                              aria-label={`Rate card for ${line.media}`}
+                              title={`Rate card ₹${card}, ₹${numOf(line.rate)} typed`}
+                              className="order-last h-9 w-full gap-1 border-amber-500/40 bg-amber-500/10 px-2 text-[11px] text-amber-800 @lg:order-none @lg:w-auto @lg:min-w-36 @lg:max-w-52 @lg:flex-1 @lg:basis-36 dark:text-amber-300"
+                            >
+                              <span className="truncate">Card ₹{card} · {line.updateCard ? "update card" : "this order"}</span>
+                            </SelectTrigger>
+                            <SelectContent className="max-w-[min(22rem,calc(100vw-2rem))]">
+                              <SelectItem value="order">This order only: the rate card stays at ₹{card}</SelectItem>
+                              <SelectItem value="card">
+                                {isAdmin
+                                  ? `Update rate card to ₹${numOf(line.rate)} from today`
+                                  : `Update rate card to ₹${numOf(line.rate)}; the admin approves it if it is below the standard rate`}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        );
+                      })()}
+                      {showLoss && line.remarks === "LessAmount" && (
+                        <Select value={line.lessMode} onValueChange={(v) => update(store.id, line.id, { lessMode: v as Line["lessMode"] })}>
+                          <SelectTrigger aria-label="How the Less Amount is entered" className="h-8 w-28 shrink-0 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="discount">Discount</SelectItem>
+                            <SelectItem value="newAmount">New amount</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {showLoss && isAmountRemark(line.remarks) && (
+                        <LineInput
+                          aria-label={line.remarks === "ExtraAmount" ? "Extra amount in rupees" : line.lessMode === "newAmount" ? "New line amount in rupees" : "Discount in rupees"}
+                          title={line.remarks === "ExtraAmount" ? "Added to this line" : line.lessMode === "newAmount" ? "What the line should come to" : "Taken off this line"}
+                          inputMode="decimal"
+                          placeholder={line.remarks === "ExtraAmount" ? "extra" : line.lessMode === "newAmount" ? "new amt" : "discount"}
+                          className="!h-8 w-28 text-xs"
+                          value={line.adjustment_amount}
+                          onChange={(e) => update(store.id, line.id, { adjustment_amount: sanitizeDecimal(e.target.value) })}
+                          onBlur={() => update(store.id, line.id, { adjustment_amount: normalizeDecimal(line.adjustment_amount) })}
+                        />
+                      )}
+                      <div className="ml-auto shrink-0 text-right text-xs leading-tight tabular-nums @lg:min-w-[4.5rem]">
+                        <p className="text-[11px] text-muted-foreground">
+                          {(getSft(line) * line.qty).toFixed(2)} sft
+                          {getLineBillable(line) !== lineTotal && <span className="ml-1.5 line-through">{inr(lineTotal)}</span>}
+                        </p>
+                        <p className="font-semibold">{inr(getLineBillable(line))}</p>
+                      </div>
+                    </div>
                   </div>
                 </div>
 

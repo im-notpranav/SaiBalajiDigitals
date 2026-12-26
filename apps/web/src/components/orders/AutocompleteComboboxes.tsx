@@ -133,9 +133,9 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
                 setOpen(true);
               }
             }}
-            className={cn("w-full justify-between px-3 font-normal", className, wraps && "h-auto min-h-9 whitespace-normal py-1.5")}
+            className={cn("w-full justify-between px-3 font-normal", className, wraps && value && "h-auto min-h-9 whitespace-normal py-1.5")}
           >
-            <span className={cn("block min-w-0 flex-1 text-left", wraps ? "break-words" : "truncate", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
+            <span className={cn("block min-w-0 flex-1 text-left", wraps && value ? "break-words" : "truncate", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
