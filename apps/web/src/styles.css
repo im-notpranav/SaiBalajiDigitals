@@ -30,6 +30,9 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-brand-orange: var(--brand-orange);
+  /* Taken from the logo file, for the company name beside it. The same in light and dark. */
+  --color-logo-blue: #0389e0;
+  --color-logo-orange: #feaa02;
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);

@@ -61,11 +61,11 @@ export function BrandLockup({ compact = false, logoSize = 40, className }: Brand
       <Logo size={logoSize} />
       {/* The name and the tagline start and end together (owner, 2026-12-26). The name is in the
           heaviest weight, at the size that fills the tagline's width; justifying both lines takes
-          up what is left, whatever font is in use. */}
+          up what is left, whatever font is in use. Both lines use the logo's own blue and orange. */}
       <div className="w-max whitespace-nowrap leading-tight">
         <div
           className={cn(
-            "font-black text-primary-deep [text-align-last:justify] dark:text-foreground",
+            "font-black text-logo-blue [text-align-last:justify]",
             compact ? "text-[13px] tracking-wide sm:text-sm" : "text-[17px]",
           )}
         >
@@ -73,8 +73,8 @@ export function BrandLockup({ compact = false, logoSize = 40, className }: Brand
         </div>
         {!compact && (
           <div className="text-[11px] text-muted-foreground [text-align-last:justify]">
-            Where <span className="font-medium text-primary">Excellence</span> meets{" "}
-            <span className="font-medium text-brand-orange">precision</span>
+            Where <span className="font-semibold text-logo-blue">Excellence</span> meets{" "}
+            <span className="font-semibold text-logo-orange">precision</span>
           </div>
         )}
       </div>
