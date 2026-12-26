@@ -65,6 +65,7 @@ import billingRoutes from "./routes/billing.routes";
 import lumpSumRoutes from "./routes/lump-sum.routes";
 import productionTrackerRoutes from "./routes/production-tracker.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
+import overdueTasksRoutes from "./routes/overdue-tasks.routes";
 import trackingRoutes, { phoneRouter } from "./routes/tracking.routes";
 // Field staff's phones send their location here all day; see tracking.routes.ts for why it is first.
 app.use("/api/track", phoneRouter);
@@ -153,6 +154,7 @@ app.use("/api/billing", billingRoutes);
 app.use("/api/lump-sum", lumpSumRoutes);
 app.use("/api/production-tracker", productionTrackerRoutes);
 app.use("/api/day-sheets", daySheetsRoutes);
+app.use("/api/overdue-tasks", overdueTasksRoutes);
 app.use("/api/recces", recceRoutes);
 app.use("/api/quotations", quotationRoutes);
 app.use("/api/client-portal", clientPortalRoutes);

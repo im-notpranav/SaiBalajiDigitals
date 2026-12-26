@@ -24,7 +24,9 @@ import {
   addDays,
   fetchDailyBoard,
   todayIST,
+  type DailyBoard,
   type FieldRole,
+  type StaffBrief,
 } from "@/api/allocation";
 
 const ROLES: { role: FieldRole; icon: LucideIcon; tone: string }[] = [
@@ -35,9 +37,12 @@ const ROLES: { role: FieldRole; icon: LucideIcon; tone: string }[] = [
 
 /**
  * The pasters, helpers and drivers with no job and no leave on one day, each one click from a new
- * job. It reads the Daily Board's own data, so the two pages always agree on who is free.
+ * job; or, for `allocated`, the ones with a job that day and what it is. It reads the Daily
+ * Board's own data, so the pages always agree on who is free.
  */
-export function FreeStaffView({ initialDate }: { initialDate?: string }) {
+export function FreeStaffView({ initialDate, allocated = false }: { initialDate?: string; allocated?: boolean }) {
+  const title = allocated ? "Allocated Staff" : "Free Staff";
+  const kind = allocated ? "allocated" : "free";
   // The Operations Head reads the managers' pages but books nothing (change list 2026-12-12 C).
   const canBook = !isViewOnly(useAuth().user?.role);
   const today = todayIST();
@@ -62,9 +67,9 @@ export function FreeStaffView({ initialDate }: { initialDate?: string }) {
   return (
     <>
       <PageHeader
-        title="Free Staff"
-        description={`Pasters, helpers and drivers with no job and no leave. ${date === today ? `Today · ${label}` : label}`}
-        crumbs={[{ label: "Work Allocation" }, { label: "Free Staff" }]}
+        title={title}
+        description={`Pasters, helpers and drivers ${allocated ? "with a job, and what it is" : "with no job and no leave"}. ${date === today ? `Today · ${label}` : label}`}
+        crumbs={[{ label: "Work Allocation" }, { label: title }]}
       />
 
       <div className="surface-panel mb-4 flex flex-wrap items-center gap-2 p-3">
@@ -105,7 +110,7 @@ export function FreeStaffView({ initialDate }: { initialDate?: string }) {
             value={find}
             onChange={(e) => setFind(e.target.value)}
             placeholder="Search a name"
-            aria-label="Search the free staff by name"
+            aria-label={`Search the ${kind} staff by name`}
             className="pl-9"
           />
         </div>
@@ -124,14 +129,16 @@ export function FreeStaffView({ initialDate }: { initialDate?: string }) {
           )}
         >
           {ROLES.map(({ role, icon: Icon, tone }) => {
-            const free = data.free[role];
-            const shown = free.filter((p) => p.name.toLowerCase().includes(word));
+            const people: (StaffBrief & { jobs?: DailyBoard["busy"][number]["jobs"] })[] = allocated
+              ? data.busy.filter((p) => p.role === role)
+              : data.free[role];
+            const shown = people.filter((p) => p.name.toLowerCase().includes(word));
             const plural = `${FIELD_ROLE_LABELS[role]}s`;
             return (
               <section
                 key={role}
                 className="surface-panel p-4"
-                aria-label={`Free ${plural.toLowerCase()}`}
+                aria-label={`${kind} ${plural.toLowerCase()}`}
               >
                 <div className="mb-3 flex items-center gap-3">
                   <span
@@ -140,20 +147,29 @@ export function FreeStaffView({ initialDate }: { initialDate?: string }) {
                     <Icon className="h-5 w-5" aria-hidden />
                   </span>
                   <h2 className="flex-1 font-semibold">{plural}</h2>
-                  <span className="text-2xl font-bold tabular-nums">{free.length}</span>
+                  <span className="text-2xl font-bold tabular-nums">{people.length}</span>
                 </div>
                 {shown.length === 0 ? (
                   <p className="py-3 text-sm text-muted-foreground">
-                    {free.length === 0
-                      ? `No free ${plural.toLowerCase()} on this day.`
-                      : "No one by that name is free."}
+                    {people.length === 0
+                      ? `No ${kind} ${plural.toLowerCase()} on this day.`
+                      : `No one by that name is ${kind}.`}
                   </p>
                 ) : (
                   <ul className="divide-y">
                     {shown.map((p) => (
                       <li key={p.id} className="flex min-h-12 items-center gap-2 py-1.5">
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                          {p.name}
+                        <span className="min-w-0 flex-1 text-sm font-medium">
+                          <span className="block truncate">{p.name}</span>
+                          {p.jobs?.map((j) => {
+                            const job = data.jobs.find((x) => x.id === j.job_id);
+                            const text = [j.label, job?.area?.name, job?.work_details].filter(Boolean).join(" · ");
+                            return (
+                              <span key={j.job_id} className="block truncate text-xs font-normal text-muted-foreground" title={text}>
+                                {text}
+                              </span>
+                            );
+                          })}
                         </span>
                         {p.phone && (
                           <Button

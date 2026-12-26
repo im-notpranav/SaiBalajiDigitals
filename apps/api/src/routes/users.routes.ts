@@ -20,7 +20,7 @@ router.get("/csm-directory", cacheResponse(5 * 60_000, "role"), getCsmDirectory)
 
 router.use(denyReadOnlyMutations);
 
-router.get("/production-staff", authorize("PRODUCTION_MANAGER", "ADMIN"), getProductionStaff);
+router.get("/production-staff", authorize("PRODUCTION_MANAGER", "OPERATION_MANAGER", "ADMIN"), getProductionStaff);
 router.get("/check", authorize("ADMIN"), checkUsername);
 router.get("/", authorize("ADMIN", "OPERATION_MANAGER"), getUsers);
 router.post("/", authorize("ADMIN"), requireSuperAdmin, createUser);

@@ -59,12 +59,20 @@ export function BrandLockup({ compact = false, logoSize = 40, className }: Brand
   return (
     <div className={cn("flex items-center gap-3", className)}>
       <Logo size={logoSize} />
-      <div className="min-w-0 leading-tight">
-        <div className="truncate text-[13px] font-bold tracking-wide text-primary-deep sm:text-sm dark:text-foreground">
+      {/* The name and the tagline start and end together (owner, 2026-12-26). The name's letters are
+          spaced to the tagline's width, less the space after the last one; justifying both lines
+          takes up what is left, whatever font is in use. */}
+      <div className="w-max whitespace-nowrap leading-tight">
+        <div
+          className={cn(
+            "font-bold text-primary-deep [text-align-last:justify] dark:text-foreground",
+            compact ? "text-[13px] tracking-wide sm:text-sm" : "-mr-[0.14em] text-sm tracking-[0.14em]",
+          )}
+        >
           SAI BALAJI DIGITALS
         </div>
         {!compact && (
-          <div className="truncate text-[11px] text-muted-foreground">
+          <div className="text-[11px] text-muted-foreground [text-align-last:justify]">
             Where <span className="font-medium text-primary">Excellence</span> meets{" "}
             <span className="font-medium text-brand-orange">precision</span>
           </div>

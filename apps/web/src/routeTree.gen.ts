@@ -25,6 +25,7 @@ import { Route as PortalAccountantOrdersRouteImport } from './routes/_portal.acc
 import { Route as PortalAccountantOverdueRouteImport } from './routes/_portal.accountant.overdue'
 import { Route as PortalAccountantPaymentsRouteImport } from './routes/_portal.accountant.payments'
 import { Route as PortalAccountantReportsRouteImport } from './routes/_portal.accountant.reports'
+import { Route as PortalAdminAllocatedStaffRouteImport } from './routes/_portal.admin.allocated-staff'
 import { Route as PortalAdminApprovalsRouteImport } from './routes/_portal.admin.approvals'
 import { Route as PortalAdminAttendanceRouteImport } from './routes/_portal.admin.attendance'
 import { Route as PortalAdminAuditRouteImport } from './routes/_portal.admin.audit'
@@ -32,6 +33,7 @@ import { Route as PortalAdminBoardRouteImport } from './routes/_portal.admin.boa
 import { Route as PortalAdminChangeRequestsRouteImport } from './routes/_portal.admin.change-requests'
 import { Route as PortalAdminClientLoginsRouteImport } from './routes/_portal.admin.client-logins'
 import { Route as PortalAdminCompletedRouteImport } from './routes/_portal.admin.completed'
+import { Route as PortalAdminCsmOrdersRouteImport } from './routes/_portal.admin.csm-orders'
 import { Route as PortalAdminDashboardRouteImport } from './routes/_portal.admin.dashboard'
 import { Route as PortalAdminDraftsRouteImport } from './routes/_portal.admin.drafts'
 import { Route as PortalAdminFieldStaffRouteImport } from './routes/_portal.admin.field-staff'
@@ -53,6 +55,7 @@ import { Route as PortalAdminOrderBlocksRouteImport } from './routes/_portal.adm
 import { Route as PortalAdminOrdersRouteImport } from './routes/_portal.admin.orders'
 import { Route as PortalAdminOverdueRouteImport } from './routes/_portal.admin.overdue'
 import { Route as PortalAdminOverdueBillsRouteImport } from './routes/_portal.admin.overdue-bills'
+import { Route as PortalAdminOverdueTasksRouteImport } from './routes/_portal.admin.overdue-tasks'
 import { Route as PortalAdminOvertimeRouteImport } from './routes/_portal.admin.overtime'
 import { Route as PortalAdminOverviewRouteImport } from './routes/_portal.admin.overview'
 import { Route as PortalAdminPaymentsRouteImport } from './routes/_portal.admin.payments'
@@ -225,6 +228,12 @@ const PortalAccountantReportsRoute = PortalAccountantReportsRouteImport.update({
   path: '/accountant/reports',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAdminAllocatedStaffRoute =
+  PortalAdminAllocatedStaffRouteImport.update({
+    id: '/admin/allocated-staff',
+    path: '/admin/allocated-staff',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalAdminApprovalsRoute = PortalAdminApprovalsRouteImport.update({
   id: '/admin/approvals',
   path: '/admin/approvals',
@@ -259,6 +268,11 @@ const PortalAdminClientLoginsRoute = PortalAdminClientLoginsRouteImport.update({
 const PortalAdminCompletedRoute = PortalAdminCompletedRouteImport.update({
   id: '/admin/completed',
   path: '/admin/completed',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminCsmOrdersRoute = PortalAdminCsmOrdersRouteImport.update({
+  id: '/admin/csm-orders',
+  path: '/admin/csm-orders',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminDashboardRoute = PortalAdminDashboardRouteImport.update({
@@ -367,6 +381,11 @@ const PortalAdminOverdueRoute = PortalAdminOverdueRouteImport.update({
 const PortalAdminOverdueBillsRoute = PortalAdminOverdueBillsRouteImport.update({
   id: '/admin/overdue-bills',
   path: '/admin/overdue-bills',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminOverdueTasksRoute = PortalAdminOverdueTasksRouteImport.update({
+  id: '/admin/overdue-tasks',
+  path: '/admin/overdue-tasks',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminOvertimeRoute = PortalAdminOvertimeRouteImport.update({
@@ -857,6 +876,7 @@ export interface FileRoutesByFullPath {
   '/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
+  '/admin/allocated-staff': typeof PortalAdminAllocatedStaffRoute
   '/admin/approvals': typeof PortalAdminApprovalsRoute
   '/admin/attendance': typeof PortalAdminAttendanceRoute
   '/admin/audit': typeof PortalAdminAuditRoute
@@ -864,6 +884,7 @@ export interface FileRoutesByFullPath {
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/completed': typeof PortalAdminCompletedRoute
+  '/admin/csm-orders': typeof PortalAdminCsmOrdersRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
@@ -885,6 +906,7 @@ export interface FileRoutesByFullPath {
   '/admin/orders': typeof PortalAdminOrdersRoute
   '/admin/overdue': typeof PortalAdminOverdueRoute
   '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
+  '/admin/overdue-tasks': typeof PortalAdminOverdueTasksRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
   '/admin/overview': typeof PortalAdminOverviewRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
@@ -990,6 +1012,7 @@ export interface FileRoutesByTo {
   '/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/accountant/reports': typeof PortalAccountantReportsRoute
+  '/admin/allocated-staff': typeof PortalAdminAllocatedStaffRoute
   '/admin/approvals': typeof PortalAdminApprovalsRoute
   '/admin/attendance': typeof PortalAdminAttendanceRoute
   '/admin/audit': typeof PortalAdminAuditRoute
@@ -997,6 +1020,7 @@ export interface FileRoutesByTo {
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/admin/completed': typeof PortalAdminCompletedRoute
+  '/admin/csm-orders': typeof PortalAdminCsmOrdersRoute
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
@@ -1018,6 +1042,7 @@ export interface FileRoutesByTo {
   '/admin/orders': typeof PortalAdminOrdersRoute
   '/admin/overdue': typeof PortalAdminOverdueRoute
   '/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
+  '/admin/overdue-tasks': typeof PortalAdminOverdueTasksRoute
   '/admin/overtime': typeof PortalAdminOvertimeRoute
   '/admin/overview': typeof PortalAdminOverviewRoute
   '/admin/payments': typeof PortalAdminPaymentsRoute
@@ -1125,6 +1150,7 @@ export interface FileRoutesById {
   '/_portal/accountant/overdue': typeof PortalAccountantOverdueRoute
   '/_portal/accountant/payments': typeof PortalAccountantPaymentsRoute
   '/_portal/accountant/reports': typeof PortalAccountantReportsRoute
+  '/_portal/admin/allocated-staff': typeof PortalAdminAllocatedStaffRoute
   '/_portal/admin/approvals': typeof PortalAdminApprovalsRoute
   '/_portal/admin/attendance': typeof PortalAdminAttendanceRoute
   '/_portal/admin/audit': typeof PortalAdminAuditRoute
@@ -1132,6 +1158,7 @@ export interface FileRoutesById {
   '/_portal/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/_portal/admin/client-logins': typeof PortalAdminClientLoginsRoute
   '/_portal/admin/completed': typeof PortalAdminCompletedRoute
+  '/_portal/admin/csm-orders': typeof PortalAdminCsmOrdersRoute
   '/_portal/admin/dashboard': typeof PortalAdminDashboardRoute
   '/_portal/admin/drafts': typeof PortalAdminDraftsRoute
   '/_portal/admin/field-staff': typeof PortalAdminFieldStaffRoute
@@ -1153,6 +1180,7 @@ export interface FileRoutesById {
   '/_portal/admin/orders': typeof PortalAdminOrdersRoute
   '/_portal/admin/overdue': typeof PortalAdminOverdueRoute
   '/_portal/admin/overdue-bills': typeof PortalAdminOverdueBillsRoute
+  '/_portal/admin/overdue-tasks': typeof PortalAdminOverdueTasksRoute
   '/_portal/admin/overtime': typeof PortalAdminOvertimeRoute
   '/_portal/admin/overview': typeof PortalAdminOverviewRoute
   '/_portal/admin/payments': typeof PortalAdminPaymentsRoute
@@ -1260,6 +1288,7 @@ export interface FileRouteTypes {
     | '/accountant/overdue'
     | '/accountant/payments'
     | '/accountant/reports'
+    | '/admin/allocated-staff'
     | '/admin/approvals'
     | '/admin/attendance'
     | '/admin/audit'
@@ -1267,6 +1296,7 @@ export interface FileRouteTypes {
     | '/admin/change-requests'
     | '/admin/client-logins'
     | '/admin/completed'
+    | '/admin/csm-orders'
     | '/admin/dashboard'
     | '/admin/drafts'
     | '/admin/field-staff'
@@ -1288,6 +1318,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/overdue'
     | '/admin/overdue-bills'
+    | '/admin/overdue-tasks'
     | '/admin/overtime'
     | '/admin/overview'
     | '/admin/payments'
@@ -1393,6 +1424,7 @@ export interface FileRouteTypes {
     | '/accountant/overdue'
     | '/accountant/payments'
     | '/accountant/reports'
+    | '/admin/allocated-staff'
     | '/admin/approvals'
     | '/admin/attendance'
     | '/admin/audit'
@@ -1400,6 +1432,7 @@ export interface FileRouteTypes {
     | '/admin/change-requests'
     | '/admin/client-logins'
     | '/admin/completed'
+    | '/admin/csm-orders'
     | '/admin/dashboard'
     | '/admin/drafts'
     | '/admin/field-staff'
@@ -1421,6 +1454,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/overdue'
     | '/admin/overdue-bills'
+    | '/admin/overdue-tasks'
     | '/admin/overtime'
     | '/admin/overview'
     | '/admin/payments'
@@ -1527,6 +1561,7 @@ export interface FileRouteTypes {
     | '/_portal/accountant/overdue'
     | '/_portal/accountant/payments'
     | '/_portal/accountant/reports'
+    | '/_portal/admin/allocated-staff'
     | '/_portal/admin/approvals'
     | '/_portal/admin/attendance'
     | '/_portal/admin/audit'
@@ -1534,6 +1569,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/change-requests'
     | '/_portal/admin/client-logins'
     | '/_portal/admin/completed'
+    | '/_portal/admin/csm-orders'
     | '/_portal/admin/dashboard'
     | '/_portal/admin/drafts'
     | '/_portal/admin/field-staff'
@@ -1555,6 +1591,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/orders'
     | '/_portal/admin/overdue'
     | '/_portal/admin/overdue-bills'
+    | '/_portal/admin/overdue-tasks'
     | '/_portal/admin/overtime'
     | '/_portal/admin/overview'
     | '/_portal/admin/payments'
@@ -1766,6 +1803,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAccountantReportsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/admin/allocated-staff': {
+      id: '/_portal/admin/allocated-staff'
+      path: '/admin/allocated-staff'
+      fullPath: '/admin/allocated-staff'
+      preLoaderRoute: typeof PortalAdminAllocatedStaffRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/approvals': {
       id: '/_portal/admin/approvals'
       path: '/admin/approvals'
@@ -1813,6 +1857,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/completed'
       fullPath: '/admin/completed'
       preLoaderRoute: typeof PortalAdminCompletedRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/csm-orders': {
+      id: '/_portal/admin/csm-orders'
+      path: '/admin/csm-orders'
+      fullPath: '/admin/csm-orders'
+      preLoaderRoute: typeof PortalAdminCsmOrdersRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/dashboard': {
@@ -1960,6 +2011,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/overdue-bills'
       fullPath: '/admin/overdue-bills'
       preLoaderRoute: typeof PortalAdminOverdueBillsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/overdue-tasks': {
+      id: '/_portal/admin/overdue-tasks'
+      path: '/admin/overdue-tasks'
+      fullPath: '/admin/overdue-tasks'
+      preLoaderRoute: typeof PortalAdminOverdueTasksRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/overtime': {
@@ -2594,6 +2652,7 @@ interface PortalRouteChildren {
   PortalAccountantOverdueRoute: typeof PortalAccountantOverdueRoute
   PortalAccountantPaymentsRoute: typeof PortalAccountantPaymentsRoute
   PortalAccountantReportsRoute: typeof PortalAccountantReportsRoute
+  PortalAdminAllocatedStaffRoute: typeof PortalAdminAllocatedStaffRoute
   PortalAdminApprovalsRoute: typeof PortalAdminApprovalsRoute
   PortalAdminAttendanceRoute: typeof PortalAdminAttendanceRoute
   PortalAdminAuditRoute: typeof PortalAdminAuditRoute
@@ -2601,6 +2660,7 @@ interface PortalRouteChildren {
   PortalAdminChangeRequestsRoute: typeof PortalAdminChangeRequestsRoute
   PortalAdminClientLoginsRoute: typeof PortalAdminClientLoginsRoute
   PortalAdminCompletedRoute: typeof PortalAdminCompletedRoute
+  PortalAdminCsmOrdersRoute: typeof PortalAdminCsmOrdersRoute
   PortalAdminDashboardRoute: typeof PortalAdminDashboardRoute
   PortalAdminDraftsRoute: typeof PortalAdminDraftsRoute
   PortalAdminFieldStaffRoute: typeof PortalAdminFieldStaffRoute
@@ -2622,6 +2682,7 @@ interface PortalRouteChildren {
   PortalAdminOrdersRoute: typeof PortalAdminOrdersRoute
   PortalAdminOverdueRoute: typeof PortalAdminOverdueRoute
   PortalAdminOverdueBillsRoute: typeof PortalAdminOverdueBillsRoute
+  PortalAdminOverdueTasksRoute: typeof PortalAdminOverdueTasksRoute
   PortalAdminOvertimeRoute: typeof PortalAdminOvertimeRoute
   PortalAdminOverviewRoute: typeof PortalAdminOverviewRoute
   PortalAdminPaymentsRoute: typeof PortalAdminPaymentsRoute
@@ -2725,6 +2786,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAccountantOverdueRoute: PortalAccountantOverdueRoute,
   PortalAccountantPaymentsRoute: PortalAccountantPaymentsRoute,
   PortalAccountantReportsRoute: PortalAccountantReportsRoute,
+  PortalAdminAllocatedStaffRoute: PortalAdminAllocatedStaffRoute,
   PortalAdminApprovalsRoute: PortalAdminApprovalsRoute,
   PortalAdminAttendanceRoute: PortalAdminAttendanceRoute,
   PortalAdminAuditRoute: PortalAdminAuditRoute,
@@ -2732,6 +2794,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminChangeRequestsRoute: PortalAdminChangeRequestsRoute,
   PortalAdminClientLoginsRoute: PortalAdminClientLoginsRoute,
   PortalAdminCompletedRoute: PortalAdminCompletedRoute,
+  PortalAdminCsmOrdersRoute: PortalAdminCsmOrdersRoute,
   PortalAdminDashboardRoute: PortalAdminDashboardRoute,
   PortalAdminDraftsRoute: PortalAdminDraftsRoute,
   PortalAdminFieldStaffRoute: PortalAdminFieldStaffRoute,
@@ -2753,6 +2816,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminOrdersRoute: PortalAdminOrdersRoute,
   PortalAdminOverdueRoute: PortalAdminOverdueRoute,
   PortalAdminOverdueBillsRoute: PortalAdminOverdueBillsRoute,
+  PortalAdminOverdueTasksRoute: PortalAdminOverdueTasksRoute,
   PortalAdminOvertimeRoute: PortalAdminOvertimeRoute,
   PortalAdminOverviewRoute: PortalAdminOverviewRoute,
   PortalAdminPaymentsRoute: PortalAdminPaymentsRoute,

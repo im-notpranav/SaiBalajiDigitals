@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { OmPendingBoard } from "@/components/dashboard/OmPendingBoard";
 import {
   AlertTriangle,
@@ -61,6 +61,10 @@ export const Route = createFileRoute("/_portal/admin/dashboard")({
   component: AdminDashboard,
 });
 
+const ProductionManagerDashboard = lazy(() =>
+  import("@/components/dashboard/ProductionManagerDashboard").then((m) => ({ default: m.ProductionManagerDashboard })),
+);
+
 const OVERDUE_SECTION = "client-payment-overdue";
 
 /** Rupee axis ticks that stay readable from a few hundred up to lakhs. */
@@ -78,8 +82,15 @@ const dayLabel = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM");
  */
 function AdminDashboard() {
   const { user } = useAuth();
-  // The admin section is shared with the Production Manager, whose home is the tracker. This
-  // page's figures are the Admin's alone, and the API refuses them to anyone else.
+  // The Production Manager shares this address but has a dashboard of their own, with no money.
+  if (user?.role === "OPERATION_MANAGER") {
+    return (
+      <Suspense fallback={<LoadingState />}>
+        <ProductionManagerDashboard />
+      </Suspense>
+    );
+  }
+  // This page's figures are the Admin's alone, and the API refuses them to anyone else.
   if (user && user.role !== "ADMIN" && user.role !== "OPERATIONS_HEAD") {
     return (
       <PageHeader

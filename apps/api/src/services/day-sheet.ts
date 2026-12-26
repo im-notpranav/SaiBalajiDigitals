@@ -422,13 +422,77 @@ export async function sendDaySheetReminders(now = new Date()): Promise<number> {
   return sent;
 }
 
+// ---------------------------------------------------------------------------------------
+// Monthly work (owner, 2026-12-26)
+// ---------------------------------------------------------------------------------------
+
+const dayText = (d: Date) => d.toISOString().slice(0, 10);
+
+/** A monthly job's day in the month `offset` months from `day`'s; a short month has it on its last day. */
+function dueInMonth(startsOn: Date, day: string, offset: number): string {
+  const [y, m] = day.split("-").map(Number) as [number, number];
+  const lastOfMonth = new Date(Date.UTC(y, m + offset, 0)).getUTCDate();
+  return dayText(new Date(Date.UTC(y, m - 1 + offset, Math.min(startsOn.getUTCDate(), lastOfMonth))));
+}
+
+type Monthly = { starts_on: Date; last_day: Date | null };
+
+/** The latest day up to `today` the job was due and is not on the sheet yet, or null. */
+export function monthlyDue(job: Monthly, today: string): string | null {
+  const due = [0, -1].map((n) => dueInMonth(job.starts_on, today, n)).find((d) => d <= today)!;
+  return due < dayText(job.starts_on) || (job.last_day && dayText(job.last_day) >= due) ? null : due;
+}
+
+/** The next day the job comes up, from `today` on. */
+export function monthlyNext(job: Monthly, today: string): string {
+  const start = dayText(job.starts_on);
+  const from = start > today ? start : today;
+  const ahead = [0, 1, 2].map((n) => dueInMonth(job.starts_on, from, n));
+  return ahead.find((d) => d >= from && !(job.last_day && dayText(job.last_day) >= d))!;
+}
+
+/**
+ * Puts every monthly job that has come due on its owner's day sheet, with its reminder; returns how
+ * many. `silent` leaves out a reminder whose time has already passed, for a job just written.
+ */
+export async function addMonthlyJobs(now = new Date(), only?: { id: number; silent: boolean }): Promise<number> {
+  const today = istDay(now);
+  const jobs = await prisma.monthlyJob.findMany({
+    where: { ...(only ? { id: only.id } : {}), starts_on: { lte: dayWindow(today).date }, user: { is_active: true, deleted_at: null } },
+  });
+  let added = 0;
+  for (const j of jobs) {
+    const day = monthlyDue(j, today);
+    if (!day) continue;
+    const { date } = dayWindow(day);
+    const remind_at = new Date(`${day}T${j.time}:00+05:30`);
+    await prisma.$transaction(async (tx) => {
+      // Claimed first, so two servers never add the same month twice.
+      const claim = await tx.monthlyJob.updateMany({ where: { id: j.id, OR: [{ last_day: null }, { last_day: { lt: date } }] }, data: { last_day: date } });
+      if (!claim.count) return;
+      await tx.daySheetEntry.create({
+        data: {
+          user_id: j.user_id, day: date, note: j.note, client_name: j.client_name, area: j.area, remarks: j.remarks, order_id: j.order_id, monthly_id: j.id,
+          remind_at: only?.silent && remind_at <= now ? null : remind_at,
+        },
+      });
+      added++;
+    });
+  }
+  return added;
+}
+
 let timer: NodeJS.Timeout | null = null;
 
 /** Reminders are set to the minute, so they are looked for every minute. */
 export function startDaySheetReminders() {
   if (timer) return;
   timer = setInterval(() => {
-    sendDaySheetReminders().catch((err) => console.error("Day sheet reminders failed:", err?.message ?? err));
+    // The month's jobs first, so their reminders are found in the same run.
+    addMonthlyJobs()
+      .catch((err) => console.error("Monthly jobs failed:", err?.message ?? err))
+      .then(() => sendDaySheetReminders())
+      .catch((err) => console.error("Day sheet reminders failed:", err?.message ?? err));
   }, 60_000);
   timer.unref();
 }

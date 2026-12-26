@@ -87,6 +87,10 @@ router.put("/:orderId/stores/:storeId/printing", authorize("CSM", "OPERATION_MAN
 router.put("/:orderId/stores/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markStoresInstalled);
 router.put("/:orderId/stores/:storeId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markStoreInstalled);
 router.put("/:orderId/items/:itemId/install", authorize("CSM", "OPERATION_MANAGER", "ADMIN"), markLineInstalled);
+// Clearing overdue work (owner, 2026-12-26): the Production Manager may put lines on a machine and
+// mark them made, as the Production Executive does.
+router.patch("/:orderId/items/machine", authorize("PRODUCTION_MANAGER", "OPERATION_MANAGER", "ADMIN"), setItemsMachine);
+router.post("/production/complete", authorize("PRODUCTION_MANAGER", "OPERATION_MANAGER", "ADMIN"), completeProduction);
 router.use(denyReadOnlyMutations);
 
 router.get("/export", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), exportOrders);
@@ -146,9 +150,7 @@ router.get("/:id/change-requests", authorize("ADMIN","ACCOUNTS","CSM"), listOrde
 router.get("/:id/combine-options", authorize("CSM", "ADMIN"), combineOptions);
 router.post("/:id/change-requests", authorize("CSM", "ADMIN"), createChangeRequest);
 router.patch("/:orderId/adjustments/:adjustmentId", authorize("ADMIN"), decideOrderAdjustment);
-router.patch("/:orderId/items/machine", authorize("PRODUCTION_MANAGER", "ADMIN"), setItemsMachine);
 router.patch("/:orderId/items/:itemId/complete", authorize("PRODUCTION", "PRODUCTION_MANAGER", "ADMIN"), completeOrderItem);
-router.post("/production/complete", authorize("PRODUCTION_MANAGER", "ADMIN"), completeProduction);
 router.post("/:orderId/items/:itemId/return", authorize("PRODUCTION"), returnOrderItem);
 
 export default router;

@@ -6,7 +6,7 @@ import { OPEN_STATUSES } from "../utils/order-status";
 import { awaitsDirectInstall } from "../utils/order-stage";
 import { givenLines, type GivenLine } from "../utils/given-lines";
 import { rolesOf } from "../utils/roles";
-import { ageingDays, DAY_MS, dayWindow, istDay, onSheet, SHEET_KINDS, sheetRows } from "../services/day-sheet";
+import { addMonthlyJobs, ageingDays, DAY_MS, dayWindow, istDay, monthlyNext, onSheet, SHEET_KINDS, sheetRows } from "../services/day-sheet";
 
 /**
  * Day sheets and the Operation Manager's pending board.
@@ -40,15 +40,16 @@ export const getDaySheet = async (req: Request, res: Response) => {
   try {
     const person = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, role: true, extra_roles: true } });
     if (!person || person.role === "CLIENT") return res.status(404).json({ message: "No such person." });
-    const [work, manual, remarks] = await Promise.all([
+    const [work, manual, remarks, monthly] = await Promise.all([
       sheetRows(userId, rolesOf(person), w),
       prisma.daySheetEntry.findMany({
         where: { user_id: userId, day: { lte: w.date }, OR: [{ day: w.date }, { completed_at: null }, { completed_at: { gte: w.start } }] },
         orderBy: [{ day: "asc" }, { created_at: "asc" }],
       }),
       prisma.daySheetRemark.findMany({ where: { user_id: userId }, select: { kind: true, ref_id: true, remark: true } }),
+      prisma.monthlyJob.findMany({ where: { user_id: userId }, orderBy: { id: "asc" } }),
     ]);
-    const orderIds = [...new Set(manual.map((e) => e.order_id).filter((id): id is number => id != null))];
+    const orderIds = [...new Set([...manual, ...monthly].map((e) => e.order_id).filter((id): id is number => id != null))];
     const orderNos = new Map((orderIds.length ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, order_no: true } }) : []).map((o) => [o.id, o.order_no]));
     const said = new Map(remarks.map((r) => [`${r.kind}/${r.ref_id}`, r.remark]));
     const { extra_roles: _roles, ...who } = person;
@@ -59,6 +60,9 @@ export const getDaySheet = async (req: Request, res: Response) => {
       entries: manual
         .filter((e) => onSheet(givenOn(e.day), e.completed_at, w))
         .map((e) => ({ ...e, order_no: e.order_id ? (orderNos.get(e.order_id) ?? null) : null, ageing: ageingDays(givenOn(e.day), e.completed_at, w.day) })),
+      monthly: monthly
+        .map((m) => ({ ...m, order_no: m.order_id ? (orderNos.get(m.order_id) ?? null) : null, next_day: monthlyNext(m, todayIst()) }))
+        .sort((a, b) => a.next_day.localeCompare(b.next_day)),
       can_edit: userId === me.id && !me.view_only,
     });
   } catch (err) {
@@ -162,6 +166,69 @@ export const deleteDaySheetEntry = async (req: Request, res: Response) => {
   return res.json({ ok: true });
 };
 
+const monthlySchema = entrySchema
+  .pick({ client_name: true, area: true, note: true, remarks: true, order_no: true })
+  .extend({ starts_on: z.string().refine(isDay, "Pick the first day."), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time as HH:MM") });
+const PAST_START = "Pick today or a later day to start from.";
+
+/** POST /api/day-sheets/monthly: work that comes back on one's own sheet every month (owner, 2026-12-26). */
+export const addMonthlyJob = async (req: Request, res: Response) => {
+  const parsed = monthlySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
+  const { order_no, starts_on, note, time, ...d } = parsed.data;
+  if (starts_on < todayIst()) return res.status(400).json({ message: PAST_START });
+  try {
+    const order = await namedOrder(order_no);
+    if ("message" in order) return res.status(400).json(order);
+    const monthly = await prisma.monthlyJob.create({
+      data: { user_id: req.user!.id, note, time, starts_on: dayWindow(starts_on).date, client_name: d.client_name || null, area: d.area || null, remarks: d.remarks || null, order_id: order.id },
+    });
+    await addMonthlyJobs(new Date(), { id: monthly.id, silent: true });
+    return res.status(201).json({ monthly });
+  } catch (err) {
+    console.error("addMonthlyJob", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** PATCH /api/day-sheets/monthly/:id: from the next month's job on; a job already on the sheet stays as it is. */
+export const updateMonthlyJob = async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const parsed = monthlySchema.partial().safeParse(req.body);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid input" });
+  if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
+  const { order_no, starts_on, ...d } = parsed.data;
+  if (starts_on && starts_on < todayIst()) return res.status(400).json({ message: PAST_START });
+  try {
+    const order = order_no === undefined ? undefined : await namedOrder(order_no);
+    if (order && "message" in order) return res.status(400).json(order);
+    const r = await prisma.monthlyJob.updateMany({
+      where: { id, user_id: req.user!.id },
+      data: { ...d, ...(order ? { order_id: order.id } : {}), ...(starts_on ? { starts_on: dayWindow(starts_on).date } : {}) },
+    });
+    if (r.count === 0) return res.status(404).json({ message: "No monthly work of yours with that id." });
+    await addMonthlyJobs(new Date(), { id, silent: true });
+    return res.json({ monthly: await prisma.monthlyJob.findUnique({ where: { id } }) });
+  } catch (err) {
+    console.error("updateMonthlyJob", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** DELETE /api/day-sheets/monthly/:id: stops it. What is already on the sheet stays. */
+export const deleteMonthlyJob = async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+  try {
+    const r = await prisma.monthlyJob.deleteMany({ where: { id, user_id: req.user!.id } });
+    if (r.count === 0) return res.status(404).json({ message: "No monthly work of yours with that id." });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error("deleteMonthlyJob", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 const remarkSchema = z.object({ kind: z.enum(SHEET_KINDS), ref_id: z.number().int().positive(), remark: z.string().trim().max(1000) });
 
 /** PUT /api/day-sheets/remark — one's own remark beside a listed row; blank clears it. */
@@ -226,7 +293,7 @@ export const daySheetPeople = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------------------
 
 /** Where an open order is stuck. Same rule as the web app's orderStage (apps/web/src/lib/order-stage.ts). */
-function stageOf(o: {
+export function stageOf(o: {
   status: string;
   items: (GivenLine & { production_completed: boolean; order_store_id: number })[];
   stores: { id: number; no_printing: boolean; installed_at: Date | null }[];

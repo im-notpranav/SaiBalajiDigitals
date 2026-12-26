@@ -5,12 +5,13 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { BellRing, CheckCircle2, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { BellRing, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { AgingBadge } from "@/components/dashboard/DashboardBits";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,12 +67,26 @@ interface Entry {
   reminded_at: string | null;
   completed_at: string | null;
   ageing: number;
+  monthly_id: number | null;
+}
+/** Work that comes back on the sheet every month. */
+interface Monthly {
+  id: number;
+  starts_on: string;
+  time: string;
+  note: string;
+  client_name: string | null;
+  area: string | null;
+  remarks: string | null;
+  order_no: string | null;
+  next_day: string;
 }
 interface Sheet {
   day: string;
   person: { id: number; name: string; role: string };
   rows: WorkRow[];
   entries: Entry[];
+  monthly: Monthly[];
   can_edit: boolean;
 }
 /** One line of the sheet, listed or written. */
@@ -188,7 +203,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
   const short = useShortClient();
   const qc = useQueryClient();
   const [show, setShow] = useState<Show>("all");
-  const [form, setForm] = useState<Entry | "new" | null>(null);
+  const [form, setForm] = useState<{ entry?: Entry; monthly?: Monthly; repeat?: boolean } | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["day-sheets"] });
   const failed = (err: unknown) => toast.error(friendlyError(err, "Could not save it"));
 
@@ -256,6 +271,11 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
   // The CSM writes the work details of their own orders on the sheet.
   const work = (r: Row) => (
     <EditText value={r.work} label="Work details" editable={sheet.can_edit && r.listed?.kind === "order"} onSave={(v) => saveWork(r, v)}>
+      {r.entry?.monthly_id && (
+        <span className="mt-0.5 flex items-center gap-1 text-xs text-primary">
+          <CalendarClock className="h-3 w-3" aria-hidden /> Monthly work
+        </span>
+      )}
       {r.entry?.remind_at && !r.done && (
         <span className="mt-0.5 flex items-center gap-1 text-xs text-brand-orange">
           <BellRing className="h-3 w-3" aria-hidden /> {r.entry.reminded_at ? "Reminded" : "Reminder"} {format(new Date(r.entry.remind_at), "dd MMM, h:mm a")}
@@ -281,7 +301,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
             <CheckCircle2 aria-hidden /> Complete
           </Button>
         )}
-        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this job" onClick={() => setForm(e)}><Pencil className="h-3.5 w-3.5" /></Button>
+        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this job" onClick={() => setForm({ entry: e })}><Pencil className="h-3.5 w-3.5" /></Button>
         <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Remove this job" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove this job from your day sheet?")) remove.mutate(e.id); }}>
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
@@ -292,6 +312,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
   const TD = "px-3 py-2.5 align-top text-sm";
 
   return (
+    <>
     <section className="surface-panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b p-3">
         <ViewTabs
@@ -302,7 +323,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
           onChange={setShow}
         />
         <div className="min-w-64 flex-1">{t.bar}</div>
-        {sheet.can_edit && <Button onClick={() => setForm("new")}><Plus aria-hidden /> Add Job</Button>}
+        {sheet.can_edit && <Button onClick={() => setForm({})}><Plus aria-hidden /> Add Job</Button>}
       </div>
       {views[show].length === 0 ? (
         <div className="p-6"><EmptyState title="Nothing here" description={sheet.can_edit ? "No work is listed for this date. Add a job of your own if you did other work." : "No work is listed for this date."} /></div>
@@ -360,7 +381,63 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
           </div>
         </>
       )}
-      {form && <JobDialog entry={form === "new" ? null : form} day={sheet.day} onClose={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />}
+    </section>
+    {(sheet.can_edit || sheet.monthly.length > 0) && (
+      <MonthlyList jobs={sheet.monthly} canEdit={sheet.can_edit} onAdd={() => setForm({ repeat: true })} onEdit={(monthly) => setForm({ monthly })} onChanged={refresh} />
+    )}
+    {form && <JobDialog entry={form.entry ?? null} monthly={form.monthly ?? null} repeat={form.repeat} day={sheet.day} onClose={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />}
+    </>
+  );
+}
+
+const clock = (time: string) => format(new Date(`2000-01-01T${time}:00`), "h:mm a");
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/** The person's monthly work (owner, 2026-12-26): each comes back on its day, with a reminder. */
+function MonthlyList({ jobs, canEdit, onAdd, onEdit, onChanged }: { jobs: Monthly[]; canEdit: boolean; onAdd: () => void; onEdit: (m: Monthly) => void; onChanged: () => void }) {
+  const stop = useMutation({
+    mutationFn: (id: number) => apiFetch(`/day-sheets/monthly/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("Monthly work stopped");
+      onChanged();
+    },
+    onError: (err) => toast.error(friendlyError(err, "Could not stop it")),
+  });
+  return (
+    <section className="surface-panel mt-4 overflow-hidden" aria-labelledby="monthly-work">
+      <div className="flex flex-wrap items-center gap-2 border-b p-3">
+        <div className="min-w-0 flex-1">
+          <h2 id="monthly-work" className="font-semibold">Monthly Work</h2>
+          <p className="text-xs text-muted-foreground">Comes back on the day sheet, with a reminder, on the same day every month.</p>
+        </div>
+        {canEdit && <Button variant="outline" onClick={onAdd}><Plus aria-hidden /> Add Monthly Work</Button>}
+      </div>
+      {jobs.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">No monthly work yet.</p>
+      ) : (
+        <ul className="divide-y">
+          {jobs.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 p-3 text-sm">
+              <div className="w-48 shrink-0">
+                <p className="font-medium">{ordinal(Number(m.starts_on.slice(8, 10)))} of the month</p>
+                <p className="text-xs text-muted-foreground">Next {shortDay(m.next_day)}, {clock(m.time)}</p>
+              </div>
+              <div className="min-w-48 flex-1">
+                <p className="whitespace-pre-wrap break-words">{m.note}</p>
+                <p className="text-xs text-muted-foreground">{[m.order_no, m.client_name, m.area, m.remarks].filter(Boolean).join(" · ")}</p>
+              </div>
+              {canEdit && (
+                <div className="flex items-center gap-1">
+                  <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this monthly work" onClick={() => onEdit(m)}><Pencil className="h-3.5 w-3.5" /></Button>
+                  <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Stop this monthly work" disabled={stop.isPending} onClick={() => { if (window.confirm("Stop this monthly work? What is already on your day sheet stays.")) stop.mutate(m.id); }}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -431,15 +508,19 @@ function EditText({ value, label, editable, max = 2000, onSave, children }: { va
 
 const localInput = (iso: string | null) => (iso ? format(new Date(iso), "yyyy-MM-dd'T'HH:mm") : "");
 
-/** A manual job, with a reminder when one is wanted. */
-function JobDialog({ entry, day, onClose, onSaved }: { entry: Entry | null; day: string; onClose: () => void; onSaved: () => void }) {
+/** A manual job, with a reminder when one is wanted; or monthly work, from its first day on. */
+function JobDialog({ entry, monthly, repeat = false, day, onClose, onSaved }: { entry: Entry | null; monthly: Monthly | null; repeat?: boolean; day: string; onClose: () => void; onSaved: () => void }) {
+  const from = entry ?? monthly;
+  const [every, setEvery] = useState(repeat || !!monthly);
   const [f, setF] = useState({
-    note: entry?.note ?? "",
-    order_no: entry?.order_no ?? "",
-    client_name: entry?.client_name ?? "",
-    area: entry?.area ?? "",
-    remarks: entry?.remarks ?? "",
+    note: from?.note ?? "",
+    order_no: from?.order_no ?? "",
+    client_name: from?.client_name ?? "",
+    area: from?.area ?? "",
+    remarks: from?.remarks ?? "",
     remind_at: localInput(entry?.remind_at ?? null),
+    starts_on: monthly?.next_day ?? todayIst(),
+    time: monthly?.time ?? "09:00",
   });
   const put = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((c) => ({ ...c, [k]: e.target.value }));
   const save = useMutation({
@@ -447,12 +528,18 @@ function JobDialog({ entry, day, onClose, onSaved }: { entry: Entry | null; day:
       const data: Record<string, unknown> = {
         note: f.note.trim(), order_no: f.order_no.trim() || null, client_name: f.client_name.trim() || null, area: f.area.trim() || null, remarks: f.remarks.trim() || null,
       };
+      if (every) {
+        data.time = f.time;
+        // Left out when unchanged: a month shorter than the 31st shows its last day here.
+        if (f.starts_on !== monthly?.next_day) data.starts_on = f.starts_on;
+        return monthly ? apiFetch(`/day-sheets/monthly/${monthly.id}`, { method: "PATCH", data }) : apiFetch("/day-sheets/monthly", { method: "POST", data });
+      }
       // Left out when unchanged, so an old reminder that has gone off does not block the edit.
       if (f.remind_at !== localInput(entry?.remind_at ?? null)) data.remind_at = f.remind_at ? new Date(f.remind_at).toISOString() : null;
       return entry ? apiFetch(`/day-sheets/${entry.id}`, { method: "PATCH", data }) : apiFetch("/day-sheets", { method: "POST", data: { ...data, day } });
     },
     onSuccess: () => {
-      toast.success(entry ? "Job saved" : "Job added to your day sheet");
+      toast.success(from ? "Job saved" : every ? "Monthly work added" : "Job added to your day sheet");
       onSaved();
     },
     onError: (err) => toast.error(friendlyError(err, "Could not save it")),
@@ -465,8 +552,8 @@ function JobDialog({ entry, day, onClose, onSaved }: { entry: Entry | null; day:
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{entry ? "Edit job" : "Add a job"}</DialogTitle>
-          <DialogDescription>{entry ? "Change the job or its reminder." : `It goes on the day sheet of ${shortDay(day)} and stays there until you complete it.`}</DialogDescription>
+          <DialogTitle>{from ? "Edit" : "Add"} {every ? "monthly work" : from ? "job" : "a job"}</DialogTitle>
+          <DialogDescription>{every ? "It goes on your day sheet on the same day every month, and you are reminded that day." : entry ? "Change the job or its reminder." : `It goes on the day sheet of ${shortDay(day)} and stays there until you complete it.`}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-3">
           <div className="grid gap-1.5">
@@ -479,15 +566,34 @@ function JobDialog({ entry, day, onClose, onSaved }: { entry: Entry | null; day:
             <div className="grid gap-1.5"><Label htmlFor="ds-area">Area</Label><Input id="ds-area" value={f.area} onChange={put("area")} maxLength={200} /></div>
           </div>
           <div className="grid gap-1.5"><Label htmlFor="ds-remarks">Remarks</Label><Input id="ds-remarks" value={f.remarks} onChange={put("remarks")} maxLength={1000} /></div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ds-remind">Remind me on</Label>
-            <Input id="ds-remind" type="datetime-local" value={f.remind_at} onChange={put("remind_at")} className="sm:w-64" />
-            <p className="text-xs text-muted-foreground">You get a notification at this time if the job is not completed. Leave it blank for no reminder.</p>
-          </div>
+          {!from && (
+            <label className="flex min-h-9 items-center gap-2 text-sm font-medium">
+              <Checkbox checked={every} onCheckedChange={(v) => setEvery(v === true)} /> Repeat every month
+            </label>
+          )}
+          {every ? (
+            <div className="grid gap-1.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-1.5"><Label htmlFor="ds-first">{monthly ? "Next date *" : "First date *"}</Label><Input id="ds-first" type="date" required min={todayIst()} value={f.starts_on} onChange={put("starts_on")} /></div>
+                <div className="grid gap-1.5"><Label htmlFor="ds-time">Remind me at *</Label><Input id="ds-time" type="time" required value={f.time} onChange={put("time")} /></div>
+              </div>
+              {DAY_RE.test(f.starts_on) && (
+                <p className="text-xs text-muted-foreground">
+                  Repeats on the {ordinal(Number((monthly && f.starts_on === monthly.next_day ? monthly.starts_on : f.starts_on).slice(8, 10)))} of every month. A month without that date uses its last day.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-1.5">
+              <Label htmlFor="ds-remind">Remind me on</Label>
+              <Input id="ds-remind" type="datetime-local" value={f.remind_at} onChange={put("remind_at")} className="sm:w-64" />
+              <p className="text-xs text-muted-foreground">You get a notification at this time if the job is not completed. Leave it blank for no reminder.</p>
+            </div>
+          )}
           <DialogFooter className="gap-2 sm:space-x-0">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!f.note.trim() || save.isPending}>
-              {save.isPending && <Loader2 className="animate-spin" aria-hidden />} {entry ? "Save" : "Add Job"}
+              {save.isPending && <Loader2 className="animate-spin" aria-hidden />} {from ? "Save" : every ? "Add Monthly Work" : "Add Job"}
             </Button>
           </DialogFooter>
         </form>

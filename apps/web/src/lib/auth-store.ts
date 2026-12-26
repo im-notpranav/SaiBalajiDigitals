@@ -81,8 +81,8 @@ export const roleHome: Record<UserRole, string> = {
   PRODUCTION: "/production/dashboard",
   ACCOUNTS: "/accountant/dashboard",
   ADMIN: "/admin/dashboard",
-  // The Production Manager shares the admin portal and starts on the Production Tracker (D2).
-  OPERATION_MANAGER: "/admin/tracker",
+  // The Production Manager shares the admin portal; its dashboard shows them their own (2026-12-26).
+  OPERATION_MANAGER: "/admin/dashboard",
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
   DESIGNER: "/designer/dashboard",

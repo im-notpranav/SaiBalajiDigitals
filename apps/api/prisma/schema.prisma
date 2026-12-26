@@ -236,6 +236,7 @@ model User {
   reccesLinked         Recce[]               @relation("RecceLinker")
   reccesAssigned       Recce[]               @relation("RecceAssigner")
   daySheetRemarks      DaySheetRemark[]
+  monthlyJobs MonthlyJob[]
   quotationsMade       Quotation[]           @relation("QuotationCreator")
 
   @@index([client_id])
@@ -1863,11 +1864,38 @@ model DaySheetEntry {
   completed_at DateTime?
   remind_at   DateTime?
   reminded_at DateTime?
+  /// The monthly job this row came from, if any.
+  monthly_id  Int?
+  monthly     MonthlyJob? @relation(fields: [monthly_id], references: [id], onDelete: SetNull)
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
 
   @@index([user_id, day])
   @@index([remind_at])
+  @@index([monthly_id])
+}
+
+/// A job that comes back on its owner's day sheet every month (2026-12-26), on the day of
+/// `starts_on`; a month too short for that day has it on its last day.
+model MonthlyJob {
+  id          Int      @id @default(autoincrement())
+  user_id     Int
+  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  starts_on   DateTime @db.Date
+  /// When the reminder goes out on the day, HH:MM in India.
+  time        String   @default("09:00")
+  note        String
+  client_name String?
+  area        String?
+  remarks     String?
+  order_id    Int?
+  /// The last day it was put on the sheet, so a month's job is added once.
+  last_day    DateTime? @db.Date
+  entries     DaySheetEntry[]
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([user_id])
 }
 
 /// What a person writes in the Remarks column of their day sheet, beside work the system lists by

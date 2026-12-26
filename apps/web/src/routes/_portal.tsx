@@ -16,11 +16,11 @@ export const Route = createFileRoute("/_portal")({
   component: PortalLayout,
 });
 
-/** Admin pages the Production Manager is sent away from, to the Production Tracker. */
+/** Admin pages the Production Manager is sent away from, to their dashboard. */
 const PRODUCTION_MANAGER_BLOCKED = new Set([
   "attendance",
   "drafts",
-  "dashboard",
+  "csm-orders",
   "rate-cards",
   "overdue",
   "overdue-bills",
@@ -86,7 +86,7 @@ function PortalLayout() {
       return;
     }
     // The Production Manager shares the admin portal but not its money or set-up pages (D2):
-    // the tracker, orders and Work Allocation only. The API refuses the rest too.
+    // their dashboard, the tracker, orders and Work Allocation only. The API refuses the rest too.
     if (seg === "admin" && user.role === "OPERATION_MANAGER") {
       const page = location.pathname.split("/")[2] ?? "";
       if (!page || PRODUCTION_MANAGER_BLOCKED.has(page)) navigate({ to: roleHome[user.role], replace: true });

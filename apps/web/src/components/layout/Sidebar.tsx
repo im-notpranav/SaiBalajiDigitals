@@ -65,6 +65,8 @@ import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
 import { fetchBlockExceptionCount } from "@/api/orderBlocks";
+import { fetchDailyBoard, todayIST } from "@/api/allocation";
+import { fetchOverdueTaskCount } from "@/api/overdueTasks";
 import { type UserRole, seesAsAdmin, useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import { BrandLockup } from "@/components/brand/Logo";
@@ -326,17 +328,22 @@ const NAV: Record<UserRole, NavItem[]> = {
   // report, reports or audit (role review D2, 2026-12-11). The orders list and order page come
   // without money figures for this role.
   OPERATION_MANAGER: [
-    // Always in sight: the work, the people and who can be booked (owner, 2026-12-26).
+    // Always in sight, in this order (owner, 2026-12-26). Three of them carry a count.
+    ...DASHBOARD,
+    ...allocationPages("/admin/grid", "/admin/board"),
+    { to: "/admin/free-staff", label: "Free Pasters", icon: UserPlus },
+    { to: "/admin/allocated-staff", label: "Allocated Pasters", icon: UserCheck },
+    ...allocationPages("/admin/zones"),
+    { to: "/admin/overdue-tasks", label: "Overdue Tasks", icon: AlarmClock },
+    { to: "/admin/live-map", label: "Live Location", icon: Navigation },
     { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-    ...allocationPages("/admin/live-map", "/admin/grid"),
-    { to: "/admin/free-staff", label: "Free Staff", icon: UserPlus },
     ...inGroup("Orders", [
       { to: "/admin/orders", label: "Orders", icon: Boxes },
       { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
     ]),
     ...inGroup(
       "Work Allocation",
-      allocationPages("/admin/board", "/admin/zones", "/admin/sheet", "/admin/jobs", "/admin/route-plan"),
+      allocationPages("/admin/sheet", "/admin/jobs", "/admin/route-plan"),
     ),
     // No Attendance: it is Cost Control's, the Admin's and the Operations Head's.
     ...inGroup("Team", allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime")),
@@ -354,6 +361,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
     { to: "/admin/approvals", label: "Approvals & exceptions", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
+    // Every CSM's orders with their amounts (owner, 2026-12-26).
+    { to: "/admin/csm-orders", label: "CSM Orders", icon: Users },
     ...ORDERS_MODULE,
     ...PRODUCTION_MODULE,
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
@@ -528,7 +537,30 @@ function SidebarBody({
     enabled: role === "ADMIN",
     refetchInterval: 60_000,
   });
+  // The Production Manager's counts beside their pages (owner, 2026-12-26), today's for the pasters.
+  const isPm = role === "OPERATION_MANAGER";
+  const today = todayIST();
+  const { data: board } = useQuery({
+    queryKey: ["work-jobs", "board", today],
+    queryFn: () => fetchDailyBoard(today),
+    enabled: isPm,
+    refetchInterval: 60_000,
+  });
+  const { data: overdue } = useQuery({
+    queryKey: ["overdue-tasks", "count"],
+    queryFn: fetchOverdueTaskCount,
+    enabled: isPm,
+    refetchInterval: 60_000,
+  });
+  /** Plain figures, shown even at 0; `waitingFor` below is for what needs doing. */
+  const counts: Record<string, number | undefined> = isPm
+    ? {
+        "/admin/free-staff": board?.counts.free_pasters,
+        "/admin/allocated-staff": board?.busy.filter((p) => p.role === "PASTER").length,
+      }
+    : {};
   const waitingFor: Record<string, number> = {
+    "/admin/overdue-tasks": overdue?.count ?? 0,
     "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
     "/admin/order-blocks": blockCount?.pending ?? 0,
     "/admin/change-requests": changeCount?.pending ?? 0,
@@ -578,6 +610,7 @@ function SidebarBody({
     const active = isActive(location.pathname, item.to);
     const Icon = item.icon;
     const waiting = waitingFor[item.to] ?? 0;
+    const count = counts[item.to];
     return (
       <Link
         key={item.to}
@@ -603,6 +636,12 @@ function SidebarBody({
           <WasMark kind={item.was} muted={!active} />
         ) : (
           <span className="truncate">{item.label}</span>
+        )}
+        {count != null && (
+          <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[11px] font-bold tabular-nums text-primary">
+            {count}
+            <span className="sr-only"> today</span>
+          </span>
         )}
         {waiting > 0 && (
           <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">
