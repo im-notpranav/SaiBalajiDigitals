@@ -127,6 +127,13 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
         </svg>
       </div>
 
+      {/* The sign-in half has its own tint, so the white card stands off it. The logo half stays
+          white, because the light logo artwork has a white background. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 hidden w-1/2 border-l border-[#0A7BE8]/10 bg-[linear-gradient(160deg,#E3F0FE_0%,#CFE4FC_60%,#DCEBFC_100%)] lg:block dark:border-white/10 dark:bg-none dark:bg-white/[0.03]"
+      />
+
       <div className="relative z-10 flex min-h-screen flex-col">
         {/* Header */}
         <motion.header
@@ -178,7 +185,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
 
           </div>
 
-          {/* Sign in: no card, the fields sit on the page itself (owner, 2026-12-26). */}
+          {/* Sign in: a solid card that is clearly separate from the page (owner, 2026-12-26). */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -186,8 +193,13 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
             className="flex w-full items-center justify-center"
           >
             <div
-              className="mx-auto w-full max-w-[420px]"
+              className="relative mx-auto w-full max-w-[460px] overflow-hidden rounded-3xl border border-[#0A7BE8]/20 bg-white px-6 pb-8 pt-9 shadow-[0_2px_4px_rgba(0,64,143,0.06),0_12px_24px_-8px_rgba(0,64,143,0.16),0_36px_72px_-20px_rgba(0,64,143,0.32)] sm:px-9 sm:pb-10 sm:pt-11 dark:border-white/15 dark:bg-[#13213A] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_36px_80px_-16px_rgba(0,0,0,0.8)]"
             >
+              {/* The logo's two colours along the top edge. */}
+              <div aria-hidden className="absolute inset-x-0 top-0 flex h-1.5">
+                <span className="flex-1 bg-logo-blue" />
+                <span className="flex-1 bg-logo-orange" />
+              </div>
               <div className="text-center">
                 <h2 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl dark:text-white">
                   Sign in to your account
@@ -383,11 +395,11 @@ function InputWithIcon({
       ? "border-red-400 focus-within:border-red-500 focus-within:ring-red-100 dark:focus-within:ring-red-500/20"
       : state === "success"
         ? "border-emerald-400 focus-within:border-emerald-500 focus-within:ring-emerald-100 dark:focus-within:ring-emerald-500/20"
-        : "border-[#0A7BE8]/20 hover:border-[#0A7BE8]/40 focus-within:border-[#0A7BE8] focus-within:ring-[#0A7BE8]/15 dark:border-white/15 dark:hover:border-white/25 dark:focus-within:border-sky-400 dark:focus-within:ring-sky-400/20";
+        : "border-slate-300 hover:border-slate-400 focus-within:border-[#0A7BE8] focus-within:ring-[#0A7BE8]/15 dark:border-white/15 dark:hover:border-white/25 dark:focus-within:border-sky-400 dark:focus-within:ring-sky-400/20";
 
   return (
     <div
-      className={`group flex h-12 items-center gap-2.5 rounded-xl border bg-white/50 px-3.5 backdrop-blur-sm transition-[color,background-color,border-color,box-shadow,opacity,transform] duration-200 focus-within:bg-white/80 focus-within:ring-4 dark:bg-white/[0.05] dark:focus-within:bg-white/[0.08] ${borderClass}`}
+      className={`group flex h-12 items-center gap-2.5 rounded-xl border bg-slate-50 px-3.5 transition-[color,background-color,border-color,box-shadow,opacity,transform] duration-200 focus-within:bg-white focus-within:ring-4 dark:bg-black/20 dark:focus-within:bg-black/30 ${borderClass}`}
     >
       <span className="text-slate-400 transition-colors group-focus-within:text-[#0A7BE8] dark:group-focus-within:text-sky-400">
         {icon}
