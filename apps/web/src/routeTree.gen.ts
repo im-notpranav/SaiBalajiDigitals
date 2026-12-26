@@ -35,6 +35,7 @@ import { Route as PortalAdminCompletedRouteImport } from './routes/_portal.admin
 import { Route as PortalAdminDashboardRouteImport } from './routes/_portal.admin.dashboard'
 import { Route as PortalAdminDraftsRouteImport } from './routes/_portal.admin.drafts'
 import { Route as PortalAdminFieldStaffRouteImport } from './routes/_portal.admin.field-staff'
+import { Route as PortalAdminFreeStaffRouteImport } from './routes/_portal.admin.free-staff'
 import { Route as PortalAdminFuelRouteImport } from './routes/_portal.admin.fuel'
 import { Route as PortalAdminGeneralExpensesRouteImport } from './routes/_portal.admin.general-expenses'
 import { Route as PortalAdminGridRouteImport } from './routes/_portal.admin.grid'
@@ -273,6 +274,11 @@ const PortalAdminDraftsRoute = PortalAdminDraftsRouteImport.update({
 const PortalAdminFieldStaffRoute = PortalAdminFieldStaffRouteImport.update({
   id: '/admin/field-staff',
   path: '/admin/field-staff',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminFreeStaffRoute = PortalAdminFreeStaffRouteImport.update({
+  id: '/admin/free-staff',
+  path: '/admin/free-staff',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminFuelRoute = PortalAdminFuelRouteImport.update({
@@ -861,6 +867,7 @@ export interface FileRoutesByFullPath {
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
+  '/admin/free-staff': typeof PortalAdminFreeStaffRoute
   '/admin/fuel': typeof PortalAdminFuelRoute
   '/admin/general-expenses': typeof PortalAdminGeneralExpensesRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -993,6 +1000,7 @@ export interface FileRoutesByTo {
   '/admin/dashboard': typeof PortalAdminDashboardRoute
   '/admin/drafts': typeof PortalAdminDraftsRoute
   '/admin/field-staff': typeof PortalAdminFieldStaffRoute
+  '/admin/free-staff': typeof PortalAdminFreeStaffRoute
   '/admin/fuel': typeof PortalAdminFuelRoute
   '/admin/general-expenses': typeof PortalAdminGeneralExpensesRoute
   '/admin/grid': typeof PortalAdminGridRoute
@@ -1127,6 +1135,7 @@ export interface FileRoutesById {
   '/_portal/admin/dashboard': typeof PortalAdminDashboardRoute
   '/_portal/admin/drafts': typeof PortalAdminDraftsRoute
   '/_portal/admin/field-staff': typeof PortalAdminFieldStaffRoute
+  '/_portal/admin/free-staff': typeof PortalAdminFreeStaffRoute
   '/_portal/admin/fuel': typeof PortalAdminFuelRoute
   '/_portal/admin/general-expenses': typeof PortalAdminGeneralExpensesRoute
   '/_portal/admin/grid': typeof PortalAdminGridRoute
@@ -1261,6 +1270,7 @@ export interface FileRouteTypes {
     | '/admin/dashboard'
     | '/admin/drafts'
     | '/admin/field-staff'
+    | '/admin/free-staff'
     | '/admin/fuel'
     | '/admin/general-expenses'
     | '/admin/grid'
@@ -1393,6 +1403,7 @@ export interface FileRouteTypes {
     | '/admin/dashboard'
     | '/admin/drafts'
     | '/admin/field-staff'
+    | '/admin/free-staff'
     | '/admin/fuel'
     | '/admin/general-expenses'
     | '/admin/grid'
@@ -1526,6 +1537,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/dashboard'
     | '/_portal/admin/drafts'
     | '/_portal/admin/field-staff'
+    | '/_portal/admin/free-staff'
     | '/_portal/admin/fuel'
     | '/_portal/admin/general-expenses'
     | '/_portal/admin/grid'
@@ -1822,6 +1834,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/field-staff'
       fullPath: '/admin/field-staff'
       preLoaderRoute: typeof PortalAdminFieldStaffRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/free-staff': {
+      id: '/_portal/admin/free-staff'
+      path: '/admin/free-staff'
+      fullPath: '/admin/free-staff'
+      preLoaderRoute: typeof PortalAdminFreeStaffRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/fuel': {
@@ -2585,6 +2604,7 @@ interface PortalRouteChildren {
   PortalAdminDashboardRoute: typeof PortalAdminDashboardRoute
   PortalAdminDraftsRoute: typeof PortalAdminDraftsRoute
   PortalAdminFieldStaffRoute: typeof PortalAdminFieldStaffRoute
+  PortalAdminFreeStaffRoute: typeof PortalAdminFreeStaffRoute
   PortalAdminFuelRoute: typeof PortalAdminFuelRoute
   PortalAdminGeneralExpensesRoute: typeof PortalAdminGeneralExpensesRoute
   PortalAdminGridRoute: typeof PortalAdminGridRoute
@@ -2715,6 +2735,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminDashboardRoute: PortalAdminDashboardRoute,
   PortalAdminDraftsRoute: PortalAdminDraftsRoute,
   PortalAdminFieldStaffRoute: PortalAdminFieldStaffRoute,
+  PortalAdminFreeStaffRoute: PortalAdminFreeStaffRoute,
   PortalAdminFuelRoute: PortalAdminFuelRoute,
   PortalAdminGeneralExpensesRoute: PortalAdminGeneralExpensesRoute,
   PortalAdminGridRoute: PortalAdminGridRoute,

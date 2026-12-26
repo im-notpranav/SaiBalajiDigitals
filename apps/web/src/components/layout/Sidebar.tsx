@@ -19,6 +19,7 @@ import {
   Bell,
   Navigation,
   UserCheck,
+  UserPlus,
   UserCircle,
   Workflow,
   MessageCircle,
@@ -86,7 +87,7 @@ interface NavItem {
  * The admin menu's modules (change list 2026-12-20 K). The old "Automated System" held some
  * twenty pages; they are now split by what the admin is doing, and a search box sits on top.
  */
-type NavGroup = "Orders" | "Production" | "Work Allocation" | "Money" | "Reports" | "Setup";
+type NavGroup = "Orders" | "Production" | "Work Allocation" | "Team" | "Money" | "Reports" | "Setup" | "More";
 
 const DASHBOARD: NavItem[] = [
   { to: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -151,6 +152,13 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/masters", label: "Allocation Masters", icon: MapPinned },
   ] as NavItem[]
 ).map((i) => ({ ...i, group: "Work Allocation" as const }));
+
+/** Work Allocation pages by address, in the order given, for a role that groups them its own way. */
+const allocationPages = (...paths: string[]): NavItem[] =>
+  paths.map((to) => {
+    const { group: _group, ...item } = WORK_ALLOCATION.find((i) => i.to === to)!;
+    return item;
+  });
 
 const FIELD_NAV: NavItem[] = [
   { to: "/field/dashboard", label: "My Work", icon: ClipboardList },
@@ -318,13 +326,25 @@ const NAV: Record<UserRole, NavItem[]> = {
   // report, reports or audit (role review D2, 2026-12-11). The orders list and order page come
   // without money figures for this role.
   OPERATION_MANAGER: [
+    // Always in sight: the work, the people and who can be booked (owner, 2026-12-26).
     { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-    { to: "/admin/orders", label: "Orders", icon: Boxes },
-    { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
-    { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
-    // Attendance is Cost Control's, the Admin's and the Operations Head's.
-    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/attendance"),
-    { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
+    ...allocationPages("/admin/live-map", "/admin/grid"),
+    { to: "/admin/free-staff", label: "Free Staff", icon: UserPlus },
+    ...inGroup("Orders", [
+      { to: "/admin/orders", label: "Orders", icon: Boxes },
+      { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
+    ]),
+    ...inGroup(
+      "Work Allocation",
+      allocationPages("/admin/board", "/admin/zones", "/admin/sheet", "/admin/jobs", "/admin/route-plan"),
+    ),
+    // No Attendance: it is Cost Control's, the Admin's and the Operations Head's.
+    ...inGroup("Team", allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime")),
+    ...inGroup("More", [
+      { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
+      ...allocationPages("/admin/fuel", "/admin/masters"),
+      { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
+    ]),
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
