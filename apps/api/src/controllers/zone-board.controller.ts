@@ -39,7 +39,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         status: j.status,
         start_date: dayKey(j.start_date),
         end_date: dayKey(j.end_date),
-        // Older jobs may carry an area but no BC / OBC of their own: the area's own says where.
+        // Older jobs may carry an area but no Base City / Out of Base City of their own: the area's own says where.
         locality: j.locality ?? j.area?.locality ?? null,
         work_details: j.work_details,
         area: j.area ? { id: j.area.id, name: j.area.name, district: j.area.district } : null,

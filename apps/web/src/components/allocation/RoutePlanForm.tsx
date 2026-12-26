@@ -84,7 +84,7 @@ function areaOf(stores: JobStore[], storeIds: number[], areas: Area[]): Area | n
   return null;
 }
 
-/** Fills the stop's BC / OBC and area from its stores, unless someone picked them by hand. */
+/** Fills the stop's Base City / Out of Base City and area from its stores, unless someone picked them by hand. */
 function withAutoArea(stop: Stop, areas: Area[]): Stop {
   if (!stop.area_auto) return stop;
   const area = areaOf(stop.order.stores, stop.store_ids, areas);
@@ -93,7 +93,7 @@ function withAutoArea(stop: Stop, areas: Area[]): Stop {
 
 /**
  * Route Plan (D19): one date, one team, several orders in the order they are visited. Picking
- * the first order lists other open orders in the same area, then the same district, so an OBC
+ * the first order lists other open orders in the same area, then the same district, so an Out of Base City
  * trip can take in everything nearby. Each stop is saved as its own job; the first one holds
  * the team's day.
  */
@@ -352,7 +352,7 @@ export function RoutePlanForm() {
     if (short) return short;
     if (stops.length < 2) return stops.length ? "Add at least one more order." : "Add at least two orders.";
     const noArea = stops.findIndex((s) => !s.locality || !s.area_name);
-    if (noArea >= 0) return `Stop ${noArea + 1}: choose BC or OBC and the area.`;
+    if (noArea >= 0) return `Stop ${noArea + 1}: choose Base City or Out of Base City and the area.`;
     if (chosenOnLeave.length) return "Someone on the team is on leave that day.";
     if (checking) return "Checking who is free on this day…";
     return null;
@@ -637,7 +637,7 @@ function StopCard({
     );
 
   /**
-   * Pressing the chosen BC / OBC again clears it. Switching keeps the area only if it is listed
+   * Pressing the chosen Base City / Out of Base City again clears it. Switching keeps the area only if it is listed
    * under the new choice.
    */
   const pickLocality = (l: AreaLocality) =>
@@ -743,7 +743,7 @@ function StopCard({
             <Label>Where</Label>
             <div
               role="radiogroup"
-              aria-label={`BC or OBC for stop ${index + 1}`}
+              aria-label={`Base City or Out of Base City for stop ${index + 1}`}
               className="inline-flex rounded-xl border bg-muted/40 p-1 text-sm"
             >
               {(["LOCAL", "NON_LOCAL"] as const).map((l) => (
@@ -773,7 +773,7 @@ function StopCard({
             />
           ) : (
             <p className="text-xs text-muted-foreground">
-              No store location matches a listed area. Choose BC or OBC, then the area.
+              No store location matches a listed area. Choose Base City or Out of Base City, then the area.
             </p>
           )}
         </div>

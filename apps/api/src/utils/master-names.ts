@@ -12,7 +12,7 @@ export const MASTER_KINDS: readonly MasterKind[] = ["CLIENT", "MEDIA", "LOCATION
 
 export const KIND_LABELS: Record<MasterKind, string> = {
   CLIENT: "client",
-  MEDIA: "media",
+  MEDIA: "line item",
   LOCATION: "location",
 };
 
@@ -22,6 +22,33 @@ export function cleanName(raw: unknown): string {
     .normalize("NFKC")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Short forms kept in capitals however they are typed. */
+const SHORT_FORMS = new Set(["acm", "acp", "aiims", "atm", "cnc", "frp", "gsb", "icici", "idbi", "idfc", "lcd", "led", "mdf", "nlb", "pvc", "uv", "wpc"]);
+/** Ordinary words of up to three letters, so "SUN BOARD" becomes "Sun Board" while "LIC INDIA" keeps "LIC". */
+const SHORT_WORDS = new Set(["and", "big", "box", "for", "in", "new", "of", "old", "on", "out", "sun", "the", "top"]);
+
+/**
+ * A capital on each word (owner, 2026-12-26): "sun board printing" is saved as "Sun Board Printing".
+ * Capitals inside a word ("BigC") and words with digits ("12mm") stay as typed. Words in capitals
+ * are only touched when the whole name is in capitals, and likely short forms are left alone.
+ */
+export function properName(raw: unknown): string {
+  const name = cleanName(raw);
+  const words = name.match(/\p{L}+/gu) ?? [];
+  const shouting = !/\p{Ll}/u.test(name);
+  return name.replace(/[\p{L}\p{M}\p{N}'’]+/gu, (word) => {
+    const lower = word.toLowerCase();
+    if (SHORT_FORMS.has(lower)) return word.toUpperCase();
+    if (/\p{N}/u.test(word)) return word;
+    const capital = lower.replace(/\p{L}/u, (c) => c.toUpperCase());
+    if (word === lower) return capital;
+    if (!shouting) return word;
+    if (SHORT_WORDS.has(lower)) return capital;
+    // "HDFC" has no vowel; a word standing alone needs six letters to be sure it is a word.
+    return /[aeiouy]/.test(lower) && lower.length >= (words.length === 1 ? 6 : 4) ? capital : word;
+  });
 }
 
 /** What the uniqueness rule compares: the cleaned name, ignoring case. */
@@ -200,7 +227,7 @@ export function cleanCode(raw: unknown): string {
 export function parseLocality(raw: unknown): "LOCAL" | "NON_LOCAL" | null | undefined {
   const t = String(raw ?? "").trim().toLowerCase().replace(/[\s_.-]+/g, "");
   if (!t) return undefined;
-  // BC (Base City) / OBC (Out of Base City) since 2026-12-11; the old words still read.
+  // Base City / Out of Base City (owner, 2026-12-26); BC, OBC and the older words still read.
   if (["bc", "basecity", "bc(basecity)", "hyderabad", "hyd", "local", "hydlocal", "city", "hyderabadcity"].includes(t)) return "LOCAL";
   if (["obc", "outofbasecity", "obc(outofbasecity)", "nonlocal", "nonhyderabad", "outside", "outsidehyderabad", "outstation", "nl"].includes(t)) return "NON_LOCAL";
   return null;
@@ -215,4 +242,4 @@ export function parseActive(raw: unknown): boolean | null | undefined {
   return null;
 }
 
-export const LOCALITY_SHEET_LABELS = { LOCAL: "BC", NON_LOCAL: "OBC" } as const;
+export const LOCALITY_SHEET_LABELS = { LOCAL: "Base City", NON_LOCAL: "Out of Base City" } as const;

@@ -142,7 +142,7 @@ export function clientMissing(d: Details): string[] {
 /** What a new location still lacks, by label: every detail is needed (owner, 2026-12-22). */
 export function locationMissing(locality: string, district: string, d: Details): string[] {
   return [
-    ...(locality ? [] : ["BC or OBC"]),
+    ...(locality ? [] : ["Base City or Out of Base City"]),
     ...(district.trim() ? [] : ["district"]),
     ...(d.state.trim() ? [] : ["state"]),
   ];

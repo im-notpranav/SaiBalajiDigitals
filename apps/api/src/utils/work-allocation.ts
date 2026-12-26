@@ -85,7 +85,7 @@ export const onOrder = (job: { order?: { order_no: string } | null }) => (job.or
 /** Where a job is, in words: its area, else Hyderabad or Non-local, else null. */
 export function jobPlace(job: { area?: { name: string } | null; locality?: string | null }): string | null {
   if (job.area) return job.area.name;
-  if (job.locality) return job.locality === "LOCAL" ? "BC" : "OBC";
+  if (job.locality) return job.locality === "LOCAL" ? "Base City" : "Out of Base City";
   return null;
 }
 

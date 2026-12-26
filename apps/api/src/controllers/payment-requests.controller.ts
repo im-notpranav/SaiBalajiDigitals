@@ -1063,7 +1063,7 @@ async function noteFallback(tx: Prisma.TransactionClient, actor: Actor, what: st
   const heads = await tx.user.findMany({ where: { ...withRole("OPERATIONS_HEAD"), is_active: true, deleted_at: null }, select: { id: true } });
   if (heads.length)
     await tx.notification.createMany({
-      data: heads.map(({ id: user_id }) => ({ user_id, title: "Cost Control fallback", body: `${actor.name} · ${what} · ${orderNo} · ${note}`, kind: "warning", link: `pr/${id}` })),
+      data: heads.map(({ id: user_id }) => ({ user_id, title: "Cost Control fallback", body: `${actor.name} acted for Cost Control on the payment request of ${orderNo}. Step: ${what.toLowerCase().replace(/_/g, " ")}. Note: ${note}`, kind: "warning", link: `pr/${id}` })),
     });
 }
 
@@ -1114,9 +1114,9 @@ async function expenseStep(req: Request, res: Response, step: ExpenseStep) {
       if (step === "EXPENSE_SENT") {
         const role = await reviewerRoleFor(tx, "CCM_REVIEW");
         const users = await tx.user.findMany({ where: { ...withRole(role!), is_active: true, deleted_at: null, id: { notIn: partiesOf(r) } }, select: { id: true } });
-        if (users.length) await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title: "Expenses to check", body: `${r.order.order_no}: ${payeeName(r)} spent ${spent} of ${formatRupees(Number(r.paid_amount ?? 0))}.`, kind: "info", link: `pr/${id}` })) });
+        if (users.length) await tx.notification.createMany({ data: users.map((u) => ({ user_id: u.id, title: "Expenses to check", body: `${payeeName(r)} spent ${spent} of ${formatRupees(Number(r.paid_amount ?? 0))} on ${r.order.order_no}. Check the expenses and accept them or send them back.`, kind: "info", link: `pr/${id}` })) });
       } else if (step === "EXPENSE_RETURNED") {
-        await tx.notification.createMany({ data: partiesOf(r).map((user_id) => ({ user_id, title: "Expenses sent back", body: `${r.order.order_no}: ${note}`, kind: "warning", link: `pr/${id}` })) });
+        await tx.notification.createMany({ data: partiesOf(r).map((user_id) => ({ user_id, title: "Expenses sent back", body: `The expenses on ${r.order.order_no} were sent back. Reason: ${note} Correct them and send them again.`, kind: "warning", link: `pr/${id}` })) });
       }
       return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     });

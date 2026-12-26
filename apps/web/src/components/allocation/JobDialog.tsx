@@ -827,7 +827,7 @@ export function JobDialog({
 // ---------------------------------------------------------------------------
 
 /**
- * Where an order is, short enough for one line of the picker: "Kothrud, Pune · BC" from its
+ * Where an order is, short enough for one line of the picker: "Kothrud, Pune · Base City" from its
  * listed area, else the first store location as typed, else "No location".
  */
 function orderPlace(o: Pick<OrderOption, "area" | "stores">): string {
@@ -891,7 +891,7 @@ export function StoreTag({ store }: { store: { ready?: boolean; installed?: bool
   return null;
 }
 
-/** The order's BC / OBC and area for the job form, unless one is already picked by hand. */
+/** The order's Base City / Out of Base City and area for the job form, unless one is already picked by hand. */
 const withOrderArea = <F extends { locality: AreaLocality | null; area_name: string }>(
   f: F,
   o: OrderOption | null,

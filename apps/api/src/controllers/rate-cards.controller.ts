@@ -4,7 +4,7 @@ import * as xlsx from "xlsx";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -410,8 +410,8 @@ export const approveRateCard = async (req: Request, res: Response) => {
     if (r.created_by) {
       await notifyUser(
         r.created_by,
-        "Rate card approved",
-        `${r.media.name} at ${r.client.name}: ₹${Number(r.rate)} from ${out(r).effective_from}.`,
+        `Rate approved: ${r.media.name}`,
+        `Your rate for ${r.media.name} at ${r.client.name} was approved: ₹${Number(r.rate)} from ${out(r).effective_from}.`,
         "success",
         null,
         `rates/card/${encodeURIComponent(r.client.name)}`,
@@ -445,8 +445,8 @@ export const rejectRateCard = async (req: Request, res: Response) => {
     if (r.created_by) {
       await notifyUser(
         r.created_by,
-        "Rate card rejected",
-        `${r.media.name} at ${r.client.name}: ${note}`,
+        `Rate rejected: ${r.media.name}`,
+        `Your rate for ${r.media.name} at ${r.client.name} was rejected. Reason: ${sentence(note)}`,
         "warning",
         null,
         `rates/card/${encodeURIComponent(r.client.name)}`,
@@ -876,8 +876,8 @@ export const approveRateBatch = async (req: Request, res: Response) => {
     if (result.creator) {
       await notifyUser(
         result.creator,
-        "Rate card approved",
-        `${client?.name}: the uploaded card (${result.count} rates) is now live.`,
+        `Rate card approved: ${client?.name ?? "client"}`,
+        `The rate card you uploaded for ${client?.name ?? "the client"} (${result.count} rate${result.count === 1 ? "" : "s"}) is now live.`,
         "success",
         null,
         client ? `rates/card/${encodeURIComponent(client.name)}` : "rates/card",
@@ -915,8 +915,8 @@ export const rejectRateBatch = async (req: Request, res: Response) => {
     if (first.created_by) {
       await notifyUser(
         first.created_by,
-        "Rate card rejected",
-        `${first.client.name}: the uploaded card was rejected. ${note}`,
+        `Rate card rejected: ${first.client.name}`,
+        `The rate card you uploaded for ${first.client.name} was rejected, so the old one stays. Reason: ${sentence(note)}`,
         "warning",
         null,
         `rates/card/${encodeURIComponent(first.client.name)}`,

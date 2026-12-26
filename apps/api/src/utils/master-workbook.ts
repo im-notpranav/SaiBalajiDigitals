@@ -9,6 +9,7 @@ import {
   nameKey,
   parseActive,
   parseLocality,
+  properName,
   type MasterKind,
 } from "./master-names";
 
@@ -28,7 +29,7 @@ export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDI
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
   CLIENT: ["Name", "Code", "Short Name", "Address", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
   MEDIA: ["Name", "Default Machine", "HSN Code", "Standard Rate", "Rate Varies", "Active"],
-  LOCATION: ["Name", "BC / OBC", "District", "State", "Active"],
+  LOCATION: ["Name", "Base City / Out of Base City", "District", "State", "Active"],
 };
 
 /** Other names the company's own sheets go by (OMS Clients Data, OMS Line Items, ...). */
@@ -80,7 +81,7 @@ const COLUMNS: Record<string, string[]> = {
     "area",
   ],
   code: ["code", "client code", "sbd code", "sbd client code", "client id"],
-  locality: ["bc / obc", "bc/obc", "bc or obc", "hyderabad / non-local", "hyderabad/non-local", "hyderabad / non local", "hyderabad /non local", "hyderabad/ non local", "hyderabad or non-local", "locality", "local / non-local", "local/non-local"],
+  locality: ["base city / out of base city", "base city/out of base city", "base city or out of base city", "bc / obc", "bc/obc", "bc or obc", "hyderabad / non-local", "hyderabad/non-local", "hyderabad / non local", "hyderabad /non local", "hyderabad/ non local", "hyderabad or non-local", "locality", "local / non-local", "local/non-local"],
   district: ["district", "district / notes"],
   active: ["active", "status"],
 };
@@ -194,7 +195,7 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
     }
     if (at.locality !== -1 && cell(at.locality)) {
       const locality = parseLocality(cell(at.locality));
-      if (!locality) return fail("Write BC (Base City) or OBC (Out of Base City).", at.locality);
+      if (!locality) return fail("Write Base City or Out of Base City.", at.locality);
       entry.locality = locality;
     }
     if (at.district !== -1 && cell(at.district)) {
@@ -355,7 +356,7 @@ export function planSheet(
       }
       const active = r.active ?? true;
       const notes: string[] = [];
-      const add: PlannedAdd = { row: r.row, name: r.name, data: { name: r.name, is_active: active }, detail: "" };
+      const add: PlannedAdd = { row: r.row, name: properName(r.name), data: { name: properName(r.name), is_active: active }, detail: "" };
       if (kind === "CLIENT") {
         add.data.code = r.code ?? null;
         if (r.code) notes.push(`Code ${r.code}`);
@@ -364,7 +365,7 @@ export function planSheet(
         add.data.locality = r.locality ?? "LOCAL";
         add.data.district = r.district || null;
         add.data.needs_confirmation = !r.locality;
-        notes.push(r.locality ? LOC[r.locality] : "Needs review: BC or OBC not given");
+        notes.push(r.locality ? LOC[r.locality] : "Needs review: Base City or Out of Base City not given");
         if (r.district) notes.push(r.district);
       }
       const extras = extrasOf(kind, r, ctx);
@@ -539,7 +540,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   // A location still waiting for review goes out with the locality blank, so re-importing the
   // export does not confirm the placeholder by accident.
   const locations = template
-    ? [["Example: Ameerpet", "BC", "Hyderabad", "Telangana", "Yes"]]
+    ? [["Example: Ameerpet", "Base City", "Hyderabad", "Telangana", "Yes"]]
     : data.locations.map((l) => [l.name, l.needs_confirmation ? "" : LOC[l.locality], l.district ?? "", l.state ?? "", yes(l.is_active)]);
 
   const wb = xlsx.utils.book_new();
@@ -564,7 +565,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],
     ["Rate Varies (line items): Yes for one charged job by job, such as transportation. It is never kept on a rate card."],
     ["The company's own sheets (OMS Clients Data, OMS Line Items, Locations) are read as they are."],
-    ["BC / OBC: write BC (Base City) or OBC (Out of Base City). Left blank on a new location, it is marked for review."],
+    ["Base City / Out of Base City: write Base City or Out of Base City. Left blank on a new location, it is marked for review."],
     ["Active: Yes or No. No archives the name: it stays on old orders but leaves the pick-lists."],
     ["Rows starting with \"Example:\" are skipped."],
     ["You will see what changes on a preview screen before anything is saved."],

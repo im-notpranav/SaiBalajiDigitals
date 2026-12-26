@@ -9,6 +9,7 @@ import {
   spellOrder,
   spellerOf,
 } from "../../src/utils/lookups";
+import { properName } from "../../src/utils/master-names";
 import { ORDER_TEMPLATE_HEADER, parseOrderTemplate } from "../../src/utils/order-template";
 
 const masters = lookupOf({
@@ -113,5 +114,22 @@ describe("reading the order sheet against the Master Library (Q24)", () => {
     const { orders, rejected } = parseOrderTemplate(sheetOf([row("Eric Traders", "Ameerpet", "X", "Sunboard")]));
     expect(rejected).toEqual([]);
     expect(orders[0]!.client_name).toBe("Eric Traders");
+  });
+});
+
+describe("properName", () => {
+  it.each([
+    ["sun board printing", "Sun Board Printing"],
+    ["SUN BOARD PRINTING", "Sun Board Printing"],
+    ["  acp   led sign ", "ACP LED Sign"],
+    ["Big C - BigC", "Big C - BigC"],
+    ["HDFC BANK", "HDFC Bank"],
+    ["AMEERPET", "Ameerpet"],
+    ["LIC of india", "LIC Of India"],
+    ["men's wear (12mm)", "Men's Wear (12mm)"],
+    ["Reliance TRENDS", "Reliance TRENDS"],
+  ])("%s is saved as %s", (typed, saved) => {
+    expect(properName(typed)).toBe(saved);
+    expect(properName(saved)).toBe(saved);
   });
 });

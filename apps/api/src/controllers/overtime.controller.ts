@@ -4,7 +4,7 @@ import { prisma } from "../utils/prisma";
 import { overtimeSchema, overtimeUpdateSchema, overtimeDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fieldPerson } from "../utils/roles";
-import { notifyUser } from "../services/notifications.service";
+import { notifyUser, sentence } from "../services/notifications.service";
 import {
   addDays,
   dayKey,
@@ -277,7 +277,7 @@ export const decideOvertime = async (req: Request, res: Response) => {
         notifyUser(
           o.user_id,
           status === "APPROVED" ? "Overtime approved" : "Overtime rejected",
-          `${fmtDay(dayKey(o.work_date))}, ${o.start_time}–${o.end_time} (${formatMinutes(o.minutes)})${status === "REJECTED" ? `. Reason: ${reason}` : ""}`,
+          `Your overtime on ${fmtDay(dayKey(o.work_date))}, ${o.start_time}–${o.end_time} (${formatMinutes(o.minutes)}), was ${status === "APPROVED" ? "approved." : `rejected. Reason: ${sentence(reason!)}`}`,
           status === "APPROVED" ? "success" : "warning",
           null,
           `overtime/${o.id}`,

@@ -6,6 +6,7 @@ import {
   createMasterEntry,
   linkClientCsms,
   createNameRequest,
+  deleteMediaEntry,
   listDuplicates,
   listEntries,
   listNameRequests,
@@ -53,5 +54,6 @@ router.post("/import", requireSuperAdmin, rawUpload(5 * 1024 * 1024, "5 MB"), ap
 router.get("/:kind(clients|media|locations)", listEntries);
 router.post("/:kind(clients|media|locations)", requireSuperAdmin, createMasterEntry);
 router.patch("/:kind(clients|media|locations)/:id", requireSuperAdmin, updateMasterEntry);
+router.delete("/media/:id", requireSuperAdmin, deleteMediaEntry);
 
 export default router;

@@ -7,7 +7,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { moveMoney, setBalance } from "../utils/bank-ledger";
 import { istDayStart } from "../services/payment-reminders";
 import { tellAdminBalances } from "../services/bank-reminders";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 
 /**
  * The company's bank accounts (owner, 2026-12-22). Cost Control picks one, by its short name,
@@ -85,7 +85,7 @@ export const createBank = async (req: Request, res: Response) => {
         include,
       }),
     );
-    if (!admin) await notifyRole("ADMIN", "New bank to approve", `${actor.name} added ${bank.short_name}. It can be used once you approve it.`, "info", null, `banks/${bank.id}`).catch(() => {});
+    if (!admin) await notifyRole("ADMIN", `New bank to approve: ${bank.short_name}`, `${actor.name} added the bank ${bank.short_name}. It can be used once you approve it.`, "info", null, `banks/${bank.id}`).catch(() => {});
     return res.status(201).json({ bank: admin ? full(bank) : short(bank) });
   } catch (err) {
     return failed(res, err);
@@ -207,8 +207,8 @@ const move = (from: BankAccount["status"][], to: BankAccount["status"]) => async
     if (from.includes("PENDING") && bank.created_by && bank.created_by !== actor.id) {
       await notifyUser(
         bank.created_by,
-        to === "ACTIVE" ? "Bank approved" : "Bank rejected",
-        to === "ACTIVE" ? `${bank.short_name} can now be picked when you approve a payment.` : `${bank.short_name}: ${reason}`,
+        `Bank ${to === "ACTIVE" ? "approved" : "rejected"}: ${bank.short_name}`,
+        to === "ACTIVE" ? `${bank.short_name} can now be picked when you approve a payment.` : `The bank you added, ${bank.short_name}, was rejected. Reason: ${sentence(reason!)}`,
         to === "ACTIVE" ? "success" : "warning",
         null,
         `banks/${bank.id}`,

@@ -32,7 +32,7 @@ beforeEach(async () => {
   day = nextDay();
 });
 
-/** New jobs must name BC / OBC and an area (2026-12-11); most tests do not care which. */
+/** New jobs must name Base City / Out of Base City and an area (2026-12-11); most tests do not care which. */
 let homeArea: { name: string };
 beforeAll(async () => {
   homeArea = await prisma.area.create({ data: { name: uniq("Home area "), locality: "LOCAL" } });
@@ -84,14 +84,14 @@ describe("assigning a job", () => {
     expect(res.body.csm.id).toBe(csm.id);
   });
 
-  it("refuses a new job with no BC / OBC or no area", async () => {
+  it("refuses a new job with no Base City / Out of Base City or no area", async () => {
     expect((await assign({ locality: null, area_name: null })).status).toBe(400);
     const noArea = await assign({ area_name: null });
     expect(noArea.status).toBe(400);
     expect(noArea.body.message).toBe("Pick the area for this job.");
   });
 
-  it("fills BC / OBC from the area when only the area is given", async () => {
+  it("fills Base City / Out of Base City from the area when only the area is given", async () => {
     const area = await makeArea("NON_LOCAL");
     const res = await assign({ locality: null, area_name: area.name });
     expect(res.status).toBe(201);

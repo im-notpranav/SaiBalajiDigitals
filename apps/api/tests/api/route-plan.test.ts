@@ -57,7 +57,7 @@ describe("making a route plan", () => {
     expect(jobs.map((j) => j.route_seq)).toEqual([1, 2, 3]);
     expect(jobs.map((j) => j.order.id)).toEqual(orders.map((o) => o.id));
     expect(new Set(jobs.map((j) => j.route_plan_id))).toEqual(new Set([res.body.route_plan_id]));
-    // Each stop takes BC / OBC from its area and the CSM from the order's creator.
+    // Each stop takes Base City / Out of Base City from its area and the CSM from the order's creator.
     for (const j of jobs) {
       expect(j.area.name).toBe(area.name);
       expect(j.locality).toBe("LOCAL");

@@ -18,7 +18,7 @@ export const oversight: RequestHandler = async (req,res,next) => {
         UNION ALL SELECT 'Client hold',id,client_name,status::text,created_at,decided_at,decided_by,concat_ws(' — ',reason,decision_note),false,NULL FROM "OrderBlockException"
         UNION ALL SELECT 'Lump sum',id,client_name,status::text,created_at,decided_at,decided_by,concat_ws(' — ',amount,description,decision_note),requested_by=decided_by,NULL FROM "LumpSumRequest"
         UNION ALL SELECT 'Master name',id,name,status::text,created_at,decided_at,decided_by,concat_ws(' — ',kind,note,reject_reason),false,NULL FROM "MasterNameRequest"
-        UNION ALL SELECT 'Location',id,name,'Pending',created_at,NULL,NULL,'Confirm BC or OBC',false,NULL FROM "Area" WHERE is_active AND needs_confirmation
+        UNION ALL SELECT 'Location',id,name,'Pending',created_at,NULL,NULL,'Confirm Base City or Out of Base City',false,NULL FROM "Area" WHERE is_active AND needs_confirmation
         UNION ALL SELECT 'Rate card',r.id,c.name,r.status::text,r.created_at,r.decided_at,r.decided_by,concat_ws(' — ',r.rate,r.note,r.decision_note),false,NULL FROM "RateCard" r JOIN "Client" c ON c.id=r.client_id
         UNION ALL SELECT 'Payment',id,NULL,status::text,status_changed_at,NULL,NULL,purpose,false,order_id FROM "PaymentRequest" WHERE status IN ('ADMIN_REVIEW','CCM_REVIEW','PAYMENT_PENDING')
         UNION ALL SELECT 'Payment event',e.id,NULL,e.action::text,e.created_at,e.created_at,e.actor_id,e.note,e.actor_role='ADMIN' AND e.from_status IN ('CCM_REVIEW','PAYMENT_PENDING','PAID'),p.order_id FROM "PaymentRequestEvent" e JOIN "PaymentRequest" p ON p.id=e.request_id

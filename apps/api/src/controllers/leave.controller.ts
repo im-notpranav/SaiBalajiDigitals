@@ -4,7 +4,7 @@ import { prisma } from "../utils/prisma";
 import { leaveSchema, leaveCancelSchema, leaveRequestSchema, leaveDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fieldPerson } from "../utils/roles";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { addDays, dayKey, daysBetween, findLeaveClashes, isLeaveOverlapViolation, lockPeople, lockRows, parseDay, todayIST } from "../utils/work-allocation";
 
 /** Admin and the Operation Manager both decide leave, so both hear about requests (GAP-A07). */
@@ -219,7 +219,7 @@ export const createLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyUser(leave.user_id, "Leave recorded", `${fmtRange(s.from_date, s.to_date)}${s.reason ? ` · ${s.reason}` : ""}`, "info", null, `leave/${leave.id}`).catch(() => {});
+    await notifyUser(leave.user_id, "Leave recorded", `Your leave for ${fmtRange(s.from_date, s.to_date)} was recorded.${s.reason ? ` Reason: ${sentence(s.reason)}` : ""}`, "info", null, `leave/${leave.id}`).catch(() => {});
     return res.status(201).json(s);
   } catch (err) {
     return sendError(res, err);
@@ -244,7 +244,7 @@ export const updateLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyUser(leave.user_id, "Leave changed", `Now ${fmtRange(s.from_date, s.to_date)}${s.reason ? ` · ${s.reason}` : ""}`, "info", null, `leave/${leave.id}`).catch(() => {});
+    await notifyUser(leave.user_id, "Leave changed", `Your leave is now ${fmtRange(s.from_date, s.to_date)}.${s.reason ? ` Reason: ${sentence(s.reason)}` : ""}`, "info", null, `leave/${leave.id}`).catch(() => {});
     return res.status(200).json(s);
   } catch (err) {
     return sendError(res, err);
@@ -277,8 +277,8 @@ export const decideLeave = async (req: Request, res: Response) => {
     const s = serializeLeave(leave);
     const range = fmtRange(s.from_date, s.to_date);
     await (status === "APPROVED"
-      ? notifyUser(leave.user_id, "Leave approved", `${range} is approved.`, "success", null, `leave/${leave.id}`)
-      : notifyUser(leave.user_id, "Leave not approved", `${range}. Reason: ${reason}`, "warning", null, `leave/${leave.id}`)
+      ? notifyUser(leave.user_id, "Leave approved", `Your leave for ${range} was approved.`, "success", null, `leave/${leave.id}`)
+      : notifyUser(leave.user_id, "Leave rejected", `Your leave for ${range} was rejected. Reason: ${sentence(reason!)}`, "warning", null, `leave/${leave.id}`)
     ).catch(() => {});
     return res.status(200).json(s);
   } catch (err) {
@@ -304,7 +304,7 @@ export const cancelLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyUser(leave.user_id, "Leave cancelled", `${fmtRange(s.from_date, s.to_date)} is no longer leave. ${parsed.data.reason}`, "warning", null, `leave/${leave.id}`).catch(() => {});
+    await notifyUser(leave.user_id, "Leave cancelled", `Your leave for ${fmtRange(s.from_date, s.to_date)} was cancelled. Reason: ${sentence(parsed.data.reason)}`, "warning", null, `leave/${leave.id}`).catch(() => {});
     return res.status(200).json(s);
   } catch (err) {
     return sendError(res, err);
@@ -366,7 +366,7 @@ export const requestMyLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyLeaveDeciders(leave.id, "Leave request", `${leave.user.name}: ${fmtRange(s.from_date, s.to_date)} · ${s.reason}`);
+    await notifyLeaveDeciders(leave.id, `Leave request: ${leave.user.name}`, `${leave.user.name} asked for leave for ${fmtRange(s.from_date, s.to_date)}.${s.reason ? ` Reason: ${sentence(s.reason)}` : ""} Approve or reject it in Leave.`);
     return res.status(201).json(s);
   } catch (err) {
     return sendError(res, err);
@@ -393,7 +393,7 @@ export const withdrawMyLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyLeaveDeciders(leave.id, "Leave request withdrawn", `${leave.user.name}: ${fmtRange(s.from_date, s.to_date)}`);
+    await notifyLeaveDeciders(leave.id, `Leave request withdrawn: ${leave.user.name}`, `${leave.user.name} withdrew the request for leave for ${fmtRange(s.from_date, s.to_date)}. Nothing to decide.`);
     return res.status(200).json(s);
   } catch (err) {
     return sendError(res, err);

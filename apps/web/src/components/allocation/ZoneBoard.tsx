@@ -56,8 +56,8 @@ import { isViewOnly, useAuth } from "@/lib/auth-store";
  */
 
 const ZONES: Record<Zone, { label: string; icon: LucideIcon }> = {
-  LOCAL: { label: "BC", icon: Building2 },
-  NON_LOCAL: { label: "OBC", icon: RouteIcon },
+  LOCAL: { label: "Base City", icon: Building2 },
+  NON_LOCAL: { label: "Out of Base City", icon: RouteIcon },
   NOT_SET: { label: "Not set", icon: MapPinOff },
 };
 
@@ -95,7 +95,7 @@ export function ZoneBoardPage({
     placeholderData: keepPreviousData,
   });
 
-  // A job saved before BC / OBC and area were required: open its edit form straight away.
+  // A job saved before Base City / Out of Base City and area were required: open its edit form straight away.
   const setArea = async (id: number) => {
     try {
       setEditing(await fetchWorkJob(id));
@@ -297,7 +297,7 @@ export function ZoneBoardPage({
             ) : zone === "NON_LOCAL" && district === undefined ? (
               <DistrictList
                 districts={data.NON_LOCAL.districts}
-                empty={`No OBC jobs ${when}.`}
+                empty={`No Out of Base City jobs ${when}.`}
                 onPick={(d) => go({ zone, district: districtKey(d.name) })}
               />
             ) : (
@@ -309,7 +309,7 @@ export function ZoneBoardPage({
                       ? data.LOCAL.areas
                       : data.NOT_SET.areas
                 }
-                empty={`No jobs ${zone === "NON_LOCAL" ? `in ${districtLabel}` : zone === "LOCAL" ? "in BC" : "without a locality"} ${when}.`}
+                empty={`No jobs ${zone === "NON_LOCAL" ? `in ${districtLabel}` : zone === "LOCAL" ? "in Base City" : "without a locality"} ${when}.`}
                 onOpen={setDetail}
                 onSetArea={viewOnly ? undefined : setArea}
               />
@@ -412,7 +412,7 @@ function ZoneTiles({ data, onPick }: { data: ZoneBoard; onPick: (z: Zone) => voi
       <button
         type="button"
         onClick={() => onPick("NOT_SET")}
-        aria-label={`Not set: ${counts(notSet)}. Jobs with no BC or OBC chosen. View jobs.`}
+        aria-label={`Not set: ${counts(notSet)}. Jobs with no Base City or Out of Base City chosen. View jobs.`}
         className="surface-panel flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-muted/40"
       >
         <MapPinOff className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -426,7 +426,7 @@ function ZoneTiles({ data, onPick }: { data: ZoneBoard; onPick: (z: Zone) => voi
           {counts(notSet)}
         </span>
         <span className="hidden text-xs text-muted-foreground sm:inline">
-          No BC / OBC chosen on the job
+          No Base City / Out of Base City chosen on the job
         </span>
         <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>

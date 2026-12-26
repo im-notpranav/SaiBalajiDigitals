@@ -44,7 +44,7 @@ const clientDetails = {
 
 /** A new location needs its type, district and state (owner, 2026-12-22). */
 export function newLocationProblem(d: { locality?: string | null; district?: string | null; state?: string | null }): string | null {
-  if (!d.locality) return "Pick BC or OBC.";
+  if (!d.locality) return "Pick Base City or Out of Base City.";
   if (!d.district?.trim()) return "Enter the district.";
   if (!d.state?.trim()) return "Enter the state.";
   return null;

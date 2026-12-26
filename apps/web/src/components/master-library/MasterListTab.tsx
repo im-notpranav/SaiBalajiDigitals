@@ -1,8 +1,17 @@
 import { useTableTools } from "@/components/common/TableTools";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Link2, Pencil, Plus, SearchX } from "lucide-react";
+import { Archive, ArchiveRestore, Link2, Loader2, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { inr } from "@/lib/format";
 import {
   KIND_LABELS,
+  deleteMediaEntry,
   fetchMasterEntries,
   linkClientCsms,
   masterKeys,
@@ -169,7 +179,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     "Default machines": (e) => machinesOf(e),
     "HSN code": (e) => e.hsn_code ?? "",
     "Standard rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
-    "BC / OBC": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "BC" : "OBC"),
+    "Base City / Out of Base City": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "Base City" : "Out of Base City"),
     District: (e) => e.district ?? "",
     State: (e) => e.state ?? "",
     "Used on": { number: (e) => e.usage },
@@ -214,6 +224,20 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     onSettled: () => qc.invalidateQueries({ queryKey: masterKeys.all }),
   });
 
+  /** The line item in the delete box, and why the server would not delete it. */
+  const [deleting, setDeleting] = useState<MasterEntry | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const remove = useMutation({
+    mutationFn: (e: MasterEntry) => deleteMediaEntry(e.id),
+    onSuccess: (_res, e) => {
+      qc.setQueryData<{ entries: MasterEntry[] }>(masterKeys.entries(kind), (old) => (old ? { entries: old.entries.filter((x) => x.id !== e.id) } : old));
+      qc.invalidateQueries({ queryKey: masterKeys.all });
+      toast.success(`Deleted "${e.name}"`);
+      setDeleting(null);
+    },
+    onError: (err) => setRefusal(errorText(err, "Could not delete it")),
+  });
+
   const isLocation = kind === "LOCATION";
   const isClient = kind === "CLIENT";
   const isMedia = kind === "MEDIA";
@@ -224,7 +248,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       {isLocation && counts.review > 0 && !reviewOnly && (
         <div className="mb-3 flex flex-col gap-2 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {counts.review} location{counts.review === 1 ? "" : "s"} came from old orders and need{counts.review === 1 ? "s" : ""} BC or OBC checked.
+            {counts.review} location{counts.review === 1 ? "" : "s"} came from old orders and need{counts.review === 1 ? "s" : ""} Base City or Out of Base City checked.
           </span>
           <Button size="sm" variant="outline" className="rounded-xl" onClick={() => { setShow("active"); setReviewOnly(true); }}>
             Show them
@@ -325,7 +349,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isMedia && <TableHead className="hidden sm:table-cell">Default machines{t.filter("Default machines")}</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">HSN code{t.filter("HSN code")}</TableHead>}
               {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate{t.filter("Standard rate")}</TableHead>}
-              {isLocation && <TableHead className="hidden sm:table-cell">BC / OBC{t.filter("BC / OBC")}</TableHead>}
+              {isLocation && <TableHead className="hidden sm:table-cell">Base City / Out of Base City{t.filter("Base City / Out of Base City")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">District{t.filter("District")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">State{t.filter("State")}</TableHead>}
               <TableHead className="hidden sm:table-cell">Used on{t.filter("Used on")}</TableHead>
@@ -362,7 +386,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                     </div>
                     {/* On a phone the other columns fold under the name. */}
                     <div className="mt-0.5 text-xs text-muted-foreground sm:hidden">
-                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? (e.locality === "LOCAL" ? "BC" : "OBC") : null, usageText(kind, e)]
+                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? (e.locality === "LOCAL" ? "Base City" : "Out of Base City") : null, usageText(kind, e)]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>
@@ -431,6 +455,17 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       {e.is_active ? <Archive className="h-4 w-4 sm:mr-1.5" /> : <ArchiveRestore className="h-4 w-4 sm:mr-1.5" />}
                       <span className="hidden sm:inline">{e.is_active ? "Archive" : "Restore"}</span>
                     </Button>
+                    {isMedia && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => { setRefusal(null); setDeleting(e); }}
+                        aria-label={`Delete ${e.name}`}
+                      >
+                        <Trash2 className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Delete</span>
+                      </Button>
+                    )}
                     </>)}
                   </TableCell>
                 </TableRow>
@@ -451,6 +486,30 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           )}
         </div>
       )}
+
+      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && !remove.isPending && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{refusal ? "Not deleted" : `Delete "${deleting?.name}"?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {refusal ?? "It is removed from Master Library for good. This cannot be undone. A line item used on an order, quotation, rate card or Recce cannot be deleted."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remove.isPending}>{refusal ? "Close" : "Cancel"}</AlertDialogCancel>
+            {!refusal ? (
+              <Button variant="destructive" disabled={remove.isPending} onClick={() => deleting && remove.mutate(deleting)}>
+                {remove.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Delete
+              </Button>
+            ) : deleting?.is_active ? (
+              <Button onClick={() => { toggle.mutate(deleting); setDeleting(null); }}>
+                <Archive className="mr-1.5 h-4 w-4" /> Archive instead
+              </Button>
+            ) : null}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <EntryDialog
         kind={kind}

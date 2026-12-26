@@ -228,7 +228,7 @@ export function notificationLinkLabel(
     return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "leave") return "Open leave →";
   if (kind === "overtime") return "Open overtime →";
-  if (kind === "library") return "Open requests →";
+  if (kind === "library") return href.includes("/new-order") ? "Open New Order →" : "Open requests →";
   if (kind === "client-access") return "Open client access →";
   if (kind === "review")
     return href.includes("/change-requests") ? "Review request →" : "View order →";

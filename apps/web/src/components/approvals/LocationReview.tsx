@@ -14,7 +14,7 @@ import { useTableTools } from "@/components/common/TableTools";
 import { cn } from "@/lib/utils";
 
 /**
- * Locations still to confirm (Approvals inbox, 2026-12-20): tick any number, pick BC or OBC, give
+ * Locations still to confirm (Approvals inbox, 2026-12-20): tick any number, pick Base City or Out of Base City, give
  * the district and state, and confirm them together instead of one dialog each.
  */
 export function LocationReview({ onDone }: { onDone?: () => void }) {

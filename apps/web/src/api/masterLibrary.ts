@@ -24,8 +24,8 @@ export const KIND_LABELS: Record<MasterKind, string> = {
 };
 
 export const LOCALITY_LABELS: Record<Locality, string> = {
-  LOCAL: "BC",
-  NON_LOCAL: "OBC",
+  LOCAL: "Base City",
+  NON_LOCAL: "Out of Base City",
 };
 
 export interface MasterEntry {
@@ -170,6 +170,9 @@ export const createMasterEntry = (kind: MasterKind, data: MasterEntryInput) =>
 /** A rename also rewrites the name on every order that carries it; `moved` says how many rows. */
 export const updateMasterEntry = (kind: MasterKind, id: number, data: MasterEntryInput) =>
   apiFetch<{ entry: MasterEntry; moved: number }>(`${BASE}/${KIND_PATH[kind]}/${id}`, { method: "PATCH", data });
+
+/** Deletes a line item for good. Refused (409) while anything uses it. */
+export const deleteMediaEntry = (id: number) => apiFetch<{ deleted: string }>(`${BASE}/${KIND_PATH.MEDIA}/${id}`, { method: "DELETE" });
 
 /** Link every client still without a CSM to one, by the CSM name the client sheet gave. */
 export const linkClientCsms = () =>

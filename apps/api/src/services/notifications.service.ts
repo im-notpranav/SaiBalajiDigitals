@@ -1,3 +1,4 @@
+import { KIND_LABELS, LOCALITY_SHEET_LABELS, type MasterKind } from "../utils/master-names";
 import { prisma } from "../utils/prisma";
 import { withAnyRole, withRole } from "../utils/roles";
 
@@ -43,38 +44,65 @@ export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTIO
   });
 };
 
+/** "Kompally" → what the asker filled in, short enough for a phone alert: "Base City, Medchal, Telangana". */
+function askedDetails(kind: MasterKind, d: AskedDetails): string {
+  const parts =
+    kind === "LOCATION"
+      ? [d.locality ? LOCALITY_SHEET_LABELS[d.locality] : null, d.district, d.state]
+      : kind === "CLIENT"
+        ? [d.short_name ? `short name ${d.short_name}` : null, d.contact_person ? `contact ${d.contact_person}` : null]
+        : [d.hsn_code ? `HSN ${d.hsn_code}` : null];
+  const text = parts.filter(Boolean).join(", ");
+  return text ? ` (${text})` : "";
+}
+
+interface AskedDetails {
+  locality?: "LOCAL" | "NON_LOCAL";
+  district?: string | null;
+  state?: string | null;
+  short_name?: string | null;
+  contact_person?: string | null;
+  hsn_code?: string | null;
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Ends a person's own words with a full stop, so the next sentence does not run on. */
+export const sentence = (s: string) => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
 /** Master Library: someone asked for a name missing from a pick-list. Every active admin is told. */
-export const notifyNameRequested = (id: number, kindLabel: string, name: string, requesterName: string) =>
+export const notifyNameRequested = (r: { id: number; kind: MasterKind; name: string; by: string; details: AskedDetails; note?: string | null }) =>
   notifyRole(
     "ADMIN",
-    "New name request",
-    `${requesterName} asked to add the ${kindLabel} "${name}". Add or reject it in the Master Library.`,
+    `New ${KIND_LABELS[r.kind]} request: ${r.name}`,
+    `${r.by} asked to add the ${KIND_LABELS[r.kind]} "${r.name}"${askedDetails(r.kind, r.details)}.${r.note ? ` Note: ${sentence(r.note)}` : ""} Approve or reject it in Master Library.`,
     "info",
     null,
-    `library/requests/${id}`,
+    `library/requests/${r.id}`,
   );
 
 /** Master Library: tells the person who asked what the admin decided. */
 export const notifyNameRequestDecided = (
   userId: number,
-  decision: { approved: true; kindLabel: string; asked: string; added: string } | { approved: false; kindLabel: string; asked: string; reason: string },
-) =>
-  decision.approved
-    ? notifyUser(
-        userId,
-        "Name added",
-        decision.added === decision.asked
-          ? `The ${decision.kindLabel} "${decision.added}" is now in the list.`
-          : `The ${decision.kindLabel} you asked for is in the list as "${decision.added}".`,
-        "success",
-        null,
-        "library/decided",
-      )
-    : notifyUser(
-        userId,
-        "Name not added",
-        `The ${decision.kindLabel} "${decision.asked}" was not added: ${decision.reason}`,
-        "warning",
-        null,
-        "library/decided",
-      );
+  d: { approved: true; kind: MasterKind; asked: string; added: string } | { approved: false; kind: MasterKind; asked: string; reason: string },
+) => {
+  const label = KIND_LABELS[d.kind];
+  if (!d.approved)
+    return notifyUser(
+      userId,
+      `${capital(label)} rejected: ${d.asked}`,
+      `Your request to add the ${label} "${d.asked}" was rejected. Reason: ${sentence(d.reason)}`,
+      "warning",
+      null,
+      "library/decided",
+    );
+  return notifyUser(
+    userId,
+    `${capital(label)} approved: ${d.added}`,
+    d.added === d.asked
+      ? `"${d.added}" is now in the ${label} list. You can use it in your orders.`
+      : `You asked for "${d.asked}". It is in the ${label} list as "${d.added}". Use that name in your orders.`,
+    "success",
+    null,
+    "library/decided",
+  );
+};

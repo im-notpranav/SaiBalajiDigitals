@@ -170,8 +170,8 @@ function JobsPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL}>All locations</SelectItem>
-            <SelectItem value="LOCAL">BC (Base City)</SelectItem>
-            <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
+            <SelectItem value="LOCAL">Base City</SelectItem>
+            <SelectItem value="NON_LOCAL">Out of Base City</SelectItem>
             <SelectItem value="NOT_SET">Not set</SelectItem>
           </SelectContent>
         </Select>

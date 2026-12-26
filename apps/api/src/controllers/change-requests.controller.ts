@@ -2,7 +2,7 @@ import { delegated } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
@@ -242,7 +242,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
       },
       include: requestInclude,
     });
-    await notifyRole("ADMIN", `${KIND_LABEL[input.kind]} requested on ${order.order_no}`, `${user.name}: ${input.reason.slice(0, 140)}`, "warning", order.id, `review/change/${created.id}`).catch(() => {});
+    await notifyRole("ADMIN", `${KIND_LABEL[input.kind]} requested: ${order.order_no}`, `${user.name} sent a request on ${order.order_no}. Reason: ${sentence(input.reason.slice(0, 140))} Approve or reject it in Change Requests.`, "warning", order.id, `review/change/${created.id}`).catch(() => {});
     return res.status(201).json({ request: serializeDecimals(created) });
   } catch (err) {
     return fail(res, err, "createChangeRequest");
@@ -501,7 +501,7 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
     });
     await settleOrder(cr.order_id, admin.id);
     if (cr.requested_by) {
-      await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} approved on ${order.order_no}`, parsed.data.note || cr.summary.split("\n")[0]!, "success", order.id).catch(() => {});
+      await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} approved: ${order.order_no}`, `Your request on ${order.order_no} was approved: ${sentence(cr.summary.split("\n")[0]!)}${parsed.data.note ? ` Note: ${sentence(parsed.data.note)}` : ""}`, "success", order.id).catch(() => {});
     }
     return res.json({ request: serializeDecimals(updated) });
   } catch (err) {
@@ -526,7 +526,7 @@ export const rejectChangeRequest = async (req: Request, res: Response) => {
     if (cr.kind === "RATE_CHANGE") await rejectRateChange(cr.payload as any);
     await settleOrder(cr.order_id, req.user!.id);
     if (cr.requested_by) {
-      await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} rejected on ${cr.order.order_no}`, parsed.data.note, "warning", cr.order_id).catch(() => {});
+      await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} rejected: ${cr.order.order_no}`, `Your request on ${cr.order.order_no} was rejected. Reason: ${sentence(parsed.data.note)}`, "warning", cr.order_id).catch(() => {});
     }
     return res.json({ request: serializeDecimals(updated) });
   } catch (err) {

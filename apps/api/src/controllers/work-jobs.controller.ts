@@ -207,7 +207,7 @@ async function resolveJobInput(
   if (area && !input.locality) input.locality = area.locality;
   // New jobs must say where they are; an older job is only asked when someone edits it to add one.
   if (!current) {
-    if (!input.locality) throw new HttpError(400, "Choose BC or OBC for this job.");
+    if (!input.locality) throw new HttpError(400, "Choose Base City or Out of Base City for this job.");
     if (!area) throw new HttpError(400, "Pick the area for this job.");
   }
 
@@ -500,7 +500,7 @@ export const createRoutePlan = async (req: Request, res: Response) => {
 
 /**
  * GET /api/work-jobs/route-suggestions?order_id=&date=&exclude=1,2 — other open orders in the
- * same area as the first stop, then the same district (the owner's idea for OBC trips). An
+ * same area as the first stop, then the same district (the owner's idea for Out of Base City trips). An
  * order counts when one of its uninstalled stores sits at a listed area. Ready orders (all
  * production done) come first.
  */
@@ -807,7 +807,7 @@ export const orderOptions = async (req: Request, res: Response) => {
     const codeFor = new Map<number, { id: number; code: string }>();
     for (const c of codes) if (c.user_id && !codeFor.has(c.user_id)) codeFor.set(c.user_id, { id: c.id, code: c.code });
     // Each order's area, read from its store locations by the same rule as areaFromStores, so
-    // the picker can say where the order is (BC / OBC, area, district). One query for all.
+    // the picker can say where the order is (Base City / Out of Base City, area, district). One query for all.
     const names = [...new Set(orders.flatMap((o) => o.stores.map((s) => s.location.trim())).filter(Boolean))];
     const areas = names.length
       ? await prisma.area.findMany({

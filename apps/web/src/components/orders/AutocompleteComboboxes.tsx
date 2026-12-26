@@ -318,12 +318,12 @@ export function RequestNameDialog({
           {kind === "LOCATION" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
-                <Label>BC / OBC <span className="text-destructive">*</span></Label>
+                <Label>Base City / Out of Base City <span className="text-destructive">*</span></Label>
                 <Select value={locality} onValueChange={(v) => setLocality(v as "LOCAL" | "NON_LOCAL")}>
-                  <SelectTrigger aria-label="BC or OBC"><SelectValue placeholder="Pick one" /></SelectTrigger>
+                  <SelectTrigger aria-label="Base City or Out of Base City"><SelectValue placeholder="Pick one" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="LOCAL">BC (Base City)</SelectItem>
-                    <SelectItem value="NON_LOCAL">OBC (Out of Base City)</SelectItem>
+                    <SelectItem value="LOCAL">Base City</SelectItem>
+                    <SelectItem value="NON_LOCAL">Out of Base City</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

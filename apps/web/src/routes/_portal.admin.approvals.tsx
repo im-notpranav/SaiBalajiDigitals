@@ -47,7 +47,7 @@ const HELP: Record<Key, string> = {
     "A CSM asking for one order on another CSM's client. That CSM answers; you step in when they are away or have not answered in a day.",
   rate_cards: "A client's first rate card, or a whole new uploaded card. One item per client.",
   names: "New client, line item or location names asked for from order forms.",
-  locations: "Locations not yet marked BC or OBC. Confirm many at once.",
+  locations: "Locations not yet marked Base City or Out of Base City. Confirm many at once.",
   close_short: "Accounts asking to close an order below its value. Open the order to decide.",
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",

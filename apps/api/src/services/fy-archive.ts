@@ -421,13 +421,13 @@ export async function buildFyWorkbook(fy: Fy) {
       From: day(j.start_date),
       To: day(j.end_date),
       Area: j.area?.name ?? "",
-      "BC / OBC": j.locality === "LOCAL" ? "BC" : j.locality === "NON_LOCAL" ? "OBC" : "",
+      "Base City / Out of Base City": j.locality === "LOCAL" ? "Base City" : j.locality === "NON_LOCAL" ? "Out of Base City" : "",
       Status: j.status,
       Team: j.members.map((m) => m.user.name).join(", "),
       CSM: j.csmUser?.name ?? "",
       "Work Details": j.work_details ?? "",
     })),
-    ["Order No", "From", "To", "Area", "BC / OBC", "Status", "Team", "CSM", "Work Details"],
+    ["Order No", "From", "To", "Area", "Base City / Out of Base City", "Status", "Team", "CSM", "Work Details"],
   );
 
   sheet(

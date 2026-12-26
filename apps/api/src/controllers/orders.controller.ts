@@ -3212,7 +3212,7 @@ const notifyRequesterOfDecision = async (
 ) => {
   if (!requesterId) return;
   const body = note ? `${outcome}. Note: ${note}` : outcome;
-  await notifyUser(requesterId, `Request decided on ${order.order_no}`, body, rejected ? "warning" : "success", order.id);
+  await notifyUser(requesterId, `Request ${rejected ? "rejected" : "approved"}: ${order.order_no}`, body, rejected ? "warning" : "success", order.id);
   await queueWhatsAppAfter("ORDER_UPDATE", [requesterId], [order.order_no, order.client_name, body], { type: "order", id: order.id });
 };
 

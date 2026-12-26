@@ -28,8 +28,8 @@ export const financeDecision = (kind: "advance" | "cash") => async (req: Request
         checkCoverage({ ...order, ...updated });
         const users = await tx.user.findMany({ where: { ...withRole("ACCOUNTS"), is_active: true }, select: { id: true } });
         await tx.notification.createMany({ data: users.map(u => ({
-          user_id: u.id, order_id: id, kind: "info", title: "Advance billing limit changed",
-          body: order.order_no + " · Approved advance limit ₹" + next,
+          user_id: u.id, order_id: id, kind: "info", title: `Advance limit changed: ${order.order_no}`,
+          body: `${actor.name} set the advance billing limit of ${order.order_no} to ₹${next.toLocaleString("en-IN")}.`,
         })) });
       } else {
         if (!order.cash_review_at || order.cash_reviewed_by) throw new FinanceConflict("No cash reconciliation is pending.");

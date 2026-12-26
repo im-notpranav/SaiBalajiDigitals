@@ -392,7 +392,7 @@ export function ProductionTab({ data, orderLink }: TabProps) {
 
 // ---------------------------------------------------------------------------------------
 
-const LOCALITY: Record<string, string> = { LOCAL: "BC", NON_LOCAL: "OBC", UNSET: "Not set" };
+const LOCALITY: Record<string, string> = { LOCAL: "Base City", NON_LOCAL: "Out of Base City", UNSET: "Not set" };
 const ISSUE_TONE: Record<string, "bad" | "warn" | "info" | "muted"> = {
   Cancelled: "muted",
   "On hold": "warn",

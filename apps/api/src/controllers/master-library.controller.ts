@@ -12,9 +12,8 @@ import { notifyNameRequestDecided, notifyNameRequested } from "../services/notif
 import { refreshDrafts } from "../services/upload-drafts";
 import { sendClientWelcomeEmail } from "../services/email.service";
 import {
-  KIND_LABELS,
   MASTER_KINDS,
-  cleanName,
+  properName,
   findDuplicateGroups,
   groupSignature,
   lowerKey,
@@ -520,6 +519,7 @@ export const createMasterEntry = async (req: Request, res: Response) => {
     const d = parsed.data as EntryInput & { name: string };
     const user = req.user!;
     const entry = await withAudit(user.id, async (tx) => {
+      d.name = properName(d.name);
       assertNameFree(await loadEntries(tx, kind), d.name);
       if (kind === "CLIENT") {
         const problem = newClientProblem(d);
@@ -561,6 +561,8 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
       const current = all.find((e) => e.id === id);
       if (!current) throw new HttpError(404, "Not found. It may have been merged or removed.");
 
+      // Only a changed name is respelt; saving anything else leaves an older name as it is.
+      if (d.name !== undefined && d.name !== current.name) d.name = properName(d.name);
       const renamed = d.name !== undefined && d.name !== current.name;
       if (renamed && lowerKey(d.name!) !== lowerKey(current.name)) assertNameFree(all, d.name!, id);
 
@@ -625,6 +627,46 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
     const usage = await usageOf(prisma, kind);
     await refreshDrafts();
     return res.status(200).json({ entry: present(result.updated, usage(result.updated)), moved: result.moved });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * DELETE /api/master-library/media/:id — remove a line item for good (owner, 2026-12-26). Only one
+ * nothing uses: orders and quotations keep its name as text, and its rate cards would go with it.
+ */
+export const deleteMediaEntry = async (req: Request, res: Response) => {
+  try {
+    const id = idOf(req);
+    const user = req.user!;
+    const name = await withAudit(user.id, async (tx) => {
+      // Holds off a rate card or Recce line being added to it meanwhile.
+      await tx.$queryRaw`SELECT id FROM "Media" WHERE id = ${id} FOR UPDATE`;
+      const [entry] = await loadEntries(tx, "MEDIA", [id]);
+      if (!entry) throw new HttpError(404, "Not found. It may have been merged or removed.");
+      const key = lowerKey(entry.name);
+      const [named] = await tx.$queryRaw<{ items: number; quotes: number }[]>`
+        SELECT (SELECT count(*)::int FROM "OrderItem" WHERE ${normalised("media")} = ${key}) AS items,
+               (SELECT count(*)::int FROM "QuotationItem" WHERE ${normalised("description")} = ${key}) AS quotes`;
+      const [rates, recces] = await Promise.all([tx.rateCard.count({ where: { media_id: id } }), tx.recceWork.count({ where: { media_id: id } })]);
+      const uses = [
+        named!.items ? counted(named!.items, "order item") : null,
+        named!.quotes ? counted(named!.quotes, "quotation line") : null,
+        rates ? counted(rates, "rate card entry", "rate card entries") : null,
+        recces ? counted(recces, "Recce line") : null,
+      ].filter(Boolean);
+      if (uses.length) {
+        throw new HttpError(409, `"${entry.name}" is used on ${uses.join(", ")}, so it cannot be deleted.${entry.is_active ? " Archive it instead." : " It stays archived."}`, { in_use: true });
+      }
+      await tx.media.delete({ where: { id } });
+      await audit(tx, user, "MEDIA", id, "DELETE", snapshot(entry), null);
+      return entry.name;
+    });
+    await refreshDrafts();
+    return res.status(200).json({ deleted: name });
   } catch (err) {
     return fail(res, err);
   }
@@ -956,7 +998,8 @@ export const createNameRequest = async (req: Request, res: Response) => {
   try {
     const parsed = nameRequestSchema.safeParse(req.body);
     if (!parsed.success) return badInput(res, parsed.error);
-    const { kind, name, note } = parsed.data;
+    const { kind, note } = parsed.data;
+    const name = properName(parsed.data.name);
     if (kind === "LOCATION" && name.length > 100) return res.status(400).json({ message: "A location name can be up to 100 letters." });
     const user = req.user!;
     const details = requestDetailsSchema.safeParse(parsed.data.details ?? {});
@@ -994,7 +1037,7 @@ export const createNameRequest = async (req: Request, res: Response) => {
       },
       include: requestInclude,
     });
-    await notifyNameRequested(request.id, KIND_LABELS[kind], name, user.name).catch((e) => console.error("Name request notification failed:", e));
+    await notifyNameRequested({ id: request.id, kind, name, by: user.name, details: details.data, note }).catch((e) => console.error("Name request notification failed:", e));
     // Drafts show the name as asked for.
     await refreshDrafts();
     return res.status(201).json({ request });
@@ -1045,7 +1088,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     const result = await withAudit(user.id, async (tx) => {
       const request = await pendingRequest(tx, id);
       const kind = request.kind as MasterKind;
-      const name = d.name ?? cleanName(request.name);
+      const name = properName(d.name ?? request.name);
       if (kind === "LOCATION" && name.length > 100) throw new HttpError(400, "A location name can be up to 100 letters.");
 
       const match = matchOf(await loadEntries(tx, kind), name);
@@ -1117,7 +1160,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     if (result.request.requested_by) {
       await notifyNameRequestDecided(result.request.requested_by, {
         approved: true,
-        kindLabel: KIND_LABELS[result.request.kind as MasterKind],
+        kind: result.request.kind as MasterKind,
         asked: result.request.name,
         added: result.entry.name,
       }).catch((e) => console.error("Name request notification failed:", e));
@@ -1163,7 +1206,7 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
     if (request.requested_by) {
       await notifyNameRequestDecided(request.requested_by, {
         approved: false,
-        kindLabel: KIND_LABELS[request.kind as MasterKind],
+        kind: request.kind as MasterKind,
         asked: request.name,
         reason: parsed.data.reason,
       }).catch((e) => console.error("Name request notification failed:", e));

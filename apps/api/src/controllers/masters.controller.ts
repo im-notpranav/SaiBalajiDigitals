@@ -1,3 +1,4 @@
+import { properName } from "../utils/master-names";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { areaSchema, vehicleSchema, csmCodeSchema } from "../utils/validators";
@@ -84,7 +85,7 @@ export const createArea = async (req: Request, res: Response) => {
   try {
     const area = await withAudit(req.user!.id, async (tx) => {
       await assertAreaNameFree(tx, parsed.data.name);
-      return tx.area.create({ data: parsed.data });
+      return tx.area.create({ data: { ...parsed.data, name: properName(parsed.data.name) } });
     });
     return res.status(201).json(area);
   } catch (err) {
@@ -100,7 +101,13 @@ export const updateArea = async (req: Request, res: Response) => {
   try {
     const area = await withAudit(req.user!.id, async (tx) => {
       if (parsed.data.name) await assertAreaNameFree(tx, parsed.data.name, id);
-      return tx.area.update({ where: { id }, data: parsed.data });
+      const data = { ...parsed.data };
+      // Only a changed name is respelt; saving anything else leaves it as it is.
+      if (data.name) {
+        const current = await tx.area.findUnique({ where: { id }, select: { name: true } });
+        if (current && data.name !== current.name) data.name = properName(data.name);
+      }
+      return tx.area.update({ where: { id }, data });
     });
     return res.status(200).json(area);
   } catch (err) {

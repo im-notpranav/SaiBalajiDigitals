@@ -107,7 +107,7 @@ export function OmPendingBoard() {
     order: (r) => r.order_no,
     client: (r) => short(r.client_name),
     csm: (r) => r.csm,
-    area: (r) => (r.area === "local" ? "BC" : "OBC"),
+    area: (r) => (r.area === "local" ? "Base City" : "Out of Base City"),
     stage: (r) => STAGE_STYLES[r.stage]?.label ?? r.status,
     value: { number: (r) => r.value, unit: "₹" },
     days: { number: (r) => r.days, unit: "days" },
@@ -162,8 +162,8 @@ export function OmPendingBoard() {
             onClick={() => setTone(tone === t ? "all" : t)}
           />
         ))}
-        <Tile label="BC" value={String(areaCount("local"))} active={area === "local"} onClick={() => setArea(area === "local" ? "all" : "local")} />
-        <Tile label="OBC" value={String(areaCount("non_local"))} active={area === "non_local"} onClick={() => setArea(area === "non_local" ? "all" : "non_local")} />
+        <Tile label="Base City" value={String(areaCount("local"))} active={area === "local"} onClick={() => setArea(area === "local" ? "all" : "local")} />
+        <Tile label="Out of Base City" value={String(areaCount("non_local"))} active={area === "non_local"} onClick={() => setArea(area === "non_local" ? "all" : "non_local")} />
       </div>
 
       {/* Stage chips, then search and CSM. */}
@@ -265,7 +265,7 @@ export function OmPendingBoard() {
                       <ClientName name={r.client_name} />
                     </td>
                     <td className="hidden max-w-[9rem] truncate whitespace-nowrap px-2 py-1.5 sm:table-cell">{r.csm}</td>
-                    <td className="hidden whitespace-nowrap px-2 py-1.5 text-muted-foreground sm:table-cell">{r.area === "local" ? "BC" : "OBC"}</td>
+                    <td className="hidden whitespace-nowrap px-2 py-1.5 text-muted-foreground sm:table-cell">{r.area === "local" ? "Base City" : "Out of Base City"}</td>
                     <td className="whitespace-nowrap px-2 py-1.5">
                       <span className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium", STAGE_STYLES[r.stage]?.badge)}>
                         {STAGE_STYLES[r.stage]?.label ?? r.status}

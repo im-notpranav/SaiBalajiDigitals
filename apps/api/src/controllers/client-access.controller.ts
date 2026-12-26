@@ -163,7 +163,7 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
       approve ? `You may open one order for ${row.client.name}` : `Your ask for ${row.client.name} was turned down`,
       approve
         ? `${user.name} approved it. Open the order from New Order; the approval ends with that one order.`
-        : `${user.name}: ${parsed.data.note}`,
+        : `${user.name} turned down your request for one order. Reason: ${parsed.data.note}`,
       approve ? "success" : "warning",
       null,
       `${LINK}/${row.id}`,

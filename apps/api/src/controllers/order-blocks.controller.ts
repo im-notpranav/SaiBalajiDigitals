@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { activeRelease, blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
 
 /**
@@ -130,7 +130,7 @@ async function decide(req: Request, res: Response, approve: boolean) {
         approve ? `Exception allowed for ${row.client_name}` : `Exception refused for ${row.client_name}`,
         approve
           ? `You may open one order for ${row.client_name} within ${EXCEPTION_DAYS} days.${note ? ` Note: ${note}` : ""}`
-          : `Reason: ${note}`,
+          : `Your request for a new order for ${row.client_name} was refused. Reason: ${sentence(note!)}`,
         approve ? "success" : "warning",
         null,
         "/employee/new-order",
