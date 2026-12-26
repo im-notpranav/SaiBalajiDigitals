@@ -85,14 +85,6 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
               "radial-gradient(1000px 700px at 15% 20%, rgba(10,123,232,0.08), transparent 60%), radial-gradient(900px 600px at 85% 10%, rgba(245,163,0,0.07), transparent 60%), radial-gradient(1200px 800px at 50% 120%, rgba(0,87,194,0.08), transparent 60%)",
           }}
         />
-        {/* Dark mode only: soft colour behind the sign-in fields. */}
-        <div
-          className="absolute inset-0 hidden dark:block"
-          style={{
-            background:
-              "radial-gradient(760px 620px at 74% 42%, rgba(10,123,232,0.2), transparent 70%), radial-gradient(620px 480px at 92% 84%, rgba(245,163,0,0.1), transparent 70%)",
-          }}
-        />
         <svg
           className="login-drift-a absolute -left-40 -bottom-40 h-[700px] w-[700px] dark:hidden"
           viewBox="0 0 600 600"
@@ -126,13 +118,6 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
           />
         </svg>
       </div>
-
-      {/* The sign-in half has its own tint, so the white card stands off it. The logo half stays
-          white, because the light logo artwork has a white background. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 right-0 hidden w-1/2 border-l border-[#0A7BE8]/10 bg-[linear-gradient(160deg,#E3F0FE_0%,#CFE4FC_60%,#DCEBFC_100%)] lg:block dark:border-white/10 dark:bg-none dark:bg-white/[0.03]"
-      />
 
       <div className="relative z-10 flex min-h-screen flex-col">
         {/* Header */}
@@ -185,7 +170,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
 
           </div>
 
-          {/* Sign in: a solid card that is clearly separate from the page (owner, 2026-12-26). */}
+          {/* Sign in: the page is one colour throughout, and only this card is highlighted (owner, 2026-12-26). */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -193,7 +178,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
             className="flex w-full items-center justify-center"
           >
             <div
-              className="relative mx-auto w-full max-w-[460px] overflow-hidden rounded-3xl border border-[#0A7BE8]/20 bg-white px-6 pb-8 pt-9 shadow-[0_2px_4px_rgba(0,64,143,0.06),0_12px_24px_-8px_rgba(0,64,143,0.16),0_36px_72px_-20px_rgba(0,64,143,0.32)] sm:px-9 sm:pb-10 sm:pt-11 dark:border-white/15 dark:bg-[#13213A] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_36px_80px_-16px_rgba(0,0,0,0.8)]"
+              className="relative mx-auto w-full max-w-[460px] overflow-hidden rounded-3xl border border-[#0A7BE8]/35 bg-white px-6 pb-8 pt-9 shadow-[0_0_0_6px_rgba(10,123,232,0.07),0_10px_28px_-6px_rgba(0,64,143,0.2),0_32px_80px_-12px_rgba(0,64,143,0.36)] sm:px-9 sm:pb-10 sm:pt-11 dark:border-sky-400/35 dark:bg-[#13213A] dark:shadow-[0_0_0_6px_rgba(56,189,248,0.07),0_0_70px_-10px_rgba(10,123,232,0.45),0_36px_80px_-16px_rgba(0,0,0,0.8)]"
             >
               {/* The logo's two colours along the top edge. */}
               <div aria-hidden className="absolute inset-x-0 top-0 flex h-1.5">
