@@ -193,6 +193,7 @@ export async function buildFyWorkbook(fy: Fy) {
         select: {
           s_no: true,
           media: true,
+          po_number: true,
           width_inches: true,
           height_inches: true,
           qty: true,
@@ -346,6 +347,7 @@ export async function buildFyWorkbook(fy: Fy) {
         Location: i.orderStore?.location ?? "",
         "S.No": i.s_no,
         Media: i.media,
+        "Line PO": i.po_number ?? "",
         "W (in)": num(i.width_inches),
         "H (in)": num(i.height_inches),
         Qty: num(i.qty),
@@ -358,7 +360,7 @@ export async function buildFyWorkbook(fy: Fy) {
         Printed: i.production_completed ? "Yes" : "No",
       })),
     ),
-    ["Order No", "Client", "Store", "Location", "S.No", "Media", "W (in)", "H (in)", "Qty", "SFT", "Rate", "Amount", "Remark", "Reason", "Billed Amount", "Printed"],
+    ["Order No", "Client", "Store", "Location", "S.No", "Media", "Line PO", "W (in)", "H (in)", "Qty", "SFT", "Rate", "Amount", "Remark", "Reason", "Billed Amount", "Printed"],
   );
 
   sheet(

@@ -368,7 +368,9 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                     </div>
                   </TableCell>
                   {isClient && (
-                    <TableCell className="hidden font-mono text-xs sm:table-cell">{e.code || <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell className="hidden font-mono text-xs sm:table-cell">{e.code || <span className="text-muted-foreground">—</span>}
+                      {e.line_po && <div className="mt-0.5 whitespace-nowrap font-sans text-primary" title="Its orders take a PO on each line item">Line PO</div>}
+                    </TableCell>
                   )}
                   {isClient && (
                     <TableCell className="hidden text-xs md:table-cell">

@@ -59,7 +59,7 @@ export function SimpleOrder({
     if (!terms.length) return sorted;
     return sorted.filter((i) => {
       const s = storeOf(i);
-      const text = `${s ? `${storeNo(s)} ${s.store_name} ${s.location} ${s.po_number ?? ""}` : ""} ${i.media} ${i.width_inches}x${i.height_inches}`.toLowerCase();
+      const text = `${s ? `${storeNo(s)} ${s.store_name} ${s.location} ${s.po_number ?? ""}` : ""} ${i.media} ${i.po_number ?? ""} ${i.width_inches}x${i.height_inches}`.toLowerCase();
       return terms.every((t) => text.includes(t));
     });
     // storeOf reads the same order as items, so it changes only with them.

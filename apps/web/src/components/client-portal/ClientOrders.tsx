@@ -167,7 +167,7 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
                       <p className="truncate">{i.media}</p>
                       <p className="text-xs text-muted-foreground">
                         <span className="whitespace-nowrap">{num(i.width_in)} × {num(i.height_in)} in</span> × {num(i.qty)} ={" "}
-                        {num(i.total_sft)} sft
+                        {num(i.total_sft)} sft{i.po_number ? ` · PO ${i.po_number}` : ""}
                       </p>
                     </div>
                     <span className="shrink-0 text-xs font-medium">{i.stage}</span>

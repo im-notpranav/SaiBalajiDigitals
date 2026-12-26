@@ -7,7 +7,7 @@ import {
   createOrder,
   updateOrder,
   updateOrderDetails,
-  updateStore,
+  updateStore, updateLinePos,
   setStorePrinting,
   addStore,
   startOrder,
@@ -112,6 +112,7 @@ router.put("/:id", authorize("CSM", "ADMIN"), updateOrder);
 router.patch("/:id/details", authorize("CSM", "ADMIN"), updateOrderDetails);
 router.post("/:id/stores", authorize("CSM", "ADMIN"), addStore);
 router.patch("/:orderId/stores/:storeId", authorize("CSM", "ADMIN"), updateStore);
+router.patch("/:orderId/items/po", authorize("CSM", "ADMIN"), updateLinePos);
 router.delete("/:orderId/stores/:storeId", authorize("CSM", "ADMIN"), deleteStore);
 // Deleting is for untouched orders only (checked in the controller), and only by the super
 // admin; anything else is closed instead (GAP-F01).

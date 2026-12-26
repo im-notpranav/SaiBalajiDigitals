@@ -56,7 +56,7 @@ const ORDER = {
       installed_at: true,
       items: {
         orderBy: { s_no: "asc" as const },
-        select: { id: true, s_no: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, installed_at: true, production_completed: true },
+        select: { id: true, s_no: true, media: true, po_number: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, installed_at: true, production_completed: true },
       },
     },
   },
@@ -89,6 +89,7 @@ function view(o: Loaded) {
         id: i.id,
         s_no: i.s_no,
         media: i.media,
+        po_number: i.po_number,
         width_in: Number(i.width_inches),
         height_in: Number(i.height_inches),
         qty: Number(i.qty),
@@ -113,7 +114,7 @@ export async function myOrders(req: Request, res: Response) {
     const filter: Prisma.OrderWhereInput = req.query.show === "done" ? {...done} : req.query.show === "open" ? {NOT:done} : {};
     const q = String(req.query.q ?? "").trim().slice(0,150);
     const match = {contains:q,mode:"insensitive" as const};
-    if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
+    if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{items:{some:{po_number:match}}},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
     const [rows,total,installed,stores,matched,money] = await Promise.all([
       loadOrders(client.id,filter,(page-1)*25),
       prisma.order.count({where:base}),

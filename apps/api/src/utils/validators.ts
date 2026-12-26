@@ -30,6 +30,8 @@ const baseOrderItemSchema = z.object({
   remarks_other_text: z.string().max(500).optional().nullable(),
   /** ExtraAmount / LessAmount only: the figure added or taken off. */
   adjustment_amount: z.coerce.number().positive().optional().nullable(),
+  /** The line's own PO. Kept only for clients whose orders take one (Client.line_po). */
+  po_number: z.string().trim().max(50).optional().nullable(),
 });
 
 type ItemRemarkInput = { remarks?: string | null; remarks_other_text?: string | null; adjustment_amount?: number | null };
@@ -163,6 +165,11 @@ export const updateStoreSchema = z.object({
   store_name: z.string().min(1).max(100).optional(),
   location: z.string().min(1).max(100).optional(),
   po_number: z.string().max(50).optional().nullable(),
+});
+
+/** POs of saved lines, all together. Null or blank clears one. */
+export const linePosSchema = z.object({
+  items: z.array(z.object({ id: z.number().int().positive(), po_number: z.string().trim().max(50).nullable() })).min(1).max(5000),
 });
 
 export const addStoreSchema = z.object({

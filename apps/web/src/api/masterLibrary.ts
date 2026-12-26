@@ -42,6 +42,8 @@ export interface MasterEntry {
   is_house?: boolean;
   /** A cash customer: billed on the CASH series when installed. */
   is_cash?: boolean;
+  /** Its orders take a PO on each line item. */
+  line_po?: boolean;
   /** Clients only: new-client fields still empty (older clients came from the sheet without them). */
   details_missing?: string[];
   /** Clients only: no CSM and not a house company, so the admin should assign one. */
@@ -96,6 +98,7 @@ export interface MasterEntryInput {
   gstin?: string | null;
   is_house?: boolean;
   is_cash?: boolean;
+  line_po?: boolean;
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;

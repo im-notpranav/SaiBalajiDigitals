@@ -8,13 +8,20 @@ import { apiFetch } from "@/api/client";
  * name keeps its full one; the Master Library lists those. Orders store the full name, so the
  * short one is looked up.
  */
+const clientNames = {
+  queryKey: ["client-short-names"],
+  queryFn: () => apiFetch<{ names: Record<string, string>; line_po?: string[] }>("/clients/short-names"),
+  staleTime: 10 * 60_000,
+  retry: false,
+};
 export function useClientShortNames() {
-  return useQuery({
-    queryKey: ["client-short-names"],
-    queryFn: async () => (await apiFetch<{ names: Record<string, string> }>("/clients/short-names")).names,
-    staleTime: 10 * 60_000,
-    retry: false,
-  });
+  return useQuery({ ...clientNames, select: (d) => d.names });
+}
+
+/** Whether this client's orders take a PO on each line item (ticked in the Master Library). */
+export function useTakesLinePo(name: string | null | undefined): boolean {
+  const { data } = useQuery({ ...clientNames, select: (d) => d.line_po });
+  return !!data?.includes((name ?? "").trim().toLowerCase());
 }
 
 /** Pages that show clients in full: the accountant's own, and quotations. */

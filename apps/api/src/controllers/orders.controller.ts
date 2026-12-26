@@ -48,6 +48,7 @@ import {
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { takesLinePo } from "../utils/line-po";
 import { hidesMoney, withoutBills, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
@@ -540,7 +541,7 @@ export const getOrder = async (req: Request, res: Response) => {
   }
 };
 
-import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
+import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, linePosSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
 
 /**
  * POST /api/orders/start — Allot Order: an admin opens an order with its number, client and CSM.
@@ -668,6 +669,8 @@ export const createOrder = async (req: Request, res: Response) => {
     // CSM, unless the admin allowed one.
     const blockException = await assertNotBlocked(user, clientName);
 
+    const linePo = await takesLinePo(clientName);
+
     // Items are processed per store; s_no restarts at 1 inside each store.
     const processedByStore = stores.map((store) =>
       store.items.map((item: any, index: number) => {
@@ -686,6 +689,7 @@ export const createOrder = async (req: Request, res: Response) => {
         return {
           s_no: index + 1,
           media: item.media,
+          po_number: linePo ? item.po_number || null : null,
           width_inches: w,
           height_inches: h,
           qty: q,
@@ -981,6 +985,7 @@ export const updateOrder = async (req: Request, res: Response) => {
       for (const it of fresh) it.media = names.spell("MEDIA", it.media);
     }
 
+    const linePo = await takesLinePo(existingOrder.client_name);
     const changes: any[] = [];
     const logChange = (field: string, oldVal: string, newVal: string) => {
       if (oldVal !== newVal) {
@@ -1003,6 +1008,7 @@ export const updateOrder = async (req: Request, res: Response) => {
           ["Qty", "qty", Number(oldItem.qty).toFixed(2), Number(newItem.qty).toFixed(2)],
           ["Rate (per Sq.Ft.)", "rate", Number(oldItem.rate).toFixed(2), Number(newItem.rate).toFixed(2)],
         ];
+        if (linePo && newItem.po_number !== undefined) fields.push(["PO Number", "po_number", oldItem.po_number || "", newItem.po_number || ""]);
         fields.forEach(([label, , oldVal, newVal]) => {
           if (oldVal !== newVal) {
             logChange(`Item ${oldItem.s_no} – ${label}`, oldVal, newVal);
@@ -1065,6 +1071,8 @@ export const updateOrder = async (req: Request, res: Response) => {
               where: { id: newItem.id },
               data: {
                 media: newItem.media, width_inches: w, height_inches: h,
+                // Left out: the line keeps its PO.
+                po_number: linePo && newItem.po_number !== undefined ? newItem.po_number || null : undefined,
                 qty: q, total_sft: parseFloat(total_sft), rate: r, amount: parseFloat(amount),
                 ...remarkColumns(newItem),
                 // Revised keeps what the line came to before its first correction.
@@ -1079,6 +1087,7 @@ export const updateOrder = async (req: Request, res: Response) => {
             await tx.orderItem.create({
               data: {
                 order_id: id, order_store_id: targetStoreId, s_no: sNo, media: newItem.media,
+                po_number: linePo ? newItem.po_number || null : null,
                 width_inches: w, height_inches: h, qty: q,
                 total_sft: parseFloat(total_sft), rate: r, amount: parseFloat(amount),
                 // Line remarks: employees propose (unconfirmed, billed at the plain amount); admins auto-confirm.
@@ -1372,6 +1381,60 @@ export const updateStore = async (req: Request, res: Response) => {
     }
 
     return res.status(200).json(serializeDecimals(updated));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * PATCH /api/orders/:orderId/items/po {items: [{id, po_number}]} — the POs of saved lines, for a
+ * client that takes them. Like a store's PO: any CSM may enter it, until the order is settled.
+ */
+export const updateLinePos = async (req: Request, res: Response) => {
+  try {
+    const orderId = parseInt(req.params.orderId as string, 10);
+    const parseResult = linePosSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
+    }
+    const user = req.user!;
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        order_no: true, client_name: true, status: true,
+        items: { select: { id: true, s_no: true, po_number: true, orderStore: { select: { s_no: true } } } },
+      },
+    });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (user.role !== "ADMIN" && !isHeaderEditable(order.status)) {
+      return res.status(403).json({ message: "This order is settled. Ask an administrator to change it." });
+    }
+    const lines = new Map(order.items.map((i) => [i.id, i]));
+    const asked = new Map(parseResult.data.items.map((i) => [i.id, i.po_number || null]));
+    if ([...asked.keys()].some((id) => !lines.has(id))) {
+      return res.status(404).json({ message: "A line was not found on this order. Reload and try again." });
+    }
+    // One saved before the client was unticked can still be cleared.
+    if ([...asked.values()].some((po) => po) && !(await takesLinePo(order.client_name))) {
+      return res.status(400).json({ message: "This client does not use a PO on each line item. An admin can turn it on in the Master Library." });
+    }
+
+    const { changes, log } = collectChanges();
+    const changed = [...asked].filter(([id, po]) => (lines.get(id)!.po_number || null) !== po);
+    for (const [id, po] of changed) {
+      const line = lines.get(id)!;
+      log(`S${String(line.orderStore.s_no).padStart(2, "0")} Line ${line.s_no} PO Number`, line.po_number || "", po || "");
+    }
+    if (changed.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+        for (const [id, po_number] of changed) await tx.orderItem.update({ where: { id }, data: { po_number } });
+        await recordHeaderChanges(tx, orderId, user, changes);
+      }, { timeout: 60_000, maxWait: 10_000 });
+      if (user.role === "CSM") await sendOrderEditEmail(order.order_no, user.name, changes as FieldChange[]);
+    }
+    return res.status(200).json({ updated: changed.length });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });

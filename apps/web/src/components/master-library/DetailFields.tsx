@@ -35,6 +35,7 @@ export interface Details {
   /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
   is_house: boolean;
   is_cash: boolean;
+  line_po: boolean;
   /** Line items: every machine it is made on. */
   machine_ids: number[];
   hsn_code: string;
@@ -44,7 +45,7 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -57,6 +58,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     gstin: s("gstin"),
     is_house: src?.is_house === true,
     is_cash: src?.is_cash === true,
+    line_po: src?.line_po === true,
     backup_finance: src?.backup_finance === true,
     backup_conversion: src?.backup_conversion === true,
     contact_person: s("contact_person"),
@@ -87,7 +89,7 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
@@ -275,6 +277,17 @@ export function DetailFields({
               <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
               <p className="text-xs text-muted-foreground">
                 Pays on installation. When its order is installed, a cash bill (CASH/26-27/0001 and on) is raised by itself and waits in Receivables for the payment.
+              </p>
+            </div>
+          </div>
+        )}
+        {owners && (
+          <div className="flex items-start gap-2 sm:col-span-2">
+            <Checkbox id={`${idPrefix}-line-po`} checked={value.line_po} onCheckedChange={(c) => set("line_po", c === true)} className="mt-0.5" />
+            <div className="grid gap-0.5">
+              <Label htmlFor={`${idPrefix}-line-po`}>PO on each line item</Label>
+              <p className="text-xs text-muted-foreground">
+                Its orders get a PO box on every line, beside the Job PO and Store PO. It may be left blank and filled in later.
               </p>
             </div>
           </div>

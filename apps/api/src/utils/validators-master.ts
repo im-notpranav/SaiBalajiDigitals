@@ -107,6 +107,8 @@ export const clientEntrySchema = z.object({
   is_house: z.boolean().optional(),
   /** A cash customer: billed on the CASH series by itself once installed (2026-12-20). */
   is_cash: z.boolean().optional(),
+  /** Its orders take a PO on each line item (2026-12-26). */
+  line_po: z.boolean().optional(),
   backup_finance: z.boolean().optional(),
   backup_conversion: z.boolean().optional(),
 });

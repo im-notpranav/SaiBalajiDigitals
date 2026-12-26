@@ -78,7 +78,7 @@ export function StoreCards({
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const found = rows.filter(({ s, state }) => {
     if (!inView(state, view)) return false;
-    const text = `s${String(s.s_no).padStart(2, "0")} ${s.store_name} ${s.location} ${s.po_number ?? ""} ${itemsOf(s).map((i) => i.media).join(" ")}`.toLowerCase();
+    const text = `s${String(s.s_no).padStart(2, "0")} ${s.store_name} ${s.location} ${s.po_number ?? ""} ${itemsOf(s).map((i) => `${i.media} ${i.po_number ?? ""}`).join(" ")}`.toLowerCase();
     return terms.every((t) => text.includes(t));
   });
   const shown = found.slice(0, limit);

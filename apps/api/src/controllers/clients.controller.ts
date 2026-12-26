@@ -4,6 +4,7 @@ import { prisma } from "../utils/prisma";
 import { clientsShownTo, ownersOf } from "../utils/client-owner";
 import { notifyRole } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
+import { linePoClients } from "../utils/line-po";
 import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
@@ -149,10 +150,11 @@ export const clientOwners = async (req: Request, res: Response) => {
  * GET /api/clients/short-names — every client's full name and short name, archived ones too,
  * so old orders still show their short name. Every list shows the short name (owner,
  * 2026-12-22); bills and quotation documents keep the full name. Names only: no contacts, GSTIN or CSM.
+ * `line_po` lists the clients whose orders take a PO on each line item.
  */
 export const clientShortNames = async (_req: Request, res: Response) => {
   try {
-    return res.status(200).json({ names: await shortNameMap() });
+    return res.status(200).json({ names: await shortNameMap(), line_po: await linePoClients() });
   } catch (error) {
     console.error("Error reading client short names:", error);
     return res.status(500).json({ message: "Internal server error" });

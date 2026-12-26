@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { fetchOrder, updateOrder, updateOrderDetails, updateStore, addStore } from "@/api/orders";
+import { fetchOrder, updateOrder, updateOrderDetails, updateStore, updateLinePos, changedLinePos, addStore } from "@/api/orders";
 import { OrderForm } from "@/components/orders/OrderForm";
 import { toastMissingNames } from "@/api/nameRequests";
 import type { CreateOrderInput } from "@sb-oms/shared-types";
@@ -63,7 +63,7 @@ function essentialChanges(order: any, payload: CreateOrderInput, includeLines: b
 
 /** New lines on saved stores, and whole new stores: these save straight away. */
 function freshLines(payload: CreateOrderInput) {
-  const plain = (it: any) => ({ media: it.media, width_inches: it.width_inches, height_inches: it.height_inches, qty: it.qty, rate: it.rate });
+  const plain = (it: any) => ({ media: it.media, po_number: it.po_number, width_inches: it.width_inches, height_inches: it.height_inches, qty: it.qty, rate: it.rate });
   const onSaved = (payload.stores ?? []).flatMap((s) => (s.id ? s.items.filter((it) => !it.id).map((it) => ({ ...plain(it), store_id: s.id! })) : []));
   const newStores = (payload.stores ?? [])
     .filter((s) => !s.id)
@@ -77,6 +77,7 @@ function freshLines(payload: CreateOrderInput) {
   };
 }
 type Fresh = ReturnType<typeof freshLines>;
+type LinePos = ReturnType<typeof changedLinePos>;
 
 function summarise(p: LineEditPayload | null): string {
   if (!p) return "";
@@ -116,6 +117,7 @@ function EditOrderEmployee() {
     ask: LineEditPayload;
     headerPatch: Record<string, unknown>;
     storePos: { id: number; po: string | null }[];
+    linePos: LinePos;
     fresh: Fresh;
   } | null>(null);
   const [addLineSignal, setAddLineSignal] = useState(0);
@@ -148,11 +150,12 @@ function EditOrderEmployee() {
    * Saves what needs no approval: PO numbers, the order remark, new lines and new stores.
    * Saved lines go to updateOrder exactly as they are, so only the new ones are added.
    */
-  const saveDirect = async (headerPatch: Record<string, unknown>, storePos: { id: number; po: string | null }[], fresh: Fresh) => {
+  const saveDirect = async (headerPatch: Record<string, unknown>, storePos: { id: number; po: string | null }[], linePos: LinePos, fresh: Fresh) => {
     if (!order) return;
     const orderId = Number(id);
     if (Object.keys(headerPatch).length > 0) await updateOrderDetails(orderId, headerPatch);
     for (const p of storePos) await updateStore(orderId, p.id, { po_number: p.po });
+    if (linePos.length > 0) await updateLinePos(orderId, linePos);
     const added: any[] = [...fresh.onSaved];
     for (const s of fresh.newStores) {
       const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number, no_printing: s.no_printing });
@@ -184,17 +187,18 @@ function EditOrderEmployee() {
     const storePos = (payload.stores ?? [])
       .filter((s) => s.id && prevStores.get(s.id) && (s.po_number || "") !== (prevStores.get(s.id)!.po_number || ""))
       .map((s) => ({ id: s.id!, po: s.po_number || null }));
+    const linePos = changedLinePos(order, payload);
     const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0, rate_card_updates: [] } : freshLines(payload);
     const ask = essentialChanges(order, payload, !lineItemsLocked);
     if (Object.keys(ask).length > 0) {
       setReason("");
-      setPendingRequest({ ask, headerPatch, storePos, fresh });
+      setPendingRequest({ ask, headerPatch, storePos, linePos, fresh });
       return;
     }
-    if (Object.keys(headerPatch).length === 0 && storePos.length === 0 && fresh.count === 0) return void toast.info("Nothing changed.");
+    if (Object.keys(headerPatch).length === 0 && storePos.length === 0 && linePos.length === 0 && fresh.count === 0) return void toast.info("Nothing changed.");
     setSaving(true);
     try {
-      await saveDirect(headerPatch, storePos, fresh);
+      await saveDirect(headerPatch, storePos, linePos, fresh);
       done(
         `Order ${order.order_no} updated`,
         fresh.count ? `${fresh.count} new line${fresh.count === 1 ? "" : "s"} added.` : "PO and remark saved.",
@@ -214,10 +218,10 @@ function EditOrderEmployee() {
     try {
       // The request first: if it is refused, nothing else has been saved yet.
       await createChangeRequest(Number(id), { kind: "LINE_EDIT", reason: reason.trim(), payload: pendingRequest.ask });
-      const { headerPatch, storePos, fresh } = pendingRequest;
+      const { headerPatch, storePos, linePos, fresh } = pendingRequest;
       setPendingRequest(null);
       try {
-        await saveDirect(headerPatch, storePos, fresh);
+        await saveDirect(headerPatch, storePos, linePos, fresh);
       } catch (err: any) {
         toast.error("The request was sent, but the new lines or PO did not save", { description: friendlyError(err) });
         queryClient.invalidateQueries({ queryKey: ["order", id] });
@@ -263,6 +267,9 @@ function EditOrderEmployee() {
         if ((s.po_number || "") !== (prev.po_number || "")) patch.po_number = s.po_number || null;
         if (Object.keys(patch).length > 0) await updateStore(orderId, s.id, patch);
       }
+
+      const linePos = changedLinePos(order, payload);
+      if (linePos.length > 0) await updateLinePos(orderId, linePos);
 
       // 3. Newly added stores, and the items that belong to them.
       const storeIdFor = new Map<number, number>();

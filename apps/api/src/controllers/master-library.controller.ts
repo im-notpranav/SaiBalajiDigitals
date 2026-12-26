@@ -139,6 +139,7 @@ const CLIENT_SELECT = {
   gstin: true,
   is_house: true,
   is_cash: true,
+  line_po: true,
   csm_name: true,
   csm_user_id: true,
   backup_csm_user_id: true,
@@ -448,6 +449,7 @@ type EntryInput = {
   backup_csm_user_id?: number | null;
   is_house?: boolean;
   is_cash?: boolean;
+  line_po?: boolean;
   backup_finance?: boolean;
   backup_conversion?: boolean;
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
@@ -486,6 +488,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
         backup_finance: !!owners.backup_csm_user_id && !!d.backup_finance,
         backup_conversion: !!owners.backup_csm_user_id && !!d.backup_conversion,
         ...(d.is_cash !== undefined ? { is_cash: d.is_cash } : {}),
+        ...(d.line_po !== undefined ? { line_po: d.line_po } : {}),
       },
       select: CLIENT_SELECT,
     });
@@ -579,6 +582,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             credit_days: d.credit_days,
             is_house: d.is_house,
             is_cash: d.is_cash,
+            line_po: d.line_po,
             backup_finance: d.backup_csm_user_id === null ? false : d.backup_finance ?? (d.backup_csm_user_id !== undefined ? false : undefined),
             backup_conversion: d.backup_csm_user_id === null ? false : d.backup_conversion ?? (d.backup_csm_user_id !== undefined ? false : undefined),
           },

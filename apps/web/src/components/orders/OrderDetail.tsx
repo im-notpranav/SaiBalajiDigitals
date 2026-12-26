@@ -1,4 +1,4 @@
-import { ClientName } from "@/components/common/ClientName";
+import { ClientName, useTakesLinePo } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { CsmCodeSuffix } from "@/components/orders/CsmTag";
 import { motion } from "framer-motion";
@@ -17,7 +17,7 @@ import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
 import type { Order, OrderItem, OrderStore, RemarkType } from "@sb-oms/shared-types";
-import { completeOrderItem, flagOrderItem, setItemLossRemark, markStoresInstalled, markLineInstalled, rejectInstall, updateStore, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
+import { completeOrderItem, flagOrderItem, setItemLossRemark, markStoresInstalled, markLineInstalled, rejectInstall, updateStore, updateLinePos, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
 import { AgeBadge, AssignedAt, isMineDone, lateEdge, orderAssignedAt } from "@/components/production/my-work";
 import { DesignPath, DesignPathEditor } from "@/components/production/DesignPath";
 import { cn } from "@/lib/utils";
@@ -94,6 +94,9 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   /** The API sends operators no PO, so "not set" would be untrue there. */
   const showPo = userRole !== "PRODUCTION";
+  /** A PO on each line, for the clients ticked in the Master Library. One already saved always shows. */
+  const takesLinePo = useTakesLinePo(order.client_name);
+  const showLinePo = showPo && (takesLinePo || (order.items ?? []).some((i: OrderItem) => !!i.po_number));
 
   /** One line, or every line left. One failing does not undo the ones already saved. */
   const completeMine = async (items: OrderItem[]) => {
@@ -207,6 +210,35 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       setIsSubmitting(false);
     }
   };
+
+  const handleLinePo = async (itemId: number, po: string) => {
+    setIsSubmitting(true);
+    try {
+      await updateLinePos(order.id, [{ id: itemId, po_number: po.trim() || null }]);
+      toast.success(po.trim() ? "Line PO saved" : "Line PO cleared");
+      refresh();
+    } catch (err: unknown) {
+      toast.error("Couldn't save the PO", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const linePoCell = (item: OrderItem) => (
+    <span className="inline-flex items-center whitespace-nowrap">
+      {item.po_number || <span className="italic text-muted-foreground">not set</span>}
+      {canEditHeader && (takesLinePo || item.po_number) && (
+        <PoDialog
+          title={`PO for line ${item.s_no}, ${item.media}`}
+          description="For this line item only. Blank clears it."
+          current={item.po_number ?? ""}
+          onSave={(po) => handleLinePo(item.id!, po)}
+          isSubmitting={isSubmitting}
+          compact
+        />
+      )}
+    </span>
+  );
 
   const handleJobPo = async (po: string) => {
     setIsSubmitting(true);
@@ -456,6 +488,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               <span>{(item.total_sft || 0).toFixed(2)} sft</span>
               {hasFinancials && <span>@ ₹{item.rate}</span>}
             </div>
+            {showLinePo && <div className="text-xs">PO: {linePoCell(item)}</div>}
             {showProduction && <ProductionCell item={item} />}
             {(item.is_flagged || item.remarks) && remarksFor(item)}
             {userRole && <div className="flex justify-end">{actionsFor(item)}</div>}
@@ -470,6 +503,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               {withStore && <TableHead>Store</TableHead>}
               <TableHead className="w-10 text-center">#</TableHead>
               <TableHead>Media</TableHead>
+              {showLinePo && <TableHead className="whitespace-nowrap">Line PO</TableHead>}
               <TableHead className="whitespace-nowrap text-right">Size (in)</TableHead>
               <TableHead className="text-right">Qty</TableHead>
               <TableHead className="whitespace-nowrap text-right">Total Sft</TableHead>
@@ -492,6 +526,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 )}
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
                 <TableCell className="min-w-36 font-medium">{item.media}</TableCell>
+                {showLinePo && <TableCell className="text-xs">{linePoCell(item)}</TableCell>}
                 <TableCell className="text-right"><Size w={item.width_inches} h={item.height_inches} /></TableCell>
                 <TableCell className="text-right">{item.qty}</TableCell>
                 <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>

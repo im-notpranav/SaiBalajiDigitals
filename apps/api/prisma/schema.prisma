@@ -480,6 +480,8 @@ model OrderItem {
   // s_no numbers the item within its store, not within the order.
   s_no                    Int
   media                   String
+  /// The line's own PO, for clients with line_po. Optional, and may arrive after the bill.
+  po_number               String?
   width_inches            Decimal               @db.Decimal(10, 2)
   height_inches           Decimal               @db.Decimal(10, 2)
   qty                     Decimal               @db.Decimal(10, 2)
@@ -846,6 +848,8 @@ model Client {
   cc_emails           String?
   /// A cash customer: its order is billed by itself on the CASH series when installed (2026-12-20).
   is_cash             Boolean     @default(false)
+  /// Its orders take a PO on each line item, beside the job and store POs (2026-12-26).
+  line_po             Boolean     @default(false)
   /// The CSM the client sheet names. Information only: an order's CSM is whoever raised it.
   csm_name            String?
   /// New order numbers stop for this client while an order is open too long or a bill is unpaid too long.

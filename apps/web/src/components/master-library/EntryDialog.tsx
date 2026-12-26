@@ -86,6 +86,8 @@ export function EntryDialog({
           : old,
       );
       qc.invalidateQueries({ queryKey: masterKeys.all });
+      // Short names and which clients take a line PO, as every other page reads them.
+      if (kind === "CLIENT") qc.invalidateQueries({ queryKey: ["client-short-names"] });
       const moved = (res as { moved?: number }).moved ?? 0;
       toast.success(entry ? "Saved" : `${KIND_LABELS[kind]} added`, {
         description: moved ? `Changed on ${moved.toLocaleString("en-IN")} ${kind === "CLIENT" ? "orders" : kind === "MEDIA" ? "order items" : "stores"} too.` : undefined,

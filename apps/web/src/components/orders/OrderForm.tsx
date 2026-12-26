@@ -31,6 +31,7 @@ import {
 } from "@/lib/constants";
 import type { CreateOrderInput, CreateOrderItemInput, Order, UserRole } from "@sb-oms/shared-types";
 import { ClientCombobox, LocationCombobox, MediaCombobox } from "./AutocompleteComboboxes";
+import { useTakesLinePo } from "@/components/common/ClientName";
 import { OrderBlockNotice, useOrderBlock } from "./OrderBlockNotice";
 import {
   AlertDialog,
@@ -51,6 +52,8 @@ interface Line {
   id: string;
   originalId?: number;
   media: string;
+  /** The line's own PO, shown only for a client that takes one per line. */
+  po_number: string;
   /** Raw text as typed, so a partial decimal ("48.") survives re-render. */
   width_inches: string;
   /** Raw text as typed, so a partial decimal ("36.") survives re-render. */
@@ -119,7 +122,7 @@ interface StoreBlock {
 }
 
 const blankLine = (): Line => ({
-  id: crypto.randomUUID(), media: "", width_inches: "", height_inches: "", qty: 1, rate: "",
+  id: crypto.randomUUID(), media: "", po_number: "", width_inches: "", height_inches: "", qty: 1, rate: "",
   remarks: null, remarks_other_text: null, adjustment_amount: "", lessMode: "discount",
 });
 
@@ -134,6 +137,7 @@ const toLine = (item: any): Line => ({
   id: crypto.randomUUID(),
   originalId: item.id,
   media: item.media,
+  po_number: item.po_number ?? "",
   width_inches: item.width_inches == null ? "" : String(item.width_inches),
   height_inches: item.height_inches == null ? "" : String(item.height_inches),
   qty: Number(item.qty),
@@ -240,6 +244,8 @@ const savedLineChanged = (l: Line, item: any) =>
 export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, addLineSignal = 0 }: OrderFormProps) {
   const [clientName, setClientName] = useState(defaultValues?.client_name || "");
   const [poNumber, setPoNumber] = useState(defaultValues?.po_number || "");
+  // In request mode a new client waits for approval, so the saved one still decides.
+  const linePo = useTakesLinePo(requestMode ? defaultValues?.client_name : clientName);
   // A new order by a CSM: the client may be on hold for an old order or an unpaid bill.
   const checkBlock = !defaultValues && userRole === "CSM";
   const { data: blockState } = useOrderBlock(clientName, checkBlock);
@@ -580,6 +586,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
         items: s.lines.map((l) => ({
           id: l.originalId,
           media: l.media,
+          po_number: linePo ? l.po_number.trim() || null : undefined,
           width_inches: numOf(l.width_inches),
           height_inches: numOf(l.height_inches),
           qty: l.qty,
@@ -885,8 +892,21 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                   />
                 </div>
 
-                {/* Line 2: loss remark, then what the line comes to. */}
+                {/* Line 2: the line's PO, loss remark, then what the line comes to. */}
                 <div className="mt-2 flex flex-wrap items-center gap-2 sm:pl-8">
+                  {linePo && (
+                    // Open on locked lines too: a PO often arrives after the bill.
+                    <Input
+                      aria-label={`Line PO, item ${idx + 1}`}
+                      title="PO for this line item only"
+                      placeholder="Line PO (optional)"
+                      autoComplete="off"
+                      maxLength={50}
+                      value={line.po_number}
+                      onChange={(e) => update(store.id, line.id, { po_number: e.target.value })}
+                      className="h-8 w-full text-xs sm:w-44"
+                    />
+                  )}
                   {(() => {
                     const card = cardFor(line.media);
                     if (card == null) return null;

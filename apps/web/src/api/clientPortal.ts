@@ -5,6 +5,7 @@ export interface ClientLine {
   id: number;
   s_no: number;
   media: string;
+  po_number: string | null;
   width_in: number;
   height_in: number;
   qty: number;

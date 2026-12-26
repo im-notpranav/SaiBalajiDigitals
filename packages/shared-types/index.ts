@@ -60,6 +60,8 @@ export interface OrderItem {
   /** The store this line belongs to (sent with whole item rows). */
   order_store_id?: number;
   media: string;
+  /** The line's own PO, for clients that take one per line. */
+  po_number?: string | null;
   width_inches: number;
   height_inches: number;
   qty: number;
@@ -271,6 +273,8 @@ export interface DashboardData {
 export interface CreateOrderItemInput {
   id?: number;
   media: string;
+  /** The line's own PO; left out for a client that does not take one per line. */
+  po_number?: string | null;
   width_inches: number;
   height_inches: number;
   qty: number;

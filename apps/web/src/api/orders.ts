@@ -171,6 +171,20 @@ export async function updateStore(orderId: number, storeId: number, data: StoreP
   return apiFetch<OrderStore>(`/orders/${orderId}/stores/${storeId}`, { method: "PATCH", data });
 }
 
+/** The POs of saved lines, for a client that takes one per line. Null clears one. */
+export async function updateLinePos(orderId: number, items: { id: number; po_number: string | null }[]) {
+  return apiFetch<{ updated: number }>(`/orders/${orderId}/items/po`, { method: "PATCH", data: { items } });
+}
+
+/** The saved lines whose PO the form changed. A line sent without one keeps its own. */
+export function changedLinePos(order: Order, payload: CreateOrderInput) {
+  const saved = new Map((order.items ?? []).map((i) => [i.id, i.po_number || null]));
+  return payload.stores
+    .flatMap((s) => s.items)
+    .filter((i) => i.id && saved.has(i.id) && i.po_number !== undefined && (i.po_number || null) !== saved.get(i.id))
+    .map((i) => ({ id: i.id!, po_number: i.po_number || null }));
+}
+
 /** Allot Order: an admin opens an order for a CSM. Leave the number out to take the next in the series. */
 export async function startOrder(data: { client_name: string; csm_user_id: number; order_no?: string | null }) {
   return apiFetch<Order>("/orders/start", { method: "POST", data });
