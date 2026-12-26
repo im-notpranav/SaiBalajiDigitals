@@ -5,6 +5,7 @@ import { CsmTag } from "@/components/orders/CsmTag";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Paperclip, Plus, Search, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth-store";
 import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from "@/components/layout/PageStates";
@@ -64,6 +65,7 @@ function listFromUrl(): { status: string | null; overdue: boolean; paidMonth: bo
 
 /** A CSM's or field staff member's own requests, newest first, with a button to raise one. */
 export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
+  const isCsm = useAuth().user?.role === "CSM";
   const [show, setShow] = useState<"open" | "all">("open");
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useOpenFromUrl();
@@ -133,8 +135,10 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
             {show === "open" ? "No open requests" : "No requests yet"}
           </div>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Use “New Payment Request” to ask for money spent on an order. Orders open for requests once
-            production is finished.
+            Use “New Payment Request” to ask for money spent on an order.
+            {isCsm
+              ? " You can ask while it is still in production, for yourself or for a paster, helper or driver."
+              : " Orders open for requests once production is finished."}
           </p>
         </div>
       ) : (

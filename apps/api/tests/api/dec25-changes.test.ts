@@ -154,11 +154,11 @@ describe("the machine named Others", () => {
 });
 
 describe("payment requests and production", () => {
-  it("allows an order whose assigned lines are all installed", async () => {
+  it("lets the CSM ask while a line is being made, and once it is installed (owner, 2026-12-26)", async () => {
     const { order } = await makeOrder(csm);
     const item = await itemOf(order.id);
     await prisma.orderItemAssignment.create({ data: { order_item_id: item.id, user_id: operator.id } });
-    expect((await ask(order.id)).status).toBeGreaterThanOrEqual(400);
+    expect((await ask(order.id)).status).toBe(201);
     expect((await as(csm).put(`/api/orders/${order.id}/items/${item.id}/install`)).status).toBe(200);
     const res = await ask(order.id);
     expect(res.status, JSON.stringify(res.body)).toBe(201);

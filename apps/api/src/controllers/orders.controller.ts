@@ -31,6 +31,7 @@ import {
 } from "../utils/line-machines";
 
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyNewMachineWork, waitingLines } from "../services/machine-notices";
 import { queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
 
 import {
@@ -606,12 +607,11 @@ export const startOrder = async (req: Request, res: Response) => {
 
 /**
  * A new order's lines given to others are installed at once (owner, 2026-12-25). Runs after the
- * rate card has settled the rates, so a cash bill is for the right amount. Returns true when every
- * line was such work, which production need not hear about.
+ * rate card has settled the rates, so a cash bill is for the right amount.
  */
-export async function settleOthers(orderId: number, user: { id: number; name: string }): Promise<boolean> {
+export async function settleOthers(orderId: number, user: { id: number; name: string }): Promise<void> {
   const others = await prisma.orderItem.count({ where: { order_id: orderId, ...OTHERS_LINE } });
-  if (others === 0) return false;
+  if (others === 0) return;
   try {
     const status = await prisma.$transaction(async (tx) => {
       await lockFinance(tx, orderId);
@@ -626,7 +626,6 @@ export async function settleOthers(orderId: number, user: { id: number; name: st
     // The order is saved already; the lines are installed the next time anything on it changes.
     console.error("settleOthers", err);
   }
-  return others === (await prisma.orderItem.count({ where: { order_id: orderId } }));
 }
 
 export const createOrder = async (req: Request, res: Response) => {
@@ -779,14 +778,8 @@ export const createOrder = async (req: Request, res: Response) => {
     // The typed rates stand; the rate card learns new ones and files changes for the admin.
     await fileRateCards(order.id, user, undefined, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
 
-    const allOthers = await settleOthers(order.id, user);
-    if (!allOthers) await notifyRole(
-      "PRODUCTION",
-      `New order ${order.order_no} created`,
-      `Client: ${order.client_name}`,
-      "info",
-      order.id
-    );
+    await settleOthers(order.id, user);
+    await notifyNewMachineWork(order.id);
 
     if (hasProposedLoss) {
       await notifyRole(
@@ -1019,6 +1012,7 @@ export const updateOrder = async (req: Request, res: Response) => {
 
     let proposedLossDuringUpdate = false;
     const proposedAmountChanges: any[] = [];
+    const waitingBefore = items ? await waitingLines(id) : undefined;
     const updatedOrder = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
 
@@ -1134,10 +1128,8 @@ export const updateOrder = async (req: Request, res: Response) => {
     const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id)).map((i) => i.id);
     if (added.length > 0) await fileRateCards(id, user, added, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
 
-    // An order an admin started reaches production only now that it has something to make.
-    if (existingOrder.items.length === 0 && (updatedOrder?.items.length ?? 0) > 0) {
-      await notifyRole("PRODUCTION", `New order ${existingOrder.order_no} created`, `Client: ${existingOrder.client_name}`, "info", id);
-    }
+    // New lines, and lines whose media moved them to another machine.
+    if (items) await notifyNewMachineWork(id, waitingBefore);
 
     if (proposedLossDuringUpdate) {
       await notifyRole(
@@ -1492,12 +1484,15 @@ export const setStorePrinting = async (req: Request, res: Response) => {
     const word = (v: boolean) => (v ? "Not needed" : "Needed");
     log(`S${String(store.s_no).padStart(2, "0")} Printing`, word(store.no_printing), word(no_printing));
 
+    const waitingBefore = await waitingLines(orderId);
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const s = await tx.orderStore.update({ where: { id: storeId }, data: { no_printing } });
       await recordHeaderChanges(tx, orderId, user, changes);
       return s;
     });
+    // A store that needs printing after all puts its lines in the machine queues.
+    await notifyNewMachineWork(orderId, waitingBefore);
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
     console.error(err);
@@ -2773,7 +2768,7 @@ export const setItemsMachine = async (req: Request, res: Response) => {
     }
     const machines = await prisma.machine.findMany({
       where: { id: { in: machineIds }, is_active: true },
-      include: { workedBy: { where: { user: { is_active: true, deleted_at: null, ...withRole("PRODUCTION") } }, select: { user_id: true } } },
+      select: { id: true },
     });
     if (machines.length !== machineIds.length) return res.status(400).json({ message: "Pick an active machine." });
 
@@ -2791,10 +2786,9 @@ export const setItemsMachine = async (req: Request, res: Response) => {
     const free = open.filter((i) => !held.includes(i));
     // A line sent back to the Production Executive returns to the queue even on the same machine.
     const changes = free.filter((i) => machinesChange(i, machineIds) || (release && i.assignments.some((a) => !a.completed)));
-    /** Which of the picked machines each line is new on, for the operators' notices. */
-    const newOn = new Map(changes.map((i) => [i.id, i.returned_at || !machinesChange(i, machineIds) ? machineIds : machineIds.filter((m) => !machinesOf(i).includes(m))]));
 
     if (changes.length > 0) {
+      const waitingBefore = await waitingLines(orderId);
       const status = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
         for (const item of changes) await setLineMachines(tx, item, machineIds);
@@ -2802,16 +2796,7 @@ export const setItemsMachine = async (req: Request, res: Response) => {
         return recomputeOrderStatus(tx, orderId);
       }, { timeout: 60_000 });
       if (status === "Installed" && order.status === "Active") await announceInstalled(order, user);
-      for (const machine of machines.filter((m) => !m.no_production)) {
-        const added = changes.filter((i) => newOn.get(i.id)!.includes(machine.id));
-        if (added.length === 0) continue;
-        const shown = added.slice(0, 3).map(itemLabelOf).join("; ");
-        const more = added.length > 3 ? ` and ${added.length - 3} more` : "";
-        const lines = `${added.length} line${added.length === 1 ? "" : "s"}`;
-        for (const { user_id } of machine.workedBy) {
-          await notifyUser(user_id, `${lines} on ${machine.name} for ${order.order_no}`, `Waiting in the ${machine.name} queue: ${shown}${more}.`, "info", order.id).catch(() => {});
-        }
-      }
+      await notifyNewMachineWork(orderId, waitingBefore);
     }
     return res.status(200).json({ updated: changes.length, held: held.length, finished: items.length - open.length });
   } catch (err) {

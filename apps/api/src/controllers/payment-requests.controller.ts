@@ -478,7 +478,7 @@ export const orderOptions = async (req: Request, res: Response) => {
       order_no: o.order_no,
       client_name: o.client_name,
       status: o.status,
-      eligibility: paymentEligibility(o),
+      eligibility: paymentEligibility(o, { duringProduction: actor.role === "CSM" }),
       people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null, held: held.get(p.id) ?? null })),
       jobs: o.workJobs.map((j) => ({ ...j, start_date: j.start_date.toISOString().slice(0, 10) })),
     }));
@@ -557,7 +557,7 @@ export const createRequest = async (req: Request, res: Response) => {
       if (!order) {
         throw new HttpError(404, "Order not found, or it is not one you can raise a payment request for.");
       }
-      const eligibility = general ? { eligible: true, reason: "" } : paymentEligibility(order);
+      const eligibility = general ? { eligible: true, reason: "" } : paymentEligibility(order, { duringProduction: actor.role === "CSM" });
       if (!eligibility.eligible) throw new HttpError(409, eligibility.reason, { eligibility });
 
       if (body.work_job_id) {
