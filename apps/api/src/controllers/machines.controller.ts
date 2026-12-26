@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { holdsRole, withRole } from "../utils/roles";
 import { notifyRole } from "../services/notifications.service";
+import { notifyNewMachineWork, waitingLines } from "../services/machine-notices";
 import { serializeDecimals } from "../utils/serialize";
 import {
   MAX_MACHINES_PER_LINE,
@@ -421,6 +422,7 @@ export const changeLineMachine = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Pick an active machine." });
     }
     const user = req.user!;
+    const waitingBefore = await waitingLines(line.order_id);
     const status = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await setLineMachines(tx, line, machineIds);
@@ -428,6 +430,7 @@ export const changeLineMachine = async (req: Request, res: Response) => {
       return recomputeOrderStatus(tx, line.order_id);
     });
     if (status === "Installed" && line.order.status === "Active") await announceInstalled(line.order, user);
+    await notifyNewMachineWork(line.order_id, waitingBefore);
     const fresh = await prisma.orderItem.findUnique({ where: { id }, select: lineSelect });
     return res.json({ line: serializeDecimals(fresh) });
   } catch (err) {

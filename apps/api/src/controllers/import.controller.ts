@@ -7,6 +7,7 @@ import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../u
 import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../utils/order-template";
 import { blockedClients } from "../utils/upload-problems";
 import { bulkOrdersSchema } from "../utils/validators";
+import { notifyNewMachineWork } from "../services/machine-notices";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
@@ -235,7 +236,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       if (ex) await spendHoldPass(ex, o.id);
       // The sheet's rates stand; the rate card learns new ones and files changes.
       await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
-      if (!(await settleOthers(o.id, { id: user.id, name: owners.get(user.id) ?? user.username }))) await notifyRole("PRODUCTION", `New order ${o.order_no} created`, `Client: ${o.client_name}`, "info", o.id);
+      await settleOthers(o.id, { id: user.id, name: owners.get(user.id) ?? user.username });
+      await notifyNewMachineWork(o.id);
       if (!isAdmin && o.remarks > 0) {
         await notifyRole("ADMIN", `Loss remark proposed on ${o.order_no}`, `${user.name} marked ${o.remarks} line${o.remarks === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${o.remarks === 1 ? "it" : "them"} off.`, "warning", o.id, `review/order/${o.id}`);
       }

@@ -190,6 +190,12 @@ describe("paymentEligibility", () => {
     expect(paymentEligibility(order).eligible).toBe(true);
   });
 
+  it("lets a CSM ask during production, but not once billing starts", () => {
+    const order = { status: "Active" as const, items: [{ assignments: [1], production_completed: false }] };
+    expect(paymentEligibility(order, { duringProduction: true }).eligible).toBe(true);
+    expect(paymentEligibility({ ...order, stores: [{ invoice_id: 3 }] }, { duringProduction: true }).eligible).toBe(false);
+  });
+
   it("closes once any store is invoiced", () => {
     expect(paymentEligibility({ status: "Installed", items: [], stores: [{ invoice_id: 3 }] }).eligible).toBe(false);
   });

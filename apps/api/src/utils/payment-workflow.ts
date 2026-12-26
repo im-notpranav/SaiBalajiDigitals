@@ -49,8 +49,11 @@ export interface Eligibility {
  * for and is open. Closes for good once billing starts, which is the first invoice on any
  * store, not only the statuses isBillingStarted() lists: a part-billed order can still read
  * "Installed". Requests already raised carry on after billing; only new ones stop.
+ *
+ * `duringProduction` is for a CSM, who may also ask while the order is still being made, for
+ * themselves or for a paster, helper or driver (owner, 2026-12-26).
  */
-export function paymentEligibility(order: EligibilityOrder): Eligibility {
+export function paymentEligibility(order: EligibilityOrder, { duringProduction = false } = {}): Eligibility {
   const invoiced =
     (order.invoices?.length ?? 0) > 0 || (order.stores ?? []).some((s) => s.invoice_id != null);
   // A free order closes by itself at installation, which is when its paster and driver ask to be paid.
@@ -74,6 +77,9 @@ export function paymentEligibility(order: EligibilityOrder): Eligibility {
   const assigned = givenLines(order).filter((i) => !direct.has(i.order_store_id ?? -1) && !((i.assignments?.length ?? 0) === 0 && i.machine?.no_production));
   const done = assigned.filter((i) => i.production_completed || i.installed_at).length;
   if (done < assigned.length) {
+    if (duringProduction) {
+      return { eligible: true, reason: `Still in production (${done} of ${assigned.length} items done).` };
+    }
     return {
       eligible: false,
       reason: `Production is still running (${done} of ${assigned.length} items done). Requests open once it finishes.`,

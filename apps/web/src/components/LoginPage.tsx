@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError, SESSION_EXPIRED_TEXT } from "@/lib/friendly-error";
-import { LogoImage } from "@/components/brand/Logo";
+import { BrandLockup } from "@/components/brand/Logo";
 import { AssemblingLogo } from "@/components/brand/BrandLoader";
 import { PasswordToggle } from "@/components/ui/password-input";
 
@@ -85,12 +85,12 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
               "radial-gradient(1000px 700px at 15% 20%, rgba(10,123,232,0.08), transparent 60%), radial-gradient(900px 600px at 85% 10%, rgba(245,163,0,0.07), transparent 60%), radial-gradient(1200px 800px at 50% 120%, rgba(0,87,194,0.08), transparent 60%)",
           }}
         />
-        {/* Dark mode only: soft colour for the glass sign-in card to pick up. */}
+        {/* Dark mode only: soft colour behind the sign-in fields. */}
         <div
           className="absolute inset-0 hidden dark:block"
           style={{
             background:
-              "radial-gradient(420px 340px at 66% 36%, rgba(10,123,232,0.42), transparent 70%), radial-gradient(360px 300px at 84% 70%, rgba(245,163,0,0.24), transparent 70%)",
+              "radial-gradient(760px 620px at 74% 42%, rgba(10,123,232,0.2), transparent 70%), radial-gradient(620px 480px at 92% 84%, rgba(245,163,0,0.1), transparent 70%)",
           }}
         />
         <svg
@@ -135,18 +135,8 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
           transition={{ duration: 0.5, ease: easeOutExpo }}
           className="flex shrink-0 items-center px-4 py-4 sm:px-8 lg:px-12"
         >
-          <div className="flex min-w-0 items-center gap-3">
-            <LogoImage mark className="h-10 w-10 shrink-0 rounded-full sm:h-12 sm:w-12" />
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-extrabold tracking-tight text-[#0057C2] sm:text-base lg:text-lg dark:text-white">
-                SAI BALAJI DIGITALS
-              </h2>
-              <p className="hidden text-xs text-slate-500 sm:block dark:text-slate-400">
-                Where <span className="font-semibold text-[#0A7BE8] dark:text-sky-400">Excellence</span>{" "}
-                meets <span className="font-semibold text-[#F5A300]">precision</span>
-              </p>
-            </div>
-          </div>
+          {/* The same lockup as inside the app: the name and the tagline start and end together. */}
+          <BrandLockup logoSize={44} />
         </motion.header>
 
         <section className="mx-auto grid w-full max-w-[1400px] flex-1 grid-cols-1 items-center gap-8 px-4 pb-8 sm:px-8 lg:grid-cols-2 lg:px-12">
@@ -188,7 +178,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
 
           </div>
 
-          {/* Login card */}
+          {/* Sign in: no card, the fields sit on the page itself (owner, 2026-12-26). */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -196,7 +186,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
             className="flex w-full items-center justify-center"
           >
             <div
-              className="mx-auto w-full max-w-[460px] rounded-2xl bg-white/80 p-7 shadow-[0_25px_60px_rgba(15,23,42,0.08)] backdrop-blur-xl sm:p-9 dark:rounded-3xl dark:border dark:border-white/10 dark:bg-white/[0.06] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_30px_80px_-20px_rgba(0,0,0,0.75)] dark:backdrop-blur-2xl dark:backdrop-saturate-150"
+              className="mx-auto w-full max-w-[420px]"
             >
               <div className="text-center">
                 <h2 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl dark:text-white">
@@ -300,7 +290,7 @@ export default function LoginPage({ expired = false }: { expired?: boolean } = {
                   disabled={submitting || success}
                   whileHover={submitting || success ? {} : { scale: 1.01, y: -1 }}
                   whileTap={submitting || success ? {} : { scale: 0.985 }}
-                  className="group relative mt-2 flex h-11 w-full items-center justify-center gap-2 overflow-hidden rounded-xl text-sm font-semibold text-white shadow-[0_10px_30px_rgba(10,123,232,0.35)] transition-shadow duration-300 hover:shadow-[0_18px_40px_rgba(10,123,232,0.45)] disabled:opacity-90"
+                  className="group relative mt-2 flex h-12 w-full items-center justify-center gap-2 overflow-hidden rounded-xl text-sm font-semibold text-white shadow-[0_10px_30px_rgba(10,123,232,0.35)] transition-shadow duration-300 hover:shadow-[0_18px_40px_rgba(10,123,232,0.45)] disabled:opacity-90"
                   style={{
                     backgroundImage:
                       "linear-gradient(120deg, #0A7BE8 0%, #0057C2 50%, #003d99 100%)",
@@ -393,11 +383,11 @@ function InputWithIcon({
       ? "border-red-400 focus-within:border-red-500 focus-within:ring-red-100 dark:focus-within:ring-red-500/20"
       : state === "success"
         ? "border-emerald-400 focus-within:border-emerald-500 focus-within:ring-emerald-100 dark:focus-within:ring-emerald-500/20"
-        : "border-slate-200 hover:border-slate-300 focus-within:border-[#0A7BE8] focus-within:ring-[#0A7BE8]/15 dark:border-white/15 dark:hover:border-white/25 dark:focus-within:border-sky-400 dark:focus-within:ring-sky-400/20";
+        : "border-[#0A7BE8]/20 hover:border-[#0A7BE8]/40 focus-within:border-[#0A7BE8] focus-within:ring-[#0A7BE8]/15 dark:border-white/15 dark:hover:border-white/25 dark:focus-within:border-sky-400 dark:focus-within:ring-sky-400/20";
 
   return (
     <div
-      className={`group flex h-11 items-center gap-2.5 rounded-xl border bg-white px-3 transition-[color,background-color,border-color,box-shadow,opacity,transform] duration-200 focus-within:ring-4 dark:bg-white/[0.05] ${borderClass}`}
+      className={`group flex h-12 items-center gap-2.5 rounded-xl border bg-white/50 px-3.5 backdrop-blur-sm transition-[color,background-color,border-color,box-shadow,opacity,transform] duration-200 focus-within:bg-white/80 focus-within:ring-4 dark:bg-white/[0.05] dark:focus-within:bg-white/[0.08] ${borderClass}`}
     >
       <span className="text-slate-400 transition-colors group-focus-within:text-[#0A7BE8] dark:group-focus-within:text-sky-400">
         {icon}

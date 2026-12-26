@@ -89,7 +89,7 @@ describe("an admin starting an order", () => {
     expect((await as(om).post("/api/orders/start").send(body)).status).toBe(403);
   });
 
-  it("lets only that CSM finish it, and tells production once it has items", async () => {
+  it("lets only that CSM finish it, and tells the operators of its machine once it has items", async () => {
     const { body: order } = await start({ order_no: customNo() });
     expect(ids(await as(csm).get("/api/orders"))).toContain(order.id);
     expect(ids(await as(otherCsm).get("/api/orders"))).not.toContain(order.id);
@@ -99,11 +99,15 @@ describe("an admin starting an order", () => {
     const item = { media: "Vinyl", width_inches: 12, height_inches: 12, qty: 1, rate: 50, store_id: added.body.id };
     expect((await as(otherCsm).put(`/api/orders/${order.id}`).send({ items: [item] })).status).toBe(403);
 
-    const makers = await makeUser("PRODUCTION");
+    const [makers, others] = await Promise.all([makeUser("PRODUCTION"), makeUser("PRODUCTION")]);
+    const cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
+    await prisma.media.update({ where: { name: "Vinyl" }, data: { default_machine_id: cnc.id } });
+    await prisma.operatorMachine.create({ data: { user_id: makers.id, machine_id: cnc.id } });
     expect(await prisma.notification.count({ where: { user_id: makers.id, order_id: order.id } })).toBe(0);
     const saved = await as(csm).put(`/api/orders/${order.id}`).send({ items: [item] });
     expect(saved.status).toBe(200);
     expect(await prisma.notification.count({ where: { user_id: makers.id, order_id: order.id } })).toBe(1);
+    expect(await prisma.notification.count({ where: { user_id: others.id, order_id: order.id } })).toBe(0);
   });
 });
 
