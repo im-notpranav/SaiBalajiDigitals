@@ -765,22 +765,6 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
             </div>
           </div>
 
-          {!store.originalId && (
-            <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
-              <Checkbox
-                className="mt-0.5"
-                checked={store.no_printing}
-                onCheckedChange={(c) => patchStore(store.id, { no_printing: c === true })}
-              />
-              <span>
-                Direct install, no printing
-                <span className="block text-xs text-muted-foreground">
-                  The lines are fitted as they are. A field team can be booked before production.
-                </span>
-              </span>
-            </label>
-          )}
-
           <h3 className={`mb-2 mt-4 ${sectionTitle}`}>
             Line items <span className="font-normal normal-case tracking-normal">({store.lines.length})</span>
           </h3>
@@ -801,6 +785,11 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
               const isReadOnlyItem = lineItemsLocked || (userRole === "CSM" && !!line.originalId && !requestMode);
               // Line remarks are asked for from Change Request on the order page, not here.
               const showLoss = !requestMode && (!line.originalId || isAdmin);
+              // Revised corrects a saved line, and only an admin does that. Extra / Less
+              // belong to the whole order now; a line keeps one only if it already had it.
+              const amountRemarks = ADJUSTMENT_REMARK_TYPES.filter(
+                (r) => r.value === line.remarks || (r.value === "Revised" && isAdmin && !!line.originalId),
+              );
               const lossLabel = isAdmin ? "Remark (optional)" : "Propose a remark (needs admin approval)";
               const lineTotal = getLineTotal(line);
               // Request mode: say on the line itself whether it saves now or waits for the admin.
@@ -874,16 +863,12 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                               <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Not billed</SelectLabel>
                               {LOSS_REMARK_TYPES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
                             </SelectGroup>
-                            <SelectGroup>
-                              <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Amount change</SelectLabel>
-                              {ADJUSTMENT_REMARK_TYPES
-                                // Revised corrects a saved line, and only an admin does that. Extra / Less
-                                // belong to the whole order now; a line keeps one only if it already had it.
-                                .filter((r) =>
-                                  r.value === line.remarks || (r.value === "Revised" && isAdmin && !!line.originalId),
-                                )
-                                .map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
-                            </SelectGroup>
+                            {amountRemarks.length > 0 && (
+                              <SelectGroup>
+                                <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Amount change</SelectLabel>
+                                {amountRemarks.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+                              </SelectGroup>
+                            )}
                           </SelectContent>
                         </Select>
                       )}
@@ -906,7 +891,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
 
                     {/* Line 2: size, quantity and rate, then what the line comes to. */}
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="grid min-w-0 flex-1 basis-44 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.2fr)] gap-1.5 @lg:w-72 @lg:flex-none @lg:gap-2 @2xl:w-96">
+                      <div className="grid min-w-0 flex-1 basis-44 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.2fr)] gap-1.5 @lg:basis-64 @lg:gap-2">
                         <LineInput
                           className="px-1.5 @2xl:px-3"
                           aria-label="Width in inches"
@@ -966,7 +951,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                             <SelectTrigger
                               aria-label={`Rate card for ${line.media}`}
                               title={`Rate card ₹${card}, ₹${numOf(line.rate)} typed`}
-                              className="order-last h-9 w-full gap-1 border-amber-500/40 bg-amber-500/10 px-2 text-[11px] text-amber-800 @lg:order-none @lg:w-auto @lg:min-w-36 @lg:max-w-52 @lg:flex-1 @lg:basis-36 dark:text-amber-300"
+                              className="order-last h-9 w-full gap-1 border-amber-500/40 bg-amber-500/10 px-2 text-[11px] text-amber-800 @lg:order-none @lg:w-38 @2xl:w-44 dark:text-amber-300"
                             >
                               <span className="truncate">Card ₹{card} · {line.updateCard ? "update card" : "this order"}</span>
                             </SelectTrigger>
@@ -1004,7 +989,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
                           onBlur={() => update(store.id, line.id, { adjustment_amount: normalizeDecimal(line.adjustment_amount) })}
                         />
                       )}
-                      <div className="ml-auto shrink-0 text-right text-xs leading-tight tabular-nums @lg:min-w-[4.5rem]">
+                      <div className="ml-auto shrink-0 text-right text-xs leading-tight tabular-nums @lg:min-w-[5.5rem]">
                         <p className="text-[11px] text-muted-foreground">
                           {(getSft(line) * line.qty).toFixed(2)} sft
                           {getLineBillable(line) !== lineTotal && <span className="ml-1.5 line-through">{inr(lineTotal)}</span>}
@@ -1060,6 +1045,22 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
               </span>
             )}
           </div>
+
+          {!store.originalId && (
+            <label className="mt-3 flex border-t pt-3 cursor-pointer items-start gap-2 text-sm">
+              <Checkbox
+                className="mt-0.5"
+                checked={store.no_printing}
+                onCheckedChange={(c) => patchStore(store.id, { no_printing: c === true })}
+              />
+              <span>
+                Direct install, no printing
+                <span className="block text-xs text-muted-foreground">
+                  The lines are fitted as they are. A field team can be booked before production.
+                </span>
+              </span>
+            </label>
+          )}
         </motion.section>
         ))}
 
