@@ -51,6 +51,8 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
   const short = useShortClient();
   /** Clients read by short name in every list; the value picked is still the full name. */
   const label = (name: string) => (kind === "CLIENT" ? short(name) : name);
+  /** Media names are long and often differ only at the end, so they wrap instead of being cut. */
+  const wraps = kind === "MEDIA";
   const isAdmin = user?.role === "ADMIN";
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -131,14 +133,14 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
                 setOpen(true);
               }
             }}
-            className={cn("w-full justify-between px-3 font-normal", className)}
+            className={cn("w-full justify-between px-3 font-normal", className, wraps && "h-auto min-h-9 whitespace-normal py-1.5")}
           >
-            <span className={cn("block flex-1 truncate text-left", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
+            <span className={cn("block min-w-0 flex-1 text-left", wraps ? "break-words" : "truncate", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="w-[var(--radix-popover-trigger-width)] min-w-[240px] p-0"
+          className={cn("w-[var(--radix-popover-trigger-width)] p-0", wraps ? "min-w-[min(24rem,calc(100vw-2rem))]" : "min-w-[240px]")}
           align="start"
           onOpenAutoFocus={(e) => {
             // Focus the search with the caret after any letter already typed.
@@ -172,7 +174,7 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
                   {shown.map((o: PickOption) => (
                     <CommandItem key={o.name} value={o.name} onSelect={() => pick(o.name)}>
                       <Check className={cn("mr-2 h-4 w-4 shrink-0", value === o.name ? "opacity-100" : "opacity-0")} />
-                      <span className="flex-1 truncate" title={kind === "CLIENT" ? undefined : o.name}>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</span>
+                      <span className={cn("min-w-0 flex-1", wraps ? "break-words" : "truncate")} title={kind === "CLIENT" ? undefined : o.name}>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</span>
                       {o.archived && <span className="ml-2 shrink-0 rounded-full bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-400">Archived</span>}
                       {o.hint && kind !== "CLIENT" && <span className="ml-2 shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
                     </CommandItem>
