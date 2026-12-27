@@ -350,6 +350,11 @@ export function Conversation({
       heightBefore.current = null;
     } else if (atEnd.current) toEnd();
   }, [messages.length, lastId, waiting.length, firstNew, toEnd]);
+  // Coming back to the page, the router puts the old scroll position back; a chat opens at its end.
+  const moved = useRef(false);
+  useEffect(() => {
+    if (isFetchedAfterMount && !moved.current) toEnd();
+  }, [isFetchedAfterMount, toEnd]);
   // The box shrinks when the keyboard opens or the text grows: stay at the end.
   useEffect(() => {
     const el = box.current;
@@ -422,6 +427,7 @@ export function Conversation({
   const [flash, setFlash] = useState<number | null>(null);
   const jumpTo = useCallback(
     async (to: number) => {
+      moved.current = true;
       atEnd.current = false;
       setOlder(true);
       try {
@@ -437,11 +443,15 @@ export function Conversation({
   );
   useLayoutEffect(() => {
     if (!jump) return;
-    const el = box.current?.querySelector(`[data-message="${jump}"]`);
-    if (!el) return;
+    const list = box.current;
+    const el = list?.querySelector(`[data-message="${jump}"]`);
+    if (!list || !el) return;
     atEnd.current = false;
     heightBefore.current = null;
-    el.scrollIntoView({ block: "center" });
+    // Only the list moves: scrollIntoView would move the page around it too.
+    const row = el.getBoundingClientRect();
+    const view = list.getBoundingClientRect();
+    list.scrollTop += row.top - view.top - (view.height - row.height) / 2;
     setFlash(jump);
     setJump(null);
   }, [jump, messages.length]);
@@ -681,8 +691,12 @@ export function Conversation({
               onScroll={onScroll}
               role="log"
               aria-label="Messages"
+              onPointerDown={() => (moved.current = true)}
+              onWheel={() => (moved.current = true)}
+              onKeyDown={() => (moved.current = true)}
               tabIndex={0}
-              className="h-full overflow-y-auto overscroll-contain bg-muted/30 px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
+              // `relative` holds the hidden words for screen readers, which would stretch the page.
+              className="relative h-full overflow-y-auto overscroll-contain bg-muted/30 px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
             >
               {/* Few messages sit at the bottom, by the box they were written in. */}
               <div className="flex min-h-full flex-col justify-end">

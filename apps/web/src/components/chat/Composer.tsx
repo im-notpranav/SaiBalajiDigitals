@@ -58,19 +58,26 @@ export function Composer({
     if (v) drafts.set(id, v);
     else drafts.delete(id);
   };
+  /** A frame later: the message menu lets go of the focus, and new words are in the box. */
+  const toBox = () =>
+    requestAnimationFrame(() => {
+      const el = area.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
   // Editing borrows the box; what was being typed comes back afterwards.
   const editText = editing?.body;
   const editId = editing?.id;
   useEffect(() => {
     picked.current.clear();
     setText(editText ?? drafts.get(id) ?? "");
-    if (editId) area.current?.focus();
+    if (editId) toBox();
     // Only when another message is edited, not when the one being edited gets a reaction.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId, id]);
   const replyId = reply?.id;
   useEffect(() => {
-    if (replyId) area.current?.focus();
+    if (replyId) toBox();
   }, [replyId]);
   useLayoutEffect(() => {
     const el = area.current;
