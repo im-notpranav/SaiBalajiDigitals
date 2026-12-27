@@ -21,9 +21,10 @@ self.addEventListener("push", (event) => {
     (async () => {
       // Open pages refresh their bell, lists and open chat at once, not on their next check.
       const onScreen = await tellPages(data.chat);
+      const told = data.chat ? sayDelivered(data.chat) : null;
       // The chat is on this device's screen. Apple stops alerts for good on a device that gets
       // one and shows nothing, so an iPhone still shows it, without a sound.
-      if (onScreen && !APPLE) return;
+      if (onScreen && !APPLE) return void (await told);
       await self.registration.showNotification(data.title || "SBD CRM", {
         body: data.body || "",
         icon: "/icon-192.png",
@@ -33,11 +34,16 @@ self.addEventListener("push", (event) => {
         silent: onScreen,
         data: { url: data.url || "/" },
       });
+      await told;
     })(),
   );
 });
 
 const APPLE = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+
+/** The sender's second tick: this device has the message, also with the app closed. */
+const sayDelivered = (chat) =>
+  fetch(`/api/chat/rooms/${Number(chat)}/delivered`, { method: "POST", credentials: "same-origin" }).catch(() => {});
 
 /**
  * Tells every open page that something came. For a chat message, also asks if that chat is on

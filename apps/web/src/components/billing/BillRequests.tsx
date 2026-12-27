@@ -126,7 +126,24 @@ interface OrderBillState {
   invoices?: { id: number; invoice_no: string | null; bill_amount: number | string | null; tax_amount?: number | string | null; amount_received?: number | string | null; billing_date: string | null; billRequest?: { id: number; file_name: string | null } | null }[];
 }
 
-/** The order's bills, each with its file, for the people who asked for them. */
+/** The file attached to a bill, opened in a new tab, or a note that it has none. */
+export function BillFileButton({ bill }: { bill: { invoice_no: string | null; billRequest?: { id: number; file_name: string | null } | null } }) {
+  const file = bill.billRequest;
+  if (!file?.file_name) return <span className="text-xs text-muted-foreground">No file attached</span>;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      title={file.file_name}
+      aria-label={`Open bill ${bill.invoice_no ?? ""}`}
+      onClick={() => openBillFile(file.id).catch((err) => toast.error("Couldn't open the bill", { description: friendlyError(err) }))}
+    >
+      <FileText aria-hidden /> Open bill
+    </Button>
+  );
+}
+
+/** The order's bills, each with its file: for the CSM, Accounts, the Admin and the Operations Head. */
 export function OrderBills({ order }: { order: OrderBillState }) {
   const bills = order.invoices ?? [];
   return (
@@ -156,11 +173,7 @@ export function OrderBills({ order }: { order: OrderBillState }) {
               <span className="block text-xs tabular-nums text-muted-foreground">{formatCurrency(received)} received</span>
             </span>
             {names.length > 0 && <span className="min-w-0 max-w-xs truncate text-xs text-muted-foreground" title={names.join(", ")}>{names.join(", ")}</span>}
-            {b.billRequest?.file_name && (
-              <Button size="sm" variant="outline" className="ml-auto" onClick={() => openBillFile(b.billRequest!.id).catch((err) => toast.error("Couldn't open the bill", { description: friendlyError(err) }))}>
-                <FileText aria-hidden /> Open bill
-              </Button>
-            )}
+            <span className="ml-auto"><BillFileButton bill={b} /></span>
           </li>
           );
         })}

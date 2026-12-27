@@ -27,6 +27,7 @@ import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjust
 import { ChangeRequestsPanel } from "./RequestChange";
 import { OrderBillAsk, OrderBills } from "@/components/billing/BillRequests";
 import { OrderBillingPanel } from "./OrderBillingPanel";
+import { seesAsAdmin } from "@/lib/auth-store";
 import { Link } from "@tanstack/react-router";
 import { inProduction, StoreCards } from "./StoreCards";
 import { OrderViewToggle, SimpleOrder, storeNo } from "./SimpleOrder";
@@ -765,7 +766,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       </motion.section>
 
       {/* Near the top, so a bill is found without looking for it (owner, 2026-12-25). */}
-      {hasFinancials && (userRole === "CSM" || isAdmin || userRole === "ACCOUNTS") && <OrderBills order={order} />}
+      {/* Bills and their files: the CSM, Accounts, the Admin and the Operations Head only (owner, 2026-12-27). */}
+      {hasFinancials && (userRole === "CSM" || userRole === "ACCOUNTS" || seesAsAdmin(userRole)) && <OrderBills order={order} />}
 
       <motion.section
         initial={false}

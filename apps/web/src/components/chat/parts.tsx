@@ -3,6 +3,12 @@ import { Users } from "lucide-react";
 import { photoSrc } from "@/api/users";
 import { cn } from "@/lib/utils";
 
+/** One per message, so a message sent again after a lost reply is stored once. */
+export const newKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+
 const TONES = [
   "bg-sky-600",
   "bg-emerald-600",
@@ -74,3 +80,11 @@ export const shortWhen = (iso: string) =>
     : dayLabel(iso) === "Yesterday"
       ? "Yesterday"
       : new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+/** "Muted" for one with no end, else "Muted until 6:30 pm". */
+export const mutedText = (until: string) =>
+  Date.parse(until) - Date.now() > 365 * 86_400_000 ? "Muted" : `Muted until ${shortDay(until)}`;
+const shortDay = (iso: string) =>
+  sameDay(new Date(iso), new Date())
+    ? clock(iso)
+    : `${new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}, ${clock(iso)}`;

@@ -12,7 +12,7 @@ import {
   getFollowUps,
   createFollowUp,
 } from "@/api/orders";
-import { BillRequestDialog, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
+import { BillFileButton, BillRequestDialog, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -414,13 +414,14 @@ function OrderDetailAccountant() {
                         {covered.length > 0 ? `Covers ${covered.map((s) => s.store_name).join(", ")}` : "Billed on the order, no store named"}
                       </p>
                     </div>
-                    {order.status !== "Completed" && (
-                      <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
+                      <BillFileButton bill={inv} />
+                      {order.status !== "Completed" && (
                         <Button variant="ghost" size="sm" onClick={() => openBillingEdit(inv)}>
                           <Pencil className="mr-1 h-3.5 w-3.5" /> Billing
                         </Button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-3">

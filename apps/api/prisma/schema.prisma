@@ -263,6 +263,8 @@ model User {
   chatsDecided             ChatRoom[]            @relation("ChatDecider")
   chatSeats                ChatMember[]
   chatMessages             ChatMessage[]
+  chatReactions            ChatReaction[]
+  chatReads                ChatRead[]
 
   @@index([client_id])
 }
@@ -1447,8 +1449,15 @@ model ChatRoom {
   reject_reason   String?
   last_message_at DateTime?
   created_at      DateTime       @default(now())
+  /// Goes up with every change to a message already sent (edit, delete, reaction). An open chat asks
+  /// for what changed since the number it holds.
+  rev             Int            @default(0)
+  /// The message kept at the top. Its owner or an Admin in the group picks it.
+  pinned_id       Int?
+  pinned          ChatMessage?   @relation("ChatPinned", fields: [pinned_id], references: [id], onDelete: SetNull)
   members         ChatMember[]
-  messages        ChatMessage[]
+  messages        ChatMessage[]  @relation("ChatRoomMessages")
+  reads           ChatRead[]
 
   @@index([kind, status])
 }
@@ -1464,6 +1473,10 @@ model ChatMember {
   joined_at    DateTime  @default(now())
   left_at      DateTime?
   last_read_id Int       @default(0)
+  /// The newest message that reached one of their devices. Read counts as delivered too.
+  last_delivered_id Int  @default(0)
+  /// No phone alerts from this chat until then, except when they are tagged or answered.
+  muted_until  DateTime?
 
   @@unique([room_id, user_id])
   @@index([user_id])
@@ -1474,7 +1487,7 @@ model ChatMember {
 model ChatMessage {
   id         Int      @id @default(autoincrement())
   room_id    Int
-  room       ChatRoom @relation(fields: [room_id], references: [id], onDelete: Cascade)
+  room       ChatRoom @relation("ChatRoomMessages", fields: [room_id], references: [id], onDelete: Cascade)
   sender_id  Int?
   sender     User?    @relation(fields: [sender_id], references: [id], onDelete: SetNull)
   /// "Asha added Ravi": written by the app.
@@ -1485,11 +1498,54 @@ model ChatMessage {
   voice_seconds Int?
   voice      ChatVoice?
   client_key String?
+  /// The message this one answers. In a personal chat it may be one from a group (a private reply).
+  /// Its words are never copied here, so they go when that message goes.
+  reply_to_id Int?
+  reply_to   ChatMessage?  @relation("ChatReply", fields: [reply_to_id], references: [id], onDelete: SetNull)
+  replies    ChatMessage[] @relation("ChatReply")
+  /// The people tagged, and the words that tag them as written ("@Asha").
+  mentions   Int[]    @default([])
+  mention_all Boolean @default(false)
+  tags       String[] @default([])
+  forwarded  Boolean  @default(false)
+  edited_at  DateTime?
+  /// Deleted for everyone by its sender: the words and the recording are gone, a line stays.
+  deleted_at DateTime?
+  rev        Int      @default(0)
+  reactions  ChatReaction[]
+  pinnedIn   ChatRoom[] @relation("ChatPinned")
   created_at DateTime @default(now())
 
   @@unique([sender_id, client_key])
   @@index([room_id, id])
   @@index([created_at])
+  @@index([reply_to_id])
+}
+
+/// One emoji per person on a message.
+model ChatReaction {
+  message_id Int
+  message    ChatMessage @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  emoji      String
+
+  @@id([message_id, user_id])
+}
+
+/// Each time someone read on: up to which message, and when. The first row at or past a message
+/// says when they read it. Deleted after 15 days, as the messages are.
+model ChatRead {
+  id       Int      @id @default(autoincrement())
+  room_id  Int
+  room     ChatRoom @relation(fields: [room_id], references: [id], onDelete: Cascade)
+  user_id  Int
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  up_to_id Int
+  at       DateTime @default(now())
+
+  @@index([room_id, user_id, up_to_id])
+  @@index([at])
 }
 
 /// A voice message's recording. Kept in the database, not in R2, so it goes in the same moment as

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AtSign,
+  BellOff,
   Clock,
   MessageSquarePlus,
   MessagesSquare,
@@ -16,6 +18,7 @@ import {
   openDirectChat,
   sendChatMessage,
   sendChatVoice,
+  type ChatQuote,
   type ChatRoomRow,
 } from "@/api/chat";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -23,16 +26,10 @@ import { Button } from "@/components/ui/button";
 import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
-import { Conversation, type Outgoing } from "./Conversation";
+import { Conversation, startReply, type Outgoing } from "./Conversation";
 import { NewGroupDialog, NewMessageDialog } from "./GroupDialogs";
 import { matchesPerson, peopleQuery } from "./PeoplePicker";
-import { ChatAvatar, shortWhen } from "./parts";
-import type { VoiceClip } from "./Voice";
-
-const newKey = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
+import { ChatAvatar, newKey, shortWhen } from "./parts";
 
 /** Keeps the page as tall as what a phone's keyboard leaves, so the message box stays in sight. */
 function useKeyboardHeight() {
@@ -60,11 +57,14 @@ function useKeyboardHeight() {
 /** Staff chat (owner, 2026-12-27). Side by side on a wide screen; the list, then the chat, on a phone. */
 export function ChatPage({
   room,
+  msg,
   creating,
   onOpen,
   onCreate,
 }: {
   room?: number;
+  /** A message in it to scroll to. */
+  msg?: number;
   creating?: "group" | "message";
   onOpen: (room?: number) => void;
   onCreate: (what?: "group" | "message") => void;
@@ -102,6 +102,17 @@ export function ChatPage({
     onError: (e) => toast.error(friendlyError(e)),
   });
 
+  /** A group's message answered in private: the personal chat opens with it quoted. */
+  const answerPrivately = async (person: number, quote: ChatQuote) => {
+    try {
+      const r = await openDirectChat(person);
+      startReply(r.id, quote);
+      onOpen(r.id);
+    } catch (e) {
+      toast.error(friendlyError(e));
+    }
+  };
+
   // Sent one after the other, so quick messages keep their order.
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -111,8 +122,12 @@ export function ChatPage({
     mark("sending");
     queue.current = queue.current.then(async () => {
       try {
-        if (o.voice) await sendChatVoice(o.room, o.voice.blob, o.voice.seconds, o.key);
-        else await sendChatMessage(o.room, o.body, o.key);
+        if (o.voice) await sendChatVoice(o.room, o.voice.blob, o.voice.seconds, o.key, o.reply?.id);
+        else
+          await sendChatMessage(o.room, o.body, o.key, {
+            reply_to: o.reply?.id,
+            mentions: o.mentions,
+          });
         mark("sent");
         void qc.invalidateQueries({ queryKey: chatKeys.rooms });
         await qc.invalidateQueries({ queryKey: chatKeys.messages(o.room) });
@@ -122,12 +137,12 @@ export function ChatPage({
       }
     });
   };
-  const send = (body: string, voice?: VoiceClip) => {
+  const send = (body: string, over: Pick<Outgoing, "voice" | "reply" | "mentions">) => {
     const o: Outgoing = {
       key: newKey(),
       room: room!,
       body,
-      voice,
+      ...over,
       at: new Date().toISOString(),
       state: "sending",
     };
@@ -260,7 +275,10 @@ export function ChatPage({
             id={room}
             row={current}
             outgoing={outgoing.filter((o) => o.room === room)}
+            target={msg}
+            onShown={() => onOpen(room)}
             onSend={send}
+            onPrivate={(person, quote) => void answerPrivately(person, quote)}
             onRetry={(key) => post(outgoing.find((o) => o.key === key)!)}
             onBack={() => onOpen()}
           />
@@ -328,6 +346,15 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
           >
             {line}
           </span>
+          {r.muted_until && (
+            <BellOff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Muted" />
+          )}
+          {r.tagged && (
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+              <AtSign className="h-3 w-3" aria-hidden />
+              <span className="sr-only">You are tagged</span>
+            </span>
+          )}
           {r.unread > 0 && (
             <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
               {r.unread > 99 ? "99+" : r.unread}

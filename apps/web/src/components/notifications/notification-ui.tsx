@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  AtSign,
   Bell,
   CalendarOff,
   Camera,
@@ -70,6 +71,7 @@ export function NotificationIcon({
   if (kind === "job" || kind === "jobs" || kind === "custom-jobs") return <Truck className={cls} />;
   if (kind === "leave") return <CalendarOff className={cls} />;
   if (kind === "overtime") return <Clock className={cls} />;
+  if (kind === "chat") return <AtSign className={cls} />;
   if (kind === "library") return <Library className={cls} />;
   if (kind === "installs") return <Hammer className={cls} />;
   if (kind === "recces" || path.includes("recce")) return <Camera className={cls} />;

@@ -30,6 +30,16 @@ router.post("/rooms/:id/messages", sendLimit, chat.send);
 router.post("/rooms/:id/voice", sendLimit, rawUpload(VOICE_MAX_BYTES, "4 MB"), chat.sendVoice);
 router.get("/rooms/:id/messages/:messageId/voice", chat.voice);
 router.post("/rooms/:id/read", chat.read);
+router.post("/rooms/:id/delivered", chat.reached);
+router.post("/rooms/:id/mute", chat.mute);
+router.post("/rooms/:id/pin", chat.pin);
+router.get("/rooms/:id/search", chat.search);
+router.get("/rooms/:id/messages/:messageId/info", chat.info);
+router.post("/rooms/:id/messages/:messageId/edit", sendLimit, chat.edit);
+router.post("/rooms/:id/messages/:messageId/delete", chat.removeMessage);
+router.post("/rooms/:id/messages/:messageId/react", chat.react);
+router.post("/rooms/:id/messages/:messageId/forward", sendLimit, chat.forward);
+router.get("/orders/:no", chat.order);
 router.post("/direct", chat.direct);
 
 router.get("/groups", authorize("ADMIN"), chat.allGroups);
