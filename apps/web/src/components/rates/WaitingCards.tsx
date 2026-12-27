@@ -162,14 +162,24 @@ export function WaitingCards({
   );
 }
 
-function CardReview({
+/** The calls that decide a card: the Admin's own unless an approver's page passes others. */
+export interface CardDecider {
+  approve: (clientId: number, data: Parameters<typeof approveWaitingCard>[1]) => Promise<{ approved: number; left_out: number }>;
+  reject: (clientId: number, note: string) => Promise<unknown>;
+}
+const ADMIN_DECIDER: CardDecider = { approve: approveWaitingCard, reject: rejectWaitingCard };
+
+export function CardReview({
   card,
   isAdmin,
   onDone,
+  decider = ADMIN_DECIDER,
 }: {
   card: WaitingCard;
+  /** May decide it: the Admin, or an approver on their own page. */
   isAdmin: boolean;
   onDone: () => void;
+  decider?: CardDecider;
 }) {
   const short = useShortClient();
   const qc = useQueryClient();
@@ -193,7 +203,7 @@ function CardReview({
   };
   const approve = useMutation({
     mutationFn: () =>
-      approveWaitingCard(card.client.id, {
+      decider.approve(card.client.id, {
         leave_out: card.rates.filter((r) => !ticked.has(r.id)).map((r) => r.id),
         rates: changed
           .filter((r) => ticked.has(r.id))
@@ -393,7 +403,7 @@ function CardReview({
         </footer>
       )}
       {rejecting && (
-        <RejectCardDialog card={card} onClose={() => setRejecting(false)} onDone={after} />
+        <RejectCardDialog card={card} decider={decider} onClose={() => setRejecting(false)} onDone={after} />
       )}
     </section>
   );
@@ -401,17 +411,19 @@ function CardReview({
 
 function RejectCardDialog({
   card,
+  decider,
   onClose,
   onDone,
 }: {
   card: WaitingCard;
+  decider: CardDecider;
   onClose: () => void;
   onDone: () => void;
 }) {
   const short = useShortClient();
   const [note, setNote] = useState("");
   const reject = useMutation({
-    mutationFn: () => rejectWaitingCard(card.client.id, note.trim()),
+    mutationFn: () => decider.reject(card.client.id, note.trim()),
     onSuccess: () => {
       toast.success(`${short(card.client.name)}: card rejected`, {
         description: `${byNames(card) || "The CSM"} has been told.`,

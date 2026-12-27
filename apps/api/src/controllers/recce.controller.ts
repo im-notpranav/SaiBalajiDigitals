@@ -701,7 +701,7 @@ export async function linkOrder(req: Request, res: Response) {
         const asked = await prisma.masterNameRequest.create({
           data: { kind: "LOCATION", name: properName(r.area_name), note: `From recce ${r.recce_no} (${r.store_name}), before linking order ${parsed.data.order_no.toUpperCase()}.`, requested_by: req.user!.id },
         });
-        await notifyNameRequested({ id: asked.id, kind: "LOCATION", name: asked.name, by: req.user!.name, details: {}, note: asked.note }).catch(() => {});
+        await notifyNameRequested({ id: asked.id, kind: "LOCATION", name: asked.name, by: req.user!.name, by_id: req.user!.id, details: {}, note: asked.note }).catch(() => {});
       }
       return fail(res, 409, `The area "${r.area_name}" is new. It has been sent to the Admin for approval in the Master Library. Link the order once it is approved.`);
     }

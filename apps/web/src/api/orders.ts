@@ -316,6 +316,8 @@ export interface ItemRemarkPayload {
   adjustment_amount?: number | null;
   /** Sent to the CSM when their proposal is rejected or changed. */
   decision_note?: string | null;
+  /** Refused when someone else has decided the request since it was shown. */
+  only_waiting?: boolean;
 }
 
 /** Admin: set and confirm a line remark, or clear it (which rejects a CSM's proposal). */
@@ -335,7 +337,7 @@ export async function createOrderAdjustment(
 export async function decideOrderAdjustment(
   orderId: number,
   adjustmentId: number,
-  data: { action: "approve" | "reject"; amount?: number; note?: string | null },
+  data: { action: "approve" | "reject"; amount?: number; note?: string | null; only_waiting?: boolean },
 ) {
   return apiFetch<any>(`/orders/${orderId}/adjustments/${adjustmentId}`, { method: "PATCH", data });
 }

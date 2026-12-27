@@ -129,8 +129,9 @@ ALTER TABLE "PaymentAttachment" ADD CONSTRAINT "PaymentAttachment_no_duplicate"
 -- 20261026000000_add_whatsapp_messages, 20261027000000_add_whatsapp_link
 ALTER TABLE "WhatsAppMessage" ADD CONSTRAINT "WhatsAppMessage_phone_check"
     CHECK ("to_phone" IS NULL OR "to_phone" ~ '^\+[1-9][0-9]{7,14}$');
+-- (link rule as widened by 20270112000000_approval_permissions)
 ALTER TABLE "WhatsAppMessage" ADD CONSTRAINT "WhatsAppMessage_link_check"
-    CHECK ("link" IS NULL OR "link" ~ '^[a-z]+(/[0-9]+){1,2}$');
+    CHECK ("link" IS NULL OR "link" ~ '^[a-z]+(/[0-9]+){1,2}$' OR "link" ~ '^approvals(/[a-z_]+/[0-9]+)?$');
 
 -- 20261028000000_add_app_settings
 ALTER TABLE "AppSetting" ADD CONSTRAINT "AppSetting_key_check" CHECK ("key" ~ '^[a-z][a-z0-9_]{1,63}$');

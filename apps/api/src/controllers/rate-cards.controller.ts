@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
 import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -799,20 +800,24 @@ export const importRateCards = async (req: Request, res: Response) => {
         const names = (asks.length ? asks : summary)
           .map((s) => `${s.client} (${asks.length ? `${s.waits} of ${s.rows}` : s.rows} rates)`)
           .join(", ");
-        await notifyRole(
-          "ADMIN",
-          asks.length ? "New rate card uploaded" : "Rate card changed",
-          asks.length
-            ? `${user.name} uploaded a new rate card. Rates to approve: ${names}.`
-            : `${user.name} uploaded a new rate card for ${names}. Every rate is at or above the standard, so it is live.`,
-          "info",
-          null,
-          !asks.length
-            ? "rates/card"
-            : asks.length === 1
-              ? `rates/waiting/${encodeURIComponent(asks[0]!.client)}`
-              : "rates/waiting",
-        ).catch(() => {});
+        if (asks.length)
+          await notifyApprovers({
+            kinds: ["RATE_CARD"],
+            parties: [user.id],
+            title: "New rate card uploaded",
+            body: `${user.name} uploaded a new rate card. Rates to approve: ${names}.`,
+            tone: "info",
+            adminLink: asks.length === 1 ? `rates/waiting/${encodeURIComponent(asks[0]!.client)}` : "rates/waiting",
+          }).catch(() => {});
+        else
+          await notifyRole(
+            "ADMIN",
+            "Rate card changed",
+            `${user.name} uploaded a new rate card for ${names}. Every rate is at or above the standard, so it is live.`,
+            "info",
+            null,
+            "rates/card",
+          ).catch(() => {});
       }
     }
     return res.json({

@@ -18,6 +18,11 @@ export interface AuthUser {
   /** Set for the Operations Head: `role` reads as "ADMIN" so every list and page opens as the
    *  Admin's, but nothing may be changed. See opsHeadGate below. */
   view_only?: boolean;
+  /**
+   * Set when a permitted approver decides a request through /api/approvals: `role` reads as
+   * "ADMIN" for that one decision, and this is the role the person really acts in.
+   */
+  acting_role?: string;
 }
 
 declare global {
@@ -80,7 +85,8 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
  *
  * Writes are refused here, before any route runs, except the few that change nothing in the
  * business (C5): reading notifications, phone alerts, the profile, order notes and emailing an
- * export. So approving, editing, assigning and closing are all refused at the API (C2).
+ * export. So editing, assigning and closing are all refused at the API (C2). The requests they
+ * approve go through /api/approvals alone (owner, 2026-12-27).
  */
 export const OPERATIONS_HEAD = "OPERATIONS_HEAD";
 
@@ -99,18 +105,20 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
   ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
   ["POST", /^\/api\/orders\/export\/email$/],
+  // The requests they approve (owner, 2026-12-27). Each one is checked against their permissions.
+  ["POST", /^\/api\/approvals\/[a-z_]+\/\d+\/(approve|reject)$/],
 ];
 
-/** Routes about the person themself, answered in their real role. */
-const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications)(\/|$)/;
+/** Routes about the person themself, answered in their real role; their approvals are among them. */
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals)(\/|$)/;
 
-export const OPS_HEAD_DENIED = "Operations Head access is view-only. You cannot create, edit, assign, approve or close anything.";
+export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 
 function opsHeadGate(req: Request, res: Response, next: NextFunction) {
   const path = req.originalUrl.split("?")[0];
   const read = req.method === "GET" || req.method === "HEAD";
   // Setup and other people's photos are closed to them; their own photo is not.
-  if (read && path !== `/api/users/${req.user!.id}/photo` && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|machines\/setup|client-portal|admin\/(payment-settings|delay-limits|order-sequence)|recces\/settings|quotations\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
+  if (read && path !== `/api/users/${req.user!.id}/photo` && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|machines\/setup|client-portal|admin\/(payment-settings|approval-alerts|delay-limits|order-sequence)|recces\/settings|quotations\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
   if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
     return res.status(403).json({ message: OPS_HEAD_DENIED });
   }

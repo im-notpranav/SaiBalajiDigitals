@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as PortalRouteImport } from './routes/_portal'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PortalDaySheetRouteImport } from './routes/_portal.day-sheet'
+import { Route as PortalMyApprovalsRouteImport } from './routes/_portal.my-approvals'
 import { Route as PortalProfileRouteImport } from './routes/_portal.profile'
 import { Route as PortalSheetRouteImport } from './routes/_portal.sheet'
 import { Route as GoSplatRouteImport } from './routes/go.$'
@@ -162,6 +163,11 @@ const LoginRoute = LoginRouteImport.update({
 const PortalDaySheetRoute = PortalDaySheetRouteImport.update({
   id: '/day-sheet',
   path: '/day-sheet',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalMyApprovalsRoute = PortalMyApprovalsRouteImport.update({
+  id: '/my-approvals',
+  path: '/my-approvals',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalProfileRoute = PortalProfileRouteImport.update({
@@ -864,6 +870,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/day-sheet': typeof PortalDaySheetRoute
+  '/my-approvals': typeof PortalMyApprovalsRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
   '/go/$': typeof GoSplatRoute
@@ -1000,6 +1007,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/day-sheet': typeof PortalDaySheetRoute
+  '/my-approvals': typeof PortalMyApprovalsRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
   '/go/$': typeof GoSplatRoute
@@ -1138,6 +1146,7 @@ export interface FileRoutesById {
   '/_portal': typeof PortalRouteWithChildren
   '/login': typeof LoginRoute
   '/_portal/day-sheet': typeof PortalDaySheetRoute
+  '/_portal/my-approvals': typeof PortalMyApprovalsRoute
   '/_portal/profile': typeof PortalProfileRoute
   '/_portal/sheet': typeof PortalSheetRoute
   '/go/$': typeof GoSplatRoute
@@ -1276,6 +1285,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/day-sheet'
+    | '/my-approvals'
     | '/profile'
     | '/sheet'
     | '/go/$'
@@ -1412,6 +1422,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/day-sheet'
+    | '/my-approvals'
     | '/profile'
     | '/sheet'
     | '/go/$'
@@ -1549,6 +1560,7 @@ export interface FileRouteTypes {
     | '/_portal'
     | '/login'
     | '/_portal/day-sheet'
+    | '/_portal/my-approvals'
     | '/_portal/profile'
     | '/_portal/sheet'
     | '/go/$'
@@ -1717,6 +1729,13 @@ declare module '@tanstack/react-router' {
       path: '/day-sheet'
       fullPath: '/day-sheet'
       preLoaderRoute: typeof PortalDaySheetRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/my-approvals': {
+      id: '/_portal/my-approvals'
+      path: '/my-approvals'
+      fullPath: '/my-approvals'
+      preLoaderRoute: typeof PortalMyApprovalsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/profile': {
@@ -2641,6 +2660,7 @@ declare module '@tanstack/react-router' {
 
 interface PortalRouteChildren {
   PortalDaySheetRoute: typeof PortalDaySheetRoute
+  PortalMyApprovalsRoute: typeof PortalMyApprovalsRoute
   PortalProfileRoute: typeof PortalProfileRoute
   PortalSheetRoute: typeof PortalSheetRoute
   PortalAccountantBillingRoute: typeof PortalAccountantBillingRoute
@@ -2775,6 +2795,7 @@ interface PortalRouteChildren {
 
 const PortalRouteChildren: PortalRouteChildren = {
   PortalDaySheetRoute: PortalDaySheetRoute,
+  PortalMyApprovalsRoute: PortalMyApprovalsRoute,
   PortalProfileRoute: PortalProfileRoute,
   PortalSheetRoute: PortalSheetRoute,
   PortalAccountantBillingRoute: PortalAccountantBillingRoute,

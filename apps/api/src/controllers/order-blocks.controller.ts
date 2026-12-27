@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { notifyUser, sentence } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
 import { activeRelease, blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
 
 /**
@@ -43,14 +44,14 @@ export const requestException = async (req: Request, res: Response) => {
     const created = await prisma.orderBlockException.create({
       data: { client_name: client.name, reason: parsed.data.reason, requested_by: user.id },
     });
-    await notifyRole(
-      "ADMIN",
-      `Order exception asked for ${client.name}`,
-      `${user.name} needs a new order for ${client.name}, which is on hold. Reason: ${parsed.data.reason}`,
-      "warning",
-      null,
-      `holds/${created.id}`,
-    ).catch(() => {});
+    await notifyApprovers({
+      kinds: ["CLIENT_HOLD"],
+      parties: [user.id],
+      title: `Order exception asked for ${client.name}`,
+      body: `${user.name} needs a new order for ${client.name}, which is on hold. Reason: ${parsed.data.reason}`,
+      adminLink: `holds/${created.id}`,
+      item: `order_block/${created.id}`,
+    }).catch(() => {});
     return res.status(201).json({ exception: created });
   } catch (err) {
     console.error("requestException", err);

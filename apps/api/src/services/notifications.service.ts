@@ -1,5 +1,7 @@
 import { KIND_LABELS, LOCALITY_SHEET_LABELS, type MasterKind } from "../utils/master-names";
 import { prisma } from "../utils/prisma";
+import { kindOfName } from "../utils/approval-kinds";
+import { notifyApprovers } from "./approval-alerts";
 import { withAnyRole, withRole } from "../utils/roles";
 
 /**
@@ -69,16 +71,17 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Ends a person's own words with a full stop, so the next sentence does not run on. */
 export const sentence = (s: string) => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
-/** Master Library: someone asked for a name missing from a pick-list. Every active admin is told. */
-export const notifyNameRequested = (r: { id: number; kind: MasterKind; name: string; by: string; details: AskedDetails; note?: string | null }) =>
-  notifyRole(
-    "ADMIN",
-    `New ${KIND_LABELS[r.kind]} request: ${r.name}`,
-    `${r.by} asked to add the ${KIND_LABELS[r.kind]} "${r.name}"${askedDetails(r.kind, r.details)}.${r.note ? ` Note: ${sentence(r.note)}` : ""} Approve or reject it in Master Library.`,
-    "info",
-    null,
-    `library/requests/${r.id}`,
-  );
+/** Master Library: someone asked for a name missing from a pick-list. Whoever may approve it is told. */
+export const notifyNameRequested = (r: { id: number; kind: MasterKind; name: string; by: string; by_id: number; details: AskedDetails; note?: string | null }) =>
+  notifyApprovers({
+    kinds: [kindOfName(r.kind)],
+    parties: [r.by_id],
+    title: `New ${KIND_LABELS[r.kind]} request: ${r.name}`,
+    body: `${r.by} asked to add the ${KIND_LABELS[r.kind]} "${r.name}"${askedDetails(r.kind, r.details)}.${r.note ? ` Note: ${sentence(r.note)}` : ""} Approve or reject it in Approvals.`,
+    tone: "info",
+    adminLink: `library/requests/${r.id}`,
+    item: `name/${r.id}`,
+  });
 
 /** Master Library: tells the person who asked what the admin decided. */
 export const notifyNameRequestDecided = (

@@ -32,7 +32,9 @@ import {
 
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { notifyNewMachineWork, waitingLines } from "../services/machine-notices";
-import { queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
+import { queueWhatsApp, queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
+import { approverLink, notifyApprovers } from "../services/approval-alerts";
+import { kindOfRemark } from "../utils/approval-kinds";
 
 import {
   sendOrderCreatedEmail,
@@ -107,15 +109,31 @@ const describeLineRequests = (items: any[]): string => {
   return `Extra / Less Amount on ${items.length} lines`;
 };
 
-/** Tell every admin a CSM is asking for an amount change — in the app and on WhatsApp. */
-const notifyAdminsOfAdjustmentRequest = async (
+/** Tell whoever may approve it that a CSM is asking for an amount change, in the app and on WhatsApp. */
+const notifyApproversOfAdjustmentRequest = async (
   order: { id: number; order_no: string; client_name: string },
   requester: { id: number; name: string },
   what: string,
+  types: string[],
+  item?: string,
 ) => {
-  await notifyRole("ADMIN", `Amount change requested on ${order.order_no}`, `${requester.name} asked for ${what}.`, "warning", order.id, `review/order/${order.id}`);
-  await queueWhatsAppRole(prisma, "ORDER_UPDATE", "ADMIN", [order.order_no, order.client_name, `${requester.name} asked for ${what}`], { type: "order", id: order.id }, requester.id)
-    .catch((err) => console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err));
+  const { approvers, admins } = await notifyApprovers({
+    kinds: [...new Set(types.map(kindOfRemark))],
+    parties: [requester.id],
+    title: `Amount change requested on ${order.order_no}`,
+    body: `${requester.name} asked for ${what}.`,
+    orderId: order.id,
+    adminLink: `review/order/${order.id}`,
+    item,
+  });
+  const params = [order.order_no, order.client_name, `${requester.name} asked for ${what}`];
+  const ref = { type: "order" as const, id: order.id };
+  try {
+    await queueWhatsApp(prisma, "ORDER_UPDATE", approvers, params, { ...ref, link: approverLink(item) });
+    await queueWhatsApp(prisma, "ORDER_UPDATE", admins.filter((id) => id !== requester.id), params, ref);
+  } catch (err: any) {
+    console.error("WhatsApp ORDER_UPDATE could not be queued:", err?.message ?? err);
+  }
 };
 
 /** An order with a line this operator still has to finish. */
@@ -782,17 +800,17 @@ export const createOrder = async (req: Request, res: Response) => {
     await notifyNewMachineWork(order.id);
 
     if (hasProposedLoss) {
-      await notifyRole(
-        "ADMIN",
-        `Loss remark proposed on ${order.order_no}`,
-        `${user.name} proposed a loss on one or more line items. Review and confirm to write it off.`,
-        "warning",
-        order.id,
-        `review/order/${order.id}`,
-      );
+      await notifyApprovers({
+        kinds: [...new Set(proposed.filter((i: any) => !AMOUNT_REMARKS.has(i.remarks)).map((i: any) => kindOfRemark(i.remarks)))],
+        parties: [user.id],
+        title: `Loss remark proposed on ${order.order_no}`,
+        body: `${user.name} proposed a loss on one or more line items. Review and confirm to write it off.`,
+        orderId: order.id,
+        adminLink: `review/order/${order.id}`,
+      });
     }
     if (proposedAmountChanges.length > 0) {
-      await notifyAdminsOfAdjustmentRequest(order, user, describeLineRequests(proposedAmountChanges));
+      await notifyApproversOfAdjustmentRequest(order, user, describeLineRequests(proposedAmountChanges), proposedAmountChanges.map((i: any) => i.remarks));
     }
 
     const { total_amount, loss_amount } = computeTotals(order.items);
@@ -1010,7 +1028,7 @@ export const updateOrder = async (req: Request, res: Response) => {
       });
     }
 
-    let proposedLossDuringUpdate = false;
+    const proposedLosses: string[] = [];
     const proposedAmountChanges: any[] = [];
     const waitingBefore = items ? await waitingLines(id) : undefined;
     const updatedOrder = await prisma.$transaction(async (tx) => {
@@ -1095,7 +1113,7 @@ export const updateOrder = async (req: Request, res: Response) => {
             });
             if (newItem.remarks && !isAdmin) {
               if (AMOUNT_REMARKS.has(newItem.remarks)) proposedAmountChanges.push(newItem);
-              else proposedLossDuringUpdate = true;
+              else proposedLosses.push(newItem.remarks);
             }
           }
         }
@@ -1131,18 +1149,18 @@ export const updateOrder = async (req: Request, res: Response) => {
     // New lines, and lines whose media moved them to another machine.
     if (items) await notifyNewMachineWork(id, waitingBefore);
 
-    if (proposedLossDuringUpdate) {
-      await notifyRole(
-        "ADMIN",
-        `Loss remark proposed on ${existingOrder.order_no}`,
-        `${user.name} proposed a loss on a line item. Review and confirm to write it off.`,
-        "warning",
-        id,
-        `review/order/${id}`,
-      );
+    if (proposedLosses.length > 0) {
+      await notifyApprovers({
+        kinds: [...new Set(proposedLosses.map(kindOfRemark))],
+        parties: [user.id],
+        title: `Loss remark proposed on ${existingOrder.order_no}`,
+        body: `${user.name} proposed a loss on a line item. Review and confirm to write it off.`,
+        orderId: id,
+        adminLink: `review/order/${id}`,
+      });
     }
     if (proposedAmountChanges.length > 0) {
-      await notifyAdminsOfAdjustmentRequest(existingOrder, user, describeLineRequests(proposedAmountChanges));
+      await notifyApproversOfAdjustmentRequest(existingOrder, user, describeLineRequests(proposedAmountChanges), proposedAmountChanges.map((i: any) => i.remarks));
     }
 
     const { total_amount, loss_amount, adjustment_amount } = computeTotals(updatedOrder?.items, updatedOrder?.adjustments);
@@ -3216,6 +3234,10 @@ const notifyRequesterOfDecision = async (
   await queueWhatsAppAfter("ORDER_UPDATE", [requesterId], [order.order_no, order.client_name, body], { type: "order", id: order.id });
 };
 
+const ALREADY_DECIDED = "Someone else has already decided this request. Reload to see the answer.";
+/** A request was decided by someone else between reading and saving. */
+class AlreadyDecided extends Error {}
+
 /**
  * PUT /api/orders/:orderId/items/:itemId/remark — admin only.
  * Setting a remark confirms it: a loss leaves the bill, Extra / Less change it. Clearing a
@@ -3236,6 +3258,10 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
     });
     if (!existing || existing.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
     if (existing.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
+
+    // Someone else may have decided it since this screen was opened (owner, 2026-12-27).
+    const onlyWaiting = req.body?.only_waiting === true;
+    if (onlyWaiting && (existing.remarks == null || existing.remarks_confirmed)) return res.status(409).json({ message: ALREADY_DECIDED });
 
     // Revised comes from editing the line's size, qty or rate, not from this dialog.
     if (remarks === "Revised" && existing.remarks !== "Revised") {
@@ -3258,6 +3284,10 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
 
     const { item, after } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      if (onlyWaiting) {
+        const [now] = await tx.$queryRaw<{ remarks: string | null; remarks_confirmed: boolean }[]>`SELECT remarks::text, remarks_confirmed FROM "OrderItem" WHERE id = ${itemId} FOR UPDATE`;
+        if (!now || now.remarks !== existing.remarks || now.remarks_confirmed) throw new AlreadyDecided();
+      }
       const updated = await tx.orderItem.update({
         where: { id: itemId },
         data: {
@@ -3290,6 +3320,7 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(item));
   } catch (err) {
+    if (err instanceof AlreadyDecided) return res.status(409).json({ message: ALREADY_DECIDED });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -3346,14 +3377,15 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
       });
     });
 
-    await notifyRole(
-      "ADMIN",
-      `${remarkName(type)} requested on ${item.order.order_no}`,
-      `${user.name} asked for ${remarkName(type)} on item #${item.s_no} (${item.media}): ${reason}`.slice(0, 300),
-      "warning",
-      item.order.id,
-      `review/line_remark/${item.id}`,
-    );
+    await notifyApprovers({
+      kinds: [kindOfRemark(type)],
+      parties: [user.id],
+      title: `${remarkName(type)} requested on ${item.order.order_no}`,
+      body: `${user.name} asked for ${remarkName(type)} on item #${item.s_no} (${item.media}): ${reason}`.slice(0, 300),
+      orderId: item.order.id,
+      adminLink: `review/line_remark/${item.id}`,
+      item: `line_remark/${item.id}`,
+    });
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
     console.error(err);
@@ -3431,7 +3463,7 @@ export const createOrderAdjustment = async (req: Request, res: Response) => {
     });
 
     if (isAdmin) await notifyAccountsIfUnsettled(order, before, after);
-    else await notifyAdminsOfAdjustmentRequest(order, user, `${remarkName(type)} of ${inr2(amount)} on the whole order (${store.store_name})`);
+    else await notifyApproversOfAdjustmentRequest(order, user, `${remarkName(type)} of ${inr2(amount)} on the whole order (${store.store_name})`, [type], `adjustment/${adjustment.id}`);
 
     return res.status(201).json(serializeDecimals(adjustment));
   } catch (err) {
@@ -3463,6 +3495,8 @@ export const decideOrderAdjustment = async (req: Request, res: Response) => {
     if (!adj || adj.order_id !== orderId) return res.status(404).json({ message: "Adjustment not found" });
     if (adj.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
     if (adj.status === "Rejected") return res.status(409).json({ message: "This request was already rejected." });
+    const onlyWaiting = req.body?.only_waiting === true;
+    if (onlyWaiting && adj.status !== "Requested") return res.status(409).json({ message: ALREADY_DECIDED });
 
     const figure = action === "approve" ? (amount ?? Number(adj.amount)) : Number(adj.amount);
     if (action === "approve" && adj.type === "LessAmount") {
@@ -3475,6 +3509,10 @@ export const decideOrderAdjustment = async (req: Request, res: Response) => {
     const before = adj.order.status;
     const { updated, after } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      if (onlyWaiting) {
+        const [now] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text FROM "OrderAdjustment" WHERE id = ${adjustmentId} FOR UPDATE`;
+        if (now?.status !== "Requested") throw new AlreadyDecided();
+      }
       const updated = await tx.orderAdjustment.update({
         where: { id: adjustmentId },
         data: {
@@ -3498,6 +3536,7 @@ export const decideOrderAdjustment = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof AlreadyDecided) return res.status(409).json({ message: ALREADY_DECIDED });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }

@@ -69,6 +69,7 @@ import { fetchDailyBoard, todayIST } from "@/api/allocation";
 import { fetchOverdueTaskCount } from "@/api/overdueTasks";
 import { type UserRole, seesAsAdmin, useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
+import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
 import { AllocationSwitch } from "./AllocationSwitch";
@@ -393,7 +394,7 @@ const roleLabels: Record<UserRole, string> = {
   ACCOUNTS: "Accountant Portal",
   ADMIN: "Administrator Portal",
   OPERATION_MANAGER: "Production Manager",
-  OPERATIONS_HEAD: "Operations Head · View only",
+  OPERATIONS_HEAD: "Operations Head",
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
   DESIGNER: "Designer",
@@ -406,10 +407,22 @@ const roleLabels: Record<UserRole, string> = {
 /** A role's modules as shortcuts for its dashboard: every page but the dashboard itself. */
 export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => !i.to.endsWith("/dashboard"));
 
+/** For anyone who may approve requests (owner, 2026-12-27). */
+const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "My Approvals", icon: UserCheck };
+
 /** The nav items this user actually gets. Bulk import is super-admin only. */
 function useNavItems(role: UserRole) {
   const { user } = useAuth();
-  return NAV[role].filter((i) => i.to !== "/admin/import" || user?.is_super_admin);
+  const { data: mine } = useMyApprovals(role);
+  const approver = !!mine?.kinds.length;
+  return useMemo(() => {
+    const items = NAV[role].filter((i) => i.to !== "/admin/import" || user?.is_super_admin);
+    if (!approver) return items;
+    // Second for the Operations Head, whose work it is; above Notifications for anyone else, so
+    // the order of their own pages stays as it was.
+    const at = role === "OPERATIONS_HEAD" ? 1 : items.findIndex((i) => i.to.endsWith("/notifications"));
+    return at < 0 ? [...items, MY_APPROVALS] : [...items.slice(0, at), MY_APPROVALS, ...items.slice(at)];
+  }, [role, user?.is_super_admin, approver]);
 }
 
 /**
@@ -510,6 +523,7 @@ function SidebarBody({
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const items = useNavItems(role);
+  const { data: mine } = useMyApprovals(role);
   const home = items[0]!.to;
   // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
@@ -560,6 +574,7 @@ function SidebarBody({
       }
     : {};
   const waitingFor: Record<string, number> = {
+    "/my-approvals": mine?.total ?? 0,
     "/admin/overdue-tasks": overdue?.count ?? 0,
     "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
     "/admin/order-blocks": blockCount?.pending ?? 0,

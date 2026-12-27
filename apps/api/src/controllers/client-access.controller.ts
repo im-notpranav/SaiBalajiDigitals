@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { holdsRole, withAnyRole } from "../utils/roles";
 import { notifyUser } from "../services/notifications.service";
+import { approverLink } from "../services/approval-alerts";
+import { approversOf } from "../utils/approval-kinds";
 
 /**
  * Borrowing another CSM's client (owner, 2026-12-20). CSM 2 asks for one order on CSM 1's
@@ -122,7 +124,12 @@ export const askClientAccess = async (req: Request, res: Response) => {
     // is told too (2026-12-12), to watch only.
     if (!client.csmUser?.is_active) {
       const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN", "OPERATIONS_HEAD"]), is_active: true }, select: { id: true, role: true, extra_roles: true } });
-      for (const a of admins) {
+      const approvers = await approversOf(["CLIENT_ACCESS"], [user.id]);
+      for (const a of approvers) {
+        await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, `Its CSM is not active. Approve or reject it in Approvals.${why}`, "warning", null, approverLink(`client_access/${row.id}`)).catch(() => {});
+      }
+      const told = new Set(approvers.map((a) => a.id));
+      for (const a of admins.filter((x) => !told.has(x.id))) {
         if (a.id === user.id) { await notifyUser(a.id,"Reviewer needed","Your client access request is waiting for another reviewer.","warning",null, `${LINK}/${row.id}`); continue; }
         await notifyUser(a.id, `${user.name} asks for one order on ${client.name}`, holdsRole(a, "ADMIN") ? `Its CSM is not active. Approve or reject it in Approvals.${why}` : `Its CSM is not active, so an Admin will answer. For your information.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
       }

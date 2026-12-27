@@ -3,6 +3,8 @@ import { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma, type PaymentAttachmentKind, type PaymentRequestStatus, type Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { approversOf, isHeadKind, kindOfPayment, type ApprovalKind } from "../utils/approval-kinds";
+import { approverLink } from "../services/approval-alerts";
 import { ROLE_LABEL, withRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { ownerFor, paymentTimers } from "../utils/payment-timers";
@@ -103,7 +105,9 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 
 type Db = Prisma.TransactionClient | typeof prisma;
 /** `view_only` is the Operations Head, who reads as the Admin but is offered no actions. */
-type Actor = { id: number; role: string; name?: string; view_only?: boolean };
+type Actor = { id: number; role: string; name?: string; view_only?: boolean; acting_role?: string };
+/** The role written in a request's history: an approver's own, not the Admin's they stand in for. */
+const eventRole = (a: Actor) => (a.acting_role ?? a.role) as Role;
 
 /* ------------------------------------------------------------------ shapes */
 
@@ -333,9 +337,24 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
 };
 
 async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, parties: number[], orderNo: string,
-  title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[], general = false) {
+  title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[], general = false, approval?: ApprovalKind) {
   if (!role) return;
   const link = `pr/${id}`;
+  // The first check of a payment goes to whoever may approve it (owner, 2026-12-27).
+  if (approval && role === "ADMIN") {
+    const approvers = (await approversOf([approval], parties, tx)).map((u) => u.id);
+    if (approvers.length) {
+      const own = approverLink(`payment/${id}`);
+      await tx.notification.createMany({ data: approvers.map((user_id) => ({ user_id, title, body, kind, link: own })) });
+      await queueWhatsApp(tx, event, approvers, params, { type: "payment_request", id, link: own });
+      if (isHeadKind(approval) && !(await getSetting("admin_approval_alerts"))) return;
+      const admins = await tx.user.findMany({ where: { ...withRole("ADMIN"), is_active: true, deleted_at: null, id: { notIn: [...parties, ...approvers] } }, select: { id: true } });
+      if (!admins.length) return;
+      await tx.notification.createMany({ data: admins.map(({ id: user_id }) => ({ user_id, title, body, kind, link })) });
+      await queueWhatsApp(tx, event, admins.map((u) => u.id), params, { type: "payment_request", id });
+      return;
+    }
+  }
   // A general expense waits on the Admin or the Production Manager, whoever is first.
   const who = general && role === "ADMIN" ? { OR: [withRole("ADMIN"), withRole("OPERATION_MANAGER")] } : withRole(role);
   const users = await tx.user.findMany({ where: { ...who, is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
@@ -380,20 +399,21 @@ async function notifyAfter(
   // Reviewers are named by stage; Cost Control's stage goes to the Admin while none is active.
   const toReviewers = async (stage: PaymentRequestStatus | null | undefined, title: string, body: string, wa: [WaEvent, unknown[]], k = "info") => {
     const role = await reviewerRoleFor(tx, stage);
-    await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1], r.order.is_general);
+    await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1], r.order.is_general, stage === "ADMIN_REVIEW" && !r.order.is_general ? kindOfPayment(r) : undefined);
   };
   const who = [no, amount, forWhom];
+  const approver = actor.acting_role && actor.name ? actor.name : "the Admin";
 
   switch (action) {
     case "APPROVE":
       if (to === "CCM_REVIEW") {
-        await toReviewers("CCM_REVIEW", "Payment request to review", `${about} Approved by the Admin.`, [
+        await toReviewers("CCM_REVIEW", "Payment request to review", `${about} Approved by ${approver}.`, [
           "PAYMENT_TO_REVIEW",
-          [...who, "Approved by the Admin"],
+          [...who, `Approved by ${approver}`],
         ]);
-        await toRequester("Payment request approved by Admin", `Your ${amount} request on ${no} is now with Cost Control for review.`, [
+        await toRequester(actor.acting_role ? "Payment request approved at the first check" : "Payment request approved by Admin", `Your ${amount} request on ${no} is now with Cost Control for review.`, [
           "PAYMENT_UPDATE",
-          [no, amount, "approved by the Admin", "It is now with Cost Control for review"],
+          [no, amount, `approved by ${approver}`, "It is now with Cost Control for review"],
         ]);
       } else {
         if (r.order.is_general) {
@@ -669,6 +689,7 @@ export const createRequest = async (req: Request, res: Response) => {
                 : "New request, bill attached",
         ],
         general,
+        status === "ADMIN_REVIEW" && !general ? kindOfPayment({ bill_details_required: billLater }) : undefined,
       );
       return tx.paymentRequest.findUniqueOrThrow({ where: { id: row.id }, include: requestInclude });
     });
@@ -902,6 +923,8 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
     const updated = await withAudit(actor.id, async (tx) => {
       const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
       if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
+      // A permitted approver stands in for the Admin at the first check only, never at Cost Control's.
+      if (actor.acting_role && r.status !== "ADMIN_REVIEW") throw new HttpError(409, "This request has already been decided at the first check.");
 
       // Everything the rules need beyond the row, read inside the transaction: bills on file
       // (approving or closing a bill request needs one), whether the Admin approved it, and
@@ -1029,7 +1052,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           from_status: r.status,
           to_status: action === "MARK_PAID" ? "PAID" : check.to,
           actor_id: actor.id,
-          actor_role: actor.role as Role,
+          actor_role: eventRole(actor),
           note: eventNote || null,
         },
       });

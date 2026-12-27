@@ -238,8 +238,27 @@ model User {
   daySheetRemarks      DaySheetRemark[]
   monthlyJobs MonthlyJob[]
   quotationsMade       Quotation[]           @relation("QuotationCreator")
+  approvalPermissions  ApprovalPermission[]  @relation("ApprovalPermissionHolder")
+  approvalPermissionsSet ApprovalPermission[] @relation("ApprovalPermissionSetter")
 
   @@index([client_id])
+}
+
+/// Which requests a person may approve (owner, 2026-12-27), set in Master Library > Permission.
+/// Only what differs from the default is stored: the Operations Head approves the main kinds
+/// without a row. The kinds and the defaults are in utils/approval-kinds.ts.
+model ApprovalPermission {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation("ApprovalPermissionHolder", fields: [user_id], references: [id], onDelete: Cascade)
+  kind       String
+  allowed    Boolean
+  updated_by Int?
+  updater    User?    @relation("ApprovalPermissionSetter", fields: [updated_by], references: [id], onDelete: SetNull)
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, kind])
+  @@index([kind])
 }
 
 enum ClientAccessStatus {

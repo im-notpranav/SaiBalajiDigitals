@@ -45,6 +45,7 @@ export function DecideDialog({
           action,
           amount: approve ? Number(amount) : undefined,
           note: trimmed || null,
+          only_waiting: true,
         });
       }
       // A line remark: confirming saves the same remark as the admin; rejecting clears it.
@@ -52,8 +53,8 @@ export function DecideDialog({
         row.order.id,
         row.id,
         approve
-          ? { remarks: row.kind, remarks_other_text: row.reason || null, decision_note: trimmed || null }
-          : { remarks: null, decision_note: trimmed },
+          ? { remarks: row.kind, remarks_other_text: row.reason || null, decision_note: trimmed || null, only_waiting: true }
+          : { remarks: null, decision_note: trimmed, only_waiting: true },
       );
     },
     onSuccess: () => {

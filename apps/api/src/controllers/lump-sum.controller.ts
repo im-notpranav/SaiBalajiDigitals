@@ -11,6 +11,8 @@ import { csmMayOpen } from "../utils/client-owner";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { serializeDecimals } from "../utils/serialize";
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
+import { deciderSays } from "../utils/approval-kinds";
 
 /**
  * Lump-sum orders (role review D17, 2026-12-11): work already done or agreed as one figure.
@@ -182,14 +184,14 @@ export const askLumpSum = async (req: Request, res: Response) => {
 
     if (result.order) await announce(result.order, result.row);
     else
-      await notifyRole(
-        "ADMIN",
-        `Lump-sum order asked: ${client_name}`,
-        `${user.name} asks for a lump-sum order of ${inr(d.amount)}: ${d.description}`,
-        "warning",
-        null,
-        `lump-sum/${result.row.id}`,
-      ).catch(() => {});
+      await notifyApprovers({
+        kinds: ["LUMP_SUM"],
+        parties: [user.id, csm.id],
+        title: `Lump-sum order asked: ${client_name}`,
+        body: `${user.name} asks for a lump-sum order of ${inr(d.amount)}: ${d.description}`,
+        adminLink: `lump-sum/${result.row.id}`,
+        item: `lump_sum/${result.row.id}`,
+      }).catch(() => {});
     const out = await prisma.lumpSumRequest.findUniqueOrThrow({ where: { id: result.row.id }, include });
     return res.status(201).json(serializeDecimals({ request: out }));
   } catch (err) {
@@ -254,7 +256,7 @@ export const rejectLumpSum = async (req: Request, res: Response) => {
     const row = await prisma.lumpSumRequest.findUniqueOrThrow({ where: { id }, include });
     const told = new Set([row.csm_user_id, row.requested_by].filter((x): x is number => !!x));
     for (const uid of told)
-      await notifyUser(uid, `Lump-sum order refused: ${row.client_name}`, `The admin said: ${note}`, "warning", null, `lump-sum/${row.id}`).catch(() => {});
+      await notifyUser(uid, `Lump-sum order refused: ${row.client_name}`, `${deciderSays(user)} said: ${note}`, "warning", null, `lump-sum/${row.id}`).catch(() => {});
     return res.json(serializeDecimals({ request: row }));
   } catch (err) {
     return fail(res, err, "rejectLumpSum");

@@ -23,7 +23,7 @@ describe("name request messages", () => {
     expect(r.name).toBe("Lake View Colony");
     expect(await lastFor(admin.id)).toMatchObject({
       title: "New location request: Lake View Colony",
-      body: `${csm.name} asked to add the location "Lake View Colony" (Out of Base City, Medchal, Telangana). Approve or reject it in Master Library.`,
+      body: `${csm.name} asked to add the location "Lake View Colony" (Out of Base City, Medchal, Telangana). Approve or reject it in Approvals.`,
       link: `library/requests/${r.id}`,
     });
     expect((await as(admin).post(`/api/master-library/requests/${r.id}/approve`).send({})).status).toBe(200);

@@ -15,11 +15,12 @@ import { WA_TEMPLATES, cleanParam, firstName, renderPreview, type WaEvent } from
 
 type Db = Prisma.TransactionClient | typeof prisma;
 /** What a message is about. Jobs also name their order, for people who follow the order rather than the job. */
-type Ref = { type: "payment_request" | "work_job" | "order"; id: number; orderId?: number | null };
+type Ref = { type: "payment_request" | "work_job" | "order"; id: number; orderId?: number | null; /** Where the button leads instead, for an approver. */ link?: string };
 
 /** The "Open in app" button's ending: {APP_URL}/go/<this>. */
 export function linkFor(ref?: Ref): string | null {
   if (!ref) return null;
+  if (ref.link) return ref.link;
   if (ref.type === "payment_request") return `pr/${ref.id}`;
   if (ref.type === "order") return `order/${ref.id}`;
   return ref.orderId ? `job/${ref.id}/${ref.orderId}` : `job/${ref.id}`;

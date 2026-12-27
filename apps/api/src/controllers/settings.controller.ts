@@ -186,6 +186,29 @@ export const updatePaymentSettings = async (req: Request, res: Response) => {
   }
 };
 
+// GET /admin/approval-alerts: whether the Admins are alerted for what the Operations Head approves.
+export const getApprovalAlerts = async (_req: Request, res: Response) => {
+  try {
+    res.json({ admin_approval_alerts: await getSetting("admin_approval_alerts") });
+  } catch (error) {
+    console.error("getApprovalAlerts failed:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+// PUT /admin/approval-alerts: Admin only.
+export const updateApprovalAlerts = async (req: Request, res: Response) => {
+  try {
+    if (!(await setSetting("admin_approval_alerts", req.body?.admin_approval_alerts, req.user!.id))) {
+      return res.status(400).json({ message: "Say whether the alerts are on or off." });
+    }
+    res.json({ admin_approval_alerts: await getSetting("admin_approval_alerts") });
+  } catch (error) {
+    console.error("updateApprovalAlerts failed:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 // GET /admin/delay-limits — days per stage before the Delay report flags an order.
 export const getDelayLimits = async (_req: Request, res: Response) => {
   try {

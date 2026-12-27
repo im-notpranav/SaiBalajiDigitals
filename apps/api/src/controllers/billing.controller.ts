@@ -9,7 +9,9 @@ import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
 import { serializeDecimals } from "../utils/serialize";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyUser } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
+import { deciderSays } from "../utils/approval-kinds";
 
 /**
  * Accounts after the bills (role review phase 3, 2026-12-11):
@@ -82,13 +84,14 @@ export const requestCloseShort = async (req: Request, res: Response) => {
       });
     });
     const alternate = await prisma.user.findFirst({where:{id:{not:user.id},is_active:true,deleted_at:null,OR:[{role:"ADMIN"},{extra_roles:{has:"ADMIN"}}]},select:{id:true}});
-    await notifyRole(
-      "ADMIN",
-      `${alternate ? "Close short asked" : "Independent reviewer needed"}: ${order.order_no}`,
-      `${user.name} asks to close ${order.order_no} (${order.client_name}) with ${inr(f.short)} not received. Reason: ${parsed.data.reason}`,
-      "warning",
-      order.id,
-    ).catch(() => {});
+    await notifyApprovers({
+      kinds: ["CLOSE_SHORT"],
+      parties: [user.id],
+      title: `${alternate ? "Close short asked" : "Independent reviewer needed"}: ${order.order_no}`,
+      body: `${user.name} asks to close ${order.order_no} (${order.client_name}) with ${inr(f.short)} not received. Reason: ${parsed.data.reason}`,
+      orderId: order.id,
+      item: `close_short/${request.id}`,
+    }).catch(() => {});
     return res.status(201).json(serializeDecimals({ request }));
   } catch (err) {
     return fail(res, err, "requestCloseShort");
@@ -150,7 +153,7 @@ export const approveCloseRequest = async (req: Request, res: Response) => {
     });
     const told = new Set([decided.requested_by, order.created_by].filter((x): x is number => !!x));
     for (const uid of told)
-      await notifyUser(uid, `${order.order_no} closed short`, `The admin closed it; ${inr(short)} written off.`, "info", order.id).catch(() => {});
+      await notifyUser(uid, `${order.order_no} closed short`, `${deciderSays(user)} closed it; ${inr(short)} written off.`, "info", order.id).catch(() => {});
     return res.json(serializeDecimals({ request: decided }));
   } catch (err) {
     return fail(res, err, "approveCloseRequest");
@@ -177,7 +180,7 @@ export const rejectCloseRequest = async (req: Request, res: Response) => {
       return tx.closeRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     });
     if (decided.requested_by)
-      await notifyUser(decided.requested_by, `Close short refused: ${decided.order.order_no}`, `The admin said: ${note}`, "warning", decided.order_id).catch(() => {});
+      await notifyUser(decided.requested_by, `Close short refused: ${decided.order.order_no}`, `${deciderSays(user)} said: ${note}`, "warning", decided.order_id).catch(() => {});
     return res.json(serializeDecimals({ request: decided }));
   } catch (err) {
     return fail(res, err, "rejectCloseRequest");

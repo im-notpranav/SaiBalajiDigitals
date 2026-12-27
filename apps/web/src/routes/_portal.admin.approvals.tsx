@@ -77,7 +77,7 @@ function OversightInbox() {
   const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,
     queryFn:()=>apiFetch<{rows:Entry[];more:boolean}>(`/dashboard/oversight?section=${section}&page=${page}`)});
   return <div className="space-y-4">
-    <PageHeader title="Approval oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} />
+    <PageHeader title="Approval oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} actions={<Button asChild><Link to="/my-approvals">Open My Approvals</Link></Button>} />
     <div className="flex flex-wrap gap-2">{["waiting","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);setSection(k);}} className="capitalize">{k}</Button>)}</div>
     {q.isLoading && <LoadingState/>}
     {q.isError && <p role="alert">Unable to open the review. <button onClick={()=>q.refetch()}>Retry</button></p>}

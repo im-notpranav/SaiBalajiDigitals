@@ -13,6 +13,11 @@ export const SETTINGS = {
     default: 5_000,
     valid: (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 99_999_999,
   },
+  /**
+   * Whether the Admins are also alerted when a request the Operations Head approves comes in
+   * (owner, 2026-12-27). The Admins can open and decide those requests either way.
+   */
+  admin_approval_alerts: { default: true as boolean, valid: (v: unknown) => typeof v === "boolean" },
   /** The team's Google Sheet, shown in Work Allocation as Sheet View. Google Sheets links only. */
   allocation_sheet_url: {
     default: "https://docs.google.com/spreadsheets/d/11QfGW_viCceR_baPTm-wdy_CS1qGVJ63qkpDDFOEHV4/edit?usp=sharing",

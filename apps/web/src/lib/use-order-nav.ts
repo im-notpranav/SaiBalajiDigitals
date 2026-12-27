@@ -52,6 +52,17 @@ export function destinationFor(role: UserRole, link: string): string {
   const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
   const isAdminView = role === "ADMIN" || role === "OPERATIONS_HEAD";
 
+  // A request for someone who may approve it (owner, 2026-12-27): their own page. An Admin who is
+  // also an approver gets the Admin's screen for it.
+  if (kind === "approvals") {
+    if (role === "CLIENT") return roleHome[role];
+    if (role !== "ADMIN") return a && id(b) ? `/my-approvals?open=${a}/${b}` : "/my-approvals";
+    if ((a === "change" || a === "adjustment" || a === "line_remark") && id(b)) return `/admin/change-requests/${a}/${b}`;
+    if (a === "name") return `/admin/master-library?tab=requests${focus(b, "&")}`;
+    if (a === "payment" && id(b)) return `/admin/payments?open=${b}`;
+    const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums" }[a ?? ""];
+    return tab ? `/admin/approvals?tab=${tab}` : "/admin/approvals";
+  }
   // A CSM's request waiting for the admin: that request's compare page.
   if (
     kind === "review" &&
@@ -234,6 +245,7 @@ export function notificationLinkLabel(
     return href.includes("/change-requests") ? "Review request →" : "View order →";
   if (kind === "lump-sum") return "Open lump-sum →";
   if (kind === "holds") return "Open holds →";
+  if (kind === "approvals") return "Review request →";
   if (kind === "reviews")
     return href.includes("/change-requests") ? "Open requests →" : "View order →";
   if (kind === "rates")

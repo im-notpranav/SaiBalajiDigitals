@@ -19,6 +19,8 @@ import {
   masterKeys,
   rejectNameRequest,
   type Locality,
+  type MasterEntry,
+  type MasterEntryInput,
   type MasterKind,
   type NameRequest,
   type RequestStatus,
@@ -37,6 +39,16 @@ export const requestsQuery = {
   queryFn: () => fetchNameRequests(),
   staleTime: 15_000,
 };
+
+/** How a name is decided when it is not the Admin's own queue: an approver's page passes its own calls. */
+export interface NameDecider {
+  entries: (kind: MasterKind) => { queryKey: readonly unknown[]; queryFn: () => Promise<{ entries: MasterEntry[] }> };
+  approve: (id: number, data: MasterEntryInput) => Promise<{ existed?: boolean; name?: string }>;
+  reject: (id: number, reason: string) => Promise<unknown>;
+  /** Whether this person may set a line item's standard rate. */
+  rates: boolean;
+  onDone: () => void;
+}
 
 const STATUS_LABELS: Record<RequestStatus, string> = { PENDING: "Waiting", APPROVED: "Added", REJECTED: "Not added" };
 
@@ -169,15 +181,17 @@ function detailLine(d: Record<string, unknown> | null | undefined) {
     .join(" · ");
 }
 
-function ApproveDialog({
+export function ApproveDialog({
   request,
   onClose,
   onReject,
+  decider,
 }: {
   request: NameRequest | null;
   onClose: () => void;
   /** Turn it down instead: opens the reason box. */
   onReject: (r: NameRequest) => void;
+  decider?: NameDecider;
 }) {
   const qc = useQueryClient();
   const replace = useReplaceRequest();
@@ -202,25 +216,33 @@ function ApproveDialog({
   const shown = request ?? openedFor;
   const kind: MasterKind = shown?.kind ?? "CLIENT";
   // The list is usually cached already; it tells the admin when the name is in it.
-  const { data: list } = useQuery({ ...entriesQuery(kind), enabled: !!request });
+  const { data: list } = useQuery({ ...((decider?.entries(kind) ?? entriesQuery(kind)) as ReturnType<typeof entriesQuery>), enabled: !!request });
   const clean = cleanName(name);
   const existing = clean ? clashOf(list?.entries ?? [], clean) : undefined;
 
   const approve = useMutation({
-    mutationFn: () =>
-      approveNameRequest(shown!.id, {
+    mutationFn: async () => {
+      const data: MasterEntryInput = {
         name: clean,
         ...detailsBody(kind, details),
-        ...(kind === "MEDIA" ? mediaRates(details) : {}),
+        ...(kind === "MEDIA" && (decider?.rates ?? true) ? mediaRates(details) : {}),
         ...(kind === "CLIENT" ? { code: code.trim() || null } : {}),
         ...(kind === "LOCATION"
           ? { locality: locality || undefined, district: district.trim() || null }
           : {}),
-      }),
-    onSuccess: (res) => {
+      };
+      if (decider) {
+        const res = await decider.approve(shown!.id, data);
+        decider.onDone();
+        return { existed: !!res.existed, name: res.name ?? clean };
+      }
+      const res = await approveNameRequest(shown!.id, { ...data });
       replace(res.request);
       qc.invalidateQueries({ queryKey: masterKeys.entries(res.request.kind) });
-      toast.success(res.existed ? `"${res.entry.name}" was already in the list` : `"${res.entry.name}" added`, {
+      return { existed: res.existed, name: res.entry.name };
+    },
+    onSuccess: (res) => {
+      toast.success(res.existed ? `"${res.name}" was already in the list` : `"${res.name}" added`, {
         description: "The person who asked has been told.",
       });
       onClose();
@@ -294,7 +316,7 @@ function ApproveDialog({
               </div>
             </div>
           )}
-          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" rates required={kind !== "MEDIA"} />}
+          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" rates={decider?.rates ?? true} required={kind !== "MEDIA"} />}
           {locationGaps.length > 0 && <p className="text-xs text-muted-foreground">Still needed: {locationGaps.join(", ")}.</p>}
           {!existing && kind === "CLIENT" && clientMissing(details).length > 0 && (
             <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
@@ -316,7 +338,7 @@ function ApproveDialog({
   );
 }
 
-function RejectDialog({ request, onClose }: { request: NameRequest | null; onClose: () => void }) {
+export function RejectDialog({ request, onClose, decider }: { request: NameRequest | null; onClose: () => void; decider?: NameDecider }) {
   const replace = useReplaceRequest();
   const [reason, setReason] = useState("");
   const [openedFor, setOpenedFor] = useState<NameRequest | null>(null);
@@ -329,9 +351,13 @@ function RejectDialog({ request, onClose }: { request: NameRequest | null; onClo
   const shown = request ?? openedFor;
 
   const reject = useMutation({
-    mutationFn: () => rejectNameRequest(shown!.id, reason.trim()),
-    onSuccess: (res) => {
-      replace(res.request);
+    mutationFn: async () => {
+      if (decider) {
+        await decider.reject(shown!.id, reason.trim());
+        decider.onDone();
+      } else replace((await rejectNameRequest(shown!.id, reason.trim())).request);
+    },
+    onSuccess: () => {
       toast.success("Request rejected", { description: "The person who asked has been told why." });
       onClose();
     },
@@ -349,7 +375,7 @@ function RejectDialog({ request, onClose }: { request: NameRequest | null; onClo
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (reason.trim()) reject.mutate();
+            if (reason.trim().length >= 3) reject.mutate();
           }}
         >
           <div className="grid gap-2">
@@ -363,11 +389,11 @@ function RejectDialog({ request, onClose }: { request: NameRequest | null; onClo
               rows={3}
               autoFocus
             />
-            <div><LibrarySearch size="sm" /></div>
+            {!decider && <div><LibrarySearch size="sm" /></div>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={reject.isPending}>Cancel</Button>
-            <Button type="submit" variant="destructive" disabled={!reason.trim() || reject.isPending}>
+            <Button type="submit" variant="destructive" disabled={reason.trim().length < 3 || reject.isPending}>
               {reject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Reject
             </Button>

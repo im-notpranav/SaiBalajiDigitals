@@ -18,6 +18,7 @@ import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
+import { ApprovalAlertsCard } from "@/components/approvals/ApprovalAlertsCard";
 import { QuotationTextCard } from "@/components/quotation/Quotations";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
@@ -81,6 +82,7 @@ function SettingsPage() {
       <PageHeader title="System Configuration" description="Order numbers and reference data." crumbs={[{ label: "Setup" }, { label: "Settings" }]} />
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <ApprovalAlertsCard />
         <div className="surface-panel p-4">
           <h3 className="mb-4 text-sm font-semibold">Order Number Sequence</h3>
           <div className="grid gap-3">

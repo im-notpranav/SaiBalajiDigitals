@@ -2,7 +2,9 @@ import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { withRole } from "../utils/roles";
 import { checkMasterNames, groupMissingNames, loadAllMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyUser } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
+import { kindOfRemark } from "../utils/approval-kinds";
 import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../utils/order-sequence";
 import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../utils/order-template";
 import { blockedClients } from "../utils/upload-problems";
@@ -163,7 +165,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     const back = new Map<string, string>();
     const created = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const saved: { id: number; order_no: string; client_name: string; created_by: number; remarks: number }[] = [];
+      const saved: { id: number; order_no: string; client_name: string; created_by: number; remarks: string[] }[] = [];
       for (const [i, o] of parsed.data.orders.entries()) {
         const ownerId = isAdmin ? o.csm_user_id! : user.id;
         const date = new Date(`${o.date}T00:00:00.000Z`);
@@ -224,7 +226,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
             new_data: { order_no: order.order_no, client_name: o.client_name, source: "bulk upload", csm_user_id: ownerId },
           },
         });
-        saved.push({ id: order.id, order_no: order.order_no, client_name: o.client_name, created_by: ownerId, remarks: o.stores.flatMap((s) => s.items).filter((i) => i.remarks).length });
+        saved.push({ id: order.id, order_no: order.order_no, client_name: o.client_name, created_by: ownerId, remarks: o.stores.flatMap((s) => s.items).flatMap((i) => (i.remarks ? [String(i.remarks)] : [])) });
       }
       return saved;
     }, { timeout: 120000 });
@@ -238,8 +240,16 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
       await settleOthers(o.id, { id: user.id, name: owners.get(user.id) ?? user.username });
       await notifyNewMachineWork(o.id);
-      if (!isAdmin && o.remarks > 0) {
-        await notifyRole("ADMIN", `Loss remark proposed on ${o.order_no}`, `${user.name} marked ${o.remarks} line${o.remarks === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${o.remarks === 1 ? "it" : "them"} off.`, "warning", o.id, `review/order/${o.id}`);
+      const marked = o.remarks.length;
+      if (!isAdmin && marked > 0) {
+        await notifyApprovers({
+          kinds: [...new Set(o.remarks.map(kindOfRemark))],
+          parties: [user.id],
+          title: `Loss remark proposed on ${o.order_no}`,
+          body: `${user.name} marked ${marked} line${marked === 1 ? "" : "s"} in an uploaded sheet. Review and confirm to write ${marked === 1 ? "it" : "them"} off.`,
+          orderId: o.id,
+          adminLink: `review/order/${o.id}`,
+        });
       }
       if (o.created_by !== user.id) {
         await notifyUser(o.created_by, `New order ${o.order_no} for you`, `Client: ${o.client_name}. Uploaded by ${user.username}.`, "info", o.id).catch(() => {});

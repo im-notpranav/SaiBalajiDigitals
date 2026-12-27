@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth-store";
 import { downloadMasterExport, downloadMasterTemplate } from "@/api/masterLibrary";
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
+import { PermissionTab } from "@/components/master-library/PermissionTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
 import { ImportDialog } from "@/components/master-library/ImportDialog";
 import { useSavedFix } from "@/components/uploads/useSheetFix";
@@ -19,7 +20,7 @@ import { BanksPanel } from "@/components/payments/Banks";
 import { banksQuery } from "@/api/banks";
 import { CountBubble } from "@/components/master-library/shared";
 
-const TABS = ["clients", "media", "locations", "machines", "banks", "requests", "duplicates"] as const;
+const TABS = ["clients", "media", "locations", "machines", "banks", "requests", "duplicates", "permission"] as const;
 type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
@@ -121,6 +122,7 @@ function Library() {
             <CountBubble n={requests?.pending ?? 0} />
           </TabsTrigger>
           <TabsTrigger value="duplicates">Duplicates</TabsTrigger>
+          <TabsTrigger value="permission">Permission</TabsTrigger>
         </TabsList>
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
@@ -131,6 +133,7 @@ function Library() {
         <TabsContent value="banks"><BanksPanel admin /></TabsContent>
         <TabsContent value="requests"><RequestsTab /></TabsContent>
         <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
+        <TabsContent value="permission"><PermissionTab canEdit={superAdmin} /></TabsContent>
       </Tabs>
 
       <ImportDialog open={importing} saved={savedFix} onClose={() => setImporting(false)} />

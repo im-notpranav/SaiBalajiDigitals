@@ -14,7 +14,9 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { notifyRole, notifyUser } from "../services/notifications.service";
+import { notifyUser } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
+import { deciderSays } from "./approval-kinds";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -93,20 +95,21 @@ export const cardLink = (clientName: string) => `rates/card/${encodeURIComponent
  */
 export async function noticeCardWaiting(
   client: { id: number; name: string },
-  by: { name: string },
+  by: { id: number; name: string },
   wasWaiting: boolean,
   what?: string,
 ) {
   if (wasWaiting) return;
   const replacing = await hasLiveCard(prisma, client.id);
-  await notifyRole(
-    "ADMIN",
-    replacing ? `New rate card to approve: ${client.name}` : `Rate card to approve: ${client.name}`,
-    what ?? `${by.name} is making ${client.name}'s rate card. Approve it once, as one card.`,
-    "info",
-    null,
-    waitingLink(client.name),
-  ).catch(() => {});
+  await notifyApprovers({
+    kinds: ["RATE_CARD"],
+    parties: [by.id],
+    title: replacing ? `New rate card to approve: ${client.name}` : `Rate card to approve: ${client.name}`,
+    body: what ?? `${by.name} is making ${client.name}'s rate card. Approve it once, as one card.`,
+    tone: "info",
+    adminLink: waitingLink(client.name),
+    item: `rate_card/${client.id}`,
+  }).catch(() => {});
 }
 
 /** Rates waiting for a client right now. */
@@ -258,7 +261,7 @@ export class CardError extends Error {
  */
 export async function approveClientCard(
   clientId: number,
-  admin: { id: number; name: string },
+  admin: { id: number; name: string; acting_role?: string },
   opts: { leaveOut?: number[]; rates?: { id: number; rate: number }[]; note?: string | null } = {},
 ) {
   const leaveOut = new Set(opts.leaveOut ?? []);
@@ -308,7 +311,7 @@ export async function approveClientCard(
           status: "REJECTED",
           decided_by: admin.id,
           decided_at: now,
-          decision_note: opts.note || "Left out by the admin.",
+          decision_note: opts.note || `Left out by ${deciderSays(admin, false)}.`,
         },
       });
     }
@@ -329,7 +332,7 @@ export async function approveClientCard(
     if (uid === admin.id) continue;
     const extra = [
       result.left_out ? `${result.left_out} left out` : "",
-      result.changed ? `${result.changed} changed by the admin` : "",
+      result.changed ? `${result.changed} changed by ${deciderSays(admin, false)}` : "",
     ]
       .filter(Boolean)
       .join(", ");
@@ -346,7 +349,7 @@ export async function approveClientCard(
 }
 
 /** Rejects everything waiting for one client. A note is required. */
-export async function rejectClientCard(clientId: number, admin: { id: number }, note: string) {
+export async function rejectClientCard(clientId: number, admin: { id: number; name: string; acting_role?: string }, note: string) {
   const waiting = await prisma.rateCard.findMany({
     where: { client_id: clientId, status: "PENDING" },
     select: { created_by: true },
@@ -367,7 +370,7 @@ export async function rejectClientCard(clientId: number, admin: { id: number }, 
     await notifyUser(
       uid,
       `Rate card rejected: ${client?.name ?? "client"}`,
-      `The admin said: ${note}`,
+      `${deciderSays(admin)} said: ${note}`,
       "warning",
       null,
       client ? cardLink(client.name) : "rates/card",

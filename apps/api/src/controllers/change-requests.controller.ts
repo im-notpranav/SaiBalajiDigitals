@@ -2,7 +2,9 @@ import { delegated } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { notifyUser, sentence } from "../services/notifications.service";
+import { notifyApprovers } from "../services/approval-alerts";
+import { kindOfChange } from "../utils/approval-kinds";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
@@ -180,7 +182,7 @@ async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
   if (checked.missing.length) throw new HttpError(400, "Some names are not in the Master Library.", missingNamesBody(checked.missing));
 }
 
-const requestInclude = {
+export const requestInclude = {
   requester: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
   order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true, status: true } },
@@ -242,7 +244,15 @@ export const createChangeRequest = async (req: Request, res: Response) => {
       },
       include: requestInclude,
     });
-    await notifyRole("ADMIN", `${KIND_LABEL[input.kind]} requested: ${order.order_no}`, `${user.name} sent a request on ${order.order_no}. Reason: ${sentence(input.reason.slice(0, 140))} Approve or reject it in Change Requests.`, "warning", order.id, `review/change/${created.id}`).catch(() => {});
+    await notifyApprovers({
+      kinds: [kindOfChange(input.kind)],
+      parties: [user.id],
+      title: `${KIND_LABEL[input.kind]} requested: ${order.order_no}`,
+      body: `${user.name} sent a request on ${order.order_no}. Reason: ${sentence(input.reason.slice(0, 140))} Approve or reject it in Approvals.`,
+      orderId: order.id,
+      adminLink: `review/change/${created.id}`,
+      item: `change/${created.id}`,
+    }).catch(() => {});
     return res.status(201).json({ request: serializeDecimals(created) });
   } catch (err) {
     return fail(res, err, "createChangeRequest");
@@ -320,16 +330,16 @@ function remarkLabel(r: string) {
 const sNo = (n: number) => `S${String(n).padStart(2, "0")}`;
 
 const queueOrderSel = { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true } };
-const adjustmentInclude = {
+export const adjustmentInclude = {
   order: queueOrderSel,
   orderStore: { select: { s_no: true, store_name: true } },
   requester: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
 } as const;
-const lineRemarkInclude = { order: queueOrderSel, remarksSetter: { select: { id: true, name: true } }, orderStore: { select: { s_no: true, store_name: true } } } as const;
+export const lineRemarkInclude = { order: queueOrderSel, remarksSetter: { select: { id: true, name: true } }, orderStore: { select: { s_no: true, store_name: true } } } as const;
 
 /** One queue row, whatever its source. The compare page reads payload and the line it concerns. */
-const changeRow = (c: any) => ({
+export const changeRow = (c: any) => ({
   source: "change" as "change" | "adjustment" | "line_remark",
   id: c.id as number,
   kind: c.kind as string,
@@ -350,7 +360,7 @@ const changeRow = (c: any) => ({
   decided_at: c.decided_at as Date | null,
 });
 
-const adjustmentRow = (a: any) => ({
+export const adjustmentRow = (a: any) => ({
   ...changeRow({ ...a, kind: a.type, status: a.status === "Requested" ? "PENDING" : String(a.status).toUpperCase(), payload: null }),
   source: "adjustment" as const,
   label: a.type === "ExtraAmount" ? "Extra Amount" : "Less Amount",
@@ -359,11 +369,12 @@ const adjustmentRow = (a: any) => ({
   store_id: a.order_store_id as number,
 });
 
-const lineRemarkRow = (i: any) => ({
+/** `figures` false leaves the line's amount out, for an approver who sees no money. */
+export const lineRemarkRow = (i: any, figures = true) => ({
   ...changeRow({ id: i.id, kind: i.remarks, status: i.remarks_confirmed ? "APPROVED" : "PENDING", order: i.order, reason: i.remarks_other_text ?? "", requester: i.remarksSetter }),
   source: "line_remark" as const,
   label: remarkLabel(i.remarks),
-  summary: `${sNo(i.orderStore.s_no)} line ${i.s_no} (${i.media}, ${money(num(i.amount))}): ${remarkLabel(i.remarks)}${i.adjustment_amount ? ` ${money(num(i.adjustment_amount))}` : ""}`,
+  summary: `${sNo(i.orderStore.s_no)} line ${i.s_no} (${i.media}${figures ? `, ${money(num(i.amount))}` : ""}): ${remarkLabel(i.remarks)}${figures && i.adjustment_amount ? ` ${money(num(i.adjustment_amount))}` : ""}`,
   amount: i.adjustment_amount != null ? num(i.adjustment_amount) : null,
   store_id: i.order_store_id as number,
   item_id: i.id as number,
@@ -403,7 +414,7 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
           }),
     ]);
 
-    const rows = [...changes.map(changeRow), ...adjustments.map(adjustmentRow), ...(lines as any[]).map(lineRemarkRow)].sort(
+    const rows = [...changes.map(changeRow), ...adjustments.map(adjustmentRow), ...(lines as any[]).map((i) => lineRemarkRow(i))].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
     );
 
