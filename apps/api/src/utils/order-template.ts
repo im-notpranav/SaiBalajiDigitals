@@ -115,7 +115,7 @@ const iso = (y: number, m: number, d: number) => {
  * time zone: the file's dates are midnight in India, and turning them into a JS Date first would
  * move them a day back on a UTC server. Typed dates are read day first.
  */
-function dayOf(raw: unknown): string | null {
+export function dayOf(raw: unknown): string | null {
   if (typeof raw === "number") {
     const parts = xlsx.SSF.parse_date_code(raw);
     return parts ? iso(parts.y, parts.m, parts.d) : null;
@@ -321,12 +321,14 @@ const TEMPLATE_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason"];
 
 const xmlText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-interface ListCheck {
+export interface ListCheck {
   /** Cells the drop-down covers, e.g. C2:C1001. */
   sqref: string;
   /** The list, e.g. Lists!$A$2:$A$40. */
   source: string;
   what: string;
+  /** Said when the typed name is not in the list; without it, the Master Library message. */
+  error?: string;
 }
 
 /**
@@ -346,7 +348,7 @@ export function withListChecks(book: Buffer, sheetPath: string, checks: ListChec
       (c) =>
         `<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1"` +
         ` errorTitle="${xmlText(`Not in the ${c.what} list`)}"` +
-        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload keeps ${keeps} as a draft until the admin adds it.`)}"` +
+        ` error="${xmlText(c.error ?? `This ${c.what} is not in the Master Library. Keep it only if it is right: the upload keeps ${keeps} as a draft until the admin adds it.`)}"` +
         ` sqref="${c.sqref}"><formula1>${c.source}</formula1></dataValidation>`,
     )
     .join("");

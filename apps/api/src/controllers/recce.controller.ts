@@ -38,6 +38,8 @@ import { AddressLookupOff, findAddress, placeDetails, searchPlaces } from "../se
 import { contentDisposition } from "../utils/payment-files";
 import { readShareToken, shareToken } from "../utils/recce-share";
 import { APP_URL } from "../utils/config";
+import { dayKey, parseDay, todayIST } from "../utils/work-allocation";
+import { isLink } from "../utils/links";
 
 /** Drafts one paster may have open at a time. */
 const MAX_DRAFTS = 10;
@@ -55,7 +57,7 @@ const serverError = (res: Response, where: string, err: unknown) => {
 
 const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
-  assigner: { select: { name: true } },
+  assigner: { select: { id: true, name: true, phone: true } },
   client: { select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true, phone: true } } } },
   lead: { select: { id: true, lead_no: true, csm: { select: { id: true, name: true } } } },
   order: { select: { id: true, order_no: true } },
@@ -65,6 +67,32 @@ const DETAIL = {
 } satisfies Prisma.RecceInclude;
 
 type Detail = Prisma.RecceGetPayload<{ include: typeof DETAIL }>;
+
+const GIVEN_FIELDS = ["store_name", "area_name", "address", "manager_name", "manager_phone"] as const;
+type Given = Partial<Record<(typeof GIVEN_FIELDS)[number], string | null>>;
+const GIVEN_LABEL: Record<(typeof GIVEN_FIELDS)[number], string> = {
+  store_name: "Store",
+  area_name: "Area",
+  address: "Address",
+  manager_name: "Manager",
+  manager_phone: "Phone",
+};
+const givenOf = (r: { given: Prisma.JsonValue }): Given | null =>
+  r.given && typeof r.given === "object" && !Array.isArray(r.given) ? (r.given as Given) : null;
+
+/** What the paster corrected in the details the office gave (owner, 2026-12-27). */
+function corrections(r: { given: Prisma.JsonValue } & Record<(typeof GIVEN_FIELDS)[number], string | null>) {
+  const given = givenOf(r);
+  if (!given) return [];
+  return GIVEN_FIELDS.flatMap((f) => {
+    if (!(f in given)) return [];
+    const from = given[f] ?? "";
+    const to = r[f] ?? "";
+    // The address found on the spot fills an empty one or a map link: nothing was wrong there.
+    if (from === to || (f === "address" && (!from || isLink(from)))) return [];
+    return [{ field: f, label: GIVEN_LABEL[f], from, to }];
+  });
+}
 
 /** True when the area is not (yet) in the Locations list orders pick from. */
 async function areaIsNew(name: string): Promise<boolean> {
@@ -127,6 +155,11 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     creator: { id: r.creator.id, name: r.creator.name },
     /** The CSM or Admin who gave it out; null when the paster started it. */
     assigned_by: r.assigner?.name ?? null,
+    /** For the paster to call when the store's manager does not answer. */
+    assigned_by_phone: r.assigner?.phone ?? null,
+    due_date: r.due_date ? dayKey(r.due_date) : null,
+    planned_media: r.planned_media,
+    changes: corrections(r),
     created_at: r.created_at,
     submitted_at: r.submitted_at,
     purged_at: r.purged_at,
@@ -306,11 +339,13 @@ export async function listRecces(req: Request, res: Response) {
       prisma.recce.count({ where }),
       prisma.recce.findMany({
         where,
-        orderBy: [{ submitted_at: { sort: "desc", nulls: "first" } }, { updated_at: "desc" }],
+        // Unsubmitted ones first, by the day they are wanted.
+        orderBy: [{ submitted_at: { sort: "desc", nulls: "first" } }, { due_date: { sort: "asc", nulls: "last" } }, { updated_at: "desc" }],
         skip: (q.page - 1) * q.page_size,
         take: q.page_size,
         include: {
           creator: { select: { id: true, name: true } },
+          assigner: { select: { name: true, phone: true } },
           client: { select: { short_name: true } },
           order: { select: { id: true, order_no: true } },
           works: { select: { width_in: true, height_in: true, qty: true } },
@@ -338,6 +373,11 @@ export async function listRecces(req: Request, res: Response) {
         lng: r.lng,
         notes: r.notes,
         creator: r.creator,
+        assigned_by: r.assigner?.name ?? null,
+        assigned_by_phone: r.assigner?.phone ?? null,
+        due_date: r.due_date ? dayKey(r.due_date) : null,
+        planned_media: r.planned_media,
+        changes: corrections(r),
         order: r.order,
         created_at: r.created_at,
         updated_at: r.updated_at,
@@ -417,7 +457,8 @@ async function applyHeader(body: unknown, res: Response): Promise<Prisma.RecceUn
 
 export async function createRecce(req: Request, res: Response) {
   try {
-    const drafts = await prisma.recce.count({ where: { created_by: req.user!.id, status: "DRAFT" } });
+    // Those the office gave do not count, or a full task list would stop the paster's own.
+    const drafts = await prisma.recce.count({ where: { created_by: req.user!.id, status: "DRAFT", assigned_by: null } });
     if (drafts >= MAX_DRAFTS) return fail(res, 409, `You already have ${drafts} unfinished Recces. Submit or delete one first.`);
     const data = await applyHeader(req.body, res);
     if (!data) return;
@@ -434,8 +475,8 @@ export async function updateRecce(req: Request, res: Response) {
     if (!r) return;
     const data = await applyHeader(req.body, res);
     if (!data) return;
-    // A lead's Recce keeps the company it was given out for.
-    if (r.lead_id) {
+    // A Recce from the office keeps its client, and a lead's its company.
+    if (r.lead_id || (r.assigned_by && r.client_id)) {
       delete data.client_id;
       delete data.client_name;
     }
@@ -887,10 +928,24 @@ export async function updateRecceSettings(req: Request, res: Response) {
 
 /* ------------------------------------------------------------------ tasks from Excel */
 
-export function tasksTemplateFile(_req: Request, res: Response) {
-  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  res.setHeader("Content-Disposition", contentDisposition("Recce tasks template.xlsx", true));
-  res.send(tasksTemplate());
+/** GET /api/recces/tasks-template?client_id= : the sheet for one client, its name filled in. */
+export async function tasksTemplateFile(req: Request, res: Response) {
+  const clientId = idOf(req.query.client_id);
+  if (!clientId) return fail(res, 400, "Pick the client first.");
+  try {
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: clientId }, quotableClients(actor(req))] }, select: { name: true, short_name: true } });
+    if (!client) return fail(res, 404, "Pick a client you look after.");
+    const [areas, media, people] = await Promise.all([activeAreas(), activeMedia(), surveyors()]);
+    // Two people of one name are listed by username, which the upload also matches.
+    const same = new Map<string, number>();
+    for (const p of people) same.set(lowerKey(p.name), (same.get(lowerKey(p.name)) ?? 0) + 1);
+    const label = clientLabel(client.name, client.short_name).replace(/[^A-Za-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", contentDisposition(`Recce List ${label}`.trim() + ".xlsx", true));
+    res.send(tasksTemplate({ client: client.name, areas: areas.map((a) => a.name), media, people: people.map((p) => (same.get(lowerKey(p.name)) === 1 ? p.name : p.username)) }));
+  } catch (err) {
+    serverError(res, "tasks template", err);
+  }
 }
 
 /** Those a recce can be given to: active Pasters and Helpers (a Helper since 2026-12-20). */
@@ -907,10 +962,11 @@ export const findArea = (areas: { name: string }[], name: string) =>
 /** What the upload screen picks from: the CSM's clients A to Z, the areas and the people. */
 export async function taskOptions(req: Request, res: Response) {
   try {
-    const [clients, areas, people] = await Promise.all([
+    const [clients, areas, people, media] = await Promise.all([
       prisma.client.findMany({ where: quotableClients(actor(req)), select: { id: true, name: true, short_name: true } }),
       activeAreas(),
       surveyors(),
+      activeMedia(),
     ]);
     res.json({
       clients: clients
@@ -918,6 +974,7 @@ export async function taskOptions(req: Request, res: Response) {
         .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true })),
       areas: areas.map((a) => a.name),
       people: people.map((p) => ({ id: p.id, name: p.name, username: p.username })),
+      media,
     });
   } catch (err) {
     serverError(res, "task options", err);
@@ -941,7 +998,7 @@ export async function previewTasks(req: Request, res: Response) {
     if (problem) return fail(res, 400, problem);
     const other = rows.find((r) => r.client && ![client.name, client.short_name ?? ""].some((n) => n && lowerKey(n) === lowerKey(r.client)));
     if (other) return fail(res, 400, `Row ${other.row} is for "${other.client}", not the client you picked. Upload one client at a time.`);
-    const [areas, people] = await Promise.all([activeAreas(), surveyors()]);
+    const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia()]);
     res.json({
       rows: rows.map(({ client: _client, paster, ...r }) => {
         const p = paster.toUpperCase();
@@ -950,6 +1007,7 @@ export async function previewTasks(req: Request, res: Response) {
         return {
           ...r,
           area_name: findArea(areas, r.area_name)?.name ?? r.area_name,
+          planned_media: [...new Set(r.planned_media.map((m) => findName(media, m) ?? m))],
           /** As written in the sheet, shown when nobody (or more than one person) matches it. */
           paster,
           paster_id: paster && named.length === 1 ? named[0].id : null,
@@ -961,23 +1019,74 @@ export async function previewTasks(req: Request, res: Response) {
   }
 }
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const taskBody = z.object({
+  store_name: z.string().trim().max(120),
+  area_name: z.string().trim().max(80),
+  address: optText(300),
+  manager_name: optText(80),
+  manager_phone: optText(20),
+  paster_id: z.number().int().positive().nullable(),
+  notes: optText(1000),
+  /** The day to do it by, as YYYY-MM-DD. */
+  due_date: optText(40),
+  /** Media names to measure. */
+  planned_media: z.array(z.string().trim().min(1).max(200)).max(MAX_WORKS).default([]),
+});
+type TaskInput = z.infer<typeof taskBody>;
+
 const assignBody = z.object({
   client_id: z.number().int().positive(),
   rows: z
-    .array(
-      z.object({
-        store_name: z.string().trim().max(120),
-        area_name: z.string().trim().max(80),
-        address: optText(300),
-        manager_name: optText(80),
-        manager_phone: optText(20),
-        paster_id: z.number().int().positive().nullable(),
-        notes: optText(1000),
-      }),
-    )
+    .array(taskBody)
     .min(1, "There are no rows to assign.")
     .max(MAX_TASK_ROWS, `Assign at most ${MAX_TASK_ROWS} rows at a time.`),
 });
+
+const activeMedia = async () =>
+  (await prisma.media.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } })).map((m) => m.name);
+const findName = (names: string[], name: string) =>
+  names.find((n) => lowerKey(n) === lowerKey(name)) ?? names.find((n) => nameKey(n) === nameKey(name));
+
+/** A real day written as YYYY-MM-DD. */
+const isDay = (v: string) => DAY_RE.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
+
+/**
+ * Checks rows before they are given out or changed, against the lists as they stand now.
+ * `kept` is the date and the media a Recce already has: those may stay though the day has passed
+ * or the media was archived.
+ */
+async function checkTasks(rows: TaskInput[], kept?: { due_date: string | null; planned_media: string[] }) {
+  const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia()]);
+  const known = [...media, ...(kept?.planned_media ?? [])];
+  const today = todayIST();
+  /** `row` counts from 0, as the rows were sent. */
+  const problems: { row: number; field: string; message: string }[] = [];
+  const made = rows.map((r, row) => {
+    const area = r.area_name ? findArea(areas, r.area_name) : undefined;
+    const person = people.find((p) => p.id === r.paster_id);
+    if (!r.store_name) problems.push({ row, field: "store_name", message: "Enter the store name." });
+    if (!area) problems.push({ row, field: "area_name", message: r.area_name ? `"${r.area_name}" is not in Locations.` : "Pick the area." });
+    if (r.manager_phone && !PHONE_RE.test(r.manager_phone)) problems.push({ row, field: "manager_phone", message: "Enter a valid phone number." });
+    if (r.due_date && r.due_date !== kept?.due_date) {
+      if (!isDay(r.due_date)) problems.push({ row, field: "due_date", message: `"${r.due_date}" is not a date.` });
+      else if (r.due_date < today) problems.push({ row, field: "due_date", message: "The Recce date has passed." });
+    }
+    const names = r.planned_media.map((m) => ({ typed: m, name: findName(known, m) }));
+    const unknown = names.find((n) => !n.name);
+    if (unknown) problems.push({ row, field: "planned_media", message: `"${unknown.typed}" is not in the media list.` });
+    if (!person) problems.push({ row, field: "paster_id", message: "Pick an active Paster or Helper." });
+    const given = {
+      store_name: r.store_name,
+      area_name: area?.name ?? "",
+      address: r.address,
+      manager_name: r.manager_name,
+      manager_phone: r.manager_phone,
+    };
+    return { given, notes: r.notes, due_date: r.due_date, planned_media: [...new Set(names.flatMap((n) => (n.name ? [n.name] : [])))], person };
+  });
+  return { made, problems };
+}
 
 /**
  * Gives the corrected rows out (owner, 2026-12-25). Every row must be right before any is made.
@@ -989,23 +1098,9 @@ export async function assignTasks(req: Request, res: Response) {
   if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the rows.");
   const { client_id, rows } = parsed.data;
   try {
-    const [client, areas, people] = await Promise.all([
-      prisma.client.findFirst({ where: { AND: [{ id: client_id }, quotableClients(actor(req))] }, select: { id: true, name: true, short_name: true } }),
-      activeAreas(),
-      surveyors(),
-    ]);
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: client_id }, quotableClients(actor(req))] }, select: { id: true, name: true, short_name: true } });
     if (!client) return fail(res, 400, "Pick a client you look after.");
-    /** `row` counts from 0, as the rows were sent. */
-    const problems: { row: number; field: string; message: string }[] = [];
-    const made = rows.map((r, row) => {
-      const area = r.area_name ? findArea(areas, r.area_name) : undefined;
-      const person = people.find((p) => p.id === r.paster_id);
-      if (!r.store_name) problems.push({ row, field: "store_name", message: "Enter the store name." });
-      if (!area) problems.push({ row, field: "area_name", message: r.area_name ? `"${r.area_name}" is not in Locations.` : "Pick the area." });
-      if (r.manager_phone && !PHONE_RE.test(r.manager_phone)) problems.push({ row, field: "manager_phone", message: "Enter a valid phone number." });
-      if (!person) problems.push({ row, field: "paster_id", message: "Pick an active Paster or Helper." });
-      return { r, area: area?.name ?? "", person };
-    });
+    const { made, problems } = await checkTasks(rows);
     if (problems.length) return res.status(400).json({ message: `Row ${problems[0].row + 1}: ${problems[0].message}`, problems });
     const ids = await prisma.$transaction(
       made.map((m) =>
@@ -1015,12 +1110,11 @@ export async function assignTasks(req: Request, res: Response) {
             assigned_by: req.user!.id,
             client_id: client.id,
             client_name: client.name,
-            store_name: m.r.store_name,
-            area_name: m.area,
-            address: m.r.address,
-            manager_name: m.r.manager_name,
-            manager_phone: m.r.manager_phone,
-            notes: m.r.notes,
+            ...m.given,
+            given: m.given,
+            notes: m.notes,
+            due_date: m.due_date ? parseDay(m.due_date) : null,
+            planned_media: m.planned_media,
           },
           select: { id: true },
         }),
@@ -1029,7 +1123,7 @@ export async function assignTasks(req: Request, res: Response) {
     const label = clientLabel(client.name, client.short_name);
     await Promise.all(
       made.map((m, i) =>
-        notifyUser(m.person!.id, "New Recce to do", `${m.r.store_name}, ${m.area} for ${label}.`, "info", null, `/field/recce/${ids[i].id}`).catch(() => undefined),
+        notifyUser(m.person!.id, "New Recce to do", newTask(m.given, label, m.due_date), "info", null, `/field/recce/${ids[i].id}`).catch(() => undefined),
       ),
     );
     const perPerson = new Map<number, { name: string; count: number }>();
@@ -1037,5 +1131,113 @@ export async function assignTasks(req: Request, res: Response) {
     res.status(201).json({ created: made.length, pasters: [...perPerson.values()] });
   } catch (err) {
     serverError(res, "assign tasks", err);
+  }
+}
+
+const dayText = (day: string) => day.split("-").reverse().join("/");
+const newTask = (g: { store_name: string; area_name: string }, client: string, due: string | null) =>
+  `${g.store_name}, ${g.area_name} for ${client}.${due ? ` Do it by ${dayText(due)}.` : ""}`;
+
+/** An unsubmitted Recce the office gave out, if this person may change it: a CSM their own, the Admin any. */
+async function givenDraft(req: Request, res: Response): Promise<Detail | null> {
+  const id = idOf(req.params.id);
+  if (!id) return void fail(res, 400, "Invalid recce."), null;
+  const r = await prisma.recce.findUnique({ where: { id }, include: DETAIL });
+  const may = r?.assigned_by && (req.user!.role === "ADMIN" || r.assigned_by === req.user!.id);
+  if (!r || !may) return void fail(res, 404, "Recce not found."), null;
+  if (r.status !== "DRAFT") return void fail(res, 409, "This Recce is already submitted and can no longer be changed."), null;
+  return r;
+}
+
+/**
+ * Corrects a Recce given out, or gives it to someone else, until it is submitted (owner,
+ * 2026-12-27). Photos and works already added stay with it. Those it concerns are told.
+ */
+export async function changeTask(req: Request, res: Response) {
+  const parsed = taskBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Check the details.");
+  try {
+    const r = await givenDraft(req, res);
+    if (!r) return;
+    const due = r.due_date ? dayKey(r.due_date) : null;
+    const { made, problems } = await checkTasks([parsed.data], { due_date: due, planned_media: r.planned_media });
+    if (problems.length) return res.status(400).json({ message: problems[0].message, problems });
+    const m = made[0];
+    // What the office changes now is what it gives; the paster's other corrections stay marked.
+    const given: Given = { ...givenOf(r) };
+    let changed = false;
+    for (const f of GIVEN_FIELDS) {
+      if ((m.given[f] ?? "") === (r[f] ?? "")) continue;
+      Object.assign(given, { [f]: m.given[f] });
+      changed = true;
+    }
+    changed ||= m.notes !== r.notes || m.due_date !== due || m.planned_media.join("\n") !== r.planned_media.join("\n");
+    const moved = m.person!.id !== r.created_by;
+    if (changed || moved) {
+      const done = await prisma.recce.updateMany({
+        where: { id: r.id, status: "DRAFT", created_by: r.created_by },
+        data: { ...m.given, given: { ...given }, notes: m.notes, due_date: m.due_date ? parseDay(m.due_date) : null, planned_media: m.planned_media, created_by: m.person!.id },
+      });
+      if (!done.count) return fail(res, 409, "This Recce was just submitted or changed. Reload and look again.");
+      const label = clientLabel(r.client_name, r.client?.short_name);
+      const link = `/field/recce/${r.id}`;
+      const told = moved
+        ? [
+            notifyUser(m.person!.id, "New Recce to do", newTask(m.given, label, m.due_date), "info", null, link),
+            notifyUser(r.created_by, "Recce given to someone else", `${r.store_name}, ${r.area_name} for ${label} is no longer yours to do.`, "info", null, "/field/recce"),
+          ]
+        : [notifyUser(r.created_by, "Recce details changed", newTask(m.given, label, m.due_date), "info", null, link)];
+      await Promise.all(told.map((t) => t.catch(() => undefined)));
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    serverError(res, "change task", err);
+  }
+}
+
+/** Takes back a Recce given out and not submitted, with any photos already added (owner, 2026-12-27). */
+export async function cancelTask(req: Request, res: Response) {
+  try {
+    const r = await givenDraft(req, res);
+    if (!r) return;
+    await deleteRecce(r.id);
+    await notifyUser(r.created_by, "Recce cancelled", `${r.store_name}, ${r.area_name} for ${clientLabel(r.client_name, r.client?.short_name)}. You need not do it.`, "info", null, "/field/recce").catch(() => undefined);
+    res.json({ ok: true });
+  } catch (err) {
+    serverError(res, "cancel task", err);
+  }
+}
+
+/**
+ * The client's stores from earlier Recces, the newest details of each, so that picking one fills
+ * in the form (owner, 2026-12-27). A paster's own unsubmitted drafts are left out.
+ */
+export async function clientStores(req: Request, res: Response) {
+  const clientId = idOf(req.query.client_id);
+  if (!clientId) return fail(res, 400, "Pick the client first.");
+  try {
+    const client = await prisma.client.findFirst({ where: { AND: [{ id: clientId }, quotableClients(actor(req))] }, select: { id: true } });
+    if (!client) return fail(res, 404, "Client not found.");
+    const rows = await prisma.recce.findMany({
+      where: { client_id: client.id, store_name: { not: "" }, OR: [{ status: "SUBMITTED" }, { assigned_by: { not: null } }] },
+      orderBy: { updated_at: "desc" },
+      take: 2000,
+      select: { store_name: true, area_name: true, address: true, manager_name: true, manager_phone: true, lat: true, lng: true },
+    });
+    const seen = new Map<string, { store_name: string; area_name: string; address: string; manager_name: string; manager_phone: string }>();
+    for (const r of rows) {
+      const k = `${nameKey(r.store_name)}|${nameKey(r.area_name)}`;
+      const s = seen.get(k) ?? { store_name: r.store_name, area_name: r.area_name, address: "", manager_name: "", manager_phone: "" };
+      s.address ||= r.address ?? (r.lat != null && r.lng != null ? `https://www.google.com/maps?q=${r.lat},${r.lng}` : "");
+      // The name and the number go together: never one manager's name with another's phone.
+      if (!s.manager_name && !s.manager_phone) {
+        s.manager_name = r.manager_name ?? "";
+        s.manager_phone = r.manager_phone ?? "";
+      }
+      seen.set(k, s);
+    }
+    res.json({ stores: [...seen.values()].slice(0, 500).sort((x, y) => x.store_name.localeCompare(y.store_name)) });
+  } catch (err) {
+    serverError(res, "client stores", err);
   }
 }

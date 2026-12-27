@@ -206,8 +206,9 @@ export const quotationPdf = (id: number) =>
   getFile(`/quotations/${id}/pdf`, `quotation-${id}.pdf`, "application/pdf");
 export const quotationXlsx = (id: number) =>
   getFile(`/quotations/${id}/xlsx`, `quotation-${id}.xlsx`, XLSX);
-export const quotationLinesTemplate = () =>
-  getFile("/quotations/lines-template", "Quotation lines template.xlsx", XLSX);
+/** The sheet for one client or lead: its name filled in, with pick-lists (2026-12-27). */
+export const quotationLinesTemplate = (company: { client_id: number } | { lead_id: number }) =>
+  getFile(`/quotations/lines-template?${new URLSearchParams(Object.entries(company).map(([k, v]) => [k, String(v)]))}`, "Quotation lines template.xlsx", XLSX);
 
 export const fetchQuotationText = () => apiFetch<QuotationText>("/quotations/settings/text");
 export const saveQuotationText = (t: QuotationText) =>

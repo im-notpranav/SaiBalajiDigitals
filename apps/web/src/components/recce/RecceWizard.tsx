@@ -49,14 +49,9 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { isLink, storeMapHref } from "@/lib/store-map";
-import {
-  finishPhoto,
-  loadPhoto,
-  takeLocation,
-  type Mark,
-  type PhotoTag,
-} from "@/lib/recce-photo";
+import { finishPhoto, loadPhoto, takeLocation, type Mark, type PhotoTag } from "@/lib/recce-photo";
 import { MarkupEditor } from "./MarkupEditor";
+import { DueDate } from "./RecceTaskBits";
 import {
   addWork,
   createRecce,
@@ -265,7 +260,12 @@ export function RecceWizard({ recce }: { recce: Recce | null }) {
   const canGo = (i: number) => {
     if (!recce) return i === 0;
     if (i === 0) return true;
-    return (!!recce.client_id || !!recce.lead) && !!recce.store_name && !!recce.area_name && recce.lat != null;
+    return (
+      (!!recce.client_id || !!recce.lead) &&
+      !!recce.store_name &&
+      !!recce.area_name &&
+      recce.lat != null
+    );
   };
 
   return (
@@ -329,6 +329,7 @@ function TaskDetails({ recce: r }: { recce: Recce }) {
           <p className="text-sm text-muted-foreground">
             {[r.client_label, r.area_name].filter(Boolean).join(" · ")} · Given by {r.assigned_by}
           </p>
+          <DueDate due={r.due_date} className="mt-1 text-sm" />
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Manager</dt>
@@ -336,7 +337,10 @@ function TaskDetails({ recce: r }: { recce: Recce }) {
           <dt className="text-muted-foreground">Phone</dt>
           <dd>
             {r.manager_phone ? (
-              <a className="font-medium text-primary underline underline-offset-2" href={`tel:${r.manager_phone}`}>
+              <a
+                className="font-medium text-primary underline underline-offset-2"
+                href={`tel:${r.manager_phone}`}
+              >
                 {r.manager_phone}
               </a>
             ) : (
@@ -344,7 +348,15 @@ function TaskDetails({ recce: r }: { recce: Recce }) {
             )}
           </dd>
           <dt className="text-muted-foreground">Location</dt>
-          <dd className="min-w-0 break-words">{r.address ? (isLink(r.address) ? "Google Maps link" : r.address) : "–"}</dd>
+          <dd className="min-w-0 break-words">
+            {r.address ? (isLink(r.address) ? "Google Maps link" : r.address) : "–"}
+          </dd>
+          {r.planned_media.length > 0 && (
+            <>
+              <dt className="text-muted-foreground">Measure</dt>
+              <dd>{r.planned_media.join(", ")}</dd>
+            </>
+          )}
           {r.notes && (
             <>
               <dt className="text-muted-foreground">Remarks</dt>
@@ -366,6 +378,13 @@ function TaskDetails({ recce: r }: { recce: Recce }) {
             </a>
           </Button>
         </div>
+        {r.assigned_by_phone && (
+          <Button asChild variant="outline" className="h-11 w-full">
+            <a href={`tel:${r.assigned_by_phone}`}>
+              <Phone className="mr-2 h-4 w-4" /> Call {r.assigned_by} (office)
+            </a>
+          </Button>
+        )}
       </CardContent>
     </Card>
   );
@@ -402,10 +421,12 @@ function StoreStep({
   const clientId = options?.clients.find((c) => c.name === f.client)?.id ?? null;
   /** A lead's Recce keeps the lead's company name; there is no client to pick yet. */
   const forLead = !!recce?.lead && !recce.client_id;
+  /** The office picked the client of a Recce it gave out, so it cannot be changed here. */
+  const given = !!recce?.assigned_by && !!recce.client_id;
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!clientId && !forLead) throw new Error("Pick the client from the list.");
+      if (!clientId && !forLead && !given) throw new Error("Pick the client from the list.");
       if (!f.store_name.trim()) throw new Error("Enter the store name.");
       if (!f.area_name.trim()) throw new Error("Enter the area.");
       if (f.lat == null)
@@ -415,7 +436,7 @@ function StoreStep({
             : "Take the store location first.",
         );
       const body: RecceHeader = {
-        ...(forLead ? {} : { client_id: clientId }),
+        ...(forLead || given ? {} : { client_id: clientId }),
         store_name: f.store_name.trim(),
         area_name: f.area_name.trim(),
         address: f.address.trim() || null,
@@ -509,11 +530,30 @@ function StoreStep({
   return (
     <Card>
       <CardContent className="space-y-4 p-4 sm:p-6">
-        <h2 className="text-lg font-semibold">Store details</h2>
+        <div>
+          <h2 className="text-lg font-semibold">Store details</h2>
+          {(given || forLead) && (
+            <p className="text-sm text-muted-foreground">
+              Filled in by the office. Correct anything that is wrong at the store.
+            </p>
+          )}
+        </div>
         <div className="space-y-1.5">
           <Label htmlFor="rc-client">Client</Label>
           {forLead ? (
-            <Input id="rc-client" className="h-11" value={`${recce!.client_name} (${recce!.lead!.lead_no})`} readOnly />
+            <Input
+              id="rc-client"
+              className="h-11"
+              value={`${recce!.client_name} (${recce!.lead!.lead_no})`}
+              readOnly
+            />
+          ) : given ? (
+            <Input
+              id="rc-client"
+              className="h-11 bg-muted/50"
+              value={recce!.client_label}
+              readOnly
+            />
           ) : (
             <Combobox
               id="rc-client"
@@ -1002,6 +1042,10 @@ function StepNav({
 
 /* ================================================================== 3. works */
 
+/** Media the office asked for with no work yet. */
+const notMeasured = (r: Recce) =>
+  r.planned_media.filter((m) => !r.works.some((w) => w.media_name === m));
+
 function WorksStep({
   recce,
   media,
@@ -1015,7 +1059,8 @@ function WorksStep({
   onNext: () => void;
   onBack: () => void;
 }) {
-  const [editing, setEditing] = useState<RecceWork | "new" | null>(null);
+  const [editing, setEditing] = useState<RecceWork | "new" | { plan: string } | null>(null);
+  const toMeasure = notMeasured(recce);
   const [removing, setRemoving] = useState<RecceWork | null>(null);
   const del = useMutation({
     mutationFn: (w: RecceWork) => removeWork(recce.id, w.id),
@@ -1042,7 +1087,23 @@ function WorksStep({
           </div>
         </div>
 
-        {recce.works.length === 0 && (
+        {toMeasure.length > 0 && (
+          <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+            <p className="text-sm font-medium">Asked for by the office</p>
+            {toMeasure.map((m) => (
+              <Button
+                key={m}
+                type="button"
+                variant="outline"
+                className="h-auto min-h-11 w-full justify-start whitespace-normal bg-background text-left"
+                onClick={() => setEditing({ plan: m })}
+              >
+                <Plus className="mr-2 h-4 w-4 shrink-0" /> {m}
+              </Button>
+            ))}
+          </div>
+        )}
+        {recce.works.length === 0 && !toMeasure.length && (
           <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
             No works yet.
           </p>
@@ -1097,7 +1158,8 @@ function WorksStep({
       {editing && (
         <WorkDialog
           recce={recce}
-          work={editing === "new" ? null : editing}
+          work={editing === "new" || "plan" in editing ? null : editing}
+          plan={editing !== "new" && "plan" in editing ? editing.plan : undefined}
           media={media}
           onChange={onChange}
           onClose={() => setEditing(null)}
@@ -1126,12 +1188,15 @@ function WorksStep({
 function WorkDialog({
   recce,
   work,
+  plan,
   media,
   onChange,
   onClose,
 }: {
   recce: Recce;
   work: RecceWork | null;
+  /** A new work for this media, asked for by the office. */
+  plan?: string;
   media: { id: number; name: string }[];
   onChange: (r: Recce) => void;
   onClose: () => void;
@@ -1139,7 +1204,7 @@ function WorkDialog({
   const { user } = useAuth();
   const seq = work?.seq ?? recce.works.length + 1;
   const [f, setF] = useState({
-    media: work?.media_name ?? "",
+    media: work?.media_name ?? plan ?? "",
     placement: work?.placement ?? "",
     w: work ? String(work.width_in) : "",
     h: work ? String(work.height_in) : "",
@@ -1392,6 +1457,13 @@ function ReviewStep({
                 ))}
               </ul>
             </div>
+          )}
+          {notMeasured(recce).length > 0 && (
+            <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              The office asked for these and they are not measured:{" "}
+              <span className="font-medium">{notMeasured(recce).join(", ")}</span>. You can still
+              submit. Say why in the notes.
+            </p>
           )}
         </CardContent>
       </Card>

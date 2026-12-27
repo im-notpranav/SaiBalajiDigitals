@@ -6,6 +6,7 @@
  */
 import type { RowProblem } from "../../utils/upload-problems";
 import * as xlsx from "xlsx";
+import { writeWithLists } from "../../utils/list-sheet";
 import { ORDER_TEMPLATE_HEADER } from "../../utils/order-template";
 import { ddmmyyyySlash } from "../../utils/quotation";
 
@@ -75,12 +76,33 @@ export function quotationWorkbook(q: SheetQuote): Buffer {
 /** The columns of the bulk-upload sheet for quotation lines. */
 export const LINES_HEADER = ["Store Name", "Area Name", "Description", "Size (W) Inches", "Size (H) Inches", "Qty", "Rate"];
 
-export function linesTemplate(): Buffer {
-  const ws = xlsx.utils.aoa_to_sheet([LINES_HEADER, ["Big C Mobiles", "Warangal", "ACP Led Sign Board", 120, 48, 1, 750]]);
-  ws["!cols"] = LINES_HEADER.map(() => ({ wch: 20 }));
+/** Lines one sheet may hold. */
+const MAX_LINES = 300;
+/** Rows that come with the client's name already in them. */
+const READY_ROWS = 100;
+/** The sample row starts with this and is skipped, as in the staff and Master Library sheets. */
+const EXAMPLE = "Example:";
+
+/**
+ * The sheet for one client (owner, 2026-12-27): its name is on every row, which the upload does
+ * not read, and the area and the media are picked from drop-downs.
+ */
+export function linesTemplate({ client, areas, media }: { client: string; areas: string[]; media: string[] }): Buffer {
+  const header = ["Client Name", ...LINES_HEADER];
+  const sample = [client, `${EXAMPLE} Big C Mobiles`, "Warangal", "ACP Led Sign Board", 120, 48, 1, 750];
+  const ws = xlsx.utils.aoa_to_sheet([header, sample, ...Array.from({ length: READY_ROWS }, () => [client])]);
+  ws["!cols"] = header.map((h) => ({ wch: h === "Client Name" || h === "Store Name" ? 30 : 20 }));
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, "Lines");
-  return xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  const later = "You can correct it on the quotation after the upload.";
+  return writeWithLists(
+    wb,
+    [
+      { title: "Areas", names: areas, columns: ["C"], what: "area", error: `This area is not in Locations. ${later}` },
+      { title: "Media", names: media, columns: ["D"], what: "media", error: `This media is not in the Master Library. ${later}` },
+    ],
+    MAX_LINES + 2,
+  );
 }
 
 export interface UploadedLine {
@@ -146,6 +168,7 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
       rate: text("rate") === "" ? null : n("rate"),
     };
     if (Object.values(col).every((c) => c < 0 || String((r as unknown[])[c] ?? "").trim() === "")) return; // a blank row
+    if (line.store_name.toLowerCase().startsWith(EXAMPLE.toLowerCase())) return;
     const bad: string[] = [];
     const wrong = (f: Field, name: string, message: string) => {
       bad.push(name);
@@ -161,6 +184,6 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
     if (bad.length) problems.push(`Row ${line.row}: check the ${bad.join(", ")}.`);
     else lines.push(line);
   });
-  if (lines.length > 300) return { lines: [], problems: ["Up to 300 lines can be uploaded at a time."] };
+  if (lines.length > MAX_LINES) return { lines: [], problems: [`Up to ${MAX_LINES} lines can be uploaded at a time.`] };
   return { lines, problems, errors: errors.slice(0, 200) };
 }

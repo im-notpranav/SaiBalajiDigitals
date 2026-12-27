@@ -1,7 +1,9 @@
 import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { fetchRecces } from "@/api/recces";
-import { storeMapHref } from "@/lib/store-map";
+import { isLink, storeMapHref } from "@/lib/store-map";
+import { CallLink, MapLink } from "@/components/common/ContactLinks";
+import { DueDate } from "@/components/recce/RecceTaskBits";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -121,7 +123,9 @@ function FieldDashboard() {
             variant="outline"
             className="h-11 w-full sm:h-10 sm:w-auto"
             onClick={() =>
-              apiDownload("/my/export").catch((e) => toast.error("Could not download", { description: friendlyError(e) }))
+              apiDownload("/my/export").catch((e) =>
+                toast.error("Could not download", { description: friendlyError(e) }),
+              )
             }
           >
             <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
@@ -188,7 +192,9 @@ function FieldDashboard() {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block font-semibold">Add a fuel fill</span>
-            <span className="block text-sm text-muted-foreground">Meter reading, litres and amount. Mileage is worked out for you.</span>
+            <span className="block text-sm text-muted-foreground">
+              Meter reading, litres and amount. Mileage is worked out for you.
+            </span>
           </span>
           <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
         </Link>
@@ -214,7 +220,9 @@ function FieldDashboard() {
           {/* A long run of future jobs is cut to the next few so today's work and the
               rest of the page stay within a thumb's reach. */}
           {upcoming.length > 0 && <JobGroup title="Coming up" jobs={upcoming} limit={4} />}
-          {past.length > 0 && <JobGroup title="Earlier, not completed" jobs={past} muted limit={2} />}
+          {past.length > 0 && (
+            <JobGroup title="Earlier, not completed" jobs={past} muted limit={2} />
+          )}
         </div>
       )}
     </>
@@ -321,7 +329,25 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
         </Row>
         <Row icon={MapPin}>
           <span className="flex items-center gap-1.5">
-            {jobPlace(job) ?? "Location to be confirmed"} <LocalityTag locality={job.locality} />
+            {job.area ? (
+              <a
+                className="text-primary underline underline-offset-2"
+                href={storeMapHref({
+                  store_name: "",
+                  area_name: job.area.name,
+                  address: null,
+                  lat: null,
+                  lng: null,
+                })}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {job.area.name}
+              </a>
+            ) : (
+              (jobPlace(job) ?? "Location to be confirmed")
+            )}{" "}
+            <LocalityTag locality={job.locality} />
           </span>
           {job.route_seq ? (
             <span className="block text-xs font-medium text-primary">
@@ -333,11 +359,27 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
         {job.stores.length > 0 && (
           <Row icon={Store}>
             {job.stores.map((s) => (
-              <span key={s.id} className="block">
-                {s.store_name}
-                {s.location ? (
-                  <span className="text-xs text-muted-foreground"> · {s.location}</span>
-                ) : null}
+              <span key={s.id} className="flex items-center gap-2 py-0.5">
+                <span className="min-w-0 flex-1">
+                  {s.store_name}
+                  {s.location ? (
+                    <span className="text-xs text-muted-foreground"> · {s.location}</span>
+                  ) : null}
+                  {s.address && !isLink(s.address) && (
+                    <span className="block break-words text-xs text-muted-foreground">
+                      {s.address}
+                    </span>
+                  )}
+                  {(s.manager_name || s.manager_phone) && (
+                    <span className="block text-xs text-muted-foreground">
+                      Manager: {[s.manager_name, s.manager_phone].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </span>
+                <MapLink store={{ ...s, area_name: s.location ?? "" }} />
+                {s.manager_phone && (
+                  <CallLink phone={s.manager_phone} name={s.manager_name || s.store_name} />
+                )}
               </span>
             ))}
           </Row>
@@ -620,18 +662,6 @@ function Row({ icon: Icon, children }: { icon: typeof MapPin; children: ReactNod
   );
 }
 
-function CallLink({ phone, name }: { phone: string; name: string }) {
-  return (
-    <a
-      href={`tel:${phone}`}
-      aria-label={`Call ${name}`}
-      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-primary transition-colors active:bg-accent"
-    >
-      <Phone className="h-4 w-4" />
-    </a>
-  );
-}
-
 /**
  * The Paster's unfinished Recces (2026-12-16): the ones the office uploaded for them and their own
  * drafts, newest first, so a task from the office is on the first screen they open.
@@ -673,20 +703,11 @@ function RecceTodo() {
                     Manager: {[r.manager_name, r.manager_phone].filter(Boolean).join(" · ")}
                   </span>
                 )}
+                <DueDate due={r.due_date} />
               </span>
             </Link>
             {/* Call and map sit beside the link, so a tap on them does not open the Recce. */}
-            {r.store_name && (
-              <a
-                href={storeMapHref(r)}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Map to ${r.store_name}`}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-primary transition-colors active:bg-accent"
-              >
-                <MapPin className="h-4 w-4" />
-              </a>
-            )}
+            {r.store_name && <MapLink store={r} />}
             {r.manager_phone && (
               <CallLink phone={r.manager_phone} name={r.manager_name || r.store_name} />
             )}

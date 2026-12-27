@@ -765,9 +765,13 @@ export function QuotationEditor({
                 Upload lines (.xlsx)
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={() =>
-                  quotationLinesTemplate().then(saveFile, (e) => toast.error(friendlyError(e)))
-                }
+                onSelect={() => {
+                  if (!clientId && !forLead) return toast.error("Pick the client first. Its name is filled in on the sheet.");
+                  quotationLinesTemplate(clientId ? { client_id: clientId } : { lead_id: forLead! }).then(
+                    saveFile,
+                    (e) => toast.error(friendlyError(e)),
+                  );
+                }}
               >
                 <Download className="mr-2 h-4 w-4" />
                 Download the template

@@ -245,11 +245,26 @@ export async function recceLines(req: Request, res: Response) {
   }
 }
 
-/** The blank sheet for uploading lines. */
-export function linesTemplateFile(_req: Request, res: Response) {
-  res.setHeader("Content-Type", XLSX_MIME);
-  res.setHeader("Content-Disposition", contentDisposition("Quotation lines template.xlsx", true));
-  res.send(linesTemplate());
+/** GET /lines-template?client_id= or ?lead_id= : the sheet for uploading lines, in that company's name. */
+export async function linesTemplateFile(req: Request, res: Response) {
+  const clientId = idOf(req.query.client_id);
+  const leadId = idOf(req.query.lead_id);
+  if (!clientId && !leadId) return fail(res, 400, "Pick the client first.");
+  try {
+    const company = clientId
+      ? (await prisma.client.findFirst({ where: { AND: [{ id: clientId }, quotableClients(user(req))] }, select: { name: true } }))?.name
+      : (await prisma.lead.findFirst({ where: { AND: [{ id: leadId! }, leadScope(user(req))] }, select: { company_name: true } }))?.company_name;
+    if (!company) return fail(res, 404, "Client not found.");
+    const [areas, media] = await Promise.all([
+      activeAreas(),
+      prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
+    ]);
+    res.setHeader("Content-Type", XLSX_MIME);
+    res.setHeader("Content-Disposition", contentDisposition("Quotation lines template.xlsx", true));
+    res.send(linesTemplate({ client: company, areas, media: media.map((m) => m.name) }));
+  } catch (err) {
+    serverError(res, "lines template", err);
+  }
 }
 
 /** Reads an uploaded sheet of lines for the form; nothing is saved. */

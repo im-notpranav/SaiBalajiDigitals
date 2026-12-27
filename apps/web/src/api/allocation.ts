@@ -390,9 +390,19 @@ export interface GridJob {
   mine?: boolean;
 }
 
-export interface MyJob extends Omit<WorkJob, "order" | "csm"> {
+export interface MyJob extends Omit<WorkJob, "order" | "csm" | "stores"> {
   order: { id: number; order_no: string; client_name: string; notes_count?: number } | null;
   csm: { id: number; name: string; phone: string | null } | null;
+  /** With the place and manager from the order's linked Recce, when there is one (2026-12-27). */
+  stores: MyJobStore[];
+}
+
+export interface MyJobStore extends JobStore {
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  manager_name: string | null;
+  manager_phone: string | null;
 }
 
 /** A job and what its order asks for. Rates and amounts are not sent. */

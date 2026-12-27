@@ -2091,6 +2091,12 @@ model Recce {
   address       String?
   manager_name  String?
   manager_phone String?
+  /// The day the office wants it done by (2026-12-27).
+  due_date      DateTime?   @db.Date
+  /// Media names the office asked to have measured; the paster may add others.
+  planned_media String[]    @default([])
+  /// Store, area, address and manager as the office gave them, to show what the paster corrected.
+  given         Json?
   /// Where the paster stood when the location was taken (step 1).
   lat           Float?
   lng           Float?

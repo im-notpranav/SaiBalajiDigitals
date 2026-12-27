@@ -35,6 +35,8 @@ interface ComboboxProps {
   id?: string;
   /** What an option reads as, when that is not its value. Search finds it by either. */
   labelOf?: (option: string) => string;
+  /** Only the options can be picked: the typed text is not offered as a value. */
+  listOnly?: boolean;
 }
 
 export function Combobox({
@@ -48,6 +50,7 @@ export function Combobox({
   isLoading,
   id,
   labelOf = (option) => option,
+  listOnly = false,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -90,7 +93,7 @@ export function Combobox({
           <CommandList>
             {isLoading && <CommandEmpty>Loading...</CommandEmpty>}
             {!isLoading && (
-              <CommandEmpty>{search ? `Press enter to use "${search}"` : emptyText}</CommandEmpty>
+              <CommandEmpty>{search && !listOnly ? `Press enter to use "${search}"` : emptyText}</CommandEmpty>
             )}
             <CommandGroup>
               {options.map((option) => (
@@ -101,7 +104,7 @@ export function Combobox({
                   {labelOf(option)}
                 </CommandItem>
               ))}
-              {search && !options.includes(search) && (
+              {search && !listOnly && !options.includes(search) && (
                 <CommandItem value={TYPED + search} onSelect={() => handleSelect(search)}>
                   <Check className="mr-2 h-4 w-4 opacity-0" />
                   Use "{search}"

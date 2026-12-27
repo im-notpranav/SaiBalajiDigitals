@@ -24,6 +24,9 @@ import {
   updateWork,
   uploadPhoto,
   assignTasks,
+  cancelTask,
+  changeTask,
+  clientStores,
   previewTasks,
   taskOptions,
   tasksTemplateFile,
@@ -61,6 +64,10 @@ router.get("/tasks-template", authorize("ADMIN", "CSM"), tasksTemplateFile);
 router.get("/task-options", authorize("ADMIN", "CSM"), taskOptions);
 router.post("/tasks/preview", authorize("ADMIN", "CSM"), rawUpload(5 * 1024 * 1024, "5 MB"), previewTasks);
 router.post("/tasks/assign", authorize("ADMIN", "CSM"), express.json(), assignTasks);
+router.get("/tasks/stores", authorize("ADMIN", "CSM"), clientStores);
+// One given out and not submitted yet: correct it, give it to someone else, or cancel it (2026-12-27).
+router.put("/tasks/:id", authorize("ADMIN", "CSM"), express.json(), changeTask);
+router.delete("/tasks/:id", authorize("ADMIN", "CSM"), cancelTask);
 router.get("/", listRecces);
 router.post("/", authorize(...FIELD), createRecce);
 router.get("/:id", getRecce);

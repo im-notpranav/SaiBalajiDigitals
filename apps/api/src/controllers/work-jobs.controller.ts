@@ -27,6 +27,7 @@ import {
   parseDay,
   todayIST,
 } from "../utils/work-allocation";
+import { nameKey } from "../utils/master-names";
 import { isProduced } from "../utils/tracker-stage";
 
 /**
@@ -1144,6 +1145,46 @@ export const weeklyGrid = async (req: Request, res: Response) => {
 // Field staff: their own jobs
 // ---------------------------------------------------------------------------
 
+interface StoreContact {
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  manager_name: string | null;
+  manager_phone: string | null;
+}
+const NO_CONTACT: StoreContact = { address: null, lat: null, lng: null, manager_name: null, manager_phone: null };
+
+/**
+ * Where each job's stores are and whom to call there, by order store id, from the Recces linked to
+ * the orders (owner, 2026-12-27). A store is matched by its name and area, the newest Recce first;
+ * an order of one store with one Recce needs no match.
+ */
+async function storeContacts(jobs: JobRow[]): Promise<Map<number, StoreContact>> {
+  const out = new Map<number, StoreContact>();
+  const orderIds = [...new Set(jobs.flatMap((j) => (j.order && j.stores.length ? [j.order.id] : [])))];
+  if (!orderIds.length) return out;
+  const [recces, counts] = await Promise.all([
+    prisma.recce.findMany({
+      where: { order_id: { in: orderIds }, status: "SUBMITTED" },
+      orderBy: { submitted_at: "desc" },
+      select: { order_id: true, store_name: true, area_name: true, address: true, lat: true, lng: true, manager_name: true, manager_phone: true },
+    }),
+    prisma.orderStore.groupBy({ by: ["order_id"], where: { order_id: { in: orderIds } }, _count: { _all: true } }),
+  ]);
+  const storesOf = new Map(counts.map((c) => [c.order_id, c._count._all]));
+  for (const j of jobs) {
+    if (!j.order) continue;
+    const linked = recces.filter((r) => r.order_id === j.order!.id);
+    for (const { orderStore: s } of j.stores) {
+      const r =
+        linked.find((x) => nameKey(x.store_name) === nameKey(s.store_name) && nameKey(x.area_name) === nameKey(s.location)) ??
+        (linked.length === 1 && storesOf.get(j.order.id) === 1 ? linked[0] : undefined);
+      if (r) out.set(s.id, { address: r.address, lat: r.lat, lng: r.lng, manager_name: r.manager_name, manager_phone: r.manager_phone });
+    }
+  }
+  return out;
+}
+
 /** A Paster / Helper / Driver's own jobs: everything not cancelled from two weeks back on. */
 export const myJobs = async (req: Request, res: Response) => {
   try {
@@ -1161,6 +1202,7 @@ export const myJobs = async (req: Request, res: Response) => {
     const csmIds = [...new Set(jobs.map((j) => csmUserOf(j)).filter(Boolean) as number[])];
     const csms = await prisma.user.findMany({ where: { id: { in: csmIds } }, select: { id: true, name: true, phone: true } });
     const csmById = new Map(csms.map((c) => [c.id, c]));
+    const contacts = await storeContacts(jobs);
     return res.status(200).json({
       today: todayIST(),
       jobs: jobs.map((j) => {
@@ -1168,6 +1210,7 @@ export const myJobs = async (req: Request, res: Response) => {
         const csmId = csmUserOf(j);
         return {
           ...s,
+          stores: s.stores.map((x) => ({ ...x, ...(contacts.get(x.id) ?? NO_CONTACT) })),
           order: j.order ? { id: j.order.id, order_no: j.order.order_no, client_name: j.order.client_name, notes_count: j.order._count.notes } : null,
           csm: csmId ? (csmById.get(csmId) ?? null) : null,
         };

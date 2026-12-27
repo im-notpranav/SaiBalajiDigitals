@@ -50,6 +50,8 @@ import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
+import { EditTaskDialog } from "./RecceTaskUpload";
+import { Corrections, DueDate } from "./RecceTaskBits";
 import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
 import {
   deleteRecce,
@@ -134,6 +136,9 @@ export function NewAreaBadge() {
 
 /** What was given to Pasters and Helpers and has not come back yet. */
 function AssignedRecces() {
+  const { user } = useAuth();
+  const canChange = !isReadOnlyRole(user?.role);
+  const [editing, setEditing] = useState<RecceRow | null>(null);
   const { data } = useQuery({
     queryKey: ["recces", "assigned"],
     queryFn: () => fetchRecces({ assigned: "1", page_size: 200 }),
@@ -152,14 +157,27 @@ function AssignedRecces() {
               <div className="text-xs text-muted-foreground">
                 {[r.client_label, r.area_name].filter(Boolean).join(" · ")}
               </div>
+              <DueDate due={r.due_date} />
+              <Corrections changes={r.changes} />
             </div>
             <div className="text-right">
               <div>{r.creator.name}</div>
               <div className="text-xs text-muted-foreground">Given {shortDate(r.created_at)}</div>
             </div>
+            {canChange && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setEditing(r)}
+                aria-label={`Change the Recce of ${r.store_name}`}
+              >
+                Change
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      {editing && <EditTaskDialog key={editing.id} recce={editing} onClose={() => setEditing(null)} />}
     </section>
   );
 }
@@ -661,7 +679,22 @@ function RecceDialog({
                 )}
               </span>
               <span className="text-muted-foreground">Manager</span>
-              <span>{[r.manager_name, r.manager_phone].filter(Boolean).join(" · ") || "–"}</span>
+              <span>
+                {r.manager_name}
+                {r.manager_name && r.manager_phone && " · "}
+                {r.manager_phone && (
+                  <a className="text-primary underline-offset-2 hover:underline" href={`tel:${r.manager_phone}`}>
+                    {r.manager_phone}
+                  </a>
+                )}
+                {!r.manager_name && !r.manager_phone && "–"}
+              </span>
+              {r.changes.length > 0 && (
+                <>
+                  <span className="text-muted-foreground">Corrected</span>
+                  <Corrections changes={r.changes} />
+                </>
+              )}
               <span className="text-muted-foreground">Works</span>
               <span>
                 {r.works.length} works · {r.total_qty} pieces · <b>{r.total_sft.toFixed(2)} SFT</b>

@@ -590,7 +590,8 @@ export async function requestRecce(req: Request, res: Response) {
     if (!person) return fail(res, 400, "Pick an active Paster or Helper.");
     const { lead, recce } = await prisma.$transaction(async (tx) => {
       const lead = await workableLead(tx, id, me);
-      const recce = await tx.recce.create({ data: { ...b, area_name: area.name, created_by: person.id, assigned_by: me.id, lead_id: id, client_name: lead.company_name } });
+      const { notes: _notes, ...asked } = b;
+      const recce = await tx.recce.create({ data: { ...b, given: { ...asked, area_name: area.name }, area_name: area.name, created_by: person.id, assigned_by: me.id, lead_id: id, client_name: lead.company_name } });
       await tx.lead.update({ where: { id }, data: { status: advanced(lead.status, "RECCE"), proposal_at: lead.proposal_at ?? new Date() } });
       await addLeadEvent(tx, id, "RECCE", `Recce of ${b.store_name} given to ${person.name}`, me.id);
       return { lead, recce };

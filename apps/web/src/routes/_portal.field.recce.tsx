@@ -16,6 +16,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { CallLink, MapLink } from "@/components/common/ContactLinks";
+import { DueDate } from "@/components/recce/RecceTaskBits";
 import { RecceStatusBadge } from "@/components/recce/RecceOffice";
 import { deleteRecce, fetchRecces, type RecceRow } from "@/api/recces";
 import { friendlyError } from "@/lib/friendly-error";
@@ -75,11 +77,11 @@ function FieldRecces() {
                 Not submitted yet
               </h2>
               {drafts.map((r) => (
-                <div key={r.id} className="surface-panel flex items-center gap-2 p-3">
+                <div key={r.id} className="surface-panel flex flex-wrap items-center gap-2 p-3">
                   <Link
                     to="/field/recce/$id"
                     params={{ id: String(r.id) }}
-                    className="min-w-0 flex-1"
+                    className="min-w-0 flex-1 basis-40"
                   >
                     <div className="truncate font-medium">
                       {r.store_name || "Store not named yet"}
@@ -89,7 +91,12 @@ function FieldRecces() {
                         "Details not filled in"}{" "}
                       · {r.works} works
                     </div>
+                    <DueDate due={r.due_date} />
                   </Link>
+                  {r.store_name && <MapLink store={r} />}
+                  {r.manager_phone && (
+                    <CallLink phone={r.manager_phone} name={r.manager_name || r.store_name} />
+                  )}
                   <Button
                     size="icon"
                     variant="ghost"

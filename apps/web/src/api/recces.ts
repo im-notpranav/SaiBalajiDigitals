@@ -29,6 +29,13 @@ export interface RecceWork {
   photo: PhotoRef | null;
 }
 
+export interface RecceChange {
+  field: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
 export interface Recce {
   id: number;
   recce_no: string | null;
@@ -50,8 +57,15 @@ export interface Recce {
   notes: string | null;
   order: { id: number; order_no: string } | null;
   creator: { id: number; name: string };
-  /** The CSM or Admin who gave it out; null when the paster started it. */
+  /** The CSM or Admin who gave it out, and their number for the paster to call. */
   assigned_by: string | null;
+  assigned_by_phone: string | null;
+  /** The day the office wants it done by, YYYY-MM-DD. */
+  due_date: string | null;
+  /** Media the office asked to have measured. */
+  planned_media: string[];
+  /** What the paster corrected in the details given. */
+  changes: RecceChange[];
   created_at: string;
   submitted_at: string | null;
   /** When the clean-up deleted the photos (60 days after submit). */
@@ -91,6 +105,15 @@ export interface RecceRow {
   lng: number | null;
   notes: string | null;
   creator: { id: number; name: string };
+  /** The CSM or Admin who gave it out, and their number for the paster to call. */
+  assigned_by: string | null;
+  assigned_by_phone: string | null;
+  /** The day the office wants it done by, YYYY-MM-DD. */
+  due_date: string | null;
+  /** Media the office asked to have measured. */
+  planned_media: string[];
+  /** What the paster corrected in the details given. */
+  changes: RecceChange[];
   order: { id: number; order_no: string } | null;
   created_at: string;
   updated_at: string;
@@ -356,12 +379,15 @@ export const saveRecceHouseAdmin = (house_admin_id: number) =>
 
 /* Recce tasks from Excel (2026-12-16): read for the client picked, corrected
    on the screen, then given to the Paster or Helper of each row (2026-12-25). */
-export const downloadRecceTasksTemplate = () => apiDownload("/recces/tasks-template");
+/** The sheet for one client: its name filled in, with pick-lists (2026-12-27). */
+export const downloadRecceTasksTemplate = (clientId: number) =>
+  apiDownload(`/recces/tasks-template?client_id=${clientId}`);
 export interface RecceTaskOptions {
   /** The CSM's clients, A to Z by the name shown. */
   clients: { id: number; label: string }[];
   areas: string[];
   people: { id: number; name: string; username: string }[];
+  media: string[];
 }
 export interface RecceTaskRow {
   store_name: string;
@@ -371,7 +397,15 @@ export interface RecceTaskRow {
   manager_phone: string;
   paster_id: number | null;
   notes: string;
+  /** YYYY-MM-DD, empty for none, or what the sheet had when it is not a date. */
+  due_date: string;
+  planned_media: string[];
 }
+/** One of the client's stores from earlier Recces. */
+export type RecceClientStore = Pick<
+  RecceTaskRow,
+  "store_name" | "area_name" | "address" | "manager_name" | "manager_phone"
+>;
 /** A row as read from the sheet; `paster` is the name written there. */
 export type RecceTaskPreviewRow = RecceTaskRow & { row: number; paster: string };
 export const fetchRecceTaskOptions = () => apiFetch<RecceTaskOptions>("/recces/task-options");
@@ -383,6 +417,15 @@ export async function previewRecceTasks(clientId: number, file: File) {
   );
   return res.data.rows;
 }
+export const fetchClientStores = (clientId: number) =>
+  apiFetch<{ stores: RecceClientStore[] }>("/recces/tasks/stores", {
+    params: { client_id: clientId },
+  });
+/** Corrects one given out, or gives it to someone else, until it is submitted (2026-12-27). */
+export const changeRecceTask = (id: number, row: RecceTaskRow) =>
+  apiFetch<{ ok: true }>(`/recces/tasks/${id}`, { method: "PUT", data: row });
+export const cancelRecceTask = (id: number) =>
+  apiFetch<{ ok: true }>(`/recces/tasks/${id}`, { method: "DELETE" });
 export const assignRecceTasks = (client_id: number, rows: RecceTaskRow[]) =>
   apiFetch<{ created: number; pasters: { name: string; count: number }[] }>("/recces/tasks/assign", {
     method: "POST",
