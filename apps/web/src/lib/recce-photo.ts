@@ -33,8 +33,9 @@ export interface PhotoTag {
   store: string;
   area: string;
   address: string;
-  lat: number;
-  lng: number;
+  /** Null when the phone gave no location. */
+  lat: number | null;
+  lng: number | null;
   accuracy: number | null;
   when: Date;
   by: string;
@@ -204,7 +205,9 @@ function drawTag(ctx: CanvasRenderingContext2D, tag: PhotoTag, w: number, h: num
   const acc = tag.accuracy != null ? `  ·  ±${Math.round(tag.accuracy)} m` : "";
   const rows = [
     tag.address || "Address not given",
-    `Lat ${tag.lat.toFixed(6)}°  Long ${tag.lng.toFixed(6)}°${acc}`,
+    tag.lat != null && tag.lng != null
+      ? `Lat ${tag.lat.toFixed(6)}°  Long ${tag.lng.toFixed(6)}°${acc}`
+      : "Location not available",
     `${tagTime(tag.when)}  ·  ${tag.by}  ·  ${tag.label}`,
   ];
   for (const r of rows) {

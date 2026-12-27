@@ -30,7 +30,10 @@ export function PushBridge() {
     if (!("serviceWorker" in navigator)) return;
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as { type?: string; url?: string } | null;
-      if (msg?.type === "sb-push") void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      if (msg?.type === "sb-push") {
+        void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+        void queryClient.invalidateQueries({ queryKey: ["chat"] });
+      }
       if (msg?.type === "sb-open" && msg.url) {
         const url = new URL(msg.url, window.location.origin);
         if (url.origin === window.location.origin) navigate({ href: url.pathname + url.search });

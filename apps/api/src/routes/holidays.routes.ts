@@ -33,6 +33,38 @@ router.post("/", authorize("ADMIN"), async (req, res, next) => {
   }
 });
 
+const importSchema = z.object({ rows: z.array(bodySchema).min(1, "The sheet has no holidays.").max(200, "Up to 200 holidays at a time.") });
+
+/** A year's list from Excel. A date that already has a holiday is left as it is. */
+router.post("/import", authorize("ADMIN"), async (req, res, next) => {
+  try {
+    const b = importSchema.safeParse(req.body);
+    if (!b.success) return res.status(400).json({ message: b.error.issues[0]?.message ?? "Check the sheet." });
+    const { count } = await prisma.publicHoliday.createMany({ data: b.data.rows.map((r) => ({ day: new Date(`${r.day}T00:00:00Z`), name: r.name })), skipDuplicates: true });
+    res.status(201).json({ added: count, skipped: b.data.rows.length - count });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/:id", authorize("ADMIN"), async (req, res, next) => {
+  try {
+    const b = bodySchema.safeParse(req.body);
+    if (!b.success) return res.status(400).json({ message: b.error.issues[0]?.message ?? "Check the details." });
+    const id = Number(req.params.id) || 0;
+    const day = new Date(`${b.data.day}T00:00:00Z`);
+    if (await prisma.publicHoliday.findFirst({ where: { day, id: { not: id } } })) return res.status(409).json({ message: "This date already has a holiday." });
+    const { count } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
+      return tx.publicHoliday.updateMany({ where: { id }, data: { day, name: b.data.name } });
+    });
+    if (!count) return res.status(404).json({ message: "Holiday not found" });
+    res.json({ id, ...b.data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.delete("/:id", authorize("ADMIN"), async (req, res, next) => {
   try {
     const { count } = await prisma.$transaction(async (tx) => {

@@ -43,7 +43,7 @@ export function FyPicker() {
               : "border-amber-500/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-400",
           )}
         >
-          <CalendarRange className="h-3.5 w-3.5" aria-hidden />
+          <CalendarRange className="hidden h-3.5 w-3.5 sm:block" aria-hidden />
           <span className="hidden sm:inline">{fy.label}</span>
           <span className="sm:hidden">FY {String(fy.startYear).slice(-2)}</span>
           <ChevronDown className="h-3 w-3 opacity-60" aria-hidden />

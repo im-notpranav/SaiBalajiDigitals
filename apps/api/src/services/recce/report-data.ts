@@ -29,6 +29,8 @@ export interface ReportWork {
   qty: number;
   sft: number;
   photo: Photo;
+  /** The installed work's photo, once it was sent in and not sent back (2026-12-27). */
+  after: Photo | null;
 }
 
 export interface MediaTotal {
@@ -120,6 +122,12 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     if (!data) throw new Error(`The ${label} photo could not be read from storage.`);
     return { data, width: shot.width, height: shot.height };
   };
+  // Not there yet, or lost, leaves the After box empty: it never stops the report.
+  const afterPhoto = async (w: (typeof r.works)[number]): Promise<Photo | null> => {
+    const shot = w.after_at ? r.shots.find((s) => s.kind === "AFTER" && s.work_id === w.id) : undefined;
+    const data = shot ? await readShot(shot) : null;
+    return shot && data ? { data, width: shot.width, height: shot.height } : null;
+  };
   const byKind = (k: string) => r.shots.find((s) => s.kind === k);
 
   const works: ReportWork[] = [];
@@ -134,9 +142,10 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
       qty: w.qty,
       sft: sftOf(wv, hv, w.qty),
       photo: await photo(
-        r.shots.find((s) => s.work_id === w.id),
+        r.shots.find((s) => s.kind === "WORK" && s.work_id === w.id),
         `work ${i + 1}`,
       ),
+      after: await afterPhoto(w),
     });
   }
   const { date_long, time } = istParts(r.submitted_at ?? new Date());

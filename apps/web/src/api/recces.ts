@@ -27,6 +27,25 @@ export interface RecceWork {
   qty: number;
   sft: number;
   photo: PhotoRef | null;
+  /** The installed work's photo; one sent back stays here until the new one comes in. */
+  after: PhotoRef | null;
+  /** When the after photo in force came in; null while still to install or sent back. */
+  after_at: string | null;
+  after_by: string | null;
+  /** Why the office sent the after photo back. */
+  redo_reason: string | null;
+}
+
+/** An installation asked for on a submitted recce (owner, 2026-12-27). */
+export interface RecceInstall {
+  requested_by: { id: number; name: string; phone: string | null };
+  people: { id: number; name: string; phone: string | null }[];
+  /** YYYY-MM-DD */
+  due_date: string | null;
+  notes: string | null;
+  created_at: string;
+  /** Every measurement has its after photo. */
+  finished_at: string | null;
 }
 
 export interface RecceChange {
@@ -85,6 +104,7 @@ export interface Recce {
   /** Sizes of files already made today; null = not made yet (made on the first tap). */
   files: { pdf: number | null; pptx: number | null };
   file_name: string;
+  install: RecceInstall | null;
   can_edit: boolean;
   missing: string[];
 }
@@ -115,6 +135,8 @@ export interface RecceRow {
   /** What the paster corrected in the details given. */
   changes: RecceChange[];
   order: { id: number; order_no: string } | null;
+  /** Its installation: asked for, finished, or null when nobody asked. */
+  install: "OPEN" | "DONE" | null;
   created_at: string;
   updated_at: string;
   submitted_at: string | null;
@@ -166,6 +188,8 @@ export interface RecceFilters {
   files?: "available" | "cleared" | "";
   /** Given out from the office and not submitted yet. */
   assigned?: "1";
+  /** Submitted, photos still there, no installation asked for. */
+  install?: "none";
   q?: string;
   from?: string;
   to?: string;
@@ -431,3 +455,49 @@ export const assignRecceTasks = (client_id: number, rows: RecceTaskRow[]) =>
     method: "POST",
     data: { client_id, rows },
   });
+
+/* Installations (owner, 2026-12-27): the CSM or Admin picks Pasters or Helpers on a submitted
+   Recce, who send an after photo for each measurement; it fills the After box of the PDF and PPT. */
+export interface InstallRow {
+  /** The recce's id. */
+  id: number;
+  recce_no: string | null;
+  client_label: string;
+  store_name: string;
+  area_name: string;
+  address: string | null;
+  manager_name: string | null;
+  manager_phone: string | null;
+  lat: number | null;
+  lng: number | null;
+  works: number;
+  /** Measurements with their after photo in. */
+  done: number;
+  /** Measurements sent back and not done again yet. */
+  redo: number;
+  can_make: boolean;
+  clears_at: string | null;
+  install: RecceInstall;
+}
+export interface InstallList {
+  total: number;
+  page: number;
+  page_size: number;
+  installs: InstallRow[];
+}
+export const fetchInstalls = (f: { state: "open" | "done"; q?: string; page?: number; page_size?: number }) =>
+  apiFetch<InstallList>("/recces/installs", { params: { ...f, q: f.q || undefined } });
+export const fetchInstallPeople = () =>
+  apiFetch<{ id: number; name: string; username: string }[]>("/recces/install-people");
+export const askInstall = (id: number, body: { user_ids: number[]; due_date: string | null; notes: string | null }) =>
+  apiFetch<Recce>(`/recces/${id}/install`, { method: "PUT", data: body });
+export const cancelInstall = (id: number) => apiFetch<Recce>(`/recces/${id}/install`, { method: "DELETE" });
+export const redoInstallWork = (id: number, workId: number, reason: string) =>
+  apiFetch<Recce>(`/recces/${id}/works/${workId}/redo`, { method: "POST", data: { reason } });
+export const uploadAfterPhoto = (id: number, workId: number, jpeg: Blob, onProgress?: (pct: number) => void) =>
+  apiClient
+    .put<Recce>(`/recces/${id}/works/${workId}/after`, jpeg, {
+      headers: { "Content-Type": "image/jpeg" },
+      onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
+    })
+    .then((r) => r.data);

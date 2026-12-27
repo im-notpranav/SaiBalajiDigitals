@@ -9,7 +9,7 @@ import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
 import { FIRST_FY, currentFyStartYear, fyOf, fyOrderWhere, type Fy } from "../utils/fy";
 import { itemBillable } from "../utils/order-totals";
 import { billTotal } from "../utils/order-billing";
-import { ADMIN_EMAIL, BREVO_API_KEY } from "../utils/config";
+import { ADMIN_EMAIL, EMAIL_READY } from "../utils/config";
 import { bumpResponseCache } from "../utils/response-cache";
 import { sendFyArchiveEmail } from "./email.service";
 
@@ -502,7 +502,7 @@ export async function mailFyArchive(year: number, by: { id: number; name: string
   if ((await readArchiveState())[year]?.purged_at) throw new ArchiveError(409, `${fy.label} was already removed.`);
   const tried = new Date().toISOString();
   try {
-    if (!BREVO_API_KEY || !ADMIN_EMAIL) throw new Error("Email is not set up on the server (BREVO_API_KEY / ADMIN_EMAIL).");
+    if (!EMAIL_READY || !ADMIN_EMAIL) throw new Error("Email is not set up on the server (SMTP_HOST or BREVO_API_KEY, and ADMIN_EMAIL).");
     const { buffer, counts, filename } = await buildFyWorkbook(fy);
     if (buffer.length > MAX_MAIL_BYTES) {
       throw new Error(`The file is ${(buffer.length / 1048576).toFixed(1)} MB, too large to mail. Download it from Settings instead.`);

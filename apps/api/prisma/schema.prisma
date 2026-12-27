@@ -241,6 +241,9 @@ model User {
   reccesMade           Recce[]               @relation("RecceCreator")
   reccesLinked         Recce[]               @relation("RecceLinker")
   reccesAssigned       Recce[]               @relation("RecceAssigner")
+  installsAsked        RecceInstall[]
+  installsGiven        RecceInstallMember[]
+  installPhotos        RecceWork[]
   daySheetRemarks      DaySheetRemark[]
   monthlyJobs MonthlyJob[]
   quotationsMade       Quotation[]           @relation("QuotationCreator")
@@ -252,6 +255,10 @@ model User {
   leadFollowUps            LeadFollowUp[]
   leadMessages             LeadMessage[]
   leadEvents               LeadEvent[]
+  chatsOwned               ChatRoom[]            @relation("ChatOwner")
+  chatsDecided             ChatRoom[]            @relation("ChatDecider")
+  chatSeats                ChatMember[]
+  chatMessages             ChatMessage[]
 
   @@index([client_id])
 }
@@ -1398,6 +1405,79 @@ model PublicHoliday {
   created_at DateTime @default(now())
 }
 
+enum ChatRoomKind {
+  DIRECT
+  GROUP
+}
+
+enum ChatRoomStatus {
+  /// A group waiting for an Admin.
+  PENDING
+  ACTIVE
+  REJECTED
+}
+
+/// Staff chat (owner, 2026-12-27): two people, or a group an Admin approved.
+model ChatRoom {
+  id              Int            @id @default(autoincrement())
+  kind            ChatRoomKind
+  status          ChatRoomStatus @default(ACTIVE)
+  /// Groups only.
+  name            String?
+  /// Two people only: their ids, smaller first ("12:45"), so there is one chat per pair.
+  direct_key      String?        @unique
+  /// Runs a group: adds and removes members. The Admins can too.
+  owner_id        Int?
+  owner           User?          @relation("ChatOwner", fields: [owner_id], references: [id], onDelete: SetNull)
+  /// Everyone with one of these roles joins by themselves, new employees too.
+  auto_roles      Role[]         @default([])
+  decided_by      Int?
+  decider         User?          @relation("ChatDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at      DateTime?
+  reject_reason   String?
+  last_message_at DateTime?
+  created_at      DateTime       @default(now())
+  members         ChatMember[]
+  messages        ChatMessage[]
+
+  @@index([kind, status])
+}
+
+/// A person in a chat. They read only what was sent since `joined_at`. The row stays after they
+/// leave, so a role that joins by itself does not bring them back.
+model ChatMember {
+  id           Int       @id @default(autoincrement())
+  room_id      Int
+  room         ChatRoom  @relation(fields: [room_id], references: [id], onDelete: Cascade)
+  user_id      Int
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  joined_at    DateTime  @default(now())
+  left_at      DateTime?
+  last_read_id Int       @default(0)
+
+  @@unique([room_id, user_id])
+  @@index([user_id])
+}
+
+/// Deleted for good 15 days after it was sent (services/chat.ts). Never given an audit trigger:
+/// the audit log would keep its words.
+model ChatMessage {
+  id         Int      @id @default(autoincrement())
+  room_id    Int
+  room       ChatRoom @relation(fields: [room_id], references: [id], onDelete: Cascade)
+  sender_id  Int?
+  sender     User?    @relation(fields: [sender_id], references: [id], onDelete: SetNull)
+  /// "Asha added Ravi": written by the app.
+  system     Boolean  @default(false)
+  body       String
+  client_key String?
+  created_at DateTime @default(now())
+
+  @@unique([sender_id, client_key])
+  @@index([room_id, id])
+  @@index([created_at])
+}
+
 /// Overtime register: one row per person per stretch of extra work. From 2026-12-27 each row is
 /// made by the person's own overtime logout (`attendance_id`); older rows were typed by a manager.
 /// `minutes` is what counts: at most 8 hours, and 1 hour when the logout was missed.
@@ -2131,6 +2211,8 @@ enum RecceShotKind {
   INSIDE2
   /// The marked board photo of one work.
   WORK
+  /// The same work after it was installed (2026-12-27): the After box of its page.
+  AFTER
 }
 
 /// Recce numbers: RCE + financial-year code + four digits (RCE260042), one series per year.
@@ -2191,6 +2273,7 @@ model Recce {
   works         RecceWork[]
   shots         RecceShot[]
   files         RecceFile[]
+  install       RecceInstall?
 
   @@index([created_by])
   @@index([status])
@@ -2216,9 +2299,47 @@ model RecceWork {
   height_in  Decimal    @db.Decimal(10, 2)
   qty        Int        @default(1)
   created_at DateTime   @default(now())
-  shot       RecceShot?
+  /// When its after photo was sent in, and by whom; empty while it is still to install. Stays when
+  /// the photo itself is cleared.
+  after_at   DateTime?
+  after_by   Int?
+  installer  User?      @relation(fields: [after_by], references: [id], onDelete: SetNull)
+  /// Why the office sent the after photo back; empty again once a new one comes in.
+  redo_reason String?
+  shots      RecceShot[]
 
   @@index([recce_id])
+}
+
+/// The installation of a submitted recce (owner, 2026-12-27): its CSM or the Admin asks for it and
+/// picks the Pasters or Helpers, who send an after photo for each measurement. One per recce.
+model RecceInstall {
+  id           Int                  @id @default(autoincrement())
+  recce_id     Int                  @unique
+  recce        Recce                @relation(fields: [recce_id], references: [id], onDelete: Cascade)
+  requested_by Int
+  requester    User                 @relation(fields: [requested_by], references: [id], onDelete: Restrict)
+  /// The day the office wants it installed by.
+  due_date     DateTime?            @db.Date
+  notes        String?
+  created_at   DateTime             @default(now())
+  updated_at   DateTime             @updatedAt
+  /// When the last measurement got its after photo; empty again when one is sent back.
+  finished_at  DateTime?
+  members      RecceInstallMember[]
+
+  @@index([requested_by])
+  @@index([finished_at])
+}
+
+model RecceInstallMember {
+  install_id Int
+  install    RecceInstall @relation(fields: [install_id], references: [id], onDelete: Cascade)
+  user_id    Int
+  user       User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@id([install_id, user_id])
+  @@index([user_id])
 }
 
 /// A photo of a recce, kept only until midnight (India time) of the day it was taken. The location tag is already drawn
@@ -2228,7 +2349,7 @@ model RecceShot {
   recce_id    Int
   recce       Recce          @relation(fields: [recce_id], references: [id], onDelete: Cascade)
   kind        RecceShotKind
-  work_id     Int?           @unique
+  work_id     Int?
   work        RecceWork?     @relation(fields: [work_id], references: [id], onDelete: Cascade)
   width       Int
   height      Int
@@ -2239,6 +2360,7 @@ model RecceShot {
   uploaded_at DateTime       @default(now())
   blob        RecceShotBlob?
 
+  @@unique([work_id, kind])
   @@index([recce_id])
 }
 

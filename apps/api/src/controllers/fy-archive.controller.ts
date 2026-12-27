@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { ADMIN_EMAIL, BREVO_API_KEY } from "../utils/config";
+import { ADMIN_EMAIL, EMAIL_READY } from "../utils/config";
 import { currentFyStartYear, fyOf } from "../utils/fy";
 import {
   ArchiveError,
@@ -53,7 +53,7 @@ export const archiveOverview = async (_req: Request, res: Response) => {
       /** The year that leaves next, and the day its mail goes. */
       next: { label: fyOf(current - 1).label, on: `${current + 1}-04-01` },
       admin_email: ADMIN_EMAIL || null,
-      email_ready: !!BREVO_API_KEY && !!ADMIN_EMAIL,
+      email_ready: EMAIL_READY && !!ADMIN_EMAIL,
       years,
     });
   } catch (err) {

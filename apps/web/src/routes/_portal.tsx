@@ -39,6 +39,7 @@ const PRODUCTION_MANAGER_BLOCKED = new Set([
   "change-requests",
   "edit-order",
   "recces",
+  "installations",
 ]);
 
 /** Admin set-up pages the Operations Head is sent away from (C6), and the order editor. */
@@ -107,44 +108,52 @@ function PortalLayout() {
   // the sidebar menu, inside itself) do. Elsewhere the page scrolls as usual.
   const sheet = location.pathname === "/sheet" || location.pathname.endsWith("/sheet");
 
+  // Chat fills the screen the same way, edge to edge on a phone. While a conversation is open
+  // there, the tab bar makes room for the message box. --app-h is the height above a phone's
+  // keyboard (components/chat/ChatPage.tsx).
+  const chat = location.pathname === "/chat";
+  const full = sheet || chat;
+  const talking = chat && !!(location.search as { room?: number }).room;
+
   return (
     <div
       className={cn(
         "flex bg-background dark:bg-transparent",
-        sheet ? "h-dvh overflow-hidden overscroll-none" : "min-h-screen",
+        chat ? "h-[var(--app-h,100dvh)] overflow-hidden overscroll-none" : sheet ? "h-dvh overflow-hidden overscroll-none" : "min-h-screen",
       )}
     >
       <Sidebar role={user.role} />
       <PreloadNavPages role={user.role} />
       <PushBridge />
       <LoadingLine />
-      <div className={cn("flex min-w-0 flex-1 flex-col", sheet && "min-h-0")}>
+      <div className={cn("flex min-w-0 flex-1 flex-col", full && "min-h-0")}>
         <TopHeader />
         {/* The window scrolls these pages, so main must not be a scroll box: one would stop
             sticky bars inside (Approve/Reject, page tabs) from sticking. Clip only stops a wide
             table pushing the whole page sideways on a phone. */}
-        <main className={cn("flex-1", sheet ? "min-h-0 overflow-hidden" : "min-w-0 overflow-x-clip")}>
+        <main className={cn("flex-1", full ? "min-h-0 overflow-hidden" : "min-w-0 overflow-x-clip")}>
           {/* No page transition: people switch pages all day, and it only delayed each one. */}
           <div
             className={cn(
-              sheet
-                ? "flex h-full w-full flex-col p-2 sm:p-3 lg:p-4"
+              full
+                ? cn("flex h-full w-full flex-col sm:p-3 lg:p-4", sheet && "p-2")
                 : "mx-auto w-full max-w-7xl p-4 sm:p-6 2xl:max-w-[96rem] 2xl:p-8",
               // Room for the bottom tab bar (4rem plus the home-indicator inset).
               field &&
-                (sheet
+                !talking &&
+                (full
                   ? "pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-4"
                   : "pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-8"),
             )}
           >
-            {!sheet && <PushBanner placement="app" />}
-            {!field && <OldFyBanner />}
+            {!full && <PushBanner placement="app" />}
+            {!field && !chat && <OldFyBanner />}
             <FocusTarget />
             <Outlet />
           </div>
         </main>
       </div>
-      {field && <FieldTabBar />}
+      {field && !talking && <FieldTabBar />}
     </div>
   );
 }

@@ -47,7 +47,7 @@ const TAB_LABELS: Record<LibraryTab, string> = {
   cards: "Credit cards",
   machines: "Machines",
   banks: "Banks",
-  holidays: "Public holidays",
+  holidays: "Holiday List",
   import: "Bulk import",
 };
 

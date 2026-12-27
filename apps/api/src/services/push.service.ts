@@ -39,6 +39,8 @@ export interface PushNote {
   body: string;
   link?: string | null;
   order_id?: number | null;
+  /** Alerts with the same tag replace each other on the phone: one per chat, not one per message. */
+  tag?: string;
 }
 
 /** Sends at most this many at once, so one message to every office user does not flood out. */
@@ -69,7 +71,7 @@ export async function pushNotifications(written: PushNote[]): Promise<void> {
           // which works out the page for the reader's role.
           // ?alert=1: opening it from the alert reads it, as clicking it in the bell does.
           url: n.link?.startsWith("/") ? n.link : `/go/${n.link ?? (n.order_id ? `order/${n.order_id}` : "notifications")}?alert=1`,
-          tag: n.id ? `n${n.id}` : undefined,
+          tag: n.tag ?? (n.id ? `n${n.id}` : undefined),
         }),
       })),
   );

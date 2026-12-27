@@ -114,6 +114,6 @@ if [ "$START" -eq 1 ]; then
   echo "API did not come up. journalctl -u sbd-api -n 60"; exit 1
 else
   echo
-  echo "API left STOPPED (rehearsal). Start it only with WHATSAPP_MODE='log' and BREVO_API_KEY empty"
+  echo "API left STOPPED (rehearsal). Start it only with WHATSAPP_MODE='log', SMTP_HOST and BREVO_API_KEY empty"
   echo "in $ENV_FILE, or with --start on move day after Render is suspended."
 fi

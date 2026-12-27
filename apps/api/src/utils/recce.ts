@@ -30,9 +30,10 @@ export interface RecceActor {
 }
 
 /**
- * The recces this person may open. Pasters see their own. A CSM sees submitted recces of the
- * clients they own or back up, of clients nobody owns, and of leads given to them. The Admin (and the Operations Head,
- * who reads as the Admin) sees all.
+ * The recces this person may open. Pasters see their own and those they are to install (owner,
+ * 2026-12-27). A CSM sees submitted recces of the clients they own or back up, of clients nobody
+ * owns, and of leads given to them. The Admin (and the Operations Head, who reads as the Admin)
+ * sees all.
  */
 export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
   if (a.role === "ADMIN") return {};
@@ -48,7 +49,7 @@ export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
       ],
     };
   }
-  return { created_by: a.id };
+  return { OR: [{ created_by: a.id }, { install: { members: { some: { user_id: a.id } } } }] };
 }
 
 /* ------------------------------------------------------------------ numbers */

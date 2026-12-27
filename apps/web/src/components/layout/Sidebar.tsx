@@ -24,6 +24,8 @@ import {
   UserCircle,
   Workflow,
   MessageCircle,
+  MessagesSquare,
+  CalendarDays,
   Wallet,
   Landmark,
   Receipt,
@@ -37,6 +39,7 @@ import {
   Boxes,
   Upload,
   HardHat,
+  Hammer,
   MapPinned,
   CalendarRange,
   CalendarOff,
@@ -75,6 +78,7 @@ import { cn } from "@/lib/utils";
 import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
+import { useUnreadChats } from "@/api/chat";
 import { searchRecords } from "@/api/search";
 import { useShortClient } from "@/components/common/ClientName";
 import { matchFeatures, recordMatches, type NavMatch } from "./nav-search";
@@ -110,6 +114,7 @@ const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
   { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
   { to: "/admin/recces", label: "Recce & Details", icon: ScanSearch },
+  { to: "/admin/installations", label: "Installations", icon: Hammer },
   { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
   { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
@@ -190,6 +195,7 @@ const FIELD_NAV: NavItem[] = [
 const PASTER_NAV: NavItem[] = [
   FIELD_NAV[0],
   { to: "/field/recce", label: "Recce & Details", icon: ScanSearch },
+  { to: "/field/installations", label: "Installations", icon: Hammer },
   ...FIELD_NAV.slice(1),
 ];
 
@@ -232,6 +238,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
     { to: "/employee/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
     { to: "/employee/recces", label: "Recce & Details", icon: ScanSearch },
+    { to: "/employee/installations", label: "Installations", icon: Hammer },
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/employee/drafts", label: "Drafts", icon: FileClock },
     { to: "/employee/leads", label: "Leads", icon: Contact },
@@ -429,12 +436,19 @@ export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => !i.to.en
 /** For anyone who may approve requests (owner, 2026-12-27). */
 const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "My Approvals", icon: UserCheck };
 
+/** For all staff (owner, 2026-12-27). The Admin keeps the holidays in Master Library. */
+const CHAT: NavItem = { to: "/chat", label: "Chat", icon: MessagesSquare };
+const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: CalendarDays };
+const sharedPages = (role: UserRole) => (role === "CLIENT" ? [] : role === "ADMIN" ? [CHAT] : [CHAT, HOLIDAYS]);
+
 /** The nav items this user actually gets. */
 function useNavItems(role: UserRole) {
   const { data: mine } = useMyApprovals(role);
   const approver = !!mine?.kinds.length;
   return useMemo(() => {
-    const items = NAV[role];
+    const own = NAV[role];
+    const bell = own.findIndex((i) => i.to.endsWith("/notifications"));
+    const items = [...own.slice(0, bell), ...sharedPages(role), ...own.slice(bell)];
     if (!approver) return items;
     // Second for the Operations Head, whose work it is; above Notifications for anyone else, so
     // the order of their own pages stays as it was.
@@ -542,6 +556,7 @@ function SidebarBody({
   const { user, logout } = useAuth();
   const items = useNavItems(role);
   const { data: mine } = useMyApprovals(role);
+  const unreadChats = useUnreadChats(role);
   const home = items[0]!.to;
   // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
@@ -592,6 +607,7 @@ function SidebarBody({
       }
     : {};
   const waitingFor: Record<string, number> = {
+    "/chat": unreadChats,
     "/my-approvals": mine?.total ?? 0,
     "/admin/overdue-tasks": overdue?.count ?? 0,
     "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),

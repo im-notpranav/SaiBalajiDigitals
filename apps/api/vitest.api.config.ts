@@ -20,6 +20,7 @@ export default defineConfig({
       JWT_SECRET: "test-secret-not-for-production",
       WHATSAPP_MODE: "log",
       BREVO_API_KEY: "",
+      SMTP_HOST: "",
     },
   },
 });

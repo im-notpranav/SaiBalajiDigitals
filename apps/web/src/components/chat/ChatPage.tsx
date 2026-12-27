@@ -1,0 +1,374 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Clock,
+  MessageSquarePlus,
+  MessagesSquare,
+  Search,
+  UsersRound,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  chatKeys,
+  deleteChatGroup,
+  fetchChatRooms,
+  openDirectChat,
+  sendChatMessage,
+  type ChatRoomRow,
+} from "@/api/chat";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { Button } from "@/components/ui/button";
+import { roleLabel } from "@/lib/constants";
+import { friendlyError } from "@/lib/friendly-error";
+import { cn } from "@/lib/utils";
+import { Conversation, type Outgoing } from "./Conversation";
+import { NewGroupDialog, NewMessageDialog } from "./GroupDialogs";
+import { matchesPerson, peopleQuery } from "./PeoplePicker";
+import { ChatAvatar, shortWhen } from "./parts";
+
+const newKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+
+/** Keeps the page as tall as what a phone's keyboard leaves, so the message box stays in sight. */
+function useKeyboardHeight() {
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const root = document.documentElement;
+    const fit = () => {
+      if (view.scale > 1.01) return; // Pinched in, not a keyboard.
+      if (window.innerHeight - view.height > 100 || view.offsetTop > 0) {
+        root.style.setProperty("--app-h", `${Math.round(view.height)}px`);
+        window.scrollTo(0, 0); // iOS pushes the page up instead of making it shorter.
+      } else root.style.removeProperty("--app-h");
+    };
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
+      root.style.removeProperty("--app-h");
+    };
+  }, []);
+}
+
+/** Staff chat (owner, 2026-12-27). Side by side on a wide screen; the list, then the chat, on a phone. */
+export function ChatPage({
+  room,
+  creating,
+  onOpen,
+  onCreate,
+}: {
+  room?: number;
+  creating?: "group" | "message";
+  onOpen: (room?: number) => void;
+  onCreate: (what?: "group" | "message") => void;
+}) {
+  useKeyboardHeight();
+  const qc = useQueryClient();
+  const { data, isPending, error, refetch } = useQuery({
+    queryKey: chatKeys.rooms,
+    queryFn: fetchChatRooms,
+    refetchInterval: 8_000,
+    staleTime: 0,
+  });
+  const [q, setQ] = useState("");
+  const query = q.trim();
+  const people = useQuery({ ...peopleQuery, enabled: !!query });
+  const rooms = data?.rooms ?? [];
+  const current = rooms.find((r) => r.id === room);
+  const shown = query
+    ? rooms.filter((r) =>
+        r.other
+          ? matchesPerson(r.other, query)
+          : r.name.toLowerCase().includes(query.toLowerCase()),
+      )
+    : rooms;
+  const known = new Set(rooms.map((r) => r.other?.id));
+  const others = query
+    ? (people.data ?? []).filter((p) => !known.has(p.id) && matchesPerson(p, query)).slice(0, 20)
+    : [];
+  const start = useMutation({
+    mutationFn: openDirectChat,
+    onSuccess: (r) => {
+      setQ("");
+      onOpen(r.id);
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+
+  // Sent one after the other, so quick messages keep their order.
+  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const post = (o: Outgoing) => {
+    const mark = (state: Outgoing["state"]) =>
+      setOutgoing((list) => list.map((x) => (x.key === o.key ? { ...x, state } : x)));
+    mark("sending");
+    queue.current = queue.current.then(async () => {
+      try {
+        await sendChatMessage(o.room, o.body, o.key);
+        mark("sent");
+        void qc.invalidateQueries({ queryKey: chatKeys.rooms });
+        await qc.invalidateQueries({ queryKey: chatKeys.messages(o.room) });
+      } catch (e) {
+        mark("failed");
+        toast.error("Message not sent", { description: friendlyError(e) });
+      }
+    });
+  };
+  const send = (body: string) => {
+    const o: Outgoing = {
+      key: newKey(),
+      room: room!,
+      body,
+      at: new Date().toISOString(),
+      state: "sending",
+    };
+    // Those that arrived are dropped here, or a long day's messages would pile up.
+    setOutgoing((list) => [
+      ...list.filter((x) => x.state !== "sent" || Date.now() - Date.parse(x.at) < 60_000),
+      o,
+    ]);
+    post(o);
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden bg-card sm:rounded-2xl sm:border sm:shadow-soft">
+      <aside
+        aria-label="Chats"
+        className={cn(
+          "min-h-0 w-full shrink-0 flex-col md:flex md:w-80 md:border-r xl:w-96",
+          room ? "hidden" : "flex",
+        )}
+      >
+        <div className="shrink-0 space-y-3 border-b p-3">
+          <div className="flex items-center gap-1">
+            <h1 className="flex-1 text-xl font-bold tracking-tight">Chat</h1>
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              onClick={() => onCreate("group")}
+            >
+              <UsersRound className="mr-1.5 h-4 w-4" aria-hidden /> New group
+            </Button>
+            <Button
+              size="icon"
+              className="ml-1 h-9 w-9 rounded-full"
+              aria-label="New message"
+              title="New message"
+              onClick={() => onCreate("message")}
+            >
+              <MessageSquarePlus className="h-4.5 w-4.5" aria-hidden />
+            </Button>
+          </div>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search chats and people"
+              aria-label="Search chats and people"
+              className="h-10 w-full rounded-xl border bg-background pl-9 pr-3 text-base outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 md:text-sm"
+            />
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {isPending ? (
+            <LoadingState bare label="Loading chats…" />
+          ) : !data ? (
+            <ErrorState bare error={error} onRetry={() => refetch()} />
+          ) : (
+            <>
+              <ul>
+                {shown.map((r) => (
+                  <li key={r.id}>
+                    <RoomRow r={r} on={r.id === room} onOpen={() => onOpen(r.id)} />
+                  </li>
+                ))}
+              </ul>
+              {others.length > 0 && (
+                <>
+                  <h2 className="px-4 pb-1 pt-3 text-xs font-semibold text-muted-foreground">
+                    Start a chat
+                  </h2>
+                  <ul>
+                    {others.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          disabled={start.isPending}
+                          onClick={() => start.mutate(p.id)}
+                          className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/60"
+                        >
+                          <ChatAvatar id={p.id} name={p.name} photo={p.photo_url} />
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium">{p.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {roleLabel(p.role)}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {query && !shown.length && !others.length && !people.isLoading && (
+                <p className="p-8 text-center text-sm text-muted-foreground">
+                  Nobody matches &ldquo;{query}&rdquo;.
+                </p>
+              )}
+              {!query && !rooms.length && (
+                <div className="grid justify-items-center gap-3 px-6 py-12 text-center">
+                  <MessagesSquare className="h-9 w-9 text-muted-foreground" aria-hidden />
+                  <p className="text-sm text-muted-foreground">
+                    No chats yet. Message anyone on the staff.
+                  </p>
+                  <Button onClick={() => onCreate("message")}>New message</Button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+      <div className={cn("min-h-0 min-w-0 flex-1 md:flex", room ? "flex" : "hidden")}>
+        {!room ? (
+          <div className="m-auto grid max-w-xs justify-items-center gap-2 p-6 text-center text-sm text-muted-foreground">
+            <MessagesSquare className="h-9 w-9" aria-hidden />
+            <p>
+              Pick a chat to read it. Messages are deleted for good {data?.keep_days ?? 15} days
+              after they are sent.
+            </p>
+          </div>
+        ) : current && current.status !== "ACTIVE" ? (
+          <NotOpenYet r={current} onBack={() => onOpen()} />
+        ) : (
+          <Conversation
+            key={room}
+            id={room}
+            row={current}
+            outgoing={outgoing.filter((o) => o.room === room)}
+            onSend={send}
+            onRetry={(key) => post(outgoing.find((o) => o.key === key)!)}
+            onBack={() => onOpen()}
+          />
+        )}
+      </div>
+      {creating === "message" && <NewMessageDialog onClose={() => onCreate()} onOpen={onOpen} />}
+      {creating === "group" && <NewGroupDialog onClose={() => onCreate()} onMade={onOpen} />}
+    </div>
+  );
+}
+
+function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () => void }) {
+  const line =
+    r.status === "PENDING"
+      ? "Waiting for the Admin"
+      : r.status === "REJECTED"
+        ? "Rejected by the Admin"
+        : !r.last
+          ? "No messages in the last 15 days"
+          : r.last.system
+            ? r.last.body
+            : `${r.last.mine ? "You: " : r.kind === "GROUP" && r.last.sender ? `${r.last.sender}: ` : ""}${r.last.body}`;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-current={on || undefined}
+      className={cn(
+        "flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors",
+        on ? "bg-primary/10" : "hover:bg-muted/60",
+      )}
+    >
+      <ChatAvatar
+        id={r.other?.id ?? r.id}
+        name={r.name}
+        photo={r.other?.photo_url}
+        group={r.kind === "GROUP"}
+        className="h-11 w-11"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm",
+              r.unread ? "font-bold" : "font-medium",
+            )}
+          >
+            {r.name}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 text-[11px] tabular-nums",
+              r.unread ? "font-semibold text-primary" : "text-muted-foreground",
+            )}
+          >
+            {shortWhen(r.at)}
+          </span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-2">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-[13px]",
+              r.unread ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {line}
+          </span>
+          {r.unread > 0 && (
+            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
+              {r.unread > 99 ? "99+" : r.unread}
+              <span className="sr-only"> unread</span>
+            </span>
+          )}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** A group the person asked for that the Admin has not approved, or refused. */
+function NotOpenYet({ r, onBack }: { r: ChatRoomRow; onBack: () => void }) {
+  const qc = useQueryClient();
+  const waits = r.status === "PENDING";
+  const drop = useMutation({
+    mutationFn: () => deleteChatGroup(r.id),
+    onSuccess: () => {
+      onBack();
+      void qc.invalidateQueries({ queryKey: ["chat"] });
+    },
+    onError: (e) => toast.error(friendlyError(e)),
+  });
+  const Icon = waits ? Clock : XCircle;
+  return (
+    <div className="m-auto grid max-w-sm justify-items-center gap-3 p-6 text-center">
+      <Icon
+        className={cn("h-9 w-9", waits ? "text-muted-foreground" : "text-destructive")}
+        aria-hidden
+      />
+      <h2 className="text-lg font-semibold">{r.name}</h2>
+      <p className="text-sm text-muted-foreground">
+        {waits
+          ? "The Admin has not approved this group yet. You are told as soon as it is ready."
+          : `The Admin rejected this group. Reason: ${r.reject_reason ?? "none given"}`}
+      </p>
+      <div className="flex gap-2">
+        <Button variant="outline" className="md:hidden" onClick={onBack}>
+          Back
+        </Button>
+        <Button variant="outline" disabled={drop.isPending} onClick={() => drop.mutate()}>
+          {waits ? "Take back the request" : "Remove from my list"}
+        </Button>
+      </div>
+    </div>
+  );
+}

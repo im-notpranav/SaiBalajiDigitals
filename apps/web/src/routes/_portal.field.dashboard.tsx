@@ -4,6 +4,7 @@ import { fetchRecces } from "@/api/recces";
 import { isLink, storeMapHref } from "@/lib/store-map";
 import { CallLink, MapLink } from "@/components/common/ContactLinks";
 import { DueDate } from "@/components/recce/RecceTaskBits";
+import { InstallTodo } from "@/components/recce/InstallField";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -184,7 +185,12 @@ function FieldDashboard() {
         </Link>
       )}
 
-      {(user?.role === "PASTER" || user?.role === "HELPER") && <RecceTodo />}
+      {(user?.role === "PASTER" || user?.role === "HELPER") && (
+        <>
+          <InstallTodo />
+          <RecceTodo />
+        </>
+      )}
 
       {user?.role === "DRIVER" && (
         // The driver's fuel log shortcut, where the paster has Recce (2026-12-20).

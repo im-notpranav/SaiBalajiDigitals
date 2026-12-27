@@ -8,8 +8,8 @@
  * above the footer, and a faint "SAI BALAJI DIGITALS PVT LTD" watermark at the bottom.
  *
  * Pages: store details + outside photo; inside photos; one page per work with a Before box (the
- * paster's marked photo) and an empty After box for the installation photo, which is a picture
- * box in the PPT; all measurements with totals; site notes when they do not fit; thank you + contacts.
+ * paster's marked photo) and an After box with the installation photo once it is in (2026-12-27),
+ * until then empty, which is a picture box in the PPT; all measurements with totals; site notes when they do not fit; thank you + contacts.
  *
  * Text that has to fit a cell is measured here with the Carlito font (the same widths as
  * Calibri), so the PPT and the PDF break lines in the same places.
@@ -469,8 +469,8 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
     items.push(label("BEFORE WORK", BEFORE_BOX.x, BEFORE_BOX.y - 0.33));
     items.push(...photoIn(w.photo, BEFORE_BOX.x, BEFORE_BOX.y, BEFORE_BOX.w, BEFORE_BOX.h));
     items.push(label("AFTER WORK", AFTER_BOX.x, AFTER_BOX.y - 0.33));
-    items.push({ k: "rect", ...AFTER_BOX, stroke: C.orange, pt: 1.25, dash: true });
-    items.push({
+    if (w.after) items.push(...photoIn(w.after, AFTER_BOX.x, AFTER_BOX.y, AFTER_BOX.w, AFTER_BOX.h));
+    else items.push({ k: "rect", ...AFTER_BOX, stroke: C.orange, pt: 1.25, dash: true }, {
       k: "text",
       x: AFTER_BOX.x,
       y: AFTER_BOX.y + AFTER_BOX.h / 2 - 0.35,
@@ -508,7 +508,8 @@ export function buildDeck(d: ReportData, contacts: Contacts, social: Social = NO
     );
     items.push(t);
     // Each measurement's own number, e.g. RCE260042-01 (owner, 2026-12-14).
-    pages.push({ layout: "work", title: `Measurement ${pad2(i + 1)} of ${pad2(N)}`, sub: `${measurementNo(d.recce_no, i)}  ·  ${w.media}  ·  ${d.store}, ${d.area}`, items });
+    // With its after photo in, the page needs no empty picture box over it.
+    pages.push({ layout: w.after ? "plain" : "work", title: `Measurement ${pad2(i + 1)} of ${pad2(N)}`, sub: `${measurementNo(d.recce_no, i)}  ·  ${w.media}  ·  ${d.store}, ${d.area}`, items });
   });
 
   /* 4. all measurements, 10 rows a page, totals on the last */

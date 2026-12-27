@@ -1,47 +1,15 @@
 import { shortenClients } from "../utils/client-short-names";
-import { BREVO_API_KEY, EMAIL_FROM_ADDRESS, EMAIL_FROM_NAME, ADMIN_EMAIL } from "../utils/config";
+import { ADMIN_EMAIL } from "../utils/config";
+import { checkEmail, sendEmail, type MailFile } from "./mailer";
 
 const adminEmail = ADMIN_EMAIL;
-const BREVO_BASE = "https://api.brevo.com/v3";
-const SENDER = { name: EMAIL_FROM_NAME, email: EMAIL_FROM_ADDRESS };
 
-interface BrevoAttachment {
-  name: string;
-  /** Base64-encoded file content. */
-  content: string;
-}
+/** Sends one email (services/mailer.ts). Throws an EmailError on any failure. */
+const deliver = (to: string, subject: string, html: string, files?: MailFile[]) => sendEmail({ to, subject, html, files });
 
-/** Sends one transactional email through Brevo's HTTP API. Throws on any failure. */
-async function brevoSend(to: string, subject: string, html: string, attachment?: BrevoAttachment[]) {
-  if (!BREVO_API_KEY) throw new Error("BREVO_API_KEY is not set");
-  const res = await fetch(`${BREVO_BASE}/smtp/email`, {
-    method: "POST",
-    headers: { "api-key": BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ sender: SENDER, to: [{ email: to }], subject, htmlContent: html, ...(attachment ? { attachment } : {}) }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(`Brevo ${res.status}: ${detail.slice(0, 300)}`);
-  }
-}
+export const initEmailService = checkEmail;
 
-export async function initEmailService() {
-  if (!BREVO_API_KEY) {
-    console.warn("⚠️  Brevo is not configured — email notifications are disabled.");
-    return;
-  }
-  try {
-    const res = await fetch(`${BREVO_BASE}/account`, {
-      headers: { "api-key": BREVO_API_KEY, accept: "application/json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    console.log("✅ Email service initialized successfully (Brevo)");
-  } catch (err) {
-    console.error("❌ Email service could not reach Brevo / API key rejected:", err);
-  }
-}
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function wrap(title: string, body: string): string {
   return `
@@ -142,7 +110,7 @@ function itemsTable(items: OrderItemSummary[]): string {
 }
 
 function sendMail(to: string, subject: string, html: string) {
-  return brevoSend(to, subject, html).catch((err) => {
+  return deliver(to, subject, html).catch((err) => {
     console.error(`Email send failed [${subject}]:`, err.message);
   });
 }
@@ -389,15 +357,15 @@ export async function sendExcelEmail(
 ) {
   const body = `
     <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
-      ${messageBody.replace(/\n/g, "<br>")}
+      ${esc(messageBody).replace(/\n/g, "<br>")}
     </p>
     ${table(
-      infoRow("Sent by", senderName) +
+      infoRow("Sent by", esc(senderName)) +
       infoRow("Attachment", `📎 ${filename}`)
     )}
   `;
-  await brevoSend(to, subject, wrap("Excel Export", body), [
-    { name: filename, content: xlsxBuffer.toString("base64") },
+  await deliver(to, subject, wrap("Excel Export", body), [
+    { name: filename, data: xlsxBuffer },
   ]);
 }
 
@@ -440,8 +408,8 @@ export async function sendFyArchiveEmail(
         infoRow("Attachment", `📎 ${filename}`),
     )}
   `;
-  await brevoSend(to, `${fyLabel} archive — Sai Balaji CRM`, wrap(`${fyLabel} archive`, body), [
-    { name: filename, content: xlsxBuffer.toString("base64") },
+  await deliver(to, `${fyLabel} archive — Sai Balaji CRM`, wrap(`${fyLabel} archive`, body), [
+    { name: filename, data: xlsxBuffer },
   ]);
 }
 
@@ -455,7 +423,6 @@ export async function sendRecceCopyEmail(
   r: { recce_no: string; client: string; store: string; area: string; date: string; recce_by: string; works: number; total_sft: number },
   pdf: { name: string; data: Buffer } | null,
 ) {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const body = `
     ${table(
       infoRow("Recce No.", esc(r.recce_no)) +
@@ -468,11 +435,11 @@ export async function sendRecceCopyEmail(
         infoRow("Attachment", pdf ? `📎 ${esc(pdf.name)}` : "Too large to attach. Download it from the Recce & Details page."),
     )}
   `;
-  await brevoSend(
+  await deliver(
     to,
     `Recce ${r.recce_no} — ${r.store}, ${r.area}`,
     wrap("Recce report", body),
-    pdf ? [{ name: pdf.name, content: pdf.data.toString("base64") }] : undefined,
+    pdf ? [{ name: pdf.name, data: pdf.data }] : undefined,
   );
 }
 
@@ -485,7 +452,6 @@ export async function sendRecceMonthlyEmail(
   m: { month: string; recces: number; works: number; total_sft: number },
   files: { name: string; data: Buffer }[],
 ) {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const body = `
     ${table(
       infoRow("Month", esc(m.month)) +
@@ -495,11 +461,11 @@ export async function sendRecceMonthlyEmail(
         infoRow("Attachments", files.map((f) => `📎 ${esc(f.name)}`).join("<br>")),
     )}
   `;
-  await brevoSend(
+  await deliver(
     to,
     `Recces — ${m.month}`,
     wrap(`Recces of ${esc(m.month)}`, body),
-    files.map((f) => ({ name: f.name, content: f.data.toString("base64") })),
+    files.map((f) => ({ name: f.name, data: f.data })),
   );
 }
 

@@ -87,8 +87,8 @@ At the end it prints a key.
 10. GitHub, repository, Settings, Deploy keys, **Add deploy key**: paste it, leave "Allow write
     access" **off**.
 11. `sudo nano /etc/sbd/api.env`: fill in every empty value from Render. Keep each value in single
-    quotes. For now keep `WHATSAPP_MODE='log'` and `BREVO_API_KEY=''` empty, so this copy can never
-    send a message.
+    quotes. For now keep `WHATSAPP_MODE='log'`, `SMTP_HOST=''` and `BREVO_API_KEY=''`, so this copy
+    can never send a message.
 12. `sudo bash ~/oracle/deploy.sh`. It clones the code, installs, runs migrations, builds, starts the
     API and checks `/health`. From now on use `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`.
 13. From the PC: `curl https://api.<your-domain>/health` should answer.
@@ -110,8 +110,8 @@ At the end it prints a key.
 18. Tell staff the app is down for half an hour.
 19. **Render, service, Settings, Suspend.** From here nothing writes to Neon, and Render stops
     sending WhatsApp and email.
-20. On the server: `sudo nano /etc/sbd/api.env`, set the real `BREVO_API_KEY` and
-    `WHATSAPP_MODE` to the value Render had.
+20. On the server: `sudo nano /etc/sbd/api.env`, set the real email values (the `SMTP_` ones, or
+    `BREVO_API_KEY`) and `WHATSAPP_MODE` to the value Render had.
 21. `sudo bash /opt/sbd/app/deploy/oracle/move-db.sh --from-neon --start`. Every table must match.
     If not, stop here and resume Render; nothing is lost.
 22. On the PC, in `wrangler.json`, set `"API_ORIGIN": "https://api.<your-domain>"`, then commit and

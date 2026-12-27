@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth-store";
 import { RecceWizard } from "@/components/recce/RecceWizard";
 import { RecceFiles } from "@/components/recce/RecceFiles";
 import { NewAreaBadge, recceDate } from "@/components/recce/RecceOffice";
@@ -58,6 +59,7 @@ const MUST_SHARE_HOURS = 12;
  * one is shared or downloaded, so it is not forgotten.
  */
 function RecceDone({ recce: r }: { recce: Recce }) {
+  const { user } = useAuth();
   const key = `recce-shared-${r.id}`;
   const [shared, setShared] = useState(() => {
     try {
@@ -72,7 +74,8 @@ function RecceDone({ recce: r }: { recce: Recce }) {
   const fresh =
     !!r.submitted_at &&
     Date.now() - new Date(r.submitted_at).getTime() < MUST_SHARE_HOURS * 3600_000;
-  const mustShare = fresh && r.can_make && !shared;
+  // Not someone who only installs it.
+  const mustShare = fresh && r.can_make && !shared && r.creator.id === user?.id;
   const markShared = () => {
     try {
       localStorage.setItem(key, "1");

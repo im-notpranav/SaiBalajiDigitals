@@ -31,6 +31,14 @@ import {
   taskOptions,
   tasksTemplateFile,
 } from "../controllers/recce.controller";
+import {
+  askInstall,
+  cancelInstall,
+  installPeople,
+  listInstalls,
+  redoWork,
+  uploadAfterPhoto,
+} from "../controllers/recce-install.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 import { MAX_PHOTO_BYTES, MAX_PHOTO_LABEL } from "../utils/recce";
@@ -68,6 +76,14 @@ router.get("/tasks/stores", authorize("ADMIN", "CSM"), clientStores);
 // One given out and not submitted yet: correct it, give it to someone else, or cancel it (2026-12-27).
 router.put("/tasks/:id", authorize("ADMIN", "CSM"), express.json(), changeTask);
 router.delete("/tasks/:id", authorize("ADMIN", "CSM"), cancelTask);
+// Installations (owner, 2026-12-27): asked for on a submitted recce by its CSM or the Admin, done
+// by the Pasters or Helpers picked, who send an after photo for each measurement.
+router.get("/installs", listInstalls);
+router.get("/install-people", authorize("ADMIN", "CSM"), installPeople);
+router.put("/:id/install", authorize("ADMIN", "CSM"), express.json(), askInstall);
+router.delete("/:id/install", authorize("ADMIN", "CSM"), cancelInstall);
+router.put("/:id/works/:workId/after", authorize(...FIELD), rawUpload(MAX_PHOTO_BYTES, MAX_PHOTO_LABEL), uploadAfterPhoto);
+router.post("/:id/works/:workId/redo", authorize("ADMIN", "CSM"), express.json(), redoWork);
 router.get("/", listRecces);
 router.post("/", authorize(...FIELD), createRecce);
 router.get("/:id", getRecce);

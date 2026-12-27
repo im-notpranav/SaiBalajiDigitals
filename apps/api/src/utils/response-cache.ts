@@ -76,6 +76,8 @@ function remember(key: string, body: unknown, until: number) {
  */
 export function invalidateOnWrite(req: Request, res: Response, next: NextFunction) {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  // Chat messages are on no cached page, and are sent far too often to empty the cache each time.
+  if (/^\/api\/chat\/(rooms|direct)(\/|$)/.test(req.originalUrl.split("?")[0]!)) return next();
   res.on("finish", () => {
     if (res.statusCode < 400) bumpResponseCache();
   });

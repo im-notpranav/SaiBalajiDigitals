@@ -46,10 +46,29 @@ export function reportFile(id: number, kind: ReportKind): Promise<{ name: string
   const key = `${id}:${kind}`;
   let p = making.get(key);
   if (!p) {
-    p = makeOrReuse(id, kind).finally(() => making.delete(key));
-    making.set(key, p);
+    const made: Promise<{ name: string; data: Buffer }> = makeOrReuse(id, kind).finally(() => {
+      if (making.get(key) === made) making.delete(key);
+    });
+    p = made;
+    making.set(key, made);
   }
   return p;
+}
+
+/**
+ * Forgets the recce's made PDF and PPT, so the next tap makes them again with its newest photos
+ * (an after photo came in or was sent back). One being made right now is not kept either: see
+ * the updated_at check in makeOrReuse.
+ */
+export async function dropReportFiles(id: number): Promise<void> {
+  making.delete(`${id}:PDF`);
+  making.delete(`${id}:PPTX`);
+  const files = await prisma.recceFile.findMany({ where: { recce_id: id }, select: { id: true, storage: true, storage_key: true } });
+  if (!files.length) return;
+  await prisma.recceFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } });
+  for (const f of files) {
+    if (f.storage === "r2" && f.storage_key && objectStore) await objectStore.remove(f.storage_key).catch(() => {});
+  }
 }
 
 async function makeOrReuse(id: number, kind: ReportKind) {
@@ -76,7 +95,9 @@ async function makeOrReuse(id: number, kind: ReportKind) {
     if (/photo/i.test(String(err?.message))) throw new ReportUnavailable("Some photos of this Recce are missing, so the report cannot be made.");
     throw err;
   }
-  await saveReportFile(id, kind, data);
+  // A photo that came in while this was being made would be missing from the kept file.
+  const now = await prisma.recce.findUnique({ where: { id }, select: { updated_at: true } });
+  if (now?.updated_at.getTime() === r.updated_at.getTime()) await saveReportFile(id, kind, data);
   return { name, data };
 }
 

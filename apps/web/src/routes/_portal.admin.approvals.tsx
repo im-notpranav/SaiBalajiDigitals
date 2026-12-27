@@ -11,6 +11,7 @@ import { BlockExceptions } from "@/components/order-blocks/BlockExceptions";
 import { RequestsTab } from "@/components/master-library/RequestsTab";
 import { LocationReview } from "@/components/approvals/LocationReview";
 import { WaitingCards } from "@/components/rates/WaitingCards";
+import { ChatGroupsReview } from "@/components/chat/ChatGroupsReview";
 import { AdminClientAccess } from "@/components/client-access/ClientAccess";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/api/client";
@@ -29,6 +30,7 @@ const KEYS = [
   "close_short",
   "lump_sums",
   "payments",
+  "chat_groups",
 ] as const;
 type Key = (typeof KEYS)[number];
 
@@ -37,6 +39,7 @@ const GROUPS: { title: string; keys: Key[] }[] = [
   { title: "Orders", keys: ["change_requests", "order_blocks", "client_access"] },
   { title: "Rates and names", keys: ["rate_cards", "names", "locations"] },
   { title: "Money", keys: ["close_short", "lump_sums", "payments"] },
+  { title: "Chat", keys: ["chat_groups"] },
 ];
 
 const HELP: Record<Key, string> = {
@@ -51,6 +54,7 @@ const HELP: Record<Key, string> = {
   close_short: "Accounts asking to close an order below its value. Open the order to decide.",
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
+  chat_groups: "Staff asking for a chat group. You see who is in it, not its messages.",
 };
 
 interface Waiting {
@@ -240,6 +244,7 @@ function ApprovalsPage() {
             {tab === "lump_sums" && (
               <OpenPage n={count("lump_sums")} to="/admin/lump-sum" label="Open Lump-Sum Orders" />
             )}
+            {tab === "chat_groups" && <ChatGroupsReview onDone={refresh} />}
             {tab === "payments" && (
               <OpenPage n={count("payments")} to="/admin/payments" label="Open Payment Requests" />
             )}

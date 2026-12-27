@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { Bell, LogOut, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
+import { Bell, LogOut, MessagesSquare, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { markAllNotificationsRead } from "@/api/notifications";
+import { useUnreadChats } from "@/api/chat";
 import type { Notification } from "@sb-oms/shared-types";
 import {
   NotificationIcon,
@@ -61,6 +62,7 @@ export function TopHeader() {
   const install = useInstallApp();
   const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.read).length;
+  const unreadChats = useUnreadChats(user?.role);
   // The bell shows the newest unread first. One is read only when it is clicked, or by
   // Mark All Read (owner, 2026-12-23). Each keeps its place until the bell closes.
   const [bellOpen, setBellOpen] = useState(false);
@@ -165,6 +167,22 @@ export function TopHeader() {
           {dark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
         </Button>
 
+        {user && user.role !== "CLIENT" && (
+          <Button asChild variant="ghost" size="icon" className="relative rounded-full">
+            <Link to="/chat" aria-label={unreadChats ? `Chat, ${unreadChats} unread` : "Chat"}>
+              <MessagesSquare className="h-4.5 w-4.5" />
+              {unreadChats > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground"
+                >
+                  {unreadChats > 99 ? "99+" : unreadChats}
+                </span>
+              )}
+            </Link>
+          </Button>
+        )}
+
         <DropdownMenu open={bellOpen} onOpenChange={onBellOpen}>
           <DropdownMenuTrigger asChild>
             <Button
@@ -268,7 +286,7 @@ export function TopHeader() {
             <button
               type="button"
               aria-label={`Account menu for ${user?.name ?? "you"}`}
-              className="flex shrink-0 items-center gap-2 rounded-full border bg-background py-1 pl-1 pr-2 transition hover:bg-accent sm:ml-1 sm:pr-3 dark:bg-white/[0.06] dark:hover:bg-white/10"
+              className="flex shrink-0 items-center gap-2 rounded-full border bg-background py-1 pl-1 pr-1 transition hover:bg-accent sm:ml-1 sm:pr-3 dark:bg-white/[0.06] dark:hover:bg-white/10"
             >
               <Avatar className="h-8 w-8">
                 {/* The admin's picture of them; initials until it loads, or when there is none. */}
@@ -283,7 +301,7 @@ export function TopHeader() {
                 <div className="text-xs font-semibold">{user?.name}</div>
                 <div className="text-[10px] text-muted-foreground">{roleLabel(user?.role)}</div>
               </div>
-              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+              <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">

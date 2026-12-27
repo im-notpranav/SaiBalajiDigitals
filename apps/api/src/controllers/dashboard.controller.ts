@@ -705,7 +705,7 @@ export const getAdminWaiting = async (_req: Request, res: Response) => {
 /** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
 async function adminWaitingData() {
   const monthStart = istMonthStart();
-  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks] =
+  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups] =
     await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
@@ -729,6 +729,7 @@ async function adminWaitingData() {
         OR: [{ owner_id: null }, { owner: { is_active: false } }, { created_at: { lt: new Date(Date.now() - 86_400_000) } }],
       },
     }),
+    prisma.chatRoom.count({ where: { kind: "GROUP", status: "PENDING" } }),
   ]);
   const rateCards = rateCardClients.length;
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -743,6 +744,7 @@ async function adminWaitingData() {
       { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
       { key: "names", label: "New names", count: names, to: "/admin/master-library?tab=requests" },
       { key: "locations", label: "Locations to confirm", count: locations, to: "/admin/master-library?tab=locations" },
+      { key: "chat_groups", label: "Chat groups", count: chatGroups, to: "/admin/approvals?tab=chat_groups" },
     ],
     money: {
       billed_month: round(billTotal({ bill_amount: billed._sum.bill_amount, tax_amount: billed._sum.tax_amount })),

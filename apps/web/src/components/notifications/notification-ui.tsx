@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarOff,
   Camera,
+  Hammer,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -70,6 +71,7 @@ export function NotificationIcon({
   if (kind === "leave") return <CalendarOff className={cls} />;
   if (kind === "overtime") return <Clock className={cls} />;
   if (kind === "library") return <Library className={cls} />;
+  if (kind === "installs") return <Hammer className={cls} />;
   if (kind === "recces" || path.includes("recce")) return <Camera className={cls} />;
   if (kind === "order" || n.order_id) return <Package className={cls} />;
   if (kind === "notifications") return <Bell className={cls} />;

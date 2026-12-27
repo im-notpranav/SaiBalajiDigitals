@@ -108,12 +108,16 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/orders\/export\/email$/],
   // Leads (owner, 2026-12-27): they give one to a CSM, or move it, and write in its chat.
   ["POST", /^\/api\/leads\/\d+\/(assign|messages)$/],
+  // Staff chat (owner, 2026-12-27): they write and run their groups like anyone else.
+  ["POST", /^\/api\/chat\/(rooms|direct|groups)(\/|$)/],
+  ["PUT", /^\/api\/chat\/groups\/\d+(\/owner)?$/],
+  ["DELETE", /^\/api\/chat\/groups\/\d+(\/members\/\d+)?$/],
   // The requests they approve (owner, 2026-12-27). Each one is checked against their permissions.
   ["POST", /^\/api\/approvals\/[a-z_]+\/\d+\/(approve|reject)$/],
 ];
 
-/** Routes about the person themself, answered in their real role; their approvals are among them. */
-const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals)(\/|$)/;
+/** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|chat)(\/|$)/;
 
 export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 

@@ -113,6 +113,9 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = role === "TELECALLER" ? "/telecaller/leads" : role === "CSM" ? "/employee/leads" : isAdminView ? "/admin/leads" : null;
     if (page) return id(a) ? `${page}/${a}` : page;
   }
+  // Staff chat (owner, 2026-12-27): one page for every role; a group waiting is the Admin's.
+  if (kind === "chat-groups" && role === "ADMIN") return "/admin/approvals?tab=chat_groups";
+  if ((kind === "chat" || kind === "chat-groups") && role !== "CLIENT") return id(a) ? `/chat?room=${a}` : "/chat";
   // A reminder set on a manual job (2026-12-25).
   if (kind === "daysheet") return "/day-sheet";
   if (kind === "leave") {
@@ -145,6 +148,12 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "PASTER" || role === "HELPER") return `/field/recce${focus(a)}`;
     if (role === "CSM") return `/employee/recces${focus(a)}`;
     if (role === "ADMIN" || role === "OPERATIONS_HEAD") return `/admin/recces${focus(a)}`;
+  }
+  // An installation on a recce (owner, 2026-12-27): its own page in the field, opened in the office list.
+  if (kind === "installs") {
+    if (role === "PASTER" || role === "HELPER") return id(a) ? `/field/installations/${a}` : "/field/installations";
+    if (role === "CSM") return `/employee/installations${id(a) ? `?open=${a}` : ""}`;
+    if (isAdminView) return `/admin/installations${id(a) ? `?open=${a}` : ""}`;
   }
   // A bank waiting for the Admin, or decided (2026-12-22).
   if (kind === "banks") {
@@ -250,6 +259,8 @@ export function notificationLinkLabel(
   if (kind === "job" || kind === "jobs" || kind === "custom-jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "leave") return "Open leave →";
+  if (kind === "chat") return "Open chat →";
+  if (kind === "chat-groups") return "Review request →";
   if (kind === "overtime") return "Open overtime →";
   if (kind === "library") return href.includes("/new-order") ? "Open New Order →" : "Open requests →";
   if (kind === "client-access") return "Open client access →";
@@ -266,6 +277,7 @@ export function notificationLinkLabel(
       : href.includes("view=changes")
         ? "See rate changes →"
         : "Open rate card →";
+  if (kind === "installs") return "Open installation →";
   if (kind === "recces" || href.includes("/recce")) return "Open Recce →";
   if (href.includes("/rate-cards")) return "Open rate card →";
   if (href.includes("/lump-sum")) return "Open lump-sum →";

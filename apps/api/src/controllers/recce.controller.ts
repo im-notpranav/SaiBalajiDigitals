@@ -44,16 +44,34 @@ import { isLink } from "../utils/links";
 /** Drafts one paster may have open at a time. */
 const MAX_DRAFTS = 10;
 
-const actor = (req: Request) => ({ id: req.user!.id, role: req.user!.role });
-const idOf = (v: unknown) => {
+export const actor = (req: Request) => ({ id: req.user!.id, role: req.user!.role });
+export const idOf = (v: unknown) => {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
 };
-const fail = (res: Response, status: number, message: string) => res.status(status).json({ message });
-const serverError = (res: Response, where: string, err: unknown) => {
+export const fail = (res: Response, status: number, message: string) => res.status(status).json({ message });
+export const serverError = (res: Response, where: string, err: unknown) => {
   console.error(`[recce] ${where}:`, err);
   return fail(res, 500, "Something went wrong. Please try again.");
 };
+
+/** Who asked for the installation and who does it. */
+export const INSTALL = {
+  requester: { select: { id: true, name: true, phone: true } },
+  members: { select: { user: { select: { id: true, name: true, phone: true } } }, orderBy: { user_id: "asc" as const } },
+} satisfies Prisma.RecceInstallInclude;
+
+export function installOf(i: Prisma.RecceInstallGetPayload<{ include: typeof INSTALL }> | null) {
+  if (!i) return null;
+  return {
+    requested_by: i.requester,
+    people: i.members.map((m) => m.user),
+    due_date: i.due_date ? dayKey(i.due_date) : null,
+    notes: i.notes,
+    created_at: i.created_at,
+    finished_at: i.finished_at,
+  };
+}
 
 const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
@@ -61,9 +79,10 @@ const DETAIL = {
   client: { select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true, phone: true } } } },
   lead: { select: { id: true, lead_no: true, csm: { select: { id: true, name: true } } } },
   order: { select: { id: true, order_no: true } },
-  works: { orderBy: { seq: "asc" as const } },
+  works: { orderBy: { seq: "asc" as const }, include: { installer: { select: { name: true } } } },
   shots: { select: { id: true, kind: true, work_id: true, width: true, height: true, uploaded_at: true } },
   files: { select: { kind: true, size_bytes: true, created_at: true } },
+  install: { include: INSTALL },
 } satisfies Prisma.RecceInclude;
 
 type Detail = Prisma.RecceGetPayload<{ include: typeof DETAIL }>;
@@ -127,6 +146,11 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
       qty: w.qty,
       sft: sftOf(wi, hi, w.qty),
       photo: shot("WORK", w.id),
+      /** The installed work (2026-12-27); a photo sent back stays to be seen until the new one. */
+      after: shot("AFTER", w.id),
+      after_at: w.after_at,
+      after_by: w.installer?.name ?? null,
+      redo_reason: w.redo_reason,
     };
   });
   const mine = r.created_by === viewer.id;
@@ -178,13 +202,14 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
       pptx: r.files.find((f) => f.kind === "PPTX")?.size_bytes ?? null,
     },
     file_name: reportBaseName(r, r.client?.short_name),
+    install: installOf(r.install),
     can_edit: mine && r.status === "DRAFT",
     missing: r.status === "DRAFT" ? missingForSubmit(r) : [],
   };
 }
 
 /** The recce if this person may open it, else null. */
-async function findVisible(req: Request, id: number) {
+export async function findVisible(req: Request, id: number) {
   return prisma.recce.findFirst({ where: { AND: [{ id }, recceScope(actor(req))] }, include: DETAIL });
 }
 
@@ -198,10 +223,10 @@ async function ownDraft(req: Request, res: Response): Promise<Detail | null> {
   return r;
 }
 
-const reload = (id: number) => prisma.recce.findUniqueOrThrow({ where: { id }, include: DETAIL });
+export const reload = (id: number) => prisma.recce.findUniqueOrThrow({ where: { id }, include: DETAIL });
 
 /** The recce as the app shows it, with its New-area mark. */
-async function present(r: Detail, req: Request) {
+export async function present(r: Detail, req: Request) {
   return serialize(r, actor(req), await areaIsNew(r.area_name));
 }
 
@@ -291,6 +316,8 @@ const listQuery = z.object({
   files: z.enum(["available", "cleared"]).optional(),
   /** Recces given to a Paster or Helper from the office and not submitted yet. */
   assigned: z.literal("1").optional(),
+  /** Submitted ones nobody asked an installation on yet, while their photos last. */
+  install: z.literal("none").optional(),
   q: z.string().trim().max(100).optional(),
   client_id: z.coerce.number().int().positive().optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -310,10 +337,11 @@ export async function listRecces(req: Request, res: Response) {
     const and: Prisma.RecceWhereInput[] =
       q.assigned && office
         ? [{ status: "DRAFT", assigned_by: a.role === "CSM" ? a.id : { not: null } }]
-        : [recceScope(a)];
+        : [recceScope(a), ...(office ? [] : [{ created_by: a.id }])];
     if (q.status) and.push({ status: q.status });
     if (q.client_id) and.push({ client_id: q.client_id });
     if (q.files === "available") and.push({ status: "SUBMITTED", purged_at: null });
+    if (q.install) and.push({ status: "SUBMITTED", purged_at: null, install: { is: null } });
     if (q.files === "cleared") and.push({ purged_at: { not: null } });
     if (q.q) {
       and.push({
@@ -331,7 +359,7 @@ export async function listRecces(req: Request, res: Response) {
     const IST = 330 * 60_000;
     if (q.from) and.push({ submitted_at: { gte: new Date(Date.parse(`${q.from}T00:00:00Z`) - IST) } });
     if (q.to) and.push({ submitted_at: { lt: new Date(Date.parse(`${q.to}T00:00:00Z`) - IST + 86_400_000) } });
-    if (office && req.fy && !q.from && !q.to) {
+    if (office && req.fy && !q.from && !q.to && !q.install) {
       and.push({ OR: [{ submitted_at: null }, { submitted_at: { gte: req.fy.start, lt: req.fy.end } }] });
     }
     const where: Prisma.RecceWhereInput = { AND: and };
@@ -348,6 +376,7 @@ export async function listRecces(req: Request, res: Response) {
           assigner: { select: { name: true, phone: true } },
           client: { select: { short_name: true } },
           order: { select: { id: true, order_no: true } },
+          install: { select: { finished_at: true } },
           works: { select: { width_in: true, height_in: true, qty: true } },
           files: { select: { kind: true, size_bytes: true } },
         },
@@ -379,6 +408,8 @@ export async function listRecces(req: Request, res: Response) {
         planned_media: r.planned_media,
         changes: corrections(r),
         order: r.order,
+        /** Its installation: asked for, finished, or null when nobody asked. */
+        install: r.install ? (r.install.finished_at ? "DONE" : "OPEN") : null,
         created_at: r.created_at,
         updated_at: r.updated_at,
         submitted_at: r.submitted_at,
@@ -410,7 +441,7 @@ export async function getRecce(req: Request, res: Response) {
 
 /* ------------------------------------------------------------------ draft: store details */
 
-const optText = (max: number) =>
+export const optText = (max: number) =>
   z
     .string()
     .trim()
@@ -1049,7 +1080,7 @@ const findName = (names: string[], name: string) =>
   names.find((n) => lowerKey(n) === lowerKey(name)) ?? names.find((n) => nameKey(n) === nameKey(name));
 
 /** A real day written as YYYY-MM-DD. */
-const isDay = (v: string) => DAY_RE.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
+export const isDay = (v: string) => DAY_RE.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
 
 /**
  * Checks rows before they are given out or changed, against the lists as they stand now.
@@ -1134,7 +1165,7 @@ export async function assignTasks(req: Request, res: Response) {
   }
 }
 
-const dayText = (day: string) => day.split("-").reverse().join("/");
+export const dayText = (day: string) => day.split("-").reverse().join("/");
 const newTask = (g: { store_name: string; area_name: string }, client: string, due: string | null) =>
   `${g.store_name}, ${g.area_name} for ${client}.${due ? ` Do it by ${dayText(due)}.` : ""}`;
 

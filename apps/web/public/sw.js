@@ -21,6 +21,8 @@ self.addEventListener("push", (event) => {
     body: data.body || "",
     icon: "/icon-192.png",
     tag: data.tag,
+    // A second message in the same chat replaces the first alert, and must still sound.
+    renotify: !!data.tag,
     data: { url: data.url || "/" },
   });
   // Open pages refresh their bell and lists at once instead of on their next check.

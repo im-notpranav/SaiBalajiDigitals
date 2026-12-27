@@ -60,16 +60,26 @@ export const EXPORT_EMAIL_ALLOWED_DOMAINS = (process.env.EXPORT_EMAIL_ALLOWED_DO
   .map((d) => d.trim().toLowerCase())
   .filter(Boolean);
 
-// ─── Email via Brevo (warn, don't crash — emails will fail gracefully) ──────
+// ─── Email: SMTP when SMTP_HOST is set, else Brevo (services/mailer.ts) ─────
+
+/** e.g. smtp.gmail.com. Set it to send through a mailbox of your own (owner, 2026-12-27). */
+export const SMTP_HOST = (process.env.SMTP_HOST || "").trim();
+/** 587 (switches to TLS) or 465 (TLS from the start). */
+export const SMTP_PORT = Number(process.env.SMTP_PORT) || 587;
+export const SMTP_USER = (process.env.SMTP_USER || "").trim();
+/** Google shows an App Password in groups of four; the spaces are not part of it. */
+export const SMTP_PASS = /gmail|google/i.test(SMTP_HOST) ? (process.env.SMTP_PASS || "").replace(/\s+/g, "") : process.env.SMTP_PASS || "";
 
 export const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-/** Must be a sender (or on an authenticated domain) verified in the Brevo account. */
-export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || "noreply@saibalaji.com";
+/**
+ * With SMTP: the mailbox itself, or an address it may send as; left empty, the mailbox.
+ * With Brevo: a sender (or on an authenticated domain) verified in the Brevo account.
+ */
+export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || (SMTP_HOST && SMTP_USER.includes("@") ? SMTP_USER : "noreply@saibalaji.com");
 export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji CRM";
 
-if (!BREVO_API_KEY) {
-  console.warn("⚠️  BREVO_API_KEY is not set — email notifications will not be sent.");
-}
+/** Whether anything can be emailed at all. */
+export const EMAIL_READY = !!(SMTP_HOST || BREVO_API_KEY);
 
 // ─── WhatsApp via AskEva (log-only until switched on) ───────────────────────
 

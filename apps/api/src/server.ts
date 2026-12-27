@@ -10,6 +10,7 @@ import { startLeadAlerts } from "./services/lead-alerts";
 import { startDaySheetReminders } from "./services/day-sheet";
 import { startAttendanceTimer } from "./services/attendance";
 import { startTrackingCleanup } from "./services/tracking";
+import { startChatCleanup } from "./services/chat";
 import { startAutoInstall } from "./services/auto-install";
 import { startRateCardDigest } from "./services/rate-card-digest";
 import { startFyArchive } from "./services/fy-archive";
@@ -30,6 +31,7 @@ app.listen(PORT, async () => {
   startAutoInstall();
   startAttendanceTimer();
   startTrackingCleanup();
+  startChatCleanup();
   startRateCardDigest();
   startFyArchive();
   void startRecceWorker();

@@ -68,7 +68,7 @@ const FEATURES: Feature[] = [
     ["Credit cards", "?tab=cards", "fuel petrol diesel bank card"],
     ["Machines", "?tab=machines", "printer operator"],
     ["Banks", "?tab=banks", "account balance ifsc"],
-    ["Public holidays", "?tab=holidays", "day off leave festival sunday add"],
+    ["Holiday List", "?tab=holidays", "public day off leave festival sunday add upload excel"],
     ["Bulk import", "?tab=import", "upload excel sheet orders", SUPER],
     ["Add client", "?tab=clients&add=client", "new create", SUPER],
     ["Add line item", "?tab=media&add=media", "new create media material", SUPER],
@@ -163,6 +163,7 @@ const FEATURES: Feature[] = [
     ["Bills with Accounts", "?view=open", "invoice waiting"],
     ["Bills done", "?view=done", "invoice"],
   ]),
+  ...on("/chat", [["New chat group", "?new=group", "add create message team"], ["New message", "?new=message", "chat person"]]),
   ...on("/cost-control/cards", [["Add credit card", "?add=fuel-card", "new create fuel bank petrol diesel vehicle"]]),
   ...on("/cost-control/banks", [["Request a bank", "?add=bank", "new add account"]]),
 ];

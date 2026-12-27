@@ -52,6 +52,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
 import { EditTaskDialog } from "./RecceTaskUpload";
 import { Corrections, DueDate } from "./RecceTaskBits";
+import { InstallBadge, InstallSection, afterStamp } from "./InstallSection";
 import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
 import {
   deleteRecce,
@@ -484,8 +485,9 @@ export function RecceOffice() {
                   </TableCell>
                   <TableCell>
                     <div className="font-mono text-sm font-semibold">{r.recce_no ?? "–"}</div>
-                    <div className="mt-1">
+                    <div className="mt-1 flex flex-wrap gap-1">
                       <RecceStatusBadge row={r} />
+                      <InstallBadge state={r.install} />
                     </div>
                   </TableCell>
                   <TableCell>
@@ -658,7 +660,9 @@ function RecceDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <RecceFiles recce={r} />
+            <RecceFiles key={afterStamp(r)} recce={r} />
+
+            <InstallSection recce={r} />
 
             <div className="grid gap-x-4 gap-y-1.5 rounded-lg border p-3 text-sm sm:grid-cols-[8rem_1fr]">
               <span className="text-muted-foreground">Address</span>

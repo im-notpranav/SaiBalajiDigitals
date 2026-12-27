@@ -13,6 +13,7 @@ import { fyOrderWhere } from "../utils/fy";
 import { holdsRole, withRole } from "../utils/roles";
 import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
+import { EmailError } from "../services/mailer";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
@@ -3590,12 +3591,15 @@ export const emailExport = async (req: Request, res: Response) => {
 
     await sendExcelEmail(recipient, emailSubject, emailMessage, buffer, filename, user.name);
 
-    // Save recipient for autocomplete (upsert to update last-used timestamp)
-    await prisma.emailRecipient.upsert({
-      where: { email_used_by: { email: recipient, used_by: user.id } },
-      create: { email: recipient, used_by: user.id },
-      update: { used_at: new Date() },
-    });
+    // Save recipient for autocomplete (upsert to update last-used timestamp). The email has gone
+    // by now, so a failure here must not read as "not sent" and have it sent twice.
+    await prisma.emailRecipient
+      .upsert({
+        where: { email_used_by: { email: recipient, used_by: user.id } },
+        create: { email: recipient, used_by: user.id },
+        update: { used_at: new Date() },
+      })
+      .catch((err) => console.error("Email export: recipient not remembered:", err));
 
     return res.status(200).json({
       message: `Export emailed to ${recipient} successfully.`,
@@ -3603,6 +3607,10 @@ export const emailExport = async (req: Request, res: Response) => {
       items_count: itemCount,
     });
   } catch (err) {
+    if (err instanceof EmailError) {
+      console.error(`Email export not sent: ${err.message} [${err.detail}]`);
+      return res.status(503).json({ message: err.message });
+    }
     console.error("Email export error:", err);
     return res.status(500).json({ message: "Failed to send email. Please try again." });
   }
