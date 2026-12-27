@@ -15,6 +15,7 @@ import { startChatCleanup } from "./services/chat";
 import { startAutoInstall } from "./services/auto-install";
 import { startRateCardDigest } from "./services/rate-card-digest";
 import { startFyArchive } from "./services/fy-archive";
+import { startBackupCleanup } from "./services/fy-backup";
 import { startRecceWorker } from "./services/recce/job";
 import { installPushHook } from "./services/push.service";
 
@@ -36,5 +37,6 @@ app.listen(PORT, async () => {
   startChatCleanup();
   startRateCardDigest();
   startFyArchive();
+  startBackupCleanup();
   void startRecceWorker();
 });

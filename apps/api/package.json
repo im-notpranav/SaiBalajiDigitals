@@ -48,6 +48,8 @@
     "typescript": "^5.9.3",
     "web-push": "^3.6.7",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1",
     "zod": "^3.24.1"
   },
   "prisma": {
@@ -58,6 +60,8 @@
     "@types/pdfkit": "^0.17.7",
     "@types/supertest": "^6.0.3",
     "@types/web-push": "^3.6.4",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
     "supertest": "^7.1.4",
     "vitest": "^3.2.4"
   },

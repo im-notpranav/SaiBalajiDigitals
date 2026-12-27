@@ -396,8 +396,9 @@ export async function sendFyArchiveEmail(
   const body = `
     <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
       The software keeps the current financial year and the one before it. Attached is every
-      record of <strong>${fyLabel}</strong>. Keep this file safe: once the super admin removes
-      ${fyLabel} in Settings, this file is the copy. Orders still open stay in the software.
+      order of <strong>${fyLabel}</strong> with its bills, jobs and payments, to read. Before
+      removing ${fyLabel}, the super admin makes its full backup in Settings: one ZIP with every
+      record, bill and photo, which can be put back later. Orders still open stay in the software.
     </p>
     ${table(
       Object.entries(label)

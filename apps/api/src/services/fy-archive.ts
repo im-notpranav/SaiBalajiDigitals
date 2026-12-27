@@ -11,22 +11,27 @@ import { itemBillable } from "../utils/order-totals";
 import { billTotal } from "../utils/order-billing";
 import { ADMIN_EMAIL, EMAIL_READY } from "../utils/config";
 import { bumpResponseCache } from "../utils/response-cache";
+import { objectStore } from "../utils/object-store";
 import { sendFyArchiveEmail } from "./email.service";
+import { ArchiveError, deleteRows, findRows, keysInUse, storedFiles, type Roots } from "./fy-archive-data";
+
+export { ArchiveError };
 
 /**
  * Financial-year archive (owner, 2026-12-12): the software keeps the current FY and the one
  * before it. When a new FY starts on 1 April, every FY older than that is written to one Excel
- * workbook and mailed to the admin address. The super admin then removes that year from the
- * software in Settings, after checking the mail. Orders still open are never removed.
+ * workbook and mailed to the admin address, to read. The super admin removes the year in Settings
+ * after making its full backup: one ZIP with every record, bill and photo, which can be put back
+ * later (owner, 2026-12-27; see fy-backup.ts). Something still open is never removed.
  *
- * What is removed for an FY (and what the workbook holds):
+ * What is removed for an FY, dated up to 31 March of it (readRoots has the exact rules):
  *  - its closed orders (Payment received / Completed) with no payment request still moving,
- *    with their stores, lines, bills, adjustments, notes, change and close requests, field
- *    jobs and payment requests;
- *  - field jobs with no order, leave, overtime and day-sheet rows dated up to 31 March of it;
- *  - notifications and sent WhatsApp messages from before 1 April after it (not in the file:
- *    they only repeat what the rows above say).
- * The audit log is kept.
+ *    with everything on them: stores, lines, bills, notes, requests, field jobs, payments;
+ *  - general expenses, field jobs with no order, custom jobs, leave, overtime, day sheets and
+ *    attendance with its photos and tracking;
+ *  - finished recces, quotations, leads and client requests, and fuel fills;
+ *  - notifications and sent WhatsApp messages.
+ * Bank accounts, their entries and the audit log are kept.
  */
 
 const STATE_KEY = "fy_archive";
@@ -45,39 +50,55 @@ export interface FyArchiveRecord {
   purged_at?: string;
   purged_by?: string;
   purged?: Record<string, number>;
+  /** The full backups made, newest first. Only their digests are kept, never the files. */
+  backups?: FyBackupRecord[];
+  /** The rows as they were when removed: only a backup of exactly these may be put back. */
+  purged_fingerprint?: string;
+  restored_at?: string;
+  restored_by?: string;
+}
+
+export interface FyBackupRecord {
+  /** Of the ZIP itself (see fileDigest in fy-backup.ts). */
+  digest: string;
+  /** Of the rows inside, to tell whether anything changed since. */
+  fingerprint: string;
+  size: number;
+  made_at: string;
+  made_by: string;
+  records: number;
+  files: number;
+  /** Files the software had on record but could not find in storage. */
+  missing: number;
 }
 type ArchiveState = Record<string, FyArchiveRecord>;
 
-export class ArchiveError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-export async function readArchiveState(): Promise<ArchiveState> {
-  const row = await prisma.appSetting.findUnique({ where: { key: STATE_KEY } });
+export async function readArchiveState(db: Prisma.TransactionClient = prisma): Promise<ArchiveState> {
+  const row = await db.appSetting.findUnique({ where: { key: STATE_KEY } });
   return row?.value && typeof row.value === "object" && !Array.isArray(row.value) ? (row.value as ArchiveState) : {};
 }
 
-async function saveRecord(year: number, patch: Partial<FyArchiveRecord>, userId: number | null = null) {
-  const state = await readArchiveState();
+export async function saveRecord(
+  year: number,
+  patch: Partial<FyArchiveRecord>,
+  userId: number | null = null,
+  db: Prisma.TransactionClient = prisma,
+) {
+  const state = await readArchiveState(db);
   const next: ArchiveState = { ...state, [year]: { ...state[year], ...patch } };
   for (const [k, v] of Object.entries(next[year])) if (v === undefined) delete (next[year] as Record<string, unknown>)[k];
-  await prisma.appSetting.upsert({
+  await db.appSetting.upsert({
     where: { key: STATE_KEY },
     create: { key: STATE_KEY, value: next as unknown as Prisma.InputJsonValue, updated_by: userId },
     update: { value: next as unknown as Prisma.InputJsonValue, updated_by: userId },
   });
-  if (patch.purged_at) purgedYears.add(year);
 }
 
 /** Years already removed, so the FY picker stops offering them. Loaded once at start. */
 const purgedYears = new Set<number>();
 export async function loadPurgedYears() {
   const state = await readArchiveState();
+  purgedYears.clear();
   for (const [y, r] of Object.entries(state)) if (r.purged_at) purgedYears.add(Number(y));
 }
 export const purgedYearList = () => [...purgedYears].sort((a, b) => a - b);
@@ -108,11 +129,14 @@ const firstDay = (fy: Fy) => new Date(`${fy.from}T00:00:00Z`);
 /** The FY's own orders (by order number, else date); an archivable FY is never current. */
 const fyOrders = (fy: Fy): Prisma.OrderWhereInput => fyOrderWhere(fy);
 
-/** The orders removed: closed, with no payment request still moving. */
+/**
+ * The orders removed: closed, with no payment request still moving. The general expense numbers
+ * are never closed, so they go by their payment requests alone.
+ */
 export const removedOrders = (fy: Fy): Prisma.OrderWhereInput => ({
   AND: [
     fyOrders(fy),
-    { status: { in: CLOSED_STATUSES } },
+    { OR: [{ status: { in: CLOSED_STATUSES } }, { is_general: true }] },
     { paymentRequests: { none: { status: { in: OPEN_PAYMENT_STATUSES } } } },
   ],
 });
@@ -127,27 +151,125 @@ const removedJobs = (fy: Fy): Prisma.WorkJobWhereInput => ({
   ],
 });
 
+const ROOT_TABLES = [
+  "Order", "PaymentRequest", "OrderChangeLog", "LumpSumRequest", "UploadDraft", "WorkJob", "RoutePlan", "CustomJobRequest",
+  "LeaveRecord", "OvertimeEntry", "DaySheetEntry", "Attendance", "Recce", "Quotation", "Lead", "ClientTicket", "FuelFill",
+  "Notification", "WhatsAppMessage",
+] as const;
+
+/** Every row the removal starts from. What hangs on them (lines, photos, notes…) follows by itself. */
+export async function readRoots(db: Prisma.TransactionClient, fy: Fy): Promise<Record<(typeof ROOT_TABLES)[number], number[]>> {
+  const gone = removedOrders(fy);
+  const upTo = { lte: lastDay(fy) };
+  const before = { lt: fy.end };
+  /** Not tied to an order that stays. */
+  const noOpenOrder = { OR: [{ order_id: null }, { order: { is: gone } }] };
+  const ids = async (rows: Promise<{ id: number }[]>) => (await rows).map((r) => r.id);
+  const id = { id: true } as const;
+
+  const Order = await ids(db.order.findMany({ where: gone, select: id }));
+  const WorkJob = await ids(db.workJob.findMany({ where: removedJobs(fy), select: id }));
+
+  const jobsLeaving = new Set(WorkJob);
+  const plans = await db.routePlan.findMany({ where: { day: upTo }, select: { id: true, jobs: { select: id } } });
+
+  // A quotation names its orders on its lines, without a database link.
+  const quotes = await db.quotation.findMany({
+    where: { quote_date: upTo, status: { in: ["LOST", "CONVERTED"] } },
+    select: { id: true, items: { select: { order_id: true } } },
+  });
+  const named = [...new Set(quotes.flatMap((x) => x.items.flatMap((i) => i.order_id ?? [])))];
+  const leaving = new Set(Order);
+  const staying = new Set((await ids(db.order.findMany({ where: { id: { in: named }, OR: [{ is_general: true }, { is_general: false }] }, select: id }))).filter((x) => !leaving.has(x)));
+
+  return {
+    Order,
+    PaymentRequest: await ids(db.paymentRequest.findMany({ where: { order: gone }, select: id })),
+    OrderChangeLog: await ids(db.orderChangeLog.findMany({ where: { order: gone }, select: id })),
+    LumpSumRequest: await ids(db.lumpSumRequest.findMany({ where: { order: { is: gone } }, select: id })),
+    UploadDraft: await ids(db.uploadDraft.findMany({ where: { order: { is: gone } }, select: id })),
+    WorkJob,
+    RoutePlan: plans.filter((p) => p.jobs.every((j) => jobsLeaving.has(j.id))).map((p) => p.id),
+    CustomJobRequest: await ids(db.customJobRequest.findMany({ where: { work_date: upTo, status: { not: "PENDING" } }, select: id })),
+    LeaveRecord: await ids(db.leaveRecord.findMany({ where: { to_date: upTo }, select: id })),
+    OvertimeEntry: await ids(db.overtimeEntry.findMany({ where: { work_date: upTo }, select: id })),
+    DaySheetEntry: await ids(db.daySheetEntry.findMany({ where: { day: upTo }, select: id })),
+    Attendance: await ids(db.attendance.findMany({ where: { day: upTo, status: { not: "OPEN" } }, select: id })),
+    Recce: await ids(
+      db.recce.findMany({
+        where: { AND: [{ status: "SUBMITTED", submitted_at: before }, noOpenOrder, { OR: [{ install: null }, { install: { finished_at: { not: null } } }] }] },
+        select: id,
+      }),
+    ),
+    Quotation: quotes.filter((x) => !x.items.some((i) => i.order_id != null && staying.has(i.order_id))).map((x) => x.id),
+    Lead: await ids(db.lead.findMany({ where: { AND: [{ status: { in: ["CONVERTED", "LOST"] }, closed_at: before }, noOpenOrder] }, select: id })),
+    ClientTicket: await ids(
+      db.clientTicket.findMany({
+        where: {
+          status: { in: ["RESOLVED", "DECLINED", "CANCELLED"] },
+          closed_at: before,
+          orders: { none: { NOT: gone } },
+          OR: [{ about_order_id: null }, { aboutOrder: { is: gone } }],
+        },
+        select: id,
+      }),
+    ),
+    FuelFill: await oldFills(db, fy),
+    Notification: await ids(db.notification.findMany({ where: { created_at: before }, select: id })),
+    WhatsAppMessage: await ids(db.whatsAppMessage.findMany({ where: { created_at: before, status: { not: "QUEUED" } }, select: id })),
+  };
+}
+
+/**
+ * Fuel fills up to 31 March, less each vehicle's last full tank and what came after it: the first
+ * mileage of the next year is counted from that reading.
+ */
+async function oldFills(db: Prisma.TransactionClient, fy: Fy): Promise<number[]> {
+  const fills = await db.fuelFill.findMany({
+    where: { filled_on: { lte: lastDay(fy) } },
+    select: { id: true, vehicle_id: true, odometer_km: true, full_tank: true },
+    orderBy: [{ vehicle_id: "asc" }, { odometer_km: "desc" }, { id: "desc" }],
+  });
+  const reached = new Set<number>();
+  const newest = new Set<number>();
+  const hasFull = new Set(fills.filter((f) => f.full_tank).map((f) => f.vehicle_id));
+  return fills
+    .filter((f) => {
+      if (reached.has(f.vehicle_id)) return true;
+      if (f.full_tank || (!hasFull.has(f.vehicle_id) && !newest.has(f.vehicle_id))) reached.add(f.vehicle_id);
+      newest.add(f.vehicle_id);
+      return false;
+    })
+    .map((f) => f.id);
+}
+
+/** Every row of the FY that goes, found inside `tx`. */
+export const findYear = (tx: Prisma.TransactionClient, fy: Fy, lock = false) =>
+  findRows(tx, [...ROOT_TABLES], (): Promise<Roots> => readRoots(tx, fy), lock);
+
+const partCounts = (r: Awaited<ReturnType<typeof readRoots>>) => ({
+  field_jobs: r.WorkJob.length,
+  payment_requests: r.PaymentRequest.length,
+  leave: r.LeaveRecord.length,
+  overtime: r.OvertimeEntry.length,
+  day_sheets: r.DaySheetEntry.length,
+  attendance: r.Attendance.length,
+  recces: r.Recce.length,
+  quotations: r.Quotation.length,
+  leads: r.Lead.length,
+  client_requests: r.ClientTicket.length,
+  fuel_fills: r.FuelFill.length,
+});
+
 /** How much each part of the removal would take away, for the Settings card and the record. */
 export async function previewRemoval(fy: Fy) {
-  const [orders, removed, jobs, payments, leave, overtime, daySheets] = await Promise.all([
-    prisma.order.count({ where: fyOrders(fy) }),
-    prisma.order.count({ where: removedOrders(fy) }),
-    prisma.workJob.count({ where: removedJobs(fy) }),
-    prisma.paymentRequest.count({ where: { order: removedOrders(fy) } }),
-    prisma.leaveRecord.count({ where: { to_date: { lte: lastDay(fy) } } }),
-    prisma.overtimeEntry.count({ where: { work_date: { lte: lastDay(fy) } } }),
-    prisma.daySheetEntry.count({ where: { day: { lte: lastDay(fy) } } }),
+  // General expense numbers are not client orders, so they are left out of the order counts.
+  const [orders, removed, roots] = await Promise.all([
+    prisma.order.count({ where: { AND: [fyOrders(fy), { is_general: false }] } }),
+    prisma.order.count({ where: { AND: [removedOrders(fy), { is_general: false }] } }),
+    readRoots(prisma, fy),
   ]);
-  return {
-    orders,
-    orders_removed: removed,
-    orders_kept: orders - removed,
-    field_jobs: jobs,
-    payment_requests: payments,
-    leave,
-    overtime,
-    day_sheets: daySheets,
-  };
+  return { orders, orders_removed: removed, orders_kept: orders - removed, ...partCounts(roots) };
 }
 
 // ---------------------------------------------------------------------------
@@ -170,7 +292,8 @@ function sheet(wb: xlsx.WorkBook, name: string, rows: Record<string, unknown>[],
 
 /** Every row of the FY in one workbook, a sheet per kind, with a summary first. */
 export async function buildFyWorkbook(fy: Fy) {
-  const orderWhere = fyOrders(fy);
+  // A general expense number is listed only when something was paid on it.
+  const orderWhere: Prisma.OrderWhereInput = { AND: [fyOrders(fy), { OR: [{ is_general: false }, { paymentRequests: { some: {} } }] }] };
   const removedIds = new Set((await prisma.order.findMany({ where: removedOrders(fy), select: { id: true } })).map((o) => o.id));
 
   const orders = await prisma.order.findMany({
@@ -505,7 +628,7 @@ export async function mailFyArchive(year: number, by: { id: number; name: string
     if (!EMAIL_READY || !ADMIN_EMAIL) throw new Error("Email is not set up on the server (SMTP_HOST or BREVO_API_KEY, and ADMIN_EMAIL).");
     const { buffer, counts, filename } = await buildFyWorkbook(fy);
     if (buffer.length > MAX_MAIL_BYTES) {
-      throw new Error(`The file is ${(buffer.length / 1048576).toFixed(1)} MB, too large to mail. Download it from Settings instead.`);
+      throw new Error(`The file is ${(buffer.length / 1048576).toFixed(1)} MB, too large to mail. Make the full backup in Settings instead: the Excel file is inside it.`);
     }
     await sendFyArchiveEmail(ADMIN_EMAIL, fy.label, buffer, filename, counts, by?.name ?? "the system on 1 April");
     await saveRecord(year, { mailed_at: tried, mailed_to: ADMIN_EMAIL, mail_tried_at: tried, mail_error: undefined }, by?.id ?? null);
@@ -519,68 +642,102 @@ export async function mailFyArchive(year: number, by: { id: number; name: string
   }
 }
 
-/** The workbook for a download from Settings. Records who took it. */
-export async function downloadFyArchive(year: number, by: { id: number; name: string }) {
-  const fy = archivableFy(year);
-  if ((await readArchiveState())[year]?.purged_at) throw new ArchiveError(409, `${fy.label} was already removed.`);
-  const file = await buildFyWorkbook(fy);
-  await saveRecord(year, { downloaded_at: new Date().toISOString(), downloaded_by: by.name }, by.id);
-  return file;
+/** Cloud files of a removed year still being deleted. A restore waits for them. */
+let clearing: Promise<void> | null = null;
+export const filesClearing = () => clearing;
+
+/** Deletes a removed year's cloud files, but for any that a row still points at. */
+async function clearStoredFiles(keys: string[], label: string) {
+  const used = await keysInUse(prisma, keys);
+  const left = keys.filter((k) => !used.has(k));
+  let failed = 0;
+  const worker = async () => {
+    for (let k = left.pop(); k; k = left.pop()) {
+      await objectStore!.remove(k).catch((err) => {
+        failed++;
+        console.error(`[fy-archive] could not delete ${k}:`, err?.message ?? err);
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  console.info(`[fy-archive] ${label}: ${keys.length - failed} stored files cleared, ${failed} failed`);
 }
 
 /**
- * Removes the FY from the software. Only after its workbook was mailed or downloaded, and only
- * when the super admin types the year's name ("FY 2025-26") to confirm. One transaction: it
- * all goes, or nothing does. The audit trigger is switched off for these rows (a copy of every
- * deleted row would fill the log); one summary row is written instead.
+ * Removes the FY from the software. Only when the super admin shows the full backup they saved
+ * (`digest`, worked out in their browser from the file itself), nothing changed since it was made,
+ * and the year's name ("FY 2025-26") is typed. One transaction: it all goes, or nothing does. The
+ * audit trigger is switched off for these rows (a copy of every deleted row would fill the log);
+ * one summary row is written instead.
  */
-export async function purgeFy(year: number, by: { id: number; name: string }, confirm: string) {
+export async function purgeFy(year: number, by: { id: number; name: string }, confirm: string, digest: string) {
   const fy = archivableFy(year);
   const record = (await readArchiveState())[year] ?? {};
   if (record.purged_at) throw new ArchiveError(409, `${fy.label} was already removed.`);
-  if (!record.mailed_at && !record.downloaded_at) {
-    throw new ArchiveError(400, `Mail or download the ${fy.label} Excel file first, so a copy is kept.`);
+  if (!record.backups?.length) throw new ArchiveError(400, `Make and download the ${fy.label} full backup first, so a copy is kept.`);
+  const backup = record.backups.find((b) => b.digest === digest);
+  if (!backup) {
+    throw new ArchiveError(400, `That is not the ${fy.label} backup made here, or the file is damaged. Pick the ZIP you downloaded, or download it again.`);
   }
   if (confirm.trim().toUpperCase() !== fy.label.toUpperCase()) {
     throw new ArchiveError(400, `Type ${fy.label} to confirm.`);
   }
 
-  const done = await prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.skip_audit', 'on', true)`;
-      const gone = removedOrders(fy);
-      const payment_requests = (await tx.paymentRequest.deleteMany({ where: { order: gone } })).count;
-      const field_jobs = (await tx.workJob.deleteMany({ where: removedJobs(fy) })).count;
-      await tx.orderChangeLog.deleteMany({ where: { order: gone } });
-      const orders = (await tx.order.deleteMany({ where: gone })).count;
-      await tx.routePlan.deleteMany({ where: { jobs: { none: {} } } });
-      const leave = (await tx.leaveRecord.deleteMany({ where: { to_date: { lte: lastDay(fy) } } })).count;
-      const overtime = (await tx.overtimeEntry.deleteMany({ where: { work_date: { lte: lastDay(fy) } } })).count;
-      const day_sheets = (await tx.daySheetEntry.deleteMany({ where: { day: { lte: lastDay(fy) } } })).count;
-      const notifications = (await tx.notification.deleteMany({ where: { created_at: { lt: fy.end } } })).count;
-      const whatsapp = (
-        await tx.whatsAppMessage.deleteMany({ where: { created_at: { lt: fy.end }, status: { not: "QUEUED" } } })
-      ).count;
-      const counts = { orders, field_jobs, payment_requests, leave, overtime, day_sheets, notifications, whatsapp };
-      await tx.auditLog.create({
-        data: {
-          table_name: "FinancialYear",
-          record_id: year,
-          action: "ARCHIVE_REMOVE",
-          changed_by: by.id,
-          user_name: by.name,
-          new_data: { fy: fy.label, ...counts },
-        },
-      });
-      return counts;
-    },
-    { timeout: 10 * 60_000, maxWait: 10_000 },
-  );
+  const { done, keys } = await prisma
+    .$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.skip_audit', 'on', true)`;
+        const rows = await findYear(tx, fy, true);
+        // Again under the lock: a second click must not remove the year twice.
+        if ((await readArchiveState(tx))[year]?.purged_at) throw new ArchiveError(409, `${fy.label} was already removed.`);
+        if (rows.fingerprint !== backup.fingerprint) {
+          throw new ArchiveError(409, `Something in ${fy.label} changed after this backup was made. Make and download a new backup, then remove the year.`);
+        }
+        const roots = await readRoots(tx, fy);
+        const orders = await tx.order.count({ where: { AND: [removedOrders(fy), { is_general: false }] } });
+        const files = await storedFiles(tx, rows);
+        await deleteRows(tx, rows);
+        const counts = { orders, ...partCounts(roots), records: rows.tables.reduce((n, t) => n + t.count, 0), files: files.length };
+        await tx.auditLog.create({
+          data: {
+            table_name: "FinancialYear",
+            record_id: year,
+            action: "ARCHIVE_REMOVE",
+            changed_by: by.id,
+            user_name: by.name,
+            new_data: { fy: fy.label, ...counts },
+          },
+        });
+        await saveRecord(
+          year,
+          { purged_at: new Date().toISOString(), purged_by: by.name, purged: counts, purged_fingerprint: rows.fingerprint, restored_at: undefined, restored_by: undefined },
+          by.id,
+          tx,
+        );
+        return { done: counts, keys: files.flatMap((f) => f.storage_key ?? []) };
+      },
+      { timeout: 10 * 60_000, maxWait: 10_000 },
+    )
+    .catch(plainDbError);
 
-  await saveRecord(year, { purged_at: new Date().toISOString(), purged_by: by.name, purged: done }, by.id);
+  purgedYears.add(year);
   bumpResponseCache();
   console.info(`[fy-archive] removed ${fy.label} by ${by.name}:`, JSON.stringify(done));
+  if (keys.length && objectStore) {
+    clearing = clearStoredFiles(keys, fy.label)
+      .catch((err) => console.error("[fy-archive] stored files were not cleared:", err?.message ?? err))
+      .finally(() => (clearing = null));
+  }
   return done;
+}
+
+/** Says what a refused statement means, for the cases a person can act on. */
+export function plainDbError(err: unknown): never {
+  const text = String((err as { meta?: { code?: string; message?: string } })?.meta?.code ?? "") + " " + String((err as Error)?.message ?? err);
+  if (/\b55P03\b|lock timeout/.test(text)) throw new ArchiveError(409, "The software is busy with these records. Try again in a minute. Nothing was changed.");
+  if (/\b23505\b/.test(text)) throw new ArchiveError(409, "Some of these records are already in the software, so nothing was put back.");
+  if (/\b23503\b/.test(text)) throw new ArchiveError(409, "Another record still needs something in this year, so nothing was changed.");
+  throw err;
 }
 
 // ---------------------------------------------------------------------------

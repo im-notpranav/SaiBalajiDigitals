@@ -5,18 +5,19 @@ import {
   ArchiveError,
   archivableFy,
   archivableYears,
-  downloadFyArchive,
   mailFyArchive,
   previewRemoval,
   purgeFy,
   purgedYearList,
   readArchiveState,
 } from "../services/fy-archive";
+import { addPiece, currentJob, openUpload, readyBackup, startBackup, startRestore } from "../services/fy-backup";
 
 /**
  * /api/fy-archive — the financial-year archive (owner, 2026-12-12). The software keeps the
- * current FY and the previous one; older years are mailed to the admin as Excel each April and
- * removed by the super admin from Settings. See services/fy-archive.ts.
+ * current FY and the previous one; older years are mailed to the admin as Excel each April. The
+ * super admin removes a year from Settings once its full backup is saved, and can put it back from
+ * that file (owner, 2026-12-27). See services/fy-archive.ts and services/fy-backup.ts.
  */
 
 function fail(res: Response, err: unknown) {
@@ -44,8 +45,18 @@ export const archiveOverview = async (_req: Request, res: Response) => {
     const years = await Promise.all(
       archivableYears().map(async (year) => {
         const fy = fyOf(year);
-        const record = state[year] ?? {};
-        return { year, label: fy.label, record, preview: record.purged_at ? null : await previewRemoval(fy) };
+        const { purged_fingerprint, ...record } = state[year] ?? {};
+        const file = readyBackup(year);
+        return {
+          year,
+          label: fy.label,
+          record,
+          /** The ZIP waiting on the server, to download again. */
+          backup_file: file ? { size: file.size, digest: file.digest } : null,
+          /** Whether a removed year can be put back from its file. */
+          restorable: !!record.purged_at && (record.backups ?? []).some((b) => b.fingerprint === purged_fingerprint),
+          preview: record.purged_at ? null : await previewRemoval(fy),
+        };
       }),
     );
     return res.json({
@@ -55,19 +66,63 @@ export const archiveOverview = async (_req: Request, res: Response) => {
       admin_email: ADMIN_EMAIL || null,
       email_ready: EMAIL_READY && !!ADMIN_EMAIL,
       years,
+      job: currentJob(),
     });
   } catch (err) {
     return fail(res, err);
   }
 };
 
-/** GET /api/fy-archive/:year/download — the year's Excel file. */
-export const downloadArchive = async (req: Request, res: Response) => {
+/** GET /api/fy-archive/job — how far the running backup or restore is. */
+export const archiveJob = (_req: Request, res: Response) => res.json({ job: currentJob() });
+
+/** POST /api/fy-archive/:year/backup — start making the year's full backup. */
+export const makeBackup = async (req: Request, res: Response) => {
   try {
-    const { buffer, filename } = await downloadFyArchive(yearOf(req), who(req));
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    return res.send(buffer);
+    return res.status(202).json({ job: await startBackup(yearOf(req), who(req)) });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+/** GET /api/fy-archive/:year/backup/file — the full backup, once made. */
+export const downloadBackup = (req: Request, res: Response) => {
+  try {
+    const file = readyBackup(yearOf(req));
+    if (!file) throw new ArchiveError(404, "The backup file is no longer on the server. Make it again.");
+    res.setHeader("Cache-Control", "no-store");
+    return res.download(file.file, file.filename, (err) => {
+      if (err && !res.headersSent) fail(res, err);
+    });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+/** POST /api/fy-archive/:year/restore { digest, size } — open an upload of the year's backup. */
+export const openRestoreUpload = async (req: Request, res: Response) => {
+  try {
+    return res.json(await openUpload(yearOf(req), String(req.body?.digest ?? ""), Number(req.body?.size)));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+/** POST /api/fy-archive/:year/restore/:upload/piece?at=0 — one piece of the file, as raw bytes. */
+export const restorePiece = async (req: Request, res: Response) => {
+  try {
+    const at = Number(req.query.at);
+    if (!Number.isSafeInteger(at) || at < 0 || !Buffer.isBuffer(req.body)) throw new ArchiveError(400, "Could not read this piece of the file.");
+    return res.json(await addPiece(yearOf(req), String(req.params.upload), at, req.body));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+/** POST /api/fy-archive/:year/restore/:upload/start — check the file and put the year back. */
+export const beginRestore = async (req: Request, res: Response) => {
+  try {
+    return res.status(202).json({ job: await startRestore(yearOf(req), String(req.params.upload), who(req)) });
   } catch (err) {
     return fail(res, err);
   }
@@ -82,13 +137,14 @@ export const mailArchive = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/fy-archive/:year/remove { confirm: "FY 2025-26" } — remove the year from the software. */
+/** POST /api/fy-archive/:year/remove { confirm: "FY 2025-26", digest } — remove the year from the software. */
 export const removeArchivedYear = async (req: Request, res: Response) => {
   try {
     const year = yearOf(req);
     archivableFy(year);
     const confirm = typeof req.body?.confirm === "string" ? req.body.confirm : "";
-    return res.json({ removed: await purgeFy(year, who(req), confirm) });
+    const digest = typeof req.body?.digest === "string" ? req.body.digest : "";
+    return res.json({ removed: await purgeFy(year, who(req), confirm, digest) });
   } catch (err) {
     return fail(res, err);
   }
