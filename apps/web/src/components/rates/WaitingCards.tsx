@@ -147,7 +147,7 @@ export function WaitingCards({
                   </span>
                 </div>
                 <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                  {c.replaces_live ? "Replaces live card" : "New card"} · {byNames(c) || "CSM"} ·{" "}
+                  {c.replaces_live ? "Changes live card" : "New card"} · {byNames(c) || "CSM"} ·{" "}
                   {formatDistanceToNowStrict(new Date(c.since), { addSuffix: true })}
                 </div>
               </button>
@@ -241,7 +241,7 @@ export function CardReview({
         <p className="text-xs text-muted-foreground">
           {card.replaces_live
             ? card.is_upload
-              ? "From a new uploaded card. Rates at or above the standard are live already; these need you."
+              ? "From an uploaded sheet. Rates at or above the standard are live already; these need you. Other rates on the card stay."
               : "Rates below the standard, for a client whose card is live."
             : "The client's first rate card."}{" "}
           CSM: {card.client.csm?.name ?? "house client"}. Sent by {byNames(card) || "a CSM"}.
@@ -355,16 +355,6 @@ export function CardReview({
           );
         })}
       </ul>
-      {card.dropped.length > 0 && (
-        <div className="border-t bg-orange-500/5 px-4 py-3 text-sm">
-          <p className="font-medium text-orange-700 dark:text-orange-300">
-            Not on the new card: these live rates stop once it is approved
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {card.dropped.map((d) => `${d.media} ${inr(d.rate)}`).join(" · ")}
-          </p>
-        </div>
-      )}
 
       {isAdmin && (
         <footer className="sticky bottom-0 z-10 grid gap-2 border-t bg-card/95 px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-6px_16px_-8px_rgb(0_0_0/0.2)] backdrop-blur sm:flex sm:flex-wrap sm:items-center sm:px-4">

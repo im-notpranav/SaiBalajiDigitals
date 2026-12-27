@@ -1,7 +1,7 @@
 /**
  * Rate card approval (owner, 2026-12-20):
- *  - The admin approves a client's card once: its first card, or a whole new card a CSM
- *    uploads. Everything waiting for one client is one item, approved or rejected together; the
+ *  - The admin approves a client's card once: its first card, or the rates a CSM uploads that
+ *    need it. An approved rate changes its own line item only (2026-12-27). Everything waiting for one client is one item, approved or rejected together; the
  *    admin may leave rates out or change a rate first.
  *  - Once a client has a live card, a CSM's rate changes and new line items go live at once.
  *    The admin gets one summary a day (services/rate-card-digest.ts) and may undo any of them.
@@ -116,18 +116,45 @@ export async function noticeCardWaiting(
 export const waitingCount = (db: Db, clientId: number) =>
   db.rateCard.count({ where: { client_id: clientId, status: "PENDING" } });
 
+/**
+ * Before new rates go live: of the same line items, the rates in use that start on or after the new
+ * one's date become history, or they would still win over it. Earlier ones stay for orders dated
+ * before the change, and a rate planned for a later day stays planned. Gives how many of the line
+ * items already had a rate.
+ */
+export async function supersede(
+  tx: Prisma.TransactionClient,
+  clientId: number,
+  rates: { media_id: number; from: Date }[],
+) {
+  if (!rates.length) return 0;
+  const from = new Map(rates.map((r) => [r.media_id, r.from]));
+  const active = await tx.rateCard.findMany({
+    where: { client_id: clientId, media_id: { in: [...from.keys()] }, status: "ACTIVE" },
+    select: { id: true, media_id: true, effective_from: true },
+  });
+  const today = todayDate();
+  const beaten = active.filter((a) => a.effective_from >= from.get(a.media_id)! && a.effective_from <= today);
+  if (beaten.length)
+    await tx.rateCard.updateMany({
+      where: { id: { in: beaten.map((a) => a.id) } },
+      data: { status: "REPLACED", replaced_at: new Date() },
+    });
+  return new Set(active.map((a) => a.media_id)).size;
+}
+
 /** The rate in force today per line item for these clients: `${client}:${media}` -> rate. */
-async function liveRates(clientIds: number[]) {
+export async function liveRates(clientIds: number[]) {
   const rows = await prisma.rateCard.findMany({
     where: { client_id: { in: clientIds }, status: "ACTIVE", effective_from: { lte: todayDate() } },
     orderBy: [{ effective_from: "desc" }, { id: "desc" }],
-    select: { client_id: true, media_id: true, rate: true, batch: true, media: { select: { name: true } } },
+    select: { client_id: true, media_id: true, rate: true },
   });
-  const out = new Map<string, { rate: number; media: string; media_id: number; batch: string | null }>();
+  const out = new Map<string, { rate: number }>();
   for (const r of rows) {
     const k = `${r.client_id}:${r.media_id}`;
     if (!out.has(k))
-      out.set(k, { rate: Number(r.rate), media: r.media.name, media_id: r.media_id, batch: r.batch });
+      out.set(k, { rate: Number(r.rate) });
   }
   return out;
 }
@@ -139,9 +166,9 @@ export interface WaitingCard {
     short_name: string | null;
     csm: { id: number; name: string } | null;
   };
-  /** A whole new card replacing a live one (an upload), or the client's first card. */
+  /** The client already has a live card; false for its first one. */
   replaces_live: boolean;
-  /** Approving an uploaded card retires the live rates it does not list. */
+  /** Some of the rates came in with an uploaded sheet. */
   is_upload: boolean;
   by: { id: number; name: string }[];
   since: string;
@@ -157,8 +184,6 @@ export interface WaitingCard {
     note: string | null;
     by: string | null;
   }[];
-  /** Live rates an uploaded card leaves out: they stop once it is approved. */
-  dropped: { media: string; rate: number }[];
 }
 
 /** GET /api/rate-cards/waiting — everything waiting, one item per client card. */
@@ -192,9 +217,6 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
   const hasLive = new Set(liveCount.filter((c) => c._count._all > 0).map((c) => c.client_id));
 
   const cards = new Map<number, WaitingCard>();
-  const pendingMedia = new Map<number, Set<number>>();
-  // Rows of the same upload that went live on the standard are part of the new card, not dropped.
-  const batches = new Set(rows.map((r) => r.batch).filter(Boolean));
   for (const r of rows) {
     let card = cards.get(r.client_id);
     if (!card) {
@@ -210,14 +232,11 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
         by: [],
         since: r.created_at.toISOString(),
         rates: [],
-        dropped: [],
       };
       cards.set(r.client_id, card);
-      pendingMedia.set(r.client_id, new Set());
     }
     if (r.batch) card.is_upload = true;
     if (r.creator && !card.by.some((b) => b.id === r.creator!.id)) card.by.push(r.creator);
-    pendingMedia.get(r.client_id)!.add(r.media_id);
     const current = live.get(`${r.client_id}:${r.media_id}`)?.rate ?? null;
     const rate = Number(r.rate);
     card.rates.push({
@@ -232,16 +251,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
       by: r.creator?.name ?? null,
     });
   }
-  for (const card of cards.values()) {
-    card.rates.sort((a, b) => a.media.localeCompare(b.media));
-    if (!card.is_upload) continue;
-    const listed = pendingMedia.get(card.client.id)!;
-    for (const [k, v] of live) {
-      if (k.startsWith(`${card.client.id}:`) && !listed.has(v.media_id) && !batches.has(v.batch))
-        card.dropped.push({ media: v.media, rate: v.rate });
-    }
-    card.dropped.sort((a, b) => a.media.localeCompare(b.media));
-  }
+  for (const card of cards.values()) card.rates.sort((a, b) => a.media.localeCompare(b.media));
   return [...cards.values()].sort((a, b) => a.since.localeCompare(b.since));
 }
 
@@ -256,8 +266,7 @@ export class CardError extends Error {
 
 /**
  * Approves one client's waiting card. `leaveOut` are rates the admin unticked (rejected);
- * `rates` changes a figure before approving. An uploaded card retires the client's live rates,
- * except those of line items the admin left out; a first card has none to retire.
+ * `rates` changes a figure before approving. The client's other live rates stay.
  */
 export async function approveClientCard(
   clientId: number,
@@ -270,27 +279,13 @@ export async function approveClientCard(
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
     const waiting = await tx.rateCard.findMany({
       where: { client_id: clientId, status: "PENDING" },
-      select: { id: true, batch: true, created_by: true, media_id: true },
+      select: { id: true, created_by: true, media_id: true, effective_from: true },
     });
     if (!waiting.length) throw new CardError("Nothing is waiting for this client any more.", 409);
     const approve = waiting.filter((w) => !leaveOut.has(w.id));
     if (!approve.length) throw new CardError("Tick at least one rate, or reject the card.");
     const now = new Date();
-    if (approve.some((w) => w.batch)) {
-      // A whole new card: the old live rates become history, except for a line item the
-      // admin left out, which keeps its live rate.
-      const keep = waiting.filter((w) => leaveOut.has(w.id)).map((w) => w.media_id);
-      await tx.rateCard.updateMany({
-        where: {
-          client_id: clientId,
-          status: "ACTIVE",
-          // The uploads' own rows that already went live stay.
-          OR: [{ batch: null }, { batch: { notIn: waiting.map((w) => w.batch).filter((b): b is string => !!b) } }],
-          ...(keep.length ? { media_id: { notIn: keep } } : {}),
-        },
-        data: { status: "REPLACED", replaced_at: now },
-      });
-    }
+    await supersede(tx, clientId, approve.map((w) => ({ media_id: w.media_id, from: w.effective_from })));
     for (const w of approve) {
       await tx.rateCard.update({
         where: { id: w.id },

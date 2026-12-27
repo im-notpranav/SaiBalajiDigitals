@@ -389,6 +389,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
       {uploading && (
         <UploadDialog
           isAdmin={isAdmin}
+          initialClient={picked?.name ?? ""}
           saved={savedFix && savedFix.id !== doneFix ? savedFix : null}
           onClose={() => {
             // Opened once from the address; the Upload button then starts afresh.
@@ -654,13 +655,19 @@ function RateClientPicker({
   );
 }
 
+/**
+ * One client: pick it, download its sheet with every line item, type the new rates, upload. Bulk:
+ * one sheet with many clients. Either way only the line items with a rate change (2026-12-27).
+ */
 function UploadDialog({
   isAdmin,
+  initialClient,
   saved,
   onClose,
   onSaved,
 }: {
   isAdmin: boolean;
+  initialClient: string;
   /** One from Drafts, to finish. */
   saved: FullUploadFix | null;
   onClose: () => void;
@@ -670,13 +677,17 @@ function UploadDialog({
   const fix = useSheetFix("RATES");
   const [result, setResult] = useState<RateImportResult | null>(null);
   const [auto, setAuto] = useState(true);
+  // One from Drafts may hold many clients, so it opens as bulk.
+  const [how, setHow] = useState<"one" | "bulk">(saved ? "bulk" : "one");
+  const [client, setClient] = useState(initialClient);
+  const bulk = how === "bulk";
   const short = useShortClient();
   const run = useMutation({
     /** `from`: a new file, one from Drafts, or null for the open sheet as corrected. */
     mutationFn: async (v: { from: File | FullUploadFix | null; preview: boolean }) => {
       if (!v.from && fix.isEmpty(1)) return null;
       const file = !v.from ? await fix.toFile() : v.from instanceof File ? await fix.open(v.from, (all) => all.slice(0, 1)) : await fix.resume(v.from);
-      return importRateCards(file, v.preview, auto);
+      return importRateCards(file, v.preview, auto, bulk || (v.from && !(v.from instanceof File)) ? undefined : client);
     },
     onSuccess: (r): void => {
       // Every row was removed or saved.
@@ -703,11 +714,11 @@ function UploadDialog({
         if (r.added === 0) return next();
         if (r.waiting)
           toast.success("Sent to the admin", {
-            description: `${r.wait_count} of ${r.added} rate${r.added === 1 ? "" : "s"} wait for approval. The rest are live.`,
+            description: `${r.wait_count} of ${r.added} rate${r.added === 1 ? "" : "s"} wait for approval.${r.wait_count < r.added ? " The rest are live." : ""}`,
           });
         else
-          toast.success("Rate card replaced", {
-            description: `${r.added} rate${r.added === 1 ? "" : "s"} live, ${r.replaced} old kept as history.`,
+          toast.success("Rate card updated", {
+            description: `${r.added} rate${r.added === 1 ? "" : "s"} live: ${r.added - r.replaced} new, ${r.replaced} updated.`,
           });
         next();
       }
@@ -724,34 +735,76 @@ function UploadDialog({
   useEffect(() => {
     if (!saved || resumed.current === saved.id) return;
     resumed.current = saved.id;
+    setHow("bulk");
     run.mutate({ from: saved, preview: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
   const file = fix.sheets ? fix.fileName : "";
+  /** A file checked for another client or the other way does not carry over. */
+  const startOver = () => {
+    fix.close();
+    setResult(null);
+  };
+  const ready = bulk || !!client;
+  const download = (what: Promise<void>) =>
+    what.catch((e) => toast.error("Download failed", { description: friendlyError(e) }));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Upload a new rate card</DialogTitle>
+          <DialogTitle>Upload rates</DialogTitle>
           <DialogDescription>
-            Columns: Client, Line item, Rate, Effective from (blank means today). Each client in the
-            sheet gets these rows as its whole new card; its old rates are kept as history. Tip:
-            download the client first, change it, upload it back.
-            {!isAdmin && " Only rates below the standard wait for the admin."}
+            {bulk
+              ? "One sheet for many clients. Columns: Client, Line item, Rate, Effective from (blank means today)."
+              : "The template lists every line item with the client's current rate, the most used first. Type only the new rates; blank means no change."}{" "}
+            Rates not in the sheet stay as they are.
+            {!isAdmin && " Rates below the standard, or with no standard, wait for the admin."}
           </DialogDescription>
         </DialogHeader>
+        <ViewTabs
+          label="How to upload"
+          className="w-fit"
+          value={how}
+          onChange={(v) => {
+            if (v === how || run.isPending) return;
+            startOver();
+            setHow(v);
+          }}
+          views={[
+            { key: "one", label: "One client" },
+            { key: "bulk", label: "Bulk upload" },
+          ]}
+        />
+        {!bulk && (
+          <div className="space-y-1.5">
+            <Label htmlFor="upload-client">Client *</Label>
+            <RateClientPicker
+              id="upload-client"
+              value={client}
+              onChange={(v) => {
+                if (v === client || run.isPending) return;
+                startOver();
+                setClient(v);
+              }}
+              className="h-10"
+              placeholder="Pick the client first"
+            />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              downloadRateTemplate().catch((e) =>
-                toast.error("Download failed", { description: friendlyError(e) }),
-              )
-            }
+            disabled={!ready}
+            onClick={() => download(downloadRateTemplate(bulk ? undefined : client))}
           >
-            <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Template
+            <FileSpreadsheet className="mr-1.5 h-4 w-4" /> {bulk ? "Blank template" : "Download template"}
           </Button>
+          {bulk && (
+            <Button variant="outline" size="sm" onClick={() => download(downloadRateExport())}>
+              <Download className="mr-1.5 h-4 w-4" /> {isAdmin ? "All current rates" : "My clients' current rates"}
+            </Button>
+          )}
           <input
             ref={fileRef}
             type="file"
@@ -765,7 +818,7 @@ function UploadDialog({
               run.mutate({ from: f, preview: true });
             }}
           />
-          <Button size="sm" onClick={() => fileRef.current?.click()} disabled={run.isPending}>
+          <Button size="sm" onClick={() => fileRef.current?.click()} disabled={!ready || run.isPending}>
             <Upload className="mr-1.5 h-4 w-4" /> {file ? "Pick another file" : "Pick the file"}
           </Button>
           {file && <span className="truncate text-xs text-muted-foreground">{file}</span>}
@@ -791,16 +844,14 @@ function UploadDialog({
               }
             />
             <p>
-              <strong>{result.row_count}</strong> row{result.row_count === 1 ? "" : "s"} ready
+              <strong>{result.row_count}</strong> rate{result.row_count === 1 ? "" : "s"} to save
+              {result.unchanged > 0 && `. ${result.unchanged} already on the card, left as ${result.unchanged === 1 ? "it is" : "they are"}`}
             </p>
             {result.clients.length > 0 && (
               <ul className="rounded-lg border bg-muted/40 p-2 text-xs">
                 {result.clients.map((c) => (
                   <li key={c.client}>
-                    <strong><ClientName name={c.client} /></strong>: {c.rows} new rate{c.rows === 1 ? "" : "s"}
-                    {c.replaces > 0
-                      ? `, replacing ${c.replaces} current rate${c.replaces === 1 ? "" : "s"}`
-                      : ", no card yet"}
+                    <strong><ClientName name={c.client} /></strong>: {c.rows - c.replaces} new, {c.replaces} updated
                     {!isAdmin && (c.waits > 0 ? `. ${c.waits} need approval` : ". All live at once")}
                   </li>
                 ))}
@@ -850,7 +901,7 @@ function UploadDialog({
           >
             {result && result.row_count === 0 && result.held.length > 0
               ? "Save as draft"
-              : `${isAdmin ? "Replace" : "Send"} ${result?.row_count ?? 0} row${result?.row_count === 1 ? "" : "s"}${isAdmin || !result?.wait_count ? "" : ` (${result.wait_count} to approve)`}`}
+              : `${isAdmin ? "Save" : "Send"} ${result?.row_count ?? 0} rate${result?.row_count === 1 ? "" : "s"}${isAdmin || !result?.wait_count ? "" : ` (${result.wait_count} to approve)`}`}
           </Button>
         </DialogFooter>
       </DialogContent>

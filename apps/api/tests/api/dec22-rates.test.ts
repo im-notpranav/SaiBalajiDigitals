@@ -73,13 +73,12 @@ describe("standard rates", () => {
     expect(await live(c)).toEqual({ [plain]: 30, [steel]: 105 });
     const card = await waiting(c);
     expect(card.rates.map((r: any) => r.media)).toEqual([wood]);
-    expect(card.dropped.map((d: any) => d.media)).toEqual([plain]);
     await as(admin).post(`/api/rate-cards/clients/${card.client.id}/approve`).send({});
-    expect(await live(c)).toEqual({ [steel]: 105, [wood]: 70 });
+    expect(await live(c)).toEqual({ [plain]: 30, [steel]: 105, [wood]: 70 });
 
     const all = await upload([[c, steel, 101], [c, wood, 100]]);
     expect(all.body).toMatchObject({ waiting: false, added: 2 });
-    expect(await live(c)).toEqual({ [steel]: 101, [wood]: 100 });
+    expect(await live(c)).toEqual({ [plain]: 30, [steel]: 101, [wood]: 100 });
   });
 });
 

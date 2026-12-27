@@ -30,7 +30,9 @@ export interface RateImportResult {
   waiting: boolean;
   rows: { row: number; client: string; media: string; rate: number; effective_from: string }[];
   row_count: number;
-  /** Per client: new rates, and how many live rates the upload replaces. */
+  /** Rows left out because the card already has that rate. */
+  unchanged: number;
+  /** Per client: its rates, and how many of them update one the card already has. */
   clients: { client: string; rows: number; replaces: number; waits: number }[];
   /** Rates the admin has to approve: below the standard rate, or with none set. */
   wait_count: number;
@@ -125,15 +127,20 @@ export const approveRateCard = (id: number, data: { rate?: number; note?: string
 export const rejectRateCard = (id: number, note: string) =>
   apiFetch<{ rate: RateCard }>(`${BASE}/${id}/reject`, { method: "POST", data: { note } });
 
-export const downloadRateTemplate = () => apiDownload(`${BASE}/template`);
+/** One client's sheet: every line item with its rate today, the most used first. Blank: the bulk sheet. */
+export const downloadRateTemplate = (client?: string) =>
+  apiDownload(`${BASE}/template${client ? `?client=${encodeURIComponent(client)}` : ""}`);
 export const downloadRateExport = (client?: string) =>
   apiDownload(`${BASE}/export${client ? `?client=${encodeURIComponent(client)}` : ""}`);
 
-/** A client with a name not in Master Library is kept whole as a draft (2026-12-22). */
-export const importRateCards = async (file: File, preview: boolean, auto = true) =>
+/**
+ * A client with a name not in Master Library is kept whole as a draft (2026-12-22). `client`: the
+ * sheet may hold this client only.
+ */
+export const importRateCards = async (file: File, preview: boolean, auto = true, client?: string) =>
   (
     await apiClient.post<RateImportResult>(`${BASE}/import`, file, {
-      params: { drafts: 1, partial: 1, auto: auto ? 1 : 0, name: file.name, ...(preview && { preview: 1 }) },
+      params: { drafts: 1, partial: 1, auto: auto ? 1 : 0, name: file.name, ...(preview && { preview: 1 }), ...(client && { client }) },
       headers: { "Content-Type": "application/octet-stream" },
     })
   ).data;
@@ -146,7 +153,7 @@ export interface WaitingCard {
     short_name: string | null;
     csm: { id: number; name: string } | null;
   };
-  /** The client already has a live card: approving an upload replaces it. */
+  /** The client already has a live card; false for its first one. */
   replaces_live: boolean;
   is_upload: boolean;
   by: { id: number; name: string }[];
@@ -163,8 +170,6 @@ export interface WaitingCard {
     note: string | null;
     by: string | null;
   }[];
-  /** Live rates an uploaded card leaves out; they stop once it is approved. */
-  dropped: { media: string; rate: number }[];
 }
 
 /** A CSM's rate change that went live without approval; the admin may undo it. */

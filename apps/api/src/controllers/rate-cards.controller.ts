@@ -2,7 +2,6 @@ import { randomUUID } from "crypto";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
@@ -19,9 +18,11 @@ import {
   approveClientCard,
   byStandard,
   liveChanges,
+  liveRates,
   noticeCardWaiting,
   rateGate,
   rejectClientCard,
+  supersede,
   undoLiveChange,
   waitingCards,
   waitingCount,
@@ -30,9 +31,11 @@ import {
 /**
  * Rate cards per client and line item. The admin's entries go live at once; a CSM's wait for
  * approval. A CSM sees, downloads and uploads only the clients they manage (rateCardClientWhere);
- * the admin, every client. An uploaded sheet replaces each listed client's whole card: the old
- * rows turn REPLACED (kept for history). The admin's upload goes live at once; a CSM's waits as
- * one batch per client for the admin to approve (2026-12-14).
+ * the admin, every client. The admin's upload goes live at once; a CSM's rates that need the admin
+ * wait as one batch per client (2026-12-14).
+ *
+ * 2026-12-27 (owner): an upload adds and updates the line items it lists; every other rate stays.
+ * The page uploads for one picked client, whose template lists every line item, or in bulk.
  *
  * 2026-12-20 (owner): the admin approves a client's card once, as one item (its first card, or a
  * whole new card a CSM uploads). After that a CSM's single rates go live at once, and the admin
@@ -489,10 +492,12 @@ export const rejectRateCard = async (req: Request, res: Response) => {
 const HEADERS = ["Client", "Line item", "Rate", "Effective from"];
 const EXAMPLE = "Example:";
 
-function sendBook(res: Response, rows: (string | number)[][], filename: string) {
+function sendBook(res: Response, rows: (string | number)[][], filename: string, filter = false) {
   const wb = xlsx.utils.book_new();
   const sheet = xlsx.utils.aoa_to_sheet(rows);
-  sheet["!cols"] = [{ wch: 36 }, { wch: 36 }, { wch: 10 }, { wch: 14 }];
+  sheet["!cols"] = rows[0]!.map((_, i) => ({ wch: i < 2 ? 36 : 14 }));
+  // Filter arrows on the headings, so the list can be sorted A to Z in Excel.
+  if (filter) sheet["!autofilter"] = { ref: sheet["!ref"]! };
   xlsx.utils.book_append_sheet(wb, sheet, "Rate Card");
   res.setHeader("Content-Disposition", `attachment; filename=${filename}`);
   res.setHeader(
@@ -502,13 +507,69 @@ function sendBook(res: Response, rows: (string | number)[][], filename: string) 
   return res.send(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }));
 }
 
-/** GET /api/rate-cards/template — headings and one example row (skipped on upload). */
-export const rateCardTemplate = async (_req: Request, res: Response) =>
-  sendBook(
-    res,
-    [HEADERS, [`${EXAMPLE} Client name`, "Line item name", 12.5, todayIST()]],
-    "Rate_Card_Template.xlsx",
-  );
+const CLIENT_HEADERS = ["Client", "Line item", "Current rate", "New rate", "Effective from"];
+
+/** Every line item a card can hold: those this client orders most, then everyone, then A to Z. */
+async function mediaByUse(clientName: string) {
+  const [media, own, all] = await Promise.all([
+    prisma.media.findMany({ where: { is_active: true, rate_varies: false }, select: { name: true } }),
+    prisma.orderItem.groupBy({
+      by: ["media"],
+      where: { order: { client_name: { equals: clientName, mode: "insensitive" } } },
+      _count: { _all: true },
+    }),
+    prisma.orderItem.groupBy({ by: ["media"], _count: { _all: true } }),
+  ]);
+  const tally = (rows: { media: string; _count: { _all: number } }[]) => {
+    const uses = new Map<string, number>();
+    for (const r of rows) {
+      const key = r.media.trim().toLowerCase();
+      uses.set(key, (uses.get(key) ?? 0) + r._count._all);
+    }
+    return (name: string) => uses.get(name.trim().toLowerCase()) ?? 0;
+  };
+  const [byClient, byAll] = [tally(own), tally(all)];
+  return media
+    .map((m) => m.name)
+    .sort(
+      (a, b) =>
+        byClient(b) - byClient(a) ||
+        byAll(b) - byAll(a) ||
+        a.localeCompare(b, "en", { sensitivity: "base", numeric: true }),
+    );
+}
+
+/**
+ * GET /api/rate-cards/template[?client=] — with a client, every line item with the client's rate
+ * today beside an empty New rate, the most used first; a New rate left blank changes nothing.
+ * Without one, the bulk sheet: headings and one example row (skipped on upload).
+ */
+export const rateCardTemplate = async (req: Request, res: Response) => {
+  try {
+    const name = typeof req.query.client === "string" ? req.query.client.trim() : "";
+    if (!name)
+      return sendBook(
+        res,
+        [HEADERS, [`${EXAMPLE} Client name`, "Line item name", 12.5, todayIST()]],
+        "Rate_Card_Template.xlsx",
+      );
+    const client = await prisma.client.findFirst({
+      where: { ...rateCardClientWhere(req.user!), name: { equals: name, mode: "insensitive" } },
+      select: { name: true },
+    });
+    if (!client)
+      return res
+        .status(403)
+        .json({ message: `${name}'s rate card is managed by its CSM or the admin.` });
+    const [items, rates] = await Promise.all([mediaByUse(client.name), cardRatesFor(client.name)]);
+    const rows = items.map((m) => [client.name, m, rates.get(m.toLowerCase())?.rate ?? "", "", ""]);
+    const safe = client.name.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40);
+    return sendBook(res, [CLIENT_HEADERS, ...rows], `Rate_Card_Template_${safe}.xlsx`, true);
+  } catch (err) {
+    console.error("rateCardTemplate", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 /**
  * GET /api/rate-cards/export?client= — the rates in force today, for one client or for every
@@ -573,28 +634,15 @@ function cellDay(v: unknown): string | null {
   return null;
 }
 
-type Db = Prisma.TransactionClient;
-
-/** Retire a client's live card: every ACTIVE row turns REPLACED (kept for history). */
-async function retireCard(tx: Db, clientId: number, exceptBatch: string) {
-  const r = await tx.rateCard.updateMany({
-    where: {
-      client_id: clientId,
-      status: "ACTIVE",
-      OR: [{ batch: null }, { batch: { not: exceptBatch } }],
-    },
-    data: { status: "REPLACED", replaced_at: new Date() },
-  });
-  return r.count;
-}
-
 /**
- * POST /api/rate-cards/import[?preview=1] — a rate card sheet. Each client in the sheet gets the
- * sheet's rows as its whole new card; its old rows are retired (REPLACED). The admin's sheet goes
- * live at once. A CSM may list only clients they manage; their sheet waits, one batch per client,
- * for the admin (a newer upload for the same client replaces a batch still waiting). Nothing is
- * applied while any row has a problem, except with ?partial=1: then only the clients with a wrong
- * row wait, and the others are applied (owner, 2026-12-25).
+ * POST /api/rate-cards/import[?preview=1] — a rate card sheet. The line items listed are added to
+ * each client's card or updated on it; the rest of the card stays (owner, 2026-12-27). A rate that
+ * is already in force is left alone, and so is a row with a blank "New rate". With ?client= the
+ * sheet may hold that client only. The admin's sheet goes live at once. A CSM may list only clients
+ * they manage; what needs the admin waits, one batch per client (a newer upload takes the place of
+ * the same line items still waiting). Nothing is applied while any row has a problem, except with
+ * ?partial=1: then only the clients with a wrong row wait, and the others are applied (owner,
+ * 2026-12-25).
  */
 export const importRateCards = async (req: Request, res: Response) => {
   try {
@@ -623,12 +671,24 @@ export const importRateCards = async (req: Request, res: Response) => {
     const col = (names: string[]) => head.findIndex((h) => names.includes(h));
     const cClient = col(["client", "client name"]);
     const cMedia = col(["line item", "line items", "media", "item"]);
-    const cRate = col(["rate", "rate (₹)"]);
+    const cNew = col(["new rate"]);
+    const cRate = cNew >= 0 ? cNew : col(["rate", "rate (₹)"]);
     const cFrom = col(["effective from", "from", "date"]);
     if (cClient < 0 || cMedia < 0 || cRate < 0) {
       return res
         .status(400)
         .json({ message: "The first row must have the headings Client, Line item and Rate." });
+    }
+    const only = typeof req.query.client === "string" ? req.query.client.trim() : "";
+    if (only) {
+      const other = rows
+        .slice(1)
+        .map((r) => String(r[cClient] ?? "").trim())
+        .find((n) => n && n.toLowerCase() !== only.toLowerCase() && !n.toLowerCase().startsWith(EXAMPLE.toLowerCase()));
+      if (other)
+        return res.status(400).json({
+          message: `This sheet has rates for ${other}, but ${only} is picked. Pick the right client, or use Bulk upload.`,
+        });
     }
     const user = req.user!;
     const isAdmin = user.role === "ADMIN";
@@ -662,7 +722,8 @@ export const importRateCards = async (req: Request, res: Response) => {
       const row = i + 2;
       const cName = String(r[cClient] ?? "").trim();
       const mName = String(r[cMedia] ?? "").trim();
-      if (!cName && !mName && !String(r[cRate] ?? "").trim()) return;
+      const noRate = !String(r[cRate] ?? "").trim();
+      if (noRate && ((!cName && !mName) || cNew >= 0)) return;
       const wrong = (message: string, col?: number) => void errors.push({ row, message, client: cName, ...(col !== undefined && col >= 0 ? { col } : {}) });
       if (cName.toLowerCase().startsWith(EXAMPLE.toLowerCase())) return;
       const c = clientBy.get(cName.toLowerCase());
@@ -705,6 +766,15 @@ export const importRateCards = async (req: Request, res: Response) => {
       });
     });
 
+    // A rate already in force today is no change.
+    const current = await liveRates([...new Set(good.map((g) => g.client_id))]);
+    const changed = good.filter((g) => {
+      const now = current.get(`${g.client_id}:${g.media_id}`)?.rate;
+      return now === undefined || g.from > todayIST() || Math.abs(now - g.rate) >= 0.005;
+    });
+    const unchanged = good.length - changed.length;
+    good.splice(0, good.length, ...changed);
+
     // One client's wrong rows hold back that client only, when the page asks for it.
     const partial = req.query.partial === "1";
     const { blocked, blocksAll } = blockedClients(errors);
@@ -715,7 +785,7 @@ export const importRateCards = async (req: Request, res: Response) => {
       skipped.splice(0, skipped.length, ...skipped.filter((s) => clear(String(rows[s.row - 1]?.[cClient] ?? "").trim())));
     }
 
-    // Per client: how many new rows, and how many live rows the upload retires.
+    // Per client: how many rates, and how many of them update one the card already has.
     const byClient = new Map<number, typeof good>();
     if (gaps.size) good.splice(0, good.length, ...good.filter((g) => !gaps.has(g.client.toLowerCase())));
     const held = [...gaps].map(([key, names]) => ({
@@ -724,12 +794,6 @@ export const importRateCards = async (req: Request, res: Response) => {
       missing: missingFrom(emptyLookup(), names),
     }));
     for (const g of good) byClient.set(g.client_id, [...(byClient.get(g.client_id) ?? []), g]);
-    const live = await prisma.rateCard.groupBy({
-      by: ["client_id"],
-      where: { client_id: { in: [...byClient.keys()] }, status: "ACTIVE" },
-      _count: { _all: true },
-    });
-    const liveOf = new Map(live.map((l) => [l.client_id, l._count._all]));
     // The rows the admin has to approve: those below the standard, or with none set.
     const waits = new Set<number>();
     if (!isAdmin) {
@@ -741,7 +805,7 @@ export const importRateCards = async (req: Request, res: Response) => {
     const summary = [...byClient.entries()].map(([id, list]) => ({
       client: list[0]!.client,
       rows: list.length,
-      replaces: liveOf.get(id) ?? 0,
+      replaces: list.filter((g) => current.has(`${id}:${g.media_id}`)).length,
       waits: list.filter((g) => waits.has(g.row)).length,
     }));
 
@@ -756,7 +820,9 @@ export const importRateCards = async (req: Request, res: Response) => {
         });
     }
     if (!preview && good.length === 0 && !held.length)
-      return res.status(400).json({ message: "The sheet has no rates." });
+      return res.status(400).json({
+        message: unchanged ? "Every rate in the sheet is already on the card." : "The sheet has no rates.",
+      });
 
     let added = 0;
     let replaced = 0;
@@ -773,25 +839,13 @@ export const importRateCards = async (req: Request, res: Response) => {
         async (tx) => {
           for (const [clientId, list] of byClient) {
             const batch = randomUUID();
-            const anyWaits = list.some((g) => waits.has(g.row));
-            // With nothing to approve, the new card is live whole. Otherwise only the line items
-            // that passed change now; the rest of the old card stays until the admin decides.
-            if (!anyWaits) {
-              replaced += await retireCard(tx, clientId, batch);
-            } else {
-              const passed = list.filter((g) => !waits.has(g.row)).map((g) => g.media_id);
-              if (passed.length) {
-                const r = await tx.rateCard.updateMany({
-                  where: { client_id: clientId, media_id: { in: passed }, status: "ACTIVE" },
-                  data: { status: "REPLACED", replaced_at: new Date() },
-                });
-                replaced += r.count;
-              }
-            }
+            // Only what passed changes now; the rest waits for the admin.
+            const passed = list.filter((g) => !waits.has(g.row));
+            replaced += await supersede(tx, clientId, passed.map((g) => ({ media_id: g.media_id, from: dayOf(g.from) })));
             if (!isAdmin) {
-              // A newer upload for this client takes the place of one still waiting.
+              // These rates take the place of ones still waiting for the same line items.
               await tx.rateCard.updateMany({
-                where: { client_id: clientId, status: "PENDING", batch: { not: null } },
+                where: { client_id: clientId, status: "PENDING", media_id: { in: list.map((g) => g.media_id) } },
                 data: {
                   status: "REJECTED",
                   decided_at: new Date(),
@@ -809,8 +863,8 @@ export const importRateCards = async (req: Request, res: Response) => {
                 created_by: user.id,
                 ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : waits.has(g.row) ? {} : byStandard()),
                 note: isAdmin
-                  ? "Uploaded: new rate card"
-                  : `New rate card uploaded by ${user.name}`,
+                  ? "Uploaded"
+                  : `Uploaded by ${user.name}`,
                 batch,
               })),
             });
@@ -828,8 +882,8 @@ export const importRateCards = async (req: Request, res: Response) => {
           await notifyApprovers({
             kinds: ["RATE_CARD"],
             parties: [user.id],
-            title: "New rate card uploaded",
-            body: `${user.name} uploaded a new rate card. Rates to approve: ${names}.`,
+            title: "Rates uploaded",
+            body: `${user.name} uploaded rates. To approve: ${names}.`,
             tone: "info",
             adminLink: asks.length === 1 ? `rates/waiting/${encodeURIComponent(asks[0]!.client)}` : "rates/waiting",
           }).catch(() => {});
@@ -837,7 +891,7 @@ export const importRateCards = async (req: Request, res: Response) => {
           await notifyRole(
             "ADMIN",
             "Rate card changed",
-            `${user.name} uploaded a new rate card for ${names}. Every rate is at or above the standard, so it is live.`,
+            `${user.name} uploaded rates for ${names}. Every rate is at or above the standard, so it is live.`,
             "info",
             null,
             "rates/card",
@@ -861,6 +915,7 @@ export const importRateCards = async (req: Request, res: Response) => {
           effective_from: from,
         })),
       row_count: good.length,
+      unchanged,
       clients: summary,
       errors: errors.slice(0, 200),
       error_count: errors.length,
@@ -878,7 +933,7 @@ export const importRateCards = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/rate-cards/batches/:batch/approve — a CSM's uploaded card replaces the client's card. */
+/** POST /api/rate-cards/batches/:batch/approve — a CSM's uploaded rates join the client's card. */
 export const approveRateBatch = async (req: Request, res: Response) => {
   try {
     const batch = String(req.params.batch);
@@ -886,11 +941,11 @@ export const approveRateBatch = async (req: Request, res: Response) => {
     const result = await prisma.$transaction(async (tx) => {
       const rows = await tx.rateCard.findMany({
         where: { batch, status: "PENDING" },
-        select: { client_id: true, created_by: true },
+        select: { client_id: true, created_by: true, media_id: true, effective_from: true },
       });
       if (rows.length === 0) return null;
       const clientId = rows[0]!.client_id;
-      const replaced = await retireCard(tx, clientId, batch);
+      const replaced = await supersede(tx, clientId, rows.map((r) => ({ media_id: r.media_id, from: r.effective_from })));
       const live = await tx.rateCard.updateMany({
         where: { batch, status: "PENDING" },
         data: { status: "ACTIVE", decided_by: admin.id, decided_at: new Date() },

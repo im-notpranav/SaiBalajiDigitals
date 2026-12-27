@@ -411,7 +411,7 @@ describe("rate cards", () => {
     expect(Number(line.rate)).toBe(14);
   });
 
-  it("an admin's upload replaces the client's whole card at once; old rows are kept as REPLACED", async () => {
+  it("an admin's upload adds and updates the listed rates at once; the others stay (2026-12-27)", async () => {
     const client = await freshClient();
     await as(admin)
       .post("/api/rate-cards")
@@ -426,7 +426,7 @@ describe("rate cards", () => {
     expect(preview.status).toBe(200);
     expect(preview.body.row_count).toBe(1);
     expect(preview.body.error_count).toBe(2);
-    expect(preview.body.clients).toEqual([{ client, rows: 1, replaces: 1, waits: 0 }]);
+    expect(preview.body.clients).toEqual([{ client, rows: 1, replaces: 0, waits: 0 }]);
     // Problems: nothing is applied.
     expect((await upload(admin, file)).status).toBe(400);
     expect(await prisma.rateCard.count({ where: { client: { name: client } } })).toBe(1);
@@ -434,16 +434,12 @@ describe("rate cards", () => {
     const good = sheet([[client, "Flex", 11, "2026-04-01"]]);
     const applied = await upload(admin, good);
     expect(applied.body.added).toBe(1);
-    expect(applied.body.replaced).toBe(1);
+    expect(applied.body.replaced).toBe(0);
     const look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(client)}`);
-    expect(look.body.rates.map((r: any) => [r.media, r.rate])).toEqual([["Flex", 11]]);
-    expect(
-      (
-        await prisma.rateCard.findFirstOrThrow({
-          where: { client: { name: client }, media: { name: "Vinyl" } },
-        })
-      ).status,
-    ).toBe("REPLACED");
+    expect(look.body.rates.map((r: any) => [r.media, r.rate]).sort()).toEqual([
+      ["Flex", 11],
+      ["Vinyl", 30],
+    ]);
     // A repeated row in one sheet is a problem.
     const twice = await upload(
       admin,
@@ -468,7 +464,7 @@ describe("rate cards", () => {
     expect(rows[1]).toEqual([client, "Flex", 11, "2026-04-01"]);
   });
 
-  it("a CSM's upload waits as one batch; approving it replaces the card, rejecting keeps the old one", async () => {
+  it("a CSM's upload waits as one batch; approving it updates the card, rejecting keeps the old rates", async () => {
     const client = await freshClient();
     await as(admin)
       .post("/api/rate-cards")
