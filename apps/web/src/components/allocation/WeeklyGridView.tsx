@@ -619,7 +619,7 @@ function DayPanel({
                     onClick={() => onOpenJob(j.id)}
                   >
                     <div className="font-mono font-semibold">
-                      {j.order?.order_no ?? "No order"}
+                      {j.order?.order_no ?? j.custom_name ?? "No order"}
                     </div>
                     {j.order && (
                       <div
@@ -747,7 +747,7 @@ function FieldDayPanel({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-mono font-semibold">
-                    {j.order_no ?? "Order to be confirmed"}
+                    {j.order_no ?? j.custom_name ?? "Order to be confirmed"}
                   </div>
                   {j.client_name && (
                     <div className="truncate text-xs text-muted-foreground">
@@ -807,7 +807,7 @@ function JobBox({
   status: WorkJobStatus;
   onClick: () => void;
 }) {
-  const orderNo = job?.order_no ?? "No order";
+  const orderNo = job?.order_no ?? job?.custom_name ?? "No order";
   const line = (label: string, value: string, title = value) => (
     <span className="block truncate" title={`${label}: ${title}`}>
       <span className="opacity-70">{label}:</span> {value}

@@ -14,6 +14,7 @@ export function ReviewDialog({
   facts,
   approveLabel = "Approve",
   rejectLabel = "Reject",
+  extra,
   busy,
   onApprove,
   onReject,
@@ -26,6 +27,8 @@ export function ReviewDialog({
   facts: [label: string, value: ReactNode][];
   approveLabel?: string;
   rejectLabel?: string;
+  /** One more action, before the two decisions. */
+  extra?: ReactNode;
   busy?: boolean;
   onApprove: () => void;
   onReject: () => void;
@@ -49,6 +52,7 @@ export function ReviewDialog({
           )}
         </dl>
         <DialogFooter className="gap-2 sm:gap-0">
+          {extra}
           <Button variant="outline" disabled={busy} onClick={onReject}>
             <X className="mr-1.5 h-4 w-4" aria-hidden /> {rejectLabel}
           </Button>

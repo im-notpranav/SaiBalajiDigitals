@@ -1,19 +1,18 @@
 import { Router } from "express";
-import { listOvertime, createOvertime, updateOvertime, deleteOvertime, decideOvertime } from "../controllers/overtime.controller";
+import { decideOvertime, editOvertime, listOvertime } from "../controllers/overtime.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { ALLOCATION_MANAGER_ROLES } from "../utils/roles";
 
 const router = Router();
 
 router.use(authenticate);
-// Writable by the Operation Manager (see field-staff.routes.ts); no denyReadOnlyMutations.
-router.use(authorize(...ALLOCATION_MANAGER_ROLES));
 
-router.get("/", listOvertime);
-router.post("/", createOvertime);
-// Approving or rejecting is the Admin's alone. Fixed path before /:id.
-router.put("/decision", authorize("ADMIN"), decideOvertime);
-router.put("/:id", updateOvertime);
-router.delete("/:id", deleteOvertime);
+// Cost Control reads approved overtime only; the controller sees to that.
+router.get("/", authorize(...ALLOCATION_MANAGER_ROLES, "COST_CONTROL_MANAGER"), listOvertime);
+
+// The Production Manager decides, with the Admin as backup (owner, 2026-12-27).
+router.use(authorize(...ALLOCATION_MANAGER_ROLES));
+router.put("/decision", decideOvertime); // Fixed path before /:id.
+router.put("/:id", editOvertime);
 
 export default router;

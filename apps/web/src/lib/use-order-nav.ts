@@ -123,6 +123,11 @@ export function destinationFor(role: UserRole, link: string): string {
     if (isManager) return `/admin/overtime${focus(a)}`;
     if (isField) return id(a) ? `/field/leave?focus=ot${a}` : "/field/leave";
   }
+  // A custom job asked for, or refused (2026-12-27).
+  if (kind === "custom-jobs") {
+    if (isManager) return `/admin/jobs${focus(a)}`;
+    if (isField) return "/field/dashboard";
+  }
   // The Master Library is the Admin's alone; the Production Manager does not open it (D2).
   if (kind === "library" && role === "ADMIN") return `/admin/master-library?tab=requests${focus(b, "&")}`;
   // A name decided: the one who asked was filling in an order.
@@ -155,6 +160,7 @@ export function destinationFor(role: UserRole, link: string): string {
   if (kind === "attendance") {
     if (isField) return "/field/attendance";
     if (role === "COST_CONTROL_MANAGER") return "/cost-control/attendance";
+    if (isManager) return "/admin/attendance";
   }
   // A bill the CSM asked for, or a reminder to ask for some (2026-12-24).
   if (kind === "bill-requests") {
@@ -241,7 +247,7 @@ export function notificationLinkLabel(
   if (kind === "pr") return "Open request →";
   if (kind === "lead") return "Open lead →";
   if (kind === "payments") return "Open payment requests →";
-  if (kind === "job" || kind === "jobs")
+  if (kind === "job" || kind === "jobs" || kind === "custom-jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "leave") return "Open leave →";
   if (kind === "overtime") return "Open overtime →";

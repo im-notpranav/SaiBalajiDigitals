@@ -206,7 +206,7 @@ export function TripStopsView({ job, sameDay }: { job: WorkJob; sameDay: WorkJob
           >
             <Seq n={j.route_seq ?? 0} />
             <span className="font-mono text-xs font-semibold text-primary">
-              {j.order?.order_no ?? "No order"}
+              {j.order?.order_no ?? j.custom_name ?? "No order"}
             </span>
             {j.order && (
               <span className="min-w-0 truncate text-xs">

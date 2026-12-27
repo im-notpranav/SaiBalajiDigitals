@@ -771,7 +771,8 @@ export const mergeEntries = async (req: Request, res: Response) => {
       } else if (kind === "MEDIA") {
         await tx.media.deleteMany({ where: { id: { in: mergeIds } } });
       } else {
-        // WorkJob.area_id is ON DELETE RESTRICT, so jobs move before the areas go.
+        // Both are ON DELETE RESTRICT, so jobs and custom job requests move before the areas go.
+        await tx.customJobRequest.updateMany({ where: { area_id: { in: mergeIds } }, data: { area_id: keep.id } });
         moved.jobs = (await tx.workJob.updateMany({ where: { area_id: { in: mergeIds } }, data: { area_id: keep.id } })).count;
         await tx.area.deleteMany({ where: { id: { in: mergeIds } } });
         // Keeping a spelling still marked for review: take a reviewed one's locality.

@@ -9,6 +9,12 @@ export interface AttendanceEntry {
   user: { id: number; name: string; role: string };
   /** The India-time day of the login, yyyy-MM-dd. */
   day: string;
+  kind: "DUTY" | "OVERTIME";
+  /** Overtime only: the work, as written at the login and the logout. */
+  in_details: string | null;
+  out_details: string | null;
+  /** What an overtime counts, once it is logged out of or closed. */
+  overtime: { id: number; status: "PENDING" | "APPROVED" | "REJECTED"; minutes: number; missed_logout: boolean; reject_reason: string | null } | null;
   status: "OPEN" | "DONE" | "NO_LOGOUT";
   in_at: string;
   in_lat: number;
@@ -37,6 +43,9 @@ export const fetchMyAttendance = (month: string) =>
     entries: AttendanceEntry[];
     /** Whether the phone is sending its location; null when not logged in. */
     tracking: TrackStatus | null;
+    /** "Sunday" or a holiday's name: overtime only. */
+    day_off: string | null;
+    overtime: { can_start: boolean; why: string | null };
   }>("/attendance/mine", { params: { month } });
 
 export const fetchAttendance = (month: string) =>
@@ -49,12 +58,35 @@ export const fetchAttendance = (month: string) =>
     missed: AttendanceEntry[];
   }>("/attendance", { params: { month } });
 
-export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: number; lng: number; accuracy: number }) =>
-  apiFetch<{ entry: AttendanceEntry }>(`/attendance/${way}`, {
+/** `work` is set for overtime: what is being done, or was done. */
+export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: number; lng: number; accuracy: number }, work?: string) =>
+  apiFetch<{ entry: AttendanceEntry }>(`/attendance/${work ? "overtime/" : ""}${way}`, {
     method: "POST",
     data: photo,
-    headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place) },
+    headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place), ...(work && { "X-Work-Details": encodeURIComponent(work) }) },
   });
+
+export interface ReportRow {
+  user_id: number;
+  name: string;
+  role: string;
+  day: string;
+  day_off: string | null;
+  in_at: string | null;
+  out_at: string | null;
+  /** 1 full, 0.5 half, 0 overtime only, null while logged in. */
+  days: number | null;
+  minutes: number;
+  overtime: { in_at: string; out_at: string | null; minutes: number; missed_logout: boolean }[];
+  overtime_minutes: number;
+}
+
+export const fetchAttendanceReport = (month: string) =>
+  apiFetch<{
+    month: string;
+    rows: ReportRow[];
+    totals: { user_id: number; name: string; role: string; full_days: number; half_days: number; days: number; minutes: number; overtimes: number; overtime_minutes: number }[];
+  }>("/attendance/report", { params: { month } });
 
 export const attendanceAddress = (lat: number, lng: number) =>
   apiFetch<{ address: string | null; area: string | null }>("/attendance/address", { params: { lat, lng } });

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../utils/prisma";
 import { istDay } from "../utils/report-range";
+import { OT_CLOSE_HOURS } from "./overtime";
 
 /**
  * Location of pasters, helpers and drivers while they are logged in (owner, 2026-12-24).
@@ -29,6 +30,18 @@ export const PHONE_SETTINGS = {
   heartbeat_s: 1800,
 };
 
+/**
+ * The settings with the Admin's minutes between points (1 to 60). The other times grow with it: the
+ * app takes a gap longer than its batch time allows as the person having stopped, and there is
+ * nothing to upload before the next point.
+ */
+export const phoneSettings = (minutes: number) => ({
+  ...PHONE_SETTINGS,
+  move_every_s: minutes * 60,
+  batch_s: Math.min(1800, Math.max(PHONE_SETTINGS.batch_s, minutes * 60)),
+  upload_every_s: Math.max(PHONE_SETTINGS.upload_every_s, minutes * 60),
+});
+
 /** Tracking stops by itself at this India-time hour when nobody logs out. */
 export const CUTOFF_HOUR = 22;
 /** A login after the cutoff, or shortly before it (night work), is followed for this long instead. */
@@ -40,7 +53,9 @@ export const CODE_MS = 2 * 60_000;
 
 const HOUR = 3_600_000;
 
-export function stopTime(inAt: Date): Date {
+export function stopTime(inAt: Date, kind: "DUTY" | "OVERTIME" = "DUTY"): Date {
+  // Overtime closes by itself after this long, so its tracking does too.
+  if (kind === "OVERTIME") return new Date(inAt.getTime() + OT_CLOSE_HOURS * HOUR);
   const cutoff = Date.parse(`${istDay(inAt)}T00:00:00Z`) - 5.5 * HOUR + CUTOFF_HOUR * HOUR;
   const left = cutoff - inAt.getTime();
   return new Date(left >= 2 * HOUR ? Math.min(cutoff, inAt.getTime() + MAX_HOURS * HOUR) : inAt.getTime() + LATE_SHIFT_HOURS * HOUR);
@@ -59,11 +74,12 @@ export type TrackStatus = "NOT_STARTED" | "MOVING" | "STILL" | "LOCATION_OFF" | 
 export function statusOf(
   t: { paired_at: Date | null; stop_at: Date; last_seen_at: Date | null; state: string | null; location_ok: boolean | null } | null,
   now = new Date(),
+  minutes = 1,
 ): TrackStatus {
   if (!t?.paired_at) return "NOT_STARTED";
   if (now >= t.stop_at) return "ENDED";
   const silent = now.getTime() - (t.last_seen_at ?? t.paired_at).getTime();
-  if (silent > (t.state === "MOVING" ? LOST_MOVING_MS : LOST_MS)) return "NO_SIGNAL";
+  if (silent > (t.state === "MOVING" ? Math.max(LOST_MOVING_MS, (2 * minutes + 10) * 60_000) : LOST_MS)) return "NO_SIGNAL";
   if (t.location_ok === false) return "LOCATION_OFF";
   return t.state === "MOVING" ? "MOVING" : "STILL";
 }

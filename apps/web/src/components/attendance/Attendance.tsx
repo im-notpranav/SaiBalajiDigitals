@@ -35,16 +35,31 @@ import { cn } from "@/lib/utils";
 import type { UserRole } from "@sb-oms/shared-types";
 
 const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "—");
-const hours = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
-const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.minutes ?? 0), 0);
-const dayName = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
+export const hours = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
+/** Duty hours only; overtime is counted apart. */
+const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.kind === "DUTY" ? (e.minutes ?? 0) : 0), 0);
+const overtimeOf = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.overtime && e.overtime.status !== "REJECTED" ? e.overtime.minutes : 0), 0);
+/** Any proper logout makes a full day; a missed one alone, a half day (owner, 2026-12-27). */
+const isHalfDay = (rows: AttendanceEntry[]) => {
+  const duty = rows.filter((e) => e.kind === "DUTY");
+  return duty.some((e) => e.status === "NO_LOGOUT") && !duty.some((e) => e.status !== "NO_LOGOUT");
+};
+export const dayName = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
 const isSending = (t: TrackStatus | null) => t === "MOVING" || t === "STILL";
-const thisMonth = () => format(new Date(), "yyyy-MM");
+export const thisMonth = () => format(new Date(), "yyyy-MM");
 const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 
 function StatusBadge({ entry: e }: { entry: AttendanceEntry }) {
-  if (e.status === "OPEN") return <Badge className="bg-info/15 text-info hover:bg-info/15">Logged in</Badge>;
-  if (e.status === "NO_LOGOUT") return <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">No logout</Badge>;
+  if (e.status === "OPEN") return <Badge className="bg-info/15 text-info hover:bg-info/15">{e.kind === "OVERTIME" ? "On overtime" : "Logged in"}</Badge>;
+  if (e.kind === "OVERTIME") {
+    const s = e.overtime?.status;
+    return (
+      <Badge className={s === "APPROVED" ? "bg-success/15 text-success hover:bg-success/15" : s === "REJECTED" ? "bg-destructive/15 text-destructive hover:bg-destructive/15" : "bg-brand-orange/15 text-brand-orange hover:bg-brand-orange/15"}>
+        Overtime {s === "APPROVED" ? "approved" : s === "REJECTED" ? "rejected" : "waiting for approval"}
+      </Badge>
+    );
+  }
+  if (e.status === "NO_LOGOUT") return <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">No logout, half day</Badge>;
   return <Badge className="bg-success/15 text-success hover:bg-success/15">{e.out_corrected ? "Logout entered" : "Complete"}</Badge>;
 }
 
@@ -90,7 +105,8 @@ function MonthCalendar({ month, today, entries, onOpen }: { month: string; today
         {Array.from({ length: count }, (_, i) => {
           const day = `${month}-${String(i + 1).padStart(2, "0")}`;
           const list = byDay.get(day) ?? [];
-          const missed = list.some((e) => e.status === "NO_LOGOUT");
+          const missed = isHalfDay(list);
+          const ot = overtimeOf(list);
           const open = list.some((e) => e.status === "OPEN");
           const last = list[list.length - 1];
           return (
@@ -99,7 +115,7 @@ function MonthCalendar({ month, today, entries, onOpen }: { month: string; today
               type="button"
               disabled={!list.length}
               onClick={() => onOpen(day)}
-              aria-label={`${dayName(day)}${list.length ? `: login ${time(list[0].in_at)}, logout ${time(last.out_at)}, ${hours(sum(list))}` : ": no login"}`}
+              aria-label={`${dayName(day)}${list.length ? `: login ${time(list[0].in_at)}, logout ${time(last.out_at)}, ${hours(sum(list))}${ot ? `, overtime ${hours(ot)}` : ""}` : ": no login"}`}
               className={cn(
                 "flex min-h-[4.5rem] flex-col items-start rounded-lg border p-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[6rem] sm:p-2",
                 !list.length && "border-transparent bg-muted/20 text-muted-foreground",
@@ -114,9 +130,10 @@ function MonthCalendar({ month, today, entries, onOpen }: { month: string; today
                 <span className="mt-auto w-full text-[10px] leading-tight tabular-nums sm:text-xs">
                   <span className="block text-info">{format(new Date(list[0].in_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(list[0].in_at), "a")}</span></span>
                   <span className={cn("block", missed ? "text-destructive" : "text-brand-orange")}>
-                    {last.out_at ? <>{format(new Date(last.out_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(last.out_at), "a")}</span></> : missed ? "No out" : "Now"}
+                    {last.out_at ? <>{format(new Date(last.out_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(last.out_at), "a")}</span></> : last.status === "NO_LOGOUT" ? "No out" : "Now"}
                   </span>
-                  <span className="block font-semibold">{sum(list) ? hours(sum(list)) : "—"}</span>
+                  <span className="block font-semibold">{missed ? "Half day" : sum(list) ? hours(sum(list)) : ot ? "" : "—"}</span>
+                  {ot > 0 && <span className="block font-semibold text-brand-orange">OT {hours(ot)}</span>}
                 </span>
               )}
             </button>
@@ -127,7 +144,10 @@ function MonthCalendar({ month, today, entries, onOpen }: { month: string; today
   );
 }
 
-function Side({ entry: e, kind }: { entry: AttendanceEntry; kind: "in" | "out" }) {
+type SideEntry = Pick<AttendanceEntry, "id" | "in_at" | "in_lat" | "in_lng" | "in_address" | "in_photo" | "out_at" | "out_lat" | "out_lng" | "out_address" | "out_photo" | "out_corrected"> & { user: { name: string } };
+
+/** A login or a logout: its time, photo and place. Overtime uses it too. */
+export function Side({ entry: e, kind }: { entry: SideEntry; kind: "in" | "out" }) {
   const at = kind === "in" ? e.in_at : e.out_at;
   const lat = kind === "in" ? e.in_lat : e.out_lat;
   const lng = kind === "in" ? e.in_lng : e.out_lng;
@@ -149,7 +169,7 @@ function Side({ entry: e, kind }: { entry: AttendanceEntry; kind: "in" | "out" }
         </a>
       ) : (
         <div className="flex h-44 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
-          {kind === "out" && e.out_corrected ? "Entered by Cost Control" : "No photo"}
+          {kind === "out" && e.out_corrected ? "Entered by a manager" : "No photo"}
         </div>
       )}
       {lat != null && lng != null && (
@@ -162,7 +182,7 @@ function Side({ entry: e, kind }: { entry: AttendanceEntry; kind: "in" | "out" }
   );
 }
 
-/** A day's or a single entry's logins, with photos and places. Cost Control reviews them here. */
+/** A day's or a single entry's logins, with photos and places. The office reviews them here. */
 function EntryDialog({ entries, canReview, onClose }: { entries: AttendanceEntry[] | null; canReview?: boolean; onClose: () => void }) {
   return (
     <Dialog open={!!entries?.length} onOpenChange={(o) => !o && onClose()}>
@@ -173,21 +193,27 @@ function EntryDialog({ entries, canReview, onClose }: { entries: AttendanceEntry
               <DialogTitle>{entries[0].user.name}</DialogTitle>
               <DialogDescription>
                 {dayName(entries[0].day)} · {hours(sum(entries))}
+                {overtimeOf(entries) > 0 && ` · overtime ${hours(overtimeOf(entries))}`}
               </DialogDescription>
             </DialogHeader>
             {entries.map((e) => (
               <div key={e.id} className="grid gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <StatusBadge entry={e} />
-                  {e.minutes != null && <span className="font-medium tabular-nums">{hours(e.minutes)}</span>}
-                  {e.reviewed_at && <span className="text-xs text-muted-foreground">Reviewed by {e.reviewer?.name ?? "Cost Control"}</span>}
+                  {(e.overtime?.minutes ?? e.minutes) != null && <span className="font-medium tabular-nums">{hours((e.overtime?.minutes ?? e.minutes)!)}</span>}
+                  {e.overtime?.missed_logout && <span className="text-xs text-brand-orange">No logout in time</span>}
+                  {e.reviewed_at && <span className="text-xs text-muted-foreground">Reviewed by {e.reviewer?.name ?? "the office"}</span>}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Side entry={e} kind="in" />
                   <Side entry={e} kind="out" />
                 </div>
+                {(e.in_details || e.out_details) && (
+                  <p className="rounded-lg bg-muted/40 p-3 text-sm">{[...new Set([e.in_details, e.out_details].filter(Boolean))].join(" / ")}</p>
+                )}
+                {e.overtime?.reject_reason && <p className="text-sm text-destructive">Reason: {e.overtime.reject_reason}</p>}
                 {e.review_note && <p className="rounded-lg bg-muted/40 p-3 text-sm">{e.review_note}</p>}
-                {canReview && e.status !== "OPEN" && <ReviewForm entry={e} onDone={onClose} />}
+                {canReview && e.kind === "DUTY" && e.status !== "OPEN" && <ReviewForm entry={e} onDone={onClose} />}
               </div>
             ))}
           </>
@@ -247,8 +273,11 @@ function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () =
 
 /* ------------------------------------------------------------------ the field person */
 
-/** Photo first (it opens the camera), the place found meanwhile, then one press to send both. */
-function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () => void }) {
+/**
+ * Photo first (it opens the camera), the place found meanwhile, then one press to send both.
+ * Overtime also asks what the work is.
+ */
+function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; overtime: boolean; onClose: () => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -258,7 +287,9 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
   const [attempt, setAttempt] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const word = way === "in" ? "Log in" : "Log out";
+  const [work, setWork] = useState("");
+  const word = overtime ? (way === "in" ? "Start overtime" : "End overtime") : way === "in" ? "Log in" : "Log out";
+  const stampLabel = `${overtime ? "Overtime " : ""}${way === "in" ? "login" : "logout"}`.replace(/^l/, "L");
 
   useEffect(() => {
     if (!way) return;
@@ -276,7 +307,9 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
     return () => ctl.abort();
   }, [way, attempt]);
   useEffect(() => {
-    if (!way) setFile(null);
+    if (way) return;
+    setFile(null);
+    setWork("");
   }, [way]);
   useEffect(() => {
     if (!file) return setPreview(null);
@@ -290,21 +323,26 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
       const bitmap = await loadPhoto(file!);
       const photo = await finishPhoto(bitmap, {
         store: user?.name ?? "",
-        area: way === "in" ? "Login" : "Logout",
+        area: stampLabel,
         address: address ?? "",
         lat: place!.lat,
         lng: place!.lng,
         accuracy: place!.accuracy,
         when: new Date(),
         by: roleLabel(user?.role),
-        label: way === "in" ? "Login" : "Logout",
+        label: stampLabel,
       });
-      return stampAttendance(way!, photo, place!);
+      return stampAttendance(way!, photo, place!, overtime ? work.trim() : undefined);
     },
     onSuccess: ({ entry }) => {
       qc.invalidateQueries({ queryKey: ["attendance"] });
-      toast.success(way === "in" ? `Logged in at ${time(entry.in_at)}` : `Logged out at ${time(entry.out_at)}`, {
-        description: way === "out" && entry.minutes != null ? `Worked ${hours(entry.minutes)}` : undefined,
+      qc.invalidateQueries({ queryKey: ["my", "overtime"] });
+      toast.success(`${overtime ? (way === "in" ? "Overtime started" : "Overtime ended") : way === "in" ? "Logged in" : "Logged out"} at ${time(way === "in" ? entry.in_at : entry.out_at)}`, {
+        description: entry.overtime
+          ? `${hours(entry.overtime.minutes)} sent to the Production Manager to approve`
+          : way === "out" && entry.minutes != null
+            ? `Worked ${hours(entry.minutes)}`
+            : undefined,
       });
       onClose();
       // The app may not open here (too long since the tap): the Start button on the page remains.
@@ -319,7 +357,7 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{word}</DialogTitle>
-          <DialogDescription>Take a photo. Your place and the time are saved with it.{way === "in" && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
+          <DialogDescription>{overtime ? "Take a photo and write the work." : "Take a photo."} Your place and the time are saved with it.{way === "in" && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
         </DialogHeader>
         <input
           ref={input}
@@ -343,6 +381,12 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
             <Camera className="h-8 w-8 text-primary" aria-hidden /> Take photo
           </Button>
         )}
+        {overtime && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="ot-work">{way === "in" ? "What work will you do?" : "What work did you do?"}</Label>
+            <Textarea id="ot-work" rows={2} maxLength={500} value={work} onChange={(e) => setWork(e.target.value)} />
+          </div>
+        )}
         <div className="flex items-start gap-2 rounded-xl border p-3 text-sm" role="status">
           <MapPin className={cn("mt-0.5 h-4 w-4 shrink-0", place ? "text-success" : "text-muted-foreground")} aria-hidden />
           <span className="min-w-0 flex-1">
@@ -354,7 +398,7 @@ function StampDialog({ way, onClose }: { way: "in" | "out" | null; onClose: () =
             </Button>
           )}
         </div>
-        <Button type="button" className="h-12 w-full text-base" disabled={!file || !place || send.isPending} onClick={() => send.mutate()}>
+        <Button type="button" className="h-12 w-full text-base" disabled={!file || !place || send.isPending || (overtime && work.trim().length < 3)} onClick={() => send.mutate()}>
           {send.isPending ? <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden /> : way === "in" ? <LogIn className="mr-2 h-5 w-5" aria-hidden /> : <LogOut className="mr-2 h-5 w-5" aria-hidden />}
           {word}
         </Button>
@@ -381,13 +425,19 @@ function TrackingRow({ sending, ended }: { sending: boolean; ended: boolean }) {
 
 /** The login or logout button with the state now. On the dashboard and on the module's own page. */
 export function AttendanceCard({ link }: { link?: boolean }) {
-  const [way, setWay] = useState<"in" | "out" | null>(null);
+  const [stamp, setStamp] = useState<{ way: "in" | "out"; overtime: boolean } | null>(null);
+  // Kept while the dialog closes, so its words do not change on the way out.
+  const [overtimeStamp, setOvertimeStamp] = useState(false);
+  const ask = (way: "in" | "out", overtime: boolean) => {
+    setOvertimeStamp(overtime);
+    setStamp({ way, overtime });
+  };
   const tracked = hasTracker();
   const { data, isLoading } = useQuery({
     queryKey: ["attendance", "mine", thisMonth()],
     queryFn: () => fetchMyAttendance(thisMonth()),
     // Looks again soon after Start, until the phone is heard.
-    refetchInterval: (q) => (tracked && q.state.data?.open && !isSending(q.state.data.tracking) && q.state.data.tracking !== "ENDED" ? 15_000 : false),
+    refetchInterval: (q) => (tracked && q.state.data?.open && !isSending(q.state.data.tracking) && q.state.data.tracking !== "ENDED" ? 15_000 : 300_000),
   });
   const open = data?.open;
   const [, tick] = useState(0);
@@ -396,16 +446,19 @@ export function AttendanceCard({ link }: { link?: boolean }) {
     const t = setInterval(() => tick((n) => n + 1), 30_000);
     return () => clearInterval(t);
   }, [open]);
-  const today = (data?.entries ?? []).filter((e) => e.day === data?.today && e.status === "DONE");
+  const today = (data?.entries ?? []).filter((e) => e.day === data?.today && e.status !== "OPEN");
+  const onOvertime = open?.kind === "OVERTIME";
+  const dayOff = data?.day_off;
+  const done = [sum(today) > 0 && `Worked ${hours(sum(today))} today`, overtimeOf(today) > 0 && `${sum(today) ? "o" : "O"}vertime ${hours(overtimeOf(today))}`].filter(Boolean).join(", ");
   return (
     <section className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-info/30 bg-info/5 p-4" aria-label="Login and logout">
       <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white", open ? "bg-brand-orange" : "bg-info")}>
         <Clock className="h-6 w-6" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="font-semibold">{open ? `Logged in at ${time(open.in_at)}` : today.length ? `Worked ${hours(sum(today))} today` : "Not logged in"}</div>
+        <div className="font-semibold">{open ? `${onOvertime ? "On overtime since" : "Logged in at"} ${time(open.in_at)}` : done || (dayOff ? `Day off: ${dayOff}` : "Not logged in")}</div>
         <div className="text-sm text-muted-foreground">
-          {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far` : "Log in with a photo when you start work."}
+          {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far` : dayOff ? (data.overtime.why ?? "Only overtime today.") : today.length ? (data?.overtime.why ?? "You can start overtime.") : "Log in with a photo when you start work."}
           {link && (
             <>
               {" · "}
@@ -416,24 +469,41 @@ export function AttendanceCard({ link }: { link?: boolean }) {
           )}
         </div>
       </div>
-      <Button className={cn("h-12 w-full px-6 text-base sm:w-auto", open && "bg-brand-orange text-white hover:bg-brand-orange/90")} disabled={isLoading || !data} onClick={() => setWay(open ? "out" : "in")}>
-        {open ? <LogOut className="mr-2 h-5 w-5" aria-hidden /> : <LogIn className="mr-2 h-5 w-5" aria-hidden />}
-        {open ? "Log out" : "Log in"}
-      </Button>
+      {/* On a day off there is no normal login. An overtime still open is ended first. */}
+      {(open || !dayOff) && (
+        <Button
+          variant={!open && data?.overtime.can_start ? "outline" : "default"}
+          className={cn("h-12 w-full px-6 text-base sm:w-auto", open && "bg-brand-orange text-white hover:bg-brand-orange/90")}
+          disabled={isLoading || !data}
+          onClick={() => ask(open ? "out" : "in", onOvertime)}
+        >
+          {open ? <LogOut className="mr-2 h-5 w-5" aria-hidden /> : <LogIn className="mr-2 h-5 w-5" aria-hidden />}
+          {onOvertime ? "End overtime" : open ? "Log out" : "Log in"}
+        </Button>
+      )}
+      {data?.overtime.can_start && (
+        <Button className="h-12 w-full bg-brand-orange px-6 text-base text-white hover:bg-brand-orange/90 sm:w-auto" onClick={() => ask("in", true)}>
+          <Clock className="mr-2 h-5 w-5" aria-hidden /> Start overtime
+        </Button>
+      )}
       {tracked && open && <TrackingRow sending={isSending(data.tracking)} ended={data.tracking === "ENDED"} />}
-      <StampDialog way={way} onClose={() => setWay(null)} />
+      <StampDialog way={stamp?.way ?? null} overtime={overtimeStamp} onClose={() => setStamp(null)} />
     </section>
   );
 }
 
 /** Totals of the month above a calendar. */
 function MonthTotals({ entries }: { entries: AttendanceEntry[] }) {
-  const missed = entries.filter((e) => e.status === "NO_LOGOUT").length;
+  const days = new Map<string, AttendanceEntry[]>();
+  for (const e of entries) if (e.kind === "DUTY") days.set(e.day, [...(days.get(e.day) ?? []), e]);
+  const half = [...days.values()].filter(isHalfDay).length;
+  const ot = overtimeOf(entries);
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-      <span><strong className="tabular-nums">{new Set(entries.map((e) => e.day)).size}</strong> days</span>
+      <span><strong className="tabular-nums">{days.size - half}</strong> full {days.size - half === 1 ? "day" : "days"}</span>
       <span><strong className="tabular-nums">{hours(sum(entries))}</strong> worked</span>
-      {missed > 0 && <span className="text-destructive"><strong className="tabular-nums">{missed}</strong> without a logout</span>}
+      {half > 0 && <span className="text-destructive"><strong className="tabular-nums">{half}</strong> half {half === 1 ? "day" : "days"}, no logout</span>}
+      {ot > 0 && <span className="text-brand-orange"><strong className="tabular-nums">{hours(ot)}</strong> overtime</span>}
     </div>
   );
 }
@@ -474,7 +544,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
       Role: (e) => roleLabel(e.user.role as UserRole),
       Date: { date: (e) => e.day },
       Hours: { number: (e) => (e.minutes == null ? null : Math.round(e.minutes / 6) / 10) },
-      Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout" : "Complete"),
+      Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "Half day" : "Complete"),
       Review: (e) => (e.reviewed_at ? "Reviewed" : "Not reviewed"),
     },
     { label: "logins", more: (e) => `${e.in_address ?? ""} ${e.out_address ?? ""}` },
@@ -501,6 +571,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
               Logout: time(e.out_at),
               "Logout place": e.out_address ?? (e.out_lat != null ? `${e.out_lat}, ${e.out_lng}` : ""),
               Hours: e.minutes != null ? Math.round((e.minutes / 60) * 100) / 100 : null,
+              Status: e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout, half day" : "Complete",
               Reviewed: e.reviewed_at ? "Yes" : "No",
               Note: e.review_note ?? "",
             }))).catch(() => toast.error("Could not make the Excel file"))
@@ -519,7 +590,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
           {data.missed.length > 0 && (
             <section aria-label="Logins without a logout" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
               <h2 className="mb-2 flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden /> {data.missed.length} without a logout
+                <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden /> {data.missed.length} without a logout, counted as half days
               </h2>
               <ul className="flex flex-wrap gap-2">
                 {data.missed.map((e) => (

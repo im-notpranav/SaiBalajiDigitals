@@ -1,3 +1,4 @@
+import type { AttendanceEntry } from "./attendance";
 import { apiFetch } from "./client";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -240,6 +241,8 @@ export interface WorkJob {
   instructions: string | null;
   allow_double_booking: boolean;
   label: string;
+  /** Set on a custom job: the store or place it is for. It has no order. */
+  custom_name: string | null;
   /** Null until the job is linked to an order. */
   order: {
     id: number;
@@ -289,6 +292,7 @@ export interface JobConflict {
   job_id: number;
   /** A job goes by its order's number, once it has one. */
   order_no: string | null;
+  custom_name: string | null;
   work_details: string | null;
   start_date: string;
   end_date: string;
@@ -296,6 +300,8 @@ export interface JobConflict {
 
 export interface WorkJobInput {
   order_id: number | null;
+  /** Makes it a custom job: no order, no CSM, the area is a must. */
+  custom_name?: string | null;
   store_ids: number[];
   start_date: string;
   end_date?: string;
@@ -337,7 +343,7 @@ export interface StaffBrief {
   phone: string | null;
   emp_code: string | null;
 }
-type JobRef = { job_id: number; order_no: string | null; label: string };
+type JobRef = { job_id: number; order_no: string | null; custom_name?: string | null; label: string };
 
 export interface DailyBoard {
   date: string;
@@ -373,6 +379,7 @@ export interface WeeklyGrid {
 
 export interface GridJob {
   order_no: string | null;
+  custom_name: string | null;
   client_name: string | null;
   csm: string | null;
   /** The team by role, any number of each. Empty for field staff, who see only their own work. */
@@ -455,6 +462,31 @@ export const createWorkJob = (data: WorkJobInput) =>
   apiFetch<WorkJob>("/work-jobs", { method: "POST", data });
 export const updateWorkJob = (id: number, data: WorkJobInput) =>
   apiFetch<WorkJob>(`/work-jobs/${id}`, { method: "PUT", data });
+
+/** A job no order names (owner, 2026-12-27), asked for by field staff and approved by a manager. */
+export interface CustomJobRequest {
+  id: number;
+  name: string;
+  area: { id: number; name: string; locality: AreaLocality };
+  work_details: string | null;
+  work_date: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  decided_at: string | null;
+  decider: { id: number; name: string } | null;
+  reject_reason: string | null;
+  work_job_id: number | null;
+  user: { id: number; name: string; role: FieldRole; phone: string | null };
+  created_at: string;
+}
+export const fetchCustomJobs = () => apiFetch<{ waiting: CustomJobRequest[]; decided: CustomJobRequest[] }>("/custom-jobs");
+/** As asked, or with the job form's own values. */
+export const approveCustomJob = (id: number, data?: WorkJobInput) => apiFetch<WorkJob>(`/custom-jobs/${id}/approve`, { method: "POST", data: data ?? {} });
+export const rejectCustomJob = (id: number, reason: string) => apiFetch<CustomJobRequest>(`/custom-jobs/${id}/reject`, { method: "POST", data: { reason } });
+export const fetchMyCustomJobs = () => apiFetch<{ requests: CustomJobRequest[] }>("/my/custom-jobs");
+export const fetchMyAreas = () => apiFetch<{ areas: string[] }>("/my/areas");
+export const requestCustomJob = (data: { name: string; area_name: string; work_details: string | null; work_date: string }) =>
+  apiFetch<CustomJobRequest>("/my/custom-jobs", { method: "POST", data });
+
 export const setWorkJobStatus = (id: number, status: WorkJobStatus, reason?: string) =>
   apiFetch<WorkJob>(`/work-jobs/${id}/status`, { method: "PUT", data: { status, reason } });
 export const fetchOrderOptions = (q: string) =>
@@ -651,21 +683,24 @@ export interface OvertimeEntry {
   work_job: { id: number; work_details: string | null; order: { order_no: string } | null } | null;
   csm_code: { id: number; code: string } | null;
   remarks: string | null;
+  /** The real login and logout. Null on an entry a manager typed in before 2026-12-27. */
+  login:
+    | (Pick<AttendanceEntry, "id" | "status" | "in_at" | "in_lat" | "in_lng" | "in_address" | "in_details" | "in_photo" | "out_at" | "out_lat" | "out_lng" | "out_address" | "out_details" | "out_photo" | "out_corrected"> & {
+        day_off: boolean;
+        /** The phone sent its location during it. */
+        tracked: boolean;
+      })
+    | null;
+  missed_logout: boolean;
+  editor: { id: number; name: string } | null;
+  edited_at: string | null;
+  edit_reason: string | null;
   status: OvertimeStatus;
   creator: { id: number; name: string } | null;
   decider: { id: number; name: string } | null;
   decided_at: string | null;
   reject_reason: string | null;
   created_at: string;
-}
-
-export interface OvertimeInput {
-  work_date: string;
-  start_time: string;
-  end_time: string;
-  work_job_id?: number | null;
-  csm_code_id?: number | null;
-  remarks?: string | null;
 }
 
 export interface MyOvertimeEntry {
@@ -680,6 +715,8 @@ export interface MyOvertimeEntry {
   remarks: string | null;
   status: OvertimeStatus;
   reject_reason: string | null;
+  missed_logout: boolean;
+  edit_reason: string | null;
 }
 
 export const fetchOvertime = (filters: {
@@ -694,12 +731,9 @@ export const fetchOvertime = (filters: {
     totals: { entries: number; pending: number; approved_minutes: number; pending_minutes: number };
     entries: OvertimeEntry[];
   }>(`/overtime${qs(filters)}`);
-export const createOvertime = (data: OvertimeInput & { user_ids: number[] }) =>
-  apiFetch<{ entries: OvertimeEntry[] }>("/overtime", { method: "POST", data });
-export const updateOvertime = (id: number, data: OvertimeInput & { user_id: number }) =>
+/** The real logout of a missed one, or (Admin) the hours that count. */
+export const editOvertime = (id: number, data: { out_at?: string; minutes?: number; reason: string }) =>
   apiFetch<OvertimeEntry>(`/overtime/${id}`, { method: "PUT", data });
-export const deleteOvertime = (id: number) =>
-  apiFetch<{ message: string }>(`/overtime/${id}`, { method: "DELETE" });
 export const decideOvertime = (ids: number[], status: "APPROVED" | "REJECTED", reason?: string) =>
   apiFetch<{ entries: OvertimeEntry[] }>("/overtime/decision", {
     method: "PUT",
@@ -712,16 +746,6 @@ export const fetchMyOvertime = () =>
     month_pending_minutes: number;
     entries: MyOvertimeEntry[];
   }>("/my/overtime");
-
-/** Mirrors overtimeSpan in the API: a close at or before the start runs past midnight. */
-export function overtimeMinutes(start: string, end: string): number | null {
-  const m = (t: string) =>
-    /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : null;
-  const s = m(start);
-  const e = m(end);
-  if (s === null || e === null || s === e) return null;
-  return e > s ? e - s : e - s + 1440;
-}
 
 /** 390 → "6h 30m". */
 export function formatMinutes(minutes: number): string {

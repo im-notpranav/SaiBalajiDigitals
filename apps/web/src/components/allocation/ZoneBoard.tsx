@@ -540,7 +540,7 @@ function ZoneJobCard({ job, onOpen }: { job: ZoneJob; onOpen: () => void }) {
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-mono font-semibold">{job.order?.order_no ?? "No order"}</div>
+          <div className="font-mono font-semibold">{job.order?.order_no ?? job.custom_name ?? "No order"}</div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground">
               <ClientName name={job.order.client_name} />

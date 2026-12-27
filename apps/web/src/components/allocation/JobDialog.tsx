@@ -37,6 +37,7 @@ import {
 import {
   PLACE_LABELS,
   apiErrorMessage,
+  approveCustomJob,
   createWorkJob,
   fetchOrderOptions,
   fetchLeave,
@@ -48,6 +49,7 @@ import {
   todayIST,
   updateWorkJob,
   type AreaLocality,
+  type CustomJobRequest,
   type FieldRole,
   type JobConflict,
   type LeaveClash,
@@ -63,6 +65,9 @@ import { TeamPicker, teamShortfall } from "./TeamPicker";
 import { areasQuery, csmOptionsQuery, fieldStaffQuery } from "./jobLookups";
 
 interface Form {
+  /** A custom job: a store name and an area, and no order or CSM (owner, 2026-12-27). */
+  custom: boolean;
+  custom_name: string;
   order: Pick<OrderOption, "id" | "order_no" | "client_name" | "stores"> | null;
   store_ids: number[];
   start_date: string;
@@ -88,6 +93,8 @@ interface Form {
 }
 
 const blankForm = (start: string, members: number[] = []): Form => ({
+  custom: false,
+  custom_name: "",
   order: null,
   store_ids: [],
   start_date: start,
@@ -108,7 +115,17 @@ const blankForm = (start: string, members: number[] = []): Form => ({
   stops: [],
 });
 
+const formFromRequest = (r: CustomJobRequest): Form => ({
+  ...blankForm(r.work_date, [r.user.id]),
+  custom: true,
+  custom_name: r.name,
+  area_name: r.area.name,
+  work_details: r.work_details ?? "",
+});
+
 const formFromJob = (job: WorkJob): Form => ({
+  custom: !!job.custom_name,
+  custom_name: job.custom_name ?? "",
   order: job.order && {
     id: job.order.id,
     order_no: job.order.order_no,
@@ -152,6 +169,7 @@ export function JobDialog({
   defaultDate,
   defaultMemberIds,
   defaultOrderNo,
+  request,
 }: {
   open: boolean;
   onClose: () => void;
@@ -161,15 +179,17 @@ export function JobDialog({
   defaultOrderNo?: string;
   /** Pre-ticks these people on a new job (e.g. from an empty grid cell). */
   defaultMemberIds?: number[];
+  /** A custom job asked for by field staff: saving approves it with what the form says. */
+  request?: CustomJobRequest | null;
 }) {
   const qc = useQueryClient();
   const role = useAuth().user?.role;
   const viewOnly = isViewOnly(role);
   /** The PM (or an admin) may mark a store direct install from here (2026-12-13). */
   const canMarkDirect = !viewOnly && (role === "OPERATION_MANAGER" || role === "ADMIN");
-  const [form, setForm] = useState<Form>(() =>
-    job ? formFromJob(job) : blankForm(defaultDate ?? todayIST(), defaultMemberIds),
-  );
+  const startForm = () =>
+    job ? formFromJob(job) : request ? formFromRequest(request) : blankForm(defaultDate ?? todayIST(), defaultMemberIds);
+  const [form, setForm] = useState<Form>(startForm);
   const [conflicts, setConflicts] = useState<JobConflict[]>([]);
   const [leaveConflicts, setLeaveConflicts] = useState<LeaveClash[]>([]);
 
@@ -177,10 +197,10 @@ export function JobDialog({
   // during render, not in an effect, so the first frame of the dialog already holds the right
   // dates: an effect would paint once with the old form, fetch who is busy on the wrong days,
   // then render again in the middle of the opening animation.
-  const [openedFor, setOpenedFor] = useState<{ job?: WorkJob | null; date?: string } | null>(null);
-  if (open && (!openedFor || openedFor.job !== job || openedFor.date !== defaultDate)) {
-    setOpenedFor({ job, date: defaultDate });
-    setForm(job ? formFromJob(job) : blankForm(defaultDate ?? todayIST(), defaultMemberIds));
+  const [openedFor, setOpenedFor] = useState<{ job?: WorkJob | null; date?: string; request?: CustomJobRequest | null } | null>(null);
+  if (open && (!openedFor || openedFor.job !== job || openedFor.date !== defaultDate || openedFor.request !== request)) {
+    setOpenedFor({ job, date: defaultDate, request });
+    setForm(startForm());
     setConflicts([]);
     setLeaveConflicts([]);
   } else if (!open && openedFor) {
@@ -259,7 +279,7 @@ export function JobDialog({
       for (const m of j.members)
         map.set(m.user_id, [
           ...(map.get(m.user_id) ?? []),
-          `${j.order?.order_no ?? "a job with no order"} (${formatJobDates(j.start_date, j.end_date)})`,
+          `${j.order?.order_no ?? j.custom_name ?? "a job with no order"} (${formatJobDates(j.start_date, j.end_date)})`,
         ]);
     }
     return map;
@@ -281,9 +301,10 @@ export function JobDialog({
   }, [leaveData]);
 
   // Only the admin adds area names (Master Library), so the form picks from the active ones.
+  /** Under one choice of Base City, or all of them for a custom job. */
   const areaNames = (locality: AreaLocality | null) =>
     (areaData?.areas ?? [])
-      .filter((a) => a.is_active && a.locality === locality)
+      .filter((a) => a.is_active && (locality === null || a.locality === locality))
       .map((a) => a.name)
       .sort((a, b) => a.localeCompare(b));
   const staff = (staffData?.staff ?? []).filter(
@@ -297,7 +318,7 @@ export function JobDialog({
   const requiredOf = (r: FieldRole) => form.required[r] || roleCount(r) > 0;
   const required = { PASTER: requiredOf("PASTER"), HELPER: requiredOf("HELPER"), DRIVER: requiredOf("DRIVER") };
 
-  const trip = !job && !!form.order && form.stops.length > 0;
+  const trip = !job && !form.custom && !!form.order && form.stops.length > 0;
   const vendorFields = { sub_vendor_name: form.vendor?.name.trim() || null, sub_vendor_phone: form.vendor?.phone.trim() || null };
   const save = useMutation({
     mutationFn: async (allowOverride?: boolean) => {
@@ -326,14 +347,16 @@ export function JobDialog({
         return made.jobs[0];
       }
       const body: WorkJobInput = {
-        order_id: form.order?.id ?? null,
-        store_ids: form.store_ids,
+        order_id: form.custom ? null : (form.order?.id ?? null),
+        custom_name: form.custom ? form.custom_name.trim() : null,
+        store_ids: form.custom ? [] : form.store_ids,
         start_date: form.start_date,
         end_date: end,
-        csm_user_id: form.csm_user_id,
+        csm_user_id: form.custom ? null : form.csm_user_id,
         csm2_code_id: form.csm2_code_id,
         work_details: form.work_details.trim() || null,
-        locality: form.locality,
+        // The listed area says whether a custom job is in the Base City.
+        locality: form.custom ? null : form.locality,
         area_name: form.area_name.trim() || null,
         route: form.route.trim() || null,
         extra_tag: form.extra_tag.trim() || null,
@@ -344,10 +367,10 @@ export function JobDialog({
         member_roles: form.member_roles,
         ...vendorFields,
       };
-      return job ? updateWorkJob(job.id, body) : createWorkJob(body);
+      return request ? approveCustomJob(request.id, body) : job ? updateWorkJob(job.id, body) : createWorkJob(body);
     },
     onSuccess: (saved) => {
-      const on = saved.order ? ` on ${saved.order.order_no}` : "";
+      const on = saved.order ? ` on ${saved.order.order_no}` : saved.custom_name ? ` at ${saved.custom_name}` : "";
       toast.success(
         trip
           ? `Trip of ${form.stops.length + 1} stops assigned. Each stop's CSM has been told.`
@@ -360,6 +383,7 @@ export function JobDialog({
               : `Job${on} saved. No team yet.`,
       );
       qc.invalidateQueries({ queryKey: ["work-jobs"] });
+      qc.invalidateQueries({ queryKey: ["custom-jobs"] });
       // The tracker and its "Ready, no team yet" list count the order's open jobs.
       qc.invalidateQueries({ queryKey: ["production-tracker"] });
       onClose();
@@ -383,10 +407,14 @@ export function JobDialog({
     job.order?.id === form.order?.id &&
     job.stores.length === form.store_ids.length &&
     job.stores.every((s) => form.store_ids.includes(s.id));
-  const printing = keepsStores ? null : printingBlock(form.order, form.store_ids);
+  const printing = keepsStores || form.custom ? null : printingBlock(form.order, form.store_ids);
 
   // What is still missing, said next to the save button rather than left to guess.
-  const missing = !form.csm_user_id
+  const missing = form.custom && form.custom_name.trim().length < 2
+    ? "Write the store name."
+    : form.custom && !form.area_name
+    ? "Pick the area."
+    : !form.custom && !form.csm_user_id
     ? "Pick the CSM."
     : !datesValid
       ? "Fix the dates."
@@ -476,13 +504,17 @@ export function JobDialog({
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-words">
-            {job
-              ? `${viewOnly ? "Job" : "Edit the job"}${job.order ? ` on ${job.order.order_no}` : ""}`
+            {request
+              ? `Custom job for ${request.user.name}`
+              : job
+              ? `${viewOnly ? "Job" : "Edit the job"}${job.order ? ` on ${job.order.order_no}` : job.custom_name ? ` at ${job.custom_name}` : ""}`
               : "New field job"}
           </DialogTitle>
           <DialogDescription>
             {viewOnly
               ? "View only. You can see the job but not change it."
+              : request
+              ? "Change what you need. Saving approves it and tells the team."
               : job
               ? "Changes are recorded in the audit log, and anyone added or removed is told."
               : "The team is notified as soon as the job is saved."}
@@ -492,8 +524,40 @@ export function JobDialog({
         {/* The Operations Head sees every field, but none of them can be changed. */}
         <fieldset disabled={viewOnly} className="contents">
         <div className="grid gap-5 py-1">
+          {/* Kept on an existing job: an order's job does not turn into a custom one. */}
+          {!job && !request && !defaultOrderNo && (
+            <div role="radiogroup" aria-label="Kind of job" className="grid grid-cols-2 gap-1 rounded-xl border bg-muted/40 p-1 text-sm sm:max-w-sm">
+              {([false, true] as const).map((custom) => (
+                <button
+                  key={String(custom)}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.custom === custom}
+                  onClick={() => setForm((f) => (f.custom === custom ? f : { ...f, custom, locality: null, area_name: "", order: null, store_ids: [], stops: [] }))}
+                  className={cn(
+                    "min-h-9 rounded-lg px-3 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    form.custom === custom ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {custom ? "Custom job" : "Order job"}
+                </button>
+              ))}
+            </div>
+          )}
+          {form.custom && (
+            <section className="grid gap-3 sm:grid-cols-2">
+              <div className="grid content-start gap-2">
+                <Label htmlFor="job-custom">Store name</Label>
+                <Input id="job-custom" maxLength={100} value={form.custom_name} onChange={(e) => set("custom_name", e.target.value)} />
+              </div>
+              <div className="grid content-start gap-2">
+                <Label>Area</Label>
+                <AreaNamePicker names={areaNames(null)} value={form.area_name} placeholder="Pick the area" onChange={(name) => set("area_name", name)} />
+              </div>
+            </section>
+          )}
           {/* Order and CSM */}
-          <section className="grid gap-3">
+          {!form.custom && <section className="grid gap-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>
@@ -594,7 +658,7 @@ export function JobDialog({
               />
             )}
             {job && <TripStopsView job={job} sameDay={overlapData?.jobs ?? []} />}
-          </section>
+          </section>}
 
           {/* When */}
           <section className="grid gap-3 sm:grid-cols-2">
@@ -649,7 +713,7 @@ export function JobDialog({
               driverAside={
                 // Where: on the Driver row, as the driver is the one who needs to know.
                 <div className="grid content-start gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!form.custom && <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label>
                       Location{" "}
                       <span className="font-normal text-muted-foreground">(optional)</span>
@@ -677,8 +741,8 @@ export function JobDialog({
                         </button>
                       ))}
                     </div>
-                  </div>
-                  {form.locality && (
+                  </div>}
+                  {!form.custom && form.locality && (
                     <AreaNamePicker
                       names={areaNames(form.locality)}
                       value={form.area_name}
@@ -730,7 +794,7 @@ export function JobDialog({
               value={form.work_details}
               maxLength={500}
               onChange={(e) => set("work_details", e.target.value)}
-              placeholder="What the team does there, and anything they should know. The CSM can add this later."
+              placeholder="What the team does there, and anything they should know."
             />
             {form.instructions && (
               <p className="text-xs text-muted-foreground">
@@ -777,7 +841,7 @@ export function JobDialog({
                 {conflicts.map((c) => (
                   <li key={`${c.user_id}-${c.job_id}`}>
                     <span className="font-medium">{c.name}</span> is on{" "}
-                    {c.order_no ?? "a job with no order"} (
+                    {c.order_no ?? c.custom_name ?? "a job with no order"} (
                     {formatJobDates(c.start_date, c.end_date)})
                     {c.work_details ? ` — ${c.work_details}` : ""}
                   </li>
@@ -813,7 +877,7 @@ export function JobDialog({
           {!viewOnly && (
             <Button onClick={() => save.mutate(undefined)} disabled={!canSave || save.isPending}>
               {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {job ? "Save changes" : trip ? `Assign trip (${form.stops.length + 1} stops)` : "Assign job"}
+              {request ? "Approve job" : job ? "Save changes" : trip ? `Assign trip (${form.stops.length + 1} stops)` : "Assign job"}
             </Button>
           )}
         </DialogFooter>
@@ -1017,7 +1081,9 @@ export function AreaNamePicker({
   names,
   value,
   onChange,
+  placeholder = "Pick an area (optional)",
 }: {
+  placeholder?: string;
   /** Alphabetical. */
   names: string[];
   value: string;
@@ -1040,7 +1106,7 @@ export function AreaNamePicker({
             {value ? (
               <span className="truncate">{value}</span>
             ) : (
-              <span className="text-muted-foreground">Pick an area (optional)</span>
+              <span className="text-muted-foreground">{placeholder}</span>
             )}
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>

@@ -199,7 +199,7 @@ export function DailyBoardView({
               <span key={p.id}>
                 {i > 0 && "; "}
                 <span className="font-medium">{p.name}</span> is on{" "}
-                {p.jobs.map((j) => j.order_no ?? "a job with no order").join(" and ")}
+                {p.jobs.map((j) => j.order_no ?? j.custom_name ?? "a job with no order").join(" and ")}
               </span>
             ))}
             . Both jobs allow a 2nd job, so this was booked on purpose.
@@ -234,7 +234,7 @@ export function DailyBoardView({
                       onClick={() => (manage ? setDialog({ job: j }) : setDetail(j.id))}
                     >
                       <div className="font-mono text-sm font-semibold enabled:hover:underline">
-                        {j.order?.order_no ?? "No order"} · {j.label}
+                        {j.order?.order_no ?? j.custom_name ?? "No order"} · {j.label}
                       </div>
                       {j.order && (
                         <div className="truncate text-xs text-muted-foreground">
@@ -358,7 +358,7 @@ export function DailyBoardView({
                     {p.jobs.length > 0 && (
                       <div className="mt-0.5 flex items-start gap-1 text-xs text-destructive">
                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                        Still on {p.jobs.map((j) => j.order_no ?? "a job with no order").join(", ")}
+                        Still on {p.jobs.map((j) => j.order_no ?? j.custom_name ?? "a job with no order").join(", ")}
                       </div>
                     )}
                   </li>

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { myJobs, myJobStatus, myWeeklyGrid } from "../controllers/work-jobs.controller";
 import { myLeave, requestMyLeave, withdrawMyLeave } from "../controllers/leave.controller";
 import { myOvertime } from "../controllers/overtime.controller";
+import { areaNames, myCustomJobs, requestCustomJob } from "../controllers/custom-jobs.controller";
 import { myMonthExport } from "../controllers/my-export.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { FIELD_ROLES } from "../utils/roles";
@@ -15,6 +16,10 @@ router.use(authorize(...FIELD_ROLES));
 router.get("/work-jobs", myJobs);
 router.get("/work-jobs/grid", myWeeklyGrid);
 router.put("/work-jobs/:id/status", myJobStatus);
+// Custom jobs they ask for (2026-12-27).
+router.get("/areas", areaNames);
+router.get("/custom-jobs", myCustomJobs);
+router.post("/custom-jobs", requestCustomJob);
 router.get("/leave", myLeave);
 router.post("/leave", requestMyLeave);
 router.put("/leave/:id/withdraw", withdrawMyLeave);

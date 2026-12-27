@@ -39,13 +39,13 @@ import { isProduced } from "../utils/tracker-stage";
  * by an exclusion constraint in the database so two managers saving at once cannot both win.
  */
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(public status: number, message: string, public body: Record<string, unknown> = {}) {
     super(message);
   }
 }
 
-const jobInclude = {
+export const jobInclude = {
   order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, creator_name: true, _count: { select: { notes: true } } } },
   area: { select: { id: true, name: true, locality: true } },
   csmUser:{ select: { id: true, name: true } },
@@ -67,6 +67,8 @@ export function serializeJob(job: JobRow) {
   return {
     id: job.id,
     status: job.status,
+    /** Set on a custom job: the store or place it is for. It has no order. */
+    custom_name: job.custom_name,
     start_date: dayKey(job.start_date),
     end_date: dayKey(job.end_date),
     days: daysBetween(dayKey(job.start_date), dayKey(job.end_date)) + 1,
@@ -109,7 +111,7 @@ export function serializeJob(job: JobRow) {
   };
 }
 
-function sendError(res: Response, err: any) {
+export function sendError(res: Response, err: any) {
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.body });
   if (isOverlapViolation(err)) {
     return res.status(409).json({ message: "Someone on this team was just booked on another job for these dates. Reload and try again." });
@@ -118,13 +120,13 @@ function sendError(res: Response, err: any) {
   return res.status(500).json({ message: "Internal server error" });
 }
 
-const parseId = (raw: unknown) => {
+export const parseId = (raw: unknown) => {
   const id = parseInt(String(raw), 10);
   if (!Number.isInteger(id)) throw new HttpError(400, "Invalid id");
   return id;
 };
 
-async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
     return fn(tx);
@@ -143,7 +145,7 @@ async function assertOrderCanChange(tx: Prisma.TransactionClient, jobId: number,
  * Library (Q25), so a job may only pick from that list: an unknown or archived name is refused,
  * never added. A job already in an area that was archived since may keep it.
  */
-async function listedArea(tx: Prisma.TransactionClient, name: string, keepId?: number | null) {
+export async function listedArea(tx: Prisma.TransactionClient, name: string, keepId?: number | null) {
   const found = await tx.area.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
   if (!found || (!found.is_active && found.id !== keepId)) {
     throw new HttpError(400, "Area not in the list. Ask the admin to add it in Master Library.");
@@ -211,6 +213,7 @@ async function resolveJobInput(
     if (!input.locality) throw new HttpError(400, "Choose Base City or Out of Base City for this job.");
     if (!area) throw new HttpError(400, "Pick the area for this job.");
   }
+  if (input.custom_name && !area) throw new HttpError(400, "Pick the area for this job.");
 
   // The CSM chosen on the form, else the CSM who raised the order.
   let csmUserId = input.csm_user_id ?? null;
@@ -218,10 +221,11 @@ async function resolveJobInput(
     const creator = await tx.user.findUnique({ where: { id: order.created_by }, select: { role: true, extra_roles: true } });
     if (creator && holdsRole(creator, "CSM")) csmUserId = order.created_by;
   }
-  if (!csmUserId) throw new HttpError(400, "Pick the CSM for this job.");
-  const csm = await tx.user.findUnique({ where: { id: csmUserId }, select: { role: true, extra_roles: true, is_active: true } });
-  if (!csm || !holdsRole(csm, "CSM") || !csm.is_active) throw new HttpError(400, "Pick an active CSM.");
-  const ownCode = await tx.csmCode.findFirst({ where: { user_id: csmUserId, kind: "CSM", is_active: true }, orderBy: { code: "asc" } });
+  // A custom job is for no client's order, so it needs no CSM (owner, 2026-12-27).
+  if (!csmUserId && !input.custom_name) throw new HttpError(400, "Pick the CSM for this job.");
+  const csm = csmUserId ? await tx.user.findUnique({ where: { id: csmUserId }, select: { role: true, extra_roles: true, is_active: true } }) : null;
+  if (csmUserId && (!csm || !holdsRole(csm, "CSM") || !csm.is_active)) throw new HttpError(400, "Pick an active CSM.");
+  const ownCode = csmUserId ? await tx.csmCode.findFirst({ where: { user_id: csmUserId, kind: "CSM", is_active: true }, orderBy: { code: "asc" } }) : null;
 
   if (input.csm2_code_id) {
     const code = await tx.csmCode.findUnique({ where: { id: input.csm2_code_id } });
@@ -274,6 +278,7 @@ async function resolveJobInput(
     end,
     data: {
       order_id: order?.id ?? null,
+      custom_name: input.custom_name || null,
       start_date: parseDay(start),
       end_date: parseDay(end),
       csm_user_id: csmUserId,
@@ -295,10 +300,10 @@ async function resolveJobInput(
 
 /** Plain-language summary for notifications: "ORD260123 · Big C Kurnool board fixing · Kurnool · 21–23 Oct". */
 function jobSummary(job: JobBrief) {
-  return [job.order?.order_no, job.work_details, jobPlace(job), jobWhen(job)].filter(Boolean).join(" · ");
+  return [job.order?.order_no ?? job.custom_name, job.work_details, jobPlace(job), jobWhen(job)].filter(Boolean).join(" · ");
 }
 
-type JobBrief = { id: number; work_details: string | null; area: { name: string } | null; locality: string | null; start_date: Date; end_date: Date; order: { id: number; order_no: string } | null };
+type JobBrief = { id: number; custom_name: string | null; work_details: string | null; area: { name: string } | null; locality: string | null; start_date: Date; end_date: Date; order: { id: number; order_no: string } | null };
 
 /** "21 Oct" or "21 Oct – 23 Oct". */
 function jobWhen(job: Pick<JobBrief, "start_date" | "end_date">) {
@@ -309,7 +314,7 @@ function jobWhen(job: Pick<JobBrief, "start_date" | "end_date">) {
 /** Order number, work, area and dates: the shared variables of the field-staff WhatsApp templates. */
 const jobVars = (job: JobBrief) => [orderVar(job), workVar(job), placeVar(job), jobWhen(job)];
 const jobRef = (job: JobBrief) => ({ type: "work_job" as const, id: job.id, orderId: job.order?.id ?? null });
-const orderVar = (job: JobBrief) => job.order?.order_no ?? "order to be confirmed";
+const orderVar = (job: JobBrief) => job.order?.order_no ?? job.custom_name ?? "order to be confirmed";
 const workVar = (job: JobBrief) => job.work_details ?? "details to follow";
 const placeVar = (job: JobBrief) => jobPlace(job) ?? "location to be confirmed";
 
@@ -357,6 +362,7 @@ export const listJobs = async (req: Request, res: Response) => {
           // Numbers issued before jobs went by their order's number still find the job.
           { job_no: { contains: q, mode: "insensitive" } },
           { work_details: { contains: q, mode: "insensitive" } },
+          { custom_name: { contains: q, mode: "insensitive" } },
           { order: { order_no: { contains: q, mode: "insensitive" } } },
           { order: { client_name: { contains: q, mode: "insensitive" } } },
           { order: { client_name: { in: await clientsByShortName(q) } } },
@@ -391,7 +397,7 @@ export const getJob = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 /** Tells the team and the CSM about a new job. */
-async function announceNewJob(job: JobRow, title = `New job${onOrder(job)}`) {
+export async function announceNewJob(job: JobRow, title = `New job${onOrder(job)}`) {
   await notifyPeople(job.members.map((m) => m.user_id), title, jobSummary(job), "info", jobLink(job));
   await queueWhatsAppAfter("JOB_ASSIGNED", job.members.map((m) => m.user_id), jobVars(job), jobRef(job));
   const csm = csmUserOf(job);
@@ -578,29 +584,32 @@ export const routeSuggestions = async (req: Request, res: Response) => {
   }
 };
 
+/** Checks the form's values and saves the job with its team. Also used to approve a custom job. */
+export async function saveNewJob(tx: Prisma.TransactionClient, body: unknown, createdBy: number) {
+  const r = await resolveJobInput(tx, body);
+  const blocks = blocksCalendar({ status: "ASSIGNED", allow_double_booking: r.data.allow_double_booking });
+  return tx.workJob.create({
+    data: {
+      ...r.data,
+      created_by: createdBy,
+      members: {
+        create: r.people.map((p) => ({
+          user_id: p.id,
+          slot_role: p.role,
+          start_date: r.data.start_date,
+          end_date: r.data.end_date,
+          blocks_calendar: blocks,
+        })),
+      },
+      stores: { create: r.store_ids.map((order_store_id) => ({ order_store_id })) },
+    },
+    include: jobInclude,
+  });
+}
+
 export const createJob = async (req: Request, res: Response) => {
   try {
-    const job = await withAudit(req.user!.id, async (tx) => {
-      const r = await resolveJobInput(tx, req.body);
-      const blocks = blocksCalendar({ status: "ASSIGNED", allow_double_booking: r.data.allow_double_booking });
-      return tx.workJob.create({
-        data: {
-          ...r.data,
-          created_by: req.user!.id,
-          members: {
-            create: r.people.map((p) => ({
-              user_id: p.id,
-              slot_role: p.role,
-              start_date: r.data.start_date,
-              end_date: r.data.end_date,
-              blocks_calendar: blocks,
-            })),
-          },
-          stores: { create: r.store_ids.map((order_store_id) => ({ order_store_id })) },
-        },
-        include: jobInclude,
-      });
-    });
+    const job = await withAudit(req.user!.id, (tx) => saveNewJob(tx, req.body, req.user!.id));
 
     await announceNewJob(job);
     return res.status(201).json(serializeJob(job));
@@ -981,11 +990,11 @@ async function boardFor(viewer: Exclude<Viewer, { role: "field" }>, rawDate: unk
       { id: l.id, from_date: dayKey(l.from_date), to_date: dayKey(l.to_date), reason: viewer.role === "manager" ? l.reason : null },
     ]),
   );
-  const jobsByUser = new Map<number, { job_id: number; order_no: string | null; label: string }[]>();
+  const jobsByUser = new Map<number, { job_id: number; order_no: string | null; custom_name: string | null; label: string }[]>();
   for (const j of jobs) {
     for (const m of j.members) {
       const list = jobsByUser.get(m.user_id) ?? [];
-      list.push({ job_id: j.id, order_no: j.order?.order_no ?? null, label: gridLabel(j) });
+      list.push({ job_id: j.id, order_no: j.order?.order_no ?? null, custom_name: j.custom_name, label: gridLabel(j) });
       jobsByUser.set(m.user_id, list);
     }
   }
@@ -1112,6 +1121,7 @@ async function gridFor(viewer: Viewer, query: Request["query"]) {
           j.id,
           {
             order_no: j.order?.order_no ?? null,
+            custom_name: j.custom_name,
             client_name: j.order?.client_name ?? null,
             // The same owner csmUserOf picks: the job's CSM, else its CSM code's person, else the order's CSM.
             csm: j.csmUser?.name ?? j.csmCode?.user?.name ?? j.order?.creator_name ?? null,

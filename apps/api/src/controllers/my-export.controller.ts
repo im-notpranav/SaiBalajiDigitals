@@ -34,6 +34,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
           job: {
             select: {
               status: true,
+              custom_name: true,
               order: { select: { order_no: true, client_name: true } },
               area: { select: { name: true } },
               vehicle: { select: { reg_no: true } },
@@ -102,7 +103,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
       jobs.map((j) => ({
         From: ymd(j.start_date),
         To: ymd(j.end_date),
-        Order: j.job.order?.order_no ?? "",
+        Order: j.job.order?.order_no ?? j.job.custom_name ?? "",
         Client: client(j.job.order?.client_name),
         Area: j.job.area?.name ?? "",
         Vehicle: j.job.vehicle?.reg_no ?? "",

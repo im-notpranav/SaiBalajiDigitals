@@ -1,9 +1,12 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { as, makeUser, onlyActiveCcm, prisma } from "./helpers";
 
 /** Login and logout of field staff (change list 2026-12-22): photo, place, time, hours, review. */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
+// A Monday morning: on a Sunday there is no normal login (2026-12-27).
+vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T06:30:00Z") });
+afterAll(() => void vi.useRealTimers());
 let paster: U, driver: U, ccm: U, csm: U, admin: U;
 
 beforeAll(async () => {

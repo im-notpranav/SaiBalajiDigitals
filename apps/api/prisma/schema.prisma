@@ -223,6 +223,9 @@ model User {
   overtime             OvertimeEntry[]       @relation("OvertimePerson")
   overtimeEntered      OvertimeEntry[]       @relation("OvertimeCreator")
   overtimeDecided      OvertimeEntry[]       @relation("OvertimeDecider")
+  overtimeEdited           OvertimeEntry[]       @relation("OvertimeEditor")
+  customJobRequests        CustomJobRequest[]    @relation("CustomJobRequester")
+  customJobsDecided        CustomJobRequest[]    @relation("CustomJobDecider")
   paymentRequests      PaymentRequest[]      @relation("PaymentRequester")
   paymentsFor          PaymentRequest[]      @relation("PaymentPayee")
   machineParts         OrderItemMachine[]    @relation("PartStarter")
@@ -1095,6 +1098,7 @@ model Area {
   workJobs           WorkJob[]
   created_at         DateTime     @default(now())
   updated_at         DateTime     @updatedAt
+  customJobRequests  CustomJobRequest[]
 }
 
 model Vehicle {
@@ -1177,6 +1181,10 @@ model WorkJob {
   /// Optional: work can be assigned first and linked to its order later.
   order_id             Int?
   order                Order?           @relation(fields: [order_id], references: [id], onDelete: Restrict)
+  /// Set on a custom job (2026-12-27): the store or place it is for. Such a job has no order
+  /// and needs no CSM.
+  custom_name          String?
+  customRequest        CustomJobRequest?
   /// The CSM this job is for. They see it on their job screen and can add work details.
   csm_user_id          Int?
   csmUser              User?            @relation("WorkJobCsmUser", fields: [csm_user_id], references: [id], onDelete: SetNull)
@@ -1349,8 +1357,50 @@ model LeaveRecord {
   @@index([status])
 }
 
-/// Overtime register: one row per person per stretch of extra work. Hours come from the
-/// start and close times; a close earlier than the start means the work ran past midnight.
+enum CustomJobStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A custom job a field person asks for (2026-12-27). The Production Manager, or the Admin as
+/// backup, approves it, which makes the job with the person on its team. No work before that.
+model CustomJobRequest {
+  id            Int             @id @default(autoincrement())
+  user_id       Int
+  user          User            @relation("CustomJobRequester", fields: [user_id], references: [id], onDelete: Cascade)
+  name          String
+  area_id       Int
+  area          Area            @relation(fields: [area_id], references: [id], onDelete: Restrict)
+  work_details  String?
+  work_date     DateTime        @db.Date
+  status        CustomJobStatus @default(PENDING)
+  decided_by    Int?
+  decider       User?           @relation("CustomJobDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  reject_reason String?
+  /// The job the approval made.
+  work_job_id   Int?            @unique
+  workJob       WorkJob?        @relation(fields: [work_job_id], references: [id], onDelete: SetNull)
+  created_at    DateTime        @default(now())
+  updated_at    DateTime        @updatedAt
+
+  @@index([user_id, created_at])
+  @@index([status])
+}
+
+/// A day the company is closed (2026-12-27), kept by the Admin in Master Library. Sundays are
+/// closed without a row here. On such a day field staff do overtime only.
+model PublicHoliday {
+  id         Int      @id @default(autoincrement())
+  day        DateTime @unique @db.Date
+  name       String
+  created_at DateTime @default(now())
+}
+
+/// Overtime register: one row per person per stretch of extra work. From 2026-12-27 each row is
+/// made by the person's own overtime logout (`attendance_id`); older rows were typed by a manager.
+/// `minutes` is what counts: at most 8 hours, and 1 hour when the logout was missed.
 model OvertimeEntry {
   id            Int            @id @default(autoincrement())
   user_id       Int
@@ -1369,6 +1419,15 @@ model OvertimeEntry {
   csm_code_id   Int?
   csmCode       CsmCode?       @relation(fields: [csm_code_id], references: [id], onDelete: SetNull)
   remarks       String?
+  /// The overtime login this row came from. Empty on rows typed before 2026-12-27.
+  attendance_id Int?           @unique
+  attendance    Attendance?    @relation(fields: [attendance_id], references: [id], onDelete: SetNull)
+  missed_logout Boolean        @default(false)
+  /// Set when a manager corrected the hours, with the reason.
+  edited_by     Int?
+  editor        User?          @relation("OvertimeEditor", fields: [edited_by], references: [id], onDelete: SetNull)
+  edited_at     DateTime?
+  edit_reason   String?
   status        OvertimeStatus @default(PENDING)
   decided_by    Int?
   decider       User?          @relation("OvertimeDecider", fields: [decided_by], references: [id], onDelete: SetNull)
@@ -1527,8 +1586,14 @@ enum AttendanceStatus {
   /// Logged in, not out yet.
   OPEN
   DONE
-  /// No logout within 20 hours: counts no hours until Cost Control enters the time.
+  /// No logout in time (20 hours for duty, 12 for overtime). Duty then counts as a half day until
+  /// someone enters the logout time; overtime counts 1 hour.
   NO_LOGOUT
+}
+
+enum AttendanceKind {
+  DUTY
+  OVERTIME
 }
 
 /// One login and logout of a field person (2026-12-22), each with a photo, the place and the
@@ -1537,6 +1602,13 @@ model Attendance {
   id            Int               @id @default(autoincrement())
   user_id       Int
   user          User              @relation("AttendancePerson", fields: [user_id], references: [id], onDelete: Cascade)
+  kind           AttendanceKind    @default(DUTY)
+  /// Overtime on a Sunday or public holiday, when two are allowed and the first ends at 9 pm.
+  day_off        Boolean           @default(false)
+  /// Overtime only: the work, as written at the login and at the logout.
+  in_details     String?
+  out_details    String?
+  overtime       OvertimeEntry?
   /// The India-time day of the login; work past midnight stays on it.
   day           DateTime          @db.Date
   status        AttendanceStatus  @default(OPEN)

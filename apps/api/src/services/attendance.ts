@@ -1,29 +1,49 @@
 import { prisma } from "../utils/prisma";
-import { notifyRole } from "./notifications.service";
+import { notifyRole, notifyUser } from "./notifications.service";
+import { closeMissedOvertime, OT_CLOSE_HOURS } from "./overtime";
 
 /** A logout this long after the login still counts, so work past midnight does (owner, 2026-12-22). */
 export const MAX_SESSION_HOURS = 20;
 
+/** Tells the person and the Production Manager that an overtime was closed with 1 hour. */
+export async function tellMissedOvertime(userId: number, name: string, day: Date) {
+  const on = day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  await Promise.all([
+    notifyUser(userId, "Overtime logout missed", `You did not log out of your overtime on ${on}, so 1 hour is counted. Tell the Production Manager if that is wrong.`, "warning", null, "overtime"),
+    notifyRole("OPERATION_MANAGER", "Overtime waiting for approval", `${name} did not log out of overtime on ${on}. 1 hour is counted; you can correct it before you approve.`, "warning", null, "overtime"),
+  ]).catch((err) => console.error("[attendance] notify:", err));
+}
+
 /**
- * Marks logins with no logout after 20 hours. They count no hours until Cost Control enters the
- * logout time with a reason. Runs from the timer, and before any attendance is read or added.
+ * Closes logins with no logout: duty after 20 hours, which then counts as a half day until the
+ * logout time is entered, and overtime after 12, which counts 1 hour (owner, 2026-12-27). Runs from
+ * the timer, and before any attendance is read or added.
  */
 export async function closeMissedLogouts(now = new Date()): Promise<number> {
   const { count } = await prisma.attendance.updateMany({
-    where: { status: "OPEN", in_at: { lt: new Date(now.getTime() - MAX_SESSION_HOURS * 3_600_000) } },
+    where: { kind: "DUTY", status: "OPEN", in_at: { lt: new Date(now.getTime() - MAX_SESSION_HOURS * 3_600_000) } },
     data: { status: "NO_LOGOUT" },
   });
   if (count) {
     await notifyRole(
       "COST_CONTROL_MANAGER",
       "Missed logout",
-      `${count} ${count === 1 ? "login has" : "logins have"} no logout. Enter the logout time so the hours count.`,
+      `${count} ${count === 1 ? "login has" : "logins have"} no logout and ${count === 1 ? "counts" : "count"} as a half day. Enter the logout time to make it a full day.`,
       "warning",
       null,
       "attendance",
     ).catch((err) => console.error("[attendance] notify:", err));
   }
-  return count;
+  const late = await prisma.attendance.findMany({
+    where: { kind: "OVERTIME", status: "OPEN", in_at: { lt: new Date(now.getTime() - OT_CLOSE_HOURS * 3_600_000) } },
+    include: { user: { select: { name: true } } },
+  });
+  for (const { user, ...a } of late) {
+    // One bad row must not stop the others, nor the login that called this.
+    const closed = await prisma.$transaction((tx) => closeMissedOvertime(tx, a)).catch((err) => (console.error("[attendance] overtime:", err), false));
+    if (closed) await tellMissedOvertime(a.user_id, user.name, a.day);
+  }
+  return count + late.length;
 }
 
 let timer: NodeJS.Timeout | null = null;

@@ -1,28 +1,26 @@
 import { Request, Response } from "express";
 import type { OvertimeStatus, Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { overtimeSchema, overtimeUpdateSchema, overtimeDecisionSchema, dayQuery } from "../utils/validators";
+import { overtimeDecisionSchema, overtimeEditSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fieldPerson } from "../utils/roles";
 import { notifyUser, sentence } from "../services/notifications.service";
+import { closeMissedLogouts } from "../services/attendance";
+import { countedMinutes, entryTimes, OT_CLOSE_HOURS } from "../services/overtime";
 import {
   addDays,
   dayKey,
-  findLeaveClashes,
   formatMinutes,
   isOvertimeOverlapViolation,
-  lockPeople,
   lockRows,
-  overtimeSpan,
   parseDay,
   todayIST,
 } from "../utils/work-allocation";
 
 /**
- * Overtime register (the old "OT - AS" sheet). The Operation Manager or Admin logs each
- * stretch of extra work per person; hours come from the start and close times, running
- * past midnight when the close is earlier. Only an Admin approves or rejects. Entries can
- * be changed or deleted only while still pending.
+ * Overtime register. Each entry is made by a person's overtime logout (services/overtime.ts) and
+ * waits here for the Production Manager, with the Admin as backup (owner, 2026-12-27). Cost Control
+ * reads approved entries only. Entries typed in by a manager before that stay as history.
  */
 
 class HttpError extends Error {
@@ -59,11 +57,21 @@ const otInclude = {
   csmCode: { select: { id: true, code: true } },
   creator: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
+  editor: { select: { id: true, name: true } },
+  attendance: {
+    select: {
+      id: true, status: true, day_off: true, in_at: true, in_lat: true, in_lng: true, in_address: true, in_details: true,
+      out_at: true, out_lat: true, out_lng: true, out_address: true, out_details: true, out_corrected: true,
+      photos: { select: { kind: true } },
+      track: { select: { paired_at: true } },
+    },
+  },
 } satisfies Prisma.OvertimeEntryInclude;
 
 type OtRow = Prisma.OvertimeEntryGetPayload<{ include: typeof otInclude }>;
 
 export function serializeOvertime(o: OtRow) {
+  const { photos, track, ...login } = o.attendance ?? {};
   return {
     id: o.id,
     user: fieldPerson(o.user),
@@ -77,6 +85,17 @@ export function serializeOvertime(o: OtRow) {
     work_job: o.workJob,
     csm_code: o.csmCode,
     remarks: o.remarks,
+    /** The real login and logout, or null on an entry typed in by hand. */
+    login: o.attendance && {
+      ...login,
+      in_photo: !!photos?.some((p) => p.kind === "IN"),
+      out_photo: !!photos?.some((p) => p.kind === "OUT"),
+      tracked: !!track?.paired_at,
+    },
+    missed_logout: o.missed_logout,
+    editor: o.editor,
+    edited_at: o.edited_at,
+    edit_reason: o.edit_reason,
     status: o.status,
     creator: o.creator,
     decider: o.decider,
@@ -88,96 +107,20 @@ export function serializeOvertime(o: OtRow) {
 
 const fmtDay = (d: string) => parseDay(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 
-interface OtInput {
-  work_date: string;
-  start_time: string;
-  end_time: string;
-  work_job_id?: number | null;
-  csm_code_id?: number | null;
-  remarks?: string | null;
-}
-
-/**
- * Check one set of times against the people it is for. Returns each person's span; throws
- * an HttpError a manager can act on.
- */
-async function resolveOvertime(tx: Prisma.TransactionClient, input: OtInput, userIds: number[], excludeId?: number) {
-  const span = overtimeSpan(input.work_date, input.start_time, input.end_time);
-
-  const people = await tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
-  if (people.length !== userIds.length) throw new HttpError(400, "One of the chosen people does not exist.");
-  const notField = people.filter((p) => !fieldPerson(p).role);
-  if (notField.length) throw new HttpError(400, `${notField.map((p) => p.name).join(", ")} is not a Paster, Helper or Driver.`);
-  const inactive = people.filter((p) => !p.is_active);
-  if (inactive.length) throw new HttpError(400, `${inactive.map((p) => p.name).join(", ")} is deactivated.`);
-
-  let csmCodeId = input.csm_code_id ?? null;
-  if (input.work_job_id) {
-    const job = await tx.workJob.findUnique({ where: { id: input.work_job_id }, include: { members: { select: { user_id: true } }, order: { select: { order_no: true } } } });
-    if (!job || job.status === "CANCELLED") throw new HttpError(400, "Pick a job that is not cancelled.");
-    const onJob = new Set(job.members.map((m) => m.user_id));
-    const notOnJob = people.filter((p) => !onJob.has(p.id));
-    if (notOnJob.length) throw new HttpError(400, `${notOnJob.map((p) => p.name).join(", ")} is not on the job${job.order ? ` for ${job.order.order_no}` : ""}.`);
-    csmCodeId = csmCodeId ?? job.csm_code_id;
-  }
-  if (csmCodeId) {
-    const code = await tx.csmCode.findUnique({ where: { id: csmCodeId } });
-    if (!code) throw new HttpError(400, "That CSM code does not exist.");
-  }
-
-  await lockPeople(tx, userIds);
-
-  const onLeave = await findLeaveClashes(tx, { userIds, start: input.work_date, end: input.work_date });
-  if (onLeave.length) {
-    throw new HttpError(409, `${[...new Set(onLeave.map((l) => l.name))].join(", ")} ${onLeave.length === 1 ? "is" : "are"} on leave on ${fmtDay(input.work_date)}.`, {
-      leave_conflicts: onLeave,
-    });
-  }
-
-  // Readable overlap check; the exclusion constraint backs it up.
-  const nearby = await tx.overtimeEntry.findMany({
-    where: {
-      user_id: { in: userIds },
-      status: { not: "REJECTED" },
-      work_date: { gte: parseDay(addDays(input.work_date, -1)), lte: parseDay(addDays(input.work_date, 1)) },
-      ...(excludeId ? { id: { not: excludeId } } : {}),
-    },
-    include: { user: { select: { name: true } } },
-  });
-  const clashes = nearby.filter((o) => o.start_minute < span.start_minute + span.minutes && o.start_minute + o.minutes > span.start_minute);
-  if (clashes.length) {
-    const c = clashes[0];
-    throw new HttpError(409, `${c.user.name} already has overtime on ${fmtDay(dayKey(c.work_date))}, ${c.start_time}–${c.end_time}, overlapping these times.`, {
-      overtime_conflicts: clashes.map((o) => ({ id: o.id, user_id: o.user_id, name: o.user.name, work_date: dayKey(o.work_date), start_time: o.start_time, end_time: o.end_time })),
-    });
-  }
-
-  return {
-    data: {
-      work_date: parseDay(input.work_date),
-      start_time: input.start_time,
-      end_time: input.end_time,
-      minutes: span.minutes,
-      start_minute: span.start_minute,
-      work_job_id: input.work_job_id ?? null,
-      csm_code_id: csmCodeId,
-      remarks: input.remarks || null,
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Managers
 // ---------------------------------------------------------------------------
 
 export const listOvertime = async (req: Request, res: Response) => {
   try {
+    await closeMissedLogouts();
     const today = todayIST();
     const from = dayQuery.safeParse(req.query.from).success ? String(req.query.from) : addDays(today, -30);
     const to = dayQuery.safeParse(req.query.to).success ? String(req.query.to) : today;
     const where: Prisma.OvertimeEntryWhereInput = { work_date: { gte: parseDay(from), lte: parseDay(to) } };
     if (req.query.user_id) where.user_id = parseId(req.query.user_id);
     if (req.query.status) where.status = { in: String(req.query.status).split(",").filter(Boolean) as OvertimeStatus[] };
+    if (req.user!.role === "COST_CONTROL_MANAGER") where.status = "APPROVED";
     const rows = await prisma.overtimeEntry.findMany({
       where,
       include: otInclude,
@@ -201,60 +144,54 @@ export const listOvertime = async (req: Request, res: Response) => {
   }
 };
 
-export const createOvertime = async (req: Request, res: Response) => {
-  try {
-    const parsed = overtimeSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
-    const entries = await withAudit(req.user!.id, async (tx) => {
-      const r = await resolveOvertime(tx, parsed.data, parsed.data.user_ids);
-      const created: OtRow[] = [];
-      for (const user_id of parsed.data.user_ids) {
-        created.push(await tx.overtimeEntry.create({ data: { ...r.data, user_id, created_by: req.user!.id }, include: otInclude }));
-      }
-      return created;
-    });
-    return res.status(201).json({ entries: entries.map(serializeOvertime) });
-  } catch (err) {
-    return sendError(res, err);
-  }
-};
-
-export const updateOvertime = async (req: Request, res: Response) => {
+/**
+ * PUT /api/overtime/:id — a correction, with its reason. The Production Manager or the Admin enters
+ * the real logout of a missed one before deciding it; the Admin may set the hours of any entry that
+ * was not rejected.
+ */
+export const editOvertime = async (req: Request, res: Response) => {
   try {
     const id = parseId(req.params.id);
-    const parsed = overtimeUpdateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
-    const entry = await withAudit(req.user!.id, async (tx) => {
+    const parsed = overtimeEditSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    const { out_at, minutes, reason } = parsed.data;
+    const me = req.user!;
+    if (minutes !== undefined && me.role !== "ADMIN") throw new HttpError(403, "Only the Admin can change the hours.");
+    const entry = await withAudit(me.id, async (tx) => {
       await lockRows(tx, "OvertimeEntry", [id]);
-      const current = await tx.overtimeEntry.findUnique({ where: { id } });
+      const current = await tx.overtimeEntry.findUnique({ where: { id }, include: { attendance: true } });
       if (!current) throw new HttpError(404, "Overtime entry not found");
-      if (current.status !== "PENDING") throw new HttpError(400, `An ${current.status.toLowerCase()} entry cannot be changed.`);
-      const r = await resolveOvertime(tx, parsed.data, [parsed.data.user_id], id);
-      return tx.overtimeEntry.update({ where: { id }, data: { ...r.data, user_id: parsed.data.user_id }, include: otInclude });
+      if (current.user_id === me.id) throw new HttpError(403, "Someone else must change your own overtime.");
+      if (current.status === "REJECTED") throw new HttpError(400, "A rejected entry cannot be changed.");
+      const edited = { edited_by: me.id, edited_at: new Date(), edit_reason: reason };
+      if (minutes !== undefined) {
+        const end = new Date(current.start_minute * 60_000 + minutes * 60_000).toISOString().slice(11, 16);
+        return tx.overtimeEntry.update({ where: { id }, data: { ...edited, minutes, end_time: end }, include: otInclude });
+      }
+      const a = current.attendance;
+      if (!a || !current.missed_logout) throw new HttpError(400, "Only a missed logout can be entered.");
+      if (current.status !== "PENDING") throw new HttpError(400, "This overtime is already approved. The Admin can change its hours.");
+      if (out_at! <= a.in_at) throw new HttpError(400, "The logout must be after the login.");
+      if (out_at! > new Date()) throw new HttpError(400, "The logout cannot be in the future.");
+      if (out_at!.getTime() - a.in_at.getTime() > OT_CLOSE_HOURS * 3_600_000) throw new HttpError(400, `The logout must be within ${OT_CLOSE_HOURS} hours of the login.`);
+      await tx.attendance.update({
+        where: { id: a.id },
+        data: { status: "DONE", out_at, out_corrected: true, minutes: Math.round((out_at!.getTime() - a.in_at.getTime()) / 60_000), reviewed_by: me.id, reviewed_at: new Date(), review_note: reason },
+      });
+      return tx.overtimeEntry.update({
+        where: { id },
+        data: { ...edited, ...entryTimes(a.in_at, countedMinutes(a, out_at!)) },
+        include: otInclude,
+      });
     });
+    await notifyUser(entry.user_id, "Overtime hours changed", `Your overtime on ${fmtDay(dayKey(entry.work_date))} now counts ${formatMinutes(entry.minutes)}. Reason: ${sentence(reason)}`, "info", null, `overtime/${id}`).catch(() => {});
     return res.status(200).json(serializeOvertime(entry));
   } catch (err) {
     return sendError(res, err);
   }
 };
 
-export const deleteOvertime = async (req: Request, res: Response) => {
-  try {
-    const id = parseId(req.params.id);
-    await withAudit(req.user!.id, async (tx) => {
-      await lockRows(tx, "OvertimeEntry", [id]);
-      const current = await tx.overtimeEntry.findUnique({ where: { id } });
-      if (!current) throw new HttpError(404, "Overtime entry not found");
-      if (current.status !== "PENDING") throw new HttpError(400, `An ${current.status.toLowerCase()} entry cannot be deleted.`);
-      await tx.overtimeEntry.delete({ where: { id } });
-    });
-    return res.status(200).json({ message: "Overtime entry deleted" });
-  } catch (err) {
-    return sendError(res, err);
-  }
-};
-
-/** Admin approves or rejects pending entries, one or many at a time. */
+/** The Production Manager, or the Admin as backup, approves or rejects pending entries, one or many at a time. */
 export const decideOvertime = async (req: Request, res: Response) => {
   try {
     const parsed = overtimeDecisionSchema.safeParse(req.body);
@@ -263,6 +200,9 @@ export const decideOvertime = async (req: Request, res: Response) => {
     const entries = await withAudit(req.user!.id, async (tx) => {
       await lockRows(tx, "OvertimeEntry", ids);
       const rows = await tx.overtimeEntry.findMany({ where: { id: { in: ids } } });
+      if (rows.some((r) => r.user_id === req.user!.id)) throw new HttpError(403, "Someone else must decide your own overtime.");
+      // Rows typed by a manager before 2026-12-27 were always the Admin's to approve.
+      if (req.user!.role !== "ADMIN" && rows.some((r) => !r.attendance_id)) throw new HttpError(403, "The Admin decides overtime that was typed in by hand.");
       if (rows.length !== new Set(ids).size) throw new HttpError(404, "Some of these entries no longer exist. Reload and try again.");
       const decided = rows.filter((r) => r.status !== "PENDING");
       if (decided.length) throw new HttpError(400, `${decided.length} of these entries ${decided.length === 1 ? "has" : "have"} already been decided. Reload and try again.`);
@@ -322,6 +262,8 @@ export const myOvertime = async (req: Request, res: Response) => {
           remarks: s.remarks,
           status: s.status,
           reject_reason: s.reject_reason,
+          missed_logout: s.missed_logout,
+          edit_reason: s.edit_reason,
         };
       }),
     });

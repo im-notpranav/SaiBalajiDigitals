@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth-store";
 import { downloadMasterExport, downloadMasterTemplate } from "@/api/masterLibrary";
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
+import { HolidaysTab } from "@/components/master-library/HolidaysTab";
 import { PermissionTab } from "@/components/master-library/PermissionTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
 import { ImportDialog } from "@/components/master-library/ImportDialog";
@@ -46,6 +47,7 @@ const TAB_LABELS: Record<LibraryTab, string> = {
   cards: "Credit cards",
   machines: "Machines",
   banks: "Banks",
+  holidays: "Public holidays",
   import: "Bulk import",
 };
 
@@ -187,6 +189,7 @@ function Library() {
           <MachineSetupPage heading={false} canEditMasters={superAdmin} canEditOperators={superAdmin} />
         </TabsContent>
         <TabsContent value="banks"><BanksPanel admin /></TabsContent>
+        <TabsContent value="holidays"><HolidaysTab /></TabsContent>
         <PageTab value="import"><ImportPage /></PageTab>
       </Tabs>
 

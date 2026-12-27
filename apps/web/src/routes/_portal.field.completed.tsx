@@ -23,7 +23,7 @@ function FieldCompleted() {
   const jobs = (data?.jobs ?? []).filter(
     (j) =>
       !needle ||
-      [j.order?.order_no, j.order?.client_name, j.order && short(j.order.client_name), j.work_details, jobPlace(j)].some((v) => (v ?? "").toLowerCase().includes(needle)),
+      [j.order?.order_no, j.custom_name, j.order?.client_name, j.order && short(j.order.client_name), j.work_details, jobPlace(j)].some((v) => (v ?? "").toLowerCase().includes(needle)),
   );
   return (
     <>
@@ -44,7 +44,7 @@ function FieldCompleted() {
             <article key={j.id} className="surface-panel grid content-start gap-1.5 p-4 text-sm">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-mono font-semibold">{j.order?.order_no ?? "No order"}</div>
+                  <div className="font-mono font-semibold">{j.order?.order_no ?? j.custom_name ?? "No order"}</div>
                   {j.order && (
                     <div className="text-xs text-muted-foreground">
                       <ClientName name={j.order.client_name} />

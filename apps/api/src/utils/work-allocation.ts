@@ -79,8 +79,9 @@ export function isCsmsJob(
   return job.csm_user_id === userId || job.csmCode?.user?.id === userId || job.csm2Code?.user?.id === userId;
 }
 
-/** " on ORD260123", or nothing for a job with no order yet: "New job on ORD260123". */
-export const onOrder = (job: { order?: { order_no: string } | null }) => (job.order ? ` on ${job.order.order_no}` : "");
+/** " on ORD260123", " at Big C Kurnool" for a custom job, or nothing for a job with no order yet. */
+export const onOrder = (job: { order?: { order_no: string } | null; custom_name?: string | null }) =>
+  job.order ? ` on ${job.order.order_no}` : job.custom_name ? ` at ${job.custom_name}` : "";
 
 /** Where a job is, in words: its area, else Hyderabad or Non-local, else null. */
 export function jobPlace(job: { area?: { name: string } | null; locality?: string | null }): string | null {
@@ -98,10 +99,11 @@ export function gridLabel(job: {
   csmCode?: { code: string } | null;
   csm2Code?: { code: string } | null;
   order?: { order_no: string } | null;
+  custom_name?: string | null;
   locality: string | null;
   extra_tag?: string | null;
 }): string {
-  let label = job.csmCode?.code ?? job.order?.order_no ?? "Job";
+  let label = job.custom_name ?? job.csmCode?.code ?? job.order?.order_no ?? "Job";
   if (job.csm2Code) label += `/${job.csm2Code.code}`;
   if (job.locality === "NON_LOCAL") label += "-N" + (job.extra_tag ? `_${job.extra_tag}` : "");
   else if (job.extra_tag) label += `-${job.extra_tag}`;
@@ -117,6 +119,8 @@ export interface Conflict {
   name: string;
   job_id: number;
   order_no: string | null;
+  /** Set on a custom job, which has no order. */
+  custom_name: string | null;
   work_details: string | null;
   start_date: string;
   end_date: string;
@@ -141,7 +145,7 @@ export async function findConflicts(
     },
     include: {
       user: { select: { name: true } },
-      job: { select: { id: true, work_details: true, start_date: true, end_date: true, order: { select: { order_no: true } } } },
+      job: { select: { id: true, custom_name: true, work_details: true, start_date: true, end_date: true, order: { select: { order_no: true } } } },
     },
     orderBy: { start_date: "asc" },
   });
@@ -150,6 +154,7 @@ export async function findConflicts(
     name: r.user.name,
     job_id: r.job.id,
     order_no: r.job.order?.order_no ?? null,
+    custom_name: r.job.custom_name,
     work_details: r.job.work_details,
     start_date: dayKey(r.job.start_date),
     end_date: dayKey(r.job.end_date),
@@ -224,7 +229,7 @@ export async function lockPeople(tx: any, userIds: number[]): Promise<void> {
  * saved and gets the "already decided / cannot be moved" answer instead of overwriting it
  * (GAP-E01). Ids are locked in order so two multi-row callers cannot deadlock.
  */
-export async function lockRows(tx: any, table: "WorkJob" | "LeaveRecord" | "OvertimeEntry", ids: number[]): Promise<void> {
+export async function lockRows(tx: any, table: "WorkJob" | "LeaveRecord" | "OvertimeEntry" | "CustomJobRequest", ids: number[]): Promise<void> {
   const unique = [...new Set(ids)].sort((a, b) => a - b);
   if (!unique.length) return;
   await tx.$queryRawUnsafe(`SELECT id FROM "${table}" WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, unique);

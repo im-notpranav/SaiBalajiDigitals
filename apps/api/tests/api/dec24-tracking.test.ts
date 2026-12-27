@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import request from "supertest";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app from "../../src/app";
 import { deleteOldPoints, statusOf, stopTime } from "../../src/services/tracking";
 import { as, makeUser, prisma } from "./helpers";
@@ -8,6 +8,9 @@ import { as, makeUser, prisma } from "./helpers";
 /** Location on duty (owner, 2026-12-24): starts with the login, ends with the logout, office only. */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
+// A Monday morning: on a Sunday there is no normal login (2026-12-27).
+vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T06:40:00Z") });
+afterAll(() => void vi.useRealTimers());
 let paster: U, helper: U, ccm: U, admin: U, head: U, manager: U, csm: U;
 
 beforeAll(async () => {

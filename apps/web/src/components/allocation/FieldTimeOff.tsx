@@ -385,8 +385,14 @@ export function MyOvertime() {
                     </span>
                     {o.order_no && <> · {o.order_no}</>}
                   </div>
+                  {o.missed_logout && !o.edit_reason && (
+                    <div className="text-xs text-brand-orange">No logout, so 1 hour is counted</div>
+                  )}
+                  {o.edit_reason && (
+                    <div className="text-xs text-muted-foreground">Hours changed: {o.edit_reason}</div>
+                  )}
                   {o.reject_reason && (
-                    <div className="text-xs text-destructive">{o.reject_reason}</div>
+                    <div className="text-xs text-destructive">Rejected: {o.reject_reason}</div>
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">

@@ -4,8 +4,9 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { FIELD_ROLES, withRole } from "../utils/roles";
 import { csmJobsWhere } from "./work-jobs.controller";
+import { getSetting } from "../utils/app-settings";
 import { todayIst } from "../utils/report-range";
-import { CODE_MS, hashSecret, KEEP_DAYS, newSecret, PHONE_SETTINGS, statusOf, stopTime } from "../services/tracking";
+import { CODE_MS, hashSecret, KEEP_DAYS, newSecret, phoneSettings, statusOf, stopTime } from "../services/tracking";
 
 /**
  * Location on duty (owner, 2026-12-24). Three callers:
@@ -23,9 +24,9 @@ const oops = (res: Response, err: unknown, what: string) => {
 /** POST /api/attendance/track/code: a code for the app, good for two minutes and one use. */
 export const trackCode = async (req: Request, res: Response) => {
   try {
-    const open = await prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, select: { id: true, in_at: true } });
+    const open = await prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, select: { id: true, in_at: true, kind: true } });
     if (!open) return res.status(409).json({ message: "Log in with your photo first." });
-    const stop_at = stopTime(open.in_at);
+    const stop_at = stopTime(open.in_at, open.kind);
     if (stop_at <= new Date()) return res.status(409).json({ message: "Location is off for the day. It starts again with your next login." });
     const code = newSecret();
     const fresh = { code_hash: hashSecret(code), code_expires_at: new Date(Date.now() + CODE_MS) };
@@ -43,7 +44,7 @@ const text = (max: number) => z.string().trim().max(max);
 const pairBody = z.object({ code: text(100).min(20), device: text(200).optional() });
 
 /** What every reply to the phone carries: how long to go on, and the settings to use. */
-const orders = (stop_at: Date) => ({ active: true, stop_in_s: Math.max(0, Math.round((stop_at.getTime() - Date.now()) / 1000)), settings: PHONE_SETTINGS });
+const orders = async (stop_at: Date) => ({ active: true, stop_in_s: Math.max(0, Math.round((stop_at.getTime() - Date.now()) / 1000)), settings: phoneSettings(await getSetting("track_minutes")) });
 /** The phone stops at once and forgets its token. Sent with 403, not 401: Java's HTTP client loses the body of a 401. */
 const STOP = { active: false };
 
@@ -65,7 +66,7 @@ export const pairPhone = async (req: Request, res: Response) => {
       where: { token_hash: hashSecret(token) },
       select: { id: true, stop_at: true, attendance: { select: { user: { select: { name: true } } } } },
     });
-    return res.status(201).json({ token, session: s.id, name: s.attendance.user.name, ...orders(s.stop_at) });
+    return res.status(201).json({ token, session: s.id, name: s.attendance.user.name, ...(await orders(s.stop_at)) });
   } catch (err) {
     return oops(res, err, "pairPhone");
   }
@@ -133,7 +134,7 @@ export const savePoints = async (req: Request, res: Response) => {
         ...(newest && (!s.last_at || newest.at > s.last_at) && { last_at: newest.at, last_lat: newest.lat, last_lng: newest.lng, last_accuracy_m: newest.accuracy_m }),
       },
     });
-    return res.json(active ? orders(s.stop_at) : STOP);
+    return res.json(active ? await orders(s.stop_at) : STOP);
   } catch (err) {
     return oops(res, err, "savePoints");
   }
@@ -162,9 +163,11 @@ export const liveTeam = async (req: Request, res: Response) => {
         select: { user_id: true, start_date: true, end_date: true },
       });
     }
+    const minutes = await getSetting("track_minutes");
     const open = await prisma.attendance.findMany({
-      where: { status: "OPEN", ...(mine && { user_id: { in: mine.map((m) => m.user_id) } }) },
-      select: { id: true, day: true, in_at: true, in_lat: true, in_lng: true, user: { select: { id: true, name: true, role: true, phone: true } }, track: { select: trackSelect } },
+      // Cost Control sees overtime only once it is approved, and that is after the logout.
+      where: { status: "OPEN", ...(req.user!.role === "COST_CONTROL_MANAGER" && { kind: "DUTY" as const }), ...(mine && { user_id: { in: mine.map((m) => m.user_id) } }) },
+      select: { id: true, kind: true, day: true, in_at: true, in_lat: true, in_lng: true, user: { select: { id: true, name: true, role: true, phone: true } }, track: { select: trackSelect } },
       orderBy: { user: { name: "asc" } },
     });
     const rows = mine ? open.filter((r) => mine.some((m) => m.user_id === r.user.id && m.start_date <= r.day && r.day <= m.end_date)) : open;
@@ -174,7 +177,7 @@ export const liveTeam = async (req: Request, res: Response) => {
       people: rows.map(({ track, day, ...r }) => ({
         ...r,
         day: day.toISOString().slice(0, 10),
-        status: statusOf(track, now),
+        status: statusOf(track, now, minutes),
         track: track?.paired_at ? track : null,
       })),
     });
@@ -216,9 +219,13 @@ export const dayRoute = async (req: Request, res: Response) => {
       if (!theirs) return res.status(403).json({ message: "This person was not on your jobs that day." });
     }
     const rows = await prisma.attendance.findMany({
-      where: { user_id: q.data.user_id, day },
+      where: {
+        user_id: q.data.user_id,
+        day,
+        ...(req.user!.role === "COST_CONTROL_MANAGER" && { OR: [{ kind: "DUTY" as const }, { overtime: { status: "APPROVED" as const } }] }),
+      },
       select: {
-        id: true, status: true, in_at: true, in_lat: true, in_lng: true, in_address: true, out_at: true, out_lat: true, out_lng: true, out_address: true,
+        id: true, kind: true, status: true, in_at: true, in_lat: true, in_lng: true, in_address: true, out_at: true, out_lat: true, out_lng: true, out_address: true,
         track: { select: { ...trackSelect, points: { select: { at: true, lat: true, lng: true, accuracy_m: true, stop: true, mocked: true }, orderBy: { at: "asc" } } } },
       },
       orderBy: { in_at: "asc" },

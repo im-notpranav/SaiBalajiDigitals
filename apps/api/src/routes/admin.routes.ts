@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getAuditLog, getLossReport, getOverdueReport } from "../controllers/admin.controller";
 import { authenticate, authorize , denyReadOnlyMutations } from "../middlewares/auth.middleware";
 
-import { getApprovalAlerts, getDelayLimits, getOrderSequence, getPaymentSettings, updateApprovalAlerts, updateDelayLimits, updateOrderSequence, updatePaymentSettings } from "../controllers/settings.controller";
+import { getApprovalAlerts, getDelayLimits, getOrderSequence, getPaymentSettings, getTrackingSetting, updateApprovalAlerts, updateDelayLimits, updateOrderSequence, updatePaymentSettings, updateTrackingSetting } from "../controllers/settings.controller";
 import { listGeneralExpenses, nameGeneralExpense } from "../controllers/general-expenses.controller";
 
 const router = Router();
@@ -24,6 +24,8 @@ router.get("/approval-alerts", authorize("ADMIN"), getApprovalAlerts);
 router.put("/approval-alerts", authorize("ADMIN"), updateApprovalAlerts);
 router.get("/general-expenses", authorize("ADMIN"), listGeneralExpenses);
 router.put("/general-expenses/:id", authorize("ADMIN"), nameGeneralExpense);
+router.get("/tracking", authorize("ADMIN"), getTrackingSetting);
+router.put("/tracking", authorize("ADMIN"), updateTrackingSetting);
 router.get("/delay-limits", getDelayLimits);
 router.put("/delay-limits", authorize("ADMIN"), updateDelayLimits);
 

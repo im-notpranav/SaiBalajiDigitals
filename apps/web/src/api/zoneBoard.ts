@@ -15,6 +15,7 @@ export interface ZoneJob {
   work_details: string | null;
   area: { id: number; name: string; district: string | null } | null;
   order: { order_no: string; client_name: string } | null;
+  custom_name: string | null;
   csm: string | null;
   /** The outside vendor doing the work, if any. */
   sub_vendor: string | null;

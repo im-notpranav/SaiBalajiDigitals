@@ -785,6 +785,7 @@ export const getOpsHeadOverview = async (req: Request, res: Response) => {
       Promise.all([
         prisma.leaveRecord.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _min: { created_at: true } }),
         prisma.overtimeEntry.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _min: { created_at: true } }),
+        prisma.customJobRequest.aggregate({ where: { status: "PENDING" }, _count: { _all: true }, _min: { created_at: true } }),
       ]),
       prisma.leaveRecord.findMany({
         where: { status: "APPROVED", from_date: { lte: today }, to_date: { gte: today } },
@@ -845,6 +846,7 @@ export const getOpsHeadOverview = async (req: Request, res: Response) => {
           items: [
             { key: "leave", label: "Leave requests", count: allocation[0]._count._all, oldest: oldest(allocation[0]), to: "/admin/leave" },
             { key: "overtime", label: "Overtime entries", count: allocation[1]._count._all, oldest: oldest(allocation[1]), to: "/admin/overtime" },
+            { key: "custom_jobs", label: "Custom job requests", count: allocation[2]._count._all, oldest: oldest(allocation[2]), to: "/admin/jobs" },
           ],
         },
       ],

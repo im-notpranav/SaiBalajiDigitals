@@ -30,6 +30,8 @@ export interface ZoneJob {
   work_details: string | null;
   area: { id: number; name: string; district: string | null } | null;
   order: { order_no: string; client_name: string } | null;
+  /** The store of a job that has no order. */
+  custom_name?: string | null;
   csm: string | null;
   members: { user_id: number; name: string; role: string }[];
 }

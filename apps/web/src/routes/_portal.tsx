@@ -19,7 +19,6 @@ export const Route = createFileRoute("/_portal")({
 /** Admin pages the Production Manager is sent away from, to their dashboard. */
 const PRODUCTION_MANAGER_BLOCKED = new Set([
   "leads",
-  "attendance",
   "drafts",
   "csm-orders",
   "rate-cards",

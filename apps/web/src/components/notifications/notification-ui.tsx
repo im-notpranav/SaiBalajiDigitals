@@ -66,7 +66,7 @@ export function NotificationIcon({
   if (kind === "rates" || path.includes("rate-cards")) return <Tags className={cls} />;
   if (kind === "review" || kind === "reviews") return <ClipboardCheck className={cls} />;
   if (kind === "pr" || kind === "payments") return <Wallet className={cls} />;
-  if (kind === "job" || kind === "jobs") return <Truck className={cls} />;
+  if (kind === "job" || kind === "jobs" || kind === "custom-jobs") return <Truck className={cls} />;
   if (kind === "leave") return <CalendarOff className={cls} />;
   if (kind === "overtime") return <Clock className={cls} />;
   if (kind === "library") return <Library className={cls} />;

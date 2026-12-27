@@ -209,6 +209,29 @@ export const updateApprovalAlerts = async (req: Request, res: Response) => {
   }
 };
 
+// GET /admin/tracking — minutes between a phone's location points.
+export const getTrackingSetting = async (_req: Request, res: Response) => {
+  try {
+    res.json({ track_minutes: await getSetting("track_minutes") });
+  } catch (error) {
+    console.error("getTrackingSetting failed:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+// PUT /admin/tracking — Admin only. Phones pick it up with their next message.
+export const updateTrackingSetting = async (req: Request, res: Response) => {
+  try {
+    if (!(await setSetting("track_minutes", req.body?.track_minutes, req.user!.id))) {
+      return res.status(400).json({ message: "Enter a whole number of minutes from 1 to 60." });
+    }
+    res.json({ track_minutes: await getSetting("track_minutes") });
+  } catch (error) {
+    console.error("updateTrackingSetting failed:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 // GET /admin/delay-limits — days per stage before the Delay report flags an order.
 export const getDelayLimits = async (_req: Request, res: Response) => {
   try {

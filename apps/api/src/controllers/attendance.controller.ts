@@ -6,16 +6,21 @@ import { prisma } from "../utils/prisma";
 import { objectStore } from "../utils/object-store";
 import { detectFileType } from "../utils/payment-files";
 import { todayIst } from "../utils/report-range";
-import { holdsRole } from "../utils/roles";
+import { getSetting } from "../utils/app-settings";
+import { holdsRole, ROLE_LABEL } from "../utils/roles";
 import { findAddress } from "../services/recce/geocode";
 import { statusOf } from "../services/tracking";
-import { closeMissedLogouts, MAX_SESSION_HOURS } from "../services/attendance";
-import { notifyUser } from "../services/notifications.service";
+import { closeMissedLogouts, MAX_SESSION_HOURS, tellMissedOvertime } from "../services/attendance";
+import { addOvertimeEntry, closeMissedOvertime, dayOffName, overtimeStart } from "../services/overtime";
+import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { formatMinutes } from "../utils/work-allocation";
+import { monthReport } from "../services/attendance-report";
 
 /**
  * Login and logout of pasters, helpers and drivers (owner, 2026-12-22). Each is a photo with the
- * phone's location; the time is the server's, so a wrong phone clock changes nothing. The Cost
- * Control Manager reviews them and enters a missing logout; the Admin and Operations Head read.
+ * phone's location; the time is the server's, so a wrong phone clock changes nothing. Cost Control,
+ * the Production Manager or the Admin enters a missing logout; until then the day is a half day
+ * (owner, 2026-12-27). Overtime is a login of its own kind, by the rules in services/overtime.ts.
  */
 
 class HttpError extends Error {
@@ -34,7 +39,7 @@ const idOf = (raw: unknown) => {
   return id;
 };
 const isOffice = (u: { role: string; extra_roles?: readonly string[] | null }) =>
-  (["COST_CONTROL_MANAGER", "ADMIN", "OPERATIONS_HEAD"] as const).some((r) => holdsRole(u, r));
+  (["COST_CONTROL_MANAGER", "OPERATION_MANAGER", "ADMIN", "OPERATIONS_HEAD"] as const).some((r) => holdsRole(u, r));
 
 /** A field person logs in for themselves, so an office role held as well does not matter here. */
 export const FIELD_STAFF = ["PASTER", "HELPER", "DRIVER"] as const;
@@ -49,6 +54,7 @@ const include = {
   user: { select: { id: true, name: true, role: true } },
   reviewer: { select: { id: true, name: true } },
   photos: { select: { kind: true } },
+  overtime: { select: { id: true, status: true, minutes: true, missed_logout: true, reject_reason: true } },
 } satisfies Prisma.AttendanceInclude;
 type Row = Prisma.AttendanceGetPayload<{ include: typeof include }>;
 
@@ -73,12 +79,28 @@ const placeOf = (req: Request) => {
   }
 };
 
-/** POST /api/attendance/in and /out: the photo is the request body. */
-const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
+/** What is done on overtime, sent URL-encoded in a header because the body is the photo. */
+const detailsOf = (req: Request) => {
+  let text = "";
+  try {
+    text = decodeURIComponent(String(req.headers["x-work-details"] ?? "")).trim();
+  } catch {
+    // Not readable: refused below.
+  }
+  if (text.length < 3) throw new HttpError(400, "Write the work details first.");
+  return text.slice(0, 500);
+};
+
+const alreadyIn = (open: { kind: string }) =>
+  new HttpError(409, open.kind === "OVERTIME" ? "You are on overtime. Log out of it first." : "You are already logged in. Log out first.");
+
+/** POST /api/attendance/in and /out, and the same under /overtime: the photo is the request body. */
+const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Request, res: Response) => {
   let key: string | null = null;
   try {
     const user = req.user!;
     const place = placeOf(req);
+    const details = work === "OVERTIME" ? detailsOf(req) : null;
     const data = Buffer.isBuffer(req.body) && req.body.length ? req.body : null;
     if (!data) throw new HttpError(400, "Take a photo first.");
     const mime = detectFileType(data);
@@ -87,9 +109,17 @@ const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
     const now = new Date();
 
     // Turned away before the photo is stored; checked again under the lock below.
-    const waiting = await prisma.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" }, select: { id: true } });
-    if (kind === "IN" && waiting) throw new HttpError(409, "You are already logged in. Log out first.");
-    if (kind === "OUT" && !waiting) throw new HttpError(409, "You are not logged in.");
+    const waiting = await prisma.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" }, select: { kind: true } });
+    const notIn = work === "OVERTIME" ? "You are not on overtime. A forgotten overtime closes by itself after 12 hours." : "You are not logged in.";
+    if (kind === "OUT" && waiting?.kind !== work) throw new HttpError(409, notIn);
+    if (kind === "IN" && work === "OVERTIME") {
+      const start = await overtimeStart(prisma, user.id, now);
+      if (!start.ok) throw new HttpError(409, start.why);
+    } else if (kind === "IN") {
+      if (waiting) throw alreadyIn(waiting);
+      const off = await dayOffName(prisma, todayIst(now));
+      if (off) throw new HttpError(409, `Today is a day off (${off}). Start overtime instead.`);
+    }
 
     const address = await findAddress(place.lat, place.lng)
       .then((a) => a?.address ?? null)
@@ -99,6 +129,7 @@ const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
       await objectStore.put(k, data, mime);
       key = k;
     }
+    let closedFirst: { day: Date } | null = null;
     const row = await prisma.$transaction(async (tx) => {
       // One at a time per person, so a double tap cannot log in twice.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(7226, ${user.id}::int)`;
@@ -106,10 +137,19 @@ const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
       const open = await tx.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" } });
       const photo = { kind, mime, size_bytes: data.length, ...(key ? { storage: "r2", storage_key: key } : { storage: "db", data }) };
       if (kind === "IN") {
-        if (open) throw new HttpError(409, "You are already logged in. Log out first.");
+        let day_off = false;
+        if (work === "OVERTIME") {
+          const start = await overtimeStart(tx, user.id, now);
+          if (!start.ok) throw new HttpError(409, start.why);
+          if (start.close_first && (await closeMissedOvertime(tx, start.close_first))) closedFirst = start.close_first;
+          day_off = !!start.day_off;
+        } else if (open) throw alreadyIn(open);
         return tx.attendance.create({
           data: {
             user_id: user.id,
+            kind: work,
+            day_off,
+            in_details: details,
             day: new Date(`${todayIst(now)}T00:00:00Z`),
             in_at: now,
             in_lat: place.lat,
@@ -121,8 +161,8 @@ const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
           include,
         });
       }
-      if (!open) throw new HttpError(409, "You are not logged in.");
-      return tx.attendance.update({
+      if (!open || open.kind !== work) throw new HttpError(409, notIn);
+      const done = await tx.attendance.update({
         where: { id: open.id },
         data: {
           status: "DONE",
@@ -131,33 +171,52 @@ const stamp = (kind: "IN" | "OUT") => async (req: Request, res: Response) => {
           out_lng: place.lng,
           out_accuracy_m: place.accuracy ?? null,
           out_address: address,
+          out_details: details,
           minutes: Math.max(0, Math.round((now.getTime() - open.in_at.getTime()) / 60_000)),
           photos: { create: photo },
         },
         include,
       });
+      if (work === "DUTY") return done;
+      await addOvertimeEntry(tx, done, false);
+      return tx.attendance.findUniqueOrThrow({ where: { id: done.id }, include });
     });
+    if (work === "OVERTIME") {
+      if (closedFirst) await tellMissedOvertime(user.id, user.name, (closedFirst as { day: Date }).day);
+      await (kind === "IN"
+        ? notifyRole("OPERATION_MANAGER", `${user.name} started overtime`, `${sentence(details!)} You approve it after they log out.`, "info", null, "overtime")
+        : notifyRole("OPERATION_MANAGER", "Overtime waiting for approval", `${user.name} did ${formatMinutes(row.overtime!.minutes)} of overtime: ${sentence(details!)}`, "info", null, `overtime/${row.overtime!.id}`)
+      ).catch((err) => console.error("[attendance] notify:", err));
+    }
     return res.status(201).json({ entry: out(row) });
   } catch (err) {
     if (key && objectStore) await objectStore.remove(key).catch(() => {});
     return fail(res, err, `attendance ${kind}`);
   }
 };
-export const logIn = stamp("IN");
-export const logOut = stamp("OUT");
+export const logIn = stamp("IN", "DUTY");
+export const logOut = stamp("OUT", "DUTY");
+export const overtimeIn = stamp("IN", "OVERTIME");
+export const overtimeOut = stamp("OUT", "OVERTIME");
 
 /** GET /api/attendance/mine?month=YYYY-MM: the person's own month, and the login still open. */
 export const myAttendance = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
     const { month, from, to } = monthOf(req.query.month);
-    const [open, rows, track] = await Promise.all([
+    const now = new Date();
+    const [open, rows, track, start] = await Promise.all([
       prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
       prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
       prisma.trackSession.findFirst({ where: { attendance: { user_id: req.user!.id, status: "OPEN" } } }),
+      overtimeStart(prisma, req.user!.id, now),
     ]);
     // `tracking` tells the person's page whether their phone is sending its location (2026-12-24).
-    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out), tracking: open && statusOf(track) });
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out), tracking: open && statusOf(track, now, await getSetting("track_minutes")),
+      /** Sunday or a holiday's name: overtime only. */
+      day_off: start.day_off,
+      overtime: start.ok ? { can_start: true, why: null } : { can_start: false, why: start.why },
+    });
   } catch (err) {
     return fail(res, err, "myAttendance");
   }
@@ -169,18 +228,30 @@ export const listAttendance = async (req: Request, res: Response) => {
     await closeMissedLogouts();
     const { month, from, to } = monthOf(req.query.month);
     const [rows, people, missed] = await Promise.all([
-      prisma.attendance.findMany({ where: { day: { gte: from, lt: to } }, include, orderBy: { in_at: "desc" } }),
+      // Overtime is on its own page: Cost Control may see it only once approved.
+      prisma.attendance.findMany({ where: { kind: "DUTY", day: { gte: from, lt: to } }, include, orderBy: { in_at: "desc" } }),
       prisma.user.findMany({
         where: { is_active: true, OR: [{ role: { in: [...FIELD_STAFF] } }, { extra_roles: { hasSome: [...FIELD_STAFF] } }] },
         select: { id: true, name: true, role: true },
         orderBy: { name: "asc" },
       }),
       // From any month, so an old one is never lost.
-      prisma.attendance.findMany({ where: { status: "NO_LOGOUT" }, include, orderBy: { in_at: "asc" }, take: 200 }),
+      prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT" }, include, orderBy: { in_at: "asc" }, take: 200 }),
     ]);
     return res.json({ month, today: todayIst(), entries: rows.map(out), people, missed: missed.map(out) });
   } catch (err) {
     return fail(res, err, "listAttendance");
+  }
+};
+
+/** GET /api/attendance/report?month=&user_id=: one row per person per date, and totals per person. */
+export const attendanceReport = async (req: Request, res: Response) => {
+  try {
+    await closeMissedLogouts();
+    const { month, from, to } = monthOf(req.query.month);
+    return res.json({ month, ...(await monthReport(from, to, req.query.user_id ? idOf(req.query.user_id) : null)) });
+  } catch (err) {
+    return fail(res, err, "attendanceReport");
   }
 };
 
@@ -201,7 +272,7 @@ export const reviewAttendance = async (req: Request, res: Response) => {
     const row = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
       const e = await tx.attendance.findUnique({ where: { id } });
-      if (!e) throw new HttpError(404, "Entry not found.");
+      if (!e || e.kind !== "DUTY") throw new HttpError(404, "Entry not found.");
       if (e.user_id === user.id) throw new HttpError(403, "Someone else must review your own login.");
       if (e.status === "OPEN") throw new HttpError(409, "This person is still logged in.");
       if (e.status === "NO_LOGOUT" && !out_at) throw new HttpError(400, "Enter the logout time.");
@@ -227,7 +298,7 @@ export const reviewAttendance = async (req: Request, res: Response) => {
       await notifyUser(
         row.user_id,
         "Logout time entered",
-        `Cost Control entered your logout for ${row.day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })}. Reason: ${note}`,
+        `${ROLE_LABEL[user.role] ?? "The office"} entered your logout for ${row.day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })}. Reason: ${note}`,
         "info",
         null,
         "attendance",
@@ -239,12 +310,23 @@ export const reviewAttendance = async (req: Request, res: Response) => {
   }
 };
 
-/** GET /api/attendance/:id/photo/:kind ("in" or "out"): the person's own, or any for the office. */
+/**
+ * GET /api/attendance/:id/photo/:kind ("in" or "out"): the person's own, or any for the office. Cost
+ * Control sees overtime only once it is approved, its photos included.
+ */
 export const attendancePhoto = async (req: Request, res: Response) => {
   try {
     const kind = String(req.params.kind).toUpperCase();
     const photo = await prisma.attendancePhoto.findFirst({
-      where: { attendance_id: idOf(req.params.id), kind, ...(isOffice(req.user!) ? {} : { attendance: { user_id: req.user!.id } }) },
+      where: {
+        attendance_id: idOf(req.params.id),
+        kind,
+        attendance: !isOffice(req.user!)
+          ? { user_id: req.user!.id }
+          : req.user!.role === "COST_CONTROL_MANAGER"
+            ? { OR: [{ kind: "DUTY" }, { overtime: { status: "APPROVED" } }] }
+            : {},
+      },
     });
     const data = photo?.data ? Buffer.from(photo.data) : photo?.storage_key ? await objectStore?.get(photo.storage_key) : null;
     if (!photo || !data) throw new HttpError(404, "Photo not found");

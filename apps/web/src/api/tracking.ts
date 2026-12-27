@@ -7,6 +7,7 @@ export type TrackStatus =
 
 export interface LivePerson {
   id: number;
+  kind: "DUTY" | "OVERTIME";
   /** The India-time day of the login, yyyy-MM-dd. */
   day: string;
   in_at: string;
@@ -29,6 +30,7 @@ export interface LivePerson {
 
 export interface TrackShift {
   id: number;
+  kind: "DUTY" | "OVERTIME";
   status: "OPEN" | "DONE" | "NO_LOGOUT";
   in_at: string;
   in_lat: number;

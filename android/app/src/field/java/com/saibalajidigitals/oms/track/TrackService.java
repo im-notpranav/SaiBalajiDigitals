@@ -195,7 +195,7 @@ public class TrackService extends Service {
         lastFixAt = System.currentTimeMillis();
         motion = new Motion(store.setting("still_after_s", 240, 120, 1800) * 1000, store.setting("still_radius_m", 60, 20, 300));
         if (allowed()) {
-            long every = store.setting("move_every_s", 60, 15, 600) * 1000;
+            long every = store.setting("move_every_s", 60, 15, 3600) * 1000;
             fused.requestLocationUpdates(
                     new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, every)
                             // Another app's GPS (Maps, say) gives us extra points at no cost.

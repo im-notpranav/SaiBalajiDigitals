@@ -22,7 +22,7 @@ export function CsmJobCard({ job, onEdit }: { job: WorkJob; onEdit?: () => void 
     <article data-focus={job.id} className="surface-panel grid content-start gap-2 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-mono font-semibold">{job.order?.order_no ?? "No order yet"}</div>
+          <div className="font-mono font-semibold">{job.order?.order_no ?? job.custom_name ?? "No order yet"}</div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground">
               <ClientName name={job.order.client_name} />

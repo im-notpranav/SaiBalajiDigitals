@@ -363,8 +363,8 @@ const NAV: Record<UserRole, NavItem[]> = {
       "Work Allocation",
       allocationPages("/admin/sheet", "/admin/jobs", "/admin/route-plan"),
     ),
-    // No Attendance: it is Cost Control's, the Admin's and the Operations Head's.
-    ...inGroup("Team", allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime")),
+    // Attendance since 2026-12-27: this role enters missed logouts too.
+    ...inGroup("Team", allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime", "/admin/attendance")),
     ...inGroup("More", [
       { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
       ...allocationPages("/admin/fuel", "/admin/masters"),

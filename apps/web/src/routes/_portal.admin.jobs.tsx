@@ -26,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { CustomJobQueue } from "@/components/allocation/CustomJobs";
 import { JobDialog } from "@/components/allocation/JobDialog";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { useFy } from "@/lib/fy";
@@ -98,7 +99,7 @@ function JobsPage() {
   });
   const jobs = data?.jobs ?? [];
   const t = useTableTools(jobs, {
-    Order: (j) => j.order?.order_no ?? "No order",
+    Order: (j) => j.order?.order_no ?? j.custom_name ?? "No order",
     Dates: { date: (j) => j.start_date },
     CSM: (j) => j.csm?.name ?? "",
     Client: (j) => j.order?.client_name ?? "",
@@ -122,6 +123,7 @@ function JobsPage() {
         }
       />
 
+      {!viewOnly && <CustomJobQueue />}
       <div className="surface-panel mb-4 grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] lg:items-end">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -129,7 +131,7 @@ function JobsPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search jobs"
-            placeholder="Order no, client or work"
+            placeholder="Order no, client, store or work"
             className="pl-9"
           />
         </div>
@@ -213,7 +215,7 @@ function JobsPage() {
                 <TableRow key={j.id} data-focus={j.id} {...(!viewOnly && JOB_EDITABLE.includes(j.status) ? rowOpen(() => setDialog({ job: j })) : { className: j.status === "CANCELLED" ? "opacity-60" : "" })}>
                   <TableCell>
                     <div className="whitespace-nowrap font-mono font-semibold">
-                      {j.order?.order_no ?? "No order"}
+                      {j.order?.order_no ?? j.custom_name ?? "No order"}
                     </div>
                     {j.order && (
                       <div

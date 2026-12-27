@@ -1,12 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlarmClock, CalendarOff, HardHat, Truck, UserPlus } from "lucide-react";
-import { fetchDailyBoard, todayIST } from "@/api/allocation";
+import { useState } from "react";
+import { AlarmClock, CalendarOff, ChevronRight, ClipboardPlus, Clock, HardHat, Truck, UserPlus } from "lucide-react";
+import { addDays, fetchDailyBoard, fetchOvertime, todayIST } from "@/api/allocation";
 import { fetchOverdueTasks } from "@/api/overdueTasks";
+import { customJobsQuery } from "@/components/allocation/CustomJobs";
+import { JobDialog } from "@/components/allocation/JobDialog";
+import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { SectionHeading } from "@/components/dashboard/DashboardBits";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState } from "@/components/layout/PageStates";
+import { Button } from "@/components/ui/button";
 import { LiveMap } from "@/components/tracking/LiveMap";
 import { STAGE_ORDER, STAGE_STYLES } from "@/lib/order-stage";
 import { cn } from "@/lib/utils";
@@ -25,12 +30,41 @@ export function ProductionManagerDashboard() {
   const overdue = useQuery({ queryKey: ["overdue-tasks"], queryFn: fetchOverdueTasks, refetchInterval: 60_000 });
   const c = board.data?.counts;
   const orders = overdue.data?.orders;
+  // What only this manager can clear: overtime and custom jobs field staff are waiting on.
+  const otFilters = { from: addDays(today, -60), to: today, status: "PENDING" };
+  const overtime = useQuery({ queryKey: ["overtime", "list", otFilters], queryFn: () => fetchOvertime(otFilters), refetchInterval: 60_000 });
+  const custom = useQuery(customJobsQuery);
+  const waiting = [
+    { label: "Overtime to approve", n: overtime.data?.totals.pending ?? 0, to: "/admin/overtime", icon: Clock },
+    { label: "Custom jobs to approve", n: custom.data?.waiting.length ?? 0, to: "/admin/jobs", icon: ClipboardPlus },
+  ].filter((w) => w.n > 0);
+  const [assigning, setAssigning] = useState(false);
+  usePrefetchJobLookups();
   const failed = [board, overdue].find((q) => q.error && !q.data);
 
   return (
     <>
-      <PageHeader title="Dashboard" description="Your team today, the orders running late, and where everyone is." crumbs={[{ label: "Dashboard" }]} />
+      <PageHeader title="Dashboard" description="Your team today, the orders running late, and where everyone is." crumbs={[{ label: "Dashboard" }]}
+        actions={
+          <Button className="rounded-xl" onClick={() => setAssigning(true)}>
+            <ClipboardPlus className="mr-2 h-4 w-4" aria-hidden /> Assign work
+          </Button>
+        }
+      />
+      <JobDialog open={assigning} onClose={() => setAssigning(false)} />
       {failed && <ErrorState error={failed.error} onRetry={() => failed.refetch()} />}
+      {waiting.length > 0 && (
+        <div className="mb-4 grid gap-2 sm:grid-cols-2">
+          {waiting.map((w) => (
+            <Link key={w.to} to={w.to} className="flex items-center gap-3 rounded-xl border border-brand-orange/40 bg-brand-orange/10 p-3 transition-colors hover:bg-brand-orange/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <w.icon className="h-5 w-5 shrink-0 text-brand-orange" aria-hidden />
+              <span className="flex-1 font-medium">{w.label}</span>
+              <span className="text-xl font-bold tabular-nums text-brand-orange">{w.n}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            </Link>
+          ))}
+        </div>
+      )}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <KpiCard label="Free pasters" value={c?.free_pasters ?? "–"} icon={UserPlus} to="/admin/free-staff" cta="Give a job" />
         <KpiCard label="Allocated pasters" value={board.data?.busy.filter((p) => p.role === "PASTER").length ?? "–"} icon={HardHat} accent="orange" to="/admin/allocated-staff" cta="See jobs" />

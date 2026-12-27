@@ -93,10 +93,10 @@ export function JobDetailDialog({
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-words font-mono">
-            {job ? (job.order?.order_no ?? "No order yet") : "Job details"}
+            {job ? (job.order?.order_no ?? job.custom_name ?? "No order yet") : "Job details"}
           </DialogTitle>
           <DialogDescription className="break-words">
-            {job?.order ? <ClientName name={job.order.client_name} /> : "This job has not been linked to an order."}
+            {job?.order ? <ClientName name={job.order.client_name} /> : job?.custom_name ? "Custom job, with no order." : "This job has not been linked to an order."}
           </DialogDescription>
         </DialogHeader>
 

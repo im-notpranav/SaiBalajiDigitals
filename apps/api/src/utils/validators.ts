@@ -540,6 +540,8 @@ const VENDOR_MESSAGE = { message: "Enter the sub vendor's name and number.", pat
 export const workJobSchema = z
   .object({
     order_id: optionalId,
+    /** A custom job (2026-12-27): the store or place, in place of an order and a CSM. */
+    custom_name: z.string().trim().max(100).optional().nullable(),
     store_ids: z.array(z.number().int().positive()).max(250).default([]),
     start_date: dayString,
     end_date: dayString.optional().nullable(),
@@ -564,7 +566,16 @@ export const workJobSchema = z
   })
   .refine(vendorComplete, VENDOR_MESSAGE)
   .refine((j) => !j.end_date || j.end_date >= j.start_date, { message: "End date cannot be before start date", path: ["end_date"] })
-  .refine((j) => new Set(j.member_ids).size === j.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] });
+  .refine((j) => new Set(j.member_ids).size === j.member_ids.length, { message: "The same person is listed twice", path: ["member_ids"] })
+  .refine((j) => !j.custom_name || !j.order_id, { message: "A custom job has no order", path: ["order_id"] });
+
+/** A custom job a field person asks for. The approver may change any of it. */
+export const customJobRequestSchema = z.object({
+  name: z.string().trim().min(2, "Write the store name").max(100),
+  area_name: z.string().trim().min(1, "Pick the area").max(100),
+  work_details: z.string().trim().max(500).optional().nullable(),
+  work_date: dayString,
+});
 
 /** One client's order from the upload review screen. An admin names its CSM. */
 export const bulkOrderSchema = z
@@ -685,31 +696,14 @@ export const leaveDecisionSchema = z
   })
   .refine((d) => d.status === "APPROVED" || (d.reason?.length ?? 0) >= 2, { message: "Give a reason for rejecting", path: ["reason"] });
 
-/** "HH:MM", 24-hour. */
-const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM (24-hour)");
-
-const overtimeFields = {
-  work_date: dayString,
-  start_time: clockTime,
-  end_time: clockTime,
-  work_job_id: optionalId,
-  csm_code_id: optionalId,
-  remarks: z.string().trim().max(500).optional().nullable(),
-};
-const differentTimes = { message: "Start and close times cannot be the same", path: ["end_time"] };
-
-/** One form can log the same stretch for several people (e.g. a paster and a helper). */
-export const overtimeSchema = z
+/** A correction to one overtime entry: the real logout of a missed one, or (Admin) the hours. */
+export const overtimeEditSchema = z
   .object({
-    ...overtimeFields,
-    user_ids: z.array(z.number().int().positive()).min(1, "Pick at least one person").max(5),
+    out_at: z.coerce.date().optional(),
+    minutes: z.number().int().min(1).max(480, "Overtime counts at most 8 hours").optional(),
+    reason: z.string().trim().min(3, "Give the reason for the change").max(300),
   })
-  .refine((o) => o.start_time !== o.end_time, differentTimes)
-  .refine((o) => new Set(o.user_ids).size === o.user_ids.length, { message: "The same person is listed twice", path: ["user_ids"] });
-
-export const overtimeUpdateSchema = z
-  .object({ ...overtimeFields, user_id: z.number().int().positive() })
-  .refine((o) => o.start_time !== o.end_time, differentTimes);
+  .refine((o) => (o.out_at === undefined) !== (o.minutes === undefined), { message: "Enter the logout time or the hours", path: ["minutes"] });
 
 export const overtimeDecisionSchema = z
   .object({

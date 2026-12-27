@@ -24,6 +24,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         end_date: true,
         locality: true,
         work_details: true,
+        custom_name: true,
         sub_vendor_name: true,
         area: { select: { id: true, name: true, district: true, locality: true } },
         order: { select: { order_no: true, client_name: true } },
@@ -42,6 +43,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         // Older jobs may carry an area but no Base City / Out of Base City of their own: the area's own says where.
         locality: j.locality ?? j.area?.locality ?? null,
         work_details: j.work_details,
+        custom_name: j.custom_name,
         area: j.area ? { id: j.area.id, name: j.area.name, district: j.area.district } : null,
         order: j.order,
         csm: j.csmUser?.name ?? j.csmCode?.user?.name ?? null,

@@ -46,6 +46,7 @@ import {
 } from "@/components/ui/dialog";
 import { JobStatusBadge, LocalityTag } from "@/components/allocation/JobBits";
 import { AttendanceCard } from "@/components/attendance/Attendance";
+import { MyCustomJobs } from "@/components/allocation/CustomJobs";
 import { TimeOffSummary } from "@/components/allocation/FieldTimeOff";
 import { DashboardGuide } from "@/components/dashboard/DashboardBits";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -146,6 +147,10 @@ function FieldDashboard() {
           <strong>Call</strong> rings the CSM or a teammate on that job. Use the top strip to ask
           for leave or check your overtime.
         </p>
+        <p>
+          <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
+          holidays. The Production Manager approves the hours after you end it.
+        </p>
       </DashboardGuide>
 
       {user && isFieldRole(user.role) && <AttendanceCard link />}
@@ -199,6 +204,8 @@ function FieldDashboard() {
           <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
         </Link>
       )}
+
+      {user && isFieldRole(user.role) && <MyCustomJobs />}
 
       {/* Leave sits above the job list: with dozens of upcoming jobs a section after them
           is effectively out of reach on a phone. */}
@@ -295,7 +302,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="font-mono text-sm font-semibold">
-            {job.order?.order_no ?? "Order to be confirmed"}
+            {job.order?.order_no ?? job.custom_name ?? "Order to be confirmed"}
           </div>
           {job.order && (
             <div className="truncate text-xs text-muted-foreground">
@@ -333,7 +340,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
               <a
                 className="text-primary underline underline-offset-2"
                 href={storeMapHref({
-                  store_name: "",
+                  store_name: job.custom_name ?? "",
                   area_name: job.area.name,
                   address: null,
                   lat: null,

@@ -50,6 +50,8 @@ CREATE TRIGGER trg_leave_record_audit AFTER UPDATE OR DELETE ON "LeaveRecord" FO
 CREATE TRIGGER trg_overtime_entry_audit AFTER UPDATE OR DELETE ON "OvertimeEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_payment_request_audit AFTER UPDATE OR DELETE ON "PaymentRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_payment_attachment_audit AFTER UPDATE OR DELETE ON "PaymentAttachment" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_custom_job_request_audit AFTER UPDATE OR DELETE ON "CustomJobRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_public_holiday_audit AFTER UPDATE OR DELETE ON "PublicHoliday" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_app_setting_audit AFTER UPDATE OR DELETE ON "AppSetting" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_order_adjustment_audit AFTER UPDATE OR DELETE ON "OrderAdjustment" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 

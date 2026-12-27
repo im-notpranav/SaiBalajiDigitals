@@ -31,6 +31,8 @@ export const SETTINGS = {
         (k) => Number.isInteger((v as any)[k]) && (v as any)[k] >= 1 && (v as any)[k] <= (k.endsWith("_hours") ? 720 : 365),
       ),
   },
+  /** Minutes between the location points of a phone on duty or overtime (owner, 2026-12-27). */
+  track_minutes: { default: 1 as number, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 60 },
   /** Where leads come from: the "Lead from" list. */
   lead_sources: {
     default: ["Meta Ads", "Google Ads", "Instagram", "Website", "WhatsApp", "IndiaMART", "Justdial", "Reference", "Walk-in", "Other"] as string[],
