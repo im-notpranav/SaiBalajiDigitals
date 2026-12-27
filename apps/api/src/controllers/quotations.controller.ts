@@ -25,10 +25,11 @@ import { makeQuotationPdf } from "../services/quotation/pdf";
 import { linesTemplate, quotationWorkbook, readLines } from "../services/quotation/excel";
 import { contentDisposition } from "../utils/payment-files";
 import { LeadRefused, isOpenLead, leadScope, markProposal } from "../utils/leads";
+import { TicketRefused, addTicketEvent, workableRequest } from "../utils/client-tickets";
 
 const fail = (res: Response, status: number, message: string) => res.status(status).json({ message });
 const serverError = (res: Response, where: string, err: unknown) => {
-  if (err instanceof LeadRefused) return fail(res, err.status, err.message);
+  if (err instanceof LeadRefused || err instanceof TicketRefused) return fail(res, err.status, err.message);
   console.error(`[quotation] ${where}:`, err);
   return fail(res, 500, "Something went wrong. Please try again.");
 };
@@ -52,6 +53,7 @@ const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
   client: { select: { id: true, name: true, short_name: true, csm_user_id: true, backup_csm_user_id: true, backup_conversion: true } },
   lead: { select: { id: true, lead_no: true, status: true, csm_user_id: true } },
+  request: { select: { status: true } },
 } satisfies Prisma.QuotationInclude;
 
 type Full = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
@@ -83,6 +85,8 @@ function view(q: Full, viewer: { id: number; role: string }) {
     client_name: q.client_name,
     client_label: q.client ? q.client.short_name?.trim() || q.client.name : q.client_name,
     lead: q.lead ? { id: q.lead.id, lead_no: q.lead.lead_no, status: q.lead.status } : null,
+    // Only while it is being worked on: a closed request takes no more orders.
+    request_id: q.request?.status === "IN_PROGRESS" ? q.request_id : null,
     to_address: q.to_address,
     to_gstin: q.to_gstin,
     attn_title: q.attn_title,
@@ -299,6 +303,8 @@ const quoteBody = z.object({
   /** One of the two: a client, or a lead whose company is not a client yet. */
   client_id: z.number().int().positive().nullish(),
   lead_id: z.number().int().positive().nullish(),
+  /** A new quotation for a client's request (owner, 2026-12-27). */
+  request_id: z.number().int().positive().nullish(),
   to_address: z.string().trim().max(500).default(""),
   to_gstin: z.string().trim().toUpperCase().max(20).default(""),
   attn_title: z.enum(["Mr.", "Ms."]).default("Mr."),
@@ -375,11 +381,13 @@ export async function createQuotation(req: Request, res: Response) {
     const listed = await withListedAreas(b.items);
     if ("error" in listed) return fail(res, 400, listed.error);
     const { lines, sums } = priced(listed.items);
-    const q = await prisma.$transaction(async (tx) =>
-      tx.quotation.create({
+    const q = await prisma.$transaction(async (tx) => {
+      if (b.request_id) await workableRequest(tx, b.request_id, req.user!, party.client_id);
+      return tx.quotation.create({
         data: {
           quote_no: await nextQuoteNo(tx),
           ...party,
+          request_id: b.request_id ?? null,
           to_address: b.to_address,
           to_gstin: b.to_gstin,
           attn_title: b.attn_title,
@@ -391,8 +399,8 @@ export async function createQuotation(req: Request, res: Response) {
           items: { create: lines },
         },
         include: DETAIL,
-      }),
-    );
+      });
+    });
     res.status(201).json(view(q, user(req)));
   } catch (err) {
     serverError(res, "create", err);
@@ -488,6 +496,7 @@ export async function setStatus(req: Request, res: Response) {
     if (!NEXT[q.status].includes(to)) return fail(res, 409, `A ${q.status.toLowerCase()} quotation cannot be marked ${to.toLowerCase()}.`);
     const now = new Date();
     const out = await prisma.$transaction(async (tx) => {
+      if (to === "SENT" && q.request_id) await addTicketEvent(tx, q.request_id, `Quotation ${numberWithRev(q)} sent`, req.user!.id);
       if (to === "SENT" && q.lead_id) await markProposal(tx, q.lead_id, "QUOTED", `Quotation ${numberWithRev(q)} sent`, req.user!.id);
       return tx.quotation.update({
         where: { id },

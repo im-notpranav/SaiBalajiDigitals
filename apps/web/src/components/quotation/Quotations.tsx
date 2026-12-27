@@ -767,6 +767,7 @@ function MakeOrderDialog({
       const { order } = await createOrder({
         client_name: clientName,
         ...(forLead ? { lead_id: d.lead!.id } : {}),
+        ...(d.request_id ? { request_id: d.request_id } : {}),
         date,
         ...(po.trim() ? { po_number: po.trim() } : {}),
         stores: stores.map((st) => ({

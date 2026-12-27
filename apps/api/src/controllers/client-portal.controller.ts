@@ -32,7 +32,7 @@ function lineStage(i: { started_at: Date | null; production_completed: boolean }
   return "Received";
 }
 
-function orderStage(status: string, stores: { installed_at: Date | null }[]) {
+export function orderStage(status: string, stores: { installed_at: Date | null }[]) {
   if (status !== "Active" && status !== "Pending") return status === "Installed" ? "Installed" : "Completed";
   const done = stores.filter((s) => s.installed_at).length;
   if (stores.length && done === stores.length) return "Installed";

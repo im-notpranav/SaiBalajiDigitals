@@ -562,6 +562,7 @@ export const getOrder = async (req: Request, res: Response) => {
 };
 
 import { LeadRefused, convertLead, leadOrderProblem } from "../utils/leads";
+import { TicketRefused, addTicketEvent, workableRequest } from "../utils/client-tickets";
 import { tellLeadConverted } from "../services/lead-alerts";
 import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, linePosSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
 
@@ -770,6 +771,12 @@ export const createOrder = async (req: Request, res: Response) => {
       wasArchived = await reactivateClient(tx, clientName, order_no, user);
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       if (leadId) leadConverted = await convertLead(tx, leadId, created, user);
+      const requestId = parseResult.data.request_id;
+      if (requestId) {
+        await workableRequest(tx, requestId, user, created.client_id);
+        await tx.order.update({ where: { id: created.id }, data: { request_id: requestId } });
+        await addTicketEvent(tx, requestId, `Order ${created.order_no} opened`, user.id);
+      }
       // s_no ascending matches the order the stores were supplied in, so each store's
       // items line up by index. Items carry both ids; the composite key keeps them from
       // ever disagreeing.
@@ -854,7 +861,7 @@ export const createOrder = async (req: Request, res: Response) => {
     return res.status(201).json(serializeDecimals({ ...order, total_amount, loss_amount }));
 
   } catch (err: any) {
-    if (err instanceof LeadRefused) return res.status(err.status).json({ message: err.message });
+    if (err instanceof LeadRefused || err instanceof TicketRefused) return res.status(err.status).json({ message: err.message });
     if (err instanceof OrderBlockedError) return res.status(403).json(err.body);
     if (err instanceof BorrowConflict) return res.status(409).json({ message: err.message });
     // ORD{YY}9999 reached: say so instead of a bare server error.

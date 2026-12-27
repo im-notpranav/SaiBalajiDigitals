@@ -42,6 +42,8 @@ export interface QuotationInput {
   /** Null for a lead's quotation: its company becomes a client when the order is made. */
   client_id: number | null;
   lead_id?: number | null;
+  /** The client's request it is made for. */
+  request_id?: number | null;
   to_address: string;
   to_gstin: string;
   attn_title: "Mr." | "Ms.";
@@ -51,8 +53,10 @@ export interface QuotationInput {
   items: QuotationLineInput[];
 }
 
-export interface Quotation extends Omit<QuotationInput, "items" | "lead_id"> {
+export interface Quotation extends Omit<QuotationInput, "items" | "lead_id" | "request_id"> {
   id: number;
+  /** Only while that request is being worked on: its order is then linked to it. */
+  request_id: number | null;
   lead: { id: number; lead_no: string; status: string } | null;
   quote_no: string;
   /** 0 until a sent quotation is edited for the client; then Rev 1, Rev 2 (2026-12-16). */

@@ -19,6 +19,8 @@ export const Route = createFileRoute("/_portal")({
 /** Admin pages the Production Manager is sent away from, to their dashboard. */
 const PRODUCTION_MANAGER_BLOCKED = new Set([
   "leads",
+  "client-requests",
+  "complaints",
   "drafts",
   "csm-orders",
   "rate-cards",
@@ -43,7 +45,7 @@ const PRODUCTION_MANAGER_BLOCKED = new Set([
 ]);
 
 /** Admin set-up pages the Operations Head is sent away from (C6), and the order editor. */
-const OPS_HEAD_BLOCKED = new Set(["settings", "import", "master-library", "machines", "whatsapp", "masters", "edit-order"]);
+const OPS_HEAD_BLOCKED = new Set(["settings", "import", "master-library", "machines", "whatsapp", "masters", "edit-order", "complaints"]);
 
 function PortalLayout() {
   const { user, isLoading } = useAuth();

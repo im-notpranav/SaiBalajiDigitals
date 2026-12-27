@@ -92,6 +92,8 @@ const uniqueStoresConfig = { message: "The same store at the same location appea
 export const createOrderSchema = z.object({
   /** The lead this order comes from: it is converted with the order (owner, 2026-12-27). */
   lead_id: z.number().int().positive().optional().nullable(),
+  /** The client's request this order is opened for (owner, 2026-12-27). */
+  request_id: z.number().int().positive().optional().nullable(),
   client_name: z.string().min(1).max(100),
   date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Date cannot be in the future"),
   /** Job-level PO covering the whole order. Per-store POs live on each store. */

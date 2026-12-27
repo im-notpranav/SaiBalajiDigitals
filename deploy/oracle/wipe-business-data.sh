@@ -37,6 +37,7 @@ runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d "$DB_NAME" <<'SQL'
 BEGIN;
 TRUNCATE TABLE
   "LeadEvent", "LeadMessage", "LeadFollowUp", "Lead", "LeadSequence",
+  "ClientTicketEvent", "ClientTicketMessage", "ClientTicketPhoto", "ClientTicket", "ClientTicketSequence",
   "QuotationItem", "Quotation", "QuotationSequence",
   "RecceFileBlob", "RecceFile", "RecceShotBlob", "RecceShot", "RecceWork", "Recce", "RecceSequence",
   "PaymentAttachmentBlob", "PaymentAttachment", "PaymentRequestEvent", "PaymentRequest",

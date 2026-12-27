@@ -216,6 +216,8 @@ function LineInput({ className, ...props }: React.ComponentProps<typeof Input>) 
 
 export interface OrderFormProps {
   defaultValues?: Order;
+  /** A new order's client and first store, filled in to start with. */
+  start?: { client_name: string; store_name: string };
   onSubmit: (data: CreateOrderInput) => Promise<void>;
   isSubmitting?: boolean;
   userRole?: UserRole | string;
@@ -241,8 +243,8 @@ const savedLineChanged = (l: Line, item: any) =>
     Number(l.qty) !== Number(item.qty) ||
     numOf(l.rate) !== Number(item.rate));
 
-export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, addLineSignal = 0 }: OrderFormProps) {
-  const [clientName, setClientName] = useState(defaultValues?.client_name || "");
+export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, addLineSignal = 0 }: OrderFormProps) {
+  const [clientName, setClientName] = useState(defaultValues?.client_name || start?.client_name || "");
   const [poNumber, setPoNumber] = useState(defaultValues?.po_number || "");
   // In request mode a new client waits for approval, so the saved one still decides.
   const linePo = useTakesLinePo(requestMode ? defaultValues?.client_name : clientName);
@@ -253,6 +255,7 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
   const [orderRemark, setOrderRemark] = useState(defaultValues?.order_remark || "");
   const [stores, setStores] = useState<StoreBlock[]>(() => {
     const blocks = storeBlocksOf(defaultValues);
+    if (start && !defaultValues) blocks[0]!.store_name = start.store_name;
     if (!startWithNewLine || lineItemsLocked || !defaultValues) return blocks;
     const last = blocks[blocks.length - 1]!;
     return [...blocks.slice(0, -1), { ...last, lines: [...last.lines, { ...blankLine(), id: NEW_LINE_ID }] }];

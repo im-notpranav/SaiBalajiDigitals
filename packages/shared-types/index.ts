@@ -300,6 +300,8 @@ export interface CreateOrderInput {
   client_name: string;
   /** The lead this order comes from: it is converted when the order is made (2026-12-27). */
   lead_id?: number | null;
+  /** The client's request this order is opened for (2026-12-27). */
+  request_id?: number | null;
   date: string;
   /** Job-level PO covering the whole order. Per-store POs live on each store. */
   po_number?: string | null;

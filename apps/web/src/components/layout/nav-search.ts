@@ -138,6 +138,7 @@ const FEATURES: Feature[] = [
     ["Recce contacts", "?focus=recce-contacts", "social phone address"],
     ["Recce for house clients", "?focus=recce-house"],
     ["Quotation text", "?focus=quotation-text", "terms validity"],
+    ["Client request and complaint limits", "?focus=ticket-limits", "repair service late hours"],
     ["Lead settings", "?focus=lead-settings", "enquiry follow up"],
     ["Financial year archive", "?focus=fy-archive", "backup delete old", SUPER],
   ]),

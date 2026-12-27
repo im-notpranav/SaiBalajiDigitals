@@ -31,6 +31,15 @@ export const SETTINGS = {
         (k) => Number.isInteger((v as any)[k]) && (v as any)[k] >= 1 && (v as any)[k] <= (k.endsWith("_hours") ? 720 : 365),
       ),
   },
+  /**
+   * Hours a client's request may wait to be accepted, and a complaint for its first answer, before
+   * it shows red and is alerted (owner, 2026-12-27). Clock hours, nights and Sundays included.
+   */
+  client_ticket_limits: {
+    default: { request_hours: 24, complaint_hours: 24 } as { request_hours: number; complaint_hours: number },
+    valid: (v: unknown) =>
+      !!v && typeof v === "object" && (["request_hours", "complaint_hours"] as const).every((k) => Number.isInteger((v as any)[k]) && (v as any)[k] >= 1 && (v as any)[k] <= 720),
+  },
   /** Minutes between the location points of a phone on duty or overtime (owner, 2026-12-27). */
   track_minutes: { default: 1 as number, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 60 },
   /** Where leads come from: the "Lead from" list. */

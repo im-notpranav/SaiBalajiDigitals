@@ -21,6 +21,7 @@ import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
 import { ApprovalAlertsCard } from "@/components/approvals/ApprovalAlertsCard";
 import { QuotationTextCard } from "@/components/quotation/Quotations";
+import { TicketLimitsCard } from "@/components/client-requests/OfficeTickets";
 import { LeadSettingsCard } from "@/components/leads/LeadSettingsCard";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
@@ -176,6 +177,7 @@ function SettingsPage() {
         {user?.role === "ADMIN" && <Spot id="recce-house"><RecceHouseAdminCard /></Spot>}
         {user?.role === "ADMIN" && <Spot id="quotation-text"><QuotationTextCard /></Spot>}
         {user?.role === "ADMIN" && <Spot id="lead-settings"><LeadSettingsCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="ticket-limits"><TicketLimitsCard /></Spot>}
         {isSuper && <Spot id="fy-archive"><FyArchiveCard /></Spot>}
       </div>
     </>

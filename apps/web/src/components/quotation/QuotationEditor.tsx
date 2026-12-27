@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fetchLead } from "@/api/leads";
+import { fetchOfficeTicket } from "@/api/clientRequests";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -211,6 +212,7 @@ export function QuotationEditor({
   quotation,
   recceIds,
   leadId,
+  requestId,
   onSaved,
   onCancel,
 }: {
@@ -219,6 +221,8 @@ export function QuotationEditor({
   recceIds?: number[];
   /** A new quotation for this lead: no client is picked, it is in the lead's company name. */
   leadId?: number;
+  /** A new quotation for this client request: its client and store are filled in. */
+  requestId?: number;
   /** Editing on the quotation's page: back to the page after saving or cancelling. */
   onSaved?: (q: Quotation) => void;
   onCancel?: () => void;
@@ -293,6 +297,17 @@ export function QuotationEditor({
     setStores(groupInto([], fromRecces.data.lines, fixArea));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromRecces.data, options.data]);
+
+  const request = useQuery({ queryKey: ["office-ticket", requestId], queryFn: () => fetchOfficeTicket(requestId!), enabled: !quotation && !!requestId });
+  const filledFromRequest = useRef(false);
+  useEffect(() => {
+    if (!request.data || filledFromRequest.current || !options.data) return;
+    filledFromRequest.current = true;
+    pickClient(request.data.client.id);
+    const store = request.data.store_name;
+    if (store && !recceIds?.length) setStores((ss) => ss.map((s, i) => (i === 0 && !s.store_name ? { ...s, store_name: store } : s)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.data, options.data]);
 
   // A lead's quotation: made for the lead, from its Recce, or being edited.
   const forLead = clientId ? null : (quotation?.lead?.id ?? fromRecces.data?.lead_id ?? (recceIds?.length ? null : leadId) ?? null);
@@ -485,6 +500,7 @@ export function QuotationEditor({
     mutationFn: () => {
       const body: QuotationInput = {
         ...(forLead ? { client_id: null, lead_id: forLead } : { client_id: clientId! }),
+        ...(requestId && !quotation ? { request_id: requestId } : {}),
         to_address: address.trim(),
         to_gstin: gstin.trim(),
         attn_title: attnTitle,

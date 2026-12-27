@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ClipboardList, IndianRupee, Loader, ReceiptText } from "lucide-react";
+import { ClipboardList, IndianRupee, Loader, MessageSquareWarning, ReceiptText, Wrench } from "lucide-react";
 import { NoClient, OrderCard, plural } from "@/components/client-portal/ClientOrders";
+import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -29,6 +30,22 @@ function ClientDashboard() {
       <PageHeader
         title={data.client?.name ?? "Dashboard"}
         description="Your orders with Sai Balaji Digitals, and where each one is."
+        actions={
+          data.client && (
+            <>
+              <Button asChild className="rounded-xl">
+                <Link to="/client/requests" search={{ add: "request" } as never}>
+                  <Wrench className="mr-1.5 h-4 w-4" /> New request
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="rounded-xl">
+                <Link to="/client/complaints" search={{ add: "complaint" } as never}>
+                  <MessageSquareWarning className="mr-1.5 h-4 w-4" /> Raise a complaint
+                </Link>
+              </Button>
+            </>
+          )
+        }
       />
       {!data.client ? (
         <NoClient />

@@ -255,6 +255,10 @@ model User {
   leadFollowUps            LeadFollowUp[]
   leadMessages             LeadMessage[]
   leadEvents               LeadEvent[]
+  ticketsMade              ClientTicket[]        @relation("TicketCreator")
+  ticketsGiven             ClientTicket[]        @relation("TicketCsm")
+  ticketMessages           ClientTicketMessage[]
+  ticketEvents             ClientTicketEvent[]
   chatsOwned               ChatRoom[]            @relation("ChatOwner")
   chatsDecided             ChatRoom[]            @relation("ChatDecider")
   chatSeats                ChatMember[]
@@ -332,6 +336,11 @@ model OrderSequence {
 /// it; nothing about a particular store or a particular invoice lives here any more.
 model Order {
   leads                Lead[]
+  /// Client requests and complaints about this order (2026-12-27).
+  tickets              ClientTicket[]        @relation("TicketAbout")
+  /// The client's request this order was opened for.
+  request_id           Int?
+  request              ClientTicket?         @relation("TicketOrders", fields: [request_id], references: [id], onDelete: SetNull)
   client_id Int?
   linkedClient Client? @relation(fields: [client_id], references: [id], onDelete: Restrict)
   advance_limit        Decimal               @default(0) @db.Decimal(10, 2)
@@ -867,6 +876,7 @@ model EmailRecipient {
 /// Master Library: only the admin adds names. CSMs pick from the active ones.
 model Client {
   linkedOrders Order[]
+  tickets ClientTicket[]
   backup_finance Boolean @default(false)
   backup_conversion Boolean @default(false)
   id                  Int         @id @default(autoincrement())
@@ -2238,6 +2248,9 @@ model Recce {
   /// empty until the lead's order is made.
   lead_id       Int?
   lead          Lead?       @relation(fields: [lead_id], references: [id], onDelete: SetNull)
+  /// Given out for a client's request (2026-12-27).
+  request_id    Int?
+  request       ClientTicket? @relation(fields: [request_id], references: [id], onDelete: SetNull)
   /// Copied from the client at the time, so the report keeps its name if the master changes.
   client_name   String      @default("")
   store_name    String      @default("")
@@ -2418,6 +2431,9 @@ model Quotation {
   client      Client?         @relation(fields: [client_id], references: [id], onDelete: Restrict)
   lead_id     Int?
   lead        Lead?           @relation(fields: [lead_id], references: [id], onDelete: SetNull)
+  /// Made for a client's request (2026-12-27).
+  request_id  Int?
+  request     ClientTicket?   @relation(fields: [request_id], references: [id], onDelete: SetNull)
   /// The client's whole name, as on the quotation (kept if the client is renamed later).
   client_name String
   /// Billing address and GSTIN, filled from the client and editable on this quotation.
@@ -2600,4 +2616,133 @@ model LeadEvent {
   created_at DateTime @default(now())
 
   @@index([lead_id, created_at])
+}
+
+enum ClientTicketKind {
+  REPAIR
+  NEW_SIGNAGE
+  BRANDING
+  /// Seen on our side by the Super Admin only.
+  COMPLAINT
+}
+
+enum ComplaintType {
+  QUALITY
+  DELAY
+  STAFF
+  BILLING
+  OTHER
+}
+
+enum ClientTicketStatus {
+  /// Waiting for the CSM to accept it, or for the Super Admin's first answer to a complaint.
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  /// By the Admin only.
+  DECLINED
+  /// Taken back by the client before it was accepted.
+  CANCELLED
+}
+
+/// REQ0001 for requests and CMP0001 for complaints: one series each.
+model ClientTicketSequence {
+  prefix      String @id
+  last_number Int    @default(0)
+}
+
+/// What a client asks for, or complains about, from their own login (owner, 2026-12-27). Who sees
+/// which is decided in utils/client-tickets.ts. No audit trigger here on purpose: every Admin reads
+/// the audit log, and a complaint is for the Super Admin alone.
+model ClientTicket {
+  id                 Int                   @id @default(autoincrement())
+  ticket_no          String                @unique
+  kind               ClientTicketKind
+  /// Complaints only.
+  complaint_type     ComplaintType?
+  status             ClientTicketStatus    @default(OPEN)
+  client_id          Int
+  client             Client                @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  created_by         Int
+  creator            User                  @relation("TicketCreator", fields: [created_by], references: [id], onDelete: Restrict)
+  /// The order it is about, when the client named one.
+  about_order_id     Int?
+  aboutOrder         Order?                @relation("TicketAbout", fields: [about_order_id], references: [id], onDelete: SetNull)
+  store_name         String?
+  address            String?
+  contact_name       String?
+  contact_phone      String?
+  description        String
+  /// A repair, once accepted: true when the client pays for it.
+  chargeable         Boolean?
+  /// The CSM the Admin gave it to, for a client that has none of its own.
+  csm_user_id        Int?
+  csm                User?                 @relation("TicketCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
+  /// When it was sent, or last reopened: the time limit counts from here.
+  waiting_since      DateTime              @default(now())
+  accepted_at        DateTime?
+  late_alerted_at    DateTime?
+  /// The CSM's ask that the Admin decline it; empty again once the Admin says no.
+  decline_asked_at   DateTime?
+  decline_ask_reason String?
+  /// Resolved, declined or cancelled, with what the client was told.
+  closed_at          DateTime?
+  close_note         String?
+  created_at         DateTime              @default(now())
+  updated_at         DateTime              @updatedAt
+  photos             ClientTicketPhoto[]
+  messages           ClientTicketMessage[]
+  events             ClientTicketEvent[]
+  recces             Recce[]
+  quotations         Quotation[]
+  orders             Order[]               @relation("TicketOrders")
+
+  @@index([client_id])
+  @@index([kind, status])
+  @@index([csm_user_id])
+  @@index([about_order_id])
+}
+
+model ClientTicketPhoto {
+  id          Int          @id @default(autoincrement())
+  ticket_id   Int
+  ticket      ClientTicket @relation(fields: [ticket_id], references: [id], onDelete: Cascade)
+  /// "r2" with its key, or "db" with the bytes in data when no file store is set up.
+  storage     String
+  storage_key String?
+  data        Bytes?
+  size_bytes  Int
+  created_at  DateTime     @default(now())
+
+  @@index([ticket_id])
+}
+
+/// The talk between the client and our side.
+model ClientTicketMessage {
+  id          Int          @id @default(autoincrement())
+  ticket_id   Int
+  ticket      ClientTicket @relation(fields: [ticket_id], references: [id], onDelete: Cascade)
+  author_id   Int?
+  author      User?        @relation(fields: [author_id], references: [id], onDelete: SetNull)
+  author_name String
+  from_client Boolean
+  body        String
+  created_at  DateTime     @default(now())
+
+  @@index([ticket_id, created_at])
+}
+
+/// What happened to it, in order.
+model ClientTicketEvent {
+  id         Int          @id @default(autoincrement())
+  ticket_id  Int
+  ticket     ClientTicket @relation(fields: [ticket_id], references: [id], onDelete: Cascade)
+  text       String
+  /// False for our own steps, which the client is not shown.
+  for_client Boolean      @default(true)
+  actor_id   Int?
+  actor      User?        @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  created_at DateTime     @default(now())
+
+  @@index([ticket_id, created_at])
 }

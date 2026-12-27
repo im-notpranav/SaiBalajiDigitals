@@ -764,6 +764,7 @@ export const mergeEntries = async (req: Request, res: Response) => {
         await tx.recce.updateMany(theirs);
         await tx.user.updateMany(theirs);
         await tx.clientAccessRequest.updateMany(theirs);
+        await tx.clientTicket.updateMany(theirs);
         await tx.client.deleteMany({ where: { id: { in: mergeIds } } });
         // A code on a merged spelling is not lost when the kept one has none.
         const code = keep.code ? null : gone.find((g) => g.code)?.code;

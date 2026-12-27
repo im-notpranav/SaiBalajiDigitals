@@ -368,7 +368,8 @@ function useStep(l: Lead, run: () => Promise<Lead>, done: string | null, after: 
   });
 }
 
-function StepDialog({
+/** One step in a small form. Client requests use it too. */
+export function StepDialog({
   title,
   description,
   action,

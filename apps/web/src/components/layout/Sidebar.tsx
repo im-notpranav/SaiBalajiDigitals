@@ -66,6 +66,8 @@ import {
   Fuel,
   CheckCircle2,
   Building2,
+  MessageSquareWarning,
+  Wrench,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
@@ -79,6 +81,7 @@ import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
 import { useUnreadChats } from "@/api/chat";
+import { fetchTicketCounts } from "@/api/clientRequests";
 import { searchRecords } from "@/api/search";
 import { useShortClient } from "@/components/common/ClientName";
 import { matchFeatures, recordMatches, type NavMatch } from "./nav-search";
@@ -108,6 +111,9 @@ const DASHBOARD: NavItem[] = [
 
 const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) => ({ ...i, group }));
 
+/** Clients' complaints: in the menu of the Super Admin alone (owner, 2026-12-27). */
+const COMPLAINTS = "/admin/complaints";
+
 /** The same order as the CSM's menu: orders, lump-sum, recce, quotations, then the rest. */
 const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
@@ -120,6 +126,8 @@ const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
   { to: "/admin/drafts", label: "Drafts", icon: FileClock },
   { to: "/admin/leads", label: "Leads", icon: Contact },
+  { to: "/admin/client-requests", label: "Client Requests", icon: Wrench },
+  { to: COMPLAINTS, label: "Client Complaints", icon: MessageSquareWarning },
   { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
 ]);
 
@@ -242,6 +250,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/employee/drafts", label: "Drafts", icon: FileClock },
     { to: "/employee/leads", label: "Leads", icon: Contact },
+    { to: "/employee/client-requests", label: "Client Requests", icon: Wrench },
     { to: "/employee/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/employee/clients", label: "My Clients", icon: Building2 },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
@@ -342,6 +351,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/client/in-progress", label: "In Progress", icon: Loader },
     { to: "/client/billing", label: "Billing", icon: ReceiptText },
     { to: "/client/payments", label: "Payments", icon: IndianRupee },
+    { to: "/client/requests", label: "Requests", icon: Wrench },
+    { to: "/client/complaints", label: "Complaints", icon: MessageSquareWarning },
     { to: "/client/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
@@ -431,7 +442,7 @@ const roleLabels: Record<UserRole, string> = {
 };
 
 /** A role's modules as shortcuts for its dashboard: every page but the dashboard itself. */
-export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => !i.to.endsWith("/dashboard"));
+export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => i.to !== COMPLAINTS && !i.to.endsWith("/dashboard"));
 
 /** For anyone who may approve requests (owner, 2026-12-27). */
 const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "My Approvals", icon: UserCheck };
@@ -444,9 +455,10 @@ const sharedPages = (role: UserRole) => (role === "CLIENT" ? [] : role === "ADMI
 /** The nav items this user actually gets. */
 function useNavItems(role: UserRole) {
   const { data: mine } = useMyApprovals(role);
+  const isSuper = !!useAuth().user?.is_super_admin;
   const approver = !!mine?.kinds.length;
   return useMemo(() => {
-    const own = NAV[role];
+    const own = NAV[role].filter((i) => i.to !== COMPLAINTS || isSuper);
     const bell = own.findIndex((i) => i.to.endsWith("/notifications"));
     const items = [...own.slice(0, bell), ...sharedPages(role), ...own.slice(bell)];
     if (!approver) return items;
@@ -454,7 +466,7 @@ function useNavItems(role: UserRole) {
     // the order of their own pages stays as it was.
     const at = role === "OPERATIONS_HEAD" ? 1 : items.findIndex((i) => i.to.endsWith("/notifications"));
     return at < 0 ? [...items, MY_APPROVALS] : [...items.slice(0, at), MY_APPROVALS, ...items.slice(at)];
-  }, [role, approver]);
+  }, [role, approver, isSuper]);
 }
 
 /**
@@ -584,6 +596,12 @@ function SidebarBody({
     enabled: role === "ADMIN",
     refetchInterval: 60_000,
   });
+  const { data: tickets } = useQuery({
+    queryKey: ["ticket-counts"],
+    queryFn: fetchTicketCounts,
+    enabled: role === "CSM" || role === "ADMIN",
+    refetchInterval: 60_000,
+  });
   // The Production Manager's counts beside their pages (owner, 2026-12-26), today's for the pasters.
   const isPm = role === "OPERATION_MANAGER";
   const today = todayIST();
@@ -609,6 +627,9 @@ function SidebarBody({
   const waitingFor: Record<string, number> = {
     "/chat": unreadChats,
     "/my-approvals": mine?.total ?? 0,
+    "/employee/client-requests": tickets?.requests ?? 0,
+    "/admin/client-requests": tickets?.requests ?? 0,
+    [COMPLAINTS]: tickets?.complaints ?? 0,
     "/admin/overdue-tasks": overdue?.count ?? 0,
     "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
     "/admin/order-blocks": blockCount?.pending ?? 0,

@@ -113,6 +113,11 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = role === "TELECALLER" ? "/telecaller/leads" : role === "CSM" ? "/employee/leads" : isAdminView ? "/admin/leads" : null;
     if (page) return id(a) ? `${page}/${a}` : page;
   }
+  // Client requests and complaints (owner, 2026-12-27): the client's own page, or our side's.
+  if (kind === "request" || kind === "complaint") {
+    const page = role === "CLIENT" ? `/client/${kind}s` : kind === "complaint" ? (role === "ADMIN" ? "/admin/complaints" : null) : role === "CSM" ? "/employee/client-requests" : isAdminView ? "/admin/client-requests" : null;
+    if (page) return id(a) ? `${page}/${a}` : page;
+  }
   // Staff chat (owner, 2026-12-27): one page for every role; a group waiting is the Admin's.
   if (kind === "chat-groups" && role === "ADMIN") return "/admin/approvals?tab=chat_groups";
   if ((kind === "chat" || kind === "chat-groups") && role !== "CLIENT") return id(a) ? `/chat?room=${a}` : "/chat";
@@ -255,6 +260,8 @@ export function notificationLinkLabel(
   if (kind === "order") return "View order →";
   if (kind === "pr") return "Open request →";
   if (kind === "lead") return "Open lead →";
+  if (kind === "request") return "Open request →";
+  if (kind === "complaint") return "Open complaint →";
   if (kind === "payments") return "Open payment requests →";
   if (kind === "job" || kind === "jobs" || kind === "custom-jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";
