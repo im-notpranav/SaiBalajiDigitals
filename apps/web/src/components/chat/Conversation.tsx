@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type TouchEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,6 +22,7 @@ import {
   Info,
   Loader2,
   Pin,
+  Reply,
   Search,
   Timer,
 } from "lucide-react";
@@ -142,6 +144,59 @@ function Quote({
   );
 }
 
+/** How far a message is slid, in pixels, before letting go answers it, and how far it goes at most. */
+const SWIPE_REPLY = 56;
+const SWIPE_MAX = 80;
+
+/** Sliding a message to the right answers it, as in WhatsApp. Moved by hand, so the chat is not drawn again. */
+function useSwipe(onSwipe?: () => void) {
+  const row = useRef<HTMLDivElement>(null);
+  const icon = useRef<HTMLSpanElement>(null);
+  const from = useRef<{ x: number; y: number; by: number; sliding: boolean } | null>(null);
+  const show = (by: number, back = false) => {
+    if (row.current) {
+      row.current.style.transition = back ? "transform 150ms ease-out" : "none";
+      row.current.style.transform = by ? `translateX(${by}px)` : "";
+    }
+    if (icon.current) icon.current.style.opacity = String(Math.min(by / SWIPE_REPLY, 1));
+  };
+  const end = (answer: boolean) => {
+    const at = from.current;
+    from.current = null;
+    if (!at?.sliding) return;
+    show(0, true);
+    if (answer && at.by >= SWIPE_REPLY) onSwipe?.();
+  };
+  const handlers = onSwipe && {
+    onTouchStart: (e: TouchEvent) => {
+      if (e.touches.length > 1) return end(false);
+      const { clientX: x, clientY: y } = e.touches[0];
+      // The edge of the screen belongs to the phone's own Back gesture.
+      from.current = x < 24 ? null : { x, y, by: 0, sliding: false };
+    },
+    onTouchMove: (e: TouchEvent) => {
+      const at = from.current;
+      if (!at) return;
+      const x = e.touches[0].clientX - at.x;
+      const y = Math.abs(e.touches[0].clientY - at.y);
+      if (!at.sliding) {
+        if (Math.max(Math.abs(x), y) < 10) return;
+        // Up, down or to the left is not a reply.
+        if (x < y * 1.5) return void (from.current = null);
+        at.sliding = true;
+      }
+      const by = Math.min(Math.max(x - 10, 0), SWIPE_MAX);
+      // A short buzz where letting go will answer. iPhones have none.
+      if (by >= SWIPE_REPLY && at.by < SWIPE_REPLY) navigator.vibrate?.(10);
+      at.by = by;
+      show(by);
+    },
+    onTouchEnd: () => end(true),
+    onTouchCancel: () => end(false),
+  };
+  return { row, icon, handlers };
+}
+
 function Bubble({
   mine,
   sender,
@@ -150,6 +205,7 @@ function Bubble({
   tagged,
   flash,
   onMenu,
+  onSwipe,
   below,
   children,
 }: {
@@ -162,19 +218,35 @@ function Bubble({
   /** Just scrolled to. */
   flash?: boolean;
   onMenu?: (x: number, y: number) => void;
+  /** Slid to the right. */
+  onSwipe?: () => void;
   /** The reactions. */
   below?: ReactNode;
   children: ReactNode;
 }) {
+  const swipe = useSwipe(onSwipe);
   return (
     <div
+      {...swipe.handlers}
       className={cn(
-        "flex flex-col",
+        "relative flex flex-col",
+        // Sideways is ours; up and down stays the browser's.
+        onSwipe && "[touch-action:pan-y_pinch-zoom]",
         mine ? "items-end" : "items-start",
         first ? "mt-2.5" : "mt-0.5",
       )}
     >
+      {onSwipe && (
+        <span
+          ref={swipe.icon}
+          aria-hidden
+          className="pointer-events-none absolute left-0 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-primary/15 text-primary opacity-0"
+        >
+          <Reply className="h-4 w-4" />
+        </span>
+      )}
       <div
+        ref={swipe.row}
         className={cn(
           "group flex w-full items-center gap-0.5",
           mine ? "flex-row-reverse" : "flex-row",
@@ -292,12 +364,16 @@ export function Conversation({
   } | null>(null);
   const [reply, setReplyNow] = useState<ChatQuote | null>(() => replies.get(id) ?? null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
-  const setReply = (q: ChatQuote | null) => {
-    if (q) replies.set(id, q);
-    else replies.delete(id);
-    setReplyNow(q);
-    setEditing(null);
-  };
+  const setReply = useCallback(
+    (q: ChatQuote | null) => {
+      if (q) replies.set(id, q);
+      else replies.delete(id);
+      setReplyNow(q);
+      setEditing(null);
+    },
+    [id],
+  );
+  const answer = useCallback((m: ChatMessage) => setReply(quoteOf(m, null)), [setReply]);
   const { data: room } = useQuery({
     queryKey: chatKeys.room(id),
     queryFn: () => fetchChatRoom(id),
@@ -696,7 +772,7 @@ export function Conversation({
               onKeyDown={() => (moved.current = true)}
               tabIndex={0}
               // `relative` holds the hidden words for screen readers, which would stretch the page.
-              className="relative h-full overflow-y-auto overscroll-contain bg-muted/30 px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
+              className="relative h-full overflow-y-auto overflow-x-hidden overscroll-contain bg-muted/30 px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
             >
               {/* Few messages sit at the bottom, by the box they were written in. */}
               <div className="flex min-h-full flex-col justify-end">
@@ -718,6 +794,7 @@ export function Conversation({
                     tick={tickOf(m)}
                     flash={m.id === flash}
                     onMenu={openMenu}
+                    onReply={answer}
                     onJump={jumpTo}
                     onReact={react}
                   />
@@ -813,7 +890,7 @@ export function Conversation({
         others={others}
         onClose={() => setMenu(null)}
         onReact={react}
-        onReply={(m) => setReply(quoteOf(m, null))}
+        onReply={answer}
         onPrivate={(m) => onPrivate(m.sender_id!, quoteOf(m, name))}
         onEdit={(m) => {
           setReply(null);
@@ -846,6 +923,7 @@ const Row = memo(function Row({
   tick,
   flash,
   onMenu,
+  onReply,
   onJump,
   onReact,
 }: {
@@ -859,6 +937,7 @@ const Row = memo(function Row({
   tick?: Tick;
   flash: boolean;
   onMenu: (m: ChatMessage, x: number, y: number) => void;
+  onReply: (m: ChatMessage) => void;
   onJump: (id: number) => void;
   onReact: (m: ChatMessage, emoji: string) => void;
 }) {
@@ -885,6 +964,7 @@ const Row = memo(function Row({
             tagged={m.tags_me}
             flash={flash}
             onMenu={m.deleted ? undefined : (x, y) => onMenu(m, x, y)}
+            onSwipe={m.deleted ? undefined : () => onReply(m)}
             foot={
               <>
                 {m.edited && !m.deleted && "edited "}
