@@ -32,7 +32,7 @@ export interface Details {
   backup_conversion: boolean;
   /** Clients, admin dialog only: days after the billing date a bill falls due (D15), as text. */
   credit_days: string;
-  /** Clients, admin dialog only: a Sai Balaji Digitals company (every CSM manages its rate card). */
+  /** Clients, admin dialog only: a Sai Balaji Digitals company (the admin keeps its rate card). */
   is_house: boolean;
   is_cash: boolean;
   line_po: boolean;
@@ -265,7 +265,7 @@ export function DetailFields({
             <div className="grid gap-0.5">
               <Label htmlFor={`${idPrefix}-house`}>Sai Balaji Digitals company</Label>
               <p className="text-xs text-muted-foreground">
-                Every CSM may manage its rate card. Leave it off for an outside client: with no CSM, its rate card stays the admin&rsquo;s.
+                Any CSM may open its orders while it has no CSM. Its rate card stays the admin&rsquo;s. Leave it off for an outside client.
               </p>
             </div>
           </div>

@@ -406,7 +406,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       ) : isNamedCsm(e.csm_name) ? (
                         <span className="text-warning" title="This name from the client sheet matches no active CSM, so any CSM can open orders.">{e.csm_name}?</span>
                       ) : e.is_house ? (
-                        <span className="text-muted-foreground" title="A Sai Balaji Digitals company: every CSM may open its orders and manage its rate card.">Any CSM (house)</span>
+                        <span className="text-muted-foreground" title="A Sai Balaji Digitals company: every CSM may open its orders, and the admin keeps its rate card.">Any CSM (house)</span>
                       ) : (
                         <span className="text-warning" title="No CSM: any CSM may open its orders, but its rate card stays the admin's until a CSM is assigned.">Needs a CSM</span>
                       )}

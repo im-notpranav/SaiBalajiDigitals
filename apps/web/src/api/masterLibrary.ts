@@ -38,7 +38,7 @@ export interface MasterEntry {
   short_name?: string | null;
   address?: string | null;
   gstin?: string | null;
-  /** A Sai Balaji Digitals company: every CSM manages its rate card. */
+  /** A Sai Balaji Digitals company: no CSM of its own, and the admin keeps its rate card. */
   is_house?: boolean;
   /** A cash customer: billed on the CASH series when installed. */
   is_cash?: boolean;

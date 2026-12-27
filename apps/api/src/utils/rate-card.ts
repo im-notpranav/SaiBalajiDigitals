@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { recomputeOrderStatus } from "./order-derive";
 import { byStandard, noticeCardWaiting, rateGate, waitingCount } from "./rate-card-approval";
+import { clientsOpenTo } from "./client-owner";
 
 /**
  * Rate cards: the agreed rate for one client and one line item, from a date. The order form
@@ -60,15 +61,26 @@ interface Actor {
 }
 
 /**
- * The clients whose rate card a user may see, download, upload and change (2026-12-14): the
- * admin every active client; a CSM the clients they own or back up, plus the Sai Balaji
- * Digitals house companies. A client with no CSM that is not a house company stays the
- * admin's until one is assigned.
+ * The clients whose rate card a user may see, download, upload and change: the admin every
+ * active client; a CSM only the clients they own or back up (owner, 2026-12-27). A client with
+ * no CSM, the Sai Balaji Digitals house companies included, stays the admin's.
  */
 export function rateCardClientWhere(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
   // Their archived clients too: a new order makes them active again (owner, 2026-12-25).
-  return { OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }, { is_active: true, is_house: true }] };
+  return { OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }] };
+}
+
+/**
+ * True when this user may read the client's rates to price an order (2026-12-27): the admin
+ * always; a CSM for a client they may open an order for now (theirs, one with no CSM, or one
+ * lent to them), or while editing an order of their own for that client.
+ */
+export async function mayPriceFrom(user: { id: number; role: string }, clientName: string, orderId?: number) {
+  if (user.role === "ADMIN") return true;
+  const name = { equals: clientName, mode: "insensitive" as const };
+  if (await prisma.client.count({ where: { name, ...clientsOpenTo(user.id, true) } })) return true;
+  return !!orderId && (await prisma.order.count({ where: { id: orderId, created_by: user.id, client_name: name } })) > 0;
 }
 
 /** True when this user manages the client's rate card (see rateCardClientWhere). */

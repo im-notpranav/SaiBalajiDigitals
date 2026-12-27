@@ -1,25 +1,22 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
-import { NoMatch, useTableTools } from "@/components/common/TableTools";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
 import {
   Check,
   ChevronsUpDown,
   Download,
   FileSpreadsheet,
   Loader2,
-  Pencil,
   Plus,
   Tags,
-  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { EmptyState, ErrorState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,13 +29,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Command,
@@ -53,6 +52,13 @@ import { FixThis } from "@/components/uploads/FixThis";
 import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
 import type { FullUploadFix } from "@/api/uploadFixes";
 import { MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
+import {
+  CardHeading,
+  ClientRail,
+  RateTable,
+  RateTableSkeleton,
+  istToday as today,
+} from "@/components/rates/RateCardBrowser";
 import {
   LiveChanges,
   WaitingCards,
@@ -72,19 +78,11 @@ import {
   type RateCard,
   type RateImportResult,
 } from "@/api/rateCards";
-import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type View = "current" | "waiting" | "changes" | "history";
-const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-const STATUS_STYLE: Record<string, string> = {
-  PENDING: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  ACTIVE: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  REJECTED: "bg-destructive/10 text-destructive",
-  REPLACED: "bg-muted text-muted-foreground",
-};
 
 /**
  * Rate cards: one rate per client and line item, from a date. The admin adds, edits, uploads
@@ -94,6 +92,9 @@ const STATUS_STYLE: Record<string, string> = {
  * 2026-12-20 (owner): the admin approves a client's card once, as one item ("Waiting": one
  * client at a time, approve buttons pinned). After that a CSM's changes go live at once and
  * show under "CSM changes", with an Undo on each.
+ *
+ * 2026-12-27 (owner): a CSM sees only the clients they own or back up. The clients stand down
+ * the left with their rate counts, and one client's card reads as a card (RateCardBrowser).
  */
 export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
   const short = useShortClient();
@@ -134,46 +135,39 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         : all,
     [all, view],
   );
-  const statusOf = (r: RateCard) =>
-    r.status === "ACTIVE"
-      ? r.in_force
-        ? "in force"
-        : r.effective_from > today()
-          ? "upcoming"
-          : "older"
-      : r.status === "PENDING"
-        ? "waiting"
-        : r.status.toLowerCase();
-  const t = useTableTools(
-    rows,
-    {
-      Client: (r) => r.client.name,
-      "Line item": (r) => r.media.name,
-      Rate: { number: (r) => r.rate, unit: "₹" },
-      From: { date: (r) => r.effective_from },
-      Status: statusOf,
-      By: (r) => r.creator?.name ?? "",
-    },
-    { more: (r) => `${r.client.code ?? ""} ${r.rate} ${r.note ?? ""}`, placeholder: "Search client, line item or rate" },
+  const clientList = useRateClients(mode !== "view");
+  const clients = [...(clientList.data?.clients ?? [])].sort((a, b) =>
+    short(a.name).localeCompare(short(b.name), "en", { sensitivity: "base", numeric: true }),
   );
-  /** What a click on a rate opens: the waiting card, or the admin's edit window. */
-  const openRate = (r: RateCard) =>
-    mode === "view"
-      ? null
-      : r.status === "PENDING"
-        ? () => {
-            setClient(r.client.name);
-            setView("waiting");
-          }
-        : isAdmin && r.status === "ACTIVE"
-          ? () => setEditing(r)
-          : null;
+  const picked = clients.find((c) => c.name.toLowerCase() === client.trim().toLowerCase());
+  /** A link can name a client this CSM does not look after. */
+  const notTheirs = !!client.trim() && !!clientList.data && !picked;
+  const { data: standardList } = useQuery({
+    queryKey: ["rate-standards"],
+    queryFn: fetchRateStandards,
+    staleTime: 60_000,
+    enabled: mode !== "view",
+  });
+  const standards = useMemo(
+    () =>
+      new Map(
+        (standardList?.items ?? []).flatMap((i) =>
+          i.standard != null ? [[i.media.toLowerCase(), i.standard] as const] : [],
+        ),
+      ),
+    [standardList],
+  );
+  const inForce = useMemo(() => all.filter((r) => r.in_force), [all]);
+  const belowStandard = inForce.filter((r) => r.rate < (standards.get(r.media.name.toLowerCase()) ?? 0)).length;
+  const browsing = view === "current" || view === "history";
+  const [removing, setRemoving] = useState<RateCard | null>(null);
   // One per client card waiting (2026-12-20).
   const waiting = useWaitingCards(mode !== "view");
   const waitingCount = waiting.data?.cards.length ?? 0;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["rate-cards"] });
+    qc.invalidateQueries({ queryKey: ["rate-card-clients"] });
     qc.invalidateQueries({ queryKey: ["rate-card-lookup"] });
     qc.invalidateQueries({ queryKey: ["rate-card-count"] });
     qc.invalidateQueries({ queryKey: waitingCardsKey });
@@ -193,9 +187,9 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         title="Rate Cards"
         description={
           isAdmin
-            ? "The agreed rate per client and line item. Order lines take the rate in force on the order date."
+            ? "Order lines take the rate in force on the order date."
             : mode === "csm"
-              ? "The agreed rate per line item for the clients you manage. A rate at or above the standard is live at once; a lower one waits for the admin."
+              ? "The agreed rates of your own clients. A rate below the standard waits for the admin."
               : "The agreed rate per client and line item."
         }
         crumbs={[{ label: isAdmin ? "Money" : "Orders" }, { label: "Rate Cards" }]}
@@ -215,7 +209,12 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
               }
             >
               <Download className="mr-1.5 h-4 w-4" />{" "}
-              {client.trim() ? "Download client" : isAdmin ? "Download all" : "Download my clients"}
+              <span>
+                Download
+                <span className="sr-only sm:not-sr-only">
+                  {client.trim() ? " client" : isAdmin ? " all" : " my clients"}
+                </span>
+              </span>
             </Button>
             {mode !== "view" && (
               <Button variant="outline" onClick={() => setUploading(true)}>
@@ -226,61 +225,39 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="w-full max-w-sm space-y-1">
-          <Label htmlFor="rc-client" className="text-xs text-muted-foreground">
-            Client
-          </Label>
-          <div className="flex gap-2">
-            <RateClientPicker
-              id="rc-client"
-              value={client}
-              onChange={setClient}
-              className="h-9 flex-1"
-              placeholder="All my clients"
-            />
-            {client && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9"
-                onClick={() => setClient("")}
-                aria-label="Show every client"
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-        </div>
-        <div
-          className="inline-flex rounded-lg bg-muted p-1 text-sm"
-          role="tablist"
-          aria-label="Which rates"
-        >
-          {(
-            [
-              ["current", "In force"],
-              ...(mode !== "view"
-                ? ([["waiting", `Waiting${waitingCount ? ` (${waitingCount})` : ""}`]] as const)
-                : []),
-              ...(isAdmin ? ([["changes", "CSM changes"]] as const) : []),
-              ["history", "All history"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-              className={cn(
-                "rounded-md px-3 py-1.5 font-medium",
-                view === v ? "bg-background shadow-sm" : "text-muted-foreground",
-              )}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <ViewTabs
+          label="Which rates"
+          value={view}
+          onChange={setView}
+          counts={{ waiting: waitingCount || undefined }}
+          views={[
+            { key: "current", label: "In force" },
+            ...(mode !== "view" ? [{ key: "waiting" as const, label: "Waiting" }] : []),
+            ...(isAdmin ? [{ key: "changes" as const, label: "CSM changes" }] : []),
+            { key: "history", label: "All history" },
+          ]}
+        />
+        {/* Wide screens pick the client from the list beside the card instead. */}
+        <div className={cn("flex w-full gap-2 sm:w-72", browsing && "xl:hidden")}>
+          <RateClientPicker
+            id="rc-client"
+            value={client}
+            onChange={setClient}
+            className="h-10 min-w-0 flex-1"
+            placeholder={isAdmin ? "All clients" : "All my clients"}
+          />
+          {client && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              onClick={() => setClient("")}
+              aria-label="Show every client"
             >
-              {label}
-            </button>
-          ))}
+              <X className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -288,127 +265,115 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
         <WaitingCards isAdmin={isAdmin} client={client} onPick={setClient} onDone={refresh} />
       ) : view === "changes" ? (
         <LiveChanges client={client} onDone={refresh} />
-      ) : isLoading ? (
-        <LoadingState />
-      ) : error ? (
-        <ErrorState error={error} onRetry={() => refetch()} />
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={Tags}
-          title="No rates yet"
-          description={
-            client ? `No rates for ${client} here.` : "Add a rate, or upload the rate card sheet."
-          }
-        />
       ) : (
-        <div className="surface-panel overflow-x-auto">
-          <div className="border-b p-3">{t.bar}</div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Client{t.filter("Client")}</TableHead>
-                <TableHead>Line item{t.filter("Line item")}</TableHead>
-                <TableHead className="text-right">Rate (₹/sft){t.filter("Rate")}</TableHead>
-                <TableHead>From{t.filter("From")}</TableHead>
-                <TableHead>Status{t.filter("Status")}</TableHead>
-                <TableHead>By{t.filter("By")}</TableHead>
-                {mode !== "view" && <TableHead className="text-right">Actions</TableHead>}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {t.rows.length === 0 && <NoMatch cols={7} />}
-              {t.rows.map((r) => (
-                <TableRow key={r.id} {...rowOpen(openRate(r))}>
-                  <TableCell className="font-medium">
-                    <ClientName name={r.client.name} />
-                    {r.client.code && (
-                      <span className="ml-1 text-xs text-muted-foreground">{r.client.code}</span>
-                    )}
-                  </TableCell>
-                  <TableCell>{r.media.name}</TableCell>
-                  <TableCell className="text-right font-semibold tabular-nums">
-                    {inr(r.rate)}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {format(new Date(r.effective_from), "dd MMM yyyy")}
-                  </TableCell>
-                  <TableCell>
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase",
-                        STATUS_STYLE[r.status],
-                      )}
-                    >
-                      {statusOf(r)}
-                    </span>
-                    {r.decision_note && (
-                      <div
-                        className="mt-0.5 max-w-[220px] truncate text-[11px] text-muted-foreground"
-                        title={r.decision_note}
-                      >
-                        {r.decision_note}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {r.creator?.name ?? "—"}
-                    {r.note && (
-                      <div className="max-w-[200px] truncate" title={r.note}>
-                        {r.note}
-                      </div>
-                    )}
-                  </TableCell>
-                  {mode !== "view" && (
-                    <TableCell className="text-right">
-                      {r.status === "PENDING" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7"
-                          onClick={() => {
-                            setClient(r.client.name);
-                            setView("waiting");
-                          }}
-                        >
-                          {isAdmin ? "Review card" : "See card"}
-                        </Button>
-                      ) : isAdmin && r.status === "ACTIVE" ? (
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7"
-                            onClick={() => setEditing(r)}
-                            aria-label={`Edit ${r.media.name} rate`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-destructive"
-                            aria-label={`Remove ${r.media.name} rate`}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Remove ${r.media.name} at ${short(r.client.name)} (${inr(r.rate)})? Lines already priced keep their rate.`,
-                                )
-                              )
-                                remove.mutate(r.id);
-                            }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      ) : null}
-                    </TableCell>
+        <div className="grid items-start gap-4 xl:grid-cols-[17rem_minmax(0,1fr)]">
+          <ClientRail
+            clients={clients}
+            loading={clientList.isLoading}
+            value={client}
+            onPick={setClient}
+            showCsm={isAdmin}
+          />
+          {error ? (
+            <ErrorState error={error} onRetry={() => refetch()} />
+          ) : notTheirs ? (
+            <EmptyState
+              icon={Tags}
+              title={isAdmin ? "No active client with this name" : "Not one of your clients"}
+              description={
+                isAdmin
+                  ? "It may be archived or renamed in the Master Library."
+                  : `${short(client)}'s rate card is kept by its CSM or the admin.`
+              }
+              action={
+                <Button variant="outline" onClick={() => setClient("")}>
+                  {isAdmin ? "Show all clients" : "Show my clients"}
+                </Button>
+              }
+            />
+          ) : (
+            <section className="surface-panel min-w-0 overflow-hidden" aria-label="Rates">
+              {isLoading ? (
+                <RateTableSkeleton />
+              ) : (
+                <>
+                  <CardHeading
+                    picked={picked}
+                    clients={clients}
+                    rows={inForce}
+                    belowStandard={belowStandard}
+                    showCsm={isAdmin}
+                    onWaiting={() => setView("waiting")}
+                  />
+                  {rows.length === 0 ? (
+                    <EmptyState
+                      bare
+                      icon={Tags}
+                      title={clients.length === 0 && !isAdmin ? "No clients yet" : "No rates yet"}
+                      description={
+                        clients.length === 0 && !isAdmin
+                          ? "Ask the admin to assign your clients to you."
+                          : picked?.waiting
+                            ? "Its first rates are waiting for approval."
+                            : "Add the rates one by one, or upload the rate card sheet."
+                      }
+                      action={
+                        mode !== "view" && clients.length > 0 ? (
+                          <div className="flex flex-wrap justify-center gap-2">
+                            <Button onClick={() => setAdding(true)}>
+                              <Plus className="mr-1.5 h-4 w-4" /> Add rate
+                            </Button>
+                            <Button variant="outline" onClick={() => setUploading(true)}>
+                              <Upload className="mr-1.5 h-4 w-4" /> Upload
+                            </Button>
+                          </div>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    <RateTable
+                      key={`${view}:${client}`}
+                      rows={rows}
+                      standards={standards}
+                      history={view === "history"}
+                      oneClient={!!client.trim()}
+                      isAdmin={isAdmin}
+                      onPickClient={setClient}
+                      onOpenWaiting={(r) => {
+                        setClient(r.client.name);
+                        setView("waiting");
+                      }}
+                      onEdit={setEditing}
+                      onRemove={setRemoving}
+                    />
                   )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                </>
+              )}
+            </section>
+          )}
         </div>
       )}
+
+      <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove this rate?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removing &&
+                `${removing.media.name} at ${short(removing.client.name)}, ${inr(removing.rate)}. Lines already priced keep their rate.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => removing && remove.mutate(removing.id)}
+            >
+              Remove rate
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {adding && (
         <RateDialog
@@ -595,9 +560,17 @@ function RateDialog({
 }
 
 /**
- * The clients this user may pick: a CSM the clients they manage (and the Sai Balaji Digitals
- * companies), the admin every client. Blank means every one of them.
+ * The clients this user may pick: a CSM the clients they own or back up, the admin every
+ * client. Blank means every one of them.
  */
+const useRateClients = (enabled = true) =>
+  useQuery({
+    queryKey: ["rate-card-clients"],
+    queryFn: fetchRateCardClients,
+    staleTime: 60_000,
+    enabled,
+  });
+
 function RateClientPicker({
   id,
   value,
@@ -612,11 +585,7 @@ function RateClientPicker({
   placeholder: string;
 }) {
   const [open, setOpen] = useState(false);
-  const { data, isLoading } = useQuery({
-    queryKey: ["rate-card-clients"],
-    queryFn: fetchRateCardClients,
-    staleTime: 60_000,
-  });
+  const { data, isLoading } = useRateClients();
   const short = useShortClient();
   const clients = [...(data?.clients ?? [])].sort((a, b) => short(a.name).localeCompare(short(b.name), "en", { sensitivity: "base", numeric: true }));
   return (

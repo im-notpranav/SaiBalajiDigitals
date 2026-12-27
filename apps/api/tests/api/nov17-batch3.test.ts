@@ -346,7 +346,8 @@ describe("rate cards", () => {
       (c: any) => c.name,
     );
     expect(picks).toContain(mine);
-    expect(picks).toContain(house);
+    // A house company's card is the admin's (owner, 2026-12-27).
+    expect(picks).not.toContain(house);
     expect(picks).not.toContain(notMine);
     expect(
       (await as(admin).get("/api/rate-cards/clients")).body.clients.map((c: any) => c.name),
@@ -368,6 +369,37 @@ describe("rate cards", () => {
     const bad = await upload(csm, sheet([[notMine, "Flex", 8, ""]]));
     expect(bad.status).toBe(400);
     expect(bad.body.errors[0].message).toMatch(/managed by its CSM or the admin/);
+  });
+
+  it("a CSM reads another CSM's rates only for an order they may price (2026-12-27)", async () => {
+    const owner = await makeUser("CSM");
+    const theirs = await freshClient(false);
+    const { id } = await prisma.client.update({ where: { name: theirs }, data: { csm_user_id: owner.id } });
+    await as(admin).post("/api/rate-cards").send({ client_name: theirs, media: "Flex", rate: 9 });
+    const look = async (who: typeof csm, extra = "") =>
+      (await as(who).get(`/api/rate-cards/lookup?client=${encodeURIComponent(theirs)}${extra}`)).body.rates.length;
+
+    expect(await look(owner)).toBe(1);
+    expect(await look(csm)).toBe(0);
+
+    // The backup CSM sees the card; the list counts its rates.
+    await prisma.client.update({ where: { id }, data: { backup_csm_user_id: csm.id } });
+    expect(await look(csm)).toBe(1);
+    const row = (await as(csm).get("/api/rate-cards/clients")).body.clients.find((c: any) => c.id === id);
+    expect(row).toMatchObject({ rates: 1, waiting: 0 });
+
+    // Moved away: only the order they raised still prices from it, and only for them.
+    const order = await as(csm).post("/api/orders").send(orderBody(theirs, 9));
+    expect(order.status).toBe(201);
+    await prisma.client.update({ where: { id }, data: { backup_csm_user_id: null } });
+    expect(await look(csm)).toBe(0);
+    expect(await look(csm, `&order_id=${order.body.id}`)).toBe(1);
+    expect(await look(await makeUser("CSM"), `&order_id=${order.body.id}`)).toBe(0);
+
+    // Lent for one order: priced, but the card itself stays out of reach.
+    await prisma.clientAccessRequest.create({ data: { client_id: id, requester_id: csm.id, owner_id: owner.id, status: "APPROVED" } });
+    expect(await look(csm)).toBe(1);
+    expect((await as(csm).get(`/api/rate-cards?client=${encodeURIComponent(theirs)}`)).body.rates).toEqual([]);
   });
 
   it("an admin's order keeps the typed rate", async () => {

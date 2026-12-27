@@ -58,6 +58,10 @@ export interface RateCardClient {
   code: string | null;
   is_house: boolean;
   csm: { id: number; name: string } | null;
+  /** Rates in force today. */
+  rates: number;
+  /** Rates waiting for approval. */
+  waiting: number;
 }
 
 const BASE = "/rate-cards";
@@ -91,10 +95,10 @@ export const fetchRateStandards = () =>
 
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 
-/** The rates an order line takes for this client on this day, by line item. */
-export const lookupRates = (client: string, date?: string) =>
+/** The rates an order line takes for this client on this day. `orderId`: the order being edited. */
+export const lookupRates = (client: string, date?: string, orderId?: number) =>
   apiFetch<{ rates: { media: string; rate: number; effective_from: string }[] }>(
-    `${BASE}/lookup?client=${encodeURIComponent(client)}${date ? `&date=${date}` : ""}`,
+    `${BASE}/lookup?client=${encodeURIComponent(client)}${date ? `&date=${date}` : ""}${orderId ? `&order_id=${orderId}` : ""}`,
   );
 
 export const createRateCard = (data: {

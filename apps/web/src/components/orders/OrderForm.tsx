@@ -402,8 +402,8 @@ export function OrderForm({ defaultValues, onSubmit, isSubmitting = false, userR
   // The client's rate card on the order's day: fills the rate when a line item is picked.
   const orderDay = (defaultValues?.created_at ? new Date(defaultValues.created_at) : new Date()).toISOString().slice(0, 10);
   const { data: cardData } = useQuery({
-    queryKey: ["rate-card-lookup", clientName.trim().toLowerCase(), orderDay],
-    queryFn: () => lookupRates(clientName.trim(), orderDay),
+    queryKey: ["rate-card-lookup", clientName.trim().toLowerCase(), orderDay, defaultValues?.id],
+    queryFn: () => lookupRates(clientName.trim(), orderDay, defaultValues?.id),
     enabled: !!clientName.trim() && (userRole === "CSM" || userRole === "ADMIN"),
     staleTime: 60_000,
   });

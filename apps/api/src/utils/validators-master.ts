@@ -103,7 +103,7 @@ export const clientEntrySchema = z.object({
   payment_block_days: z.number().int().min(0).max(3650).optional(),
   /** Days after the billing date a bill falls due (D15). */
   credit_days: z.number().int().min(0).max(365).optional(),
-  /** A Sai Balaji Digitals company: every CSM manages its rate card. */
+  /** A Sai Balaji Digitals company: no CSM of its own, and the admin keeps its rate card. */
   is_house: z.boolean().optional(),
   /** A cash customer: billed on the CASH series by itself once installed (2026-12-20). */
   is_cash: z.boolean().optional(),

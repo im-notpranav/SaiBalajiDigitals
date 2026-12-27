@@ -12,7 +12,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { blockedClients, type RowProblem } from "../utils/upload-problems";
 import { serializeDecimals } from "../utils/serialize";
 import { todayIST } from "../utils/work-allocation";
-import { cardRatesFor, dayOf, managesCard, rateCardClientWhere } from "../utils/rate-card";
+import { cardRatesFor, dayOf, managesCard, mayPriceFrom, rateCardClientWhere } from "../utils/rate-card";
 import {
   CardError,
   VARIES,
@@ -103,8 +103,8 @@ async function findNames(clientName: string, media: string) {
   return { client, item };
 }
 
-/** The ids of the entries in force today, one per client and line item. */
-async function inForceIds(clientIds?: number[]) {
+/** The entries in force today, one per client and line item: id to client id. */
+async function inForceRows(clientIds?: number[]) {
   const rows = await prisma.rateCard.findMany({
     where: {
       status: "ACTIVE",
@@ -115,15 +115,17 @@ async function inForceIds(clientIds?: number[]) {
     select: { id: true, client_id: true, media_id: true },
   });
   const seen = new Set<string>();
-  const ids = new Set<number>();
+  const byId = new Map<number, number>();
   for (const r of rows) {
     const k = `${r.client_id}:${r.media_id}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    ids.add(r.id);
+    byId.set(r.id, r.client_id);
   }
-  return ids;
+  return byId;
 }
+
+const inForceIds = async () => new Set((await inForceRows()).keys());
 
 /** GET /api/rate-cards?client=&status= — every entry, newest first, with the one in force marked. */
 export const listRateCards = async (req: Request, res: Response) => {
@@ -161,7 +163,10 @@ export const listRateCards = async (req: Request, res: Response) => {
   }
 };
 
-/** GET /api/rate-cards/clients — the clients this user may pick on the rate card page. */
+/**
+ * GET /api/rate-cards/clients — the clients this user may pick on the rate card page, each with
+ * how many rates it has in force and how many wait for approval.
+ */
 export const listRateCardClients = async (req: Request, res: Response) => {
   try {
     const clients = await prisma.client.findMany({
@@ -175,6 +180,18 @@ export const listRateCardClients = async (req: Request, res: Response) => {
       },
       orderBy: { name: "asc" },
     });
+    const ids = clients.map((c) => c.id);
+    const [live, waiting] = await Promise.all([
+      inForceRows(ids),
+      prisma.rateCard.groupBy({
+        by: ["client_id"],
+        where: { client_id: { in: ids }, status: "PENDING" },
+        _count: { _all: true },
+      }),
+    ]);
+    const liveOf = new Map<number, number>();
+    for (const clientId of live.values()) liveOf.set(clientId, (liveOf.get(clientId) ?? 0) + 1);
+    const waitingOf = new Map(waiting.map((w) => [w.client_id, w._count._all]));
     return res.json({
       clients: clients.map((c) => ({
         id: c.id,
@@ -182,6 +199,8 @@ export const listRateCardClients = async (req: Request, res: Response) => {
         code: c.code,
         is_house: c.is_house,
         csm: c.csmUser,
+        rates: liveOf.get(c.id) ?? 0,
+        waiting: waitingOf.get(c.id) ?? 0,
       })),
     });
   } catch (err) {
@@ -219,11 +238,16 @@ export const listStandards = async (_req: Request, res: Response) => {
   }
 };
 
-/** GET /api/rate-cards/lookup?client=&date= — the rates an order line takes, by line item. */
+/**
+ * GET /api/rate-cards/lookup?client=&date=&order_id= — the rates an order line takes, by line
+ * item. A client this CSM may not open an order for gives none (mayPriceFrom).
+ */
 export const lookupRates = async (req: Request, res: Response) => {
   try {
     const client = typeof req.query.client === "string" ? req.query.client.trim() : "";
-    if (!client) return res.json({ rates: [] });
+    const orderId = Number(req.query.order_id);
+    if (!client || !(await mayPriceFrom(req.user!, client, Number.isInteger(orderId) ? orderId : undefined)))
+      return res.json({ rates: [] });
     const date =
       typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
         ? req.query.date
