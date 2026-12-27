@@ -334,7 +334,7 @@ interface ListCheck {
  * Each is a list with the "warning" style: Excel suggests names as one types, and a name not in
  * the list asks "continue?" instead of refusing it (D20: warn, still allow).
  */
-function withListChecks(book: Buffer, sheetPath: string, checks: ListCheck[]): Buffer {
+export function withListChecks(book: Buffer, sheetPath: string, checks: ListCheck[], keeps = "the order"): Buffer {
   if (!checks.length) return book;
   const zip = xlsx.CFB.read(book, { type: "buffer" });
   const at = zip.FullPaths.findIndex((p: string) => p.endsWith(`/${sheetPath}`));
@@ -346,7 +346,7 @@ function withListChecks(book: Buffer, sheetPath: string, checks: ListCheck[]): B
       (c) =>
         `<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1"` +
         ` errorTitle="${xmlText(`Not in the ${c.what} list`)}"` +
-        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload keeps the order as a draft until the admin adds it.`)}"` +
+        ` error="${xmlText(`This ${c.what} is not in the Master Library. Keep it only if it is right: the upload keeps ${keeps} as a draft until the admin adds it.`)}"` +
         ` sqref="${c.sqref}"><formula1>${c.source}</formula1></dataValidation>`,
     )
     .join("");

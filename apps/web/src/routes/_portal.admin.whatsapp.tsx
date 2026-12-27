@@ -23,8 +23,12 @@ import {
   type WhatsAppStatus,
 } from "@/api/whatsapp";
 
+const TABS = ["log", "templates", "people"] as const;
+type Tab = (typeof TABS)[number];
+
 export const Route = createFileRoute("/_portal/admin/whatsapp")({
   head: () => ({ meta: [{ title: "WhatsApp — SBD CRM" }] }),
+  validateSearch: (s: Record<string, unknown>): { tab?: Tab } => ({ tab: TABS.find((t) => t === s.tab) }),
   component: WhatsAppPage,
 });
 
@@ -43,6 +47,8 @@ const STATUS_STYLES: Record<WhatsAppStatus, string> = {
 const FILTERS: (WhatsAppStatus | "")[] = ["", "LOGGED", "QUEUED", "SENT", "DELIVERED", "READ", "FAILED", "SKIPPED"];
 
 function WhatsAppPage() {
+  const { tab = "log" } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const { user } = useAuth();
   const setup = useQuery({ queryKey: ["whatsapp", "setup"], queryFn: fetchWhatsAppSetup, enabled: user?.role === "ADMIN" });
 
@@ -64,7 +70,7 @@ function WhatsAppPage() {
         crumbs={[{ label: "Setup" }, { label: "WhatsApp" }]}
       />
       {setup.data && <ModeBanner setup={setup.data} />}
-      <Tabs defaultValue="log" className="mt-4">
+      <Tabs value={tab} onValueChange={(v) => navigate({ search: { tab: v as Tab }, replace: true })} className="mt-4">
         <TabsList>
           <TabsTrigger value="log">Delivery log</TabsTrigger>
           <TabsTrigger value="templates">Templates</TabsTrigger>
@@ -343,11 +349,11 @@ function People({ setup }: { setup: WhatsAppSetup }) {
           </>
         ) : null}
         . People without a number still get in-app notifications; their WhatsApp messages show as "Not sent". Add numbers on{" "}
-        <Link to="/admin/users" className="text-primary underline-offset-2 hover:underline">
+        <Link to="/admin/master-library" search={{ tab: "users" }} className="text-primary underline-offset-2 hover:underline">
           Users
         </Link>{" "}
         or, for field staff,{" "}
-        <Link to="/admin/field-staff" className="text-primary underline-offset-2 hover:underline">
+        <Link to="/admin/master-library" search={{ tab: "field-staff" }} className="text-primary underline-offset-2 hover:underline">
           Field Staff
         </Link>
         , then use "Send again" on their messages.

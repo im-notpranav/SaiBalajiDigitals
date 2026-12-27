@@ -39,7 +39,9 @@ export interface QuotationLine extends QuotationLineInput {
 }
 
 export interface QuotationInput {
-  client_id: number;
+  /** Null for a lead's quotation: its company becomes a client when the order is made. */
+  client_id: number | null;
+  lead_id?: number | null;
   to_address: string;
   to_gstin: string;
   attn_title: "Mr." | "Ms.";
@@ -49,8 +51,9 @@ export interface QuotationInput {
   items: QuotationLineInput[];
 }
 
-export interface Quotation extends Omit<QuotationInput, "items"> {
+export interface Quotation extends Omit<QuotationInput, "items" | "lead_id"> {
   id: number;
+  lead: { id: number; lead_no: string; status: string } | null;
   quote_no: string;
   /** 0 until a sent quotation is edited for the client; then Rev 1, Rev 2 (2026-12-16). */
   revision: number;
@@ -74,6 +77,7 @@ export interface Quotation extends Omit<QuotationInput, "items"> {
 
 export interface QuotationRow {
   id: number;
+  lead_no: string | null;
   quote_no: string;
   status: QuotationStatus;
   client_name: string;
@@ -161,7 +165,7 @@ export const fetchClientRates = (clientId: number) =>
     params: { client_id: clientId },
   });
 export const fetchRecceLines = (ids: number[]) =>
-  apiFetch<{ client_id: number; lines: RecceLine[] }>("/quotations/recce-lines", {
+  apiFetch<{ client_id: number | null; lead_id: number | null; lines: RecceLine[] }>("/quotations/recce-lines", {
     params: { ids: ids.join(",") },
   });
 

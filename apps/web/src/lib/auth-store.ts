@@ -4,7 +4,7 @@ import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
 import { forgetPickedFy } from "./fy";
 
-export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER";
+export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER" | "TELECALLER";
 
 /** Pasters, Helpers and Drivers share one mobile-first portal. */
 export const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
@@ -86,6 +86,7 @@ export const roleHome: Record<UserRole, string> = {
   PRODUCTION_MANAGER: "/prod-manager/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
   DESIGNER: "/designer/dashboard",
+  TELECALLER: "/telecaller/dashboard",
   // View only (change list 2026-12-12 C): starts on their own overview.
   OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",

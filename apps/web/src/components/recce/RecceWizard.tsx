@@ -91,7 +91,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 const sftOf = (w: number, h: number, q: number) => Math.round(((w * h) / 144) * q * 100) / 100;
 
 function firstOpenStep(r: Recce): number {
-  if (!r.client_id || !r.store_name || !r.area_name || r.lat == null) return 0;
+  if (!(r.client_id || r.lead) || !r.store_name || !r.area_name || r.lat == null) return 0;
   if (!r.photos.outside || !r.photos.inside1 || !r.photos.inside2) return 1;
   if (!r.works.length || r.works.some((w) => !w.photo)) return 2;
   return 3;
@@ -265,7 +265,7 @@ export function RecceWizard({ recce }: { recce: Recce | null }) {
   const canGo = (i: number) => {
     if (!recce) return i === 0;
     if (i === 0) return true;
-    return !!recce.client_id && !!recce.store_name && !!recce.area_name && recce.lat != null;
+    return (!!recce.client_id || !!recce.lead) && !!recce.store_name && !!recce.area_name && recce.lat != null;
   };
 
   return (
@@ -400,10 +400,12 @@ function StoreStep({
   const [mode, setMode] = useState<"gps" | "type">("gps");
   const set = (k: keyof typeof f, v: unknown) => setF((p) => ({ ...p, [k]: v }));
   const clientId = options?.clients.find((c) => c.name === f.client)?.id ?? null;
+  /** A lead's Recce keeps the lead's company name; there is no client to pick yet. */
+  const forLead = !!recce?.lead && !recce.client_id;
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!clientId) throw new Error("Pick the client from the list.");
+      if (!clientId && !forLead) throw new Error("Pick the client from the list.");
       if (!f.store_name.trim()) throw new Error("Enter the store name.");
       if (!f.area_name.trim()) throw new Error("Enter the area.");
       if (f.lat == null)
@@ -413,7 +415,7 @@ function StoreStep({
             : "Take the store location first.",
         );
       const body: RecceHeader = {
-        client_id: clientId,
+        ...(forLead ? {} : { client_id: clientId }),
         store_name: f.store_name.trim(),
         area_name: f.area_name.trim(),
         address: f.address.trim() || null,
@@ -510,16 +512,20 @@ function StoreStep({
         <h2 className="text-lg font-semibold">Store details</h2>
         <div className="space-y-1.5">
           <Label htmlFor="rc-client">Client</Label>
-          <Combobox
-            id="rc-client"
-            value={f.client}
-            onChange={(v) => set("client", v)}
-            options={options?.clients.map((c) => c.name) ?? []}
-            labelOf={short}
-            placeholder="Pick the client"
-            emptyText="No client by that name. Ask the office to add it."
-            className="h-11 w-full"
-          />
+          {forLead ? (
+            <Input id="rc-client" className="h-11" value={`${recce!.client_name} (${recce!.lead!.lead_no})`} readOnly />
+          ) : (
+            <Combobox
+              id="rc-client"
+              value={f.client}
+              onChange={(v) => set("client", v)}
+              options={options?.clients.map((c) => c.name) ?? []}
+              labelOf={short}
+              placeholder="Pick the client"
+              emptyText="No client by that name. Ask the office to add it."
+              className="h-11 w-full"
+            />
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">

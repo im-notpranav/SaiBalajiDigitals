@@ -4,7 +4,7 @@
 # again from 1.
 #
 # KEPT: staff and client logins, clients, Locations (areas), media, machines, rate cards,
-# CSM codes, vehicles, settings, email recipients and phone-alert sign-ups.
+# CSM codes, vehicles, fuel cards, settings, email recipients and phone-alert sign-ups.
 #
 # It takes a backup first (the nightly backup job, to R2) and stops if that fails.
 # It cannot be undone except by restoring that backup.
@@ -36,6 +36,7 @@ trap 'systemctl start sbd-api.service' EXIT
 runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d "$DB_NAME" <<'SQL'
 BEGIN;
 TRUNCATE TABLE
+  "LeadEvent", "LeadMessage", "LeadFollowUp", "Lead", "LeadSequence",
   "QuotationItem", "Quotation", "QuotationSequence",
   "RecceFileBlob", "RecceFile", "RecceShotBlob", "RecceShot", "RecceWork", "Recce", "RecceSequence",
   "PaymentAttachmentBlob", "PaymentAttachment", "PaymentRequestEvent", "PaymentRequest",

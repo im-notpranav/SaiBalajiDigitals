@@ -166,7 +166,7 @@ const partPending = (role: string): Prisma.OrderWhereInput | null => {
   return null;
 };
 
-async function filteredOrders(req: Request, filters: Record<string, unknown>) {
+export async function filteredOrders(req: Request, filters: Record<string, unknown>) {
     const { section, order_no, client, store, status, q, creator, from, to, waiting, design, order_id } = filters;
     const user = req.user!;
 
@@ -560,6 +560,8 @@ export const getOrder = async (req: Request, res: Response) => {
   }
 };
 
+import { LeadRefused, convertLead, leadOrderProblem } from "../utils/leads";
+import { tellLeadConverted } from "../services/lead-alerts";
 import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, linePosSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
 
 /**
@@ -660,6 +662,10 @@ export const createOrder = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Only an administrator can set order remarks." });
     }
 
+    const leadId = parseResult.data.lead_id ?? null;
+    const leadProblem = leadId ? await leadOrderProblem(leadId, user) : null;
+    if (leadProblem) return res.status(leadProblem.status).json({ message: leadProblem.message });
+
     // Every line is new here, so Revised is refused; Less Amount cannot exceed its line.
     for (const st of stores) {
       for (const item of st.items as any[]) {
@@ -732,6 +738,7 @@ export const createOrder = async (req: Request, res: Response) => {
 
     const order_no = await generateOrderId();
     let wasArchived = false;
+    let leadConverted = false;
 
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
@@ -761,6 +768,7 @@ export const createOrder = async (req: Request, res: Response) => {
       });
       wasArchived = await reactivateClient(tx, clientName, order_no, user);
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
+      if (leadId) leadConverted = await convertLead(tx, leadId, created, user);
       // s_no ascending matches the order the stores were supplied in, so each store's
       // items line up by index. Items carry both ids; the composite key keeps them from
       // ever disagreeing.
@@ -782,6 +790,7 @@ export const createOrder = async (req: Request, res: Response) => {
 
     if (blockException) await spendHoldPass(blockException, order.id);
     await tellClientOfOrder(order.id);
+    if (leadConverted) await tellLeadConverted(leadId!, order.order_no, user.id);
     if (wasArchived) await tellAdminsReactivated(clientName, order.order_no, user.name);
     if (borrowing?.owner_id) {
       await notifyUser(
@@ -844,6 +853,7 @@ export const createOrder = async (req: Request, res: Response) => {
     return res.status(201).json(serializeDecimals({ ...order, total_amount, loss_amount }));
 
   } catch (err: any) {
+    if (err instanceof LeadRefused) return res.status(err.status).json({ message: err.message });
     if (err instanceof OrderBlockedError) return res.status(403).json(err.body);
     if (err instanceof BorrowConflict) return res.status(409).json({ message: err.message });
     // ORD{YY}9999 reached: say so instead of a bare server error.

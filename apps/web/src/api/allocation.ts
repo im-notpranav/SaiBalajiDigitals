@@ -38,9 +38,15 @@ export interface Vehicle {
   type: string;
   usual_driver_id: number | null;
   usualDriver: { id: number; name: string } | null;
+  /** A driver without a login, typed in; empty when a login is linked. */
+  driver_name: string | null;
   notes: string | null;
   is_active: boolean;
+  /** The credit cards that pay for its fuel. */
+  cards: { id: number; bank_name: string; short_name: string; is_active: boolean }[];
 }
+
+export type VehicleInput = Partial<Omit<Vehicle, "id" | "usualDriver" | "cards">> & { card_ids?: number[] };
 
 export interface CsmCode {
   id: number;
@@ -123,9 +129,9 @@ export const updateArea = (id: number, data: Partial<Area>) =>
   apiFetch<Area>(`/masters/areas/${id}`, { method: "PATCH", data });
 
 export const fetchVehicles = () => apiFetch<{ vehicles: Vehicle[] }>("/masters/vehicles");
-export const createVehicle = (data: Partial<Vehicle>) =>
+export const createVehicle = (data: VehicleInput) =>
   apiFetch<Vehicle>("/masters/vehicles", { method: "POST", data });
-export const updateVehicle = (id: number, data: Partial<Vehicle>) =>
+export const updateVehicle = (id: number, data: VehicleInput) =>
   apiFetch<Vehicle>(`/masters/vehicles/${id}`, { method: "PATCH", data });
 
 export const fetchCsmCodes = () => apiFetch<{ codes: CsmCode[] }>("/masters/csm-codes");

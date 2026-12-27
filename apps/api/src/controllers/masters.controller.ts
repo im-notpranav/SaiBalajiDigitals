@@ -119,7 +119,33 @@ export const updateArea = async (req: Request, res: Response) => {
 // Vehicles
 // ---------------------------------------------------------------------------
 
-const vehicleInclude = { usualDriver: { select: { id: true, name: true } } } as const;
+const vehicleInclude = {
+  usualDriver: { select: { id: true, name: true } },
+  fuelCards: { select: { card: { select: { id: true, bank_name: true, short_name: true, is_active: true } } }, orderBy: { id: "asc" } },
+} as const;
+
+/** A vehicle with its fuel cards as a plain list. */
+const vehicleOut = ({ fuelCards, ...v }: any) => ({ ...v, cards: fuelCards.map((l: any) => l.card) });
+
+/** The vehicle's columns from the form. A driver with a login and a typed name replace each other. */
+function vehicleData({ card_ids: _cards, ...data }: any) {
+  if (data.usual_driver_id != null) data.driver_name = null;
+  else if (data.driver_name) data.usual_driver_id = null;
+  else if (data.driver_name === "") data.driver_name = null;
+  return data;
+}
+
+/** Makes `ids` the vehicle's cards. A card no longer in use may stay on it, but not be given anew. */
+async function setVehicleCards(tx: any, vehicleId: number, ids: number[] | undefined) {
+  if (!ids) return;
+  const held = new Set<number>((await tx.vehicleFuelCard.findMany({ where: { vehicle_id: vehicleId }, select: { card_id: true } })).map((l: any) => l.card_id));
+  const added = [...new Set(ids)].filter((id) => !held.has(id));
+  if (added.length && (await tx.fuelCard.count({ where: { id: { in: added }, is_active: true } })) !== added.length) {
+    throw new HttpError(400, "One of these credit cards is not in use. Reload and try again.");
+  }
+  await tx.vehicleFuelCard.deleteMany({ where: { vehicle_id: vehicleId, card_id: { notIn: ids } } });
+  if (added.length) await tx.vehicleFuelCard.createMany({ data: added.map((card_id) => ({ vehicle_id: vehicleId, card_id })), skipDuplicates: true });
+}
 
 async function assertDriver(tx: any, userId: number | null | undefined) {
   if (userId == null) return;
@@ -132,7 +158,7 @@ async function assertDriver(tx: any, userId: number | null | undefined) {
 export const listVehicles = async (req: Request, res: Response) => {
   try {
     const vehicles = await prisma.vehicle.findMany({ where: activeFilter(req), include: vehicleInclude, orderBy: { reg_no: "asc" } });
-    return res.status(200).json({ vehicles });
+    return res.status(200).json({ vehicles: vehicles.map(vehicleOut) });
   } catch (err) {
     return handleError(res, err, "");
   }
@@ -144,9 +170,11 @@ export const createVehicle = async (req: Request, res: Response) => {
   try {
     const vehicle = await withAudit(req.user!.id, async (tx) => {
       await assertDriver(tx, parsed.data.usual_driver_id);
-      return tx.vehicle.create({ data: parsed.data, include: vehicleInclude });
+      const { id } = await tx.vehicle.create({ data: vehicleData(parsed.data), select: { id: true } });
+      await setVehicleCards(tx, id, parsed.data.card_ids);
+      return tx.vehicle.findUniqueOrThrow({ where: { id }, include: vehicleInclude });
     });
-    return res.status(201).json(vehicle);
+    return res.status(201).json(vehicleOut(vehicle));
   } catch (err) {
     return handleError(res, err, "A vehicle with that registration number already exists.");
   }
@@ -160,9 +188,11 @@ export const updateVehicle = async (req: Request, res: Response) => {
   try {
     const vehicle = await withAudit(req.user!.id, async (tx) => {
       await assertDriver(tx, parsed.data.usual_driver_id);
-      return tx.vehicle.update({ where: { id }, data: parsed.data, include: vehicleInclude });
+      await tx.vehicle.update({ where: { id }, data: vehicleData(parsed.data), select: { id: true } });
+      await setVehicleCards(tx, id, parsed.data.card_ids);
+      return tx.vehicle.findUniqueOrThrow({ where: { id }, include: vehicleInclude });
     });
-    return res.status(200).json(vehicle);
+    return res.status(200).json(vehicleOut(vehicle));
   } catch (err) {
     return handleError(res, err, "A vehicle with that registration number already exists.");
   }

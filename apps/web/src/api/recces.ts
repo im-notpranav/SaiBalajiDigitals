@@ -62,6 +62,8 @@ export interface Recce {
   can_make: boolean;
   /** The area is not in the Locations list yet; linking an order needs the Admin's approval. */
   area_is_new: boolean;
+  /** Asked for on a lead: it has the lead's company name and no client yet. */
+  lead: { id: number; lead_no: string } | null;
   photos: { outside: PhotoRef | null; inside1: PhotoRef | null; inside2: PhotoRef | null };
   works: RecceWork[];
   total_sft: number;

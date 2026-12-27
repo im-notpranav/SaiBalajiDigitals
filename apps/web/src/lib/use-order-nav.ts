@@ -108,6 +108,11 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = orderPage(role, a!);
     if (page) return page;
   }
+  // Leads (owner, 2026-12-27): each portal has its own copy of the page.
+  if (kind === "lead") {
+    const page = role === "TELECALLER" ? "/telecaller/leads" : role === "CSM" ? "/employee/leads" : isAdminView ? "/admin/leads" : null;
+    if (page) return id(a) ? `${page}/${a}` : page;
+  }
   // A reminder set on a manual job (2026-12-25).
   if (kind === "daysheet") return "/day-sheet";
   if (kind === "leave") {
@@ -234,6 +239,7 @@ export function notificationLinkLabel(
   const kind = linkOf(n)?.split("/")[0];
   if (kind === "order") return "View order →";
   if (kind === "pr") return "Open request →";
+  if (kind === "lead") return "Open lead →";
   if (kind === "payments") return "Open payment requests →";
   if (kind === "job" || kind === "jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";

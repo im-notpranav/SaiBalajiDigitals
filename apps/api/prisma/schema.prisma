@@ -30,6 +30,9 @@ enum Role {
   /// Keeps the network folder of each order's design files (2026-12-22). Sees orders without
   /// rates or money, and changes nothing but that folder. Optional: work never waits on it.
   DESIGNER
+  /// Takes enquiries by phone (2026-12-27): adds leads, gives them to a CSM and reopens the ones
+  /// lost. Sees only their own leads, and no orders or money.
+  TELECALLER
 }
 
 /// What a code in the old work-allocation sheets stands for. Codes arrive from the
@@ -240,6 +243,12 @@ model User {
   quotationsMade       Quotation[]           @relation("QuotationCreator")
   approvalPermissions  ApprovalPermission[]  @relation("ApprovalPermissionHolder")
   approvalPermissionsSet ApprovalPermission[] @relation("ApprovalPermissionSetter")
+  leadsAdded               Lead[]                @relation("LeadCreator")
+  leadsOwned               Lead[]                @relation("LeadCsm")
+  leadsAssigned            Lead[]                @relation("LeadAssigner")
+  leadFollowUps            LeadFollowUp[]
+  leadMessages             LeadMessage[]
+  leadEvents               LeadEvent[]
 
   @@index([client_id])
 }
@@ -312,13 +321,13 @@ model OrderSequence {
 /// The identity and numbering record for a job. Stores, line items and invoices hang off
 /// it; nothing about a particular store or a particular invoice lives here any more.
 model Order {
+  leads                Lead[]
   client_id Int?
   linkedClient Client? @relation(fields: [client_id], references: [id], onDelete: Restrict)
-  advance_limit Decimal @default(0) @db.Decimal(10,2)
+  advance_limit        Decimal               @default(0) @db.Decimal(10, 2)
   advance_approved_by Int?
   cash_review_at DateTime?
   cash_reviewed_by Int?
-  @@index([client_id])
   id                  Int               @id @default(autoincrement())
   order_no            String            @unique
   client_name         String
@@ -383,11 +392,6 @@ model Order {
   lumpSumRequest      LumpSumRequest?
   created_at          DateTime          @default(now())
   updated_at          DateTime          @updatedAt
-
-  @@index([client_name])
-  @@index([status])
-  @@index([created_by])
-  @@index([created_at])
   clientAccess        ClientAccessRequest[] @relation("ClientAccessOrder")
   /// Money received from the client (2026-12-22), kept apart from the bills.
   payments            OrderPayment[]
@@ -398,6 +402,12 @@ model Order {
   design_set_by       Int?
   designSetter        User?                 @relation("OrderDesignSetter", fields: [design_set_by], references: [id], onDelete: SetNull)
   draft               UploadDraft?
+
+  @@index([client_id])
+  @@index([client_name])
+  @@index([status])
+  @@index([created_by])
+  @@index([created_at])
 }
 
 /// Money received from a client on an order (2026-12-22): an advance, a part or the rest. Billing
@@ -1093,14 +1103,43 @@ model Vehicle {
   type            String
   usual_driver_id Int?
   usualDriver     User?     @relation("VehicleUsualDriver", fields: [usual_driver_id], references: [id], onDelete: SetNull)
+  /// A driver without a login, typed in. Empty when usual_driver_id is set.
+  driver_name     String?
   notes           String?
   is_active       Boolean   @default(true)
   workJobs        WorkJob[]
   fuelFills       FuelFill[]
+  fuelCards       VehicleFuelCard[]
   created_at      DateTime  @default(now())
   updated_at      DateTime  @updatedAt
 
   @@index([usual_driver_id])
+}
+
+/// A company credit card that pays for fuel (owner, 2026-12-27). Only its names are kept: never
+/// the card number, CVV or PIN.
+model FuelCard {
+  id         Int               @id @default(autoincrement())
+  bank_name  String
+  /// What people know it by. Unique whatever its case (database index).
+  short_name String
+  is_active  Boolean           @default(true)
+  vehicles   VehicleFuelCard[]
+  created_at DateTime          @default(now())
+  updated_at DateTime          @updatedAt
+}
+
+/// A card given to a vehicle. A vehicle may hold several cards, and a card several vehicles.
+model VehicleFuelCard {
+  id         Int      @id @default(autoincrement())
+  vehicle_id Int
+  vehicle    Vehicle  @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+  card_id    Int
+  card       FuelCard @relation(fields: [card_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now())
+
+  @@unique([vehicle_id, card_id])
+  @@index([card_id])
 }
 
 /// One fuel fill entered by a driver (2026-12-20). Mileage is not stored: it is worked out from
@@ -1237,6 +1276,7 @@ model JobRemark {
   author_role Role
   body String
   created_at DateTime @default(now())
+
   @@index([job_id, id])
 }
 
@@ -2040,6 +2080,10 @@ model Recce {
   assigner      User?       @relation("RecceAssigner", fields: [assigned_by], references: [id], onDelete: SetNull)
   client_id     Int?
   client        Client?     @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  /// Given out on a lead (2026-12-27): the company may not be a client yet, so client_id stays
+  /// empty until the lead's order is made.
+  lead_id       Int?
+  lead          Lead?       @relation(fields: [lead_id], references: [id], onDelete: SetNull)
   /// Copied from the client at the time, so the report keeps its name if the master changes.
   client_name   String      @default("")
   store_name    String      @default("")
@@ -2073,6 +2117,7 @@ model Recce {
   @@index([created_by])
   @@index([status])
   @@index([client_id])
+  @@index([lead_id])
   @@index([order_id])
   @@index([submitted_at])
 }
@@ -2168,8 +2213,11 @@ model Quotation {
   id          Int             @id @default(autoincrement())
   quote_no    String          @unique
   status      QuotationStatus @default(DRAFT)
-  client_id   Int
-  client      Client          @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  /// Empty only on a lead's quotation (2026-12-27), until the lead's order names the client.
+  client_id   Int?
+  client      Client?         @relation(fields: [client_id], references: [id], onDelete: Restrict)
+  lead_id     Int?
+  lead        Lead?           @relation(fields: [lead_id], references: [id], onDelete: SetNull)
   /// The client's whole name, as on the quotation (kept if the client is renamed later).
   client_name String
   /// Billing address and GSTIN, filled from the client and editable on this quotation.
@@ -2196,6 +2244,7 @@ model Quotation {
   items       QuotationItem[]
 
   @@index([client_id])
+  @@index([lead_id])
   @@index([created_by])
   @@index([status])
   @@index([quote_date])
@@ -2227,4 +2276,128 @@ model QuotationItem {
 
   @@index([quotation_id])
   @@index([order_id])
+}
+
+/// Leads (owner, 2026-12-27). A Telecaller adds an enquiry; it goes to a CSM, who follows it up,
+/// sends a Recce or a quotation, and makes the order, which converts it. A CSM closes one that is
+/// lost, and its Telecaller may reopen it.
+enum LeadStatus {
+  /// Waiting for a CSM.
+  NEW
+  ASSIGNED
+  FOLLOW_UP
+  RECCE
+  QUOTED
+  CONVERTED
+  LOST
+}
+
+model LeadSequence {
+  id          Int @id @default(1)
+  last_number Int @default(0)
+}
+
+model Lead {
+  id                 Int            @id @default(autoincrement())
+  /// SBDL0001, SBDL0002 ... in one series that never starts again.
+  lead_no            String         @unique
+  status             LeadStatus     @default(NEW)
+  company_name       String
+  contact_name       String
+  /// +91XXXXXXXXXX.
+  mobile             String
+  email              String?
+  area_name          String
+  /// Where it came from, from the list in Settings ("Meta Ads"); kept if the list changes.
+  source             String
+  requirements       String
+  remarks            String?
+  created_by         Int
+  creator            User           @relation("LeadCreator", fields: [created_by], references: [id], onDelete: Restrict)
+  created_at         DateTime       @default(now())
+  updated_at         DateTime       @updatedAt
+  csm_user_id        Int?
+  csm                User?          @relation("LeadCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
+  assigned_by        Int?
+  assigner           User?          @relation("LeadAssigner", fields: [assigned_by], references: [id], onDelete: SetNull)
+  /// 1 when added; one more each time a lost lead is reopened. The times below are this round's.
+  round              Int            @default(1)
+  round_started_at   DateTime       @default(now())
+  first_assigned_at  DateTime?
+  /// When the present CSM got it.
+  assigned_at        DateTime?
+  first_follow_up_at DateTime?
+  /// When the first quotation was sent or Recce given out.
+  proposal_at        DateTime?
+  /// Converted or lost.
+  closed_at          DateTime?
+  next_follow_up     DateTime?      @db.Date
+  /// The follow-up date the CSM was last reminded of, so each is sent once.
+  reminded_for       DateTime?      @db.Date
+  /// The TAT stages whose late alert has gone out this round.
+  late_alerted       String[]       @default([])
+  lost_reason        String?
+  lost_remark        String?
+  order_id           Int?
+  order              Order?         @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  order_no           String?
+  followUps          LeadFollowUp[]
+  messages           LeadMessage[]
+  events             LeadEvent[]
+  quotations         Quotation[]
+  recces             Recce[]
+
+  @@index([status])
+  @@index([created_by])
+  @@index([csm_user_id])
+  @@index([mobile])
+  @@index([created_at])
+  @@index([order_id])
+}
+
+/// One contact with the client: the first follow-up, the second and so on.
+model LeadFollowUp {
+  id         Int      @id @default(autoincrement())
+  lead_id    Int
+  lead       Lead     @relation(fields: [lead_id], references: [id], onDelete: Cascade)
+  seq        Int
+  round      Int
+  /// CALL, WHATSAPP, VISIT or EMAIL.
+  method     String
+  notes      String
+  next_date  DateTime @db.Date
+  created_by Int?
+  author     User?    @relation(fields: [created_by], references: [id], onDelete: SetNull)
+  created_at DateTime @default(now())
+
+  @@unique([lead_id, seq])
+}
+
+/// The lead's chat between its CSM, its Telecaller, the Operations Head and the Admins.
+model LeadMessage {
+  id          Int      @id @default(autoincrement())
+  lead_id     Int
+  lead        Lead     @relation(fields: [lead_id], references: [id], onDelete: Cascade)
+  author_id   Int?
+  author      User?    @relation(fields: [author_id], references: [id], onDelete: SetNull)
+  author_name String
+  author_role Role
+  body        String
+  created_at  DateTime @default(now())
+
+  @@index([lead_id, created_at])
+}
+
+/// What happened to the lead, in order: added, assigned, quoted, lost, reopened, converted.
+model LeadEvent {
+  id         Int      @id @default(autoincrement())
+  lead_id    Int
+  lead       Lead     @relation(fields: [lead_id], references: [id], onDelete: Cascade)
+  kind       String
+  text       String
+  actor_id   Int?
+  actor      User?    @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  created_at DateTime @default(now())
+
+  @@index([lead_id, created_at])
 }

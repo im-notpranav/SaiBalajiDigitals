@@ -92,7 +92,7 @@ function FillForm() {
 
   if (isLoading) return <LoadingState label="Loading vehicles…" />;
   if (!vehicles.length) {
-    return <EmptyState icon={Fuel} title="No vehicle yet" description="Ask the office to add your vehicle in Allocation Masters." />;
+    return <EmptyState icon={Fuel} title="No vehicle yet" description="Ask the office to add your vehicle." />;
   }
   return (
     <form

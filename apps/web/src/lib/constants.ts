@@ -9,6 +9,7 @@ export const roleHome: Record<UserRole, string> = {
   ACCOUNTS: "/accountant/dashboard",
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
   DESIGNER: "/designer/dashboard",
+  TELECALLER: "/telecaller/dashboard",
   OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",
   HELPER: "/field/dashboard",
@@ -94,6 +95,7 @@ export const ROLES: { value: string; label: string; description: string }[] = [
   // Manager", OPERATION_MANAGER was "Operation Manager".
   { value: "PRODUCTION_MANAGER", label: "Production Executive", description: "Assigns line items to machines" },
   { value: "OPERATION_MANAGER", label: "Production Manager", description: "Oversees orders from production to installation; runs field staff and work allocation" },
+  { value: "TELECALLER", label: "Telecaller", description: "Adds leads and gives them to a CSM" },
 ];
 
 export const roleLabel = (value?: string | null) =>

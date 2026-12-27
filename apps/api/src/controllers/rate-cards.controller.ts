@@ -9,6 +9,7 @@ import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { blockedClients, type RowProblem } from "../utils/upload-problems";
+import { withListChecks } from "../utils/order-template";
 import { serializeDecimals } from "../utils/serialize";
 import { todayIST } from "../utils/work-allocation";
 import { cardRatesFor, dayOf, managesCard, mayPriceFrom, rateCardClientWhere } from "../utils/rate-card";
@@ -507,6 +508,29 @@ function sendBook(res: Response, rows: (string | number)[][], filename: string, 
   return res.send(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }));
 }
 
+/**
+ * The bulk sheet: headings and one example row (skipped on upload), with drop-downs for the client
+ * and the line item, read from a hidden Lists sheet as in the bulk order template.
+ */
+function bulkTemplate(clients: string[], items: string[]): Buffer {
+  const wb = xlsx.utils.book_new();
+  const sheet = xlsx.utils.aoa_to_sheet([HEADERS, [`${EXAMPLE} Client name`, "Line item name", 12.5, todayIST()]]);
+  sheet["!cols"] = [{ wch: 36 }, { wch: 36 }, { wch: 14 }, { wch: 14 }];
+  xlsx.utils.book_append_sheet(wb, sheet, "Rate Card");
+  const lists = [["Clients", ...clients], ["Line items", ...items]];
+  const longest = Math.max(...lists.map((l) => l.length));
+  const grid = Array.from({ length: longest }, (_, i) => lists.map((l) => l[i] ?? ""));
+  xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet(grid), "Lists");
+  wb.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 1 }] };
+  const checks = [
+    { col: "A", names: clients, what: "client" },
+    { col: "B", names: items, what: "line item" },
+  ]
+    .filter((c) => c.names.length)
+    .map((c) => ({ sqref: `${c.col}2:${c.col}5001`, source: `Lists!$${c.col}$2:$${c.col}$${c.names.length + 1}`, what: c.what }));
+  return withListChecks(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }), "xl/worksheets/sheet1.xml", checks, "that client's rates");
+}
+
 const CLIENT_HEADERS = ["Client", "Line item", "Current rate", "New rate", "Effective from"];
 
 /** Every line item a card can hold: those this client orders most, then everyone, then A to Z. */
@@ -542,17 +566,20 @@ async function mediaByUse(clientName: string) {
 /**
  * GET /api/rate-cards/template[?client=] — with a client, every line item with the client's rate
  * today beside an empty New rate, the most used first; a New rate left blank changes nothing.
- * Without one, the bulk sheet: headings and one example row (skipped on upload).
+ * Without one, the bulk sheet, whose drop-downs hold the clients this user may upload for.
  */
 export const rateCardTemplate = async (req: Request, res: Response) => {
   try {
     const name = typeof req.query.client === "string" ? req.query.client.trim() : "";
-    if (!name)
-      return sendBook(
-        res,
-        [HEADERS, [`${EXAMPLE} Client name`, "Line item name", 12.5, todayIST()]],
-        "Rate_Card_Template.xlsx",
-      );
+    if (!name) {
+      const [clients, items] = await Promise.all([
+        prisma.client.findMany({ where: rateCardClientWhere(req.user!), select: { name: true }, orderBy: { name: "asc" } }),
+        prisma.media.findMany({ where: { is_active: true, rate_varies: false }, select: { name: true }, orderBy: { name: "asc" } }),
+      ]);
+      res.setHeader("Content-Disposition", "attachment; filename=Rate_Card_Template.xlsx");
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      return res.send(bulkTemplate(clients.map((c) => c.name), items.map((m) => m.name)));
+    }
     const client = await prisma.client.findFirst({
       where: { ...rateCardClientWhere(req.user!), name: { equals: name, mode: "insensitive" } },
       select: { name: true },

@@ -18,6 +18,29 @@ export const SETTINGS = {
    * (owner, 2026-12-27). The Admins can open and decide those requests either way.
    */
   admin_approval_alerts: { default: true as boolean, valid: (v: unknown) => typeof v === "boolean" },
+  /**
+   * How long a lead may wait at each step before it shows red and is alerted (owner, 2026-12-27).
+   * Clock hours and days, nights and Sundays included.
+   */
+  lead_tat_limits: {
+    default: { assign_hours: 4, follow_up_hours: 24, proposal_days: 3, order_days: 15 } as { assign_hours: number; follow_up_hours: number; proposal_days: number; order_days: number },
+    valid: (v: unknown) =>
+      !!v &&
+      typeof v === "object" &&
+      (["assign_hours", "follow_up_hours", "proposal_days", "order_days"] as const).every(
+        (k) => Number.isInteger((v as any)[k]) && (v as any)[k] >= 1 && (v as any)[k] <= (k.endsWith("_hours") ? 720 : 365),
+      ),
+  },
+  /** Where leads come from: the "Lead from" list. */
+  lead_sources: {
+    default: ["Meta Ads", "Google Ads", "Instagram", "Website", "WhatsApp", "IndiaMART", "Justdial", "Reference", "Walk-in", "Other"] as string[],
+    valid: (v: unknown) =>
+      Array.isArray(v) &&
+      v.length >= 1 &&
+      v.length <= 50 &&
+      v.every((s) => typeof s === "string" && s.trim().length >= 1 && s.length <= 60) &&
+      new Set(v.map((s) => s.trim().toLowerCase())).size === v.length,
+  },
   /** The team's Google Sheet, shown in Work Allocation as Sheet View. Google Sheets links only. */
   allocation_sheet_url: {
     default: "https://docs.google.com/spreadsheets/d/11QfGW_viCceR_baPTm-wdy_CS1qGVJ63qkpDDFOEHV4/edit?usp=sharing",

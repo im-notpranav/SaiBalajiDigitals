@@ -1,0 +1,222 @@
+import type { RecordHit } from "@/api/search";
+import type { UserRole } from "@/lib/auth-store";
+import { orderPage } from "@/lib/use-order-nav";
+
+/**
+ * What the menu's search box finds inside pages (owner, 2026-12-27): tabs, cards and "add" forms.
+ * An entry shows only to someone whose menu has its `page`, so a new page needs its own lines here
+ * and nothing about roles, unless some of the people with that page cannot use the entry.
+ */
+export interface Feature {
+  /** The menu item it is part of. */
+  page: string;
+  label: string;
+  /** Added to the page's address, or a whole address when it starts with "/". */
+  go: string;
+  /** Other words people may type. */
+  words?: string;
+  superOnly?: boolean;
+  /** Left out: everyone who has the page. */
+  roles?: UserRole[];
+}
+
+const on = (page: string, rows: [label: string, go: string, words?: string, limit?: Pick<Feature, "superOnly" | "roles">][]): Feature[] =>
+  rows.map(([label, go, words, limit]) => ({ page, label, go, words, ...limit }));
+
+const SUPER = { superOnly: true };
+
+const REPORTS: Record<string, [label: string, words?: string]> = {
+  orders: ["Orders report"],
+  pending: ["Pending orders report", "not billed open"],
+  outstanding: ["Outstanding report", "unpaid bills ageing due"],
+  money: ["Money report", "billing invoice"],
+  turnover: ["Turnover report", "sales revenue"],
+  csm: ["CSMs report"],
+  production: ["Production report"],
+  printing: ["Printing report", "operator sft"],
+  wastage: ["Printing wastage report", "reprint sample"],
+  loss: ["Loss report"],
+  delay: ["Delay report", "late stage"],
+  allocation: ["Field work report", "allocation vehicle paster"],
+  payments: ["Payment requests report", "expenses"],
+  masters: ["Master Library report"],
+  system: ["System report"],
+};
+const reports = (page: string, tabs: string[]) => on(page, tabs.map((t) => [REPORTS[t]![0], `?tab=${t}`, REPORTS[t]![1]]));
+
+const rateCards = (page: string) =>
+  on(page, [
+    ["Current rates", "?view=current", "price"],
+    ["Rate cards waiting", "?view=waiting", "approve approval", { roles: ["ADMIN", "CSM"] }],
+    ["Rate changes", "?view=changes"],
+    ["Rate history", "?view=history", "old"],
+  ]);
+
+const FEATURES: Feature[] = [
+  ...on("/admin/master-library", [
+    ["Clients", "?tab=clients", "customer company"],
+    ["Media", "?tab=media", "line item material hsn"],
+    ["Locations", "?tab=locations", "area base city store place"],
+    ["Name requests", "?tab=requests", "approve"],
+    ["Duplicate names", "?tab=duplicates", "merge"],
+    ["Permission", "?tab=permission", "approver rights access"],
+    ["Users", "?tab=users", "staff employee login password role account"],
+    ["Client logins", "?tab=client-logins", "customer portal password account"],
+    ["Field staff", "?tab=field-staff", "paster helper driver employee"],
+    ["CSM codes", "?tab=csm-codes"],
+    ["Vehicles", "?tab=vehicles", "driver van car auto registration number plate"],
+    ["Credit cards", "?tab=cards", "fuel petrol diesel bank card"],
+    ["Machines", "?tab=machines", "printer operator"],
+    ["Banks", "?tab=banks", "account balance ifsc"],
+    ["Bulk import", "?tab=import", "upload excel sheet orders", SUPER],
+    ["Add client", "?tab=clients&add=client", "new create", SUPER],
+    ["Add line item", "?tab=media&add=media", "new create media material", SUPER],
+    ["Add location", "?tab=locations&add=location", "new create area", SUPER],
+    ["Add user", "?tab=users&add=user", "new create staff employee login", SUPER],
+    ["Add client login", "?tab=client-logins&add=client-login", "new create customer portal"],
+    ["Add field staff", "?tab=field-staff&add=field-staff", "new create paster helper driver", SUPER],
+    ["Add CSM code", "?tab=csm-codes&add=csm-code", "new create"],
+    ["Add vehicle", "?tab=vehicles&add=vehicle", "new create driver van"],
+    ["Add credit card", "?tab=cards&add=fuel-card", "new create fuel bank"],
+    ["Add bank", "?tab=banks&add=bank", "new create account"],
+  ]),
+  ...on("/admin/masters", [
+    ["CSM codes", "?tab=csm-codes"],
+    ["Areas", "?tab=areas", "location base city"],
+    ["Vehicles", "?tab=vehicles", "driver van car auto registration number plate credit card fuel"],
+    ["Add CSM code", "?tab=csm-codes&add=csm-code", "new create"],
+    ["Add vehicle", "?tab=vehicles&add=vehicle", "new create driver van"],
+  ]),
+  ...on("/admin/approvals", [
+    ["Change requests to approve", "?tab=change_requests", "edit amount remark"],
+    ["Order blocks to approve", "?tab=order_blocks", "hold"],
+    ["Client access to approve", "?tab=client_access", "borrow"],
+    ["Rate cards to approve", "?tab=rate_cards", "price"],
+    ["Names to approve", "?tab=names", "client media location"],
+    ["Locations to confirm", "?tab=locations", "base city"],
+    ["Orders to close short", "?tab=close_short", "closing"],
+    ["Lump-sum orders to approve", "?tab=lump_sums"],
+    ["Payments to approve", "?tab=payments", "expense"],
+  ]).map((f) => ({ ...f, roles: ["ADMIN" as const] })),
+  ...reports("/admin/reports", ["orders", "pending", "outstanding", "money", "turnover", "csm", "production", "printing", "wastage", "loss", "delay", "allocation", "payments", "masters", "system"]),
+  ...reports("/accountant/reports", ["money", "turnover", "payments"]),
+  ...reports("/prod-manager/reports", ["printing", "production"]),
+  ...reports("/cost-control/reports", ["payments"]),
+  ...reports("/production/report", ["printing"]),
+  ...rateCards("/admin/rate-cards"),
+  ...rateCards("/employee/rate-cards"),
+  ...on("/admin/quotations", [["New quotation", "/admin/quotations/new", "add create estimate", { roles: ["ADMIN"] }]]),
+  ...on("/employee/quotations", [["New quotation", "/employee/quotations/new", "add create estimate"]]),
+  ...on("/admin/leads", [["Add lead", "?add=lead", "new create enquiry", { roles: ["ADMIN"] }]]),
+  ...on("/telecaller/leads", [["Add lead", "?add=lead", "new create enquiry"]]),
+  ...on("/admin/lump-sum", [["New lump-sum order", "?add=lump-sum", "add create", { roles: ["ADMIN"] }]]),
+  ...on("/employee/lump-sum", [["Ask for a lump-sum order", "?add=lump-sum", "new add create"]]),
+  ...on("/admin/jobs", [["New field job", "?add=job", "add create assign work", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
+  ...on("/admin/leave", [["Record leave", "?add=leave", "new add holiday absent", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
+  ...on("/admin/overtime", [["Log overtime", "?add=overtime", "new add hours", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
+  ...on("/employee/payments", [["New payment request", "?add=payment", "add create expense money"]]),
+  ...on("/field/payments", [["New payment request", "?add=payment", "add create expense money"]]),
+  ...on("/admin/whatsapp", [
+    ["WhatsApp delivery log", "?tab=log", "messages sent failed"],
+    ["WhatsApp templates", "?tab=templates", "message text"],
+    ["WhatsApp people", "?tab=people", "numbers phone"],
+  ]),
+  ...on("/admin/settings", [
+    ["Approval alerts", "?focus=approval-alerts", "notification email"],
+    ["Order number sequence", "?focus=order-numbers", "series next number lock"],
+    ["Payment request overdue limit", "?focus=payment-overdue", "days"],
+    ["Admin review limit for payments", "?focus=payment-review", "threshold amount"],
+    ["Stage delay limits", "?focus=delay-limits", "days late"],
+    ["GS-WAS sheet link", "?focus=sheet-link", "google sheets"],
+    ["Recce copy email", "?focus=recce-email"],
+    ["Recce contacts", "?focus=recce-contacts", "social phone address"],
+    ["Recce for house clients", "?focus=recce-house"],
+    ["Quotation text", "?focus=quotation-text", "terms validity"],
+    ["Lead settings", "?focus=lead-settings", "enquiry follow up"],
+    ["Financial year archive", "?focus=fy-archive", "backup delete old", SUPER],
+  ]),
+  ...on("/accountant/billing", [
+    ["Bills requested", "?view=open", "invoice"],
+    ["Bills not requested", "?view=unasked", "invoice remind csm"],
+    ["Bills done", "?view=done", "invoice"],
+  ]),
+  ...on("/accountant/bills", [
+    ["Bills to collect", "?view=collect", "unpaid invoice"],
+    ["Overdue bills", "?view=overdue", "late invoice"],
+    ["Paid bills", "?view=paid", "invoice"],
+    ["All bills", "?view=all", "invoice"],
+  ]),
+  ...on("/accountant/payments", [
+    ["Not paid orders", "?state=none"],
+    ["Part paid orders", "?state=part"],
+    ["Advance held", "?state=advance"],
+    ["Orders paid in full", "?state=paid"],
+  ]),
+  ...on("/employee/bill-requests", [
+    ["Bills to request", "?view=ask", "invoice"],
+    ["Bills with Accounts", "?view=open", "invoice waiting"],
+    ["Bills done", "?view=done", "invoice"],
+  ]),
+  ...on("/cost-control/cards", [["Add credit card", "?add=fuel-card", "new create fuel bank petrol diesel vehicle"]]),
+  ...on("/cost-control/banks", [["Request a bank", "?add=bank", "new add account"]]),
+];
+
+export interface NavMatch {
+  key: string;
+  label: string;
+  /** Said under the label: the page it is in, or what kind of record it is. */
+  under: string;
+  href: string;
+}
+
+const termsOf = (q: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+/** Tabs and actions that match, best first: a label starting with what was typed, then the rest. */
+export function matchFeatures(q: string, pages: ReadonlyMap<string, string>, role: UserRole, isSuper: boolean): NavMatch[] {
+  const terms = termsOf(q);
+  if (!terms.length) return [];
+  const typed = terms.join(" ");
+  const rank = (label: string) => (label.startsWith(typed) ? 0 : terms.every((t) => label.includes(t)) ? 1 : 2);
+  return FEATURES.filter((f) => {
+    const page = pages.get(f.page);
+    if (page === undefined || (f.superOnly && !isSuper) || (f.roles && !f.roles.includes(role))) return false;
+    const own = `${f.label} ${f.words ?? ""}`.toLowerCase();
+    const all = `${own} ${page.toLowerCase()}`;
+    // The page's name alone finds the page, not everything inside it.
+    return terms.every((t) => all.includes(t)) && terms.some((t) => own.includes(t));
+  })
+    .map((f) => ({ f, r: rank(f.label.toLowerCase()) }))
+    .sort((a, b) => a.r - b.r)
+    .slice(0, 10)
+    .map(({ f }) => ({ key: `${f.page} ${f.label}`, label: f.label, under: pages.get(f.page)!, href: f.go.startsWith("/") ? f.go : f.page + f.go }));
+}
+
+const KIND: Record<RecordHit["kind"], string> = {
+  order: "Order",
+  client: "Client",
+  user: "User",
+  field_staff: "Field staff",
+  vehicle: "Vehicle",
+  fuel_card: "Credit card",
+};
+
+/** Where a found record opens for this role, or null when it has no page for it. */
+function recordHref(role: UserRole, hit: RecordHit): string | null {
+  if (hit.kind === "order") return orderPage(role, String(hit.id));
+  const find = `find=${encodeURIComponent(hit.title)}`;
+  const library = (tab: string) => `/admin/master-library?tab=${tab}&${find}`;
+  if (role === "ADMIN") return library({ client: "clients", user: "users", field_staff: "field-staff", vehicle: "vehicles", fuel_card: "cards" }[hit.kind]);
+  if (hit.kind === "client" && role === "CSM") return `/employee/clients?${find}`;
+  if (hit.kind === "field_staff") return `/admin/field-staff?${find}`;
+  if (hit.kind === "vehicle") return `/admin/masters?tab=vehicles&${find}`;
+  if (hit.kind === "fuel_card") return `/cost-control/cards?${find}`;
+  return null;
+}
+
+export function recordMatches(role: UserRole, hits: RecordHit[], shortClient: (name: string) => string): NavMatch[] {
+  return hits.flatMap((h) => {
+    const href = recordHref(role, h);
+    const detail = h.kind === "order" ? shortClient(h.detail) : h.detail;
+    return href ? [{ key: `${h.kind} ${h.id}`, label: h.title, under: [KIND[h.kind], detail].filter(Boolean).join(" · "), href }] : [];
+  });
+}

@@ -20,6 +20,7 @@ import {
   Navigation,
   UserCheck,
   UserPlus,
+  Contact,
   UserCircle,
   Workflow,
   MessageCircle,
@@ -57,6 +58,8 @@ import {
   Route as RouteIcon,
   ScanSearch,
   KeyRound,
+  CreditCard,
+  CornerDownRight,
   Fuel,
   CheckCircle2,
   Building2,
@@ -72,6 +75,9 @@ import { cn } from "@/lib/utils";
 import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
+import { searchRecords } from "@/api/search";
+import { useShortClient } from "@/components/common/ClientName";
+import { matchFeatures, recordMatches, type NavMatch } from "./nav-search";
 import { AllocationSwitch } from "./AllocationSwitch";
 import { WasMark, type WasKind } from "@/components/brand/WasMark";
 
@@ -108,6 +114,7 @@ const ORDERS_MODULE = inGroup("Orders", [
   { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
   { to: "/admin/drafts", label: "Drafts", icon: FileClock },
+  { to: "/admin/leads", label: "Leads", icon: Contact },
   { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
 ]);
 
@@ -128,12 +135,12 @@ const REPORTS_MODULE = inGroup("Reports", [
   { to: "/admin/audit", label: "Audit Logs", icon: ShieldCheck },
 ]);
 
-/** Pages used rarely go here, out of the way. */
+/**
+ * Pages used rarely go here, out of the way. Users, client logins, field staff, vehicles, credit
+ * cards and bulk import are tabs of Master Library (owner, 2026-12-27).
+ */
 const SETUP_MODULE = inGroup("Setup", [
-  { to: "/admin/users", label: "Users", icon: Users },
-  { to: "/admin/client-logins", label: "Client Logins", icon: KeyRound },
   { to: "/admin/master-library", label: "Master Library", icon: Library },
-  { to: "/admin/import", label: "Bulk Import", icon: Upload },
   { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { to: "/admin/settings", label: "Settings", icon: Settings },
 ]);
@@ -227,6 +234,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/recces", label: "Recce & Details", icon: ScanSearch },
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
     { to: "/employee/drafts", label: "Drafts", icon: FileClock },
+    { to: "/employee/leads", label: "Leads", icon: Contact },
     { to: "/employee/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/employee/clients", label: "My Clients", icon: Building2 },
     { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
@@ -296,6 +304,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
     { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
+    { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },
     { to: "/cost-control/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
@@ -309,6 +318,14 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/designer/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/designer/notifications", label: "Notifications", icon: Bell },
+    { to: "/profile", label: "Profile", icon: UserCircle },
+  ],
+  // Adds enquiries and gives them to a CSM (owner, 2026-12-27).
+  TELECALLER: [
+    { to: "/telecaller/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/telecaller/leads", label: "Leads", icon: Contact },
+    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
+    { to: "/telecaller/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   // A client's own login (2026-12-16): their orders and, from 2026-12-25, their own bills.
@@ -369,7 +386,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
     ...MONEY_MODULE,
     ...REPORTS_MODULE,
-    ...SETUP_MODULE.filter((i) => i.to === "/admin/users"),
+    ...inGroup("Setup", [{ to: "/admin/users", label: "Users", icon: Users }]),
     { to: "/admin/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },
   ],
@@ -379,7 +396,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/approvals", label: "Approvals", icon: Inbox },
     ...ORDERS_MODULE,
     ...PRODUCTION_MODULE,
-    ...WORK_ALLOCATION,
+    // Field staff and the allocation masters are in Master Library for the Admin.
+    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/field-staff" && i.to !== "/admin/masters"),
     ...MONEY_MODULE,
     ...REPORTS_MODULE,
     ...SETUP_MODULE,
@@ -398,6 +416,7 @@ const roleLabels: Record<UserRole, string> = {
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
   DESIGNER: "Designer",
+  TELECALLER: "Telecaller",
   PASTER: "Field Staff · Paster",
   HELPER: "Field Staff · Helper",
   DRIVER: "Field Staff · Driver",
@@ -410,19 +429,18 @@ export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => !i.to.en
 /** For anyone who may approve requests (owner, 2026-12-27). */
 const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "My Approvals", icon: UserCheck };
 
-/** The nav items this user actually gets. Bulk import is super-admin only. */
+/** The nav items this user actually gets. */
 function useNavItems(role: UserRole) {
-  const { user } = useAuth();
   const { data: mine } = useMyApprovals(role);
   const approver = !!mine?.kinds.length;
   return useMemo(() => {
-    const items = NAV[role].filter((i) => i.to !== "/admin/import" || user?.is_super_admin);
+    const items = NAV[role];
     if (!approver) return items;
     // Second for the Operations Head, whose work it is; above Notifications for anyone else, so
     // the order of their own pages stays as it was.
     const at = role === "OPERATIONS_HEAD" ? 1 : items.findIndex((i) => i.to.endsWith("/notifications"));
     return at < 0 ? [...items, MY_APPROVALS] : [...items.slice(0, at), MY_APPROVALS, ...items.slice(at)];
-  }, [role, user?.is_super_admin, approver]);
+  }, [role, approver]);
 }
 
 /**
@@ -586,8 +604,9 @@ function SidebarBody({
   const activeGroup = items.find((i) => isActive(location.pathname, i.to))?.group;
   const [openGroups, toggleGroup] = useOpenGroups(role, activeGroup);
 
-  // A long menu gets a search box (change list 2026-12-20 K): type "rate", press Enter.
-  const searchable = items.length > 10;
+  // The search box (change list 2026-12-20 K): type "rate", press Enter. From 2026-12-27 it also
+  // finds tabs and actions inside pages, and records. A client's short menu does without it.
+  const searchable = role !== "CLIENT";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const matches = useMemo(() => {
@@ -598,6 +617,32 @@ function SidebarBody({
       return words.every((w) => text.includes(w));
     });
   }, [items, query]);
+  const isSuper = !!user?.is_super_admin;
+  const features = useMemo(() => matchFeatures(query, new Map(items.map((i) => [i.to, i.label])), role, isSuper), [items, query, role, isSuper]);
+
+  // Records wait for a pause in typing, so a name does not ask the server once per letter.
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const wantsRecords = query.trim().length >= 2;
+  const short = useShortClient();
+  const found = useQuery({
+    queryKey: ["nav-search", role, asked],
+    queryFn: ({ signal }) => searchRecords(asked, signal),
+    enabled: searchable && wantsRecords && asked.length >= 2,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const settled = asked === query.trim();
+  const records = wantsRecords && settled && found.data ? recordMatches(role, found.data.hits, short) : [];
+  const looking = wantsRecords && (!settled || found.isLoading);
+  const openHref = (href: string) => {
+    setQuery("");
+    navigate({ href });
+    onNavigate?.();
+  };
   // Ctrl+K (Cmd+K on a Mac) jumps to the search box. Both copies of the menu are mounted, so only
   // the one on screen answers.
   useEffect(() => {
@@ -696,15 +741,15 @@ function SidebarBody({
                 setQuery("");
                 e.currentTarget.blur();
               }
-              if (e.key === "Enter" && matches?.[0]) {
+              if (e.key === "Enter") {
+                const first = matches?.[0]?.to ?? features[0]?.href ?? records[0]?.href;
+                if (!first) return;
                 e.preventDefault();
-                navigate({ to: matches[0].to });
-                setQuery("");
-                onNavigate?.();
+                openHref(first);
               }
             }}
-            placeholder="Find a page"
-            aria-label="Find a page in the menu"
+            placeholder="Search anything"
+            aria-label="Search pages, features and records"
             className="h-10 w-full rounded-xl border bg-background pl-9 pr-14 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
@@ -726,15 +771,18 @@ function SidebarBody({
       <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
         {matches && (
           <div className="space-y-1">
-            {matches.length === 0 ? (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">No page matches &ldquo;{query.trim()}&rdquo;.</p>
-            ) : (
-              matches.map((item) => (
-                <div key={item.to} onClick={() => setQuery("")}>
-                  {renderItem(item)}
-                  {item.group && <p className="-mt-1 pb-1 pl-11 text-[11px] text-muted-foreground">{item.group}</p>}
-                </div>
-              ))
+            {matches.map((item) => (
+              <div key={item.to} onClick={() => setQuery("")}>
+                {renderItem(item)}
+                {item.group && <p className="-mt-1 pb-1 pl-11 text-[11px] text-muted-foreground">{item.group}</p>}
+              </div>
+            ))}
+            <Found title="Inside pages" rows={features} onOpen={openHref} />
+            <Found title="Records" rows={records} onOpen={openHref} />
+            {looking && <p className="px-3 py-2 text-xs text-muted-foreground" role="status">Looking for records…</p>}
+            {!looking && wantsRecords && found.isError && <p className="px-3 py-2 text-xs text-muted-foreground" role="status">Records could not be searched just now.</p>}
+            {!looking && !found.isError && !matches.length && !features.length && !records.length && (
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">Nothing matches &ldquo;{query.trim()}&rdquo;.</p>
             )}
           </div>
         )}
@@ -810,6 +858,34 @@ function SidebarBody({
         </button>
       </div>
     </>
+  );
+}
+
+/** One kind of search result below the matching pages. A real link, so it opens in a new tab too. */
+function Found({ title, rows, onOpen }: { title: string; rows: NavMatch[]; onOpen: (href: string) => void }) {
+  if (!rows.length) return null;
+  return (
+    <section aria-label={title}>
+      <h3 className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
+      {rows.map((r) => (
+        <a
+          key={r.key}
+          href={r.href}
+          onClick={(e) => {
+            if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            onOpen(r.href);
+          }}
+          className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-1.5 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        >
+          <CornerDownRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0">
+            <span className="block truncate font-medium">{r.label}</span>
+            <span className="block truncate text-[11px] text-muted-foreground">{r.under}</span>
+          </span>
+        </a>
+      ))}
+    </section>
   );
 }
 

@@ -57,6 +57,7 @@ const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
   assigner: { select: { name: true } },
   client: { select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true, phone: true } } } },
+  lead: { select: { id: true, lead_no: true, csm: { select: { id: true, name: true } } } },
   order: { select: { id: true, order_no: true } },
   works: { orderBy: { seq: "asc" as const } },
   shots: { select: { id: true, kind: true, work_id: true, width: true, height: true, uploaded_at: true } },
@@ -109,7 +110,9 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     client_name: r.client_name,
     /** Short name, or the whole name when it has none: what lists show (owner, 2026-12-14). */
     client_label: clientLabel(r.client_name, r.client?.short_name),
-    client_csm: r.client?.csmUser ? { id: r.client.csmUser.id, name: r.client.csmUser.name } : null,
+    client_csm: r.client?.csmUser ? { id: r.client.csmUser.id, name: r.client.csmUser.name } : r.client_id ? null : (r.lead?.csm ?? null),
+    /** Given out on a lead: its company stands in for the client until the lead's order. */
+    lead: r.lead ? { id: r.lead.id, lead_no: r.lead.lead_no } : null,
     store_name: r.store_name,
     area_name: r.area_name,
     address: r.address,
@@ -431,6 +434,11 @@ export async function updateRecce(req: Request, res: Response) {
     if (!r) return;
     const data = await applyHeader(req.body, res);
     if (!data) return;
+    // A lead's Recce keeps the company it was given out for.
+    if (r.lead_id) {
+      delete data.client_id;
+      delete data.client_name;
+    }
     await prisma.recce.update({ where: { id: r.id }, data });
     res.json(await present(await reload(r.id), req));
   } catch (err) {
@@ -886,14 +894,14 @@ export function tasksTemplateFile(_req: Request, res: Response) {
 }
 
 /** Those a recce can be given to: active Pasters and Helpers (a Helper since 2026-12-20). */
-const surveyors = () =>
+export const surveyors = () =>
   prisma.user.findMany({
     where: { is_active: true, deleted_at: null, OR: [{ role: { in: ["PASTER", "HELPER"] } }, { extra_roles: { hasSome: ["PASTER", "HELPER"] } }] },
     select: { id: true, name: true, username: true, emp_code: true },
     orderBy: { name: "asc" },
   });
-const activeAreas = () => prisma.area.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } });
-const findArea = (areas: { name: string }[], name: string) =>
+export const activeAreas = () => prisma.area.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } });
+export const findArea = (areas: { name: string }[], name: string) =>
   areas.find((a) => lowerKey(a.name) === lowerKey(name)) ?? areas.find((a) => nameKey(a.name) === nameKey(name));
 
 /** What the upload screen picks from: the CSM's clients A to Z, the areas and the people. */

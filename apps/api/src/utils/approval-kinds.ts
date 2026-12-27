@@ -47,7 +47,7 @@ export const approvalLabel = (k: ApprovalKind) => DEFS.get(k)!.label;
 export const isHeadKind = (k: ApprovalKind) => !!DEFS.get(k)!.head;
 
 /** Roles that see no money anywhere and may not be given a money approval. */
-const NO_MONEY: string[] = ["PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER"];
+const NO_MONEY: string[] = ["PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER", "TELECALLER"];
 
 /** Why a role may not hold a kind, or null when it may. */
 export function blockedReason(role: string, kind: ApprovalKind): string | null {

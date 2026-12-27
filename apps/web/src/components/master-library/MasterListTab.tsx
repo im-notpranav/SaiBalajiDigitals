@@ -1,3 +1,4 @@
+import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -110,6 +111,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const { data, isPending, error, refetch } = useQuery(entriesQuery(kind));
   // Only the super admin changes the lists; other admins look and approve requests.
   const canEdit = !!useAuth().user?.is_super_admin;
+  useLinkParam("find", setQ);
+  useAddLink(kind.toLowerCase(), canEdit, () => setAdding(true));
   const { data: machineData } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const machineName = useMemo(() => new Map((machineData?.machines ?? []).map((m) => [m.id, m.name])), [machineData]);
   /** "CNC + UV Machine": every machine a line item is made on. */

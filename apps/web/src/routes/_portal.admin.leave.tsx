@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -91,6 +92,7 @@ function LeavePage() {
   } | null>(null);
   const qc = useQueryClient();
   const viewOnly = isViewOnly(useAuth().user?.role);
+  useAddLink("leave", !viewOnly, () => setEditing({ leave: null }));
 
   const { data: pendingData } = useQuery({
     queryKey: ["leave", "pending"],

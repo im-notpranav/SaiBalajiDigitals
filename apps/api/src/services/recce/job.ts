@@ -100,12 +100,13 @@ export function afterSubmit(id: number): void {
 async function sendAfterSubmit(id: number) {
   const r = await prisma.recce.findUnique({
     where: { id },
-    include: { creator: { select: { name: true } }, works: true, client: { select: { csm_user_id: true } } },
+    include: { creator: { select: { name: true } }, works: true, client: { select: { csm_user_id: true } }, lead: { select: { csm_user_id: true } } },
   });
   if (!r) return;
   const what = `${r.recce_no} · ${r.store_name}, ${r.area_name}`;
-  // The client's CSM, or for a client with none (CSM "Sai Balaji Digitals") the Admin picked in Settings.
-  const owner = r.client?.csm_user_id ?? (await houseAdmin())?.id ?? null;
+  // The client's CSM (a lead's, before it is a client), or for a client with none (CSM "Sai
+  // Balaji Digitals") the Admin picked in Settings.
+  const owner = r.client?.csm_user_id ?? (r.client_id ? null : r.lead?.csm_user_id) ?? (await houseAdmin())?.id ?? null;
   if (owner && owner !== r.created_by) {
     await notifyUser(owner, "New Recce", `${what}: the PDF and PPT can be downloaded for ${KEEP_DAYS} days.`, "info", null, `recces/${id}`).catch(
       () => {},

@@ -48,6 +48,9 @@ const ROLE_WORDS: Record<string, string> = {
   "production manager": "OPERATION_MANAGER",
   "production executive": "PRODUCTION_MANAGER",
   "prod executive": "PRODUCTION_MANAGER",
+  telecaller: "TELECALLER",
+  "tele caller": "TELECALLER",
+  "tele-caller": "TELECALLER",
 };
 
 const COLS: Record<string, string[]> = {

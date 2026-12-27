@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -82,6 +83,7 @@ const STATUS_LABEL: Record<Status, string> = {
 export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewOnly?: boolean }) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
+  useAddLink("lump-sum", !viewOnly, () => setAsking(true));
   const [refusing, setRefusing] = useState<LumpSumRequest | null>(null);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["lump-sum"],

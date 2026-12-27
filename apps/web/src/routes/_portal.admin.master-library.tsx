@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileDown, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { PageHeader } from "@/components/layout/PageHeader";
-import { errorText } from "@/components/layout/PageStates";
+import { EmbeddedPage, PageHeader } from "@/components/layout/PageHeader";
+import { LoadingState, errorText } from "@/components/layout/PageStates";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth-store";
@@ -19,14 +20,39 @@ import { MachineSetupPage } from "@/components/production/MachineSetupPage";
 import { BanksPanel } from "@/components/payments/Banks";
 import { banksQuery } from "@/api/banks";
 import { CountBubble } from "@/components/master-library/shared";
+import { LIBRARY_SECTIONS, isLibraryTab, sectionOf, type LibraryTab } from "@/components/master-library/tabs";
 
-const TABS = ["clients", "media", "locations", "machines", "banks", "requests", "duplicates", "permission"] as const;
-type Tab = (typeof TABS)[number];
+// Pages of their own until 2026-12-27: each one's code loads when its tab is opened.
+const UsersPage = lazy(() => import("@/components/users/UsersPage").then((m) => ({ default: m.UsersPage })));
+const ClientLoginsPage = lazy(() => import("@/components/client-portal/ClientLoginsPage").then((m) => ({ default: m.ClientLoginsPage })));
+const FieldStaffPage = lazy(() => import("@/components/allocation/FieldStaffPage").then((m) => ({ default: m.FieldStaffPage })));
+const CsmCodesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.CsmCodesTab })));
+const VehiclesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.VehiclesTab })));
+const FuelCardsPanel = lazy(() => import("@/components/fuel/FuelCards").then((m) => ({ default: m.FuelCardsPanel })));
+const ImportPage = lazy(() => import("@/components/orders/BulkImportPage").then((m) => ({ default: m.ImportPage })));
+
+const TAB_LABELS: Record<LibraryTab, string> = {
+  clients: "Clients",
+  media: "Media",
+  locations: "Locations",
+  requests: "Requests",
+  duplicates: "Duplicates",
+  permission: "Permission",
+  users: "Users",
+  "client-logins": "Client logins",
+  "field-staff": "Field staff",
+  "csm-codes": "CSM codes",
+  vehicles: "Vehicles",
+  cards: "Credit cards",
+  machines: "Machines",
+  banks: "Banks",
+  import: "Bulk import",
+};
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
   head: () => ({ meta: [{ title: "Master Library — SBD CRM" }] }),
-  validateSearch: (search: Record<string, unknown>): { tab?: Tab } => ({
-    tab: TABS.includes(search.tab as Tab) ? (search.tab as Tab) : undefined,
+  validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab } => ({
+    tab: isLibraryTab(search.tab) ? search.tab : undefined,
   }),
   component: MasterLibraryPage,
 });
@@ -36,7 +62,8 @@ const CRUMBS = [{ label: "Admin" }, { label: "Master Library" }];
 /**
  * The admin's official names: clients (with codes), media and locations, plus the machines
  * they are made on (moved here from the Production menu, 2026-12-25). Order forms pick from
- * these, so spellings stay the same everywhere. Admin only.
+ * these, so spellings stay the same everywhere. Users, logins, vehicles, credit cards and bulk
+ * import moved in from the menu on 2026-12-27 (owner). Admin only.
  */
 function MasterLibraryPage() {
   const { user } = useAuth();
@@ -51,13 +78,25 @@ function Library() {
   const superAdmin = !!useAuth().user?.is_super_admin;
   const qc = useQueryClient();
   const navigate = Route.useNavigate();
-  const tab: Tab = Route.useSearch().tab ?? "clients";
+  const asked = Route.useSearch().tab ?? "clients";
+  // Bulk import is the super admin's alone.
+  const tab: LibraryTab = asked === "import" && !superAdmin ? "machines" : asked;
+  const section = sectionOf(tab);
+  const go = (t: LibraryTab) => navigate({ search: { tab: t === "clients" ? undefined : t }, replace: true });
   const [importing, setImporting] = useState(false);
   // An import opened from Drafts shows its dialog by itself.
   const savedFix = useSavedFix("MASTERS");
   useEffect(() => {
     if (savedFix) setImporting(true);
   }, [savedFix]);
+  // Drafts remembers this page's address but not the tab a sheet was uploaded on.
+  const staffFix = !!useSavedFix("STAFF");
+  const loginsFix = !!useSavedFix("CLIENT_LOGINS");
+  const ordersFix = !!useSavedFix("ORDERS");
+  const fixTab: LibraryTab | null = staffFix ? "users" : loginsFix ? "client-logins" : ordersFix ? "import" : null;
+  useEffect(() => {
+    if (fixTab) void navigate({ search: { tab: fixTab }, hash: true, replace: true });
+  }, [fixTab, navigate]);
 
   // Every tab's list starts loading with the page, so switching tabs is instant.
   useEffect(() => {
@@ -79,16 +118,25 @@ function Library() {
     mutationFn: (which: "template" | "export") => (which === "template" ? downloadMasterTemplate() : downloadMasterExport()),
     onError: (err) => toast.error(errorText(err, "Could not download the file")),
   });
+  /** What waits on the Admin under each tab. */
+  const waiting: Partial<Record<LibraryTab, { n: number; tone?: "warning" }>> = {
+    locations: { n: review, tone: "warning" },
+    banks: { n: (banks ?? []).filter((b) => b.status === "PENDING").length, tone: "warning" },
+    requests: { n: requests?.pending ?? 0 },
+  };
+  const sectionCounts = Object.fromEntries(
+    LIBRARY_SECTIONS.map((s) => [s.key, s.tabs.reduce((n, t) => n + (waiting[t]?.n ?? 0), 0) || undefined]),
+  );
   const busy = (which: "template" | "export") => download.isPending && download.variables === which;
 
   return (
     <>
       <PageHeader
         title="Master Library"
-        description="The official names for clients, media, locations and banks, and the machines. Order forms pick from these lists."
+        description="Names that order forms pick from, and everything the Admin sets up: users, logins, vehicles, credit cards, machines and banks."
         crumbs={CRUMBS}
         actions={
-          <>
+          section.key === "names" && <>
             <Button variant="outline" className="rounded-xl" onClick={() => download.mutate("template")} disabled={busy("template")}>
               {busy("template") ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />}
               Template
@@ -104,39 +152,56 @@ function Library() {
         }
       />
 
-      <Tabs value={tab} onValueChange={(v) => navigate({ search: { tab: v === "clients" ? undefined : (v as Tab) }, replace: true })}>
+      <ViewTabs
+        label="Master Library sections"
+        className="mb-3"
+        views={LIBRARY_SECTIONS.map((s) => ({ key: s.key, label: s.label }))}
+        value={section.key}
+        counts={sectionCounts}
+        onChange={(key) => go(LIBRARY_SECTIONS.find((s) => s.key === key)!.tabs[0])}
+      />
+      <Tabs value={tab} onValueChange={(v) => go(v as LibraryTab)}>
         <TabsList className="mb-3">
-          <TabsTrigger value="clients">Clients</TabsTrigger>
-          <TabsTrigger value="media">Media</TabsTrigger>
-          <TabsTrigger value="locations">
-            Locations
-            <CountBubble n={review} tone="warning" />
-          </TabsTrigger>
-          <TabsTrigger value="machines">Machines</TabsTrigger>
-          <TabsTrigger value="banks">
-            Banks
-            <CountBubble n={(banks ?? []).filter((b) => b.status === "PENDING").length} tone="warning" />
-          </TabsTrigger>
-          <TabsTrigger value="requests">
-            Requests
-            <CountBubble n={requests?.pending ?? 0} />
-          </TabsTrigger>
-          <TabsTrigger value="duplicates">Duplicates</TabsTrigger>
-          <TabsTrigger value="permission">Permission</TabsTrigger>
+          {section.tabs
+            .filter((t) => t !== "import" || superAdmin)
+            .map((t) => (
+              <TabsTrigger key={t} value={t}>
+                {TAB_LABELS[t]}
+                {waiting[t] && <CountBubble n={waiting[t].n} tone={waiting[t].tone} />}
+              </TabsTrigger>
+            ))}
         </TabsList>
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
+        <TabsContent value="requests"><RequestsTab /></TabsContent>
+        <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
+        <TabsContent value="permission"><PermissionTab canEdit={superAdmin} /></TabsContent>
+        <PageTab value="users"><UsersPage /></PageTab>
+        <PageTab value="client-logins"><ClientLoginsPage /></PageTab>
+        <PageTab value="field-staff"><FieldStaffPage /></PageTab>
+        <PageTab value="csm-codes"><CsmCodesTab /></PageTab>
+        <PageTab value="vehicles"><VehiclesTab /></PageTab>
+        <PageTab value="cards"><FuelCardsPanel /></PageTab>
         <TabsContent value="machines">
           <MachineSetupPage heading={false} canEditMasters={superAdmin} canEditOperators={superAdmin} />
         </TabsContent>
         <TabsContent value="banks"><BanksPanel admin /></TabsContent>
-        <TabsContent value="requests"><RequestsTab /></TabsContent>
-        <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
-        <TabsContent value="permission"><PermissionTab canEdit={superAdmin} /></TabsContent>
+        <PageTab value="import"><ImportPage /></PageTab>
       </Tabs>
 
       <ImportDialog open={importing} saved={savedFix} onClose={() => setImporting(false)} />
     </>
+  );
+}
+
+/** A tab whose code loads when it is opened, without the page heading it had of its own. */
+function PageTab({ value, children }: { value: LibraryTab; children: ReactNode }) {
+  return (
+    <TabsContent value={value}>
+      <Suspense fallback={<LoadingState />}>
+        <EmbeddedPage>{children}</EmbeddedPage>
+      </Suspense>
+    </TabsContent>
   );
 }

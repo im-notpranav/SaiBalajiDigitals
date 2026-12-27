@@ -755,7 +755,7 @@ function UploadDialog({
           <DialogTitle>Upload rates</DialogTitle>
           <DialogDescription>
             {bulk
-              ? "One sheet for many clients. Columns: Client, Line item, Rate, Effective from (blank means today)."
+              ? "One sheet for many clients. Columns: Client, Line item, Rate, Effective from (blank means today). Pick the client and line item from the lists in the template."
               : "The template lists every line item with the client's current rate, the most used first. Type only the new rates; blank means no change."}{" "}
             Rates not in the sheet stay as they are.
             {!isAdmin && " Rates below the standard, or with no standard, wait for the admin."}
@@ -798,7 +798,7 @@ function UploadDialog({
             disabled={!ready}
             onClick={() => download(downloadRateTemplate(bulk ? undefined : client))}
           >
-            <FileSpreadsheet className="mr-1.5 h-4 w-4" /> {bulk ? "Blank template" : "Download template"}
+            <FileSpreadsheet className="mr-1.5 h-4 w-4" /> {bulk ? "Bulk template" : "Download template"}
           </Button>
           {bulk && (
             <Button variant="outline" size="sm" onClick={() => download(downloadRateExport())}>

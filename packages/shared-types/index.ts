@@ -1,4 +1,4 @@
-export type UserRole = "ADMIN" | "OPERATION_MANAGER" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER";
+export type UserRole = "ADMIN" | "OPERATION_MANAGER" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER" | "TELECALLER";
 
 export type OrderStatus = "Active" | "Installed" | "Pending" | "BillingCompleted" | "PaymentReceived" | "Completed";
 
@@ -298,6 +298,8 @@ export interface CreateOrderStoreInput {
 
 export interface CreateOrderInput {
   client_name: string;
+  /** The lead this order comes from: it is converted when the order is made (2026-12-27). */
+  lead_id?: number | null;
   date: string;
   /** Job-level PO covering the whole order. Per-store POs live on each store. */
   po_number?: string | null;

@@ -82,6 +82,8 @@ export function useTableTools<T>(
     /** True while a search or a filter is on, for the "nothing matches" wording. */
     narrowed,
     filter: (key: string): ReactNode => f.filter(key, key),
+    /** Fills the search box, for a link to one row. */
+    search: setQuery,
     /** For a page with a search box of its own: only the button that clears the column filters. */
     clearFilters: <ClearColumnFilters active={f.active} onClear={f.clear} />,
     bar: (

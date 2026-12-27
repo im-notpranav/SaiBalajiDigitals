@@ -9,6 +9,8 @@ import { delegated, mayConvertFor } from "../utils/client-owner";
  * - Rates fill from the client's rate card and may be changed freely: a quotation is an offer.
  * - Draft and Sent can be edited. Approved lines become an order through the normal order API
  *   (the web posts to /api/orders); /converted then records which lines went into which order.
+ * - A lead's quotation (owner, 2026-12-27) is in the lead's company name, with no client until
+ *   the lead's order is made. Marking it Sent moves the lead on.
  * - Lines can come from Recce measurements (each keeps its RCE260042-01 number) or an Excel upload.
  */
 import type { Request, Response } from "express";
@@ -22,9 +24,11 @@ import { measurementNo, recceScope } from "../utils/recce";
 import { makeQuotationPdf } from "../services/quotation/pdf";
 import { linesTemplate, quotationWorkbook, readLines } from "../services/quotation/excel";
 import { contentDisposition } from "../utils/payment-files";
+import { LeadRefused, isOpenLead, leadScope, markProposal } from "../utils/leads";
 
 const fail = (res: Response, status: number, message: string) => res.status(status).json({ message });
 const serverError = (res: Response, where: string, err: unknown) => {
+  if (err instanceof LeadRefused) return fail(res, err.status, err.message);
   console.error(`[quotation] ${where}:`, err);
   return fail(res, 500, "Something went wrong. Please try again.");
 };
@@ -47,6 +51,7 @@ const DETAIL = {
   items: { orderBy: { s_no: "asc" } },
   creator: { select: { id: true, name: true, phone: true } },
   client: { select: { id: true, name: true, short_name: true, csm_user_id: true, backup_csm_user_id: true, backup_conversion: true } },
+  lead: { select: { id: true, lead_no: true, status: true, csm_user_id: true } },
 } satisfies Prisma.QuotationInclude;
 
 type Full = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
@@ -76,7 +81,8 @@ function view(q: Full, viewer: { id: number; role: string }) {
     status: q.status,
     client_id: q.client_id,
     client_name: q.client_name,
-    client_label: q.client.short_name?.trim() || q.client.name,
+    client_label: q.client ? q.client.short_name?.trim() || q.client.name : q.client_name,
+    lead: q.lead ? { id: q.lead.id, lead_no: q.lead.lead_no, status: q.lead.status } : null,
     to_address: q.to_address,
     to_gstin: q.to_gstin,
     attn_title: q.attn_title,
@@ -93,7 +99,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
     updated_at: q.updated_at,
     items,
     can_edit: viewer.role !== "OPERATIONS_HEAD" && EDITABLE.has(q.status),
-    can_convert: viewer.role === "ADMIN" || (viewer.role !== "OPERATIONS_HEAD" && mayConvertFor(q.client, viewer.id)),
+    can_convert: viewer.role === "ADMIN" || (viewer.role !== "OPERATIONS_HEAD" && (q.client ? mayConvertFor(q.client, viewer.id) : q.lead?.csm_user_id === viewer.id)),
   };
 }
 
@@ -134,7 +140,7 @@ export async function listQuotations(req: Request, res: Response) {
         orderBy: [{ created_at: "desc" }],
         skip: (q.page - 1) * q.page_size,
         take: q.page_size,
-        include: { creator: { select: { id: true, name: true } }, client: { select: { name: true, short_name: true } }, _count: { select: { items: true } } },
+        include: { creator: { select: { id: true, name: true } }, client: { select: { name: true, short_name: true } }, lead: { select: { lead_no: true } }, _count: { select: { items: true } } },
       }),
     ]);
     res.json({
@@ -146,7 +152,8 @@ export async function listQuotations(req: Request, res: Response) {
         quote_no: r.quote_no,
         status: r.status,
         client_name: r.client_name,
-        client_label: r.client.short_name?.trim() || r.client.name,
+        client_label: r.client ? r.client.short_name?.trim() || r.client.name : r.client_name,
+        lead_no: r.lead?.lead_no ?? null,
         subject: r.subject,
         quote_date: r.quote_date.toISOString().slice(0, 10),
         lines: r._count.items,
@@ -209,13 +216,15 @@ export async function recceLines(req: Request, res: Response) {
       include: { works: { orderBy: { seq: "asc" } } },
     });
     if (recces.length !== new Set(ids).size) return fail(res, 404, "Some of the picked Recces were not found or are not submitted.");
-    const clientIds = new Set(recces.map((r) => r.client_id));
-    const clientId = [...clientIds][0];
-    if (clientIds.size !== 1 || clientId == null) return fail(res, 400, "Pick Recces of one client to make one quotation.");
+    const clientId = recces[0].client_id;
+    const leadId = clientId ? null : recces[0].lead_id;
+    const same = recces.every((r) => r.client_id === clientId && (clientId || r.lead_id === leadId));
+    if (!same || (!clientId && !leadId)) return fail(res, 400, "Pick Recces of one client to make one quotation.");
     const order = new Map(ids.map((id, i) => [id, i]));
     recces.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     res.json({
       client_id: clientId,
+      lead_id: leadId,
       lines: recces.flatMap((r) =>
         r.works.map((w, i) => ({
           recce_work_id: w.id,
@@ -272,7 +281,9 @@ const lineBody = z.object({
 });
 
 const quoteBody = z.object({
-  client_id: z.number().int().positive(),
+  /** One of the two: a client, or a lead whose company is not a client yet. */
+  client_id: z.number().int().positive().nullish(),
+  lead_id: z.number().int().positive().nullish(),
   to_address: z.string().trim().max(500).default(""),
   to_gstin: z.string().trim().toUpperCase().max(20).default(""),
   attn_title: z.enum(["Mr.", "Ms."]).default("Mr."),
@@ -325,13 +336,27 @@ const todayIst = () => new Date(new Date(Date.now() + 330 * 60_000).toISOString(
 
 const firstIssue = (e: z.ZodError) => e.issues[0]?.message || "Check the quotation.";
 
+/** Whose quotation it is: a client this user may quote, or an open lead of theirs. */
+async function partyOf(req: Request, b: { client_id?: number | null; lead_id?: number | null }) {
+  if (b.lead_id) {
+    const lead = await prisma.lead.findFirst({ where: { AND: [{ id: b.lead_id }, leadScope(user(req))] }, select: { id: true, lead_no: true, company_name: true, status: true } });
+    if (!lead) throw new LeadRefused(403, "This lead is not yours. Reload and try again.");
+    if (lead.status === "CONVERTED") throw new LeadRefused(409, `Lead ${lead.lead_no} is already an order. Make the quotation for its client.`);
+    if (!isOpenLead(lead.status)) throw new LeadRefused(409, `Lead ${lead.lead_no} is closed as lost. It must be reopened first.`);
+    return { client_id: null, client_name: lead.company_name, lead_id: lead.id };
+  }
+  if (!b.client_id) throw new LeadRefused(400, "Pick a client.");
+  const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
+  if (!client) throw new LeadRefused(403, "You can quote only the clients you look after.");
+  return { client_id: client.id, client_name: client.name };
+}
+
 export async function createQuotation(req: Request, res: Response) {
   const parsed = quoteBody.safeParse(req.body);
   if (!parsed.success) return fail(res, 400, firstIssue(parsed.error));
   const b = parsed.data;
   try {
-    const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
-    if (!client) return fail(res, 403, "You can quote only the clients you look after.");
+    const party = await partyOf(req, b);
     const listed = await withListedAreas(b.items);
     if ("error" in listed) return fail(res, 400, listed.error);
     const { lines, sums } = priced(listed.items);
@@ -339,8 +364,7 @@ export async function createQuotation(req: Request, res: Response) {
       tx.quotation.create({
         data: {
           quote_no: await nextQuoteNo(tx),
-          client_id: client.id,
-          client_name: client.name,
+          ...party,
           to_address: b.to_address,
           to_gstin: b.to_gstin,
           attn_title: b.attn_title,
@@ -371,18 +395,18 @@ export async function updateQuotation(req: Request, res: Response) {
     if (!old) return fail(res, 404, "Quotation not found.");
     if (!EDITABLE.has(old.status)) return fail(res, 409, "A converted quotation cannot be changed. Make a new one for the client.");
     const revised = old.status !== "DRAFT";
-    const client = await prisma.client.findFirst({ where: { AND: [{ id: b.client_id }, quotableClients(user(req))] }, select: { id: true, name: true } });
-    if (!client) return fail(res, 403, "You can quote only the clients you look after.");
+    // A lead's quotation stays the lead's until the lead's order names the client.
+    const party = await partyOf(req, old.lead_id && !old.client_id ? { lead_id: old.lead_id } : { client_id: b.client_id });
     const listed = await withListedAreas(b.items);
     if ("error" in listed) return fail(res, 400, listed.error);
     const { lines, sums } = priced(listed.items);
     const q = await prisma.$transaction(async (tx) => {
       await tx.quotationItem.deleteMany({ where: { quotation_id: id } });
+      if (revised && old.lead_id) await markProposal(tx, old.lead_id, "QUOTED", `Quotation ${old.quote_no} Rev ${old.revision + 1} sent`, req.user!.id);
       return tx.quotation.update({
         where: { id },
         data: {
-          client_id: client.id,
-          client_name: client.name,
+          ...party,
           to_address: b.to_address,
           to_gstin: b.to_gstin,
           attn_title: b.attn_title,
@@ -448,10 +472,13 @@ export async function setStatus(req: Request, res: Response) {
     if (!q) return fail(res, 404, "Quotation not found.");
     if (!NEXT[q.status].includes(to)) return fail(res, 409, `A ${q.status.toLowerCase()} quotation cannot be marked ${to.toLowerCase()}.`);
     const now = new Date();
-    const out = await prisma.quotation.update({
-      where: { id },
-      data: { status: to, ...(to === "SENT" ? { sent_at: q.sent_at ?? now } : {}), ...(to === "APPROVED" || to === "LOST" ? { decided_at: now } : {}) },
-      include: DETAIL,
+    const out = await prisma.$transaction(async (tx) => {
+      if (to === "SENT" && q.lead_id) await markProposal(tx, q.lead_id, "QUOTED", `Quotation ${numberWithRev(q)} sent`, req.user!.id);
+      return tx.quotation.update({
+        where: { id },
+        data: { status: to, ...(to === "SENT" ? { sent_at: q.sent_at ?? now } : {}), ...(to === "APPROVED" || to === "LOST" ? { decided_at: now } : {}) },
+        include: DETAIL,
+      });
     });
     res.json(view(out, user(req)));
   } catch (err) {
@@ -477,7 +504,7 @@ export async function markConverted(req: Request, res: Response) {
     const allowed =
       actor.role === "ADMIN" ||
       (order.created_by === actor.id
-        ? mayConvertFor(q.client, actor.id)
+        ? !q.client || mayConvertFor(q.client, actor.id)
         : await delegated(prisma, order.client_id, actor.id, "backup_conversion"));
     if (!allowed)
       return fail(res, 403, "Only the client's CSM, the order owner, an authorised backup or Admin can convert these lines.");

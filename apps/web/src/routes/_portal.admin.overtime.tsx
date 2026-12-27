@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -110,6 +111,7 @@ function OvertimePage() {
   const [person, setPerson] = useState<number | null>(null);
   const [ticked, setSelected] = useState<number[]>([]);
   const [editing, setEditing] = useState<{ entry: OvertimeEntry | null } | null>(null);
+  useAddLink("overtime", !viewOnly, () => setEditing({ entry: null }));
   const [rejecting, setRejecting] = useState<number[] | null>(null);
   const [deleting, setDeleting] = useState<OvertimeEntry | null>(null);
 

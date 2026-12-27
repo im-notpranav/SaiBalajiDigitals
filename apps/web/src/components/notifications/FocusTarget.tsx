@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
 
 const GIVE_UP_MS = 8_000;
@@ -12,17 +12,19 @@ const GLOW = ["ring-2", "ring-orange-500", "ring-offset-2", "ring-offset-backgro
  * every time it is clicked.
  */
 export function FocusTarget() {
-  const focus = useRouterState({ select: (s) => new URLSearchParams(s.location.searchStr).get("focus") });
-  const path = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
+  // resolvedLocation: the router scrolls to the top as a page is reached, which would undo a jump
+  // made while the link was still opening.
+  const focus = useRouterState({ select: (s) => new URLSearchParams(s.resolvedLocation?.searchStr ?? "").get("focus") });
+  const path = useRouterState({ select: (s) => s.resolvedLocation?.pathname });
 
   useEffect(() => {
     if (!focus) return;
     const selector = `[data-focus="${CSS.escape(focus)}"]`;
+    // resetScroll: changing the address would otherwise scroll the page back to the top.
     const clean = () => {
-      const search = new URLSearchParams(window.location.search);
-      search.delete("focus");
-      const rest = search.toString();
-      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+      const search = (prev: Record<string, unknown>) => ({ ...prev, focus: undefined });
+      void navigate({ to: ".", search: search as never, hash: true, replace: true, resetScroll: false });
     };
     let over = false;
     const stop = () => {
@@ -35,7 +37,7 @@ export function FocusTarget() {
       const el = over ? undefined : [...document.querySelectorAll<HTMLElement>(selector)].find((x) => x.offsetParent !== null);
       if (!el) return;
       stop();
-      el.scrollIntoView({ block: "center" });
+      el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.7 ? "start" : "center" });
       el.classList.add(...GLOW);
       setTimeout(() => el.classList.remove(...GLOW), 6_000);
       if (el.hasAttribute("data-row-open")) el.click();
@@ -50,7 +52,7 @@ export function FocusTarget() {
     watch.observe(document.body, { childList: true, subtree: true });
     look();
     return stop;
-  }, [focus, path]);
+  }, [focus, path, navigate]);
 
   return null;
 }

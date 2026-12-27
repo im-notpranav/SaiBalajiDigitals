@@ -6,6 +6,7 @@ import { initEmailService } from "./services/email.service";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
 import { startBankReminders } from "./services/bank-reminders";
+import { startLeadAlerts } from "./services/lead-alerts";
 import { startDaySheetReminders } from "./services/day-sheet";
 import { startAttendanceTimer } from "./services/attendance";
 import { startTrackingCleanup } from "./services/tracking";
@@ -24,6 +25,7 @@ app.listen(PORT, async () => {
   startWhatsAppSender();
   startPaymentReminders();
   startBankReminders();
+  startLeadAlerts();
   startDaySheetReminders();
   startAutoInstall();
   startAttendanceTimer();

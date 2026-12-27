@@ -31,7 +31,7 @@ export interface RecceActor {
 
 /**
  * The recces this person may open. Pasters see their own. A CSM sees submitted recces of the
- * clients they own or back up, and of clients nobody owns. The Admin (and the Operations Head,
+ * clients they own or back up, of clients nobody owns, and of leads given to them. The Admin (and the Operations Head,
  * who reads as the Admin) sees all.
  */
 export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
@@ -40,7 +40,8 @@ export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
     return {
       status: { not: "DRAFT" },
       OR: [
-        { client_id: null },
+        { client_id: null, lead_id: null },
+        { lead: { csm_user_id: a.id } },
         { client: { csm_user_id: null } },
         { client: { csm_user_id: a.id } },
         { client: { backup_csm_user_id: a.id } },
@@ -210,6 +211,7 @@ export async function deleteRecce(id: number): Promise<void> {
 
 export interface RecceForCheck {
   client_id: number | null;
+  lead_id: number | null;
   store_name: string;
   area_name: string;
   lat: number | null;
@@ -220,7 +222,7 @@ export interface RecceForCheck {
 /** What is still missing before a recce may be submitted, in plain words. Empty when ready. */
 export function missingForSubmit(r: RecceForCheck): string[] {
   const out: string[] = [];
-  if (!r.client_id) out.push("Pick the client.");
+  if (!r.client_id && !r.lead_id) out.push("Pick the client.");
   if (!r.store_name.trim()) out.push("Enter the store name.");
   if (!r.area_name.trim()) out.push("Enter the area.");
   if (r.lat == null) out.push("Take the store location.");

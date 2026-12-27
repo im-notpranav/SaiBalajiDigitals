@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { REMARK_TYPES } from "@/lib/constants";
 import { toast } from "sonner";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { apiClient, apiFetch } from "@/api/client";
 import { apiErrorMessage } from "@/api/allocation";
 import { fetchPaymentSettings, updatePaymentSettings } from "@/api/payments";
@@ -20,6 +20,7 @@ import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
 import { ApprovalAlertsCard } from "@/components/approvals/ApprovalAlertsCard";
 import { QuotationTextCard } from "@/components/quotation/Quotations";
+import { LeadSettingsCard } from "@/components/leads/LeadSettingsCard";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { friendlyError } from "@/lib/friendly-error";
 
@@ -82,8 +83,8 @@ function SettingsPage() {
       <PageHeader title="System Configuration" description="Order numbers and reference data." crumbs={[{ label: "Setup" }, { label: "Settings" }]} />
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <ApprovalAlertsCard />
-        <div className="surface-panel p-4">
+        <Spot id="approval-alerts"><ApprovalAlertsCard /></Spot>
+        <div data-focus="order-numbers" className="surface-panel p-4">
           <h3 className="mb-4 text-sm font-semibold">Order Number Sequence</h3>
           <div className="grid gap-3">
             <div><Label htmlFor="seq-prefix">Current prefix</Label><Input id="seq-prefix" readOnly value={seq ? `ORD${seq.year_code}` : ""} className="mt-1.5 font-mono" /></div>
@@ -164,19 +165,25 @@ function SettingsPage() {
           </div>
         </div>
 
-        <PaymentOverdueCard />
-        <PaymentThresholdCard />
-        <DelayLimitsCard />
-        <SheetLinkCard />
-        {user?.role === "ADMIN" && <RecceCopyEmailCard />}
-        {user?.role === "ADMIN" && <RecceContactsCard />}
-        {user?.role === "ADMIN" && <RecceHouseAdminCard />}
-        {user?.role === "ADMIN" && <QuotationTextCard />}
-        {isSuper && <FyArchiveCard />}
+        <Spot id="payment-overdue"><PaymentOverdueCard /></Spot>
+        <Spot id="payment-review"><PaymentThresholdCard /></Spot>
+        <Spot id="delay-limits"><DelayLimitsCard /></Spot>
+        <Spot id="sheet-link"><SheetLinkCard /></Spot>
+        {user?.role === "ADMIN" && <Spot id="recce-email"><RecceCopyEmailCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="recce-contacts"><RecceContactsCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="recce-house"><RecceHouseAdminCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="quotation-text"><QuotationTextCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="lead-settings"><LeadSettingsCard /></Spot>}
+        {isSuper && <Spot id="fy-archive"><FyArchiveCard /></Spot>}
       </div>
     </>
   );
 }
+
+/** A card the menu's search can lead to: ?focus=<id> scrolls to it and marks it (FocusTarget). */
+const Spot = ({ id, children }: { id: string; children: ReactNode }) => (
+  <div data-focus={id} className="grid scroll-mt-24 rounded-xl">{children}</div>
+);
 
 const STAGES = [
   { key: "production", label: "Production" },

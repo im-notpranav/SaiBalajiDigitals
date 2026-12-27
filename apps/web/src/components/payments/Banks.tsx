@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -73,6 +74,7 @@ export function BankSelect({ value, onChange, id, paying }: { value: number | nu
 export function BanksPanel({ admin }: { admin: boolean }) {
   const { data, isLoading, error, refetch } = useQuery(banksQuery);
   const [open, setOpen] = useState<Bank | "new" | null>(null);
+  useAddLink("bank", true, () => setOpen("new"));
   const t = useTableTools(
     data,
     {

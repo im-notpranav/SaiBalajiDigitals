@@ -90,6 +90,8 @@ const uniqueStores = (data: { stores: { store_name: string; location: string }[]
 const uniqueStoresConfig = { message: "The same store at the same location appears more than once in this order.", path: ["stores"] };
 
 export const createOrderSchema = z.object({
+  /** The lead this order comes from: it is converted with the order (owner, 2026-12-27). */
+  lead_id: z.number().int().positive().optional().nullable(),
   client_name: z.string().min(1).max(100),
   date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Date cannot be in the future"),
   /** Job-level PO covering the whole order. Per-store POs live on each store. */
@@ -347,6 +349,7 @@ export const roleEnum = z.enum([
   "PASTER",
   "HELPER",
   "DRIVER",
+  "TELECALLER",
 ]);
 
 /** The roles an Operation Manager may hand out: field staff only. */
@@ -437,8 +440,20 @@ export const vehicleSchema = z.object({
     .transform((v) => v.toUpperCase().replace(/\s+/g, " ")),
   type: z.string().trim().min(1).max(50),
   usual_driver_id: z.number().int().positive().optional().nullable(),
+  /** A driver without a login. */
+  driver_name: z.string().trim().max(100).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
   is_active: z.boolean().optional(),
+  /** Every fuel card the vehicle holds; left out, they stay as they are. */
+  card_ids: z.array(z.number().int().positive()).max(100).optional(),
+});
+
+export const fuelCardSchema = z.object({
+  bank_name: z.string().trim().min(1).max(100),
+  short_name: z.string().trim().min(1).max(50),
+  is_active: z.boolean().optional(),
+  /** Every vehicle that has the card; left out, they stay as they are. */
+  vehicle_ids: z.array(z.number().int().positive()).max(1000).optional(),
 });
 
 export const csmCodeSchema = z.object({

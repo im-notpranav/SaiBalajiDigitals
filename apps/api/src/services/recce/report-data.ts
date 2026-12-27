@@ -109,6 +109,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     include: {
       creator: { select: { name: true, phone: true } },
       client: { select: { short_name: true, csmUser: { select: { name: true, phone: true } } } },
+      lead: { select: { csm: { select: { name: true, phone: true } } } },
       works: { orderBy: { seq: "asc" } },
       shots: true,
     },
@@ -139,7 +140,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     });
   }
   const { date_long, time } = istParts(r.submitted_at ?? new Date());
-  const csm = r.client?.csmUser ?? (await houseAdmin());
+  const csm = r.client?.csmUser ?? (r.client_id ? null : r.lead?.csm) ?? (await houseAdmin());
   return {
     baseName: reportBaseName(r, r.client?.short_name),
     recce_no: r.recce_no ?? "DRAFT",

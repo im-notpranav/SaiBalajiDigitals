@@ -45,13 +45,14 @@ import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
 import { createOrder } from "@/api/orders";
-import { LocationCombobox, MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
+import { ClientCombobox, LocationCombobox, MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
 import { cn } from "@/lib/utils";
 import { saveFile, shareFile } from "@/components/recce/RecceFiles";
 import {
   QUOTATION_STATUS_LABELS,
   deleteQuotation,
   fetchQuotation,
+  fetchQuotationOptions,
   fetchQuotationText,
   fetchQuotations,
   fetchClientRates,
@@ -69,6 +70,7 @@ import {
 } from "@/api/quotations";
 import { rowOpen } from "@/hooks/useRowLink";
 import { QuotationEditor } from "./QuotationEditor";
+import { leadRoute } from "@/components/leads/lead-bits";
 import {
   ddmmyyyy,
   detailRoute,
@@ -211,7 +213,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                       <span className="text-sm font-semibold text-primary">{r.quote_no}</span>
                       <QuotationStatusBadge status={r.status} />
                     </div>
-                    <p className="truncate text-sm font-medium"><ClientName name={r.client_name} /></p>
+                    <p className="truncate text-sm font-medium"><ClientName name={r.client_name} />{r.lead_no && <span className="text-xs font-normal text-muted-foreground"> · {r.lead_no}</span>}</p>
                     <p className="truncate text-xs text-muted-foreground">{r.subject}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {ddmmyyyy(r.quote_date)} · {r.lines} line{r.lines === 1 ? "" : "s"} ·{" "}
@@ -247,7 +249,7 @@ export function QuotationListPage({ base }: { base: QuoteBase }) {
                     <tr key={r.id} {...open} className={cn("border-b last:border-0 hover:bg-muted/40", openClass)}>
                       <td className="px-3 py-2 font-medium text-primary">{r.quote_no}</td>
                       <td className="whitespace-nowrap px-3 py-2">{ddmmyyyy(r.quote_date)}</td>
-                      <td className="px-3 py-2"><ClientName name={r.client_name} /></td>
+                      <td className="px-3 py-2"><ClientName name={r.client_name} />{r.lead_no && <span className="block text-xs text-muted-foreground">{r.lead_no}</span>}</td>
                       <td className="max-w-[260px] truncate px-3 py-2" title={r.subject}>
                         {r.subject}
                       </td>
@@ -489,6 +491,14 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
               <p className="font-medium">M/s. {d.client_name}</p>
               <p className="whitespace-pre-line">{d.to_address || "—"}</p>
               <p>GST: {d.to_gstin || "—"}</p>
+              {d.lead && (
+                <p className="mt-1">
+                  From lead{" "}
+                  <Link to={leadRoute(base)} params={{ id: String(d.lead.id) }} className="font-medium text-primary underline">
+                    {d.lead.lead_no}
+                  </Link>
+                </p>
+              )}
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Kind Attn.</p>
@@ -715,9 +725,16 @@ function MakeOrderDialog({
   );
   const [date, setDate] = useState(todayIst());
   const [po, setPo] = useState("");
+  // A lead becomes a client here: picked from the Master Library, or asked for in the box.
+  const forLead = !d.client_id && !!d.lead;
+  const [newClient, setNewClient] = useState("");
+  const clientName = forLead ? newClient.trim() : d.client_name;
+  const { data: options } = useQuery({ queryKey: ["quotation-options"], queryFn: fetchQuotationOptions, enabled: forLead });
+  const clientId = d.client_id ?? options?.clients.find((c) => c.name === clientName)?.id;
   const { data: card } = useQuery({
-    queryKey: ["quotation-rates", d.client_id],
-    queryFn: () => fetchClientRates(d.client_id),
+    queryKey: ["quotation-rates", clientId],
+    queryFn: () => fetchClientRates(clientId!),
+    enabled: !!clientId,
   });
   const set = (key: number, patch: Partial<OrderRow>) =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -748,7 +765,8 @@ function MakeOrderDialog({
   const make = useMutation({
     mutationFn: async () => {
       const { order } = await createOrder({
-        client_name: d.client_name,
+        client_name: clientName,
+        ...(forLead ? { lead_id: d.lead!.id } : {}),
         date,
         ...(po.trim() ? { po_number: po.trim() } : {}),
         stores: stores.map((st) => ({
@@ -793,6 +811,15 @@ function MakeOrderDialog({
             making the order for {d.client_name}. Each store and area becomes a store on the order.
           </DialogDescription>
         </DialogHeader>
+        {forLead && (
+          <div className="grid gap-1.5 sm:w-96">
+            <Label htmlFor="order-client">Client *</Label>
+            <ClientCombobox standard id="order-client" value={newClient} onChange={setNewClient} />
+            <p className="text-xs text-muted-foreground">
+              {d.client_name} is a lead. Pick it from the clients, or ask for it here if it is not in the list. Making the order converts {d.lead!.lead_no}.
+            </p>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 sm:w-96">
           <div className="grid gap-1.5">
             <Label htmlFor="order-date">Order date</Label>
@@ -923,7 +950,7 @@ function MakeOrderDialog({
           </Button>
           <Button
             onClick={() => make.mutate()}
-            disabled={picked.length === 0 || !!bad || stores.length > 250 || make.isPending}
+            disabled={!clientName || picked.length === 0 || !!bad || stores.length > 250 || make.isPending}
           >
             {make.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
             Make order

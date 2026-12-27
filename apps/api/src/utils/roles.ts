@@ -32,6 +32,7 @@ export const ROLE_LABEL: Record<string, string> = {
   PRODUCTION: "Operator",
   PASTER: "Paster",
   PRODUCTION_MANAGER: "Production Executive",
+  TELECALLER: "Telecaller",
 };
 
 /** Pasters, Helpers and Drivers: field staff who log in to see their own work. */

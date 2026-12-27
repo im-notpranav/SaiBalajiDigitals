@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { QuotationEditor } from "@/components/quotation/Quotations";
 
-/** A new quotation; `?recces=1,2` fills the lines from those Recces' measurements. */
+/** A new quotation; `?recces=1,2` fills the lines from those Recces' measurements, `?lead=5` is for that lead. */
 export const Route = createFileRoute("/_portal/admin/quotations_/new")({
   head: () => ({ meta: [{ title: "New quotation — SBD CRM" }] }),
-  validateSearch: (search: Record<string, unknown>): { recces?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { recces?: string; lead?: number } => ({
+    lead: Number(search.lead) > 0 ? Number(search.lead) : undefined,
     recces:
       typeof search.recces === "string" || typeof search.recces === "number"
         ? String(search.recces)
@@ -15,7 +16,7 @@ export const Route = createFileRoute("/_portal/admin/quotations_/new")({
 });
 
 function NewQuotation() {
-  const { recces } = Route.useSearch();
+  const { recces, lead } = Route.useSearch();
   const ids = (recces ?? "")
     .split(",")
     .map(Number)
@@ -31,7 +32,7 @@ function NewQuotation() {
         }
         crumbs={[{ label: "Quotations", to: "/admin/quotations" }, { label: "New" }]}
       />
-      <QuotationEditor base="/admin" recceIds={ids.length ? ids : undefined} />
+      <QuotationEditor base="/admin" recceIds={ids.length ? ids : undefined} leadId={lead} />
     </>
   );
 }

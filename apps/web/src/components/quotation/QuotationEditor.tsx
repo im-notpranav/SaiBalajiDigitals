@@ -18,6 +18,7 @@ import {
   Upload,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fetchLead } from "@/api/leads";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -209,12 +210,15 @@ export function QuotationEditor({
   base,
   quotation,
   recceIds,
+  leadId,
   onSaved,
   onCancel,
 }: {
   base: QuoteBase;
   quotation?: Quotation;
   recceIds?: number[];
+  /** A new quotation for this lead: no client is picked, it is in the lead's company name. */
+  leadId?: number;
   /** Editing on the quotation's page: back to the page after saving or cancelling. */
   onSaved?: (q: Quotation) => void;
   onCancel?: () => void;
@@ -285,10 +289,27 @@ export function QuotationEditor({
   useEffect(() => {
     if (!fromRecces.data || filledFromRecces.current || !options.data) return;
     filledFromRecces.current = true;
-    pickClient(fromRecces.data.client_id);
+    if (fromRecces.data.client_id) pickClient(fromRecces.data.client_id);
     setStores(groupInto([], fromRecces.data.lines, fixArea));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromRecces.data, options.data]);
+
+  // A lead's quotation: made for the lead, from its Recce, or being edited.
+  const forLead = clientId ? null : (quotation?.lead?.id ?? fromRecces.data?.lead_id ?? (recceIds?.length ? null : leadId) ?? null);
+  const lead = useQuery({
+    queryKey: ["lead", forLead],
+    queryFn: () => fetchLead(forLead!),
+    enabled: !quotation && !!forLead,
+    staleTime: 60_000,
+  });
+  const company = quotation?.client_name ?? lead.data?.company_name;
+  const filledFromLead = useRef(false);
+  useEffect(() => {
+    if (!lead.data || quotation || filledFromLead.current) return;
+    filledFromLead.current = true;
+    setAttnName((n) => n || lead.data.contact_name);
+    setBillOpen(true);
+  }, [lead.data, quotation]);
 
   // Card rates fill every line that has no rate yet, once the client's card arrives.
   useEffect(() => {
@@ -419,7 +440,7 @@ export function QuotationEditor({
   const sums = quoteTotals(allLines.map((l) => l.fig?.amount ?? 0));
 
   const problem: Problem | null = (() => {
-    if (!clientId) return { message: "Pick the client.", target: "q-client" };
+    if (!clientId && !forLead) return { message: "Pick the client.", target: "q-client" };
     if (!subject.trim()) return { message: "Write the subject.", target: "q-subject" };
     if (!allLines.length) return { message: "Add at least one line.", target: "q-stores" };
     if (allLines.length > 300)
@@ -463,7 +484,7 @@ export function QuotationEditor({
   const save = useMutation({
     mutationFn: () => {
       const body: QuotationInput = {
-        client_id: clientId!,
+        ...(forLead ? { client_id: null, lead_id: forLead } : { client_id: clientId! }),
         to_address: address.trim(),
         to_gstin: gstin.trim(),
         attn_title: attnTitle,
@@ -564,9 +585,11 @@ export function QuotationEditor({
   if (fromRecces.error)
     return <ErrorState title="Couldn't take the Recces" error={fromRecces.error} />;
   if (fromRecces.isLoading) return <LoadingState label="Taking the Recce measurements…" />;
+  if (lead.error) return <ErrorState error={lead.error} onRetry={() => lead.refetch()} />;
+  if (lead.isLoading) return <LoadingState label="Loading the lead…" />;
 
   const client = clients.find((c) => c.id === clientId);
-  const showBill = billOpen || (!!clientId && !address.trim());
+  const showBill = billOpen || ((!!clientId || !!forLead) && !address.trim());
   const red = (bad: boolean) => (bad ? "border-destructive focus-visible:ring-destructive" : "");
   const allOpen = stores.every((s) => s.open);
 
@@ -584,20 +607,32 @@ export function QuotationEditor({
       {/* ------------------------------------------------ the client and the header */}
       <section className="surface-panel space-y-4 p-3 sm:p-4">
         <div className="grid gap-1.5">
-          <Label htmlFor="q-client">Client</Label>
-          <ClientPicker
-            clients={clients}
-            value={clientId}
-            onPick={pickClient}
-            disabled={!!fromRecces.data}
-            invalid={tried && !clientId}
-          />
-          {clients.length === 0 && (
+          {forLead ? (
+            <>
+              <p className="text-sm font-medium">Lead</p>
+              <p className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+                <span className="font-semibold">{company}</span> · {quotation?.lead?.lead_no ?? lead.data?.lead_no}
+                <span className="block text-xs text-muted-foreground">Not a client yet. The client is picked or added when the order is made.</span>
+              </p>
+            </>
+          ) : (
+            <>
+              <Label htmlFor="q-client">Client</Label>
+              <ClientPicker
+                clients={clients}
+                value={clientId}
+                onPick={pickClient}
+                disabled={!!fromRecces.data}
+                invalid={tried && !clientId}
+              />
+            </>
+          )}
+          {!forLead && clients.length === 0 && (
             <p className="text-xs text-muted-foreground">No clients are assigned to you yet.</p>
           )}
         </div>
 
-        {clientId && (
+        {(clientId || forLead) && (
           <div className="rounded-lg border bg-muted/30 p-3">
             {showBill ? (
               <div className="grid gap-3 sm:grid-cols-[1fr_220px]">
@@ -637,7 +672,7 @@ export function QuotationEditor({
             ) : (
               <div className="flex items-start gap-3 text-sm">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">M/s. {client?.name}</p>
+                  <p className="font-medium">M/s. {client?.name ?? company}</p>
                   <p className="whitespace-pre-line text-muted-foreground">{address}</p>
                   <p className="text-muted-foreground">GST: {gstin || "—"}</p>
                 </div>

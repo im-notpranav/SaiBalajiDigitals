@@ -1,3 +1,4 @@
+import { useLinkParam } from "@/hooks/useLinkParam";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Loader2 } from "lucide-react";
@@ -62,6 +63,7 @@ function MyClients() {
     },
     { more: (c) => c.contact_number ?? "", placeholder: "Search client or contact" },
   );
+  useLinkParam("find", t.search);
 
   return (
     <>

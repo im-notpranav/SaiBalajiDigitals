@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { rowOpen } from "@/hooks/useRowLink";
@@ -73,6 +74,7 @@ function JobsPage() {
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [dialog, setDialog] = useState<{ job: WorkJob | null } | null>(null);
+  useAddLink("job", !viewOnly, () => setDialog({ job: null }));
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);

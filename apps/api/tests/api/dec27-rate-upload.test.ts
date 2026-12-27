@@ -31,9 +31,9 @@ const add = (client_name: string, media: string, rate: number, effective_from = 
   as(admin).post("/api/rate-cards").send({ client_name, media, rate, effective_from });
 const look = async (name: string, on = day(0)) =>
   Object.fromEntries((await as(admin).get(`/api/rate-cards/lookup?client=${encodeURIComponent(name)}&date=${on}`)).body.rates.map((r: any) => [r.media, r.rate]));
-const template = (who: U, name: string) =>
+const template = (who: U, name?: string) =>
   as(who)
-    .get(`/api/rate-cards/template?client=${encodeURIComponent(name)}`)
+    .get(`/api/rate-cards/template${name ? `?client=${encodeURIComponent(name)}` : ""}`)
     .buffer(true)
     .parse((res, cb) => {
       const chunks: Buffer[] = [];
@@ -75,6 +75,27 @@ describe("the client's template", () => {
 
   it("is refused for a client the CSM does not manage", async () => {
     expect((await template(csm, await client(false))).status).toBe(403);
+  });
+});
+
+describe("the bulk template", () => {
+  it("has drop-downs of the CSM's own clients and the line items", async () => {
+    const [mine, notMine] = [await client(), await client(false)];
+    const res = await template(csm);
+    expect(res.status).toBe(200);
+    const wb = xlsx.read(res.body, { type: "buffer" });
+    expect(wb.SheetNames).toEqual(["Rate Card", "Lists"]);
+    expect(wb.Workbook?.Sheets?.[1]?.Hidden).toBe(1);
+    const rows = xlsx.utils.sheet_to_json(wb.Sheets.Lists!, { header: 1, defval: "" }) as string[][];
+    const [clients, items] = [0, 1].map((i) => rows.slice(1).map((r) => r[i]).filter(Boolean));
+    expect(clients).toContain(mine);
+    expect(clients).not.toContain(notMine);
+    expect(items).toContain(quiet);
+    expect(items).not.toContain(varies);
+    const zip = xlsx.CFB.read(res.body, { type: "buffer" });
+    const xml = Buffer.from(zip.FileIndex[zip.FullPaths.findIndex((p: string) => p.endsWith("/xl/worksheets/sheet1.xml"))]!.content as Uint8Array).toString("utf8");
+    expect(xml).toContain(`sqref="A2:A5001"><formula1>Lists!$A$2:$A$${clients!.length + 1}</formula1>`);
+    expect(xml).toContain(`sqref="B2:B5001"><formula1>Lists!$B$2:$B$${items!.length + 1}</formula1>`);
   });
 });
 

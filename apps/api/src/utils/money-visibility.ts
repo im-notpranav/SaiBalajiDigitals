@@ -5,7 +5,7 @@
  * views. The Designer works on orders without them. The Cost Control Manager sees what the work is
  * worth (`withoutBills`), but no client bill or payment.
  */
-export const hidesMoney = (role: string | undefined) => role === "OPERATION_MANAGER" || role === "PRODUCTION_MANAGER" || role === "COST_CONTROL_MANAGER" || role === "DESIGNER";
+export const hidesMoney = (role: string | undefined) => role === "OPERATION_MANAGER" || role === "PRODUCTION_MANAGER" || role === "COST_CONTROL_MANAGER" || role === "DESIGNER" || role === "TELECALLER";
 
 const ITEM_MONEY = ["rate", "amount", "adjustment_amount", "original_amount", "rate_requested"] as const;
 const ORDER_MONEY = ["advance_limit","advance_approved_by","cash_review_at","cash_reviewed_by","closeRequests","remarks_other_text","closer","closed_by","closed_at","total_amount", "loss_amount", "adjustment_amount", "billing", "write_off_amount", "order_value"] as const;

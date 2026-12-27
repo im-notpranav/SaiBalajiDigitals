@@ -43,11 +43,11 @@ export function totals(amounts: number[]) {
 
 /**
  * Which quotations a user sees: the Admin and the Operations Head all; a CSM those of the
- * clients they own or back up, and their own (owner, 2026-12-14).
+ * clients they own or back up, of the leads given to them, and their own (owner, 2026-12-14).
  */
 export function quotationScope(user: { id: number; role: string }): Prisma.QuotationWhereInput {
   if (user.role === "ADMIN" || user.role === "OPERATIONS_HEAD") return {};
-  return { OR: [{ created_by: user.id }, { client: { csm_user_id: user.id } }, { client: { backup_csm_user_id: user.id } }] };
+  return { OR: [{ created_by: user.id }, { client: { csm_user_id: user.id } }, { client: { backup_csm_user_id: user.id } }, { lead: { csm_user_id: user.id } }] };
 }
 
 /**

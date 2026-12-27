@@ -1,3 +1,4 @@
+import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -77,6 +78,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
   const rows = show === "open" ? all.filter((r) => OPEN_PAYMENT_STATUSES.includes(r.status)) : all;
   const returned = all.filter((r) => r.status === "INFO_REQUESTED").length;
   const { block, held } = useMyBillBlock();
+  useAddLink("payment", !held, () => setCreating(true));
 
   return (
     <>

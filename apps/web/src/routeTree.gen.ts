@@ -44,6 +44,7 @@ import { Route as PortalAdminGeneralExpensesRouteImport } from './routes/_portal
 import { Route as PortalAdminGridRouteImport } from './routes/_portal.admin.grid'
 import { Route as PortalAdminImportRouteImport } from './routes/_portal.admin.import'
 import { Route as PortalAdminJobsRouteImport } from './routes/_portal.admin.jobs'
+import { Route as PortalAdminLeadsRouteImport } from './routes/_portal.admin.leads'
 import { Route as PortalAdminLeaveRouteImport } from './routes/_portal.admin.leave'
 import { Route as PortalAdminLiveMapRouteImport } from './routes/_portal.admin.live-map'
 import { Route as PortalAdminLossReportRouteImport } from './routes/_portal.admin.loss-report'
@@ -79,6 +80,7 @@ import { Route as PortalClientOrdersRouteImport } from './routes/_portal.client.
 import { Route as PortalClientPaymentsRouteImport } from './routes/_portal.client.payments'
 import { Route as PortalCostControlAttendanceRouteImport } from './routes/_portal.cost-control.attendance'
 import { Route as PortalCostControlBanksRouteImport } from './routes/_portal.cost-control.banks'
+import { Route as PortalCostControlCardsRouteImport } from './routes/_portal.cost-control.cards'
 import { Route as PortalCostControlDashboardRouteImport } from './routes/_portal.cost-control.dashboard'
 import { Route as PortalCostControlLiveMapRouteImport } from './routes/_portal.cost-control.live-map'
 import { Route as PortalCostControlNotificationsRouteImport } from './routes/_portal.cost-control.notifications'
@@ -96,6 +98,7 @@ import { Route as PortalEmployeeDashboardRouteImport } from './routes/_portal.em
 import { Route as PortalEmployeeDraftsRouteImport } from './routes/_portal.employee.drafts'
 import { Route as PortalEmployeeGridRouteImport } from './routes/_portal.employee.grid'
 import { Route as PortalEmployeeJobsRouteImport } from './routes/_portal.employee.jobs'
+import { Route as PortalEmployeeLeadsRouteImport } from './routes/_portal.employee.leads'
 import { Route as PortalEmployeeLiveMapRouteImport } from './routes/_portal.employee.live-map'
 import { Route as PortalEmployeeLumpSumRouteImport } from './routes/_portal.employee.lump-sum'
 import { Route as PortalEmployeeNewOrderRouteImport } from './routes/_portal.employee.new-order'
@@ -128,9 +131,13 @@ import { Route as PortalProductionNotificationsRouteImport } from './routes/_por
 import { Route as PortalProductionOrdersRouteImport } from './routes/_portal.production.orders'
 import { Route as PortalProductionQueueRouteImport } from './routes/_portal.production.queue'
 import { Route as PortalProductionReportRouteImport } from './routes/_portal.production.report'
+import { Route as PortalTelecallerDashboardRouteImport } from './routes/_portal.telecaller.dashboard'
+import { Route as PortalTelecallerLeadsRouteImport } from './routes/_portal.telecaller.leads'
+import { Route as PortalTelecallerNotificationsRouteImport } from './routes/_portal.telecaller.notifications'
 import { Route as PortalAccountantBillingIdRouteImport } from './routes/_portal.accountant.billing_.$id'
 import { Route as PortalAccountantPaymentsIdRouteImport } from './routes/_portal.accountant.payments_.$id'
 import { Route as PortalAdminEditOrderIdRouteImport } from './routes/_portal.admin.edit-order.$id'
+import { Route as PortalAdminLeadsIdRouteImport } from './routes/_portal.admin.leads_.$id'
 import { Route as PortalAdminOrdersIdRouteImport } from './routes/_portal.admin.orders_.$id'
 import { Route as PortalAdminQuotationsIdRouteImport } from './routes/_portal.admin.quotations_.$id'
 import { Route as PortalAdminQuotationsNewRouteImport } from './routes/_portal.admin.quotations_.new'
@@ -138,12 +145,14 @@ import { Route as PortalCostControlOrdersIdRouteImport } from './routes/_portal.
 import { Route as PortalCostControlRequestsListRouteImport } from './routes/_portal.cost-control.requests.$list'
 import { Route as PortalDesignerOrdersIdRouteImport } from './routes/_portal.designer.orders_.$id'
 import { Route as PortalEmployeeEditOrderIdRouteImport } from './routes/_portal.employee.edit-order.$id'
+import { Route as PortalEmployeeLeadsIdRouteImport } from './routes/_portal.employee.leads_.$id'
 import { Route as PortalEmployeeOrdersIdRouteImport } from './routes/_portal.employee.orders_.$id'
 import { Route as PortalEmployeeQuotationsIdRouteImport } from './routes/_portal.employee.quotations_.$id'
 import { Route as PortalEmployeeQuotationsNewRouteImport } from './routes/_portal.employee.quotations_.new'
 import { Route as PortalFieldRecceIdRouteImport } from './routes/_portal.field.recce_.$id'
 import { Route as PortalFieldRecceNewRouteImport } from './routes/_portal.field.recce_.new'
 import { Route as PortalProductionOrdersIdRouteImport } from './routes/_portal.production.orders_.$id'
+import { Route as PortalTelecallerLeadsIdRouteImport } from './routes/_portal.telecaller.leads_.$id'
 import { Route as PortalAdminChangeRequestsSourceIdRouteImport } from './routes/_portal.admin.change-requests_.$source.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -327,6 +336,11 @@ const PortalAdminJobsRoute = PortalAdminJobsRouteImport.update({
   path: '/admin/jobs',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalAdminLeadsRoute = PortalAdminLeadsRouteImport.update({
+  id: '/admin/leads',
+  path: '/admin/leads',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminLeaveRoute = PortalAdminLeaveRouteImport.update({
   id: '/admin/leave',
   path: '/admin/leave',
@@ -506,6 +520,11 @@ const PortalCostControlBanksRoute = PortalCostControlBanksRouteImport.update({
   path: '/cost-control/banks',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalCostControlCardsRoute = PortalCostControlCardsRouteImport.update({
+  id: '/cost-control/cards',
+  path: '/cost-control/cards',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalCostControlDashboardRoute =
   PortalCostControlDashboardRouteImport.update({
     id: '/cost-control/dashboard',
@@ -596,6 +615,11 @@ const PortalEmployeeGridRoute = PortalEmployeeGridRouteImport.update({
 const PortalEmployeeJobsRoute = PortalEmployeeJobsRouteImport.update({
   id: '/employee/jobs',
   path: '/employee/jobs',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalEmployeeLeadsRoute = PortalEmployeeLeadsRouteImport.update({
+  id: '/employee/leads',
+  path: '/employee/leads',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalEmployeeLiveMapRoute = PortalEmployeeLiveMapRouteImport.update({
@@ -770,6 +794,23 @@ const PortalProductionReportRoute = PortalProductionReportRouteImport.update({
   path: '/production/report',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalTelecallerDashboardRoute =
+  PortalTelecallerDashboardRouteImport.update({
+    id: '/telecaller/dashboard',
+    path: '/telecaller/dashboard',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalTelecallerLeadsRoute = PortalTelecallerLeadsRouteImport.update({
+  id: '/telecaller/leads',
+  path: '/telecaller/leads',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalTelecallerNotificationsRoute =
+  PortalTelecallerNotificationsRouteImport.update({
+    id: '/telecaller/notifications',
+    path: '/telecaller/notifications',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalAccountantBillingIdRoute =
   PortalAccountantBillingIdRouteImport.update({
     id: '/accountant/billing_/$id',
@@ -785,6 +826,11 @@ const PortalAccountantPaymentsIdRoute =
 const PortalAdminEditOrderIdRoute = PortalAdminEditOrderIdRouteImport.update({
   id: '/admin/edit-order/$id',
   path: '/admin/edit-order/$id',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminLeadsIdRoute = PortalAdminLeadsIdRouteImport.update({
+  id: '/admin/leads_/$id',
+  path: '/admin/leads/$id',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminOrdersIdRoute = PortalAdminOrdersIdRouteImport.update({
@@ -826,6 +872,11 @@ const PortalEmployeeEditOrderIdRoute =
     path: '/employee/edit-order/$id',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalEmployeeLeadsIdRoute = PortalEmployeeLeadsIdRouteImport.update({
+  id: '/employee/leads_/$id',
+  path: '/employee/leads/$id',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalEmployeeOrdersIdRoute = PortalEmployeeOrdersIdRouteImport.update({
   id: '/employee/orders_/$id',
   path: '/employee/orders/$id',
@@ -859,6 +910,11 @@ const PortalProductionOrdersIdRoute =
     path: '/production/orders/$id',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalTelecallerLeadsIdRoute = PortalTelecallerLeadsIdRouteImport.update({
+  id: '/telecaller/leads_/$id',
+  path: '/telecaller/leads/$id',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalAdminChangeRequestsSourceIdRoute =
   PortalAdminChangeRequestsSourceIdRouteImport.update({
     id: '/admin/change-requests_/$source/$id',
@@ -901,6 +957,7 @@ export interface FileRoutesByFullPath {
   '/admin/grid': typeof PortalAdminGridRoute
   '/admin/import': typeof PortalAdminImportRoute
   '/admin/jobs': typeof PortalAdminJobsRoute
+  '/admin/leads': typeof PortalAdminLeadsRoute
   '/admin/leave': typeof PortalAdminLeaveRoute
   '/admin/live-map': typeof PortalAdminLiveMapRoute
   '/admin/loss-report': typeof PortalAdminLossReportRoute
@@ -936,6 +993,7 @@ export interface FileRoutesByFullPath {
   '/client/payments': typeof PortalClientPaymentsRoute
   '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/cost-control/banks': typeof PortalCostControlBanksRoute
+  '/cost-control/cards': typeof PortalCostControlCardsRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/live-map': typeof PortalCostControlLiveMapRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
@@ -953,6 +1011,7 @@ export interface FileRoutesByFullPath {
   '/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/employee/leads': typeof PortalEmployeeLeadsRoute
   '/employee/live-map': typeof PortalEmployeeLiveMapRoute
   '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/employee/new-order': typeof PortalEmployeeNewOrderRoute
@@ -985,9 +1044,13 @@ export interface FileRoutesByFullPath {
   '/production/orders': typeof PortalProductionOrdersRoute
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
+  '/telecaller/dashboard': typeof PortalTelecallerDashboardRoute
+  '/telecaller/leads': typeof PortalTelecallerLeadsRoute
+  '/telecaller/notifications': typeof PortalTelecallerNotificationsRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
   '/accountant/payments/$id': typeof PortalAccountantPaymentsIdRoute
   '/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
+  '/admin/leads/$id': typeof PortalAdminLeadsIdRoute
   '/admin/orders/$id': typeof PortalAdminOrdersIdRoute
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
@@ -995,12 +1058,14 @@ export interface FileRoutesByFullPath {
   '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
+  '/employee/leads/$id': typeof PortalEmployeeLeadsIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
   '/employee/quotations/$id': typeof PortalEmployeeQuotationsIdRoute
   '/employee/quotations/new': typeof PortalEmployeeQuotationsNewRoute
   '/field/recce/$id': typeof PortalFieldRecceIdRoute
   '/field/recce/new': typeof PortalFieldRecceNewRoute
   '/production/orders/$id': typeof PortalProductionOrdersIdRoute
+  '/telecaller/leads/$id': typeof PortalTelecallerLeadsIdRoute
   '/admin/change-requests/$source/$id': typeof PortalAdminChangeRequestsSourceIdRoute
 }
 export interface FileRoutesByTo {
@@ -1038,6 +1103,7 @@ export interface FileRoutesByTo {
   '/admin/grid': typeof PortalAdminGridRoute
   '/admin/import': typeof PortalAdminImportRoute
   '/admin/jobs': typeof PortalAdminJobsRoute
+  '/admin/leads': typeof PortalAdminLeadsRoute
   '/admin/leave': typeof PortalAdminLeaveRoute
   '/admin/live-map': typeof PortalAdminLiveMapRoute
   '/admin/loss-report': typeof PortalAdminLossReportRoute
@@ -1073,6 +1139,7 @@ export interface FileRoutesByTo {
   '/client/payments': typeof PortalClientPaymentsRoute
   '/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/cost-control/banks': typeof PortalCostControlBanksRoute
+  '/cost-control/cards': typeof PortalCostControlCardsRoute
   '/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/cost-control/live-map': typeof PortalCostControlLiveMapRoute
   '/cost-control/notifications': typeof PortalCostControlNotificationsRoute
@@ -1090,6 +1157,7 @@ export interface FileRoutesByTo {
   '/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/employee/grid': typeof PortalEmployeeGridRoute
   '/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/employee/leads': typeof PortalEmployeeLeadsRoute
   '/employee/live-map': typeof PortalEmployeeLiveMapRoute
   '/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/employee/new-order': typeof PortalEmployeeNewOrderRoute
@@ -1122,9 +1190,13 @@ export interface FileRoutesByTo {
   '/production/orders': typeof PortalProductionOrdersRoute
   '/production/queue': typeof PortalProductionQueueRoute
   '/production/report': typeof PortalProductionReportRoute
+  '/telecaller/dashboard': typeof PortalTelecallerDashboardRoute
+  '/telecaller/leads': typeof PortalTelecallerLeadsRoute
+  '/telecaller/notifications': typeof PortalTelecallerNotificationsRoute
   '/accountant/billing/$id': typeof PortalAccountantBillingIdRoute
   '/accountant/payments/$id': typeof PortalAccountantPaymentsIdRoute
   '/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
+  '/admin/leads/$id': typeof PortalAdminLeadsIdRoute
   '/admin/orders/$id': typeof PortalAdminOrdersIdRoute
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
@@ -1132,12 +1204,14 @@ export interface FileRoutesByTo {
   '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/designer/orders/$id': typeof PortalDesignerOrdersIdRoute
   '/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
+  '/employee/leads/$id': typeof PortalEmployeeLeadsIdRoute
   '/employee/orders/$id': typeof PortalEmployeeOrdersIdRoute
   '/employee/quotations/$id': typeof PortalEmployeeQuotationsIdRoute
   '/employee/quotations/new': typeof PortalEmployeeQuotationsNewRoute
   '/field/recce/$id': typeof PortalFieldRecceIdRoute
   '/field/recce/new': typeof PortalFieldRecceNewRoute
   '/production/orders/$id': typeof PortalProductionOrdersIdRoute
+  '/telecaller/leads/$id': typeof PortalTelecallerLeadsIdRoute
   '/admin/change-requests/$source/$id': typeof PortalAdminChangeRequestsSourceIdRoute
 }
 export interface FileRoutesById {
@@ -1177,6 +1251,7 @@ export interface FileRoutesById {
   '/_portal/admin/grid': typeof PortalAdminGridRoute
   '/_portal/admin/import': typeof PortalAdminImportRoute
   '/_portal/admin/jobs': typeof PortalAdminJobsRoute
+  '/_portal/admin/leads': typeof PortalAdminLeadsRoute
   '/_portal/admin/leave': typeof PortalAdminLeaveRoute
   '/_portal/admin/live-map': typeof PortalAdminLiveMapRoute
   '/_portal/admin/loss-report': typeof PortalAdminLossReportRoute
@@ -1212,6 +1287,7 @@ export interface FileRoutesById {
   '/_portal/client/payments': typeof PortalClientPaymentsRoute
   '/_portal/cost-control/attendance': typeof PortalCostControlAttendanceRoute
   '/_portal/cost-control/banks': typeof PortalCostControlBanksRoute
+  '/_portal/cost-control/cards': typeof PortalCostControlCardsRoute
   '/_portal/cost-control/dashboard': typeof PortalCostControlDashboardRoute
   '/_portal/cost-control/live-map': typeof PortalCostControlLiveMapRoute
   '/_portal/cost-control/notifications': typeof PortalCostControlNotificationsRoute
@@ -1229,6 +1305,7 @@ export interface FileRoutesById {
   '/_portal/employee/drafts': typeof PortalEmployeeDraftsRoute
   '/_portal/employee/grid': typeof PortalEmployeeGridRoute
   '/_portal/employee/jobs': typeof PortalEmployeeJobsRoute
+  '/_portal/employee/leads': typeof PortalEmployeeLeadsRoute
   '/_portal/employee/live-map': typeof PortalEmployeeLiveMapRoute
   '/_portal/employee/lump-sum': typeof PortalEmployeeLumpSumRoute
   '/_portal/employee/new-order': typeof PortalEmployeeNewOrderRoute
@@ -1261,9 +1338,13 @@ export interface FileRoutesById {
   '/_portal/production/orders': typeof PortalProductionOrdersRoute
   '/_portal/production/queue': typeof PortalProductionQueueRoute
   '/_portal/production/report': typeof PortalProductionReportRoute
+  '/_portal/telecaller/dashboard': typeof PortalTelecallerDashboardRoute
+  '/_portal/telecaller/leads': typeof PortalTelecallerLeadsRoute
+  '/_portal/telecaller/notifications': typeof PortalTelecallerNotificationsRoute
   '/_portal/accountant/billing_/$id': typeof PortalAccountantBillingIdRoute
   '/_portal/accountant/payments_/$id': typeof PortalAccountantPaymentsIdRoute
   '/_portal/admin/edit-order/$id': typeof PortalAdminEditOrderIdRoute
+  '/_portal/admin/leads_/$id': typeof PortalAdminLeadsIdRoute
   '/_portal/admin/orders_/$id': typeof PortalAdminOrdersIdRoute
   '/_portal/admin/quotations_/$id': typeof PortalAdminQuotationsIdRoute
   '/_portal/admin/quotations_/new': typeof PortalAdminQuotationsNewRoute
@@ -1271,12 +1352,14 @@ export interface FileRoutesById {
   '/_portal/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
   '/_portal/designer/orders_/$id': typeof PortalDesignerOrdersIdRoute
   '/_portal/employee/edit-order/$id': typeof PortalEmployeeEditOrderIdRoute
+  '/_portal/employee/leads_/$id': typeof PortalEmployeeLeadsIdRoute
   '/_portal/employee/orders_/$id': typeof PortalEmployeeOrdersIdRoute
   '/_portal/employee/quotations_/$id': typeof PortalEmployeeQuotationsIdRoute
   '/_portal/employee/quotations_/new': typeof PortalEmployeeQuotationsNewRoute
   '/_portal/field/recce_/$id': typeof PortalFieldRecceIdRoute
   '/_portal/field/recce_/new': typeof PortalFieldRecceNewRoute
   '/_portal/production/orders_/$id': typeof PortalProductionOrdersIdRoute
+  '/_portal/telecaller/leads_/$id': typeof PortalTelecallerLeadsIdRoute
   '/_portal/admin/change-requests_/$source/$id': typeof PortalAdminChangeRequestsSourceIdRoute
 }
 export interface FileRouteTypes {
@@ -1316,6 +1399,7 @@ export interface FileRouteTypes {
     | '/admin/grid'
     | '/admin/import'
     | '/admin/jobs'
+    | '/admin/leads'
     | '/admin/leave'
     | '/admin/live-map'
     | '/admin/loss-report'
@@ -1351,6 +1435,7 @@ export interface FileRouteTypes {
     | '/client/payments'
     | '/cost-control/attendance'
     | '/cost-control/banks'
+    | '/cost-control/cards'
     | '/cost-control/dashboard'
     | '/cost-control/live-map'
     | '/cost-control/notifications'
@@ -1368,6 +1453,7 @@ export interface FileRouteTypes {
     | '/employee/drafts'
     | '/employee/grid'
     | '/employee/jobs'
+    | '/employee/leads'
     | '/employee/live-map'
     | '/employee/lump-sum'
     | '/employee/new-order'
@@ -1400,9 +1486,13 @@ export interface FileRouteTypes {
     | '/production/orders'
     | '/production/queue'
     | '/production/report'
+    | '/telecaller/dashboard'
+    | '/telecaller/leads'
+    | '/telecaller/notifications'
     | '/accountant/billing/$id'
     | '/accountant/payments/$id'
     | '/admin/edit-order/$id'
+    | '/admin/leads/$id'
     | '/admin/orders/$id'
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
@@ -1410,12 +1500,14 @@ export interface FileRouteTypes {
     | '/cost-control/requests/$list'
     | '/designer/orders/$id'
     | '/employee/edit-order/$id'
+    | '/employee/leads/$id'
     | '/employee/orders/$id'
     | '/employee/quotations/$id'
     | '/employee/quotations/new'
     | '/field/recce/$id'
     | '/field/recce/new'
     | '/production/orders/$id'
+    | '/telecaller/leads/$id'
     | '/admin/change-requests/$source/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -1453,6 +1545,7 @@ export interface FileRouteTypes {
     | '/admin/grid'
     | '/admin/import'
     | '/admin/jobs'
+    | '/admin/leads'
     | '/admin/leave'
     | '/admin/live-map'
     | '/admin/loss-report'
@@ -1488,6 +1581,7 @@ export interface FileRouteTypes {
     | '/client/payments'
     | '/cost-control/attendance'
     | '/cost-control/banks'
+    | '/cost-control/cards'
     | '/cost-control/dashboard'
     | '/cost-control/live-map'
     | '/cost-control/notifications'
@@ -1505,6 +1599,7 @@ export interface FileRouteTypes {
     | '/employee/drafts'
     | '/employee/grid'
     | '/employee/jobs'
+    | '/employee/leads'
     | '/employee/live-map'
     | '/employee/lump-sum'
     | '/employee/new-order'
@@ -1537,9 +1632,13 @@ export interface FileRouteTypes {
     | '/production/orders'
     | '/production/queue'
     | '/production/report'
+    | '/telecaller/dashboard'
+    | '/telecaller/leads'
+    | '/telecaller/notifications'
     | '/accountant/billing/$id'
     | '/accountant/payments/$id'
     | '/admin/edit-order/$id'
+    | '/admin/leads/$id'
     | '/admin/orders/$id'
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
@@ -1547,12 +1646,14 @@ export interface FileRouteTypes {
     | '/cost-control/requests/$list'
     | '/designer/orders/$id'
     | '/employee/edit-order/$id'
+    | '/employee/leads/$id'
     | '/employee/orders/$id'
     | '/employee/quotations/$id'
     | '/employee/quotations/new'
     | '/field/recce/$id'
     | '/field/recce/new'
     | '/production/orders/$id'
+    | '/telecaller/leads/$id'
     | '/admin/change-requests/$source/$id'
   id:
     | '__root__'
@@ -1591,6 +1692,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/grid'
     | '/_portal/admin/import'
     | '/_portal/admin/jobs'
+    | '/_portal/admin/leads'
     | '/_portal/admin/leave'
     | '/_portal/admin/live-map'
     | '/_portal/admin/loss-report'
@@ -1626,6 +1728,7 @@ export interface FileRouteTypes {
     | '/_portal/client/payments'
     | '/_portal/cost-control/attendance'
     | '/_portal/cost-control/banks'
+    | '/_portal/cost-control/cards'
     | '/_portal/cost-control/dashboard'
     | '/_portal/cost-control/live-map'
     | '/_portal/cost-control/notifications'
@@ -1643,6 +1746,7 @@ export interface FileRouteTypes {
     | '/_portal/employee/drafts'
     | '/_portal/employee/grid'
     | '/_portal/employee/jobs'
+    | '/_portal/employee/leads'
     | '/_portal/employee/live-map'
     | '/_portal/employee/lump-sum'
     | '/_portal/employee/new-order'
@@ -1675,9 +1779,13 @@ export interface FileRouteTypes {
     | '/_portal/production/orders'
     | '/_portal/production/queue'
     | '/_portal/production/report'
+    | '/_portal/telecaller/dashboard'
+    | '/_portal/telecaller/leads'
+    | '/_portal/telecaller/notifications'
     | '/_portal/accountant/billing_/$id'
     | '/_portal/accountant/payments_/$id'
     | '/_portal/admin/edit-order/$id'
+    | '/_portal/admin/leads_/$id'
     | '/_portal/admin/orders_/$id'
     | '/_portal/admin/quotations_/$id'
     | '/_portal/admin/quotations_/new'
@@ -1685,12 +1793,14 @@ export interface FileRouteTypes {
     | '/_portal/cost-control/requests/$list'
     | '/_portal/designer/orders_/$id'
     | '/_portal/employee/edit-order/$id'
+    | '/_portal/employee/leads_/$id'
     | '/_portal/employee/orders_/$id'
     | '/_portal/employee/quotations_/$id'
     | '/_portal/employee/quotations_/new'
     | '/_portal/field/recce_/$id'
     | '/_portal/field/recce_/new'
     | '/_portal/production/orders_/$id'
+    | '/_portal/telecaller/leads_/$id'
     | '/_portal/admin/change-requests_/$source/$id'
   fileRoutesById: FileRoutesById
 }
@@ -1948,6 +2058,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalAdminJobsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/admin/leads': {
+      id: '/_portal/admin/leads'
+      path: '/admin/leads'
+      fullPath: '/admin/leads'
+      preLoaderRoute: typeof PortalAdminLeadsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/admin/leave': {
       id: '/_portal/admin/leave'
       path: '/admin/leave'
@@ -2193,6 +2310,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalCostControlBanksRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/cost-control/cards': {
+      id: '/_portal/cost-control/cards'
+      path: '/cost-control/cards'
+      fullPath: '/cost-control/cards'
+      preLoaderRoute: typeof PortalCostControlCardsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/cost-control/dashboard': {
       id: '/_portal/cost-control/dashboard'
       path: '/cost-control/dashboard'
@@ -2310,6 +2434,13 @@ declare module '@tanstack/react-router' {
       path: '/employee/jobs'
       fullPath: '/employee/jobs'
       preLoaderRoute: typeof PortalEmployeeJobsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/employee/leads': {
+      id: '/_portal/employee/leads'
+      path: '/employee/leads'
+      fullPath: '/employee/leads'
+      preLoaderRoute: typeof PortalEmployeeLeadsRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/employee/live-map': {
@@ -2536,6 +2667,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalProductionReportRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/telecaller/dashboard': {
+      id: '/_portal/telecaller/dashboard'
+      path: '/telecaller/dashboard'
+      fullPath: '/telecaller/dashboard'
+      preLoaderRoute: typeof PortalTelecallerDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/telecaller/leads': {
+      id: '/_portal/telecaller/leads'
+      path: '/telecaller/leads'
+      fullPath: '/telecaller/leads'
+      preLoaderRoute: typeof PortalTelecallerLeadsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/telecaller/notifications': {
+      id: '/_portal/telecaller/notifications'
+      path: '/telecaller/notifications'
+      fullPath: '/telecaller/notifications'
+      preLoaderRoute: typeof PortalTelecallerNotificationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/accountant/billing_/$id': {
       id: '/_portal/accountant/billing_/$id'
       path: '/accountant/billing/$id'
@@ -2555,6 +2707,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/edit-order/$id'
       fullPath: '/admin/edit-order/$id'
       preLoaderRoute: typeof PortalAdminEditOrderIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/leads_/$id': {
+      id: '/_portal/admin/leads_/$id'
+      path: '/admin/leads/$id'
+      fullPath: '/admin/leads/$id'
+      preLoaderRoute: typeof PortalAdminLeadsIdRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/orders_/$id': {
@@ -2606,6 +2765,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalEmployeeEditOrderIdRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/employee/leads_/$id': {
+      id: '/_portal/employee/leads_/$id'
+      path: '/employee/leads/$id'
+      fullPath: '/employee/leads/$id'
+      preLoaderRoute: typeof PortalEmployeeLeadsIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/employee/orders_/$id': {
       id: '/_portal/employee/orders_/$id'
       path: '/employee/orders/$id'
@@ -2646,6 +2812,13 @@ declare module '@tanstack/react-router' {
       path: '/production/orders/$id'
       fullPath: '/production/orders/$id'
       preLoaderRoute: typeof PortalProductionOrdersIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/telecaller/leads_/$id': {
+      id: '/_portal/telecaller/leads_/$id'
+      path: '/telecaller/leads/$id'
+      fullPath: '/telecaller/leads/$id'
+      preLoaderRoute: typeof PortalTelecallerLeadsIdRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/change-requests_/$source/$id': {
@@ -2690,6 +2863,7 @@ interface PortalRouteChildren {
   PortalAdminGridRoute: typeof PortalAdminGridRoute
   PortalAdminImportRoute: typeof PortalAdminImportRoute
   PortalAdminJobsRoute: typeof PortalAdminJobsRoute
+  PortalAdminLeadsRoute: typeof PortalAdminLeadsRoute
   PortalAdminLeaveRoute: typeof PortalAdminLeaveRoute
   PortalAdminLiveMapRoute: typeof PortalAdminLiveMapRoute
   PortalAdminLossReportRoute: typeof PortalAdminLossReportRoute
@@ -2725,6 +2899,7 @@ interface PortalRouteChildren {
   PortalClientPaymentsRoute: typeof PortalClientPaymentsRoute
   PortalCostControlAttendanceRoute: typeof PortalCostControlAttendanceRoute
   PortalCostControlBanksRoute: typeof PortalCostControlBanksRoute
+  PortalCostControlCardsRoute: typeof PortalCostControlCardsRoute
   PortalCostControlDashboardRoute: typeof PortalCostControlDashboardRoute
   PortalCostControlLiveMapRoute: typeof PortalCostControlLiveMapRoute
   PortalCostControlNotificationsRoute: typeof PortalCostControlNotificationsRoute
@@ -2742,6 +2917,7 @@ interface PortalRouteChildren {
   PortalEmployeeDraftsRoute: typeof PortalEmployeeDraftsRoute
   PortalEmployeeGridRoute: typeof PortalEmployeeGridRoute
   PortalEmployeeJobsRoute: typeof PortalEmployeeJobsRoute
+  PortalEmployeeLeadsRoute: typeof PortalEmployeeLeadsRoute
   PortalEmployeeLiveMapRoute: typeof PortalEmployeeLiveMapRoute
   PortalEmployeeLumpSumRoute: typeof PortalEmployeeLumpSumRoute
   PortalEmployeeNewOrderRoute: typeof PortalEmployeeNewOrderRoute
@@ -2774,9 +2950,13 @@ interface PortalRouteChildren {
   PortalProductionOrdersRoute: typeof PortalProductionOrdersRoute
   PortalProductionQueueRoute: typeof PortalProductionQueueRoute
   PortalProductionReportRoute: typeof PortalProductionReportRoute
+  PortalTelecallerDashboardRoute: typeof PortalTelecallerDashboardRoute
+  PortalTelecallerLeadsRoute: typeof PortalTelecallerLeadsRoute
+  PortalTelecallerNotificationsRoute: typeof PortalTelecallerNotificationsRoute
   PortalAccountantBillingIdRoute: typeof PortalAccountantBillingIdRoute
   PortalAccountantPaymentsIdRoute: typeof PortalAccountantPaymentsIdRoute
   PortalAdminEditOrderIdRoute: typeof PortalAdminEditOrderIdRoute
+  PortalAdminLeadsIdRoute: typeof PortalAdminLeadsIdRoute
   PortalAdminOrdersIdRoute: typeof PortalAdminOrdersIdRoute
   PortalAdminQuotationsIdRoute: typeof PortalAdminQuotationsIdRoute
   PortalAdminQuotationsNewRoute: typeof PortalAdminQuotationsNewRoute
@@ -2784,12 +2964,14 @@ interface PortalRouteChildren {
   PortalCostControlRequestsListRoute: typeof PortalCostControlRequestsListRoute
   PortalDesignerOrdersIdRoute: typeof PortalDesignerOrdersIdRoute
   PortalEmployeeEditOrderIdRoute: typeof PortalEmployeeEditOrderIdRoute
+  PortalEmployeeLeadsIdRoute: typeof PortalEmployeeLeadsIdRoute
   PortalEmployeeOrdersIdRoute: typeof PortalEmployeeOrdersIdRoute
   PortalEmployeeQuotationsIdRoute: typeof PortalEmployeeQuotationsIdRoute
   PortalEmployeeQuotationsNewRoute: typeof PortalEmployeeQuotationsNewRoute
   PortalFieldRecceIdRoute: typeof PortalFieldRecceIdRoute
   PortalFieldRecceNewRoute: typeof PortalFieldRecceNewRoute
   PortalProductionOrdersIdRoute: typeof PortalProductionOrdersIdRoute
+  PortalTelecallerLeadsIdRoute: typeof PortalTelecallerLeadsIdRoute
   PortalAdminChangeRequestsSourceIdRoute: typeof PortalAdminChangeRequestsSourceIdRoute
 }
 
@@ -2825,6 +3007,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminGridRoute: PortalAdminGridRoute,
   PortalAdminImportRoute: PortalAdminImportRoute,
   PortalAdminJobsRoute: PortalAdminJobsRoute,
+  PortalAdminLeadsRoute: PortalAdminLeadsRoute,
   PortalAdminLeaveRoute: PortalAdminLeaveRoute,
   PortalAdminLiveMapRoute: PortalAdminLiveMapRoute,
   PortalAdminLossReportRoute: PortalAdminLossReportRoute,
@@ -2860,6 +3043,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalClientPaymentsRoute: PortalClientPaymentsRoute,
   PortalCostControlAttendanceRoute: PortalCostControlAttendanceRoute,
   PortalCostControlBanksRoute: PortalCostControlBanksRoute,
+  PortalCostControlCardsRoute: PortalCostControlCardsRoute,
   PortalCostControlDashboardRoute: PortalCostControlDashboardRoute,
   PortalCostControlLiveMapRoute: PortalCostControlLiveMapRoute,
   PortalCostControlNotificationsRoute: PortalCostControlNotificationsRoute,
@@ -2877,6 +3061,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalEmployeeDraftsRoute: PortalEmployeeDraftsRoute,
   PortalEmployeeGridRoute: PortalEmployeeGridRoute,
   PortalEmployeeJobsRoute: PortalEmployeeJobsRoute,
+  PortalEmployeeLeadsRoute: PortalEmployeeLeadsRoute,
   PortalEmployeeLiveMapRoute: PortalEmployeeLiveMapRoute,
   PortalEmployeeLumpSumRoute: PortalEmployeeLumpSumRoute,
   PortalEmployeeNewOrderRoute: PortalEmployeeNewOrderRoute,
@@ -2909,9 +3094,13 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalProductionOrdersRoute: PortalProductionOrdersRoute,
   PortalProductionQueueRoute: PortalProductionQueueRoute,
   PortalProductionReportRoute: PortalProductionReportRoute,
+  PortalTelecallerDashboardRoute: PortalTelecallerDashboardRoute,
+  PortalTelecallerLeadsRoute: PortalTelecallerLeadsRoute,
+  PortalTelecallerNotificationsRoute: PortalTelecallerNotificationsRoute,
   PortalAccountantBillingIdRoute: PortalAccountantBillingIdRoute,
   PortalAccountantPaymentsIdRoute: PortalAccountantPaymentsIdRoute,
   PortalAdminEditOrderIdRoute: PortalAdminEditOrderIdRoute,
+  PortalAdminLeadsIdRoute: PortalAdminLeadsIdRoute,
   PortalAdminOrdersIdRoute: PortalAdminOrdersIdRoute,
   PortalAdminQuotationsIdRoute: PortalAdminQuotationsIdRoute,
   PortalAdminQuotationsNewRoute: PortalAdminQuotationsNewRoute,
@@ -2919,12 +3108,14 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalCostControlRequestsListRoute: PortalCostControlRequestsListRoute,
   PortalDesignerOrdersIdRoute: PortalDesignerOrdersIdRoute,
   PortalEmployeeEditOrderIdRoute: PortalEmployeeEditOrderIdRoute,
+  PortalEmployeeLeadsIdRoute: PortalEmployeeLeadsIdRoute,
   PortalEmployeeOrdersIdRoute: PortalEmployeeOrdersIdRoute,
   PortalEmployeeQuotationsIdRoute: PortalEmployeeQuotationsIdRoute,
   PortalEmployeeQuotationsNewRoute: PortalEmployeeQuotationsNewRoute,
   PortalFieldRecceIdRoute: PortalFieldRecceIdRoute,
   PortalFieldRecceNewRoute: PortalFieldRecceNewRoute,
   PortalProductionOrdersIdRoute: PortalProductionOrdersIdRoute,
+  PortalTelecallerLeadsIdRoute: PortalTelecallerLeadsIdRoute,
   PortalAdminChangeRequestsSourceIdRoute:
     PortalAdminChangeRequestsSourceIdRoute,
 }

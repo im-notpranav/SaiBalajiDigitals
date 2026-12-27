@@ -41,6 +41,9 @@ CREATE TRIGGER trg_invoice_audit AFTER UPDATE OR DELETE ON "Invoice" FOR EACH RO
 CREATE TRIGGER trg_csm_code_audit AFTER UPDATE OR DELETE ON "CsmCode" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_area_audit AFTER UPDATE OR DELETE ON "Area" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_vehicle_audit AFTER UPDATE OR DELETE ON "Vehicle" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE UNIQUE INDEX "FuelCard_short_name_lower_key" ON "FuelCard" (lower("short_name"));
+CREATE TRIGGER trg_fuel_card_audit AFTER UPDATE OR DELETE ON "FuelCard" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_vehicle_fuel_card_audit AFTER UPDATE OR DELETE ON "VehicleFuelCard" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_work_job_audit AFTER UPDATE OR DELETE ON "WorkJob" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_work_job_member_audit AFTER UPDATE OR DELETE ON "WorkJobMember" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_leave_record_audit AFTER UPDATE OR DELETE ON "LeaveRecord" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
