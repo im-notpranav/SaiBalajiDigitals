@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import type { OrderStatus } from "@sb-oms/shared-types";
-import { STAGE_STYLES, orderStage } from "@/lib/order-stage";
+import { STAGE_STYLES, closedHow, orderStage } from "@/lib/order-stage";
 
 const styles: Record<string, { label: string; className: string }> = {
   Active: { label: "Active", className: "bg-info/15 text-info border border-info/30" },
@@ -35,20 +35,23 @@ export function StatusBadge({ status }: { status: OrderStatus | string }) {
 /**
  * The stage an order is in now (Not assigned, In production, Installation, Invoice, Payment,
  * Completed), in that stage's colour. Shown in place of the raw status, which says "Active" for
- * the first three stages alike.
+ * the first three stages alike. A closed order says how it was closed, on one line: a long reason
+ * is cut short, and read in full by pointing at it.
  */
 export function OrderStageBadge({ order, className }: { order: Parameters<typeof orderStage>[0]; className?: string }) {
   const style = STAGE_STYLES[orderStage(order)];
+  const how = closedHow(order);
   return (
     <span
+      title={how?.detail}
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex max-w-44 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium",
         style.badge,
         className,
       )}
     >
-      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" aria-hidden />
-      {style.label}
+      <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-current opacity-70" aria-hidden />
+      <span className="truncate">{how?.label ?? style.label}</span>
     </span>
   );
 }

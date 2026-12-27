@@ -184,7 +184,7 @@ function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
         <Link to="/prod-manager/assign" search={{ order: l.order.id }} className="font-mono font-semibold text-primary hover:underline">
           {l.order.order_no}
         </Link>
-        <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", ageTone(days))}>{days}d</span>
+        <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", ageTone(days))}>{days}D</span>
       </div>
       <div className="truncate" title={`${l.media} · ${short(l.order.client_name)}`}>
         <span className="font-medium">{l.media}</span> <span className="whitespace-nowrap text-muted-foreground">{lineSize(l)}</span>

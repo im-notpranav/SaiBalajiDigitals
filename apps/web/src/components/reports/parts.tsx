@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 export const fmt = {
   inr: (v: number | null | undefined) => (v == null ? "—" : inr(v)),
   n: (v: number | null | undefined) => (v == null ? "—" : Number(v).toLocaleString("en-IN")),
+  /** How long something has waited: 18D. Averages and lengths of time use `days`. */
+  age: (v: number | null | undefined) => (v == null ? "—" : `${v}D`),
   days: (v: number | null | undefined) => (v == null ? "—" : `${v} ${v === 1 ? "day" : "days"}`),
   pct: (v: number | null | undefined) => (v == null ? "—" : `${v}%`),
   hours: (v: number | null | undefined) => (v == null ? "—" : `${v} h`),

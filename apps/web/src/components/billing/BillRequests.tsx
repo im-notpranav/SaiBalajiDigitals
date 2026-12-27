@@ -409,7 +409,7 @@ export function BillRequestTable({ view, as }: { view: BillRequestView; as: "csm
                   <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs"><InstalledLines done={r.lines_installed} of={r.line_count} /></td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums">{view === "done" && r.bill_amount == null ? "–" : formatCurrency(view === "open" ? r.can_bill_now : r.bill_amount!)}</td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.created_at)}</td>
-                  <td className="px-4 py-2.5 text-right">{view === "open" ? <AgingBadge days={r.days_waiting} /> : <span className="text-xs tabular-nums">{r.days_waiting}d</span>}</td>
+                  <td className="px-4 py-2.5 text-right">{view === "open" ? <AgingBadge days={r.days_waiting} /> : <span className="text-xs tabular-nums">{r.days_waiting}D</span>}</td>
                   {view === "done" && <td className="px-4 py-2.5 text-xs">{r.invoice?.invoice_no ?? r.invoice_no ?? "–"}</td>}
                   {!making && (
                     <td className="px-4 py-2.5 text-right">

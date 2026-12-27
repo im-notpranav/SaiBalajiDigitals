@@ -103,7 +103,7 @@ export function WaitingCsmsPanel({ rows }: { rows: AccountantDashboardData["not_
                 <span className="min-w-0 flex-1 truncate font-medium">{r.csm_name}</span>
                 <span className="tabular-nums">{r.count} {r.count === 1 ? "bill" : "bills"}</span>
                 <span className={cn("w-20 text-right text-xs tabular-nums", r.oldest_days > 3 ? "font-semibold text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>
-                  {r.oldest_days === 0 ? "today" : `${r.oldest_days} days`}
+                  {r.oldest_days === 0 ? "today" : `${r.oldest_days}D`}
                 </span>
               </Link>
             </li>

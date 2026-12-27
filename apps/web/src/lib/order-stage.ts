@@ -1,4 +1,4 @@
-import type { Order, OrderItem } from "@sb-oms/shared-types";
+import type { Order, OrderItem, RemarkType } from "@sb-oms/shared-types";
 
 /**
  * The six stages every order passes through, and the one colour each stage has across the app:
@@ -97,6 +97,35 @@ export function orderStage(order: Pick<Order, "status"> & { items?: StageItem[];
   const directOpen = (order.stores ?? []).some((s) => !!s.no_printing && !s.installed_at);
   if (assigned.length === 0 && !directOpen) return "unassigned";
   return assigned.every((i) => i.production_completed) ? "installation" : "production";
+}
+
+const CLOSED_LABEL: Partial<Record<RemarkType, string>> = {
+  Reprint: "Closed with Reprint",
+  Sample: "Closed with Sample",
+  UnderWarranty: "Closed Under Warranty",
+  FreeOfCost: "Closed Free of Cost",
+  Recce: "Closed as Recce order",
+};
+
+/**
+ * How a closed order was closed: a short label for its badge and the written reason in full.
+ * Null while it is open, and for a closed order with nothing recorded. Roles without money do not
+ * get the written reason from the API, so "Other" has a label of its own.
+ */
+export function closedHow(
+  order: Pick<Order, "status"> & Partial<Pick<Order, "remarks" | "remarks_other_text" | "merged_into_no">>,
+): { label: string; detail: string } | null {
+  if (order.status === "PaymentReceived") return { label: "Closed, paid", detail: "Closed: payment received" };
+  if (order.status !== "Completed") return null;
+  if (order.merged_into_no) return { label: `Merged into ${order.merged_into_no}`, detail: order.remarks_other_text || `Merged into ${order.merged_into_no}` };
+  if (!order.remarks) return null;
+  const text = order.remarks_other_text?.trim() ?? "";
+  // Lines not billed for different reasons: the API names them all (closeIfFree in order-derive.ts).
+  const mixed = /^Nothing to bill \((.+)\)\. Closed by itself\.$/.exec(text)?.[1];
+  const label =
+    CLOSED_LABEL[order.remarks] ??
+    (mixed ? `Closed with ${mixed}` : text.startsWith("Closed short") ? text : text ? `Closed: ${text}` : "Closed, other reason");
+  return { label, detail: !text || label.includes(text) ? label : `${label}. ${text}` };
 }
 
 /** The stages in the order an order moves through them, for sorting by stage. */

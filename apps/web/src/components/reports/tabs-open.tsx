@@ -24,7 +24,7 @@ export function PendingOrdersTab({ data, orderLink }: TabProps) {
           ...(data.by_stage as any[]).map((s) => ({
             label: s.stage,
             value: fmt.n(s.orders),
-            hint: s.orders ? `${count(s.lines, "line")}, oldest ${fmt.days(s.oldest)}` : "Nothing waiting",
+            hint: s.orders ? `${count(s.lines, "line")}, oldest ${fmt.age(s.oldest)}` : "Nothing waiting",
             accent: s.stage === "Production" ? ("info" as const) : s.stage === "Not started" ? ("primary" as const) : ("orange" as const),
           })),
         ]}
@@ -52,8 +52,8 @@ export function PendingOrdersTab({ data, orderLink }: TabProps) {
             { key: "sft", label: "SFT", align: "right", render: (r) => fmt.n(r.sft) },
             { key: "amount", label: "Line Amount", align: "right", render: (r) => fmt.inr(r.amount) },
             { key: "since", label: "In Stage Since", className: "whitespace-nowrap", render: (r) => slashDay(r.since) },
-            { key: "days", label: "Days in Stage", align: "right", className: "font-semibold", render: (r) => fmt.n(r.days) },
-            { key: "order_days", label: "Order Age", align: "right", render: (r) => fmt.days(r.order_days) },
+            { key: "days", label: "Days in Stage", align: "right", className: "font-semibold", render: (r) => fmt.age(r.days) },
+            { key: "order_days", label: "Order Age", align: "right", render: (r) => fmt.age(r.order_days) },
           ]}
         />
       </Panel>
@@ -78,7 +78,7 @@ export function OutstandingTab({ data, orderLink }: TabProps) {
           <BarList rows={(data.by_age as any[]).map((a) => ({ label: `${a.label} days`, value: a.to_receive, sub: count(a.invoices, "invoice") }))} format={fmt.inr} color={COLORS.orange} />
         </Panel>
         <Panel title="By client">
-          <BarList rows={(data.by_client as any[]).slice(0, 12).map((c) => ({ label: c.short, value: c.to_receive, sub: `${count(c.invoices, "invoice")}, oldest ${fmt.days(c.oldest)}` }))} format={fmt.inr} color={COLORS.primary} empty="Nothing is due." />
+          <BarList rows={(data.by_client as any[]).slice(0, 12).map((c) => ({ label: c.short, value: c.to_receive, sub: `${count(c.invoices, "invoice")}, oldest ${fmt.age(c.oldest)}` }))} format={fmt.inr} color={COLORS.primary} empty="Nothing is due." />
         </Panel>
       </div>
       <Panel title="Outstanding invoices" description="Every invoice with money still to come. Click a row to open the order.">
@@ -97,8 +97,8 @@ export function OutstandingTab({ data, orderLink }: TabProps) {
             { key: "invoice_amount", label: "Invoice Amount", align: "right", render: (r) => fmt.inr(r.invoice_amount) },
             { key: "advance_received", label: "Advance Received", align: "right", render: (r) => fmt.inr(r.advance_received) },
             { key: "to_receive", label: "To Be Received", align: "right", className: "font-semibold", render: (r) => fmt.inr(r.to_receive) },
-            { key: "days", label: "Ageing (Days)", align: "right", render: (r) => <span className={r.overdue_days > 0 ? "font-semibold text-destructive" : undefined}>{fmt.n(r.days)}</span> },
-            { key: "overdue_days", label: "Overdue", align: "right", render: (r) => (r.overdue_days > 0 ? fmt.days(r.overdue_days) : "—") },
+            { key: "days", label: "Ageing (Days)", align: "right", render: (r) => <span className={r.overdue_days > 0 ? "font-semibold text-destructive" : undefined}>{fmt.age(r.days)}</span> },
+            { key: "overdue_days", label: "Overdue", align: "right", render: (r) => (r.overdue_days > 0 ? fmt.age(r.overdue_days) : "—") },
             { key: "last_paid", label: "Last Payment", className: "whitespace-nowrap", render: (r) => slashDay(r.last_paid) },
             { key: "order_date", label: "Order Date", className: "whitespace-nowrap", render: (r) => slashDay(r.order_date) },
             { key: "order_value", label: "Order Value", align: "right", render: (r) => fmt.inr(r.order_value) },

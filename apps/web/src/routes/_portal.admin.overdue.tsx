@@ -115,7 +115,7 @@ function OverduePage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <span className={`font-semibold ${o.days_in_stage >= 10 ? "text-destructive" : "text-amber-600 dark:text-amber-500"}`}>
-                          {o.days_in_stage}d
+                          {o.days_in_stage}D
                         </span>
                       </TableCell>
                       <TableCell className="text-right">{inr(o.total_amount || 0)}</TableCell>

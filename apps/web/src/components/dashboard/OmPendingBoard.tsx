@@ -273,7 +273,7 @@ export function OmPendingBoard() {
                     </td>
                     <td className="hidden whitespace-nowrap px-2 py-1.5 text-right tabular-nums sm:table-cell">{inr(r.value)}</td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right" title={`Ordered ${format(new Date(r.date), "dd MMM yyyy")}`}>
-                      <span className={cn("font-semibold tabular-nums", TONE_TEXT[r.tone])}>{r.days}d</span>
+                      <span className={cn("font-semibold tabular-nums", TONE_TEXT[r.tone])}>{r.days}D</span>
                     </td>
                     <td className="hidden py-1.5 pl-2 pr-3 text-right sm:table-cell">
                       <Link

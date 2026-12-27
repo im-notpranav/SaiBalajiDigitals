@@ -601,7 +601,7 @@ function BillMissing({ timer }: { timer?: PaymentTimer }) {
       )}
       title={timer ? `Bill awaited for ${timer.days} working days` : undefined}
     >
-      <AlertTriangle className="h-3 w-3" /> Bill missing{timer ? ` · ${timer.days}d` : ""}
+      <AlertTriangle className="h-3 w-3" /> Bill missing{timer ? ` · ${timer.days}D` : ""}
     </span>
   );
 }

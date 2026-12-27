@@ -54,7 +54,7 @@ export function AgingBadge({ days, thresholds }: { days: number; thresholds?: Ag
     >
       {level === "severe" && <AlertTriangle className="h-3 w-3" aria-hidden />}
       {level === "warning" && <Clock className="h-3 w-3" aria-hidden />}
-      {days}d
+      {days}D
       <span className="sr-only"> working days</span>
     </Badge>
   );

@@ -227,7 +227,7 @@ export function PaymentDashboard({
                     {st.count > 0 && (
                       <>
                         {" · oldest "}
-                        <span className={overdueText(st.oldest_days > threshold)}>{st.oldest_days}d</span>
+                        <span className={overdueText(st.oldest_days > threshold)}>{st.oldest_days}D</span>
                       </>
                     )}
                     {st.overdue > 0 && <span className={overdueText(true)}> · {st.overdue} overdue</span>}

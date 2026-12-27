@@ -356,7 +356,7 @@ function CompletedOrders({
         {averages.map((item) => (
           <div key={item.label} className="bg-card px-3 py-2 text-center">
             <dt className="text-[11px] text-muted-foreground">Average {item.label.toLowerCase()}</dt>
-            <dd className="mt-0.5 text-sm font-bold tabular-nums">{item.val !== null ? `${item.val}d` : "—"}</dd>
+            <dd className="mt-0.5 text-sm font-bold tabular-nums">{item.val !== null ? `${item.val}D` : "—"}</dd>
           </div>
         ))}
       </dl>
@@ -423,7 +423,7 @@ function TatCell({ days, bold }: { days: number | null; bold?: boolean }) {
         level === "warning" && "text-amber-700 dark:text-amber-400",
       )}
     >
-      {days}d
+      {days}D
     </td>
   );
 }

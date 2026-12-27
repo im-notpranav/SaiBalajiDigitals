@@ -27,7 +27,7 @@ export const workingDays = (n: number) => `${n} working ${n === 1 ? "day" : "day
 /** Red and bold once overdue: for request numbers and day counts. */
 export const overdueText = (overdue: boolean) => (overdue ? "font-bold text-destructive" : "");
 
-/** One small chip per timer, e.g. "Cost Control review · 12d". */
+/** One small chip per timer, e.g. "Cost Control review · 12D". */
 export function TimerChips({ timers, className }: { timers: PaymentTimer[]; className?: string }) {
   if (!timers.length) return null;
   return (
@@ -44,7 +44,7 @@ export function TimerChips({ timers, className }: { timers: PaymentTimer[]; clas
           )}
         >
           {t.overdue ? <AlertTriangle className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-          {t.short} · {t.days}d
+          {t.short} · {t.days}D
         </span>
       ))}
     </div>

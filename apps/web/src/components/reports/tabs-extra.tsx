@@ -235,7 +235,7 @@ export function DelayTab({ data, orderLink }: TabProps) {
       const late = r.late.includes(stage);
       return (
         <span className={late ? "font-semibold text-destructive" : s.open ? "text-warning" : undefined} title={s.open ? "Still in this stage" : undefined}>
-          {s.days}
+          {fmt.age(s.days)}
           {s.open ? "…" : ""}
         </span>
       );
@@ -246,8 +246,8 @@ export function DelayTab({ data, orderLink }: TabProps) {
       <StatGrid
         items={[
           ...data.summary.map((s: any) => ({
-            label: `${s.label} (limit ${s.limit} d)`,
-            value: s.average_days == null ? "—" : `${s.average_days} d avg`,
+            label: `${s.label} (limit ${s.limit}D)`,
+            value: s.average_days == null ? "—" : `${s.average_days}D avg`,
             hint: `${s.over_limit} over limit · ${s.open_now} in it now`,
             accent: s.over_limit > 0 ? ("warning" as const) : ("success" as const),
           })),
@@ -286,7 +286,7 @@ export function DelayTab({ data, orderLink }: TabProps) {
             stageCell("installation"),
             stageCell("invoice"),
             stageCell("payment"),
-            { key: "total_days", label: "Total", align: "right", render: (r) => fmt.days(r.total_days) },
+            { key: "total_days", label: "Total", align: "right", render: (r) => fmt.age(r.total_days) },
           ]}
         />
       </Panel>

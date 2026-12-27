@@ -94,7 +94,7 @@ export function OrdersTab({ data, orderLink }: TabProps) {
             clientCell,
             { key: "creator_name", label: "CSM" },
             { key: "stage", label: "Stage" },
-            { key: "days", label: "Working days", align: "right", render: (r) => <span className={r.days > 10 ? "font-semibold text-destructive" : r.days > 5 ? "font-semibold text-amber-600" : ""}>{r.days}</span> },
+            { key: "days", label: "Working days", align: "right", render: (r) => <span className={r.days > 10 ? "font-semibold text-destructive" : r.days > 5 ? "font-semibold text-amber-600" : ""}>{fmt.age(r.days)}</span> },
             { key: "value", label: "Value", align: "right", render: (r) => fmt.inr(r.value) },
           ]}
         />
@@ -190,7 +190,7 @@ export function MoneyTab({ data, orderLink }: TabProps) {
             { key: "creator_name", label: "CSM" },
             { key: "invoice_no", label: "Invoice" },
             { key: "billed_on", label: "Billed", render: (r) => fmt.date(r.billed_on) },
-            { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 90 ? "font-semibold text-destructive" : r.days > 60 ? "font-semibold text-amber-600" : ""}>{r.days}</span> },
+            { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 90 ? "font-semibold text-destructive" : r.days > 60 ? "font-semibold text-amber-600" : ""}>{fmt.age(r.days)}</span> },
             { key: "bill_amount", label: "Billed", align: "right", render: (r) => fmt.inr(r.bill_amount) },
             { key: "due", label: "Due", align: "right", render: (r) => <span className="font-semibold">{fmt.inr(r.due)}</span> },
             { key: "follow_ups", label: "Follow-ups", align: "right", render: (r) => (r.follow_ups ? `${r.follow_ups} · ${fmt.date(r.last_follow_up)}` : <Pill tone="warn">None</Pill>) },
@@ -617,7 +617,7 @@ export function PaymentsTab({ data, orderLink }: TabProps) {
             { key: "requester", label: "Asked by" },
             { key: "category", label: "Details for Expenses", render: (r) => CATEGORY_LABELS[r.category as PaymentCategory] ?? "—" },
             { key: "status", label: "Step", render: (r) => <Pill tone={r.status === "INFO_REQUESTED" ? "warn" : "info"}>{words(r.status)}</Pill> },
-            { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 7 ? "font-semibold text-destructive" : ""}>{r.days}</span> },
+            { key: "days", label: "Days", align: "right", render: (r) => <span className={r.days > 7 ? "font-semibold text-destructive" : ""}>{fmt.age(r.days)}</span> },
             { key: "amount", label: "Amount", align: "right", render: (r) => fmt.inr(r.amount) },
           ]}
         />

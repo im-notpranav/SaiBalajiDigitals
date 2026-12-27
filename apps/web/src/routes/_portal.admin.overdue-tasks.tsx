@@ -129,7 +129,7 @@ function OverdueTasksPage() {
     </>
   );
   const age = (o: OverdueTask) => (
-    <span className={cn("whitespace-nowrap font-semibold tabular-nums", o.days > 30 ? "text-destructive" : "text-brand-orange")}>{o.days} days</span>
+    <span className={cn("whitespace-nowrap font-semibold tabular-nums", o.days > 30 ? "text-destructive" : "text-brand-orange")}>{o.days}D</span>
   );
   const TH = "whitespace-nowrap px-3 py-2.5 text-left text-xs font-medium text-muted-foreground";
   const TD = "px-3 py-2.5 align-top text-sm";

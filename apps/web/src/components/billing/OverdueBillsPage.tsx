@@ -140,7 +140,7 @@ export function OverdueBillsPage({
                       <span className="min-w-0">
                         <span className="block truncate font-medium"><ClientName name={c.client_name} /></span>
                         <span className="block text-[11px] text-muted-foreground">
-                          {c.bills} bill{c.bills === 1 ? "" : "s"}, oldest {c.oldest_days} day{c.oldest_days === 1 ? "" : "s"} past due
+                          {c.bills} bill{c.bills === 1 ? "" : "s"}, oldest {c.oldest_days}D past due
                         </span>
                       </span>
                       <span className="shrink-0 font-semibold tabular-nums">{formatCurrency(c.outstanding)}</span>
