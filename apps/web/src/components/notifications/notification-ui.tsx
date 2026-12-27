@@ -26,7 +26,8 @@ import { fetchMyNotifications } from "@/api/notifications";
  * All Read (2026-12-23).
  */
 
-/** Everyone's bell and list; checks every minute so a laptop without push alerts still updates. */
+/** Everyone's bell and list. New ones arrive at once (lib/live-bell.ts); the look every minute is
+ * for when that line is down. */
 export function useNotifications() {
   return useQuery({
     queryKey: ["notifications"],

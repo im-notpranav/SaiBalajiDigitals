@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { ringBell } from "./live.service";
 import { pushNotifications } from "./push.service";
 
 /**
@@ -131,6 +132,7 @@ export async function alertMembers(room: { id: number; kind: string; name: strin
       INSERT INTO "Notification" ("user_id", "title", "body", "kind", "link", "created_at")
       SELECT t.user_id, t.title, 'Open the chat to read and answer it.', 'info', ${link}, now() AT TIME ZONE 'UTC'
         FROM unnest(${forBell.map((x) => x.user_id)}::int[], ${forBell.map((x) => title(x.user_id))}::text[]) AS t(user_id, title)`;
+    ringBell(forBell.map((x) => x.user_id));
   }
 
   await pushNotifications(

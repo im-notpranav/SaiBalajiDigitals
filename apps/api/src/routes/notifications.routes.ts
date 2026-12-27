@@ -10,6 +10,7 @@ import {
   savePushSubscription,
 } from "../controllers/notifications.controller";
 import { authenticate } from "../middlewares/auth.middleware";
+import { openLine } from "../services/live.service";
 
 const router = Router();
 
@@ -18,6 +19,8 @@ const router = Router();
 router.use(authenticate);
 
 router.get("/", getMyNotifications);
+// Stays open: tells the page the moment there is something new.
+router.get("/live", openLine);
 router.put("/read-all", markAllAsRead);
 router.put("/read", markSeenAsRead);
 router.put("/:id/read", markOneAsRead);

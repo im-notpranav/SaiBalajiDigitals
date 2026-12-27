@@ -2,6 +2,7 @@ import { withShortClients } from "../utils/client-short-names";
 import { Agent } from "node:https";
 import webpush from "web-push";
 import { prisma } from "../utils/prisma";
+import { ringWhenSaved } from "./live.service";
 import { PUSH_ENABLED, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY, VAPID_SUBJECT } from "../utils/config";
 
 /**
@@ -138,12 +139,12 @@ const asNote = (row: Row): PushNote | null =>
     : null;
 
 /**
- * Sends a push for every notification written anywhere in the API (notifyUser, notifyRole and the
+ * Rings the bell on open pages, and sends a push, for every notification written anywhere in the
+ * API (notifyUser, notifyRole and the
  * controllers that write notifications themselves), without touching each of them. The push goes
  * out after the write has returned, and never holds up or fails the request.
  */
 export function installPushHook(): void {
-  if (!PUSH_ENABLED) return;
   prisma.$use(async (params, next) => {
     const result = await next(params);
     if (params.model === "Notification" && (params.action === "create" || params.action === "createMany")) {
@@ -155,6 +156,7 @@ export function installPushHook(): void {
       // After this tick, so a write inside a transaction has the chance to commit first.
       if (notes.length) {
         setTimeout(() => {
+          ringWhenSaved(notes).catch((err) => console.warn(`[bell] ${(err as Error).message}`));
           pushNotifications(notes).catch((err) => console.warn(`[push] ${(err as Error).message}`));
         }, 0);
       }

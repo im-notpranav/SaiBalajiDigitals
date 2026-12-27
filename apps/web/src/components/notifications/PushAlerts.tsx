@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
 import { useInstallPlatform } from "@/lib/install";
+import { listenForBell } from "@/lib/live-bell";
 import { syncPush, usePush, type PushState } from "@/lib/push";
 import { sendTestAlert } from "@/api/notifications";
 import { friendlyError } from "@/lib/friendly-error";
@@ -25,6 +26,12 @@ export function PushBridge() {
   useEffect(() => {
     if (user?.id) void syncPush();
   }, [user?.id]);
+
+  // The bell updates at once also where alerts are off.
+  useEffect(() => {
+    if (!user?.id) return;
+    return listenForBell(() => void queryClient.invalidateQueries({ queryKey: ["notifications"] }));
+  }, [user?.id, queryClient]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
