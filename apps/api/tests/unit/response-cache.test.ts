@@ -33,7 +33,7 @@ function get(mw: ReturnType<typeof cacheResponse>, user: User, url: string, answ
 
 function write(method: string, status: number) {
   const res = fakeRes();
-  invalidateOnWrite({ method } as any, res, () => {});
+  invalidateOnWrite({ method, originalUrl: "/api/orders" } as any, res, () => {});
   res.statusCode = status;
   res.emit("finish");
 }

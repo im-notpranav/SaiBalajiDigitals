@@ -205,3 +205,57 @@ describe("holiday list", () => {
     expect(seen).toEqual(expect.arrayContaining(["2031-01-15 Pongal", "2031-08-15 Independence Day"]));
   });
 });
+
+describe("voice messages", () => {
+  const recording = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(500, 7)]);
+  const speak = (u: U, room: number, data: Buffer = recording, seconds: number | string = 12, key = uniq("voice-key-")) =>
+    as(u).post(`/api/chat/rooms/${room}/voice?seconds=${seconds}&key=${key}`).set("Content-Type", "application/octet-stream").send(data);
+  const hear = (u: U, room: number, id: number) => as(u).get(`/api/chat/rooms/${room}/messages/${id}/voice`).buffer(true);
+
+  it("arrives unread, plays for the chat's members only, and is stored once", async () => {
+    const [a, b] = [await makeUser("CSM"), await makeUser("DRIVER")];
+    const room = await open(a, b);
+    const key = uniq("same-voice-");
+    const sent = await speak(a, room, recording, 12, key);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    expect(sent.body).toMatchObject({ voice_seconds: 12, body: "🎤 Voice message (0:12)" });
+    expect((await speak(a, room, recording, 12, key)).body.id).toBe(sent.body.id);
+    expect(await prisma.chatVoice.count({ where: { message: { room_id: room } } })).toBe(1);
+    expect(await listed(b, room)).toMatchObject({ unread: 1, last: { body: "🎤 Voice message (0:12)" } });
+    const heard = await hear(b, room, sent.body.id);
+    expect(heard.status).toBe(200);
+    expect(heard.headers["content-type"]).toBe("audio/webm");
+    expect(heard.headers["cache-control"]).toContain("no-store");
+    expect(Buffer.compare(heard.body, recording)).toBe(0);
+    for (const u of [admin, paster]) {
+      expect((await hear(u, room, sent.body.id)).status).toBe(403);
+      expect((await speak(u, room)).status).toBe(403);
+    }
+    // Not through another chat the listener is in.
+    expect((await hear(paster, await open(paster, a), sent.body.id)).status).toBe(404);
+  });
+
+  it("refuses what is not a recording, one that is too long or too big", async () => {
+    const room = await open(csm, driver);
+    expect((await speak(csm, room, Buffer.from("<html>not a recording</html>"))).status).toBe(400);
+    expect((await speak(csm, room, recording, 0)).status).toBe(400);
+    expect((await speak(csm, room, recording, 181)).status).toBe(400);
+    expect((await speak(csm, room, Buffer.concat([recording, Buffer.alloc(4 * 1024 * 1024)]))).status).toBe(413);
+  });
+
+  it("the recording cannot be played after 15 days and is then deleted for good; so is a deleted group's", async () => {
+    const room = await open(csm, driver);
+    const old = (await speak(csm, room)).body.id;
+    const fresh = (await speak(csm, room)).body.id;
+    await prisma.chatMessage.update({ where: { id: old }, data: { created_at: new Date(chatCutoff().getTime() - 1000) } });
+    expect((await hear(driver, room, old)).status).toBe(404);
+    await deleteOldChat();
+    expect(await prisma.chatVoice.findUnique({ where: { message_id: old } })).toBeNull();
+    expect((await hear(driver, room, fresh)).status).toBe(200);
+    const g = await approved(csm, [driver]);
+    const said = (await speak(csm, g)).body.id;
+    expect((await as(csm).delete(`/api/chat/groups/${g}`)).status).toBe(200);
+    expect(await prisma.chatVoice.findUnique({ where: { message_id: said } })).toBeNull();
+    expect(await prisma.auditLog.count({ where: { table_name: { startsWith: "Chat" } } })).toBe(0);
+  });
+});

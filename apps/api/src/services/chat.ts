@@ -12,6 +12,23 @@ const DAY = 86_400_000;
 /** Messages from before this moment are gone, also in the hour before the clean-up removes them. */
 export const chatCutoff = (now = new Date()) => new Date(now.getTime() - CHAT_KEEP_DAYS * DAY);
 
+/** Voice messages: at most 3 minutes, and room for a phone that records at a high quality. */
+export const VOICE_MAX_SECONDS = 180;
+export const VOICE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The recording's real type, from its first bytes: what Android, computers and iPhones record. */
+export function voiceType(b: Buffer): "audio/webm" | "audio/mp4" | "audio/ogg" | null {
+  if (b.length < 12) return null;
+  if (b.readUInt32BE(0) === 0x1a45dfa3) return "audio/webm";
+  if (b.toString("latin1", 4, 8) === "ftyp") return "audio/mp4";
+  if (b.toString("latin1", 0, 4) === "OggS") return "audio/ogg";
+  return null;
+}
+
+/** What the list of chats and the alert show for a voice message. */
+export const voiceLabel = (seconds: number) => `🎤 Voice message (${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")})`;
+
+/** Deletes messages for good; a voice message's recording goes with its row (ON DELETE CASCADE). */
 export async function deleteOldChat(now = new Date()): Promise<number> {
   const { count } = await prisma.chatMessage.deleteMany({ where: { created_at: { lt: chatCutoff(now) } } });
   return count;
@@ -45,29 +62,24 @@ export async function joinByRole(only: { user?: number; room?: number }, db: Pri
     ON CONFLICT DO NOTHING`;
 }
 
-/** Who has a chat open right now: they see the message arrive and need no alert. One API process. */
-const watching = new Map<string, number>();
-export function markWatching(userId: number, roomId: number) {
-  if (watching.size > 5_000) watching.clear();
-  watching.set(`${userId}:${roomId}`, Date.now());
-}
-const isWatching = (userId: number, roomId: number) => Date.now() - (watching.get(`${userId}:${roomId}`) ?? 0) < 8_000;
-
-/** A push alert to the others in the chat. It adds nothing to the bell, which is for work. */
+/**
+ * A push alert to the others in the chat. It adds nothing to the bell, which is for work. Everyone
+ * is sent one: only the device knows if the chat is on its screen (public/sw.js). The server used
+ * to guess from who had just read it, and dropped the alert of someone who had locked the phone.
+ */
 export async function alertMembers(room: { id: number; kind: string; name: string | null }, sender: { id: number; name: string }, body: string) {
   const members = await prisma.chatMember.findMany({
     where: { room_id: room.id, left_at: null, user_id: { not: sender.id }, user: { is_active: true } },
     select: { user_id: true },
   });
   await pushNotifications(
-    members
-      .filter((m) => !isWatching(m.user_id, room.id))
-      .map((m) => ({
-        user_id: m.user_id,
-        title: room.kind === "GROUP" ? (room.name ?? "Group") : sender.name,
-        body: room.kind === "GROUP" ? `${sender.name}: ${body}` : body,
-        link: `chat/${room.id}`,
-        tag: `chat${room.id}`,
-      })),
+    members.map((m) => ({
+      user_id: m.user_id,
+      title: room.kind === "GROUP" ? (room.name ?? "Group") : sender.name,
+      body: room.kind === "GROUP" ? `${sender.name}: ${body}` : body,
+      link: `chat/${room.id}`,
+      tag: `chat${room.id}`,
+      chat: room.id,
+    })),
   );
 }

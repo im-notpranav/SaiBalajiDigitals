@@ -1,4 +1,5 @@
 import { withShortClients } from "../utils/client-short-names";
+import { Agent } from "node:https";
 import webpush from "web-push";
 import { prisma } from "../utils/prisma";
 import { PUSH_ENABLED, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY, VAPID_SUBJECT } from "../utils/config";
@@ -41,10 +42,19 @@ export interface PushNote {
   order_id?: number | null;
   /** Alerts with the same tag replace each other on the phone: one per chat, not one per message. */
   tag?: string;
+  /** The chat it is about: a device showing that chat right now needs no alert (public/sw.js). */
+  chat?: number;
 }
 
 /** Sends at most this many at once, so one message to every office user does not flood out. */
-const BATCH = 20;
+const AT_ONCE = 40;
+/** Connections to the push services stay open between alerts, so each one leaves sooner. */
+const agent = new Agent({ keepAlive: true, maxSockets: AT_ONCE });
+const TIMEOUT_MS = 10_000;
+/** A send that failed for a passing reason is tried again after these waits. */
+const RETRY_MS = [1_000, 5_000];
+/** No status: the connection failed or timed out. */
+const passing = (status?: number) => status === undefined || status === 429 || status >= 500;
 /** A push waits this long for a phone that is off; after that it is dropped (the app still has it). */
 const TTL_SECONDS = 24 * 60 * 60;
 
@@ -72,32 +82,40 @@ export async function pushNotifications(written: PushNote[]): Promise<void> {
           // ?alert=1: opening it from the alert reads it, as clicking it in the bell does.
           url: n.link?.startsWith("/") ? n.link : `/go/${n.link ?? (n.order_id ? `order/${n.order_id}` : "notifications")}?alert=1`,
           tag: n.tag ?? (n.id ? `n${n.id}` : undefined),
+          chat: n.chat,
         }),
       })),
   );
 
   const gone = new Set<number>();
   const sent = new Set<number>();
-  for (let i = 0; i < jobs.length; i += BATCH) {
-    await Promise.all(
-      jobs.slice(i, i + BATCH).map(async ({ sub, payload }) => {
-        if (gone.has(sub.id)) return;
-        try {
-          await webpush.sendNotification(
-            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            payload,
-            { TTL: TTL_SECONDS, urgency: "high" },
-          );
-          sent.add(sub.id);
-        } catch (err) {
-          const status = (err as { statusCode?: number }).statusCode;
-          // 404/410: the person uninstalled the app or turned alerts off. Forget that device.
-          if (status === 404 || status === 410) gone.add(sub.id);
-          else console.warn(`[push] send failed (${status ?? "no status"}): ${(err as Error).message}`);
-        }
-      }),
-    );
-  }
+  const sendOne = async ({ sub, payload }: (typeof jobs)[number], attempt = 0): Promise<void> => {
+    if (gone.has(sub.id)) return;
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        payload,
+        { TTL: TTL_SECONDS, urgency: "high", timeout: TIMEOUT_MS, agent },
+      );
+      sent.add(sub.id);
+    } catch (err) {
+      const status = (err as { statusCode?: number }).statusCode;
+      // 404/410: the person uninstalled the app or turned alerts off. Forget that device.
+      if (status === 404 || status === 410) return void gone.add(sub.id);
+      const wait = RETRY_MS[attempt];
+      if (passing(status) && wait !== undefined) {
+        await new Promise((r) => setTimeout(r, wait));
+        return sendOne({ sub, payload }, attempt + 1);
+      }
+      console.warn(`[push] send failed (${status ?? "no status"}): ${(err as Error).message}`);
+    }
+  };
+  // Each free place takes the next alert, so one slow phone service does not hold up the rest.
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) await sendOne(jobs[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, jobs.length) }, worker));
 
   if (gone.size) await prisma.pushSubscription.deleteMany({ where: { id: { in: [...gone] } } });
   const delivered = [...sent].filter((id) => !gone.has(id));

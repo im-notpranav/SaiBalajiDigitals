@@ -2,6 +2,8 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import * as chat from "../controllers/chat.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
+import { rawUpload } from "../middlewares/raw-upload";
+import { VOICE_MAX_BYTES } from "../services/chat";
 import { NODE_ENV } from "../utils/config";
 import { userOrIpKey } from "../utils/rate-limit";
 
@@ -25,6 +27,8 @@ router.get("/rooms", chat.rooms);
 router.get("/rooms/:id", chat.room);
 router.get("/rooms/:id/messages", chat.messages);
 router.post("/rooms/:id/messages", sendLimit, chat.send);
+router.post("/rooms/:id/voice", sendLimit, rawUpload(VOICE_MAX_BYTES, "4 MB"), chat.sendVoice);
+router.get("/rooms/:id/messages/:messageId/voice", chat.voice);
 router.post("/rooms/:id/read", chat.read);
 router.post("/direct", chat.direct);
 

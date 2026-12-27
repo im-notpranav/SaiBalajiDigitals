@@ -1479,13 +1479,26 @@ model ChatMessage {
   sender     User?    @relation(fields: [sender_id], references: [id], onDelete: SetNull)
   /// "Asha added Ravi": written by the app.
   system     Boolean  @default(false)
+  /// A voice message has a line of text here too, for the list of chats and the alert.
   body       String
+  /// Voice messages only: how long the recording is.
+  voice_seconds Int?
+  voice      ChatVoice?
   client_key String?
   created_at DateTime @default(now())
 
   @@unique([sender_id, client_key])
   @@index([room_id, id])
   @@index([created_at])
+}
+
+/// A voice message's recording. Kept in the database, not in R2, so it goes in the same moment as
+/// its message, whatever deletes that. Left out of the nightly backup (deploy/oracle/backup.sh).
+model ChatVoice {
+  message_id Int         @id
+  message    ChatMessage @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  mime       String
+  data       Bytes
 }
 
 /// Overtime register: one row per person per stretch of extra work. From 2026-12-27 each row is

@@ -40,6 +40,8 @@ export interface ChatRoomInfo {
 export interface ChatMessage {
   id: number;
   body: string;
+  /** Voice messages only: the length of the recording. */
+  voice_seconds?: number | null;
   system: boolean;
   sender_id: number | null;
   sender_name: string | null;
@@ -86,6 +88,16 @@ export const fetchChatGroups = async () =>
 export const openDirectChat = (user_id: number) => post<{ id: number }>("/direct", { user_id });
 export const sendChatMessage = (room: number, body: string, key: string) =>
   post<ChatMessage>(`/rooms/${room}/messages`, { body, key });
+/** Sent as raw bytes; the server reads the kind of recording from them. */
+export const sendChatVoice = (room: number, blob: Blob, seconds: number, key: string) =>
+  apiFetch<ChatMessage>(`/chat/rooms/${room}/voice`, {
+    method: "POST",
+    params: { seconds, key },
+    data: blob,
+    headers: { "Content-Type": "application/octet-stream" },
+  });
+export const fetchChatVoice = (room: number, message: number) =>
+  apiFetch<Blob>(`/chat/rooms/${room}/messages/${message}/voice`, { responseType: "blob" });
 export const markChatRead = (room: number, last_id: number) =>
   post(`/rooms/${room}/read`, { last_id });
 export const createChatGroup = (d: { name: string; member_ids: number[]; auto_roles: string[] }) =>

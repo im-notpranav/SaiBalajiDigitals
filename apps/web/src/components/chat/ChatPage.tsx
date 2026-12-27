@@ -15,6 +15,7 @@ import {
   fetchChatRooms,
   openDirectChat,
   sendChatMessage,
+  sendChatVoice,
   type ChatRoomRow,
 } from "@/api/chat";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -26,6 +27,7 @@ import { Conversation, type Outgoing } from "./Conversation";
 import { NewGroupDialog, NewMessageDialog } from "./GroupDialogs";
 import { matchesPerson, peopleQuery } from "./PeoplePicker";
 import { ChatAvatar, shortWhen } from "./parts";
+import type { VoiceClip } from "./Voice";
 
 const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
@@ -109,7 +111,8 @@ export function ChatPage({
     mark("sending");
     queue.current = queue.current.then(async () => {
       try {
-        await sendChatMessage(o.room, o.body, o.key);
+        if (o.voice) await sendChatVoice(o.room, o.voice.blob, o.voice.seconds, o.key);
+        else await sendChatMessage(o.room, o.body, o.key);
         mark("sent");
         void qc.invalidateQueries({ queryKey: chatKeys.rooms });
         await qc.invalidateQueries({ queryKey: chatKeys.messages(o.room) });
@@ -119,11 +122,12 @@ export function ChatPage({
       }
     });
   };
-  const send = (body: string) => {
+  const send = (body: string, voice?: VoiceClip) => {
     const o: Outgoing = {
       key: newKey(),
       room: room!,
       body,
+      voice,
       at: new Date().toISOString(),
       state: "sending",
     };

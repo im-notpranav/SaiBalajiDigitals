@@ -26,12 +26,21 @@ import { roleLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { GroupDialog } from "./GroupDialogs";
 import { ChatAvatar, clock, dayLabel } from "./parts";
+import {
+  canRecord,
+  MicButton,
+  RecordingBar,
+  useVoiceRecorder,
+  VoicePlayer,
+  type VoiceClip,
+} from "./Voice";
 
 /** A message on its way, or one that could not be sent. */
 export interface Outgoing {
   key: string;
   room: number;
   body: string;
+  voice?: VoiceClip;
   at: string;
   state: "sending" | "sent" | "failed";
 }
@@ -67,12 +76,15 @@ const Bubble = memo(function Bubble({
   sender,
   first,
   foot,
+  voice,
 }: {
   body: string;
   mine: boolean;
   sender: string | null;
   first: boolean;
   foot: ReactNode;
+  /** The player of a voice message, shown in place of its text. */
+  voice?: ReactNode;
 }) {
   return (
     <div
@@ -88,7 +100,9 @@ const Bubble = memo(function Bubble({
         {first && sender && (
           <div className="mb-0.5 text-xs font-semibold text-primary">{sender}</div>
         )}
-        <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{withLinks(body)}</span>
+        {voice ?? (
+          <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{withLinks(body)}</span>
+        )}
         <span
           className={cn(
             "float-right ml-2 mt-1 text-[11px] tabular-nums",
@@ -136,7 +150,7 @@ export function Conversation({
   id: number;
   row?: ChatRoomRow;
   outgoing: Outgoing[];
-  onSend: (body: string) => void;
+  onSend: (body: string, voice?: VoiceClip) => void;
   onRetry: (key: string) => void;
   onBack: () => void;
 }) {
@@ -364,6 +378,7 @@ export function Conversation({
                   <Row
                     key={m.id}
                     m={m}
+                    room={id}
                     before={messages[i - 1]}
                     mine={m.sender_id === me}
                     group={group}
@@ -374,6 +389,9 @@ export function Conversation({
                   <Bubble
                     key={o.key}
                     body={o.body}
+                    voice={
+                      o.voice && <VoicePlayer clip={o.voice.blob} seconds={o.voice.seconds} mine />
+                    }
                     mine
                     sender={null}
                     first
@@ -422,10 +440,10 @@ export function Conversation({
           ) : (
             <Composer
               id={id}
-              onSend={(body) => {
+              onSend={(body, voice) => {
                 atEnd.current = true;
                 setUnread(null);
-                onSend(body);
+                onSend(body, voice);
               }}
             />
           )}
@@ -438,12 +456,14 @@ export function Conversation({
 
 const Row = memo(function Row({
   m,
+  room,
   before,
   mine,
   group,
   isNew,
 }: {
   m: ChatMessage;
+  room: number;
   before?: ChatMessage;
   mine: boolean;
   group: boolean;
@@ -466,6 +486,11 @@ const Row = memo(function Row({
       ) : (
         <Bubble
           body={m.body}
+          voice={
+            m.voice_seconds ? (
+              <VoicePlayer room={room} message={m.id} seconds={m.voice_seconds} mine={mine} />
+            ) : undefined
+          }
           mine={mine}
           sender={group && !mine ? (m.sender_name ?? "Deleted user") : null}
           first={first}
@@ -476,7 +501,14 @@ const Row = memo(function Row({
   );
 });
 
-function Composer({ id, onSend }: { id: number; onSend: (body: string) => void }) {
+function Composer({
+  id,
+  onSend,
+}: {
+  id: number;
+  onSend: (body: string, voice?: VoiceClip) => void;
+}) {
+  const recorder = useVoiceRecorder((clip) => onSend("Voice message", clip));
   const [text, setText] = useState(() => drafts.get(id) ?? "");
   const [emojis, setEmojis] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -517,6 +549,15 @@ function Composer({ id, onSend }: { id: number; onSend: (body: string) => void }
     });
   };
 
+  if (recorder.state === "recording" || recorder.state === "ready")
+    return (
+      <RecordingBar
+        recording={recorder.state === "recording"}
+        seconds={recorder.seconds}
+        onSend={recorder.send}
+        onDrop={recorder.drop}
+      />
+    );
   return (
     <form
       className="flex shrink-0 items-end gap-1.5 border-t bg-card p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:p-3"
@@ -575,17 +616,21 @@ function Composer({ id, onSend }: { id: number; onSend: (body: string) => void }
         }}
         className="min-h-11 min-w-0 flex-1 resize-none rounded-3xl border bg-background px-4 py-2.5 text-base leading-snug outline-none placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 md:text-sm"
       />
-      {/* onMouseDown keeps the focus in the box, so a phone's keyboard stays open. */}
-      <Button
-        type="submit"
-        size="icon"
-        className="h-11 w-11 shrink-0 rounded-full"
-        disabled={!text.trim()}
-        aria-label="Send"
-        onMouseDown={(e) => e.preventDefault()}
-      >
-        <SendHorizontal className="h-5 w-5" aria-hidden />
-      </Button>
+      {!text.trim() && canRecord() ? (
+        <MicButton busy={recorder.state === "asking"} onClick={() => void recorder.start()} />
+      ) : (
+        // onMouseDown keeps the focus in the box, so a phone's keyboard stays open.
+        <Button
+          type="submit"
+          size="icon"
+          className="h-11 w-11 shrink-0 rounded-full"
+          disabled={!text.trim()}
+          aria-label="Send"
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <SendHorizontal className="h-5 w-5" aria-hidden />
+        </Button>
+      )}
     </form>
   );
 }

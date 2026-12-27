@@ -19,7 +19,8 @@ mkdir -p "$DIR"; chmod 0700 "$DIR"
 STAMP="$(date -u +%Y%m%d-%H%M%SZ)"
 FILE="$DIR/${DB_NAME}-${STAMP}.dump"
 
-runuser -u postgres -- pg_dump --format=custom --compress=6 --dbname="$DB_NAME" > "$FILE.part"
+# Voice messages stay out: a backup would keep recordings that must be gone after 15 days.
+runuser -u postgres -- pg_dump --exclude-table-data='public."ChatVoice"' --format=custom --compress=6 --dbname="$DB_NAME" > "$FILE.part"
 pg_restore --list "$FILE.part" > /dev/null   # a dump that cannot be listed is not a backup
 mv "$FILE.part" "$FILE"
 chmod 0600 "$FILE"

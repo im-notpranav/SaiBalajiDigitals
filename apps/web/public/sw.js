@@ -17,20 +17,46 @@ self.addEventListener("push", (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : "" };
   }
-  const show = self.registration.showNotification(data.title || "SBD CRM", {
-    body: data.body || "",
-    icon: "/icon-192.png",
-    tag: data.tag,
-    // A second message in the same chat replaces the first alert, and must still sound.
-    renotify: !!data.tag,
-    data: { url: data.url || "/" },
-  });
-  // Open pages refresh their bell and lists at once instead of on their next check.
-  const tell = self.clients
-    .matchAll({ type: "window", includeUncontrolled: true })
-    .then((pages) => pages.forEach((page) => page.postMessage({ type: "sb-push" })));
-  event.waitUntil(Promise.all([show, tell]));
+  event.waitUntil(
+    (async () => {
+      // Open pages refresh their bell, lists and open chat at once, not on their next check.
+      const onScreen = await tellPages(data.chat);
+      // The chat is on this device's screen. Apple stops alerts for good on a device that gets
+      // one and shows nothing, so an iPhone still shows it, without a sound.
+      if (onScreen && !APPLE) return;
+      await self.registration.showNotification(data.title || "SBD CRM", {
+        body: data.body || "",
+        icon: "/icon-192.png",
+        tag: data.tag,
+        // A second message in the same chat replaces the first alert, and must still sound.
+        renotify: !!data.tag && !onScreen,
+        silent: onScreen,
+        data: { url: data.url || "/" },
+      });
+    })(),
+  );
 });
+
+const APPLE = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+
+/**
+ * Tells every open page that something came. For a chat message, also asks if that chat is on
+ * screen: only the page knows. A page in the background may be asleep, so the wait is short.
+ */
+async function tellPages(chat) {
+  const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true }).catch(() => []);
+  const answers = pages.map(
+    (page) =>
+      new Promise((resolve) => {
+        const line = new MessageChannel();
+        line.port1.onmessage = (e) => resolve(e.data === true);
+        page.postMessage({ type: "sb-push", chat }, [line.port2]);
+        if (!chat || page.visibilityState !== "visible") resolve(false);
+        else setTimeout(() => resolve(false), 300);
+      }),
+  );
+  return (await Promise.all(answers)).includes(true);
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

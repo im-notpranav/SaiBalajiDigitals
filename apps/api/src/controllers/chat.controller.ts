@@ -1,7 +1,7 @@
 import { Prisma, Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { alertMembers, CHAT_KEEP_DAYS, chatCutoff, joinByRole, markWatching } from "../services/chat";
+import { alertMembers, CHAT_KEEP_DAYS, chatCutoff, joinByRole, VOICE_MAX_SECONDS, voiceLabel, voiceType } from "../services/chat";
 import { notifyUser } from "../services/notifications.service";
 import { prisma } from "../utils/prisma";
 import { ROLE_LABEL, withRole } from "../utils/roles";
@@ -76,14 +76,24 @@ async function managed(req: Request, active = true) {
   return room;
 }
 
+interface Voice {
+  seconds: number;
+  mime: string;
+  data: Buffer;
+}
+
 /**
  * Stores a message. The room's row is changed first, which holds it until this one is saved: so
  * messages appear in the order of their ids, and an open chat asking for "after 41" misses none.
  */
-async function store(tx: Prisma.TransactionClient, roomId: number, data: { body: string; sender_id?: number; client_key?: string; system?: boolean }) {
+async function store(tx: Prisma.TransactionClient, roomId: number, data: { body: string; sender_id?: number; client_key?: string; system?: boolean; voice?: Voice }) {
+  const { voice, ...message } = data;
   const now = new Date();
   await tx.chatRoom.update({ where: { id: roomId }, data: { last_message_at: now } });
-  return tx.chatMessage.create({ data: { room_id: roomId, created_at: now, ...data }, select: messageSelect });
+  return tx.chatMessage.create({
+    data: { room_id: roomId, created_at: now, ...message, ...(voice && { voice_seconds: voice.seconds, voice: { create: { mime: voice.mime, data: voice.data } } }) },
+    select: messageSelect,
+  });
 }
 
 /** A grey line in the group: who was added, removed or left. */
@@ -91,16 +101,17 @@ const note = (tx: Prisma.TransactionClient, roomId: number, body: string) => sto
 
 const namesOf = (names: string[]) => (names.length > 5 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} others` : names.join(", "));
 
-const messageOut = (m: { id: number; body: string; system: boolean; sender_id: number | null; client_key: string | null; created_at: Date; sender: { name: string } | null }, me: number) => ({
+const messageOut = (m: { id: number; body: string; voice_seconds: number | null; system: boolean; sender_id: number | null; client_key: string | null; created_at: Date; sender: { name: string } | null }, me: number) => ({
   id: m.id,
   body: m.body,
+  voice_seconds: m.voice_seconds,
   system: m.system,
   sender_id: m.sender_id,
   sender_name: m.sender?.name ?? null,
   created_at: m.created_at,
   ...(m.sender_id === me && m.client_key ? { key: m.client_key } : {}),
 });
-const messageSelect = { id: true, body: true, system: true, sender_id: true, client_key: true, created_at: true, sender: { select: { name: true } } } as const;
+const messageSelect = { id: true, body: true, voice_seconds: true, system: true, sender_id: true, client_key: true, created_at: true, sender: { select: { name: true } } } as const;
 
 /* ------------------------------------------------------------------ reading */
 
@@ -233,7 +244,6 @@ const pageSchema = z.object({
 export const messages = handle(async (req, res) => {
   const member = await mine(req, idOf(req.params.id));
   const q = parse(pageSchema, req.query);
-  markWatching(req.user!.id, member.room_id);
   const newer = q.after !== undefined;
   const rows = await prisma.chatMessage.findMany({
     where: { ...readable(member), ...(newer ? { id: { gt: q.after } } : q.before ? { id: { lt: q.before } } : {}) },
@@ -247,18 +257,45 @@ export const messages = handle(async (req, res) => {
   res.json({ messages: page.map((m) => messageOut(m, req.user!.id)), more, read_id: member.last_read_id });
 });
 
+/** A recording, for whoever may read its message. Never kept by the browser: it must be gone after 15 days. */
+export const voice = handle(async (req, res) => {
+  const member = await mine(req, idOf(req.params.id));
+  const found = await prisma.chatVoice.findFirst({ where: { message: { id: idOf(req.params.messageId), ...readable(member) } } });
+  if (!found) throw new Refused(404, "This voice message has been deleted.");
+  res.set({ "Content-Type": found.mime, "Cache-Control": "private, no-store" }).send(Buffer.from(found.data));
+});
+
 /* ------------------------------------------------------------------ writing */
 
+/** Made by the browser, so a message sent again after a lost reply is stored once. */
+const keySchema = z.string().min(8).max(64);
 const sendSchema = z.object({
   body: z.string().trim().min(1, "Write a message.").max(2000, "A message can have up to 2,000 characters."),
-  /** Made by the browser, so a message sent again after a lost reply is stored once. */
-  key: z.string().min(8).max(64),
+  key: keySchema,
+});
+const voiceSchema = z.object({
+  seconds: z.coerce.number().int().min(1, "The recording is too short.").max(VOICE_MAX_SECONDS, "A voice message can be up to 3 minutes long."),
+  key: keySchema,
 });
 
 export const send = handle(async (req, res) => {
-  const me = req.user!;
   const member = await mine(req, idOf(req.params.id));
   const { body, key } = parse(sendSchema, req.body);
+  return deliver(req, res, member, body, key);
+});
+
+/** The recording is the request's body; its length and key are in the address. */
+export const sendVoice = handle(async (req, res) => {
+  const member = await mine(req, idOf(req.params.id));
+  const { seconds, key } = parse(voiceSchema, req.query);
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const mime = voiceType(data);
+  if (!mime) throw new Refused(400, "This recording cannot be used. Please record it again.");
+  return deliver(req, res, member, voiceLabel(seconds), key, { seconds, mime, data });
+});
+
+async function deliver(req: Request, res: Response, member: Awaited<ReturnType<typeof mine>>, body: string, key: string, voice?: Voice) {
+  const me = req.user!;
   const roomId = member.room_id;
   if (member.room.kind === "DIRECT") {
     const other = await prisma.chatMember.findFirst({ where: { room_id: roomId, user_id: { not: me.id } }, select: { user: { select: { is_active: true, role: true } } } });
@@ -267,7 +304,7 @@ export const send = handle(async (req, res) => {
     await joinByRole({ room: roomId });
   }
   try {
-    const m = await prisma.$transaction((tx) => store(tx, roomId, { sender_id: me.id, body, client_key: key }));
+    const m = await prisma.$transaction((tx) => store(tx, roomId, { sender_id: me.id, body, client_key: key, voice }));
     void alertMembers(member.room, me, body).catch((err) => console.warn("[chat] alert:", (err as Error).message));
     return res.status(201).json(messageOut(m, me.id));
   } catch (err) {
@@ -276,7 +313,7 @@ export const send = handle(async (req, res) => {
     if (again?.room_id !== roomId) throw new Refused(409, "Not sent. Please try again.");
     return res.json(messageOut(again, me.id));
   }
-});
+}
 
 export const read = handle(async (req, res) => {
   const { last_id } = parse(z.object({ last_id: idSchema }), req.body);

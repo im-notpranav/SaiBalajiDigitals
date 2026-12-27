@@ -29,8 +29,16 @@ export function PushBridge() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const onMessage = (e: MessageEvent) => {
-      const msg = e.data as { type?: string; url?: string } | null;
+      const msg = e.data as { type?: string; url?: string; chat?: number } | null;
       if (msg?.type === "sb-push") {
+        // The worker shows no alert for a chat that is on screen (public/sw.js).
+        const { pathname, search } = window.location;
+        e.ports[0]?.postMessage(
+          !!msg.chat &&
+            document.visibilityState === "visible" &&
+            pathname === "/chat" &&
+            Number(new URLSearchParams(search).get("room")) === msg.chat,
+        );
         void queryClient.invalidateQueries({ queryKey: ["notifications"] });
         void queryClient.invalidateQueries({ queryKey: ["chat"] });
       }
@@ -103,6 +111,12 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
         <button type="button" onClick={() => void disable()} className="font-medium text-primary hover:underline">
           Turn off
         </button>
+        {/Android/i.test(navigator.userAgent) && (
+          <p className="w-full">
+            Alerts come late? The phone's battery saver holds them back. Open Settings &gt; Apps &gt;
+            Chrome &gt; Battery and choose Unrestricted, then do the same for the SBD app.
+          </p>
+        )}
       </div>
     );
   }
