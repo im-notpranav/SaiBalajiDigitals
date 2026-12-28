@@ -32,6 +32,7 @@ import {
 import type { CreateOrderInput, CreateOrderItemInput, Order, UserRole } from "@sb-oms/shared-types";
 import { ClientCombobox, LocationCombobox, MediaCombobox } from "./AutocompleteComboboxes";
 import { useTakesLinePo } from "@/components/common/ClientName";
+import { fetchClientOwners } from "@/api/nameRequests";
 import { OrderBlockNotice, useOrderBlock } from "./OrderBlockNotice";
 import {
   AlertDialog,
@@ -252,6 +253,28 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   const checkBlock = !defaultValues && userRole === "CSM";
   const { data: blockState } = useOrderBlock(clientName, checkBlock);
   const onHold = checkBlock && !!blockState?.blocked && !blockState.exception;
+  // A new order for a cash customer: its area is the store's name and location to start with (owner, 2026-12-28).
+  const { data: clientInfo } = useQuery({
+    queryKey: ["client-owners", clientName],
+    queryFn: () => fetchClientOwners(clientName),
+    enabled: !defaultValues && !!clientName.trim(),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const cashArea = defaultValues ? "" : (clientInfo?.cash_area?.trim() ?? "");
+  const filledArea = useRef("");
+  useEffect(() => {
+    const was = filledArea.current;
+    // Another client: the area filled in for the last one goes, and what was typed stays.
+    if (cashArea === was) return;
+    filledArea.current = cashArea;
+    setStores((ss) => {
+      const [first, ...rest] = ss;
+      const mine = (v: string) => !v.trim() || (!!was && v === was);
+      if (!first || rest.length || first.originalId) return ss;
+      return [{ ...first, store_name: mine(first.store_name) ? cashArea.slice(0, 100) : first.store_name, location: mine(first.location) ? cashArea.slice(0, 100) : first.location }];
+    });
+  }, [cashArea]);
   const [orderRemark, setOrderRemark] = useState(defaultValues?.order_remark || "");
   const [stores, setStores] = useState<StoreBlock[]>(() => {
     const blocks = storeBlocksOf(defaultValues);

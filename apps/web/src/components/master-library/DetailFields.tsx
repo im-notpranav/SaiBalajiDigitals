@@ -8,6 +8,7 @@ import { fetchMachines } from "@/api/machines";
 import { MachineMultiSelect } from "@/components/production/MachineMultiSelect";
 import { fetchCsmOptions } from "@/api/allocation";
 import { isNamedCsm } from "@/lib/client-owner";
+import { LocationCombobox } from "@/components/orders/AutocompleteComboboxes";
 import type { MasterKind } from "@/api/masterLibrary";
 
 /**
@@ -34,6 +35,7 @@ export interface Details {
   credit_days: string;
   /** Clients, admin dialog only: a Sai Balaji Digitals company (the admin keeps its rate card). */
   is_house: boolean;
+  /** Only a name, an area (kept as the address) and a phone (owner, 2026-12-28). */
   is_cash: boolean;
   line_po: boolean;
   /** Line items: every machine it is made on. */
@@ -97,7 +99,7 @@ export function detailsBody(
     // as it is, unless the admin chose "Any CSM", which cleared it.
     return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
-    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
+    return { is_cash: d.is_cash, short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
   return { state: v(d.state) };
 }
@@ -137,7 +139,7 @@ const phoneBad = (d: Details) => {
 
 /** What a new client still lacks, by label (empty when it can be saved). */
 export function clientMissing(d: Details): string[] {
-  const need: [keyof Details, string][] = [
+  const need: [keyof Details, string][] = d.is_cash ? [["address", "area"], ["contact_number", "phone"]] : [
     ["short_name", "short name"],
     ["address", "address"],
     ["gstin", "GSTIN"],
@@ -191,9 +193,83 @@ export function DetailFields({
   const { data: csmData } = useQuery({ queryKey: ["work-jobs", "csm-options"], queryFn: fetchCsmOptions, enabled: kind === "CLIENT" && owners, staleTime: 60_000 });
   const csms = [...(csmData?.csms ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
 
+  const phoneField = (
+    <div className="grid gap-2">
+      <Label htmlFor={`${idPrefix}-phone`}>{value.is_cash ? "Phone" : "Contact number"} {mark}</Label>
+      <Input id={`${idPrefix}-phone`} value={value.contact_number} onChange={(e) => set("contact_number", e.target.value)} maxLength={30} inputMode="tel" placeholder="e.g. 98480 12345" />
+      {value.contact_number.trim() !== "" && value.contact_number.replace(/\D/g, "").length < 10 && (
+        <p className="text-xs text-warning">A mobile number has 10 digits.</p>
+      )}
+    </div>
+  );
+  const csmField = (
+    <div className="grid gap-2">
+      <Label>CSM {opt}</Label>
+      <Select
+        value={value.csm_user_id || "OPEN"}
+        onValueChange={(v) =>
+          onChange({
+            ...value,
+            csm_user_id: v === "OPEN" ? "" : v,
+            backup_csm_user_id: v === "OPEN" || v === value.backup_csm_user_id ? "" : value.backup_csm_user_id,
+            // Choosing "Any CSM" drops the old name too, so the client shows as open.
+            csm_name: v === "OPEN" ? "" : value.csm_name,
+          })
+        }
+      >
+        <SelectTrigger aria-label="CSM"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="OPEN">Any CSM (open client)</SelectItem>
+          {csms.map((c) => (
+            <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {!value.csm_user_id && isNamedCsm(value.csm_name) && (
+        <p className="text-xs text-warning">The sheet says &ldquo;{value.csm_name}&rdquo;, which matches no active CSM.</p>
+      )}
+    </div>
+  );
+  const cashTick = (
+    <div className="flex items-start gap-2 sm:col-span-2">
+      <Checkbox
+        id={`${idPrefix}-cash`}
+        checked={value.is_cash}
+        onCheckedChange={(c) =>
+          // A new client's form changes with the tick: what the other form held is cleared, not sent unseen.
+          required
+            ? onChange({ ...EMPTY_DETAILS, is_cash: c === true, contact_number: value.contact_number, csm_name: value.csm_name, csm_user_id: value.csm_user_id })
+            : set("is_cash", c === true)
+        }
+        className="mt-0.5"
+      />
+      <div className="grid gap-0.5">
+        <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
+        <p className="text-xs text-muted-foreground">
+          Only the name, area and phone are needed. Its orders go straight to Payments, and are never sent for billing. Archived by itself after 3 months without an order.
+        </p>
+      </div>
+    </div>
+  );
+
+  // A new cash customer: name, area and phone, and nothing else to fill in.
+  if (kind === "CLIENT" && required && value.is_cash)
+    return (
+      <div className="grid gap-4 sm:grid-cols-2">
+        {cashTick}
+        <div className="grid gap-2">
+          <Label htmlFor={`${idPrefix}-area`}>Area {mark}</Label>
+          <LocationCombobox id={`${idPrefix}-area`} value={value.address} onChange={(v) => set("address", v)} keepAsked />
+        </div>
+        {phoneField}
+        {owners && csmField}
+      </div>
+    );
+
   if (kind === "CLIENT")
     return (
       <div className="grid gap-4 sm:grid-cols-2">
+        {required && cashTick}
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-short`}>Short name {mark}</Label>
           <Input id={`${idPrefix}-short`} value={value.short_name} onChange={(e) => set("short_name", e.target.value)} maxLength={100} />
@@ -211,36 +287,11 @@ export function DetailFields({
           {gstinBad(value) && <p className="text-xs text-destructive">A GSTIN has 15 characters, like 36ABCDE1234F1Z5.</p>}
         </div>
         <div className="grid gap-2 sm:col-span-2">
-          <Label htmlFor={`${idPrefix}-address`}>Address {mark}</Label>
+          <Label htmlFor={`${idPrefix}-address`}>{value.is_cash ? "Area" : "Address"} {mark}</Label>
           <Textarea id={`${idPrefix}-address`} rows={2} value={value.address} onChange={(e) => set("address", e.target.value)} maxLength={500} placeholder="Billing address, with city and PIN" />
         </div>
         {owners ? (
-          <div className="grid gap-2">
-            <Label>CSM {opt}</Label>
-            <Select
-              value={value.csm_user_id || "OPEN"}
-              onValueChange={(v) =>
-                onChange({
-                  ...value,
-                  csm_user_id: v === "OPEN" ? "" : v,
-                  backup_csm_user_id: v === "OPEN" || v === value.backup_csm_user_id ? "" : value.backup_csm_user_id,
-                  // Choosing "Any CSM" drops the old name too, so the client shows as open.
-                  csm_name: v === "OPEN" ? "" : value.csm_name,
-                })
-              }
-            >
-              <SelectTrigger aria-label="CSM"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="OPEN">Any CSM (open client)</SelectItem>
-                {csms.map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {!value.csm_user_id && isNamedCsm(value.csm_name) && (
-              <p className="text-xs text-warning">The sheet says &ldquo;{value.csm_name}&rdquo;, which matches no active CSM.</p>
-            )}
-          </div>
+          csmField
         ) : (
           <div className="grid gap-2">
             <Label htmlFor={`${idPrefix}-csm`}>CSM name {opt}</Label>
@@ -279,17 +330,7 @@ export function DetailFields({
             </div>
           </div>
         )}
-        {owners && (
-          <div className="flex items-start gap-2 sm:col-span-2">
-            <Checkbox id={`${idPrefix}-cash`} checked={value.is_cash} onCheckedChange={(c) => set("is_cash", c === true)} className="mt-0.5" />
-            <div className="grid gap-0.5">
-              <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
-              <p className="text-xs text-muted-foreground">
-                Pays on installation. When its order is installed, a cash bill (CASH/26-27/0001 and on) is raised by itself and waits in Receivables for the payment.
-              </p>
-            </div>
-          </div>
-        )}
+        {owners && !required && cashTick}
         {owners && (
           <div className="flex items-start gap-2 sm:col-span-2">
             <Checkbox id={`${idPrefix}-line-po`} checked={value.line_po} onCheckedChange={(c) => set("line_po", c === true)} className="mt-0.5" />
@@ -314,13 +355,7 @@ export function DetailFields({
           <Label htmlFor={`${idPrefix}-person`}>Contact person {mark}</Label>
           <Input id={`${idPrefix}-person`} value={value.contact_person} onChange={(e) => set("contact_person", e.target.value)} maxLength={100} />
         </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-phone`}>Contact number {mark}</Label>
-          <Input id={`${idPrefix}-phone`} value={value.contact_number} onChange={(e) => set("contact_number", e.target.value)} maxLength={30} inputMode="tel" placeholder="e.g. 98480 12345" />
-          {value.contact_number.trim() !== "" && value.contact_number.replace(/\D/g, "").length < 10 && (
-            <p className="text-xs text-warning">A mobile number has 10 digits.</p>
-          )}
-        </div>
+        {phoneField}
         <div className="grid gap-2 sm:col-span-2">
           <Label htmlFor={`${idPrefix}-email`}>Email {mark}</Label>
           <Input id={`${idPrefix}-email`} type="email" value={value.email} onChange={(e) => set("email", e.target.value)} maxLength={200} />

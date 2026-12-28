@@ -10,6 +10,7 @@ import { orderMoney } from "../utils/order-payments";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { businessDaysBetween } from "../utils/order-stage";
 import { billAskBlocker, isCashClient, listBills } from "../utils/bill-followup";
+import { cashContactOf, cashContacts } from "../utils/cash-customer";
 import { clientsByShortName, shortNames } from "../utils/client-short-names";
 import { delegated } from "../utils/client-owner";
 import { serializeDecimals } from "../utils/serialize";
@@ -76,7 +77,7 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
   try {
     const q = String(req.query.q ?? "").trim();
     const like = { contains: q, mode: "insensitive" as const };
-    const cash = new Set((await prisma.client.findMany({ where: { is_cash: true }, select: { name: true } })).map((c) => c.name.toLowerCase()));
+    const cash = await cashContacts();
     const byShort = await clientsByShortName(q);
     const orders = await prisma.order.findMany({
       where: {
@@ -102,12 +103,13 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
         reminded_at: o.invoice_reminded_at,
         store_count: o.stores.length, stores_installed: o.stores.filter((s) => s.installed_at).length,
         value: f.value, billed: f.billed, paid: f.received, advance: f.advance, balance: f.short, state,
+        cash_contact: cash.get(o.client_name.toLowerCase()) ?? null,
         last_paid_on: o.payments.reduce<Date | null>((m, p) => (!m || p.paid_on > m ? p.paid_on : m), null),
       };
     });
     // An order with nothing installed yet is listed only when searched for, or while it holds an
-    // advance (owner, 2026-12-24).
-    const listed = (r: (typeof all)[number]) => q !== "" || r.stores_installed > 0 || r.lines_installed > 0;
+    // advance (owner, 2026-12-24). A cash customer's is listed from the day it is made (2026-12-28).
+    const listed = (r: (typeof all)[number]) => q !== "" || (r.cash_contact !== null && r.value >= EPSILON) || r.stores_installed > 0 || r.lines_installed > 0;
     const is: Record<string, (r: (typeof all)[number]) => boolean> = {
       all: listed,
       none: (r) => listed(r) && r.state === "none",
@@ -139,7 +141,7 @@ async function paymentPicture(orderId: number) {
   });
   if (!o) throw new HttpError(404, "Order not found");
   return {
-    order: { id: o.id, order_no: o.order_no, client_name: o.client_name, csm_name: o.creator_name, status: o.status, date: o.date },
+    order: { id: o.id, order_no: o.order_no, client_name: o.client_name, csm_name: o.creator_name, status: o.status, date: o.date, cash_contact: await cashContactOf(o.client_name) },
     stores: o.stores,
     figures: { ...billingFigures(o), installed_value: installedValue(o) },
     bills: o.invoices.map((i) => ({

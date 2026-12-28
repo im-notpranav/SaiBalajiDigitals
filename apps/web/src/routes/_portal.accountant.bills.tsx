@@ -1,3 +1,4 @@
+import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -19,7 +20,7 @@ const VIEWS: { key: BillView; label: string }[] = [
   { key: "collect", label: "To collect" },
   { key: "overdue", label: "Overdue" },
   { key: "paid", label: "Paid" },
-  { key: "all", label: "All bills" },
+  { key: "all", label: "All" },
 ];
 
 export const Route = createFileRoute("/_portal/accountant/bills")({
@@ -43,8 +44,8 @@ const STATE: Record<BillRow["state"], { label: string; cls: string }> = {
 
 /**
  * Receivables (change list 2026-12-20 H, renamed 2026-12-22): every bill raised, with what is left to collect.
- * Overdue is a view here, not a page of its own. Cash bills come first in To collect: the
- * customer pays on installation.
+ * Overdue is a view here, not a page of its own. A cash customer's order is here from the day it is
+ * made (owner, 2026-12-28), named by the customer: its cash number is only a small reference.
  */
 function Receivables() {
   const { view = "collect" } = Route.useSearch();
@@ -56,14 +57,14 @@ function Receivables() {
       Client: (b) => b.client_name,
       CSM: (b) => b.csm_name,
       Status: (b) => STATE[b.state].label,
-      Bill: (b) => b.invoice_no,
+      Bill: (b) => b.invoice_no ?? "No bill yet",
       Order: (b) => b.order_no,
       "Billed on": { date: (b) => b.billing_date },
       Amount: { number: (b) => b.bill_amount, unit: "₹" },
       Left: { number: (b) => (view === "collect" || view === "overdue" ? b.outstanding : b.amount_received), unit: "₹" },
       Due: { number: (b) => b.days_overdue, unit: "days" },
     },
-    { more: (b) => `${b.invoice_no} ${b.order_no}`, placeholder: "Search bill, order, client or CSM" },
+    { more: (b) => `${b.invoice_no ?? ""} ${b.order_no} ${b.cash_contact?.phone ?? ""} ${b.cash_contact?.area ?? ""}`, placeholder: "Search bill, order, client, phone or CSM" },
   );
   const rows = t.rows;
 
@@ -73,7 +74,7 @@ function Receivables() {
     <>
       <PageHeader
         title="Receivables"
-        description="Bills raised and what is left to collect."
+        description="Bills raised, orders of cash customers, and what is left to collect."
         crumbs={[{ label: "Accountant" }, { label: "Receivables" }]}
       />
       {isLoading && !data ? (
@@ -84,7 +85,7 @@ function Receivables() {
         <>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
             <KpiCard label="To collect" value={formatCurrency(data.outstanding)} icon={Wallet} accent="orange" />
-            <KpiCard label="Bills unpaid" value={data.counts.collect} icon={IndianRupee} accent="primary" />
+            <KpiCard label="Waiting for payment" value={data.counts.collect} icon={IndianRupee} accent="primary" />
             <KpiCard label="Overdue" value={data.counts.overdue} icon={AlarmClock} accent="warning" />
           </div>
 
@@ -121,18 +122,20 @@ function Receivables() {
                     )}
                     {rows.map((b) => (
                       <LinkRow
-                        key={b.invoice_id}
+                        key={b.invoice_id ?? `order-${b.order_id}`}
                         to="/accountant/billing/$id"
                         params={{ id: String(b.order_id) }}
                         className="border-b transition-colors last:border-0 hover:bg-blue-500/5"
                       >
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs">
-                          <span className="font-medium">{b.invoice_no}</span>
+                          {!b.is_cash && <span className="font-medium">{b.invoice_no}</span>}
                           {b.is_cash && (
-                            <span className="ml-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
+                            <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
                               Cash
                             </span>
                           )}
+                          {b.is_cash && <span className="mt-1 block text-[11px] text-muted-foreground">{b.invoice_no ?? "Bill on installation"}</span>}
+                          {b.rate_waiting && <span className="block text-[11px] font-medium text-orange-600 dark:text-orange-400">Rate not approved yet</span>}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5">
                           <Link
@@ -144,7 +147,10 @@ function Receivables() {
                           </Link>
                           <CsmTag id={b.csm_id} name={b.csm_name} className="block" />
                         </td>
-                        <td className="px-4 py-2.5 text-xs"><ClientName name={b.client_name} /></td>
+                        <td className="px-4 py-2.5 text-xs">
+                          <ClientName name={b.client_name} className={b.is_cash ? "text-sm font-semibold" : undefined} />
+                          {b.cash_contact && <CashContactLine contact={b.cash_contact} className="text-muted-foreground" />}
+                        </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">{day(b.billing_date)}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs tabular-nums">{formatCurrency(b.bill_amount)}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-sm font-semibold tabular-nums">
@@ -159,7 +165,7 @@ function Receivables() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right">
                           {open ? (
-                            b.days_overdue > 0 ? <AgingBadge days={b.days_overdue} thresholds={PAST_DUE} /> : <span className="text-xs text-muted-foreground">Due {day(b.due_date)}</span>
+                            b.days_overdue > 0 ? <AgingBadge days={b.days_overdue} thresholds={PAST_DUE} /> : <span className="text-xs text-muted-foreground">{b.due_date ? `Due ${day(b.due_date)}` : "Not installed yet"}</span>
                           ) : (
                             <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", STATE[b.state].cls)}>
                               {STATE[b.state].label}

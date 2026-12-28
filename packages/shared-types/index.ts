@@ -225,6 +225,8 @@ export interface Order {
   design_path?: string | null;
   design_set_at?: string | null;
   designSetter?: { id: number; name: string } | null;
+  /** Detail reads by office staff: a cash customer's phone and area. Null for any other client. */
+  cash_contact?: { phone: string | null; area: string | null } | null;
 }
 
 export interface ProductionOrder {

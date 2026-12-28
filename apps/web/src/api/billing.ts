@@ -126,13 +126,24 @@ export async function fetchToBill() {
   return apiFetch<{ orders: ToBillRow[]; total: number }>("/billing/to-bill");
 }
 
+/** A cash customer's phone and area (owner, 2026-12-28). */
+export interface CashContact {
+  phone: string | null;
+  area: string | null;
+}
+
 export type BillState = "unpaid" | "part_paid" | "paid" | "closed";
 export type BillView = "collect" | "overdue" | "paid" | "all";
 
 export interface BillRow {
-  invoice_id: number;
-  invoice_no: string;
+  /** Null for a cash customer's order whose bill comes at the installation. */
+  invoice_id: number | null;
+  invoice_no: string | null;
   is_cash: boolean;
+  cash_contact: CashContact | null;
+  /** A rate on the order is not approved yet, so the amount may change. */
+  rate_waiting: boolean;
+  order_date: string;
   order_id: number;
   order_no: string;
   client_name: string;

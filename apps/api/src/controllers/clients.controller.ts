@@ -5,6 +5,7 @@ import { clientsShownTo, ownersOf } from "../utils/client-owner";
 import { notifyRole } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
 import { linePoClients } from "../utils/line-po";
+import { cashContactOf, SHARED_CASH_NAMES } from "../utils/cash-customer";
 import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
@@ -28,6 +29,8 @@ export const searchClients = async (req: Request, res: Response) => {
         AND: [
           ...(q ? [{ OR: [{ name: has }, { short_name: has }, { code: has }] }] : []),
           user.role === "CSM" ? clientsShownTo(user.id, req.query.standard === "1") : { is_active: true },
+          // A new order takes a cash customer by name, not the client they all used to share.
+          ...(req.query.standard === "1" ? SHARED_CASH_NAMES.map((name) => ({ NOT: { name: { equals: name, mode: "insensitive" as const } } })) : []),
         ],
       },
       select: { name: true, short_name: true, is_active: true },
@@ -76,7 +79,7 @@ export const myClients = async (req: Request, res: Response) => {
 };
 
 /** Everything open on a client that stops its CSM archiving it: orders not closed, bills not paid. */
-async function openWorkOf(tx: Prisma.TransactionClient, name: string) {
+export async function openWorkOf(tx: Prisma.TransactionClient, name: string) {
   const mine = { client_name: { equals: name, mode: "insensitive" as const } };
   const orders = await tx.order.count({ where: { ...mine, status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null } });
   const bills = await tx.invoice.count({ where: { payment_received_at: null, order: { ...mine, status: { not: "Completed" } } } });
@@ -132,14 +135,14 @@ export const setClientArchived = async (req: Request, res: Response) => {
   }
 };
 
-/** GET /api/clients/owners?name= — the client's CSM and backup CSM, or nulls for an open client. */
+/** GET /api/clients/owners?name= — the client's CSM and backup CSM, or nulls for an open client; and a cash customer's area, which fills in its first store. */
 export const clientOwners = async (req: Request, res: Response) => {
   try {
     const name = String(req.query.name || "").trim().slice(0, 200);
     if (!name) return res.status(400).json({ message: "Pick a client." });
     const owners = await ownersOf(prisma, name);
     if (!owners) return res.status(404).json({ message: "That client is not in the Master Library." });
-    return res.status(200).json(owners);
+    return res.status(200).json({ ...owners, cash_area: (await cashContactOf(owners.name))?.area ?? null });
   } catch (error) {
     console.error("Error reading client owners:", error);
     return res.status(500).json({ message: "Internal server error" });

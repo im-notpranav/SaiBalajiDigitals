@@ -1,3 +1,4 @@
+import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName, useTakesLinePo } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { CsmCodeSuffix } from "@/components/orders/CsmTag";
@@ -706,6 +707,12 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             <div className="text-xs text-muted-foreground uppercase">Client</div>
             <div className="font-semibold"><ClientName name={order.client_name} /></div>
           </div>
+          {order.cash_contact && (
+            <div>
+              <div className="text-xs text-muted-foreground uppercase">Cash customer</div>
+              <CashContactLine contact={order.cash_contact} className="font-semibold" />
+            </div>
+          )}
           <div>
             <div className="text-xs text-muted-foreground uppercase">
               {stores.length > 1 ? "Stores" : "Store & Location"}

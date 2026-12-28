@@ -6,6 +6,7 @@ import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigu
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures, billTotal, authorisedRoom, systemBills } from "../utils/order-billing";
+import { unbilledCashOrders } from "../utils/cash-customer";
 import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
@@ -650,6 +651,8 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       const late = Math.floor((now.getTime() + IST_OFFSET_MS) / 86_400_000) - Math.floor(((i.billing_date ?? i.created_at).getTime() + IST_OFFSET_MS) / 86_400_000) - days;
       ageing[late <= 0 ? "not_due" : late <= 30 ? "d30" : late <= 60 ? "d60" : "over60"] += due;
     }
+    // A cash customer's order is owed from the day it is made, as Receivables counts it (2026-12-28).
+    for (const o of await unbilledCashOrders()) ageing.not_due += o.figures.short;
     for (const k of Object.keys(ageing) as (keyof typeof ageing)[]) ageing[k] = Math.round(ageing[k] * 100) / 100;
 
     return res.status(200).json({

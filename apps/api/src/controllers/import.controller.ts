@@ -18,6 +18,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
+import { sharedCashProblem } from "../utils/cash-customer";
 import { uniqueClientId, clientsShownTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /**
@@ -133,6 +134,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, parsed.data.orders.flatMap(namesOfOrder));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     parsed.data.orders.forEach((o) => spellOrder(o, names.spell));
+    const shared = parsed.data.orders.map((o) => sharedCashProblem(o.client_name)).find(Boolean);
+    if (shared) return res.status(400).json({ message: shared });
 
     const byPiece = await perPieceNames();
     for (const it of parsed.data.orders.flatMap((o) => o.stores.flatMap((s) => s.items))) {

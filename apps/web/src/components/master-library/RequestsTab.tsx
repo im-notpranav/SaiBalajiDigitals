@@ -26,7 +26,7 @@ import {
   type RequestStatus,
 } from "@/api/masterLibrary";
 import { entriesQuery } from "./MasterListTab";
-import { clashOf, cleanName, lowerKey } from "./names";
+import { cashNameOf, clashOf, cleanName, lowerKey } from "./names";
 import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, mediaRates, type Details } from "./DetailFields";
 import { FilterPill } from "./shared";
 import { rowOpen } from "@/hooks/useRowLink";
@@ -103,6 +103,7 @@ export function RequestsTab() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>
+                  {r.details?.is_cash === true && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Cash customer</Badge>}
                   <span className="font-semibold">{r.name}</span>
                   {r.status === "PENDING" && r.same_as_id && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Already a client: compare</Badge>}
                   {r.status === "APPROVED" && (
@@ -179,7 +180,8 @@ function detailLine(d: Record<string, unknown> | null | undefined) {
   if (!d) return "";
   return Object.entries(d)
     .filter(([k, v]) => DETAIL_LABELS[k] && v != null && v !== "")
-    .map(([k, v]) => `${DETAIL_LABELS[k]}: ${k === "locality" ? (v === "LOCAL" ? "Base City" : "Out of Base City") : String(v)}`)
+    .concat(d.is_cash === true && d.address ? [["locality", d.address]] : [])
+    .map(([k, v]) => `${DETAIL_LABELS[k]}: ${k === "locality" ? (v === "LOCAL" ? "Base City" : v === "NON_LOCAL" ? "Out of Base City" : String(v)) : String(v)}`)
     .join(" · ");
 }
 
@@ -223,7 +225,8 @@ export function ApproveDialog({
   // The list is usually cached already; it tells the admin when the name is in it.
   const { data: list } = useQuery({ ...((decider?.entries(kind) ?? entriesQuery(kind)) as ReturnType<typeof entriesQuery>), enabled: !!request });
   const clean = cleanName(name);
-  const existing = clean ? clashOf(list?.entries ?? [], clean) : undefined;
+  const cash = kind === "CLIENT" && details.is_cash && clean ? cashNameOf(list?.entries ?? [], clean, details.address, details.contact_number) : null;
+  const existing = cash ? cash.clash : clean ? clashOf(list?.entries ?? [], clean) : undefined;
 
   // A client request that matches one in the list, by name, GSTIN, phone or email (2026-12-28).
   const alike = kind === "CLIENT" && request ? sameClients(request, list?.entries ?? []) : [];
@@ -322,6 +325,9 @@ export function ApproveDialog({
           <div className="grid gap-2">
             <Label htmlFor="rq-name">Name to add</Label>
             <Input id="rq-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
+            {cash && !existing && cash.name !== clean && (
+              <p className="text-xs text-muted-foreground">Another client has this name with a different phone. This one is saved as &ldquo;{cash.name}&rdquo;.</p>
+            )}
             {existing && (
               <p className="flex items-start gap-1.5 text-xs text-warning">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

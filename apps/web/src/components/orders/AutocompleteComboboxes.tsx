@@ -242,6 +242,7 @@ export function RequestNameDialog({
   onUseExisting?: (name: string) => void;
   onSent?: (name: string) => void;
 }) {
+  const qc = useQueryClient();
   const [name, setName] = useState(initialName);
   const [note, setNote] = useState("");
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
@@ -274,7 +275,9 @@ export function RequestNameDialog({
     onSuccess: (res) => {
       if (res.status === "sent") {
         toast.success(REQUEST_SENT);
-        onSent?.(name.trim());
+        // The order form fills the store from a cash customer's area before the admin has added it.
+        if (kind === "CLIENT" && details.is_cash) qc.setQueryData(["client-owners", res.name], { name: res.name, csm: null, backup: null, cash_area: details.address.trim() });
+        onSent?.(res.name);
         onOpenChange(false);
       } else {
         setRefusal({ message: res.message, existing: res.existing, canCompare: res.canCompare });
@@ -299,11 +302,13 @@ export function RequestNameDialog({
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
+            // Opened from another form (an order, or a cash customer's area): that one is not sent too.
+            e.stopPropagation();
             if (canSend) send.mutate(false);
           }}
         >
           <div className="grid gap-2">
-            <Label htmlFor={`ask-${kind}-name`}>{label} name</Label>
+            <Label htmlFor={`ask-${kind}-name`}>{kind === "CLIENT" && details.is_cash ? "Company" : label} name</Label>
             <Input
               id={`ask-${kind}-name`}
               value={name}

@@ -18,7 +18,7 @@ import {
   type MasterEntryInput,
   type MasterKind,
 } from "@/api/masterLibrary";
-import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
+import { byName, cashNameOf, cleanName, clashOf, lowerKey, usageText } from "./names";
 import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
@@ -65,7 +65,8 @@ export function EntryDialog({
   const label = KIND_LABELS[kind].toLowerCase();
   const name = cleanName(form.name);
   const renamed = !!entry && name !== entry.name;
-  const clash = name && (!entry || lowerKey(name) !== lowerKey(entry.name)) ? clashOf(entries, name, entry?.id) : undefined;
+  const cash = kind === "CLIENT" && !entry && form.details.is_cash && name ? cashNameOf(entries, name, form.details.address, form.details.contact_number) : null;
+  const clash = cash ? cash.clash : name && (!entry || lowerKey(name) !== lowerKey(entry.name)) ? clashOf(entries, name, entry?.id) : undefined;
   const codeBad = !CODE_OK.test(form.code.trim());
 
   const save = useMutation({
@@ -126,15 +127,17 @@ export function EntryDialog({
           }}
         >
           <div className="grid gap-2">
-            <Label htmlFor="ml-name">Name</Label>
+            <Label htmlFor="ml-name">{kind === "CLIENT" && form.details.is_cash ? "Company name" : "Name"}</Label>
             <Input id="ml-name" value={form.name} onChange={(e) => set("name", e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
             {clash ? (
               <p className="flex items-start gap-1.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {lowerKey(clash.name) === lowerKey(name)
+                {lowerKey(clash.name) === lowerKey(cash?.name ?? name)
                   ? `"${clash.name}" is already in the list.`
                   : `Looks the same as "${clash.name}". Use that one, or merge them in Duplicates.`}
               </p>
+            ) : cash && cash.name !== name ? (
+              <p className="text-xs text-muted-foreground">Another client has this name with a different phone. This one is saved as &ldquo;{cash.name}&rdquo;.</p>
             ) : renamed && entry.usage > 0 ? (
               <p className="text-xs text-muted-foreground">
                 The new spelling replaces "{entry.name}" on {usageText(kind, entry).toLowerCase()}.

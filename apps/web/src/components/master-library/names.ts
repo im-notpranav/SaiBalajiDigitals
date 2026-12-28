@@ -34,6 +34,21 @@ export function clashOf(entries: MasterEntry[], name: string, exceptId?: number)
   );
 }
 
+const phoneKey = (raw: unknown) => String(raw ?? "").replace(/\D/g, "").slice(-10);
+
+/**
+ * The name a new cash customer is saved under, as the server works it out (utils/cash-customer): a
+ * name already in the list with another phone is a different customer, and takes the area.
+ * `clash` is the client it still matches.
+ */
+export function cashNameOf(entries: MasterEntry[], name: string, area: string, phone: string): { name: string; clash?: MasterEntry } {
+  const first = clashOf(entries, name);
+  if (!first) return { name };
+  if (!area.trim() || phoneKey(phone).length < 10 || phoneKey(first.contact_number) === phoneKey(phone)) return { name: first.name, clash: first };
+  const full = `${name} - ${cleanName(area)}`;
+  return { name: full, clash: clashOf(entries, full) };
+}
+
 /**
  * True when every word typed is in the entry's name, code or other details. "BigC" finds "Big C".
  */

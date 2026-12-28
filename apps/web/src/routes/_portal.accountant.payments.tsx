@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { fetchPaymentOrders, type PayFilter } from "@/api/accounts";
 import { Button } from "@/components/ui/button";
 import { useRemindCsms } from "@/components/billing/BillRequests";
+import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools, TableSearch } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -83,7 +84,7 @@ function PaymentUpdate() {
     <>
       <PageHeader
         title="Payment Update"
-        description="Partly and fully installed orders are listed. To record an advance on an order still in production, search for it."
+        description="Partly and fully installed orders are listed, and every order of a cash customer. To record an advance on an order still in production, search for it."
         crumbs={[{ label: "Accountant" }, { label: "Payment Update" }]}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -132,7 +133,10 @@ function PaymentUpdate() {
                       <div className="text-[11px] text-muted-foreground">{format(new Date(r.date), "dd MMM yyyy")}</div>
                       {r.lines_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
                     </td>
-                    <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>
+                    <td className="px-4 py-2.5 text-xs">
+                      <ClientName name={r.client_name} className={r.cash_contact ? "font-semibold" : undefined} />
+                      {r.cash_contact && <CashContactLine contact={r.cash_contact} className="text-muted-foreground" />}
+                    </td>
                     <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>
                     <td className={NUM}>{formatCurrency(r.value)}</td>
                     <td className={cn(NUM, "text-muted-foreground")}>{r.billed > 0 ? formatCurrency(r.billed) : "–"}</td>

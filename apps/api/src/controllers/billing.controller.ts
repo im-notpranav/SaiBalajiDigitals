@@ -8,6 +8,7 @@ import { authorisedRoom, billingFigures, billTotal, installedValue, stampBilling
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
+import { cashContacts, unbilledCashOrders, type CashContact } from "../utils/cash-customer";
 import { serializeDecimals } from "../utils/serialize";
 import { notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
@@ -523,9 +524,15 @@ export const getToBill = async (req: Request, res: Response) => {
 export type BillState = "unpaid" | "part_paid" | "paid" | "closed";
 
 export interface BillRow {
-  invoice_id: number;
-  invoice_no: string;
+  /** Null for a cash customer's order whose bill comes at the installation (2026-12-28). */
+  invoice_id: number | null;
+  invoice_no: string | null;
   is_cash: boolean;
+  /** A cash customer's phone and area. */
+  cash_contact: CashContact | null;
+  /** A rate on the order is not approved yet, so its amount may change. */
+  rate_waiting: boolean;
+  order_date: string;
   order_id: number;
   order_no: string;
   client_name: string;
@@ -549,7 +556,8 @@ type BillView = (typeof BILL_VIEWS)[number];
 /**
  * GET /api/billing/bills?view=collect|overdue|paid|all — the Receivables list: every bill
  * raised, with what is still to collect. Bills of the picked FY; in the current FY an unpaid
- * bill from before carries forward.
+ * bill from before carries forward. A cash customer's order is here from the day it is made, with
+ * its order value, and gives way to its cash bill once installed (owner, 2026-12-28).
  */
 export const getBills = async (req: Request, res: Response) => {
   try {
@@ -566,7 +574,7 @@ export const getBills = async (req: Request, res: Response) => {
         billing_date: true,
         created_at: true,
         payment_received_at: true,
-        order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true, status: true } },
+        order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true, status: true, date: true } },
       },
       orderBy: { id: "desc" },
     });
@@ -574,7 +582,35 @@ export const getBills = async (req: Request, res: Response) => {
     const creditOf = new Map(clients.map((c) => [c.name.toLowerCase(), c.credit_days]));
     const today = istDay(now);
     const fy = req.fy;
+    const contacts = await cashContacts();
     const all: BillRow[] = [];
+    for (const o of await unbilledCashOrders()) {
+      const { value, received, short } = o.figures;
+      const state: BillState = short < 0.005 ? "paid" : received > 0 ? "part_paid" : "unpaid";
+      if (fy && !inFy(o.date.toISOString(), fy) && !(fy.current && state !== "paid")) continue;
+      all.push({
+        invoice_id: null,
+        invoice_no: null,
+        is_cash: true,
+        cash_contact: contacts.get(o.client_name.toLowerCase()) ?? null,
+        rate_waiting: o.rate_waiting,
+        order_date: o.date.toISOString(),
+        order_id: o.id,
+        order_no: o.order_no,
+        client_name: o.client_name,
+        csm_id: o.created_by,
+        csm_name: o.creator_name,
+        tax_amount: 0,
+        bill_amount: value,
+        amount_received: received,
+        outstanding: short,
+        billing_date: null,
+        due_date: null,
+        days_overdue: 0,
+        paid_at: o.last_paid_on?.toISOString() ?? null,
+        state,
+      });
+    }
     for (const i of invoices) {
       const bill = billTotal(i);
       const received = Number(i.amount_received ?? 0);
@@ -591,6 +627,9 @@ export const getBills = async (req: Request, res: Response) => {
         invoice_id: i.id,
         invoice_no: i.invoice_no,
         is_cash: i.is_cash,
+        cash_contact: contacts.get(i.order.client_name.toLowerCase()) ?? null,
+        rate_waiting: false,
+        order_date: i.order.date.toISOString(),
         order_id: i.order.id,
         order_no: i.order.order_no,
         client_name: i.order.client_name,
@@ -617,7 +656,8 @@ export const getBills = async (req: Request, res: Response) => {
     const counts = Object.fromEntries(BILL_VIEWS.map((v) => [v, all.filter(pick[v]).length])) as Record<BillView, number>;
     let bills = all.filter(pick[view]);
     if (view === "collect" || view === "overdue") {
-      bills = bills.sort((a, b) => (b.billing_date ?? "").localeCompare(a.billing_date ?? "") || b.invoice_id - a.invoice_id);
+      const when = (b: BillRow) => b.billing_date ?? b.order_date;
+      bills = bills.sort((a, b) => when(b).localeCompare(when(a)) || b.order_id - a.order_id);
     } else if (view === "paid") {
       bills = bills.sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? ""));
     }

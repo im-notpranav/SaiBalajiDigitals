@@ -1,3 +1,4 @@
+import { sharedCashProblem } from "../utils/cash-customer";
 import { assertNotBlocked, OrderBlockedError } from "../utils/order-blocks";
 import { uniqueClientId } from "../utils/client-owner";
 import { reactivateClient, tellClientOfOrder } from "../utils/client-orders";
@@ -153,6 +154,8 @@ export const askLumpSum = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, [{ kind: "CLIENT", name: d.client_name }]);
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const client_name = names.spell("CLIENT", d.client_name);
+    const shared = sharedCashProblem(client_name);
+    if (shared) return res.status(400).json({ message: shared });
 
     const csmId = isAdmin ? d.csm_user_id : user.id;
     if (!csmId) return res.status(400).json({ message: "Pick the CSM this order is for." });

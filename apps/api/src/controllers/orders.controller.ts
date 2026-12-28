@@ -1,6 +1,7 @@
 import { liveClientAsk } from "./client-billing.controller";
 import { clientsByShortName } from "../utils/client-short-names";
 import { billAskBlocker, isCashClient } from "../utils/bill-followup";
+import { cashContactOf, seesCashContact, sharedCashProblem } from "../utils/cash-customer";
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals, RATE_HOLD_MESSAGE, ratesWaiting } from "../utils/order-totals";
@@ -557,7 +558,9 @@ export const getOrder = async (req: Request, res: Response) => {
       client_asked_at: liveClientAsk(order),
       client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
-    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask };
+    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
+      // A cash customer's phone, for the office staff who may open the order (owner, 2026-12-28).
+      cash_contact: seesCashContact(actor.role) ? await cashContactOf(order.client_name) : null };
     return res.status(200).json(serializeDecimals(
       actor.role === "COST_CONTROL_MANAGER" ? withoutBills(detail) : hidesMoney(actor.role) || assisting ? withoutMoney(detail) : detail,
     ));
@@ -589,6 +592,8 @@ export const startOrder = async (req: Request, res: Response) => {
     parseResult.data.client_name = clientCheck.spell("CLIENT", parseResult.data.client_name);
 
     const { client_name, csm_user_id, order_no: typedNo } = parseResult.data;
+    const shared = sharedCashProblem(client_name);
+    if (shared) return res.status(400).json({ message: shared });
     const user = req.user!;
 
     const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
@@ -690,6 +695,8 @@ export const createOrder = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, namesOfOrder(parseResult.data));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const clientName = spellOrder(parseResult.data, names.spell).client_name;
+    const shared = sharedCashProblem(clientName);
+    if (shared) return res.status(400).json({ message: shared });
     // A CSM opens orders only for their own clients, those they back up, and open clients (D8),
     // or one order for a client its CSM lent them (2026-12-20).
     let borrowing: { id: number; owner_id: number | null } | null = null;

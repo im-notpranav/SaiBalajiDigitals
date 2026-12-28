@@ -62,7 +62,15 @@ export function newClientProblem(d: {
   contact_person?: string | null;
   contact_number?: string | null;
   email?: string | null;
+  is_cash?: boolean;
 }): string | null {
+  // A cash customer needs only its name, area (kept as the address) and phone (owner, 2026-12-28).
+  if (d.is_cash) {
+    const gaps = [...(d.address?.trim() ? [] : ["area"]), ...(d.contact_number?.trim() ? [] : ["phone number"])];
+    if (gaps.length) return `A cash customer needs its ${gaps.join(" and ")}.`;
+    const n = String(d.contact_number).replace(/\D/g, "").length;
+    return n < 10 || n > 12 ? "The phone number needs 10 digits (or 11–12 with the code)." : null;
+  }
   const need: [keyof typeof d, string][] = [
     ["short_name", "short name"],
     ["address", "address"],
@@ -166,6 +174,7 @@ export const nameRequestSchema = z.object({
 /** What a CSM fills in beside the name: the whole client, line item or location row. */
 export const requestDetailsSchema = z.object({
   ...clientDetails,
+  is_cash: z.boolean().optional(),
   machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
@@ -188,6 +197,7 @@ export const approveRequestSchema = z.object({
   district: district.optional(),
   state: opt(60),
   ...clientDetails,
+  is_cash: z.boolean().optional(),
   machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),

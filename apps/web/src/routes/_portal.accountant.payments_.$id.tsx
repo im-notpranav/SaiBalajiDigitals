@@ -13,6 +13,7 @@ import {
   type PaymentMethod,
 } from "@/api/accounts";
 import { createFollowUp } from "@/api/orders";
+import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -55,7 +56,7 @@ function OrderPayments() {
     <>
       <PageHeader
         title={data ? `Payments: ${data.order.order_no}` : "Payment Update"}
-        description={data ? <><ClientName name={data.order.client_name} /> · {data.order.csm_name}</> : undefined}
+        description={data ? <><ClientName name={data.order.client_name} /> · {data.order.csm_name}{data.order.cash_contact && <CashContactLine contact={data.order.cash_contact} />}</> : undefined}
         crumbs={[{ label: "Accountant" }, { label: "Payment Update", to: "/accountant/payments" }, { label: data?.order.order_no ?? "Order" }]}
         actions={
           <>

@@ -62,15 +62,16 @@ export const searchNames: Record<MasterKind, (search: string) => Promise<PickOpt
 /* ─── Asking the admin for a missing name ────────────────────────── */
 
 export type NameRequestResult =
-  | { status: "sent" }
+  /** `name`: as it was asked for; a cash customer with a taken name gets its area added. */
+  | { status: "sent"; name: string }
   /** Already in the list (`existing` is its spelling), or someone has already asked. */
   | { status: "refused"; message: string; existing?: string; canCompare?: boolean };
 
 /** POST /master-library/requests. A 409 is an answer, not a failure, so it comes back as one. */
 export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown>; compare?: boolean }): Promise<NameRequestResult> {
   try {
-    await apiFetch("/master-library/requests", { method: "POST", data });
-    return { status: "sent" };
+    const res = await apiFetch<{ request?: { name: string } }>("/master-library/requests", { method: "POST", data });
+    return { status: "sent", name: res.request?.name ?? data.name };
   } catch (err: any) {
     const res = err?.response;
     if (res?.status === 409) {
@@ -143,6 +144,6 @@ export interface CheckedBulkPreview extends BulkPreview {
   missing_names?: MissingNameGroup[];
 }
 
-/** The client's CSM and backup CSM; nulls for a client open to every CSM. */
+/** The client's CSM and backup CSM; nulls for a client open to every CSM. `cash_area`: a cash customer's area. */
 export const fetchClientOwners = (name: string) =>
-  apiFetch<{ name: string; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null }>(`/clients/owners?name=${encodeURIComponent(name)}`);
+  apiFetch<{ name: string; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null; cash_area: string | null }>(`/clients/owners?name=${encodeURIComponent(name)}`);

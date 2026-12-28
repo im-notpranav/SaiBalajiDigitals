@@ -1,3 +1,4 @@
+import { cashClientName } from "../utils/cash-customer";
 import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -335,7 +336,7 @@ function present(e: Entry, uses: Uses) {
       ...e,
       usage: total(uses),
       uses,
-      details_missing: CLIENT_NEEDS.filter((k) => !String(c[k] ?? "").trim()),
+      details_missing: (c.is_cash ? (["address", "contact_number"] as const) : CLIENT_NEEDS).filter((k) => !String(c[k] ?? "").trim()),
       // No CSM and not a Sai Balaji Digitals company: the admin should assign one.
       needs_csm: !c.csm_user_id && !c.is_house,
     };
@@ -526,10 +527,14 @@ export const createMasterEntry = async (req: Request, res: Response) => {
     const user = req.user!;
     const entry = await withAudit(user.id, async (tx) => {
       d.name = properName(d.name);
-      assertNameFree(await loadEntries(tx, kind), d.name);
+      const listed = await loadEntries(tx, kind);
       if (kind === "CLIENT") {
         const problem = newClientProblem(d);
         if (problem) throw new HttpError(400, problem);
+        if (d.is_cash) d.name = cashName(listed, d.name, d);
+      }
+      assertNameFree(listed, d.name);
+      if (kind === "CLIENT") {
         await assertCodeFree(tx, d.code);
       }
       if (kind === "LOCATION") {
@@ -574,6 +579,14 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
 
       let updated: Entry;
       if (kind === "CLIENT") {
+        // A client becoming a cash customer needs its area and phone, and one that has them keeps them.
+        const was = current as unknown as { is_cash: boolean; address: string | null; contact_number: string | null };
+        const becomes = d.is_cash === true && !was.is_cash;
+        if ((d.is_cash ?? was.is_cash) && (becomes || (was.contact_number && d.contact_number === null) || (was.address && d.address === null))) {
+          const now = <K extends "address" | "contact_number">(k: K) => (d[k] !== undefined ? d[k] : was[k]);
+          const problem = newClientProblem({ is_cash: true, address: now("address"), contact_number: now("contact_number") });
+          if (problem) throw new HttpError(400, problem);
+        }
         if (d.code !== undefined && d.code !== current.code) await assertCodeFree(tx, d.code, id);
         const owners = await resolveCsmIds(tx, d, current as unknown as { csm_user_id: number | null; backup_csm_user_id: number | null });
         updated = await tx.client.update({
@@ -1032,6 +1045,13 @@ function matchOf(entries: Entry[], name: string): Entry | undefined {
   return entries.find((e) => lowerKey(e.name) === lowerKey(name)) ?? entries.find((e) => nameKey(e.name) === nameKey(name));
 }
 
+/** The name a new cash customer is saved under (utils/cash-customer), or the reason it cannot be. */
+function cashName(listed: { name: string }[], name: string, d: { address?: string | null; contact_number?: string | null }): string {
+  const found = cashClientName(listed, name, d.address ?? "", d.contact_number ?? "");
+  if (found.problem) throw new HttpError(409, found.problem);
+  return found.name;
+}
+
 /**
  * POST /api/master-library/requests {kind, name, note?} — a CSM, Operation Manager or Admin asks
  * for a name missing from a pick-list. Refused when the name is already there (the reply carries
@@ -1042,7 +1062,7 @@ export const createNameRequest = async (req: Request, res: Response) => {
     const parsed = nameRequestSchema.safeParse(req.body);
     if (!parsed.success) return badInput(res, parsed.error);
     const { kind, note } = parsed.data;
-    const name = properName(parsed.data.name);
+    let name = properName(parsed.data.name);
     if (kind === "LOCATION" && name.length > 100) return res.status(400).json({ message: "A location name can be up to 100 letters." });
     const user = req.user!;
     const details = requestDetailsSchema.safeParse(parsed.data.details ?? {});
@@ -1056,14 +1076,20 @@ export const createNameRequest = async (req: Request, res: Response) => {
       if (problem) return res.status(400).json({ message: problem });
     }
 
-    const match = matchOf(await loadEntries(prisma, kind), name);
+    const listed = await loadEntries(prisma, kind);
+    const pending = await prisma.masterNameRequest.findMany({ where: { kind, status: "PENDING" }, include: requestInclude });
+    if (kind === "CLIENT" && details.data.is_cash && !parsed.data.compare) {
+      // Someone else's request counts too: two "Ravi Traders" may both be waiting.
+      const waiting = pending.map((p) => ({ name: p.name, contact_number: (p.details as { contact_number?: string } | null)?.contact_number }));
+      name = cashName([...(listed as { name: string }[]), ...waiting], name, details.data);
+    }
+    const match = matchOf(listed, name);
     // An archived name may be asked for: approving it brings it back.
     // A client that is there may still be sent with new details, for the admin to compare (2026-12-28).
     const compare = kind === "CLIENT" && !!match && !!parsed.data.compare;
     if (match?.is_active && !compare) {
       return res.status(409).json({ message: `"${match.name}" is already in the list. Pick that one.`, existing: match.name, can_compare: kind === "CLIENT" });
     }
-    const pending = await prisma.masterNameRequest.findMany({ where: { kind, status: "PENDING" }, include: requestInclude });
     const asked = pending.find((p) => nameKey(p.name) === nameKey(name));
     if (asked) {
       return res.status(409).json({
@@ -1134,12 +1160,23 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     const result = await withAudit(user.id, async (tx) => {
       const request = await pendingRequest(tx, id);
       const kind = request.kind as MasterKind;
-      const name = properName(d.name ?? request.name);
+      let name = properName(d.name ?? request.name);
       if (kind === "LOCATION" && name.length > 100) throw new HttpError(400, "A location name can be up to 100 letters.");
 
       const listed = await loadEntries(tx, kind);
       const same = kind === "CLIENT" && d.same_as_id ? listed.find((e) => e.id === d.same_as_id) : undefined;
       if (d.same_as_id && !same) throw new HttpError(409, "That client is no longer in the list. Reload and compare again.");
+      // What the CSM filled in, with the admin's corrections on top.
+      const asked = requestDetailsSchema.safeParse(request.details ?? {});
+      const base: Partial<z.infer<typeof requestDetailsSchema>> = asked.success ? asked.data : {};
+      const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? d[k] : (base as Record<string, unknown>)[k as string]);
+      const cash = kind === "CLIENT" && pick("is_cash") === true;
+      if (cash && !same) {
+        const about = { is_cash: true, address: pick("address") as string | null, contact_number: pick("contact_number") as string | null };
+        const problem = newClientProblem(about);
+        if (problem) throw new HttpError(400, problem);
+        name = cashName(listed, name, about);
+      }
       const match = same ?? matchOf(listed, name);
       let entry: Entry;
       if (same) {
@@ -1151,11 +1188,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
         }
       } else {
         if (kind === "CLIENT") await assertCodeFree(tx, d.code);
-        // What the CSM filled in, with the admin's corrections on top.
-        const asked = requestDetailsSchema.safeParse(request.details ?? {});
-        const base: Partial<z.infer<typeof requestDetailsSchema>> = asked.success ? asked.data : {};
-        const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? d[k] : (base as Record<string, unknown>)[k as string]);
-        if (kind === "CLIENT") {
+        if (kind === "CLIENT" && !cash) {
           const problem = newClientProblem({
             short_name: pick("short_name") as string | null,
             address: pick("address") as string | null,
@@ -1174,9 +1207,15 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           });
           if (problem) throw new HttpError(400, problem);
         }
+        // A cash customer belongs to the CSM who asked for it, unless another is named.
+        const asker = cash && !pick("csm_name") && request.requested_by
+          ? await tx.user.findUnique({ where: { id: request.requested_by }, select: { id: true, role: true, extra_roles: true, is_active: true } })
+          : null;
         entry = await createEntry(tx, kind, {
           name,
           code: d.code,
+          ...(cash ? { is_cash: true } : {}),
+          ...(asker?.is_active && holdsRole(asker, "CSM") ? { csm_user_id: asker.id } : {}),
           locality: pick("locality") as Locality | undefined,
           district: pick("district") as string | null | undefined,
           state: pick("state") as string | null | undefined,

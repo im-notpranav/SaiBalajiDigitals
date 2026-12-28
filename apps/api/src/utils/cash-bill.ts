@@ -39,6 +39,7 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
       invoices: { select: { id: true } },
+      payments: { select: { amount: true } },
     },
   });
   if (!order || order.invoices.length > 0) return null;
@@ -62,21 +63,26 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
   await tx.orderStore.updateMany({ where: { order_id: orderId, invoice_id: null }, data: { invoice_id: invoice.id } });
 
   // Told in the same transaction, so no notice is left behind if the install rolls back.
-  const amount = `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const amount = inr(value);
+  // Money taken before the installation (2026-12-28) goes on this bill, so only the rest is asked for.
+  const paid = order.payments.reduce((s: number, p: { amount: unknown }) => s + Number(p.amount), 0);
+  const left = Math.max(0, Math.round((value - paid) * 100) / 100);
+  const taken = paid > 0 ? ` ${inr(Math.min(paid, value))} is already received.` : "";
   const accounts = await tx.user.findMany({ where: { ...withRole("ACCOUNTS"), is_active: true }, select: { id: true } });
   const told = new Set<number>(accounts.map((u: { id: number }) => u.id));
   const rows = [...told].map((user_id) => ({
     user_id,
-    title: `Cash bill ${invoice_no}: collect ${amount}`,
-    body: `${order.order_no} for ${order.client_name} is installed. Cash bill ${invoice_no} was raised for ${amount}; record the payment when it is collected.`,
+    title: left > 0 ? `Cash bill ${invoice_no}: collect ${inr(left)}` : `Cash bill ${invoice_no}: paid in full`,
+    body: `${order.order_no} for ${order.client_name} is installed. Cash bill ${invoice_no} was raised for ${amount}${left > 0 ? "; record the payment when it is collected" : ""}.${taken}`,
     kind: "info",
     order_id: orderId,
   }));
-  if (order.created_by && !told.has(order.created_by)) {
+  if (left > 0 && order.created_by && !told.has(order.created_by)) {
     rows.push({
       user_id: order.created_by,
-      title: `Collect ${amount} for ${order.order_no}`,
-      body: `${order.order_no} is installed. Cash bill ${invoice_no} for ${amount} is waiting for the customer's payment.`,
+      title: `Collect ${inr(left)} for ${order.order_no}`,
+      body: `${order.order_no} is installed. Cash bill ${invoice_no} for ${amount} is waiting for the customer's payment.${taken}`,
       kind: "info",
       order_id: orderId,
     });
