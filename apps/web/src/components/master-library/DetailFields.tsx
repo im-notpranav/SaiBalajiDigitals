@@ -42,10 +42,12 @@ export interface Details {
   /** Line items, admin only: the standard rate as text, and whether the rate varies by job. */
   standard_rate: string;
   rate_varies: boolean;
+  /** Line items, admin only: payment requests on an order with it have no order value limit. */
+  payment_no_limit: boolean;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, payment_no_limit: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -72,6 +74,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     hsn_code: s("hsn_code"),
     standard_rate: typeof src?.standard_rate === "number" ? String(src.standard_rate) : "",
     rate_varies: src?.rate_varies === true,
+    payment_no_limit: src?.payment_no_limit === true,
     state: s("state"),
   };
 }
@@ -97,7 +100,7 @@ export function detailsBody(
 }
 
 /** What only the admin sets on a line item. */
-export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, standard_rate: d.rate_varies || !d.standard_rate.trim() ? null : Number(d.standard_rate) });
+export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, payment_no_limit: d.payment_no_limit, standard_rate: d.rate_varies || !d.standard_rate.trim() ? null : Number(d.standard_rate) });
 
 /** What is wrong with a line item's HSN code or standard rate, or null. */
 export const mediaProblem = (d: Details): string | null =>
@@ -363,6 +366,11 @@ export function DetailFields({
               The rate varies by job, such as transportation
             </label>
             {value.rate_varies && <p className="text-xs text-muted-foreground">It is typed on each order and never kept on a rate card.</p>}
+            <label className="mt-1 flex items-center gap-2 text-sm">
+              <Checkbox checked={value.payment_no_limit} onCheckedChange={(v) => set("payment_no_limit", v === true)} />
+              Payment requests without order value limit, such as recce or rectification
+            </label>
+            {value.payment_no_limit && <p className="text-xs text-muted-foreground">An order with this line item never shows &ldquo;Over order value&rdquo; on its payment requests.</p>}
           </>
         )}
       </div>

@@ -72,6 +72,8 @@ export interface MasterEntry {
   standard_rate?: number | null;
   /** Media only: charged job by job, so never on a rate card. */
   rate_varies?: boolean;
+  /** Media only: payment requests on an order with it are never flagged over the order value. */
+  payment_no_limit?: boolean;
   /** Media only: active rate cards for it. */
   rate_cards?: number;
   /** Clients only: new orders are stopped right now (open order or unpaid bill too old). */
@@ -112,6 +114,7 @@ export interface MasterEntryInput {
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;
+  payment_no_limit?: boolean;
   state?: string | null;
 }
 

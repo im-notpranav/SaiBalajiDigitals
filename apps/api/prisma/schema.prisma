@@ -960,6 +960,9 @@ model Media {
   standard_rate      Decimal?    @db.Decimal(10, 2)
   /// The rate changes from job to job (transportation): never kept on a rate card.
   rate_varies        Boolean     @default(false)
+  /// Payment requests on an order with this line are never flagged over the order value (recce,
+  /// rectification; owner, 2026-12-28).
+  payment_no_limit   Boolean     @default(false)
   recceWorks         RecceWork[]
 }
 

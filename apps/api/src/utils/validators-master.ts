@@ -127,6 +127,8 @@ export const mediaEntrySchema = z.object({
   standard_rate: standardRate.optional(),
   /** Charged job by job (transportation): never on a rate card. */
   rate_varies: z.boolean().optional(),
+  /** Payment requests on an order with this line are never flagged over the order value. */
+  payment_no_limit: z.boolean().optional(),
 });
 
 export const locationEntrySchema = z.object({
@@ -180,6 +182,7 @@ export const approveRequestSchema = z.object({
   hsn_code: hsn.optional(),
   standard_rate: standardRate.optional(),
   rate_varies: z.boolean().optional(),
+  payment_no_limit: z.boolean().optional(),
 });
 
 export const rejectRequestSchema = z.object({

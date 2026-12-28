@@ -304,9 +304,9 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
       };
     case "name": {
       if (!approve) return { handler: rejectNameRequest, params, body: { reason: note } };
-      const { standard_rate, rate_varies, note: _note, ...rest } = sent;
-      // Someone who sees no rates sets none.
-      return { handler: approveNameRequest, params, body: money ? { ...rest, standard_rate, rate_varies } : rest };
+      const { standard_rate, rate_varies, payment_no_limit, note: _note, ...rest } = sent;
+      // Someone who sees no rates sets none, nor lifts the payment limit.
+      return { handler: approveNameRequest, params, body: money ? { ...rest, standard_rate, rate_varies, payment_no_limit } : rest };
     }
     case "rate_card":
       return { handler: approve ? approveCard : rejectCard, params: { clientId: String(id) }, body: approve ? { leave_out: sent.leave_out, rates: sent.rates, note } : { note } };

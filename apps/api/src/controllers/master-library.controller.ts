@@ -152,7 +152,7 @@ const CLIENT_SELECT = {
   credit_days: true,
   created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBDC001, SBDC002, ...: the next free ones after the highest in use. */
@@ -315,10 +315,11 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   if (e.district !== undefined) out.district = e.district;
   if (e.needs_confirmation !== undefined) out.needs_confirmation = e.needs_confirmation;
   if ("standard_rate" in e) {
-    const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean };
+    const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean; payment_no_limit: boolean };
     out.hsn_code = m.hsn_code;
     out.standard_rate = m.standard_rate == null ? null : String(m.standard_rate);
     out.rate_varies = m.rate_varies;
+    out.payment_no_limit = m.payment_no_limit;
   }
   return out;
 }
@@ -440,6 +441,7 @@ type EntryInput = {
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;
+  payment_no_limit?: boolean;
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
@@ -454,10 +456,11 @@ type EntryInput = {
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 /** A line item's columns from a body, its machines apart. A rate that varies by job has no standard. */
-const mediaColumns = (d: Pick<EntryInput, "hsn_code" | "standard_rate" | "rate_varies">) => ({
+const mediaColumns = (d: Pick<EntryInput, "hsn_code" | "standard_rate" | "rate_varies" | "payment_no_limit">) => ({
   hsn_code: d.hsn_code,
   standard_rate: d.rate_varies ? null : d.standard_rate,
   rate_varies: d.rate_varies,
+  payment_no_limit: d.payment_no_limit,
 });
 
 /** Saves a line item's machines when the body names them, and returns the entry as it is now. */
@@ -1136,6 +1139,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           hsn_code: pick("hsn_code") as string | null | undefined,
           standard_rate: d.standard_rate,
           rate_varies: d.rate_varies,
+          payment_no_limit: d.payment_no_limit,
           short_name: pick("short_name") as string | null | undefined,
           address: pick("address") as string | null | undefined,
           gstin: pick("gstin") as string | null | undefined,

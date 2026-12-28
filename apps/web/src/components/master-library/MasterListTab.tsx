@@ -436,6 +436,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   {isMedia && (
                     <TableCell className="hidden text-right tabular-nums sm:table-cell">
                       {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? inr(e.standard_rate) : <span className="text-muted-foreground">—</span>}
+                      {e.payment_no_limit && <div className="text-xs text-muted-foreground">No payment limit</div>}
                     </TableCell>
                   )}
                   {isLocation && (

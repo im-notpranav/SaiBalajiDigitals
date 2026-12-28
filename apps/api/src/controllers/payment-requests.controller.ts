@@ -295,7 +295,7 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
   const out = new Map<number, OrderMoney>();
   if (ids.length === 0) return out;
 
-  const [orders, asked, paid] = await Promise.all([
+  const [orders, asked, paid, noLimit] = await Promise.all([
     db.order.findMany({ where: { id: { in: ids }, OR: [{ is_general: true }, { is_general: false }] }, select: { id: true, is_general: true, items: true, adjustments: { where: { status: "Approved" } } } }),
     db.paymentRequest.groupBy({
       by: ["order_id"],
@@ -308,7 +308,9 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
       where: { order_id: { in: ids }, status: { in: ["PAID", "CLOSED"] } },
       _sum: { paid_amount: true },
     }),
+    db.media.findMany({ where: { payment_no_limit: true }, select: { name: true } }),
   ]);
+  const freeItems = new Set(noLimit.map((m) => m.name.trim().toLowerCase()));
   for (const o of orders) {
     const a = asked.find((x) => x.order_id === o.id);
     const p = paid.find((x) => x.order_id === o.id);
@@ -320,8 +322,9 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
       requested,
       paid: Number(p?._sum.paid_amount ?? 0),
       requests: a?._count._all ?? 0,
-      // Office expenses have no order value to go over.
-      over_value: !o.is_general && requested > order_value + 0.005,
+      // Office expenses have no order value to go over. One line item ticked "no order value limit"
+      // in Master Library (recce, rectification) lifts it for the whole order (owner, 2026-12-28).
+      over_value: !o.is_general && requested > order_value + 0.005 && !o.items.some((i) => freeItems.has(i.media.trim().toLowerCase())),
     });
   }
   return out;
