@@ -220,6 +220,8 @@ export const CLIENT_CODE_PREFIX = "SBDC";
 export const CODE_PATTERN = /^[A-Z0-9_-]{1,30}$/;
 
 export function cleanCode(raw: unknown): string {
+  // OLD-SBD001 was set aside in 2026-12 and every client has its own SBDC number since: read as blank.
+  if (/^\s*OLD-SBD\d+\s*$/i.test(String(raw ?? ""))) return "";
   return String(raw ?? "").trim().toUpperCase().replace(/^SBD(?=\d+$)/, CLIENT_CODE_PREFIX);
 }
 

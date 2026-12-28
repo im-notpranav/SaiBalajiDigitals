@@ -33,6 +33,7 @@ import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 import { LibrarySearch } from "./LibrarySearch";
 import { StoredNames } from "./StoredNames";
+import { CompareClient, sameClients } from "./CompareClient";
 
 export const requestsQuery = {
   queryKey: masterKeys.requests,
@@ -103,6 +104,7 @@ export function RequestsTab() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>
                   <span className="font-semibold">{r.name}</span>
+                  {r.status === "PENDING" && r.same_as_id && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Already a client: compare</Badge>}
                   {r.status === "APPROVED" && (
                     <Badge className="bg-success/15 text-success hover:bg-success/20">
                       {r.final_name && r.final_name !== r.name ? `Added as "${r.final_name}"` : "Added"}
@@ -124,7 +126,7 @@ export function RequestsTab() {
                     <X className="mr-1.5 h-4 w-4" /> Reject
                   </Button>
                   <Button size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setApproving(r)}>
-                    <Check className="mr-1.5 h-4 w-4" /> Add
+                    <Check className="mr-1.5 h-4 w-4" /> {r.same_as_id ? "Compare" : "Add"}
                   </Button>
                 </div>
               )}
@@ -201,8 +203,11 @@ export function ApproveDialog({
   const [district, setDistrict] = useState("");
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [openedFor, setOpenedFor] = useState<NameRequest | null>(null);
+  /** The stored client this request is compared with; "new": it is a different client. */
+  const [comparing, setComparing] = useState<number | "new" | null>(null);
   if (request && openedFor !== request) {
     setOpenedFor(request);
+    setComparing(request.same_as_id ?? null);
     setName(request.name);
     setCode("");
     const asked = request.details ?? {};
@@ -220,9 +225,13 @@ export function ApproveDialog({
   const clean = cleanName(name);
   const existing = clean ? clashOf(list?.entries ?? [], clean) : undefined;
 
+  // A client request that matches one in the list, by name, GSTIN, phone or email (2026-12-28).
+  const alike = kind === "CLIENT" && request ? sameClients(request, list?.entries ?? []) : [];
+  const other = typeof comparing === "number" ? list?.entries.find((e) => e.id === comparing) : undefined;
+
   const approve = useMutation({
-    mutationFn: async () => {
-      const data: MasterEntryInput = {
+    mutationFn: async (match?: { same_as_id: number; take: string[] }) => {
+      const data: MasterEntryInput = match ?? {
         name: clean,
         ...detailsBody(kind, details),
         ...(kind === "MEDIA" && (decider?.rates ?? true) ? mediaRates(details) : {}),
@@ -241,8 +250,8 @@ export function ApproveDialog({
       qc.invalidateQueries({ queryKey: masterKeys.entries(res.request.kind) });
       return { existed: res.existed, name: res.entry.name };
     },
-    onSuccess: (res) => {
-      toast.success(res.existed ? `"${res.name}" was already in the list` : `"${res.name}" added`, {
+    onSuccess: (res, match) => {
+      toast.success(match ? (match.take.length ? `"${res.name}" updated` : `"${res.name}" kept as it was`) : res.existed ? `"${res.name}" was already in the list` : `"${res.name}" added`, {
         description: "The person who asked has been told.",
       });
       onClose();
@@ -266,20 +275,50 @@ export function ApproveDialog({
     <Dialog open={!!request} onOpenChange={(o) => !o && !approve.isPending && onClose()}>
       <DialogContent className="max-w-4xl">
         <DialogHeader>
-          <DialogTitle>Add {KIND_LABELS[kind].toLowerCase()}</DialogTitle>
+          <DialogTitle>{other ? "Compare with the client in the list" : `Add ${KIND_LABELS[kind].toLowerCase()}`}</DialogTitle>
           <DialogDescription>
-            {shown?.requester?.name ?? "Someone"} asked for "{shown?.name}". Correct the spelling if needed.
+            {shown?.requester?.name ?? "Someone"} asked for "{shown?.name}". {other ? "Tick what should change on the client. The rest stays as it is." : "Correct the spelling if needed."}
           </DialogDescription>
         </DialogHeader>
+        {other && shown ? (
+          <CompareClient
+            key={other.id}
+            request={shown}
+            client={other}
+            busy={approve.isPending}
+            onDifferent={() => setComparing("new")}
+            onReject={() => onReject(shown)}
+            onSave={(take) => approve.mutate({ same_as_id: other.id, take })}
+          />
+        ) : (
         <div className="grid gap-5 md:grid-cols-[17rem_minmax(0,1fr)]">
         <StoredNames kind={kind} name={clean} entries={list?.entries} onUse={setName} className="order-last md:order-first" />
         <form
           className="grid content-start gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canAdd) approve.mutate();
+            if (canAdd) approve.mutate(undefined);
           }}
         >
+          {alike.length > 0 && (
+            <div className="grid gap-2 rounded-lg border border-orange-500/40 bg-orange-500/10 p-3 text-sm">
+              <p className="font-medium">This may already be a client.</p>
+              {alike.map(({ entry, why }) => (
+                <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0">
+                    {entry.name} {entry.code && <span className="font-mono text-xs text-muted-foreground">{entry.code}</span>}
+                    <span className="block text-xs text-muted-foreground">Same {why.join(", ")}{!entry.is_active && " · archived"}</span>
+                  </span>
+                  {/* Only someone who may see a client's details can compare them. */}
+                  {"gstin" in entry ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setComparing(entry.id)}>Compare</Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">The Admin can compare them</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="grid gap-2">
             <Label htmlFor="rq-name">Name to add</Label>
             <Input id="rq-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
@@ -333,6 +372,7 @@ export function ApproveDialog({
           </DialogFooter>
         </form>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );

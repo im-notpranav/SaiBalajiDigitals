@@ -77,6 +77,12 @@ export interface OrderItem {
   original_amount?: number | null;
   /** A CSM's rate other than the rate card's, waiting for the admin; the line bills at `rate` till then. */
   rate_requested?: number | null;
+  /** Charged by the piece: the amount is qty x rate, and the size may be 0. */
+  per_piece?: boolean;
+  /** The typed rate is below the standard: PENDING holds the order's bill until it is decided. */
+  low_rate_state?: "PENDING" | "APPROVED" | "CHANGED" | null;
+  low_rate_asked?: number | null;
+  low_rate_standard?: number | null;
   remarks_set_at?: string | null;
   remarks_set_by?: number | null;
   remarks_confirmed?: boolean;

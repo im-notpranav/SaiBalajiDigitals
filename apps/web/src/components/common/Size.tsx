@@ -13,6 +13,7 @@ export function Size({
   unit?: string;
   className?: string;
 }) {
+  if (!Number(w) && !Number(h)) return <span className={cn("whitespace-nowrap", className)}>Per piece</span>;
   return (
     <span className={cn("whitespace-nowrap tabular-nums", className)}>
       {Number(w ?? 0)} × {Number(h ?? 0)}

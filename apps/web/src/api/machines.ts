@@ -85,4 +85,4 @@ export const ageTone = (days: number) =>
       ? "bg-orange-500/15 text-orange-700 dark:text-orange-300"
       : "bg-red-500/15 text-red-700 dark:text-red-300";
 export const lineSize = (l: Pick<MachineLine, "width_inches" | "height_inches" | "qty">) =>
-  `${Number(l.width_inches)} × ${Number(l.height_inches)} × ${Number(l.qty)}`;
+  `${Number(l.width_inches) ? `${Number(l.width_inches)} × ${Number(l.height_inches)}` : "Per piece"} × ${Number(l.qty)}`;

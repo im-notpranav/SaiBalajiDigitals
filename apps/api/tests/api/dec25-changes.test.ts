@@ -15,7 +15,7 @@ let others: { id: number };
 const DAY = 86_400_000;
 const istDay = (d = new Date()) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 const today = () => new Date().toISOString().slice(0, 10);
-const itemOf = (orderId: number) => prisma.orderItem.findFirstOrThrow({ where: { order_id: orderId }, include: { assignments: true } });
+const itemOf = (orderId: number) => prisma.orderItem.findFirstOrThrow({ where: { order_id: orderId }, orderBy: { id: "asc" }, include: { assignments: true } });
 const statusOf = async (id: number) => (await prisma.order.findUniqueOrThrow({ where: { id } })).status;
 const sheet = async (u: User, query = "") => (await as(u).get(`/api/day-sheets${query}`)).body;
 const ask = (orderId: number) =>

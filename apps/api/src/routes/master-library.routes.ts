@@ -15,6 +15,7 @@ import {
   masterTemplate,
   mergeEntries,
   previewMasterImport,
+  reassignMedia,
   rejectNameRequest,
   updateMasterEntry,
 } from "../controllers/master-library.controller";
@@ -54,6 +55,7 @@ router.post("/import", requireSuperAdmin, rawUpload(5 * 1024 * 1024, "5 MB"), ap
 router.get("/:kind(clients|media|locations)", listEntries);
 router.post("/:kind(clients|media|locations)", requireSuperAdmin, createMasterEntry);
 router.patch("/:kind(clients|media|locations)/:id", requireSuperAdmin, updateMasterEntry);
+router.post("/media/:id/reassign", requireSuperAdmin, reassignMedia);
 router.delete("/media/:id", requireSuperAdmin, deleteMediaEntry);
 
 export default router;

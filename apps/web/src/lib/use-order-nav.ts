@@ -60,7 +60,7 @@ export function destinationFor(role: UserRole, link: string): string {
     if ((a === "change" || a === "adjustment" || a === "line_remark") && id(b)) return `/admin/change-requests/${a}/${b}`;
     if (a === "name") return `/admin/master-library?tab=requests${focus(b, "&")}`;
     if (a === "payment" && id(b)) return `/admin/payments?open=${b}`;
-    const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums" }[a ?? ""];
+    const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums", low_rate: "low_rates" }[a ?? ""];
     return tab ? `/admin/approvals?tab=${tab}` : "/admin/approvals";
   }
   // A CSM's request waiting for the admin: that request's compare page.
@@ -79,6 +79,7 @@ export function destinationFor(role: UserRole, link: string): string {
     // The client's name may itself hold a "/" once decoded, so take the rest of the link.
     const rest = link.split("/").slice(2).join("/");
     const client = rest ? `&client=${encodeURIComponent(safeDecode(rest))}` : "";
+    if (isAdminView && a === "low") return "/admin/approvals?tab=low_rates";
     if (isAdminView)
       return `/admin/rate-cards?view=${a === "card" ? "current" : a === "changes" ? "changes" : "waiting"}${client}`;
     if (role === "CSM") return `/employee/rate-cards?view=current${client}`;

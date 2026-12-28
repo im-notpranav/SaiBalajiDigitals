@@ -3,7 +3,7 @@ import { clientsByShortName } from "../utils/client-short-names";
 import { billAskBlocker, isCashClient } from "../utils/bill-followup";
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
-import { computeTotals } from "../utils/order-totals";
+import { computeTotals, RATE_HOLD_MESSAGE, ratesWaiting } from "../utils/order-totals";
 import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
@@ -55,6 +55,9 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { takesLinePo } from "../utils/line-po";
 import { hidesMoney, withoutBills, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
+import { lineMoney, perPieceNames, sizeProblem, sizeText } from "../utils/line-money";
+import { lowRateCheck } from "../utils/low-rate";
+import { tellLowRates } from "../services/low-rate";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
@@ -342,6 +345,7 @@ export const getOrders = async (req: Request, res: Response) => {
             height_inches: i.height_inches,
             qty: i.qty,
             total_sft: i.total_sft,
+            per_piece: i.per_piece,
             assignments: i.assignments,
             machine: i.machine,
             parts: i.parts,
@@ -479,6 +483,7 @@ export const getOrder = async (req: Request, res: Response) => {
         height_inches: i.height_inches,
         qty: i.qty,
         total_sft: i.total_sft,
+        per_piece: i.per_piece,
         assignments: i.assignments,
         my_assignment_completed: i.assignments.find((a: any) => a.user_id === me)?.completed ?? false,
         production_completed: i.production_completed,
@@ -668,10 +673,13 @@ export const createOrder = async (req: Request, res: Response) => {
     const leadProblem = leadId ? await leadOrderProblem(leadId, user) : null;
     if (leadProblem) return res.status(leadProblem.status).json({ message: leadProblem.message });
 
+    const byPiece = await perPieceNames();
     // Every line is new here, so Revised is refused; Less Amount cannot exceed its line.
     for (const st of stores) {
       for (const item of st.items as any[]) {
-        const lineAmount = Number((((Number(item.width_inches) * Number(item.height_inches)) / 144) * Number(item.qty) * Number(item.rate)).toFixed(2));
+        const noSize = sizeProblem({ media: item.media, width: item.width_inches, height: item.height_inches }, byPiece(item.media));
+        if (noSize) return res.status(400).json({ message: noSize });
+        const lineAmount = lineMoney({ width: item.width_inches, height: item.height_inches, qty: item.qty, rate: item.rate, per_piece: byPiece(item.media) }).amount;
         const problem = lineRemarkProblem(item, lineAmount, true) ?? (isAdmin ? null : missingReason(item));
         if (problem) return res.status(400).json({ message: problem });
       }
@@ -695,6 +703,8 @@ export const createOrder = async (req: Request, res: Response) => {
     const blockException = await assertNotBlocked(user, clientName);
 
     const linePo = await takesLinePo(clientName);
+    // A CSM's rate below the standard waits for approval; the order is made all the same.
+    const lowRate = await lowRateCheck(user, clientName);
 
     // Items are processed per store; s_no restarts at 1 inside each store.
     const processedByStore = stores.map((store) =>
@@ -704,12 +714,12 @@ export const createOrder = async (req: Request, res: Response) => {
         const q = Number(item.qty);
         const r = Number(item.rate);
 
-        if (w <= 0 || h <= 0 || q <= 0 || r <= 0) {
-          throw new Error("Item dimensions, qty, and rate must be positive numbers.");
+        if (q <= 0 || r <= 0) {
+          throw new Error("Qty and rate must be positive numbers.");
         }
 
-        const total_sft = Number(((w * h) / 144) * q).toFixed(2);
-        const amount = Number(parseFloat(total_sft) * r).toFixed(2);
+        const per_piece = byPiece(item.media);
+        const { total_sft, amount } = lineMoney({ width: w, height: h, qty: q, rate: r, per_piece });
 
         return {
           s_no: index + 1,
@@ -718,9 +728,11 @@ export const createOrder = async (req: Request, res: Response) => {
           width_inches: w,
           height_inches: h,
           qty: q,
-          total_sft: parseFloat(total_sft),
+          total_sft,
           rate: r,
-          amount: parseFloat(amount),
+          amount,
+          per_piece,
+          ...lowRate(item.media, r),
           // Line remarks: employees may PROPOSE (remarks_confirmed=false, billed at the plain amount
           // until an admin approves); an admin setting a remark auto-confirms it.
           ...remarkColumns(item),
@@ -812,6 +824,8 @@ export const createOrder = async (req: Request, res: Response) => {
 
     // The typed rates stand; the rate card learns new ones and files changes for the admin.
     await fileRateCards(order.id, user, undefined, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
+
+    await tellLowRates(order.id, user);
 
     await settleOthers(order.id, user);
     await notifyNewMachineWork(order.id);
@@ -938,6 +952,14 @@ export const updateOrder = async (req: Request, res: Response) => {
       }
     }
 
+    const byPiece = await perPieceNames();
+    const savedLines = new Map(existingOrder.items.map((i) => [i.id, i]));
+    /** A saved line keeps the unit it was made with, unless its line item changes. */
+    const perPieceOf = (it: any): boolean => {
+      const saved = it.id ? savedLines.get(it.id) : undefined;
+      return saved && saved.media === it.media ? saved.per_piece : byPiece(it.media);
+    };
+
     if (items && items.length > 0) {
       const oldItemsById = new Map(existingOrder.items.map((i: any) => [i.id, i]));
       const incomingIds = new Set(items.filter((i: any) => i.id).map((i: any) => i.id));
@@ -998,7 +1020,9 @@ export const updateOrder = async (req: Request, res: Response) => {
         if (newItem.remarks === "Revised" && !isAdmin) {
           return res.status(403).json({ message: "Only an administrator can revise a line." });
         }
-        const lineAmount = Number((((Number(newItem.width_inches) * Number(newItem.height_inches)) / 144) * Number(newItem.qty) * Number(newItem.rate)).toFixed(2));
+        const noSize = sizeProblem({ media: newItem.media, width: newItem.width_inches, height: newItem.height_inches }, perPieceOf(newItem));
+        if (noSize) return res.status(400).json({ message: noSize });
+        const lineAmount = lineMoney({ width: newItem.width_inches, height: newItem.height_inches, qty: newItem.qty, rate: newItem.rate, per_piece: perPieceOf(newItem) }).amount;
         const problem = lineRemarkProblem(newItem, lineAmount, isNew) ?? (isNew && !isAdmin ? missingReason(newItem) : null);
         if (problem) return res.status(400).json({ message: problem });
       }
@@ -1015,6 +1039,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     }
 
     const linePo = await takesLinePo(existingOrder.client_name);
+    const lowRate = await lowRateCheck(user, existingOrder.client_name, existingOrder.date);
     const changes: any[] = [];
     const logChange = (field: string, oldVal: string, newVal: string) => {
       if (oldVal !== newVal) {
@@ -1035,7 +1060,7 @@ export const updateOrder = async (req: Request, res: Response) => {
           ["Width (in)", "width_inches", Number(oldItem.width_inches).toFixed(2), Number(newItem.width_inches).toFixed(2)],
           ["Height (in)", "height_inches", Number(oldItem.height_inches).toFixed(2), Number(newItem.height_inches).toFixed(2)],
           ["Qty", "qty", Number(oldItem.qty).toFixed(2), Number(newItem.qty).toFixed(2)],
-          ["Rate (per Sq.Ft.)", "rate", Number(oldItem.rate).toFixed(2), Number(newItem.rate).toFixed(2)],
+          ["Rate", "rate", Number(oldItem.rate).toFixed(2), Number(newItem.rate).toFixed(2)],
         ];
         if (linePo && newItem.po_number !== undefined) fields.push(["PO Number", "po_number", oldItem.po_number || "", newItem.po_number || ""]);
         fields.forEach(([label, , oldVal, newVal]) => {
@@ -1078,8 +1103,8 @@ export const updateOrder = async (req: Request, res: Response) => {
           const h = Number(newItem.height_inches);
           const q = Number(newItem.qty);
           const r = Number(newItem.rate);
-          const total_sft = Number(((w * h) / 144) * q).toFixed(2);
-          const amount = Number(parseFloat(total_sft) * r).toFixed(2);
+          const per_piece = perPieceOf(newItem);
+          const { total_sft, amount } = lineMoney({ width: w, height: h, qty: q, rate: r, per_piece });
 
           if (newItem.id && oldItemsById.has(newItem.id)) {
             const oldItem = oldItemsById.get(newItem.id)!;
@@ -1097,13 +1122,18 @@ export const updateOrder = async (req: Request, res: Response) => {
                   remarks_confirmed_by: newItem.remarks ? user.id : null,
                 }
               : {};
+            // An admin who sets another rate on a line has decided its low rate by that.
+            const rateDecided = isAdmin && oldItem.low_rate_state === "PENDING" && Number(oldItem.rate) !== r
+              ? { low_rate_state: "CHANGED" as const, low_rate_decided_by: user.id, low_rate_decided_at: new Date() }
+              : {};
             await tx.orderItem.update({
               where: { id: newItem.id },
               data: {
+                per_piece, ...rateDecided,
                 media: newItem.media, width_inches: w, height_inches: h,
                 // Left out: the line keeps its PO.
                 po_number: linePo && newItem.po_number !== undefined ? newItem.po_number || null : undefined,
-                qty: q, total_sft: parseFloat(total_sft), rate: r, amount: parseFloat(amount),
+                qty: q, total_sft, rate: r, amount,
                 ...remarkColumns(newItem),
                 // Revised keeps what the line came to before its first correction.
                 original_amount: newItem.remarks === "Revised" ? (oldItem.original_amount ?? oldItem.amount) : null,
@@ -1118,8 +1148,8 @@ export const updateOrder = async (req: Request, res: Response) => {
               data: {
                 order_id: id, order_store_id: targetStoreId, s_no: sNo, media: newItem.media,
                 po_number: linePo ? newItem.po_number || null : null,
-                width_inches: w, height_inches: h, qty: q,
-                total_sft: parseFloat(total_sft), rate: r, amount: parseFloat(amount),
+                width_inches: w, height_inches: h, qty: q, per_piece, ...lowRate(newItem.media, r),
+                total_sft, rate: r, amount,
                 // Line remarks: employees propose (unconfirmed, billed at the plain amount); admins auto-confirm.
                 ...remarkColumns(newItem),
                 remarks_set_at: newItem.remarks ? new Date() : null,
@@ -1163,6 +1193,8 @@ export const updateOrder = async (req: Request, res: Response) => {
     const before = new Set(existingOrder.items.map((i) => i.id));
     const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id)).map((i) => i.id);
     if (added.length > 0) await fileRateCards(id, user, added, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
+
+    if (added.length > 0) await tellLowRates(id, user, added);
 
     // New lines, and lines whose media moved them to another machine.
     if (items) await notifyNewMachineWork(id, waitingBefore);
@@ -1849,6 +1881,8 @@ export async function raiseBill(
     throw no(409, { message: `Invoice ${invoice_no} already exists on this order.` });
   }
 
+  if (ratesWaiting(order.stores.flatMap((s) => s.items))) throw no(409, { message: RATE_HOLD_MESSAGE });
+
   // All bills together may not pass the order's billable value.
   const figures = billingFigures(order);
   const room = roomToBill(order);
@@ -1879,6 +1913,10 @@ export async function raiseBill(
     const live = await currentFinance(tx, id);
     if (live.status === "Completed" || live.status === "PaymentReceived" || (live.cash_review_at && !live.cash_reviewed_by))
       throw new FinanceConflict("This order is closed or awaiting cash reconciliation.");
+    // A line added since the check above may have brought a low rate with it.
+    if (await tx.orderItem.count({ where: { order_id: id, low_rate_state: "PENDING" } })) {
+      if (ratesWaiting(await tx.orderItem.findMany({ where: { order_id: id } }))) throw new FinanceConflict(RATE_HOLD_MESSAGE);
+    }
     if (covered.some(c => !live.stores.find(s => s.id === c.id)?.installed_at))
       throw new FinanceConflict("Installation changed. Reload before billing.");
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
@@ -2778,7 +2816,7 @@ async function tellCreatorIfProductionDone(
 }
 
 const itemLabelOf = (i: any) =>
-  `#${i.s_no} — ${i.media} (${Number(i.width_inches)}x${Number(i.height_inches)} in, qty ${Number(i.qty)})`;
+  `#${i.s_no} — ${i.media} (${sizeText(i.width_inches, i.height_inches)}, qty ${Number(i.qty)})`;
 
 /**
  * Gives line items of one order to a machine, or to several at once (owner, 2026-12-22 and 23: work
@@ -3187,7 +3225,7 @@ export const flagOrderItem = async (req: Request, res: Response) => {
       });
     });
 
-    const itemLabel = `#${item.s_no} — ${item.media} (${Number(item.width_inches)}x${Number(item.height_inches)} in, qty ${Number(item.qty)})`;
+    const itemLabel = `#${item.s_no} — ${item.media} (${sizeText(item.width_inches, item.height_inches)}, qty ${Number(item.qty)})`;
 
     if (is_flagged) {
       // Raising a flag notifies the admin — this is the employee's append-only correction channel.

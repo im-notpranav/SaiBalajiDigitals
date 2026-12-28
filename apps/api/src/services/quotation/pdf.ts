@@ -459,7 +459,7 @@ export async function makeQuotationPdf(q: QuoteDoc): Promise<Buffer> {
   let pageTableTop = y;
   headRow();
   q.items.forEach((it, idx) => {
-    const cells = [String(it.s_no), it.store_name, it.area_name, it.description, num(it.width_in), num(it.height_in), num(it.qty), num(it.total_sft), inr(it.rate), inr(it.amount)];
+    const cells = [String(it.s_no), it.store_name, it.area_name, it.description, num(it.width_in) === "0" ? "-" : num(it.width_in), num(it.height_in) === "0" ? "-" : num(it.height_in), num(it.qty), it.total_sft ? num(it.total_sft) : "-", inr(it.rate), inr(it.amount)];
     const h = rowHeight(doc, cells, cols, SIZE);
     if (y + h > PAGE_END) {
       closeTable(pageTableTop);

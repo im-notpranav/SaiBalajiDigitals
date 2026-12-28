@@ -327,7 +327,7 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
       .map((i: any) => {
         const s = stores.find((x) => x.id === i.order_store_id);
         const where = s ? `S${String(s.s_no).padStart(2, "0")} · ` : "";
-        return { id: i.id as number, label: `${where}${i.s_no}. ${i.media} ${i.width_inches}×${i.height_inches} ×${i.qty} — ${inr(Number(i.amount) || 0)}` };
+        return { id: i.id as number, label: `${where}${i.s_no}. ${i.media} ${Number(i.width_inches) ? `${i.width_inches}×${i.height_inches} ` : ""}×${i.qty} — ${inr(Number(i.amount) || 0)}` };
       });
   }, [order]);
   const [itemId, setItemId] = useState(String(lines[0]?.id ?? ""));

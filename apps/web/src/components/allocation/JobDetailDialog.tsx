@@ -1,3 +1,4 @@
+import { Size } from "@/components/common/Size";
 import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
 import { apiFetch } from "@/api/client";
@@ -186,7 +187,7 @@ export function JobDetailDialog({
                             <tr key={i.id} className="border-t">
                               <td className="px-3 py-1.5">{i.media}</td>
                               <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
-                                {i.width_inches} × {i.height_inches}
+                                <Size w={i.width_inches} h={i.height_inches} />
                               </td>
                               <td className="px-3 py-1.5 text-right tabular-nums">{i.qty}</td>
                               <td className="px-3 py-1.5 text-right tabular-nums">{i.total_sft}</td>

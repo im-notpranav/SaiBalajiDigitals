@@ -247,7 +247,7 @@ export function RequestNameDialog({
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [locality, setLocality] = useState<"LOCAL" | "NON_LOCAL" | "">("");
   const [district, setDistrict] = useState("");
-  const [refusal, setRefusal] = useState<{ message: string; existing?: string } | null>(null);
+  const [refusal, setRefusal] = useState<{ message: string; existing?: string; canCompare?: boolean } | null>(null);
   const label = MASTER_KIND_LABELS[kind];
 
   useEffect(() => {
@@ -262,13 +262,14 @@ export function RequestNameDialog({
   }, [open, initialName]);
 
   const send = useMutation({
-    mutationFn: () => {
+    /** `compare`: the client is in the list, and the admin is asked to compare the details. */
+    mutationFn: (compare: boolean) => {
       const extra: Record<string, unknown> = Object.fromEntries(Object.entries(detailsBody(kind, details)).filter(([, v]) => v != null));
       if (kind === "LOCATION") {
         if (locality) extra.locality = locality;
         if (district.trim()) extra.district = district.trim();
       }
-      return requestMasterName({ kind, name: name.trim(), note: note.trim() || undefined, details: extra });
+      return requestMasterName({ kind, name: name.trim(), note: note.trim() || undefined, details: extra, ...(compare ? { compare } : {}) });
     },
     onSuccess: (res) => {
       if (res.status === "sent") {
@@ -276,7 +277,7 @@ export function RequestNameDialog({
         onSent?.(name.trim());
         onOpenChange(false);
       } else {
-        setRefusal({ message: res.message, existing: res.existing });
+        setRefusal({ message: res.message, existing: res.existing, canCompare: res.canCompare });
       }
     },
     onError: (err) => toast.error(apiErrorMessage(err, "Could not send the request. Please try again.")),
@@ -298,7 +299,7 @@ export function RequestNameDialog({
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canSend) send.mutate();
+            if (canSend) send.mutate(false);
           }}
         >
           <div className="grid gap-2">
@@ -363,6 +364,11 @@ export function RequestNameDialog({
                   }}
                 >
                   Use "{refusal.existing}"
+                </Button>
+              )}
+              {refusal.canCompare && (
+                <Button type="button" size="sm" className="shrink-0" disabled={!canSend} title="The admin compares your details with the client's, and changes what is wrong" onClick={() => send.mutate(true)}>
+                  Ask to update its details
                 </Button>
               )}
             </div>

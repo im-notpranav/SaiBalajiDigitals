@@ -1,3 +1,5 @@
+import { useLineRules } from "@/api/rateCards";
+import { Size } from "@/components/common/Size";
 import { useTableTools } from "@/components/common/TableTools";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
@@ -625,7 +627,7 @@ function QuoteLinesMobile({ base, quotation: d }: { base: QuoteBase; quotation: 
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{i.description}</p>
                   <p className="text-xs text-muted-foreground">
-                    <span className="whitespace-nowrap">{num(i.width_in)} × {num(i.height_in)} in</span> × {num(i.qty)} = {num(i.total_sft)}{" "}
+                    <Size w={i.width_in} h={i.height_in} unit="in" /> × {num(i.qty)} = {num(i.total_sft)}{" "}
                     sft @ {inr(i.rate)}
                   </p>
                   {(i.measurement_no || i.order_id) && (
@@ -717,8 +719,8 @@ function MakeOrderDialog({
         store: i.store_name,
         area: i.area_name,
         media: i.description,
-        w: String(i.width_in),
-        h: String(i.height_in),
+        w: i.width_in ? String(i.width_in) : "",
+        h: i.height_in ? String(i.height_in) : "",
         qty: String(i.qty),
         rate: String(i.rate),
       })),
@@ -738,14 +740,14 @@ function MakeOrderDialog({
   });
   const set = (key: number, patch: Partial<OrderRow>) =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const rules = useLineRules();
   const picked = rows.filter((r) => r.on);
   const bad = picked.find(
     (r) =>
       !r.store.trim() ||
       !r.area ||
       !r.media ||
-      numOf(r.w) <= 0 ||
-      numOf(r.h) <= 0 ||
+      (!(rules.perPiece(r.media) && !numOf(r.w) && !numOf(r.h)) && (numOf(r.w) <= 0 || numOf(r.h) <= 0)) ||
       numOf(r.qty) <= 0 ||
       numOf(r.rate) < 0,
   );
@@ -759,7 +761,7 @@ function MakeOrderDialog({
     return [...map.values()];
   }, [picked]);
   const amount = (r: OrderRow) =>
-    lineFigures(numOf(r.w), numOf(r.h), numOf(r.qty), numOf(r.rate)).amount;
+    lineFigures(numOf(r.w), numOf(r.h), numOf(r.qty), numOf(r.rate), rules.perPiece(r.media)).amount;
   const last = rows[rows.length - 1];
 
   const make = useMutation({

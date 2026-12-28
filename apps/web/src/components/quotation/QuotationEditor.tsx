@@ -1,3 +1,4 @@
+import { useLineRules } from "@/api/rateCards";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -172,8 +173,8 @@ function groupInto(
     st.lines.push(
       blankLine({
         description: l.description,
-        width: str(l.width_in),
-        height: str(l.height_in),
+        width: l.width_in ? str(l.width_in) : "",
+        height: l.height_in ? str(l.height_in) : "",
         qty: str(l.qty),
         rate: l.rate != null ? str(l.rate) : "",
         measurement_no: l.measurement_no ?? null,
@@ -435,13 +436,16 @@ export function QuotationEditor({
 
   /* ---------------------------------------------------------------- figures and checks */
 
+  const rules = useLineRules();
   const view = stores.map((s) => {
     const lines = s.lines.map((l) => {
       const w = twoPlaces(l.width);
       const h = twoPlaces(l.height);
       const q = twoPlaces(l.qty);
       const r = twoPlaces(l.rate);
-      const fig = w && h && q && r ? lineFigures(w, h, q, r) : null;
+      const piece = rules.perPiece(l.description);
+      const noSize = piece && !l.width.trim() && !l.height.trim();
+      const fig = (noSize || (w && h)) && q && r ? lineFigures(w ?? 0, h ?? 0, q, r, piece) : null;
       return { ...l, fig, ok: !!(fig && l.description.trim()) };
     });
     return {
@@ -487,8 +491,8 @@ export function QuotationEditor({
           };
         if (!l.fig)
           return {
-            message: `${at}, line ${j + 1}: W, H, Qty and Rate must be more than 0, up to 2 decimals.`,
-            target: `${l.key}:${NUM_FIELDS.find((f) => !twoPlaces(l[f.key]))?.key ?? "width"}`,
+            message: `${at}, line ${j + 1}: ${rules.perPiece(l.description) ? "Qty and Rate must be more than 0. Type both sizes, or leave both empty." : "W, H, Qty and Rate must be more than 0, up to 2 decimals."}`,
+            target: `${l.key}:${NUM_FIELDS.find((f) => !twoPlaces(l[f.key]) && !(rules.perPiece(l.description) && !l[f.key].trim() && (f.key === "width" || f.key === "height") && !l.width.trim() && !l.height.trim()))?.key ?? "width"}`,
             store: s.key,
           };
       }
@@ -1229,7 +1233,8 @@ function PasteDialog({
   onAdd: (lines: PastedLine[]) => void;
 }) {
   const [text, setText] = useState(initial);
-  const out = useMemo(() => parsePastedLines(text), [text]);
+  const rules = useLineRules();
+  const out = useMemo(() => parsePastedLines(text, rules.perPiece), [text, rules]);
   const unknown = [
     ...new Set(out.lines.filter((l) => !known(l.area_name)).map((l) => l.area_name)),
   ];

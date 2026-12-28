@@ -22,6 +22,8 @@ import { adjustmentInclude, adjustmentRow, approveChangeRequest, changeRow, fail
 import { decideOrderAdjustment, setItemLossRemark } from "./orders.controller";
 import { approveNameRequest, listEntries, rejectNameRequest } from "./master-library.controller";
 import { approveCard, rejectCard } from "./rate-cards.controller";
+import { decideLowRates } from "./low-rate.controller";
+import { waitingLowRates } from "../services/low-rate";
 import { downloadAttachment, transition } from "./payment-requests.controller";
 import { approveException, rejectException } from "./order-blocks.controller";
 import { decideClientAccess } from "./client-access.controller";
@@ -35,7 +37,7 @@ import { approveLumpSum, rejectLumpSum } from "./lump-sum.controller";
  * Admin's decision uses, so the same rules, messages and history apply.
  */
 
-const SOURCES = ["change", "adjustment", "line_remark", "name", "rate_card", "payment", "order_block", "client_access", "close_short", "lump_sum"] as const;
+const SOURCES = ["change", "adjustment", "line_remark", "name", "rate_card", "payment", "order_block", "client_access", "close_short", "lump_sum", "low_rate"] as const;
 type Source = (typeof SOURCES)[number];
 
 const person = { select: { id: true, name: true } } as const;
@@ -75,7 +77,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
   };
   const none = Promise.resolve([] as never[]);
 
-  const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps] = await Promise.all([
+  const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps, lowRates] = await Promise.all([
     has("ORDER_CHANGE", "COMBINE_ORDERS", "REOPEN_ORDER", "OTHER_REQUEST")
       ? prisma.changeRequest.findMany({ where: { status: "PENDING" }, include: requestInclude, take: 500 })
       : none,
@@ -100,6 +102,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
       : none,
     has("CLOSE_SHORT") ? prisma.closeRequest.findMany({ where: { status: "Requested" }, include: { order: orderSel, requester: person }, take: 300 }) : none,
     has("LUMP_SUM") ? prisma.lumpSumRequest.findMany({ where: { status: "Requested" }, include: { requester: person, csm: person }, take: 300 }) : none,
+    has("RATE_CARD") ? waitingLowRates() : none,
   ]);
   const holders = holds.length
     ? new Map((await prisma.user.findMany({ where: { id: { in: holds.flatMap((h) => (h.requested_by ? [h.requested_by] : [])) } }, select: { id: true, name: true } })).map((u) => [u.id, u]))
@@ -174,6 +177,23 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     ...lumps.map((l) =>
       row({ source: "lump_sum", id: l.id, kind: "LUMP_SUM", title: l.client_name, order: null, client: l.client_name, requester: l.requester, parties: [l.csm_user_id], created_at: l.created_at, summary: `${l.store_name}, ${l.location}. For ${l.csm.name}.`, reason: l.description, amount: Number(l.amount), data: null }),
     ),
+    ...lowRates.map((o) =>
+      row({
+        source: "low_rate",
+        id: o.order.id,
+        kind: "RATE_CARD",
+        title: o.order.order_no,
+        order: o.order,
+        client: o.order.client_name,
+        requester: o.by[0] ?? null,
+        parties: o.by.map((b) => b.id),
+        created_at: o.since,
+        summary: `${o.lines.length} line${o.lines.length === 1 ? "" : "s"} below the standard rate. The order is made; its bill waits.`,
+        reason: "",
+        amount: null,
+        data: o,
+      }),
+    ),
   ];
   return rows.filter((r) => kinds.includes(r.kind)).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
@@ -211,9 +231,12 @@ export const storedNames = async (req: Request, res: Response) => {
     if (!(await kindsOf(req.user!)).includes(needed)) throw new HttpError(403, "You do not have permission to approve this.");
     const r = await invokeHandler(listEntries, standIn(req.user!), { params: { kind } });
     if (r.status >= 400) return res.status(r.status).json(r.body);
+    // The Operations Head sees every client, so may compare a request with one (2026-12-28).
+    const full = kind === "clients" && req.user!.role === "OPERATIONS_HEAD";
     // Only what tells one name from another: no contacts, rates or settings.
     const entries = (r.body.entries as Record<string, unknown>[]).map((e) => ({
       id: e.id, name: e.name, is_active: e.is_active, code: e.code ?? null, short_name: e.short_name ?? null, district: e.district ?? null, state: e.state ?? null, usage: 0, uses: {},
+      ...(full ? { address: e.address, gstin: e.gstin, contact_person: e.contact_person, contact_number: e.contact_number, email: e.email, csm_name: e.csm_name } : {}),
     }));
     return res.json({ entries });
   } catch (err) {
@@ -277,6 +300,11 @@ async function load(source: Source, id: number): Promise<Waiting | null> {
       const r = await prisma.lumpSumRequest.findUnique({ where: { id } });
       return r && { kind: "LUMP_SUM", waiting: r.status === "Requested", parties: [r.requested_by, r.csm_user_id] };
     }
+    case "low_rate": {
+      const lines = await prisma.orderItem.findMany({ where: { order_id: id, low_rate_state: { not: null } }, select: { low_rate_state: true, low_rate_by: true } });
+      const open = lines.filter((l) => l.low_rate_state === "PENDING");
+      return lines.length ? { kind: "RATE_CARD", waiting: open.length > 0, parties: open.map((l) => l.low_rate_by) } : null;
+    }
   }
 }
 
@@ -304,9 +332,9 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
       };
     case "name": {
       if (!approve) return { handler: rejectNameRequest, params, body: { reason: note } };
-      const { standard_rate, rate_varies, payment_no_limit, note: _note, ...rest } = sent;
+      const { standard_rate, rate_varies, payment_no_limit, per_piece, note: _note, ...rest } = sent;
       // Someone who sees no rates sets none, nor lifts the payment limit.
-      return { handler: approveNameRequest, params, body: money ? { ...rest, standard_rate, rate_varies, payment_no_limit } : rest };
+      return { handler: approveNameRequest, params, body: money ? { ...rest, standard_rate, rate_varies, payment_no_limit, per_piece } : rest };
     }
     case "rate_card":
       return { handler: approve ? approveCard : rejectCard, params: { clientId: String(id) }, body: approve ? { leave_out: sent.leave_out, rates: sent.rates, note } : { note } };
@@ -320,6 +348,8 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
       return plain(approveCloseRequest, rejectCloseRequest);
     case "lump_sum":
       return plain(approveLumpSum, rejectLumpSum);
+    case "low_rate":
+      return { handler: decideLowRates(approve), params, body: approve ? { rates: sent.rates, note } : { note } };
   }
 }
 

@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { RowProblem } from "@/components/uploads/FixThis";
 import { apiClient, apiDownload, apiFetch } from "./client";
 
@@ -93,7 +95,45 @@ export const rejectRateBatch = (batch: string, note: string) =>
 
 /** The standard rate per line item, and the items charged job by job. */
 export const fetchRateStandards = () =>
-  apiFetch<{ items: { media: string; standard: number | null; varies: boolean }[] }>(`${BASE}/standards`);
+  apiFetch<{ items: { media: string; standard: number | null; varies: boolean; per_piece?: boolean }[] }>(`${BASE}/standards`);
+
+/** How each line item is charged: by the piece or the square foot, and its standard rate. */
+export function useLineRules(enabled = true) {
+  const { data } = useQuery({ queryKey: ["rate-standards"], queryFn: fetchRateStandards, staleTime: 5 * 60_000, enabled });
+  return useMemo(() => {
+    const by = new Map((data?.items ?? []).map((i) => [i.media.trim().toLowerCase(), i]));
+    const of = (media: string) => by.get(media.trim().toLowerCase());
+    return {
+      perPiece: (media: string) => !!of(media)?.per_piece,
+      standard: (media: string) => (of(media)?.varies ? null : (of(media)?.standard ?? null)),
+    };
+  }, [data]);
+}
+
+/** An order with rates below the standard, waiting for approval (2026-12-28). */
+export interface LowRateOrder {
+  order: { id: number; order_no: string; client_name: string };
+  by: { id: number; name: string }[];
+  since: string;
+  lines: {
+    id: number;
+    store: string;
+    s_no: number;
+    media: string;
+    width: number;
+    height: number;
+    qty: number;
+    total_sft: number;
+    per_piece: boolean;
+    rate: number;
+    amount: number;
+    standard: number;
+    card: number | null;
+  }[];
+}
+export const fetchLowRates = () => apiFetch<{ orders: LowRateOrder[] }>(`${BASE}/low-rates`);
+export const decideLowRates = (orderId: number, data: { rates: { id: number; rate: number }[]; note?: string | null }) =>
+  apiFetch<{ approved: number; changed: number }>(`${BASE}/low-rates/${orderId}/approve`, { method: "POST", data });
 
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 

@@ -85,7 +85,7 @@ export function FilterPill({
 }
 
 export function ArchivedBadge() {
-  return <Badge variant="secondary" className="font-medium">Archived</Badge>;
+  return <Badge variant="secondary" className="bg-muted font-medium text-muted-foreground">Archived</Badge>;
 }
 
 export function ReviewBadge() {

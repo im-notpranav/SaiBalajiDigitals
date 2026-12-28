@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { fetchMyClients, setClientArchived, type MyClient } from "@/api/myClients";
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
+import { ArchivedBadge } from "@/components/master-library/shared";
 import { ScrollTable } from "@/components/dashboard/DashboardBits";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -37,7 +38,7 @@ const isBusy = (c: MyClient) => c.open_orders > 0 || c.unpaid_bills > 0;
  */
 function MyClients() {
   const qc = useQueryClient();
-  const [view, setView] = useState<"active" | "archived">("active");
+  const [view, setView] = useState<"all" | "active" | "archived">("active");
   const [asking, setAsking] = useState<MyClient | null>(null);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["my-clients"], queryFn: fetchMyClients, refetchOnMount: "always" });
   const move = useMutation({
@@ -50,7 +51,7 @@ function MyClients() {
     onError: (e) => toast.error("Not changed", { description: friendlyError(e) }),
   });
   const all = data?.clients ?? [];
-  const shown = all.filter((c) => c.is_active === (view === "active"));
+  const shown = all.filter((c) => view === "all" || c.is_active === (view === "active"));
   const t = useTableTools(
     shown,
     {
@@ -72,11 +73,12 @@ function MyClients() {
         <ViewTabs
           label="Clients"
           views={[
+            { key: "all", label: "All" },
             { key: "active", label: "Active" },
             { key: "archived", label: "Archived" },
           ]}
           value={view}
-          counts={data ? { active: all.filter((c) => c.is_active).length, archived: all.filter((c) => !c.is_active).length } : undefined}
+          counts={data ? { all: all.length, active: all.filter((c) => c.is_active).length, archived: all.filter((c) => !c.is_active).length } : undefined}
           onChange={setView}
         />
         <div className="min-w-64 flex-1">{t.bar}</div>
@@ -104,14 +106,14 @@ function MyClients() {
                 {t.rows.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                      {t.narrowed ? "No client matches." : view === "active" ? "No client is in your name yet." : "No archived client."}
+                      {t.narrowed ? "No client matches." : view === "archived" ? "No archived client." : "No client is in your name yet."}
                     </td>
                   </tr>
                 )}
                 {t.rows.map((c) => (
                   <tr key={c.id} className="border-b last:border-0">
                     <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">{c.code ?? "—"}</td>
-                    <td className="px-4 py-2.5 font-medium">{c.name}</td>
+                    <td className="px-4 py-2.5 font-medium">{c.name} {view === "all" && !c.is_active && <ArchivedBadge />}</td>
                     <td className="px-4 py-2.5">{c.short_name ?? "—"}</td>
                     <td className="px-4 py-2.5">
                       {c.contact_person ?? "—"}

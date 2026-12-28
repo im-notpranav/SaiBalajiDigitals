@@ -22,8 +22,9 @@ const REMARKS_REQUIRING_TEXT = new Set(["Other", "Revised", "ExtraAmount", "Less
 
 const baseOrderItemSchema = z.object({
   media: z.string().min(1).max(200),
-  width_inches: z.coerce.number().positive(),
-  height_inches: z.coerce.number().positive(),
+  // 0 only for a line item charged by the piece (sizeProblem in utils/line-money.ts).
+  width_inches: z.coerce.number().nonnegative().default(0),
+  height_inches: z.coerce.number().nonnegative().default(0),
   qty: z.coerce.number().positive(),
   rate: z.coerce.number().positive(),
   remarks: itemRemarkEnum.optional().nullable(),
@@ -594,8 +595,9 @@ export const bulkOrderSchema = z
                   .array(
                     z.object({
                       media: z.string().trim().min(1).max(100),
-                      width_inches: z.number().positive(),
-                      height_inches: z.number().positive(),
+                      // 0 only for a line item charged by the piece (sizeProblem in utils/line-money.ts).
+                      width_inches: z.number().nonnegative().default(0),
+                      height_inches: z.number().nonnegative().default(0),
                       qty: z.number().int().positive(),
                       rate: z.number().positive(),
                       /** A line remark from the sheet (D20): the losses, Recce or Other. */

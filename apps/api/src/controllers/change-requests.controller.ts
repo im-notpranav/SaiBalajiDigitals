@@ -10,6 +10,7 @@ import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { loadForReopen, reopenOrder, reopenProblem } from "../utils/order-reopen";
 import { serializeDecimals } from "../utils/serialize";
+import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
 import { hidesMoney } from "../utils/money-visibility";
 import { invokeHandler } from "../utils/invoke-handler";
 import { approveRateChange, rejectRateChange as rejectRateCardChange } from "../utils/rate-card";
@@ -19,15 +20,17 @@ import { addStore, updateOrder, updateOrderDetails, updateStore } from "./orders
 
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const num = (v: unknown) => Number(v);
-const sftOf = (w: number, h: number, q: number) => Number((((w * h) / 144) * q).toFixed(2));
-const amountOf = (w: number, h: number, q: number, r: number) => Number((sftOf(w, h, q) * r).toFixed(2));
+type ByPiece = (name: string) => boolean;
+const amountOf = (l: { width_inches: number; height_inches: number; qty: number; rate: number }, per_piece: boolean) =>
+  lineMoney({ width: l.width_inches, height: l.height_inches, qty: l.qty, rate: l.rate, per_piece }).amount;
 
 const lineShape = z.object({
   id: z.number().int().positive().optional(),
   store_id: z.number().int().positive().optional(),
   media: z.string().trim().min(1).max(200),
-  width_inches: z.coerce.number().positive(),
-  height_inches: z.coerce.number().positive(),
+  // 0 only for a line item charged by the piece (checkLineEdit).
+  width_inches: z.coerce.number().nonnegative().default(0),
+  height_inches: z.coerce.number().nonnegative().default(0),
   qty: z.coerce.number().positive(),
   rate: z.coerce.number().positive(),
 });
@@ -113,7 +116,7 @@ const storeTag = (order: OrderForRequest, id: number) => {
 };
 
 /** Plain-language lines describing an essential edit against the order as it is now. */
-export function describeLineEdit(order: OrderForRequest, p: LineEditPayload): string[] {
+export function describeLineEdit(order: OrderForRequest, p: LineEditPayload, byPiece: ByPiece): string[] {
   const out: string[] = [];
   if (p.client_name && p.client_name !== order.client_name) out.push(`Client: ${order.client_name} → ${p.client_name}`);
   for (const s of p.stores ?? []) {
@@ -133,12 +136,12 @@ export function describeLineEdit(order: OrderForRequest, p: LineEditPayload): st
       }
       if (num(it.qty) !== num(cur.qty)) bits.push(`qty ${num(cur.qty)} → ${it.qty}`);
       if (num(it.rate) !== num(cur.rate)) bits.push(`rate ${money(num(cur.rate))} → ${money(it.rate)}`);
-      const newAmt = amountOf(it.width_inches, it.height_inches, it.qty, it.rate);
+      const newAmt = amountOf(it, it.media === cur.media ? cur.per_piece : byPiece(it.media));
       if (bits.length) out.push(`${storeTag(order, cur.order_store_id)} line ${cur.s_no} (${cur.media}): ${bits.join(", ")} · ${money(num(cur.amount))} → ${money(newAmt)}`);
     } else {
       const storeId = it.store_id ?? order.stores[0]?.id;
       out.push(
-        `New line on ${storeId ? storeTag(order, storeId) : "the order"}: ${it.media} ${it.width_inches}×${it.height_inches} × ${it.qty} @ ${money(it.rate)} = ${money(amountOf(it.width_inches, it.height_inches, it.qty, it.rate))}`,
+        `New line on ${storeId ? storeTag(order, storeId) : "the order"}: ${it.media} ${it.width_inches ? `${it.width_inches}×${it.height_inches} × ` : "qty "}${it.qty} @ ${money(it.rate)} = ${money(amountOf(it, byPiece(it.media)))}`,
       );
     }
   }
@@ -147,7 +150,7 @@ export function describeLineEdit(order: OrderForRequest, p: LineEditPayload): st
     if (cur) out.push(`Remove ${storeTag(order, cur.order_store_id)} line ${cur.s_no} (${cur.media}, ${money(num(cur.amount))})`);
   }
   for (const s of p.new_stores ?? []) {
-    const total = s.items.reduce((sum, i) => sum + amountOf(i.width_inches, i.height_inches, i.qty, i.rate), 0);
+    const total = s.items.reduce((sum, i) => sum + amountOf(i, byPiece(i.media)), 0);
     out.push(`New store: ${s.store_name} (${s.location}) with ${s.items.length} line${s.items.length === 1 ? "" : "s"}, ${money(total)}`);
   }
   return out;
@@ -168,6 +171,12 @@ async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
     if (cur.production_completed) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is already produced and cannot be removed.`);
     const store = order.stores.find((s) => s.id === cur.order_store_id);
     if (store?.invoice_id) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is already invoiced and cannot be removed.`);
+  }
+  const byPiece = await perPieceNames();
+  for (const it of [...(p.items ?? []), ...(p.new_stores ?? []).flatMap((s) => s.items)]) {
+    const cur = "id" in it && it.id ? order.items.find((x) => x.id === it.id) : undefined;
+    const noSize = sizeProblem({ media: it.media, width: it.width_inches, height: it.height_inches }, cur?.media === it.media ? cur.per_piece : byPiece(it.media));
+    if (noSize) throw new HttpError(400, noSize);
   }
   const names = [
     ...(p.client_name && p.client_name !== order.client_name ? [{ kind: "CLIENT" as const, name: p.client_name }] : []),
@@ -211,7 +220,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
 
     if (input.kind === "LINE_EDIT") {
       await checkLineEdit(order, input.payload);
-      const lines = describeLineEdit(order, input.payload);
+      const lines = describeLineEdit(order, input.payload, await perPieceNames());
       if (lines.length === 0) throw new HttpError(400, "Nothing would change.");
       summary = lines.join("\n");
       payload = input.payload;

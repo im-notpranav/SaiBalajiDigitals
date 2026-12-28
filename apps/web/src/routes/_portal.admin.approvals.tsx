@@ -11,6 +11,7 @@ import { BlockExceptions } from "@/components/order-blocks/BlockExceptions";
 import { RequestsTab } from "@/components/master-library/RequestsTab";
 import { LocationReview } from "@/components/approvals/LocationReview";
 import { WaitingCards } from "@/components/rates/WaitingCards";
+import { LowRates } from "@/components/rates/LowRates";
 import { ChatGroupsReview } from "@/components/chat/ChatGroupsReview";
 import { AdminClientAccess } from "@/components/client-access/ClientAccess";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ const KEYS = [
   "change_requests",
   "order_blocks",
   "client_access",
+  "low_rates",
   "rate_cards",
   "names",
   "locations",
@@ -37,7 +39,7 @@ type Key = (typeof KEYS)[number];
 /** The kinds of approval, grouped as the admin thinks of them (change list 2026-12-20 E). */
 const GROUPS: { title: string; keys: Key[] }[] = [
   { title: "Orders", keys: ["change_requests", "order_blocks", "client_access"] },
-  { title: "Rates and names", keys: ["rate_cards", "names", "locations"] },
+  { title: "Rates and names", keys: ["low_rates", "rate_cards", "names", "locations"] },
   { title: "Money", keys: ["close_short", "lump_sums", "payments"] },
   { title: "Chat", keys: ["chat_groups"] },
 ];
@@ -48,6 +50,8 @@ const HELP: Record<Key, string> = {
   order_blocks: "CSMs asking to open one order for a client on hold.",
   client_access:
     "A CSM asking for one order on another CSM's client. That CSM answers; you step in when they are away or have not answered in a day.",
+  low_rates:
+    "Orders with a rate below the standard and below the client's own approved rate. The order is made and work goes on; only its bill waits for you.",
   rate_cards: "A client's first rate card, or a whole new uploaded card. One item per client.",
   names: "New client, line item or location names asked for from order forms.",
   locations: "Locations not yet marked Base City or Out of Base City. Confirm many at once.",
@@ -238,6 +242,7 @@ function ApprovalsPage() {
                 onDone={refresh}
               />
             )}
+            {tab === "low_rates" && <LowRates onDone={refresh} />}
             {tab === "names" && <RequestsTab />}
             {tab === "locations" && <LocationReview onDone={refresh} />}
             {tab === "close_short" && <CloseShortList />}

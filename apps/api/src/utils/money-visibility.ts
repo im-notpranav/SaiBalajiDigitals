@@ -7,7 +7,7 @@
  */
 export const hidesMoney = (role: string | undefined) => role === "OPERATION_MANAGER" || role === "PRODUCTION_MANAGER" || role === "COST_CONTROL_MANAGER" || role === "DESIGNER" || role === "TELECALLER";
 
-const ITEM_MONEY = ["rate", "amount", "adjustment_amount", "original_amount", "rate_requested"] as const;
+const ITEM_MONEY = ["rate", "amount", "adjustment_amount", "original_amount", "rate_requested", "low_rate_asked", "low_rate_standard"] as const;
 const ORDER_MONEY = ["advance_limit","advance_approved_by","cash_review_at","cash_reviewed_by","closeRequests","remarks_other_text","closer","closed_by","closed_at","total_amount", "loss_amount", "adjustment_amount", "billing", "write_off_amount", "order_value"] as const;
 
 /** What the Cost Control Manager still sees of an order's money (owner, 2026-12-24). */

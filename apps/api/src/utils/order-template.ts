@@ -2,6 +2,7 @@ import { shortNames } from "./client-short-names";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { lineMoney } from "./line-money";
 import { itemAdjustment, itemBillable } from "./order-totals";
 import { emptyLookup, missingFrom, spellerOf, type MasterLookup, type MasterName, type RejectedRow } from "./lookups";
 
@@ -64,9 +65,6 @@ const OPTIONAL_COLUMNS: Record<string, string[]> = {
   reason: ["reason", "remark reason"],
 };
 
-/** Mirrors createOrder: SFT to two decimals, and Amount from that rounded SFT. */
-export const sftOf = (w: number, h: number, q: number) => Number((((w * h) / 144) * q).toFixed(2));
-export const amountOf = (sft: number, rate: number) => Number((sft * rate).toFixed(2));
 
 export interface TemplateItem {
   media: string;
@@ -76,6 +74,8 @@ export interface TemplateItem {
   rate: number;
   total_sft: number;
   amount: number;
+  /** Charged by the piece: Qty x Rate, the size optional. */
+  per_piece?: boolean;
   /** A line remark from the sheet's Remark column (D20), as stored: Reprint, Recce, Other ... */
   remarks?: string;
   /** The Reason column, kept for Other. */
@@ -150,6 +150,8 @@ export function parseOrderTemplate(
   masters?: MasterLookup,
   /** A CSM's sheet: every remark needs its Reason, which the admin reads to approve (2026-12-23). */
   reasons = false,
+  /** Whether a line item is charged by the piece, so its size may be left empty. */
+  byPiece: (name: string) => boolean = () => false,
 ): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string; header_row?: number; cols?: Record<string, number> } {
   let rows: unknown[][];
   let firstRowNumber = 1;
@@ -237,8 +239,13 @@ export function parseOrderTemplate(
     // Every wrong cell of the row is named at once, so it is corrected in one go.
     const before = errors.length;
     if (!media) fail("Missing Media.", "media");
-    if (!(w > 0)) fail("Size (W) must be a number above 0.", "width");
-    if (!(h > 0)) fail("Size (H) must be a number above 0.", "height");
+    const spelled = spell("MEDIA", media);
+    const per_piece = byPiece(spelled);
+    // An item charged by the piece may leave both sizes empty.
+    const blank = (k: string) => String(r[at[k]!] ?? "").trim() === "" || number(r[at[k]!]) === 0;
+    const noSize = per_piece && blank("width") && blank("height");
+    if (!noSize && !(w > 0)) fail("Size (W) must be a number above 0.", "width");
+    if (!noSize && !(h > 0)) fail("Size (H) must be a number above 0.", "height");
     if (!(q > 0) || !Number.isInteger(q)) fail("Qty must be a whole number above 0.", "qty");
     if (!(rate > 0)) fail("Rate must be a number above 0.", "rate");
     if (errors.length > before) return;
@@ -271,7 +278,6 @@ export function parseOrderTemplate(
     }
     // Matched case-insensitively, so the keys above still hold for the masters' spelling.
     const place = spell("LOCATION", location);
-    const mediaName = spell("MEDIA", media);
 
     let order = clients.get(clientKey);
     if (!order) {
@@ -289,8 +295,8 @@ export function parseOrderTemplate(
       stores.set(storeKey, store);
       order.stores.push(store);
     }
-    const total_sft = sftOf(w, h, q);
-    store.items.push({ media: mediaName, width_inches: w, height_inches: h, qty: q, rate, total_sft, amount: amountOf(total_sft, rate), ...(remark ?? {}) });
+    const [width, height] = noSize ? [0, 0] : [w, h];
+    store.items.push({ media: spelled, width_inches: width, height_inches: height, qty: q, rate, ...lineMoney({ width, height, qty: q, rate, per_piece }), ...(per_piece ? { per_piece } : {}), ...(remark ?? {}) });
   });
 
   const all = [...clients.entries()];
@@ -315,6 +321,8 @@ export interface TemplateLists {
   clients: string[];
   locations: string[];
   media: string[];
+  /** The line items charged by the piece: their Amount is Qty x Rate. */
+  per_piece?: string[];
 }
 
 const TEMPLATE_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason"];
@@ -365,11 +373,14 @@ export function withListChecks(book: Buffer, sheetPath: string, checks: ListChec
  * in. With `lists`, Client Name, Location, Media and Remark get drop-downs from a hidden Lists sheet.
  */
 export function buildOrderTemplate(lists?: TemplateLists): Buffer {
+  const pieces = lists?.per_piece ?? [];
   const sheet = xlsx.utils.aoa_to_sheet([TEMPLATE_HEADER]);
   for (let r = 2; r <= BLANK_TEMPLATE_ROWS + 1; r++) {
     sheet[`A${r}`] = { t: "str", v: "", f: `IF(B${r}="","",ROW()-1)` };
     sheet[`K${r}`] = { t: "str", v: "", f: `IF(B${r}="","",H${r}*I${r}*J${r}/144)` };
-    sheet[`M${r}`] = { t: "str", v: "", f: `IF(B${r}="","",K${r}*L${r})` };
+    // Column E of the hidden Lists sheet holds the items charged by the piece.
+    const units = pieces.length ? `IF(COUNTIF(Lists!$E$2:$E$${pieces.length + 1},G${r})>0,J${r},K${r})` : `K${r}`;
+    sheet[`M${r}`] = { t: "str", v: "", f: `IF(B${r}="","",${units}*L${r})` };
   }
   sheet["!ref"] = `A1:O${BLANK_TEMPLATE_ROWS + 1}`;
   sheet["!cols"] = TEMPLATE_HEADER.map((h) => ({ wch: Math.max(10, h.length + 3) }));
@@ -380,6 +391,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     ["One row is one item. Fill in Date, Client Name, Location, Store Name, Media, Size (W), Size (H), Qty and Rate."],
     ["Leave S.No, Order No, Total SFT and Amount. The system ignores them, gives the order number, and works out SFT and Amount."],
     ["Total SFT = Width x Height x Qty / 144. Amount = Total SFT x Rate."],
+    ["An item charged by the piece, such as an adaptor or a standee: Amount = Qty x Rate, and both sizes may be left empty."],
     ["Each Client Name becomes one order. The first date on that client's rows is the order date."],
     ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
     ["A name not in the list shows a warning, and you may keep it. The upload then keeps that client's whole order as a draft until the admin approves the name."],
@@ -405,8 +417,8 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
   const checks: ListCheck[] = [];
   if (columns.length) {
     const longest = Math.max(...columns.map((c) => c.names.length));
-    const grid: string[][] = [columns.map((c) => c.title)];
-    for (let i = 0; i < longest; i++) grid.push(columns.map((c) => c.names[i] ?? ""));
+    const grid: string[][] = [[...columns.map((c) => c.title), "Per piece"]];
+    for (let i = 0; i < Math.max(longest, pieces.length); i++) grid.push([...columns.map((c) => c.names[i] ?? ""), pieces[i] ?? ""]);
     xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet(grid), "Lists");
     // Hidden, so nobody types orders into it; the drop-downs still read it.
     wb.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 0 }, { Hidden: 1 }] };

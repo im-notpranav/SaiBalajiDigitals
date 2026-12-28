@@ -1,3 +1,4 @@
+import { Size } from "@/components/common/Size";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -193,7 +194,7 @@ function DraftDialog({ id, orderLink, onClose }: { id: number | null; orderLink:
                             )}
                           </TableCell>
                           <TableCell>{it.media}</TableCell>
-                          <TableCell className="whitespace-nowrap text-right tabular-nums">{it.width_inches} × {it.height_inches}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums"><Size w={it.width_inches} h={it.height_inches} /></TableCell>
                           <TableCell className="text-right tabular-nums">{it.qty}</TableCell>
                           <TableCell className="text-right tabular-nums">{it.rate}</TableCell>
                         </TableRow>

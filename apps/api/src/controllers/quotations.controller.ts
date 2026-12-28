@@ -19,7 +19,8 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { getSetting, setSetting } from "../utils/app-settings";
 import { cardRatesFor } from "../utils/rate-card";
-import { lineMoney, nextQuoteNo, quotableClients, quotationScope, totals } from "../utils/quotation";
+import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
+import { nextQuoteNo, quotableClients, quotationScope, totals } from "../utils/quotation";
 import { measurementNo, recceScope } from "../utils/recce";
 import { makeQuotationPdf } from "../services/quotation/pdf";
 import { linesTemplate, quotationWorkbook, readLines } from "../services/quotation/excel";
@@ -69,6 +70,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
     height_in: Number(i.height_in),
     qty: Number(i.qty),
     total_sft: Number(i.total_sft),
+    per_piece: i.per_piece,
     rate: Number(i.rate),
     amount: Number(i.amount),
     measurement_no: i.measurement_no,
@@ -272,10 +274,10 @@ export async function linesTemplateFile(req: Request, res: Response) {
 }
 
 /** Reads an uploaded sheet of lines for the form; nothing is saved. */
-export function importLines(req: Request, res: Response) {
+export async function importLines(req: Request, res: Response) {
   const buf = req.body;
   if (!buf || !Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "No file received. Upload the .xlsx file.");
-  const out = readLines(buf);
+  const out = readLines(buf, await perPieceNames());
   // With only wrong rows, the page shows them to correct; the file itself being wrong is refused.
   if (!out.lines.length && out.problems.length && !out.errors?.length) return res.status(400).json({ message: out.problems[0], problems: out.problems });
   res.json(out);
@@ -291,8 +293,9 @@ const lineBody = z.object({
   store_name: z.string().trim().min(1, "Every line needs a store name.").max(100),
   area_name: z.string().trim().min(1, "Every line needs an area.").max(100),
   description: z.string().trim().min(1, "Every line needs a description.").max(200),
-  width_in: money("Width"),
-  height_in: money("Height"),
+  // 0 only for a line item charged by the piece (priced).
+  width_in: z.union([z.literal(0), money("Width")]).default(0),
+  height_in: z.union([z.literal(0), money("Height")]).default(0),
   qty: money("Qty"),
   rate: money("Rate"),
   measurement_no: z.string().trim().max(30).nullish(),
@@ -318,7 +321,7 @@ const quoteBody = z.object({
 });
 
 /** The lines with SFT and Amount worked out here, and the quotation's totals. */
-function priced(items: z.infer<typeof lineBody>[]) {
+function priced(items: z.infer<typeof lineBody>[], byPiece: (name: string) => boolean) {
   const lines = items.map((it, i) => ({
     s_no: i + 1,
     store_name: it.store_name,
@@ -330,7 +333,8 @@ function priced(items: z.infer<typeof lineBody>[]) {
     rate: it.rate,
     measurement_no: it.measurement_no ?? null,
     recce_work_id: it.recce_work_id ?? null,
-    ...lineMoney(it.width_in, it.height_in, it.qty, it.rate),
+    per_piece: byPiece(it.description),
+    ...lineMoney({ width: it.width_in, height: it.height_in, qty: it.qty, rate: it.rate, per_piece: byPiece(it.description) }),
   }));
   return { lines, sums: totals(lines.map((l) => l.amount)) };
 }
@@ -380,7 +384,10 @@ export async function createQuotation(req: Request, res: Response) {
     const party = await partyOf(req, b);
     const listed = await withListedAreas(b.items);
     if ("error" in listed) return fail(res, 400, listed.error);
-    const { lines, sums } = priced(listed.items);
+    const byPiece = await perPieceNames();
+    const noSize = listed.items.map((i) => sizeProblem({ media: i.description, width: i.width_in, height: i.height_in }, byPiece(i.description))).find(Boolean);
+    if (noSize) return fail(res, 400, noSize);
+    const { lines, sums } = priced(listed.items, byPiece);
     const q = await prisma.$transaction(async (tx) => {
       if (b.request_id) await workableRequest(tx, b.request_id, req.user!, party.client_id);
       return tx.quotation.create({
@@ -422,7 +429,10 @@ export async function updateQuotation(req: Request, res: Response) {
     const party = await partyOf(req, old.lead_id && !old.client_id ? { lead_id: old.lead_id } : { client_id: b.client_id });
     const listed = await withListedAreas(b.items);
     if ("error" in listed) return fail(res, 400, listed.error);
-    const { lines, sums } = priced(listed.items);
+    const byPiece = await perPieceNames();
+    const noSize = listed.items.map((i) => sizeProblem({ media: i.description, width: i.width_in, height: i.height_in }, byPiece(i.description))).find(Boolean);
+    if (noSize) return fail(res, 400, noSize);
+    const { lines, sums } = priced(listed.items, byPiece);
     const q = await prisma.$transaction(async (tx) => {
       await tx.quotationItem.deleteMany({ where: { quotation_id: id } });
       if (revised && old.lead_id) await markProposal(tx, old.lead_id, "QUOTED", `Quotation ${old.quote_no} Rev ${old.revision + 1} sent`, req.user!.id);

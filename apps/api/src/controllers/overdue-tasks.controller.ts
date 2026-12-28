@@ -1,3 +1,4 @@
+import { sizeText } from "../utils/line-money";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -64,7 +65,7 @@ export const listOverdueTasks = async (_req: Request, res: Response) => {
           lines_no_machine: active
             ? toMake
                 .filter((i) => !isGiven(i))
-                .map((i) => ({ id: i.id, label: `${storeOf.get(i.order_store_id)?.store_name ?? "Store"}, line ${i.s_no}: ${i.media}, ${Number(i.width_inches)} x ${Number(i.height_inches)} in, qty ${Number(i.qty)}` }))
+                .map((i) => ({ id: i.id, label: `${storeOf.get(i.order_store_id)?.store_name ?? "Store"}, line ${i.s_no}: ${i.media}, ${sizeText(i.width_inches, i.height_inches, "")} in, qty ${Number(i.qty)}` }))
             : [],
           open_jobs: o.workJobs.length,
         };

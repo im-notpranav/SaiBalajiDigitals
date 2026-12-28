@@ -50,6 +50,15 @@ export function itemBillable(item: any): number {
   return Math.max(0, round2(amt + itemAdjustment(item)));
 }
 
+/**
+ * True while a billed line's rate below the standard waits for approval: the order's bill is
+ * held till then (owner, 2026-12-28; see low-rate.ts). A line written off holds nothing.
+ */
+export const ratesWaiting = (items: any[] | null | undefined): boolean =>
+  (items ?? []).some((i) => i.low_rate_state === "PENDING" && itemBillable(i) > 0);
+
+export const RATE_HOLD_MESSAGE = "A rate below the standard rate waits for approval on this order. It can be billed once that is decided.";
+
 /** The signed effect of a whole-order adjustment; only Approved rows count. */
 export function orderAdjustmentValue(adj: any): number {
   if (adj?.status !== "Approved") return 0;

@@ -28,12 +28,6 @@ export async function nextQuoteNo(tx: Prisma.TransactionClient = prisma, now = n
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** SFT = W x H / 144 x Qty and Amount = SFT x Rate, both to 2 decimals: the order lines' rule. */
-export function lineMoney(w: number, h: number, qty: number, rate: number) {
-  const total_sft = round2(((w * h) / 144) * qty);
-  return { total_sft, amount: round2(total_sft * rate) };
-}
-
 /** Total of the lines, GST at 18 % on it, and the grand total. */
 export function totals(amounts: number[]) {
   const total = round2(amounts.reduce((a, b) => a + b, 0));

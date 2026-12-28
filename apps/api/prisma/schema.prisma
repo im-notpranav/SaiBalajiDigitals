@@ -286,6 +286,14 @@ model ApprovalPermission {
   @@index([kind])
 }
 
+enum LowRateState {
+  PENDING
+  /// The typed rate stands.
+  APPROVED
+  /// The approver set another rate.
+  CHANGED
+}
+
 enum ClientAccessStatus {
   PENDING
   APPROVED
@@ -549,6 +557,18 @@ model OrderItem {
   /// A CSM typed a rate other than the rate card's: the line is billed at the card rate until an
   /// admin approves this one (a RATE_CHANGE request on the order).
   rate_requested          Decimal?              @db.Decimal(10, 2)
+  /// Charged by the piece: amount is qty x rate, and the size may be 0 (utils/line-money.ts).
+  per_piece               Boolean               @default(false)
+  /// A CSM's rate below the standard rate (owner, 2026-12-28; utils/low-rate.ts). PENDING holds the
+  /// order's bill. Empty on every line that needed no approval.
+  low_rate_state          LowRateState?
+  /// The rate the CSM typed, and the standard rate it was below.
+  low_rate_asked          Decimal?              @db.Decimal(10, 2)
+  low_rate_standard       Decimal?              @db.Decimal(10, 2)
+  low_rate_by             Int?
+  low_rate_at             DateTime?
+  low_rate_decided_by     Int?
+  low_rate_decided_at     DateTime?
   /// The machine the line is made on. Filled from the line item's default machine (several get parts below); the PM may change it.
   machine_id              Int?
   machine                 Machine?              @relation("LineMachine", fields: [machine_id], references: [id], onDelete: SetNull)
@@ -963,6 +983,8 @@ model Media {
   /// Payment requests on an order with this line are never flagged over the order value (recce,
   /// rectification; owner, 2026-12-28).
   payment_no_limit   Boolean     @default(false)
+  /// Charged by the piece (an adaptor, a standee), not by the square foot (owner, 2026-12-28).
+  per_piece          Boolean     @default(false)
   recceWorks         RecceWork[]
 }
 
@@ -1080,6 +1102,8 @@ model MasterNameRequest {
   /// The rest of what the CSM filled in: a client's contact details, a line item's machine,
   /// a location's locality, district and state.
   details       Json?
+  /// CLIENT only: the client it may be the same as, when the CSM asked although one was found.
+  same_as_id    Int?
   created_at    DateTime            @default(now())
 
   @@index([status])
@@ -2558,6 +2582,8 @@ model QuotationItem {
   total_sft      Decimal   @db.Decimal(12, 2)
   rate           Decimal   @db.Decimal(10, 2)
   amount         Decimal   @db.Decimal(12, 2)
+  /// Charged by the piece: amount is qty x rate.
+  per_piece      Boolean   @default(false)
   /// Brought in from a Recce: the measurement's number (RCE260042-01) and row.
   measurement_no String?
   recce_work_id  Int?

@@ -1,4 +1,4 @@
-import { computeTotals } from "./order-totals";
+import { computeTotals, ratesWaiting } from "./order-totals";
 
 /**
  * Bills belong to the order (role review D13, 2026-12-11). Any number of bills may be raised
@@ -124,6 +124,7 @@ export function authorisedRoom(order: Parameters<typeof installedValue>[0] & {
   cash_reviewed_by?: number | null;
 }) {
   if (order.cash_review_at && !order.cash_reviewed_by) return 0;
+  if (ratesWaiting(order.items)) return 0;
   const f = billingFigures(order);
   return Math.min(f.left_to_bill, round2(Math.max(0, installedValue(order) + Number(order.advance_limit ?? 0) - f.billed)));
 }

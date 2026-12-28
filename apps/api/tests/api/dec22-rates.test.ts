@@ -4,7 +4,7 @@ import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
 
 /**
  * Change list 2026-12-22, rate cards: only a rate below the line item's standard waits for the
- * Admin, a rate that varies by job is never on a card, and an HSN code is exactly eight digits.
+ * Admin, a rate that varies by job is never on a card, and an HSN code has eight digits, or six for a service.
  */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
@@ -97,10 +97,11 @@ describe("rates that vary by job", () => {
 });
 
 describe("HSN codes", () => {
-  it("take exactly eight digits, or nothing", async () => {
+  it("take eight digits, six for a service, or nothing", async () => {
     const media = await prisma.media.findUniqueOrThrow({ where: { name: steel } });
     const set = (hsn_code: string | null) => as(owner).patch(`/api/master-library/media/${media.id}`).send({ hsn_code });
-    for (const bad of ["1234567", "123456789", "1234567A"]) expect((await set(bad)).status).toBe(400);
+    for (const bad of ["12345", "1234567", "123456789", "1234567A"]) expect((await set(bad)).status).toBe(400);
+    expect((await set("998898")).body.entry.hsn_code).toBe("998898");
     expect((await set("12345678")).body.entry.hsn_code).toBe("12345678");
     expect((await set("")).body.entry.hsn_code).toBeNull();
     // Other columns are left as they were.

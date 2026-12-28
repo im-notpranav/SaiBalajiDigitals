@@ -1,7 +1,8 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
-import { lineMoney, totals } from "../../src/utils/quotation";
+import { totals } from "../../src/utils/quotation";
+import { lineMoney } from "../../src/utils/line-money";
 
 /**
  * Quotations / estimations (owner, 2026-12-14): a CSM quotes the clients they look after, the
@@ -60,7 +61,7 @@ const binary = (res: NodeJS.ReadableStream, cb: (err: Error | null, body: Buffer
 
 describe("quotation money", () => {
   it("works SFT, amount and 18% GST to 2 decimals", () => {
-    expect(lineMoney(128, 78, 2, 75)).toEqual({ total_sft: 138.67, amount: 10400.25 });
+    expect(lineMoney({ width: 128, height: 78, qty: 2, rate: 75 })).toEqual({ total_sft: 138.67, amount: 10400.25 });
     expect(totals([30000, 10400.25])).toEqual({ total: 40400.25, gst: 7272.05, grand_total: 47672.3 });
   });
 });

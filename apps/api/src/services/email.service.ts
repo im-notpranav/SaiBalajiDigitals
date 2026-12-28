@@ -93,7 +93,7 @@ function itemsTable(items: OrderItemSummary[]): string {
       (i) => `<tr>
         <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#7a7468;text-align:left;">${i.s_no}</td>
         <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;">${i.media}</td>
-        <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;text-align:right;">${i.width} × ${i.height}</td>
+        <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;text-align:right;">${Number(i.width) || Number(i.height) ? `${i.width} × ${i.height}` : "per piece"}</td>
         <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;text-align:right;">${i.qty}</td>
         <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;text-align:right;">${i.sft}</td>
         <td style="padding:6px 10px;border:1px solid #e8e6e0;font-size:12px;color:#1a1713;text-align:right;">₹${i.rate}</td>

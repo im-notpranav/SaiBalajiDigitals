@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { lineMoney, perPieceNames } from "../utils/line-money";
 import { checkMasterNames } from "../utils/lookups";
 import { csmMayOpen } from "../utils/client-owner";
 import { bulkOrderSchema, createOrderSchema } from "../utils/validators";
@@ -24,7 +25,7 @@ const fail = (res: Response, err: unknown, what: string) => {
 const include = { owner: { select: { id: true, name: true } }, order: { select: { id: true, order_no: true } } } satisfies Prisma.UploadDraftInclude;
 type Row = Prisma.UploadDraftGetPayload<{ include: typeof include }>;
 
-const out = ({ payload, original, missing, creating_at, owner_role, ...d }: Row, full = false) => {
+const out = ({ payload, original, missing, creating_at, owner_role, ...d }: Row, byPiece: (name: string) => boolean, full = false) => {
   const p = payload as unknown as DraftPayload;
   const stores = p.source === "rates" ? [] : (p.order.stores as { store_name?: string; location: string; items: any[] }[]);
   const items = stores.flatMap((s) => s.items);
@@ -37,7 +38,7 @@ const out = ({ payload, original, missing, creating_at, owner_role, ...d }: Row,
         : {
             stores: stores.length,
             items: items.length,
-            amount: Math.round(items.reduce((n, i) => n + ((Number(i.width_inches) * Number(i.height_inches)) / 144) * Number(i.qty) * Number(i.rate), 0) * 100) / 100,
+            amount: Math.round(items.reduce((n, i) => n + lineMoney({ width: Number(i.width_inches) || 0, height: Number(i.height_inches) || 0, qty: Number(i.qty), rate: Number(i.rate), per_piece: byPiece(String(i.media ?? "")) }).amount, 0) * 100) / 100,
           },
     ...(full && { stores, rates: p.source === "rates" ? p.rows : undefined }),
   };
@@ -59,12 +60,13 @@ export const listDrafts = async (req: Request, res: Response) => {
   try {
     const done = req.query.view === "done";
     const by = (d: boolean): Prisma.UploadDraftWhereInput => ({ AND: [mine(req), { status: { in: d ? ["CREATED", "CANCELLED"] : ["WAITING", "NEEDS_FIX", "READY"] } }] });
+    const byPiece = await perPieceNames();
     const [rows, open, closed] = await Promise.all([
       prisma.uploadDraft.findMany({ where: by(done), include, orderBy: { updated_at: "desc" }, take: 300 }),
       prisma.uploadDraft.count({ where: by(false) }),
       prisma.uploadDraft.count({ where: by(true) }),
     ]);
-    return res.json({ drafts: rows.map((r) => out(r)), counts: { open, done: closed } });
+    return res.json({ drafts: rows.map((r) => out(r, byPiece)), counts: { open, done: closed } });
   } catch (err) {
     return fail(res, err, "listDrafts");
   }
@@ -73,7 +75,7 @@ export const listDrafts = async (req: Request, res: Response) => {
 /** GET /api/drafts/:id: with its stores and lines, or its rates. */
 export const getDraft = async (req: Request, res: Response) => {
   try {
-    return res.json({ draft: out(await openDraft(req), true) });
+    return res.json({ draft: out(await openDraft(req), await perPieceNames(), true) });
   } catch (err) {
     return fail(res, err, "getDraft");
   }
@@ -114,7 +116,8 @@ export const createDrafts = async (req: Request, res: Response) => {
     const ids: number[] = [];
     for (const payload of payloads) ids.push((await addDraft({ kind: "ORDER", payload, owner_id: user.id, owner_role: user.role, auto_create, file_name })).id);
     const rows = await prisma.uploadDraft.findMany({ where: { id: { in: ids } }, include, orderBy: { id: "asc" } });
-    return res.status(201).json({ drafts: rows.map((r) => out(r)) });
+    const byPiece = await perPieceNames();
+    return res.status(201).json({ drafts: rows.map((r) => out(r, byPiece)) });
   } catch (err) {
     return fail(res, err, "createDrafts");
   }
@@ -147,7 +150,7 @@ export const changeDraft = async (req: Request, res: Response) => {
     });
     if (!count) throw new HttpError(409, "This draft just changed. Open it again.");
     if (replace) await refreshDrafts({ id: d.id });
-    return res.json({ draft: out(await openDraft(req)) });
+    return res.json({ draft: out(await openDraft(req), await perPieceNames()) });
   } catch (err) {
     return fail(res, err, "changeDraft");
   }
@@ -159,7 +162,7 @@ export const createDraftNow = async (req: Request, res: Response) => {
     const d = await openDraft(req);
     const made = await createFromDraft(d.id);
     if (made.status >= 300) return res.status(made.status).json(made.body);
-    return res.status(201).json({ draft: out(await openDraft(req)) });
+    return res.status(201).json({ draft: out(await openDraft(req), await perPieceNames()) });
   } catch (err) {
     return fail(res, err, "createDraftNow");
   }

@@ -1,6 +1,6 @@
 import { uniqueClientId } from "./client-owner";
 import { currentFyStartYear } from "./fy";
-import { computeTotals } from "./order-totals";
+import { computeTotals, ratesWaiting } from "./order-totals";
 import { withRole } from "./roles";
 
 /**
@@ -50,6 +50,8 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
     select: { id: true },
   });
   if (!client) return null;
+  // Raised when the rate is decided, which works the order's status out again.
+  if (ratesWaiting(order.items)) return null;
   const value = computeTotals(order.items, order.adjustments).total_amount;
   if (!(value > 0)) return null;
 

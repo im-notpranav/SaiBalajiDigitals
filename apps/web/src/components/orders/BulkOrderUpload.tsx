@@ -483,8 +483,8 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                               <TableCell>{s.location}</TableCell>
                               <TableCell>{s.store_name}</TableCell>
                               <TableCell>{it.media}</TableCell>
-                              <TableCell className="text-right">{it.width_inches}</TableCell>
-                              <TableCell className="text-right">{it.height_inches}</TableCell>
+                              <TableCell className="text-right">{it.width_inches || "–"}</TableCell>
+                              <TableCell className="text-right">{it.height_inches || "–"}</TableCell>
                               <TableCell className="text-right">{it.qty}</TableCell>
                               <TableCell className="text-right">{it.total_sft.toFixed(2)}</TableCell>
                               <TableCell className="text-right">{it.rate}</TableCell>

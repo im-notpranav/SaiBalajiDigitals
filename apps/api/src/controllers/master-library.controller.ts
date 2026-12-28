@@ -152,7 +152,7 @@ const CLIENT_SELECT = {
   credit_days: true,
   created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true, per_piece: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBDC001, SBDC002, ...: the next free ones after the highest in use. */
@@ -315,7 +315,8 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   if (e.district !== undefined) out.district = e.district;
   if (e.needs_confirmation !== undefined) out.needs_confirmation = e.needs_confirmation;
   if ("standard_rate" in e) {
-    const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean; payment_no_limit: boolean };
+    const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean; payment_no_limit: boolean; per_piece: boolean };
+    out.per_piece = m.per_piece;
     out.hsn_code = m.hsn_code;
     out.standard_rate = m.standard_rate == null ? null : String(m.standard_rate);
     out.rate_varies = m.rate_varies;
@@ -442,6 +443,7 @@ type EntryInput = {
   standard_rate?: number | null;
   rate_varies?: boolean;
   payment_no_limit?: boolean;
+  per_piece?: boolean;
   block_orders?: boolean;
   pending_block_days?: number;
   payment_block_days?: number;
@@ -456,11 +458,12 @@ type EntryInput = {
 } & Partial<Record<(typeof CLIENT_EXTRA)[number], string | null>>;
 
 /** A line item's columns from a body, its machines apart. A rate that varies by job has no standard. */
-const mediaColumns = (d: Pick<EntryInput, "hsn_code" | "standard_rate" | "rate_varies" | "payment_no_limit">) => ({
+const mediaColumns = (d: Pick<EntryInput, "hsn_code" | "standard_rate" | "rate_varies" | "payment_no_limit" | "per_piece">) => ({
   hsn_code: d.hsn_code,
   standard_rate: d.rate_varies ? null : d.standard_rate,
   rate_varies: d.rate_varies,
   payment_no_limit: d.payment_no_limit,
+  per_piece: d.per_piece,
 });
 
 /** Saves a line item's machines when the body names them, and returns the entry as it is now. */
@@ -675,6 +678,41 @@ export const deleteMediaEntry = async (req: Request, res: Response) => {
   }
 };
 
+const reassignSchema = z.object({ to_id: z.number().int().positive() });
+
+/**
+ * POST /api/master-library/media/:id/reassign {to_id} — a wrong line item, corrected (owner,
+ * 2026-12-28): every order line and quotation line that has it takes the right one's name. Rates,
+ * amounts, units, machines and bills stay as they are. The wrong line item is archived.
+ */
+export const reassignMedia = async (req: Request, res: Response) => {
+  try {
+    const id = idOf(req);
+    const parsed = reassignSchema.safeParse(req.body);
+    if (!parsed.success) return badInput(res, parsed.error);
+    const { to_id } = parsed.data;
+    if (to_id === id) throw new HttpError(400, "Pick a different line item.");
+    const user = req.user!;
+    const result = await withAudit(user.id, async (tx) => {
+      const found = await loadEntries(tx, "MEDIA", [id, to_id]);
+      const wrong = found.find((e) => e.id === id);
+      const right = found.find((e) => e.id === to_id);
+      if (!wrong || !right) throw new HttpError(404, "One of these line items is gone. Reload and try again.");
+      if (!right.is_active) throw new HttpError(400, `"${right.name}" is archived. Pick an active line item.`);
+      const items = await rewriteNames(tx, "MEDIA", [lowerKey(wrong.name)], right.name);
+      const quotes = await tx.$executeRaw`
+        UPDATE "QuotationItem" SET "description" = ${right.name} WHERE ${normalised("description")} = ${lowerKey(wrong.name)}`;
+      await tx.media.update({ where: { id }, data: { is_active: false } });
+      await audit(tx, user, "MEDIA", id, "UPDATE", snapshot(wrong), { is_active: false, reassigned_to: { id: to_id, name: right.name }, order_lines: items, quotation_lines: quotes });
+      return { from: wrong.name, to: right.name, items, quotes };
+    });
+    await refreshDrafts();
+    return res.status(200).json(result);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
 // ---------------------------------------------------------------------------
 // Duplicates and merge
 // ---------------------------------------------------------------------------
@@ -832,12 +870,12 @@ export const masterExport = async (_req: Request, res: Response) => {
       prisma.client.findMany({
         select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
-      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, defaultMachine: { select: { name: true } }, machines: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } } } }),
+      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, per_piece: true, defaultMachine: { select: { name: true } }, machines: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } } } }),
       prisma.area.findMany({ select: { name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true } }),
     ]);
     const buffer = buildMasterWorkbook({
       clients: clients.sort(byName),
-      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies })).sort(byName),
+      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies, per_piece: m.per_piece })).sort(byName),
       locations: locations.sort(byName),
     });
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -1020,8 +1058,10 @@ export const createNameRequest = async (req: Request, res: Response) => {
 
     const match = matchOf(await loadEntries(prisma, kind), name);
     // An archived name may be asked for: approving it brings it back.
-    if (match?.is_active) {
-      return res.status(409).json({ message: `"${match.name}" is already in the list. Pick that one.`, existing: match.name });
+    // A client that is there may still be sent with new details, for the admin to compare (2026-12-28).
+    const compare = kind === "CLIENT" && !!match && !!parsed.data.compare;
+    if (match?.is_active && !compare) {
+      return res.status(409).json({ message: `"${match.name}" is already in the list. Pick that one.`, existing: match.name, can_compare: kind === "CLIENT" });
     }
     const pending = await prisma.masterNameRequest.findMany({ where: { kind, status: "PENDING" }, include: requestInclude });
     const asked = pending.find((p) => nameKey(p.name) === nameKey(name));
@@ -1038,6 +1078,7 @@ export const createNameRequest = async (req: Request, res: Response) => {
         name,
         note: note ?? null,
         requested_by: user.id,
+        same_as_id: kind === "CLIENT" ? (match?.id ?? null) : null,
         details: Object.keys(details.data).length ? (details.data as Prisma.InputJsonValue) : Prisma.DbNull,
       },
       include: requestInclude,
@@ -1096,9 +1137,14 @@ export const approveNameRequest = async (req: Request, res: Response) => {
       const name = properName(d.name ?? request.name);
       if (kind === "LOCATION" && name.length > 100) throw new HttpError(400, "A location name can be up to 100 letters.");
 
-      const match = matchOf(await loadEntries(tx, kind), name);
+      const listed = await loadEntries(tx, kind);
+      const same = kind === "CLIENT" && d.same_as_id ? listed.find((e) => e.id === d.same_as_id) : undefined;
+      if (d.same_as_id && !same) throw new HttpError(409, "That client is no longer in the list. Reload and compare again.");
+      const match = same ?? matchOf(listed, name);
       let entry: Entry;
-      if (match) {
+      if (same) {
+        entry = await takeDetails(tx, user, same, request, d);
+      } else if (match) {
         entry = match.is_active ? match : await restore(tx, kind, match.id);
         if (!match.is_active && kind !== "LOCATION") {
           await audit(tx, user, kind, match.id, "UPDATE", { is_active: false }, { is_active: true, via: "name request" });
@@ -1178,6 +1224,45 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     return fail(res, err);
   }
 };
+
+/**
+ * A request for a client that is already in the list (owner, 2026-12-28): the fields the approver
+ * picked replace the client's own, the rest stay. A new name moves its orders with it, as an edit does.
+ */
+async function takeDetails(
+  tx: Db,
+  user: { id: number; username: string },
+  client: Entry,
+  request: { id: number; name: string; details: Prisma.JsonValue },
+  d: z.infer<typeof approveRequestSchema>,
+): Promise<Entry> {
+  const take = new Set(d.take ?? []);
+  const asked = requestDetailsSchema.safeParse(request.details ?? {});
+  // The approver may have corrected a value before taking it.
+  const from: Record<string, unknown> = { ...(asked.success ? asked.data : {}), ...Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)) };
+  const data: Record<string, unknown> = {};
+  for (const k of CLIENT_EXTRA) {
+    if (!take.has(k)) continue;
+    const v = from[k];
+    // An empty answer never wipes what the client has.
+    if (v == null || v === "") continue;
+    data[k] = v;
+  }
+  if (typeof data.csm_name === "string") Object.assign(data, await resolveCsmIds(tx, { csm_name: data.csm_name }));
+  const name = take.has("name") ? properName(d.name ?? request.name) : client.name;
+  const renamed = name !== client.name;
+  if (renamed) assertNameFree(await loadEntries(tx, "CLIENT"), name, client.id);
+  const updated = await tx.client.update({ where: { id: client.id }, data: { ...data, name, is_active: true }, select: CLIENT_SELECT });
+  const moved = renamed ? await rewriteNames(tx, "CLIENT", [lowerKey(client.name)], name) : 0;
+  await audit(tx, user, "CLIENT", client.id, renamed ? "RENAME" : "UPDATE", snapshot(client), {
+    ...snapshot(updated),
+    ...(renamed ? { rows_renamed: moved } : {}),
+    via: "name request",
+    request_id: request.id,
+    taken: [...take],
+  });
+  return updated;
+}
 
 async function restore(tx: Db, kind: MasterKind, id: number): Promise<Entry> {
   if (kind === "CLIENT") {

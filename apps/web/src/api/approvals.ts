@@ -10,7 +10,7 @@ import type { UserRole } from "@/lib/auth-store";
  */
 export type ApprovalSource =
   | "change" | "adjustment" | "line_remark" | "name" | "rate_card"
-  | "payment" | "order_block" | "client_access" | "close_short" | "lump_sum";
+  | "payment" | "order_block" | "client_access" | "close_short" | "lump_sum" | "low_rate";
 
 export interface ApprovalRow {
   source: ApprovalSource;

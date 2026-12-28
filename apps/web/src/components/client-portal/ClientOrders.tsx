@@ -1,3 +1,4 @@
+import { Size } from "@/components/common/Size";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ClipboardList, Search } from "lucide-react";
@@ -166,7 +167,7 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
                     <div className="min-w-0 flex-1">
                       <p className="truncate">{i.media}</p>
                       <p className="text-xs text-muted-foreground">
-                        <span className="whitespace-nowrap">{num(i.width_in)} × {num(i.height_in)} in</span> × {num(i.qty)} ={" "}
+                        <Size w={i.width_in} h={i.height_in} unit="in" /> × {num(i.qty)} ={" "}
                         {num(i.total_sft)} sft{i.po_number ? ` · PO ${i.po_number}` : ""}
                       </p>
                     </div>

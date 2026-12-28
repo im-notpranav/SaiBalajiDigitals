@@ -705,7 +705,7 @@ export const getAdminWaiting = async (_req: Request, res: Response) => {
 /** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
 async function adminWaitingData() {
   const monthStart = istMonthStart();
-  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups] =
+  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups, lowRates] =
     await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
@@ -730,6 +730,8 @@ async function adminWaitingData() {
       },
     }),
     prisma.chatRoom.count({ where: { kind: "GROUP", status: "PENDING" } }),
+    // One per order (2026-12-28), not one per line.
+    prisma.orderItem.groupBy({ by: ["order_id"], where: { low_rate_state: "PENDING" } }),
   ]);
   const rateCards = rateCardClients.length;
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -737,6 +739,7 @@ async function adminWaitingData() {
     waiting: [
       { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
       { key: "rate_cards", label: "Rate cards", count: rateCards, to: "/admin/rate-cards?view=waiting" },
+      { key: "low_rates", label: "Rates below standard", count: lowRates.length, to: "/admin/approvals?tab=low_rates" },
       { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
       { key: "client_access", label: "Client access asks", count: clientAsks, to: "/admin/approvals?tab=client_access" },
       { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },

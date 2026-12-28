@@ -1,3 +1,4 @@
+import { sizeText } from "../utils/line-money";
 /**
  * The work a day sheet lists by itself (owner, 2026-12-25): what was given to the person that day,
  * and what was given earlier and was still not finished on it. Each role has its own kind of work.
@@ -217,7 +218,7 @@ async function operatorRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
     order_no: i.order.order_no,
     client_name: i.order.client_name,
     area: i.orderStore.location,
-    work: `${sNo(i.orderStore.s_no)} ${i.orderStore.store_name}, line ${i.s_no}: ${i.media}, ${Number(i.width_inches)} x ${Number(i.height_inches)} in, qty ${Number(i.qty)}`,
+    work: `${sNo(i.orderStore.s_no)} ${i.orderStore.store_name}, line ${i.s_no}: ${i.media}, ${sizeText(i.width_inches, i.height_inches)}, qty ${Number(i.qty)}`,
     status,
     done_at: done,
   });

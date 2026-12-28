@@ -17,7 +17,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { downloadOrderTemplate } from "@/api/orders";
-import { lookupRates } from "@/api/rateCards";
+import { lookupRates, useLineRules } from "@/api/rateCards";
 import { useQuery } from "@tanstack/react-query";
 import { inr } from "@/lib/format";
 import {
@@ -138,8 +138,8 @@ const toLine = (item: any): Line => ({
   originalId: item.id,
   media: item.media,
   po_number: item.po_number ?? "",
-  width_inches: item.width_inches == null ? "" : String(item.width_inches),
-  height_inches: item.height_inches == null ? "" : String(item.height_inches),
+  width_inches: !Number(item.width_inches) ? "" : String(item.width_inches),
+  height_inches: !Number(item.height_inches) ? "" : String(item.height_inches),
   qty: Number(item.qty),
   rate: item.rate == null ? "" : String(item.rate),
   remarks: item.remarks ?? null,
@@ -320,8 +320,20 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues]);
 
   const isAdmin = userRole === "ADMIN";
+  const rules = useLineRules(userRole === "CSM" || isAdmin);
   const getSft = (l: Line) => (numOf(l.width_inches) * numOf(l.height_inches)) / 144;
-  const getLineTotal = (l: Line) => getSft(l) * l.qty * numOf(l.rate);
+  /** Charged by the piece: qty x rate. A saved line keeps its own unit while its item stays. */
+  const isPiece = (l: Line) => {
+    const saved = l.originalId ? savedItems.get(l.originalId) : undefined;
+    return saved && saved.media === l.media ? !!saved.per_piece : rules.perPiece(l.media);
+  };
+  const getLineTotal = (l: Line) => (isPiece(l) ? 1 : getSft(l)) * l.qty * numOf(l.rate);
+  /** A new line's rate below both the standard and the client's approved rate: it waits for approval. */
+  const belowStandard = (l: Line): number | null => {
+    const standard = isAdmin || l.originalId ? null : rules.standard(l.media);
+    const rate = numOf(l.rate);
+    return standard != null && rate > 0 && rate < Math.min(standard, cardFor(l.media) ?? standard) ? standard : null;
+  };
   const isLossLine = (l: Line) => isLossRemark(l.remarks);
   /** The Extra / Less figure in rupees, whichever way the Less Amount was typed. */
   const getAdjustment = (l: Line) => {
@@ -338,16 +350,16 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   const storeTotal = (s: StoreBlock) => s.lines.reduce((sum, l) => sum + getLineTotal(l), 0);
 
   const allLines = useMemo(() => stores.flatMap((s) => s.lines), [stores]);
-  const total = useMemo(() => allLines.reduce((s, l) => s + getLineTotal(l), 0), [allLines]);
+  const total = useMemo(() => allLines.reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules]);
   const totalSft = useMemo(() => allLines.reduce((s, l) => s + (getSft(l) * l.qty), 0), [allLines]);
-  const lossTotal = useMemo(() => allLines.filter(isLossLine).reduce((s, l) => s + getLineTotal(l), 0), [allLines]);
+  const lossTotal = useMemo(() => allLines.filter(isLossLine).reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules]);
   const lossCount = useMemo(() => allLines.filter(isLossLine).length, [allLines]);
   // An admin's remarks are applied on save; an employee's are proposals that keep billing at
   // the plain amount until confirmed.
-  const billable = useMemo(() => allLines.reduce((s, l) => s + getLineBillable(l), 0), [allLines, isAdmin]);
+  const billable = useMemo(() => allLines.reduce((s, l) => s + getLineBillable(l), 0), [allLines, isAdmin, rules]);
   const adjustmentNet = useMemo(
     () => allLines.filter((l) => !isLossLine(l)).reduce((s, l) => s + getLineBillable(l) - getLineTotal(l), 0),
-    [allLines, isAdmin],
+    [allLines, isAdmin, rules],
   );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -484,7 +496,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
         await sheetFix.open(from, (all) => [all.find((s) => s.name.trim().toLowerCase() === "line items") ?? all[0]!]);
       } else if (from) await sheetFix.resume(from);
       if (!from && sheetFix.isEmpty(sheetErrors.headerRow)) return dropSheet();
-      const result = parseOrderSheet(sheetFix.rows());
+      const result = parseOrderSheet(sheetFix.rows(), rules.perPiece);
       if (result.fileError) {
         if (from instanceof File) dropSheet();
         toast.error("Could not take this file", { description: result.fileError });
@@ -559,9 +571,13 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     if (new Set(keys).size !== keys.length) {
       throw new Error("The same store at the same location appears more than once in this order.");
     }
-    if (allLines.some((l) => !l.media.trim() || numOf(l.width_inches) <= 0 || numOf(l.height_inches) <= 0 || l.qty <= 0 || numOf(l.rate) <= 0)) {
-      throw new Error("Every line item needs valid media, dimensions, quantity, and rate.");
+    // An item charged by the piece may leave both sizes empty, never one.
+    const sizeOk = (l: Line) => (numOf(l.width_inches) > 0 && numOf(l.height_inches) > 0) || (isPiece(l) && !numOf(l.width_inches) && !numOf(l.height_inches));
+    if (allLines.some((l) => !l.media.trim() || l.qty <= 0 || numOf(l.rate) <= 0)) {
+      throw new Error("Every line item needs a media, a quantity and a rate.");
     }
+    const noSize = allLines.find((l) => !sizeOk(l));
+    if (noSize) throw new Error(isPiece(noSize) ? `${noSize.media}: type both the width and the height, or leave both empty.` : `${noSize.media} needs its width and height.`);
     for (const l of allLines) {
       if (reasonNeeded(l) && (l.remarks_other_text ?? "").trim().length < 3) {
         throw new Error("Write the reason for every line with a remark.");
@@ -900,7 +916,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           aria-label="Width in inches"
                           title="Width in inches"
                           inputMode="decimal"
-                          placeholder="Width"
+                          placeholder={isPiece(line) ? "W (opt.)" : "Width"}
                           value={line.width_inches}
                           onChange={(e) => update(store.id, line.id, { width_inches: sanitizeDecimal(e.target.value) })}
                           onBlur={() => update(store.id, line.id, { width_inches: normalizeDecimal(line.width_inches) })}
@@ -911,7 +927,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           aria-label="Height in inches"
                           title="Height in inches"
                           inputMode="decimal"
-                          placeholder="Height"
+                          placeholder={isPiece(line) ? "H (opt.)" : "Height"}
                           value={line.height_inches}
                           onChange={(e) => update(store.id, line.id, { height_inches: sanitizeDecimal(e.target.value) })}
                           onBlur={() => update(store.id, line.id, { height_inches: normalizeDecimal(line.height_inches) })}
@@ -932,9 +948,9 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                         <LineInput
                           className="px-1.5 @2xl:px-3"
                           aria-label="Rate in rupees"
-                          title="Rate in rupees per sft"
+                          title={isPiece(line) ? "Rate in rupees per piece" : "Rate in rupees per sft"}
                           inputMode="decimal"
-                          placeholder="Rate ₹"
+                          placeholder={isPiece(line) ? "₹ / piece" : "Rate ₹"}
                           value={line.rate}
                           onChange={(e) => update(store.id, line.id, { rate: sanitizeDecimal(e.target.value) })}
                           onBlur={() => update(store.id, line.id, { rate: normalizeDecimal(line.rate) })}
@@ -994,7 +1010,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                       )}
                       <div className="ml-auto shrink-0 text-right text-xs leading-tight tabular-nums @lg:min-w-[5.5rem]">
                         <p className="text-[11px] text-muted-foreground">
-                          {(getSft(line) * line.qty).toFixed(2)} sft
+                          {isPiece(line) ? `${line.qty || 0} pcs` : `${(getSft(line) * line.qty).toFixed(2)} sft`}
                           {getLineBillable(line) !== lineTotal && <span className="ml-1.5 line-through">{inr(lineTotal)}</span>}
                         </p>
                         <p className="font-semibold">{inr(getLineBillable(line))}</p>
@@ -1003,6 +1019,11 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                   </div>
                 </div>
 
+                {!lineItemsLocked && belowStandard(line) != null && (
+                  <p className="mt-2 rounded-md border border-orange-500/40 bg-orange-500/10 px-2 py-1.5 text-xs text-orange-800 sm:ml-8 dark:text-orange-300">
+                    Below the standard rate of ₹{belowStandard(line)}. The order is made at your rate; its bill waits until the rate is approved.
+                  </p>
+                )}
                 {line.remarks && (showLoss || reasonNeeded(line)) && (
                   <Textarea
                     className="mt-2 min-h-[60px] text-xs sm:ml-8 sm:w-[calc(100%-2rem)]"

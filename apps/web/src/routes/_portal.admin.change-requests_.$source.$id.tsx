@@ -1,3 +1,4 @@
+import { useLineRules } from "@/api/rateCards";
 import { useShortClient } from "@/components/common/ClientName";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -32,6 +33,7 @@ interface Figures {
   qty: number;
   rate: number;
   amount: number;
+  perPiece?: boolean;
 }
 interface DiffLine {
   key: string;
@@ -54,7 +56,7 @@ interface DiffStore {
 
 // Same rounding as the API: square feet to 2 places first, then the amount.
 const sft = (w: number, h: number, q: number) => Number(((w * h * q) / 144).toFixed(2));
-const amountOf = (w: number, h: number, q: number, r: number) => Number((sft(w, h, q) * r).toFixed(2));
+const amountOf = (w: number, h: number, q: number, r: number, perPiece = false) => Number(((perPiece ? q : sft(w, h, q)) * r).toFixed(2));
 const sNoTag = (n: number | null) => (n == null ? "New" : `S${String(n).padStart(2, "0")}`);
 const LOSS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce"]);
 
@@ -64,15 +66,17 @@ const figuresOf = (i: any): Figures => ({
   height: Number(i.height_inches),
   qty: Number(i.qty),
   rate: Number(i.rate),
-  amount: Number(i.amount ?? amountOf(Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.rate))),
+  amount: Number(i.amount ?? amountOf(Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.rate), !!i.per_piece)),
+  perPiece: !!i.per_piece,
 });
-const plainFigures = (i: { media: string; width_inches: number; height_inches: number; qty: number; rate: number }): Figures => ({
+const plainFigures = (i: { media: string; width_inches: number; height_inches: number; qty: number; rate: number }, perPiece: boolean): Figures => ({
+  perPiece,
   media: i.media,
   width: Number(i.width_inches),
   height: Number(i.height_inches),
   qty: Number(i.qty),
   rate: Number(i.rate),
-  amount: amountOf(Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.rate)),
+  amount: amountOf(Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.rate), perPiece),
 });
 
 /** The order's stores and lines as they are now, each line marked "same". */
@@ -92,7 +96,7 @@ function baseStores(order: any): DiffStore[] {
  * Lays the request over the order: which lines change and to what, which are new or removed,
  * and what the order comes to after approval. A decided request shows the order as it is.
  */
-function buildCompare(row: QueueRow, order: any, other: any | null) {
+function buildCompare(row: QueueRow, order: any, other: any | null, perPiece: (media: string) => boolean) {
   const stores = baseStores(order);
   const now = Number(order?.total_amount ?? 0);
   let delta = 0;
@@ -122,13 +126,13 @@ function buildCompare(row: QueueRow, order: any, other: any | null) {
       if (it.id) {
         const l = lineById.get(it.id);
         if (!l || !l.now) continue;
-        l.after = plainFigures(it);
+        l.after = plainFigures(it, it.media === l.now.media ? !!l.now.perPiece : perPiece(it.media));
         l.state = "changed";
         delta += l.after.amount - l.now.amount;
       } else {
         const st = (it.store_id && storeById.get(it.store_id)) || stores[0];
         if (!st) continue;
-        const after = plainFigures(it);
+        const after = plainFigures(it, perPiece(it.media));
         st.lines.push({ key: `n${st.lines.length}-${it.media}`, sNo: null, now: null, after, state: "new" });
         delta += after.amount;
       }
@@ -140,7 +144,7 @@ function buildCompare(row: QueueRow, order: any, other: any | null) {
       delta -= l.now.amount;
     }
     for (const [n, s] of (p.new_stores ?? []).entries()) {
-      const lines = s.items.map((it, k) => ({ key: `ns${n}-${k}`, sNo: null, now: null, after: plainFigures(it), state: "new" as LineState }));
+      const lines = s.items.map((it, k) => ({ key: `ns${n}-${k}`, sNo: null, now: null, after: plainFigures(it, perPiece(it.media)), state: "new" as LineState }));
       delta += lines.reduce((sum, l) => sum + l.after.amount, 0);
       stores.push({ key: `ns${n}`, sNo: null, name: s.store_name, location: s.location, state: "new", lines });
     }
@@ -148,7 +152,7 @@ function buildCompare(row: QueueRow, order: any, other: any | null) {
     for (const it of (row.payload as RateChangePayload).items ?? []) {
       const l = lineById.get(it.id);
       if (!l || !l.now) continue;
-      const after = { ...l.now, rate: it.asked, amount: amountOf(l.now.width, l.now.height, l.now.qty, it.asked) };
+      const after = { ...l.now, rate: it.asked, amount: amountOf(l.now.width, l.now.height, l.now.qty, it.asked, l.now.perPiece) };
       l.after = after;
       l.state = "changed";
       l.note = `Rate card ₹${it.card}, CSM asked ₹${it.asked}`;
@@ -205,7 +209,8 @@ function ComparePage() {
   });
   const order: any = orderQ.data?.order;
   const other: any = otherQ.data?.order ?? null;
-  const model = useMemo(() => (row && order ? buildCompare(row, order, other) : null), [row, order, other]);
+  const rules = useLineRules();
+  const model = useMemo(() => (row && order ? buildCompare(row, order, other, rules.perPiece) : null), [row, order, other, rules]);
 
   if (view.isLoading || (row && orderQ.isLoading)) return <LoadingState />;
   if (view.error || !row) return <ErrorState error={view.error} onRetry={() => view.refetch()} />;
@@ -435,7 +440,7 @@ function StoreTable({ store, onlyChanges }: { store: DiffStore; onlyChanges: boo
                 const base = (l.now ?? l.after)!;
                 // Only a saved line that changes shows old beside new; a new line is all new.
                 const next = <K extends keyof Figures>(k: K) => (l.now && l.after && l.after[k] !== l.now[k] ? l.after[k] : undefined);
-                const size = (f: Figures) => `${f.width} × ${f.height}`;
+                const size = (f: Figures) => (f.width || f.height ? `${f.width} × ${f.height}` : "Per piece");
                 const nextSize = l.now && l.after && size(l.after) !== size(l.now) ? size(l.after) : undefined;
                 return (
                   <tr key={l.key} className={cn("border-b border-l-4 last:border-b-0", ROW_TONE[l.state], ROW_MARK[l.state])}>

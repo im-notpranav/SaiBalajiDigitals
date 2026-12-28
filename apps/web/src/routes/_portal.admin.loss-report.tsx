@@ -1,3 +1,4 @@
+import { Size } from "@/components/common/Size";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { createFileRoute } from "@tanstack/react-router";
@@ -124,7 +125,7 @@ function LossReportPage() {
                       </TableCell>
                       <TableCell>
                         {item.media}
-                        <div className="text-xs text-muted-foreground mt-0.5"><span className="whitespace-nowrap">{item.width_inches} × {item.height_inches}</span> • {item.qty} qty</div>
+                        <div className="text-xs text-muted-foreground mt-0.5"><Size w={item.width_inches} h={item.height_inches} /> • {item.qty} qty</div>
                       </TableCell>
                       <TableCell>
                         <span className="text-amber-600 dark:text-amber-500 font-medium">{remarkLabel(item.remarks)}</span>

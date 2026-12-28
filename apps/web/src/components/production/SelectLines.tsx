@@ -1,3 +1,4 @@
+import { Size } from "@/components/common/Size";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, Download, Loader2, Printer } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -318,7 +319,7 @@ export function SelectLines() {
                               <span className="min-w-0 flex-1">
                                 <span className="font-medium">{l.media}</span>
                                 <span className="block text-xs tabular-nums text-muted-foreground">
-                                  {l.width} × {l.height} in · Qty {l.qty} · {l.sft.toFixed(2)} sft{l.machine && ` · ${l.machine}`}
+                                  <Size w={l.width} h={l.height} unit="in" /> · Qty {l.qty} · {l.sft.toFixed(2)} sft{l.machine && ` · ${l.machine}`}
                                 </span>
                               </span>
                               {l.flagged && <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">On hold</span>}

@@ -1,5 +1,6 @@
 import * as xlsx from "xlsx";
 import { MAX_MACHINES_PER_LINE } from "./line-machines";
+import { HSN_PATTERN } from "./validators-master";
 import {
   CODE_PATTERN,
   LOCALITY_SHEET_LABELS,
@@ -28,7 +29,7 @@ export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDI
 
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
   CLIENT: ["Name", "Code", "Short Name", "Address", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
-  MEDIA: ["Name", "Default Machine", "HSN Code", "Standard Rate", "Rate Varies", "Active"],
+  MEDIA: ["Name", "Default Machine", "HSN Code", "Standard Rate", "Rate Varies", "Unit", "Active"],
   LOCATION: ["Name", "Base City / Out of Base City", "District", "State", "Active"],
 };
 
@@ -58,6 +59,7 @@ export const EXTRAS: Record<MasterKind, { field: string; label: string; aliases:
     { field: "hsn_code", label: "HSN code", aliases: ["hsn code", "hsn", "hsn no", "hsn/sac", "hsn / sac"], max: 20 },
     { field: "standard_rate", label: "Standard rate", aliases: ["standard rate", "standard rate (₹)", "std rate"], max: 20 },
     { field: "rate_varies", label: "Rate varies", aliases: ["rate varies", "rate varies by job", "varies"], max: 10 },
+    { field: "per_piece", label: "Unit", aliases: ["unit", "charged by", "rate unit"], max: 20 },
   ],
   LOCATION: [{ field: "state", label: "State", aliases: ["state", "state name"], max: 60 }],
 };
@@ -185,7 +187,8 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
 
     const entry: SheetRow = { row: rowNo, name };
 
-    if (at.code !== -1 && cell(at.code)) {
+    // An old OLD-SBD number reads as blank: the client keeps its SBDC number, or gets the next one.
+    if (at.code !== -1 && cleanCode(cell(at.code))) {
       const code = cleanCode(cell(at.code));
       if (!CODE_PATTERN.test(code)) return fail("Code can only have letters, numbers, - and _ (up to 30).", at.code);
       const other = codes.get(code);
@@ -297,6 +300,7 @@ export type ExtraData = Partial<Record<"short_name" | "address" | "gstin" | "con
   hsn_code?: string | null;
   standard_rate?: number | null;
   rate_varies?: boolean;
+  per_piece?: boolean;
 };
 
 export interface PlannedAdd {
@@ -465,7 +469,7 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
     }
     if (field === "hsn_code") {
       const code = value.replace(/\s+/g, "");
-      if (!/^\d{8}$/.test(code)) return { data, notes, machines, error: `HSN code "${value}" must be exactly 8 digits.` };
+      if (!HSN_PATTERN.test(code)) return { data, notes, machines, error: `HSN code "${value}" must be 8 digits, or 6 for a service (SAC).` };
       data.hsn_code = code;
       notes.push(`HSN ${code}`);
       continue;
@@ -484,12 +488,24 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
       if (varies) notes.push("Rate varies by job");
       continue;
     }
+    if (field === "per_piece") {
+      const unit = value.toLowerCase().replace(/[^a-z]/g, "").replace(/^per/, "");
+      const piece = ["piece", "pieces", "pc", "pcs", "nos", "no", "each", "unit"].includes(unit);
+      if (!piece && !["sqft", "sft", "squarefoot", "squarefeet", "sqfeet"].includes(unit)) return { data, notes, machines, error: `Unit "${value}" must be Sq ft or Piece.` };
+      data.per_piece = piece;
+      notes.push(piece ? "Per piece" : "Per sq ft");
+      continue;
+    }
     // GSTINs are kept in capitals with no spaces, as the client form saves them.
     (data as Record<string, string>)[field] = field === "gstin" ? value.replace(/\s+/g, "").toUpperCase() : value;
     if (kind === "CLIENT" && field === "csm_name") notes.push(`CSM ${value}`);
     if (kind === "LOCATION" && field === "state") notes.push(value);
   }
-  if (data.rate_varies && data.standard_rate != null) return { data, notes, machines, error: "A rate that varies by job has no standard rate. Clear one of the two." };
+  // A rate that varies by job has no standard: the sheet's figure is a placeholder (owner's sheet, 2026-12-28).
+  if (data.rate_varies && data.standard_rate != null) {
+    delete data.standard_rate;
+    notes.push("standard rate not used");
+  }
   return { data, notes, machines, error: null as string | null };
 }
 
@@ -510,7 +526,7 @@ export interface WorkbookData {
     email?: string | null;
     csm_name?: string | null;
   }[];
-  media: { name: string; is_active: boolean; machine?: string | null; hsn_code?: string | null; standard_rate?: number | null; rate_varies?: boolean }[];
+  media: { name: string; is_active: boolean; machine?: string | null; hsn_code?: string | null; standard_rate?: number | null; rate_varies?: boolean; per_piece?: boolean }[];
   locations: { name: string; locality: Locality; district: string | null; state?: string | null; needs_confirmation: boolean; is_active: boolean }[];
 }
 
@@ -536,7 +552,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
         c.csm_name ?? "",
         yes(c.is_active),
       ]);
-  const media = template ? [["Example: Star Flex", "Solvent", "39199090", 12.5, "No", "Yes"]] : data.media.map((m) => [m.name, m.machine ?? "", m.hsn_code ?? "", m.standard_rate ?? "", yes(!!m.rate_varies), yes(m.is_active)]);
+  const media = template ? [["Example: Star Flex", "Solvent", "39199090", 12.5, "No", "Sq ft", "Yes"]] : data.media.map((m) => [m.name, m.machine ?? "", m.hsn_code ?? "", m.standard_rate ?? "", yes(!!m.rate_varies), m.per_piece ? "Piece" : "Sq ft", yes(m.is_active)]);
   // A location still waiting for review goes out with the locality blank, so re-importing the
   // export does not confirm the placeholder by accident.
   const locations = template
@@ -550,7 +566,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     xlsx.utils.book_append_sheet(wb, ws, SHEET_NAMES[kind]);
   };
   add("CLIENT", clients, [40, 10, 18, 40, 18, 20, 16, 30, 16, 8]);
-  add("MEDIA", media, [40, 18, 12, 14, 12, 8]);
+  add("MEDIA", media, [40, 18, 12, 14, 12, 8, 8]);
   add("LOCATION", locations, [36, 22, 22, 16, 8]);
 
   const guide = xlsx.utils.aoa_to_sheet([
@@ -561,7 +577,8 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["A blank cell leaves that value as it is. Nothing is ever deleted. Blank rows are skipped."],
     ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBDC number."],
     ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet. For more than one, put a comma between them: CNC, UV Machine."],
-    ["HSN Code (line items): exactly 8 digits, or blank."],
+    ["HSN Code (line items): 8 digits for goods, 6 digits for a service (SAC), or blank."],
+    ["Unit (line items): Sq ft or Piece. By the piece, an amount is Qty x Rate and no size is needed."],
     ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],
     ["Rate Varies (line items): Yes for one charged job by job, such as transportation. It is never kept on a rate card."],
     ["The company's own sheets (OMS Clients Data, OMS Line Items, Locations) are read as they are."],

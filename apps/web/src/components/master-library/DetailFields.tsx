@@ -44,10 +44,12 @@ export interface Details {
   rate_varies: boolean;
   /** Line items, admin only: payment requests on an order with it have no order value limit. */
   payment_no_limit: boolean;
+  /** Line items, admin only: charged by the piece, not by the square foot. */
+  per_piece: boolean;
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, payment_no_limit: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -75,6 +77,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     standard_rate: typeof src?.standard_rate === "number" ? String(src.standard_rate) : "",
     rate_varies: src?.rate_varies === true,
     payment_no_limit: src?.payment_no_limit === true,
+    per_piece: src?.per_piece === true,
     state: s("state"),
   };
 }
@@ -100,12 +103,15 @@ export function detailsBody(
 }
 
 /** What only the admin sets on a line item. */
-export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, payment_no_limit: d.payment_no_limit, standard_rate: d.rate_varies || !d.standard_rate.trim() ? null : Number(d.standard_rate) });
+export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, payment_no_limit: d.payment_no_limit, per_piece: d.per_piece, standard_rate: d.rate_varies || !d.standard_rate.trim() ? null : Number(d.standard_rate) });
+
+/** Eight digits for goods, six for a service (SAC). */
+const hsnOk = (code: string) => /^(\d{6}|\d{8})$/.test(code);
 
 /** What is wrong with a line item's HSN code or standard rate, or null. */
 export const mediaProblem = (d: Details): string | null =>
-  d.hsn_code && d.hsn_code.length !== 8
-    ? "An HSN code is exactly 8 digits."
+  d.hsn_code && !hsnOk(d.hsn_code)
+    ? "An HSN code has 8 digits, or 6 for a service."
     : !d.rate_varies && d.standard_rate.trim() && !(Number(d.standard_rate) > 0)
       ? "The standard rate must be more than zero."
       : null;
@@ -344,14 +350,23 @@ export function DetailFields({
           onChange={(e) => set("hsn_code", e.target.value.replace(/\D/g, "").slice(0, 8))}
           inputMode="numeric"
           maxLength={8}
-          placeholder="8 digits"
+          placeholder="8 digits, or 6 for a service"
           className="font-mono"
-          aria-invalid={value.hsn_code !== "" && value.hsn_code.length !== 8}
+          aria-invalid={value.hsn_code !== "" && !hsnOk(value.hsn_code)}
         />
-        {value.hsn_code !== "" && value.hsn_code.length !== 8 && <p className="text-xs text-destructive">{value.hsn_code.length} of 8 digits.</p>}
+        {value.hsn_code !== "" && !hsnOk(value.hsn_code) && <p className="text-xs text-destructive">{value.hsn_code.length} digits typed. It needs 8, or 6 for a service.</p>}
         {rates && (
           <>
-            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Standard rate (₹ per sft) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Label className="mt-2">Charged by</Label>
+            <Select value={value.per_piece ? "piece" : "sft"} onValueChange={(v) => set("per_piece", v === "piece")}>
+              <SelectTrigger aria-label="Charged by"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="sft">Square foot: size × qty × rate</SelectItem>
+                <SelectItem value="piece">Piece: qty × rate, no size needed</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">New order lines use this. Lines already saved keep their amounts.</p>
+            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Standard rate (₹ per {value.per_piece ? "piece" : "sft"}) <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Input
               id={`${idPrefix}-std`}
               value={value.rate_varies ? "" : value.standard_rate}
@@ -360,7 +375,7 @@ export function DetailFields({
               disabled={value.rate_varies}
               placeholder={value.rate_varies ? "Not used" : "e.g. 12.50"}
             />
-            <p className="text-xs text-muted-foreground">A CSM&rsquo;s rate at or above it goes live by itself. Only a lower one waits for you.</p>
+            <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits.</p>
             <label className="mt-1 flex items-center gap-2 text-sm">
               <Checkbox checked={value.rate_varies} onCheckedChange={(v) => set("rate_varies", v === true)} />
               The rate varies by job, such as transportation

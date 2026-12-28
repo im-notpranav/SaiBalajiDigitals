@@ -55,7 +55,7 @@ const rateCards = (page: string) =>
 const FEATURES: Feature[] = [
   ...on("/admin/master-library", [
     ["Clients", "?tab=clients", "customer company"],
-    ["Media", "?tab=media", "line item material hsn"],
+    ["Media", "?tab=media", "line item material hsn sac standard rate per piece unit correct wrong"],
     ["Locations", "?tab=locations", "area base city store place"],
     ["Name requests", "?tab=requests", "approve"],
     ["Duplicate names", "?tab=duplicates", "merge"],

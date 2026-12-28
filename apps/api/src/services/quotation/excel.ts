@@ -131,7 +131,7 @@ const ALIASES: Record<Field, string[]> = {
 };
 
 /** Reads the uploaded sheet's lines. Rows missing a size or a description are listed as problems. */
-export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: string[]; errors?: RowProblem[] } {
+export function readLines(buf: Buffer, byPiece: (name: string) => boolean = () => false): { lines: UploadedLine[]; problems: string[]; errors?: RowProblem[] } {
   let wb: xlsx.WorkBook;
   try {
     wb = xlsx.read(buf, { type: "buffer" });
@@ -177,8 +177,11 @@ export function readLines(buf: Buffer): { lines: UploadedLine[]; problems: strin
     if (!line.store_name) wrong("store_name", "store name", "Missing Store Name.");
     if (!line.area_name) wrong("area_name", "area", "Missing Area Name.");
     if (!line.description) wrong("description", "description", "Missing Description.");
-    if (!(line.width_in > 0)) wrong("width_in", "width", "Size (W) must be a number above 0.");
-    if (!(line.height_in > 0)) wrong("height_in", "height", "Size (H) must be a number above 0.");
+    // An item charged by the piece may leave both sizes empty.
+    const noSize = !line.width_in && !line.height_in && byPiece(line.description);
+    if (noSize) line.width_in = line.height_in = 0;
+    if (!noSize && !(line.width_in > 0)) wrong("width_in", "width", "Size (W) must be a number above 0.");
+    if (!noSize && !(line.height_in > 0)) wrong("height_in", "height", "Size (H) must be a number above 0.");
     if (!(line.qty > 0)) wrong("qty", "qty", "Qty must be a number above 0.");
     if (line.rate !== null && !(line.rate > 0)) wrong("rate", "rate", "Rate must be a number above 0, or empty.");
     if (bad.length) problems.push(`Row ${line.row}: check the ${bad.join(", ")}.`);

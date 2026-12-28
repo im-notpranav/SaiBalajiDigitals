@@ -66,7 +66,9 @@ export interface MasterEntry {
   credit_days?: number;
   /** Media only: the machines new lines of it queue on, the main one first. */
   default_machine_ids?: number[];
-  /** Media only: eight digits, or none. */
+  /** Media only: charged by the piece, not by the square foot. */
+  per_piece?: boolean;
+  /** Media only: eight digits, six for a service, or none. */
   hsn_code?: string | null;
   /** Media only: a client's rate below it needs the admin's approval. */
   standard_rate?: number | null;
@@ -115,7 +117,11 @@ export interface MasterEntryInput {
   standard_rate?: number | null;
   rate_varies?: boolean;
   payment_no_limit?: boolean;
+  per_piece?: boolean;
   state?: string | null;
+  /** Approving a request for a client already in the list: that client, and the details to take. */
+  same_as_id?: number;
+  take?: string[];
 }
 
 export interface NameRequest {
@@ -131,6 +137,8 @@ export interface NameRequest {
   decided_at: string | null;
   reject_reason: string | null;
   final_name: string | null;
+  /** The client already in the list that this request is about: the admin compares the two. */
+  same_as_id?: number | null;
   /** What the asker filled in beside the name: contact, machine, locality, state. */
   details?: Record<string, unknown> | null;
   created_at: string;
@@ -176,6 +184,10 @@ export const updateMasterEntry = (kind: MasterKind, id: number, data: MasterEntr
 
 /** Deletes a line item for good. Refused (409) while anything uses it. */
 export const deleteMediaEntry = (id: number) => apiFetch<{ deleted: string }>(`${BASE}/${KIND_PATH.MEDIA}/${id}`, { method: "DELETE" });
+
+/** Every order with this line item takes the right one; amounts stay, and the wrong one is archived. */
+export const reassignMediaEntry = (id: number, to_id: number) =>
+  apiFetch<{ from: string; to: string; items: number; quotes: number }>(`${BASE}/${KIND_PATH.MEDIA}/${id}/reassign`, { method: "POST", data: { to_id } });
 
 /** Link every client still without a CSM to one, by the CSM name the client sheet gave. */
 export const linkClientCsms = () =>

@@ -177,7 +177,7 @@ CREATE TRIGGER order_item_default_machine
 
 -- 20261230000000_accounts_attendance_drafts
 ALTER TABLE "OrderPayment" ADD CONSTRAINT "OrderPayment_amount_check" CHECK ("amount" <> 0);
-ALTER TABLE "Media" ADD CONSTRAINT "Media_hsn_check" CHECK ("hsn_code" IS NULL OR "hsn_code" ~ '^[0-9]{8}$');
+ALTER TABLE "Media" ADD CONSTRAINT "Media_hsn_check" CHECK ("hsn_code" IS NULL OR "hsn_code" ~ '^([0-9]{6}|[0-9]{8})$');
 ALTER TABLE "Media" ADD CONSTRAINT "Media_standard_rate_check" CHECK ("standard_rate" IS NULL OR "standard_rate" > 0);
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_expense_check" CHECK ("expense_amount" IS NULL OR "expense_amount" >= 0);
 ALTER TABLE "AttendancePhoto" ADD CONSTRAINT "AttendancePhoto_kind_check" CHECK ("kind" IN ('IN', 'OUT'));

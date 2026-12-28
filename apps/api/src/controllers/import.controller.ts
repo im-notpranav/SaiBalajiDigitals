@@ -6,7 +6,10 @@ import { notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
 import { kindOfRemark } from "../utils/approval-kinds";
 import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../utils/order-sequence";
-import { amountOf, buildOrderTemplate, parseOrderTemplate, sftOf } from "../utils/order-template";
+import { buildOrderTemplate, parseOrderTemplate } from "../utils/order-template";
+import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
+import { lowRateCheck } from "../utils/low-rate";
+import { tellLowRates } from "../services/low-rate";
 import { blockedClients } from "../utils/upload-problems";
 import { bulkOrdersSchema } from "../utils/validators";
 import { notifyNewMachineWork } from "../services/machine-notices";
@@ -30,7 +33,7 @@ export const orderTemplate = async (req: Request, res: Response) => {
       user.role === "CSM"
         ? (await prisma.client.findMany({ where: clientsShownTo(user.id), select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
         : [...masters.CLIENT.values()];
-    const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()] };
+    const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()], per_piece: [...masters.MEDIA.values()].filter(await perPieceNames()) };
     res.setHeader("Content-Disposition", "attachment; filename=Bulk_Order_Request.xlsx");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     return res.send(buildOrderTemplate(lists));
@@ -58,7 +61,7 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
-    const parsed = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN");
+    const parsed = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN", await perPieceNames());
     const { errors, rejected, fileError } = parsed;
     if (fileError) return res.status(400).json({ message: fileError });
     const { blocked, blocksAll } = blockedClients(errors);
@@ -131,6 +134,14 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     parsed.data.orders.forEach((o) => spellOrder(o, names.spell));
 
+    const byPiece = await perPieceNames();
+    for (const it of parsed.data.orders.flatMap((o) => o.stores.flatMap((s) => s.items))) {
+      const noSize = sizeProblem({ media: it.media, width: it.width_inches, height: it.height_inches }, byPiece(it.media));
+      if (noSize) return res.status(400).json({ message: noSize });
+    }
+    // A CSM's rates below the standard wait for approval; the orders are made all the same.
+    const lowRates = await Promise.all(parsed.data.orders.map((o) => lowRateCheck(user, o.client_name, o.date)));
+
     // Each order's CSM must own the client, back it up, or the client must be open to all (D8).
     for (const o of parsed.data.orders) {
       const ownerId = isAdmin ? o.csm_user_id! : user.id;
@@ -187,7 +198,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
         await tx.orderItem.createMany({
           data: order.stores.flatMap((row, n) =>
             o.stores[n]!.items.map((it, k) => {
-              const total_sft = sftOf(it.width_inches, it.height_inches, it.qty);
+              const per_piece = byPiece(it.media);
               return {
                 order_id: order.id,
                 order_store_id: row.id,
@@ -197,8 +208,9 @@ export const createBulkOrders = async (req: Request, res: Response) => {
                 height_inches: it.height_inches,
                 qty: it.qty,
                 rate: it.rate,
-                total_sft,
-                amount: amountOf(total_sft, it.rate),
+                per_piece,
+                ...lineMoney({ width: it.width_inches, height: it.height_inches, qty: it.qty, rate: it.rate, per_piece }),
+                ...lowRates[i]!(it.media, it.rate),
                 // A remark from the sheet (D20): the admin's stands; a CSM's waits for the admin.
                 ...(it.remarks
                   ? {
@@ -238,6 +250,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       if (ex) await spendHoldPass(ex, o.id);
       // The sheet's rates stand; the rate card learns new ones and files changes.
       await fileRateCards(o.id, user).catch((err) => console.error("fileRateCards", err));
+      await tellLowRates(o.id, user);
       await settleOthers(o.id, { id: user.id, name: owners.get(user.id) ?? user.username });
       await notifyNewMachineWork(o.id);
       const marked = o.remarks.length;

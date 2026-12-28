@@ -21,6 +21,7 @@ import {
   undoChange,
   updateRateCard,
 } from "../controllers/rate-cards.controller";
+import { decideLowRates, listLowRates } from "../controllers/low-rate.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { cacheResponse } from "../utils/response-cache";
 import { rawUpload } from "../middlewares/raw-upload";
@@ -52,6 +53,10 @@ router.use(authorize("ADMIN"));
 router.get("/count", cacheResponse(30_000, "role"), rateCardCount);
 // One approval per client card; CSMs' later changes are live and can be undone (2026-12-20).
 router.get("/changes", listLiveChanges);
+// Orders made with a rate below the standard (2026-12-28).
+router.get("/low-rates", listLowRates);
+router.post("/low-rates/:id/approve", decideLowRates(true));
+router.post("/low-rates/:id/reject", decideLowRates(false));
 router.post("/clients/:clientId/approve", approveCard);
 router.post("/clients/:clientId/reject", rejectCard);
 router.post("/:id/undo", undoChange);

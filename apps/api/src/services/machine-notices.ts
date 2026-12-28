@@ -1,3 +1,4 @@
+import { sizeText } from "../utils/line-money";
 import { prisma } from "../utils/prisma";
 import { withRole } from "../utils/roles";
 import { isWaitingPart } from "../utils/line-machines";
@@ -75,7 +76,7 @@ export async function notifyNewMachineWork(orderId: number, before: WaitingLines
       const names = mine.map((m) => m.name).join(", ");
       const shown = theirs
         .slice(0, 3)
-        .map((l) => `#${l.s_no} — ${l.media} (${Number(l.width_inches)}x${Number(l.height_inches)} in, qty ${Number(l.qty)})`)
+        .map((l) => `#${l.s_no} — ${l.media} (${sizeText(l.width_inches, l.height_inches)}, qty ${Number(l.qty)})`)
         .join("; ");
       const more = theirs.length > 3 ? ` and ${theirs.length - 3} more` : "";
       return {

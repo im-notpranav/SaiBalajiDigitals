@@ -457,6 +457,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     );
   };
 
+  /** A rate below the standard that still waits: the order goes on, its bill does not (2026-12-28). */
+  const lowRateTag = (item: OrderItem) =>
+    item.low_rate_state === "PENDING" && (
+      <span className="block whitespace-nowrap text-xs font-medium text-orange-600 dark:text-orange-400" title={`Below the standard rate of ₹${item.low_rate_standard}. The order's bill waits until this is approved.`}>
+        Waits for approval
+      </span>
+    );
+
   /**
    * The items, shared by the grouped and flat layouts: a stacked list on phones (nine
    * columns don't fit 375px) and the full table from `md` up. Called, not used as a component:
@@ -487,7 +495,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               <Size w={item.width_inches} h={item.height_inches} unit="in" />
               <span>Qty {item.qty}</span>
               <span>{(item.total_sft || 0).toFixed(2)} sft</span>
-              {hasFinancials && <span>@ ₹{item.rate}</span>}
+              {hasFinancials && <span>@ ₹{item.rate}{item.per_piece && " per piece"}{lowRateTag(item)}</span>}
             </div>
             {showLinePo && <div className="text-xs">PO: {linePoCell(item)}</div>}
             {showProduction && <ProductionCell item={item} />}
@@ -531,7 +539,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 <TableCell className="text-right"><Size w={item.width_inches} h={item.height_inches} /></TableCell>
                 <TableCell className="text-right">{item.qty}</TableCell>
                 <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
-                {hasFinancials && <TableCell className="text-right">{item.rate}</TableCell>}
+                {hasFinancials && <TableCell className="text-right">{item.rate}{item.per_piece && <span className="block text-xs text-muted-foreground">per piece</span>}{lowRateTag(item)}</TableCell>}
                 {hasFinancials && <TableCell className="text-right font-semibold">{amountCell(item)}</TableCell>}
                 {showProduction && (
                   <TableCell>

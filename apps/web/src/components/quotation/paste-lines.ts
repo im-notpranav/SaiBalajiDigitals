@@ -31,7 +31,7 @@ const ok = (n: number | null): n is number =>
 export const looksLikeRows = (text: string) =>
   text.includes("\t") && (text.trim().includes("\n") || text.split("\t").length >= 5);
 
-export function parsePastedLines(text: string): { lines: PastedLine[]; problems: string[] } {
+export function parsePastedLines(text: string, perPiece: (media: string) => boolean = () => false): { lines: PastedLine[]; problems: string[] } {
   const lines: PastedLine[] = [];
   const problems: string[] = [];
   const rows = text.replace(/\r/g, "").split("\n");
@@ -55,7 +55,9 @@ export function parsePastedLines(text: string): { lines: PastedLine[]; problems:
       problems.push(`Row ${row}: store, area and description are needed.`);
       return;
     }
-    if (!ok(w) || !ok(h) || !ok(q)) {
+    // An item charged by the piece may leave both sizes empty.
+    const noSize = !w && !h && !Number.isNaN(w) && !Number.isNaN(h) && perPiece(description);
+    if ((!noSize && (!ok(w) || !ok(h))) || !ok(q)) {
       problems.push(`Row ${row}: W, H and Qty must be more than 0, up to 2 decimals.`);
       return;
     }
@@ -68,8 +70,8 @@ export function parsePastedLines(text: string): { lines: PastedLine[]; problems:
       store_name,
       area_name,
       description,
-      width_in: w,
-      height_in: h,
+      width_in: noSize ? 0 : w!,
+      height_in: noSize ? 0 : h!,
       qty: q,
       rate: r,
     });

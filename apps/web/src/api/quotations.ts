@@ -221,9 +221,9 @@ export const saveQuotationText = (t: QuotationText) =>
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** SFT and amount the way the server works them out, to show while typing. */
-export function lineFigures(w: number, h: number, qty: number, rate: number) {
+export function lineFigures(w: number, h: number, qty: number, rate: number, perPiece = false) {
   const total_sft = r2(((w * h) / 144) * qty);
-  return { total_sft, amount: r2(total_sft * rate) };
+  return { total_sft, amount: r2((perPiece ? qty : total_sft) * rate) };
 }
 
 export function quoteTotals(amounts: number[]) {

@@ -18,7 +18,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, type ApprovalRow, type PaymentData } from "@/api/approvals";
 import type { NameRequest } from "@/api/masterLibrary";
-import type { WaitingCard } from "@/api/rateCards";
+import type { LowRateOrder, WaitingCard } from "@/api/rateCards";
+import { LowRateReview } from "@/components/rates/LowRates";
 import { rowOpen } from "@/hooks/useRowLink";
 import { useAuth, seesAsAdmin } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
@@ -77,6 +78,7 @@ function MyApprovalsPage() {
   const current = open ? data.requests.find((r) => keyOf(r) === open) : undefined;
   const deciding = current && !current.mine ? current : undefined;
   const name = deciding?.source === "name" ? (deciding.data as NameRequest) : null;
+  const low = deciding?.source === "low_rate" ? (deciding.data as LowRateOrder) : null;
   const card = deciding?.source === "rate_card" ? (deciding.data as WaitingCard) : null;
 
   const nameDecider: NameDecider = {
@@ -124,7 +126,7 @@ function MyApprovalsPage() {
                 </div>
                 {!r.mine && (
                   <div data-actions="" className="flex shrink-0 gap-2">
-                    {r.source === "rate_card" ? (
+                    {r.source === "rate_card" || r.source === "low_rate" ? (
                       <Button size="sm" className="flex-1 sm:flex-none" onClick={() => show(r)}>Review rates</Button>
                     ) : (
                       <>
@@ -153,7 +155,18 @@ function MyApprovalsPage() {
           </DialogContent>
         </Dialog>
       )}
-      {deciding && !name && !card && (
+      {low && (
+        <Dialog open onOpenChange={(o) => !o && show(null)}>
+          <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Rates below standard</DialogTitle>
+              <DialogDescription>Keep a typed rate to approve it, or set another. The amount follows the rate.</DialogDescription>
+            </DialogHeader>
+            <LowRateReview order={low} decide={(id, body) => decideApproval("low_rate", id, "approve", body)} onDone={done} />
+          </DialogContent>
+        </Dialog>
+      )}
+      {deciding && !name && !card && !low && (
         <DecideBox key={keyOf(deciding)} row={deciding} rejecting={rejecting} setRejecting={setRejecting} compare={seesAsAdmin(user?.role)} onClose={() => show(null)} onDone={done} />
       )}
     </>

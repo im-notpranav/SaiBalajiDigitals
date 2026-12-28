@@ -76,7 +76,8 @@ interface StoreDraft {
   items: ParsedItem[];
 }
 
-export function parseOrderSheet(cells: Cell[][]): SheetParseResult {
+/** `perPiece`: whether a line item is charged by the piece, so both sizes may be left empty. */
+export function parseOrderSheet(cells: Cell[][], perPiece: (media: string) => boolean = () => false): SheetParseResult {
   const errors: SheetParseResult["errors"] = [];
   const isHead = (v: Cell, keys: string[]) => keys.includes(String(v ?? "").trim());
   const headAt = Math.max(0, cells.slice(0, 10).findIndex((r) => r.some((v) => isHead(v, H.media!) || isHead(v, H.store!))));
@@ -170,8 +171,9 @@ export function parseOrderSheet(cells: Cell[][]): SheetParseResult {
     // in the group are good.
     const before = errors.length;
     if (!media) wrong(rowNum, "Missing Media.", H.media);
-    if (!Number.isFinite(w) || w <= 0) wrong(rowNum, "Width must be a number above 0.", H.width);
-    if (!Number.isFinite(h) || h <= 0) wrong(rowNum, "Height must be a number above 0.", H.height);
+    const noSize = [H.width, H.height].every((k) => ["", "0"].includes(String(cell(row, k)).trim())) && perPiece(media);
+    if (!noSize && (!Number.isFinite(w) || w <= 0)) wrong(rowNum, "Width must be a number above 0.", H.width);
+    if (!noSize && (!Number.isFinite(h) || h <= 0)) wrong(rowNum, "Height must be a number above 0.", H.height);
     if (!Number.isInteger(q) || q <= 0) wrong(rowNum, "Qty must be a whole number above 0.", H.qty);
     if (!Number.isFinite(r) || r <= 0) wrong(rowNum, "Rate must be a number above 0.", H.rate);
     if (errors.length > before) return;
@@ -179,8 +181,8 @@ export function parseOrderSheet(cells: Cell[][]): SheetParseResult {
     draft.items.push({
       row: rowNum,
       media,
-      width_inches: String(w),
-      height_inches: String(h),
+      width_inches: noSize ? "" : String(w),
+      height_inches: noSize ? "" : String(h),
       qty: q,
       rate: String(r),
     });

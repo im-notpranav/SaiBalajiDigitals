@@ -1,3 +1,4 @@
+import { sizeText } from "../utils/line-money";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { serializeDecimals } from "../utils/serialize";
@@ -159,7 +160,7 @@ export const getLossReport = async (req: Request, res: Response) => {
         type: i.remarks,
         order_id: i.order_id,
         order: i.order,
-        description: `${i.media} · ${Number(i.width_inches)}x${Number(i.height_inches)} · ${Number(i.qty)} qty`,
+        description: `${i.media} · ${sizeText(i.width_inches, i.height_inches, "")} · ${Number(i.qty)} qty`,
         reason: i.remarks_other_text,
         original_amount: i.remarks === "Revised" ? i.original_amount : i.amount,
         effect: itemAdjustment(i),

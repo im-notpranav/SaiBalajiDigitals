@@ -3,6 +3,7 @@ import { prisma } from "./prisma";
 import { recomputeOrderStatus } from "./order-derive";
 import { byStandard, noticeCardWaiting, rateGate, waitingCount } from "./rate-card-approval";
 import { clientsOpenTo } from "./client-owner";
+import { lineMoney } from "./line-money";
 
 /**
  * Rate cards: the agreed rate for one client and one line item, from a date. The order form
@@ -278,7 +279,7 @@ export async function approveRateChange(payload: RateChangePayload, admin: Actor
         data: {
           rate,
           rate_requested: null,
-          amount: Number((Number(l.total_sft) * rate).toFixed(2)),
+          amount: lineMoney({ width: Number(l.width_inches), height: Number(l.height_inches), qty: Number(l.qty), rate, per_piece: l.per_piece }).amount,
         },
       });
       orders.add(l.order_id);

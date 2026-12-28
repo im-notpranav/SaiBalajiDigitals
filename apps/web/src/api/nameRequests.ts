@@ -64,17 +64,17 @@ export const searchNames: Record<MasterKind, (search: string) => Promise<PickOpt
 export type NameRequestResult =
   | { status: "sent" }
   /** Already in the list (`existing` is its spelling), or someone has already asked. */
-  | { status: "refused"; message: string; existing?: string };
+  | { status: "refused"; message: string; existing?: string; canCompare?: boolean };
 
 /** POST /master-library/requests. A 409 is an answer, not a failure, so it comes back as one. */
-export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown> }): Promise<NameRequestResult> {
+export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown>; compare?: boolean }): Promise<NameRequestResult> {
   try {
     await apiFetch("/master-library/requests", { method: "POST", data });
     return { status: "sent" };
   } catch (err: any) {
     const res = err?.response;
     if (res?.status === 409) {
-      return { status: "refused", message: res.data?.message || "This name has already been asked for.", existing: res.data?.existing };
+      return { status: "refused", message: res.data?.message || "This name has already been asked for.", existing: res.data?.existing, canCompare: res.data?.can_compare === true };
     }
     throw err;
   }

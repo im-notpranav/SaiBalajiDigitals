@@ -2,7 +2,7 @@ import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Link2, Loader2, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRightLeft, Link2, Loader2, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -32,6 +32,7 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { EntryDialog } from "./EntryDialog";
+import { ReassignDialog } from "./ReassignDialog";
 import { usageText } from "./names";
 import { ArchivedBadge, FilterPill, LocalityBadge, ReviewBadge, SearchBox, SkeletonRows } from "./shared";
 import { useAuth } from "@/lib/auth-store";
@@ -86,7 +87,7 @@ const addedTime = (e: MasterEntry) => (e.created_at ? new Date(e.created_at).get
 export function MasterListTab({ kind }: { kind: MasterKind }) {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
-  const [show, setShow] = useState<"active" | "archived">("active");
+  const [show, setShow] = useState<"all" | "active" | "archived">("active");
   const [reviewOnly, setReviewOnly] = useState(false);
   const [sort, setSort] = useState<SortKey>("az");
   const [csmFilter, setCsmFilter] = useState("all");
@@ -154,7 +155,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     () =>
       all.filter(
         (e) =>
-          (show === "active" ? e.is_active : !e.is_active) &&
+          (show === "all" || e.is_active === (show === "active")) &&
           (!reviewOnly || e.needs_confirmation) &&
           (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)) &&
           // The client's CSM: owner or backup; "open" means no owner at all.
@@ -227,6 +228,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     onSettled: () => qc.invalidateQueries({ queryKey: masterKeys.all }),
   });
 
+  /** A wrong line item whose orders move to the correct one (2026-12-28). */
+  const [reassigning, setReassigning] = useState<MasterEntry | null>(null);
   /** The line item in the delete box, and why the server would not delete it. */
   const [deleting, setDeleting] = useState<MasterEntry | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -262,6 +265,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       <div className="surface-panel mb-3 flex flex-col gap-3 p-3 sm:flex-row sm:items-center">
         <SearchBox value={q} onChange={setQ} placeholder={`Search ${PLURAL[kind]}`} />
         <div className="flex flex-wrap items-center gap-1.5">
+          <FilterPill active={show === "all"} onClick={() => { setShow("all"); setReviewOnly(false); }} count={data ? all.length : undefined}>All</FilterPill>
           <FilterPill active={show === "active"} onClick={() => setShow("active")} count={data ? counts.active : undefined}>Active</FilterPill>
           <FilterPill active={show === "archived"} onClick={() => { setShow("archived"); setReviewOnly(false); }} count={data ? counts.archived : undefined}>
             Archived
@@ -369,8 +373,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                 colSpan={cols}
                 empty={
                   search
-                    ? { icon: SearchX, title: "Nothing matches", description: `No ${show} ${PLURAL[kind]} match "${q.trim()}".` }
-                    : { title: show === "archived" ? "Nothing archived" : reviewOnly ? "All reviewed" : `No ${PLURAL[kind]} yet`, description: show === "active" && !reviewOnly ? "Add one, or import a sheet." : undefined }
+                    ? { icon: SearchX, title: "Nothing matches", description: `No ${show === "all" ? "" : `${show} `}${PLURAL[kind]} match "${q.trim()}".` }
+                    : { title: show === "archived" ? "Nothing archived" : reviewOnly ? "All reviewed" : `No ${PLURAL[kind]} yet`, description: show !== "archived" && !reviewOnly ? "Add one, or import a sheet." : undefined }
                 }
               />
             ) : (
@@ -435,7 +439,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   {isMedia && <TableCell className="hidden font-mono text-xs sm:table-cell">{e.hsn_code || <span className="text-muted-foreground">—</span>}</TableCell>}
                   {isMedia && (
                     <TableCell className="hidden text-right tabular-nums sm:table-cell">
-                      {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? inr(e.standard_rate) : <span className="text-muted-foreground">—</span>}
+                      {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? <>{inr(e.standard_rate)}<span className="text-xs text-muted-foreground"> / {e.per_piece ? "piece" : "sft"}</span></> : <span className="text-muted-foreground">—</span>}
                       {e.payment_no_limit && <div className="text-xs text-muted-foreground">No payment limit</div>}
                     </TableCell>
                   )}
@@ -459,6 +463,11 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       {e.is_active ? <Archive className="h-4 w-4 sm:mr-1.5" /> : <ArchiveRestore className="h-4 w-4 sm:mr-1.5" />}
                       <span className="hidden sm:inline">{e.is_active ? "Archive" : "Restore"}</span>
                     </Button>
+                    {isMedia && (
+                      <Button variant="ghost" size="sm" onClick={() => setReassigning(e)} aria-label={`Move the orders of ${e.name} to the correct line item`} title="Move its orders to the correct line item">
+                        <ArrowRightLeft className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Correct</span>
+                      </Button>
+                    )}
                     {isMedia && (
                       <Button
                         variant="ghost"
@@ -514,6 +523,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReassignDialog entry={reassigning} entries={all} onClose={() => setReassigning(null)} />
 
       <EntryDialog
         kind={kind}

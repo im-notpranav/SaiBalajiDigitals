@@ -79,11 +79,12 @@ export function newClientProblem(d: {
   return null;
 }
 
-/** An HSN code: eight digits, or blank (owner, 2026-12-22). */
-export const HSN_PATTERN = /^\d{8}$/;
+/** An HSN code of eight digits for goods, or an SAC code of six for services; or blank (owner, 2026-12-28). */
+export const HSN_PATTERN = /^(\d{6}|\d{8})$/;
+export const HSN_MESSAGE = "An HSN code has 8 digits, or 6 for a service (SAC).";
 const hsn = z.preprocess(
   (v) => (typeof v === "string" ? v.replace(/\s+/g, "") || null : v),
-  z.string().regex(HSN_PATTERN, "An HSN code is exactly 8 digits.").nullable(),
+  z.string().regex(HSN_PATTERN, HSN_MESSAGE).nullable(),
 );
 const standardRate = z.number().positive("The standard rate must be more than zero.").max(10_000_000).transform((n) => Math.round(n * 100) / 100).nullable();
 
@@ -129,6 +130,8 @@ export const mediaEntrySchema = z.object({
   rate_varies: z.boolean().optional(),
   /** Payment requests on an order with this line are never flagged over the order value. */
   payment_no_limit: z.boolean().optional(),
+  /** Charged by the piece, not by the square foot (2026-12-28). */
+  per_piece: z.boolean().optional(),
 });
 
 export const locationEntrySchema = z.object({
@@ -156,6 +159,8 @@ export const nameRequestSchema = z.object({
   note: z.preprocess((v) => (typeof v === "string" ? v.trim() || null : v), z.string().max(300).nullable()).optional(),
   /** Everything else the CSM fills in for the new name (see requestDetailsSchema). */
   details: z.record(z.string(), z.unknown()).optional(),
+  /** CLIENT: send it although the name is in the list, for the admin to compare the two (2026-12-28). */
+  compare: z.boolean().optional(),
 });
 
 /** What a CSM fills in beside the name: the whole client, line item or location row. */
@@ -170,6 +175,12 @@ export const requestDetailsSchema = z.object({
 });
 
 export const approveRequestSchema = z.object({
+  /**
+   * CLIENT: the request is for this client, already in the list. Of the details asked for, only the
+   * ones named in `take` replace what it has (2026-12-28).
+   */
+  same_as_id: z.number().int().positive().optional(),
+  take: z.array(z.enum(["name", "short_name", "address", "gstin", "contact_person", "contact_number", "email", "csm_name"])).max(8).optional(),
   /** The spelling to add, when the admin corrects the one asked for. */
   name: name(200).optional(),
   code: code.optional(),
@@ -183,6 +194,8 @@ export const approveRequestSchema = z.object({
   standard_rate: standardRate.optional(),
   rate_varies: z.boolean().optional(),
   payment_no_limit: z.boolean().optional(),
+  /** Charged by the piece, not by the square foot (2026-12-28). */
+  per_piece: z.boolean().optional(),
 });
 
 export const rejectRequestSchema = z.object({

@@ -1,0 +1,138 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { formatDistanceToNowStrict } from "date-fns";
+import { Inbox, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { decideLowRates, fetchLowRates, type LowRateOrder } from "@/api/rateCards";
+import { ClientName } from "@/components/common/ClientName";
+import { Size } from "@/components/common/Size";
+import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { friendlyError } from "@/lib/friendly-error";
+import { inr } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+type Line = LowRateOrder["lines"][number];
+type Decide = (orderId: number, body: { rates: { id: number; rate: number }[]; note: string | null }) => Promise<unknown>;
+
+const amountAt = (l: Line, rate: number) => Math.round((l.per_piece ? l.qty : l.total_sft) * rate * 100) / 100;
+
+/** Orders with a rate below the standard, the oldest first (owner, 2026-12-28). */
+export function LowRates({ onDone }: { onDone: () => void }) {
+  const { data, isPending, error, refetch } = useQuery({ queryKey: ["low-rates"], queryFn: fetchLowRates, refetchInterval: 60_000 });
+  if (isPending) return <LoadingState />;
+  if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
+  if (!data.orders.length)
+    return <EmptyState icon={Inbox} title="No low rate waiting" description="An order a CSM makes below the standard rate shows here." />;
+  return (
+    <div className="grid gap-3">
+      {data.orders.map((o) => (
+        <section key={o.order.id} className="surface-panel p-3 sm:p-4">
+          <LowRateReview order={o} decide={decideLowRates} onDone={() => { void refetch(); onDone(); }} link />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** One order's low rates: keep each typed rate, take the standard, or type another. */
+export function LowRateReview({ order: o, decide, onDone, link = false }: { order: LowRateOrder; decide: Decide; onDone: () => void; link?: boolean }) {
+  const [rates, setRates] = useState<Record<number, string>>({});
+  const [note, setNote] = useState("");
+  const typed = (l: Line) => rates[l.id] ?? String(l.rate);
+  const valid = (l: Line) => /^\d+(\.\d{1,2})?$/.test(typed(l).trim()) && Number(typed(l)) > 0;
+  const changed = o.lines.filter((l) => valid(l) && Number(typed(l)) !== l.rate);
+  const setAll = (pick: (l: Line) => number) => setRates(Object.fromEntries(o.lines.map((l) => [l.id, String(pick(l))])));
+  const save = useMutation({
+    mutationFn: () => decide(o.order.id, { rates: o.lines.map((l) => ({ id: l.id, rate: Number(typed(l)) })), note: note.trim() || null }),
+    onSuccess: () => {
+      toast.success(changed.length ? `${o.order.order_no}: rate changed` : `${o.order.order_no}: rate approved`, { description: "The CSM is told. The order can be billed now." });
+      onDone();
+    },
+    onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
+  });
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (o.lines.every(valid) && !save.isPending) save.mutate();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          {link ? (
+            <Link to="/admin/orders/$id" params={{ id: String(o.order.id) }} className="font-mono font-semibold text-primary underline-offset-4 hover:underline">{o.order.order_no}</Link>
+          ) : (
+            <span className="font-mono font-semibold">{o.order.order_no}</span>
+          )}
+          <span className="ml-2"><ClientName name={o.order.client_name} /></span>
+          <p className="text-xs text-muted-foreground">
+            {o.by.map((b) => b.name).join(", ") || "A CSM"} · {formatDistanceToNowStrict(new Date(o.since), { addSuffix: true })}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => setAll((l) => l.standard)}>Use standard rates</Button>
+          {changed.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => setRates({})}>Keep typed rates</Button>}
+        </div>
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Line item</TableHead>
+            <TableHead className="hidden text-right sm:table-cell">Size (in)</TableHead>
+            <TableHead className="hidden text-right sm:table-cell">Qty</TableHead>
+            <TableHead className="text-right">Standard</TableHead>
+            <TableHead className="hidden text-right sm:table-cell">Client&rsquo;s rate</TableHead>
+            <TableHead className="text-right">CSM typed</TableHead>
+            <TableHead className="text-right">Your rate</TableHead>
+            <TableHead className="text-right">Amount</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {o.lines.map((l) => {
+            const rate = valid(l) ? Number(typed(l)) : null;
+            return (
+              <TableRow key={l.id}>
+                <TableCell>
+                  <span className="font-medium">{l.media}</span>
+                  <span className="block text-xs text-muted-foreground">{l.store}, line {l.s_no}</span>
+                  <span className="block text-xs text-muted-foreground sm:hidden"><Size w={l.width} h={l.height} />, qty {l.qty}</span>
+                </TableCell>
+                <TableCell className="hidden text-right sm:table-cell"><Size w={l.width} h={l.height} /></TableCell>
+                <TableCell className="hidden text-right tabular-nums sm:table-cell">{l.qty}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{inr(l.standard)}<span className="text-xs text-muted-foreground"> / {l.per_piece ? "piece" : "sft"}</span></TableCell>
+                <TableCell className="hidden text-right tabular-nums sm:table-cell">{l.card != null ? inr(l.card) : <span className="text-muted-foreground">None</span>}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums text-orange-600 dark:text-orange-400">{inr(l.rate)}</TableCell>
+                <TableCell className="text-right">
+                  <Input
+                    inputMode="decimal"
+                    aria-label={`Your rate for ${l.media}, line ${l.s_no}`}
+                    aria-invalid={rate == null}
+                    value={typed(l)}
+                    onChange={(e) => setRates((r) => ({ ...r, [l.id]: e.target.value.replace(/[^\d.]/g, "") }))}
+                    className="ml-auto h-9 w-24 text-right tabular-nums"
+                  />
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">
+                  {rate == null ? "—" : inr(amountAt(l, rate))}
+                  {rate != null && rate !== l.rate && <span className="block text-xs text-muted-foreground line-through">{inr(l.amount)}</span>}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for the CSM (optional)" aria-label="Note for the CSM" className="flex-1" />
+        <Button type="submit" disabled={save.isPending || !o.lines.every(valid)} className={cn("shrink-0")}>
+          {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          {changed.length ? `Save ${changed.length} changed rate${changed.length === 1 ? "" : "s"}` : `Approve typed rate${o.lines.length === 1 ? "" : "s"}`}
+        </Button>
+      </div>
+    </form>
+  );
+}

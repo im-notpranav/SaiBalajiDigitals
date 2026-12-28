@@ -10,6 +10,7 @@ import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { blockedClients, type RowProblem } from "../utils/upload-problems";
 import { withListChecks } from "../utils/order-template";
+import { settleHeldByCard } from "../services/low-rate";
 import { serializeDecimals } from "../utils/serialize";
 import { todayIST } from "../utils/work-allocation";
 import { cardRatesFor, dayOf, managesCard, mayPriceFrom, rateCardClientWhere } from "../utils/rate-card";
@@ -231,11 +232,11 @@ export const rateCardCount = async (_req: Request, res: Response) => {
 export const listStandards = async (_req: Request, res: Response) => {
   try {
     const media = await prisma.media.findMany({
-      where: { is_active: true, OR: [{ standard_rate: { not: null } }, { rate_varies: true }] },
-      select: { name: true, standard_rate: true, rate_varies: true },
+      where: { is_active: true, OR: [{ standard_rate: { not: null } }, { rate_varies: true }, { per_piece: true }] },
+      select: { name: true, standard_rate: true, rate_varies: true, per_piece: true },
       orderBy: { name: "asc" },
     });
-    return res.json({ items: media.map((m) => ({ media: m.name, standard: m.standard_rate == null ? null : Number(m.standard_rate), varies: m.rate_varies })) });
+    return res.json({ items: media.map((m) => ({ media: m.name, standard: m.standard_rate == null ? null : Number(m.standard_rate), varies: m.rate_varies, per_piece: m.per_piece })) });
   } catch (err) {
     console.error("listStandards", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -1084,6 +1085,8 @@ export const approveCard = async (req: Request, res: Response) => {
       rates: parsed.data.rates,
       note: parsed.data.note,
     });
+    // Lines held for a rate this card now allows need no second approval.
+    await settleHeldByCard(clientId, req.user!).catch((err) => console.error("settleHeldByCard", err));
     return res.json({ approved: r.approved, left_out: r.left_out, changed: r.changed });
   } catch (err) {
     return cardFail(res, err, "approveCard");
