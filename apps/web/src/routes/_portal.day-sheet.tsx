@@ -1,6 +1,7 @@
 import { useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
+import { isTouch } from "@/hooks/useKeyboardNav";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -478,7 +479,8 @@ function EditText({ value, label, editable, max = 2000, onSave, children }: { va
         onChange={(e) => setText(e.target.value)}
         onBlur={() => void save()}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+          // Elsewhere Enter leaves the box (hooks/useKeyboardNav.ts), and leaving it saves.
+          if (e.key === "Enter" && !e.shiftKey && isTouch()) {
             e.preventDefault();
             void save();
           } else if (e.key === "Escape") {

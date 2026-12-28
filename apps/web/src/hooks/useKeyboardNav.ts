@@ -11,8 +11,10 @@ import { useEffect } from "react";
  *   they go to the nearest control that way. Home and End go to the first and last row.
  * - In the menu, Up and Down move along it, Right opens a module or goes to the page, Left folds
  *   the module, and Esc goes back to the page.
- * - Enter presses the focused button (the browser does that). In a one-line box of a dialog with
- *   no form of its own, it presses the dialog's main button, unless that button deletes or rejects.
+ * - Enter presses the focused button (the browser does that). In a box it goes to the next box, and
+ *   after the last one to the button that saves, which the next Enter presses. Shift+Enter starts a
+ *   new line in a box of several lines. A search box keeps its own Enter. On a phone, which has no
+ *   Shift+Enter, Enter still starts a new line in a box of several lines.
  *
  * Fields, menus and pick-lists keep their own arrow keys: this only acts on a key nothing else used.
  */
@@ -130,20 +132,65 @@ export function mainButton(dialog: Element): HTMLButtonElement | null {
 }
 export const isDestructive = (button: Element) => button.classList.contains("bg-destructive");
 
+/** A phone or tablet: its keyboard has no Shift+Enter. */
+export const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
+
+/** Boxes Enter moves on from. A pick-list, a switch and a button use Enter themselves. */
+const ENTER_MOVES = "input:not([type='file'], [type='submit'], [type='button'], [type='reset'], [type='image']), textarea, button[role='checkbox']";
+const ENTER_STOPS = "input:not([disabled], [readonly], [type='file'], [type='hidden']), select:not([disabled]), textarea:not([disabled], [readonly]), button:not([disabled], [role='tab'])";
+/** Buttons Enter passes by on its way to the next box. Tab still stops at them. */
+const PASSED = /^(cancel|close|back|clear|remove|delete|reset|discard|hide|show)\b/i;
+
+const isSearch = (el: Element) =>
+  el.matches("[type='search'], [role='searchbox']") || /^search/i.test(el.getAttribute("placeholder") ?? "") || /^search/i.test(el.getAttribute("aria-label") ?? "");
+
+const isStop = (el: HTMLElement) => {
+  if (!(el instanceof HTMLButtonElement) || el.hasAttribute("role")) return true;
+  if (el.type === "submit" && el.form) return true;
+  const words = el.textContent?.trim();
+  return !!words && !PASSED.test(words);
+};
+
+/** Another answer to the same one-of-many question. */
+const sameChoice = (a: HTMLElement, b: HTMLElement) =>
+  a instanceof HTMLInputElement && b instanceof HTMLInputElement && a.type === "radio" && b.type === "radio" && !!a.name && a.name === b.name;
+
+/** Where Enter goes from `el`: "stay" where the form cannot be saved yet, null where there is nothing. */
+function afterField(el: HTMLElement): HTMLElement | "stay" | null {
+  const next = (box: Element) =>
+    pick(box, ENTER_STOPS).find((to) => el.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING && isStop(to) && !sameChoice(el, to));
+  const form = el.closest("form");
+  if (form) {
+    const to = next(form);
+    if (to) return to;
+    const submits = [...form.elements].filter((b): b is HTMLButtonElement => b instanceof HTMLButtonElement && b.type === "submit" && visible(b));
+    if (submits.length) return submits.find((b) => !b.disabled) ?? "stay";
+  }
+  const dialog = el.closest(DIALOG);
+  if (!dialog) return next(el.closest("main")!) ?? null;
+  const button = mainButton(dialog);
+  return next(dialog) ?? (button?.disabled ? "stay" : button);
+}
+
 function onEnter(e: KeyboardEvent, el: HTMLElement) {
   if (e.repeat) {
-    // Enter still held down from opening a dialog must not also answer it.
-    if (el.matches("button, a[href]")) e.preventDefault();
+    // Enter still held down from opening a dialog must not also answer it, nor run through its boxes.
+    if (el.matches("button, a[href], input") || (el.matches("textarea") && !isTouch())) e.preventDefault();
     return;
   }
-  if (!el.matches("input:not([type='checkbox']):not([type='radio']):not([type='file'])")) return;
-  const field = el as HTMLInputElement;
-  if (field.form || field.matches(OWN_ARROWS) || /^search/i.test(field.placeholder)) return;
-  const dialog = field.closest(DIALOG);
-  const button = dialog && mainButton(dialog);
-  if (!button || button.disabled || isDestructive(button)) return;
-  e.preventDefault();
-  button.click();
+  if (!el.matches(ENTER_MOVES) || !el.closest(`${DIALOG}, main`) || isSearch(el)) return;
+  // A box that shows its suggestions takes Enter to pick one.
+  if (el.matches("input[aria-expanded='true']")) return;
+  const lines = el.matches("textarea");
+  if (lines && isTouch()) return;
+  const to = afterField(el);
+  // Nowhere to go: a one-line box may still send its form, a longer one is only left.
+  if (to || lines) e.preventDefault();
+  if (!to && lines) el.blur();
+  if (!to || to === "stay") return;
+  focusOn(to);
+  // As Tab does, so typing replaces what is there.
+  if (to instanceof HTMLInputElement) to.select();
 }
 
 /** Keys inside the side menu. True when the key was used. */
@@ -233,8 +280,15 @@ function afterGoneRow(): HTMLElement | null {
 export function useKeyboardNav() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const el = document.activeElement as HTMLElement | null;
+      // A tick box of ours refuses Enter, so it is asked before the check below.
+      if (e.defaultPrevented && !(e.key === "Enter" && el?.matches("button[role='checkbox']"))) return;
+      if (e.shiftKey) {
+        // Shift+Enter is for a new line: in a one-line box it must not send the form.
+        if (e.key === "Enter" && el?.matches("input") && el.closest(`${DIALOG}, main`) && !isSearch(el)) e.preventDefault();
+        return;
+      }
       const arrow = e.key.startsWith("Arrow");
       const menu = el?.closest(NAV);
       if (el && menu && (arrow || e.key === "Escape") && onMenuKey(e.key, el, menu)) return e.preventDefault();
