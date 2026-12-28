@@ -1,3 +1,4 @@
+import { hideMinimumRateIn } from "../utils/minimum-rate";
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "../utils/prisma";
@@ -66,6 +67,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     const roles = rolesOf(dbUser);
     const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
     req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: role === "ADMIN" && dbUser.is_super_admin };
+    if (!req.user.is_super_admin) hideMinimumRateIn(res);
     if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, next);
     if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
       return res.status(403).json({ message: "This page is not part of the client dashboard." });

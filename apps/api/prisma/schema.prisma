@@ -569,6 +569,8 @@ model OrderItem {
   low_rate_at             DateTime?
   low_rate_decided_by     Int?
   low_rate_decided_at     DateTime?
+  /// Why the CSM typed it. Required since the owner's rule of the same day.
+  low_rate_reason         String?
   /// The machine the line is made on. Filled from the line item's default machine (several get parts below); the PM may change it.
   machine_id              Int?
   machine                 Machine?              @relation("LineMachine", fields: [machine_id], references: [id], onDelete: SetNull)
@@ -986,6 +988,39 @@ model Media {
   /// Charged by the piece (an adaptor, a standee), not by the square foot (owner, 2026-12-28).
   per_piece          Boolean     @default(false)
   recceWorks         RecceWork[]
+  productionRates    ProductionRate[]
+}
+
+/// What a line item costs to make, from a date (owner, 2026-12-28). Profit & Loss reads it, and
+/// only the Super Admin ever sees it: no audit trigger, no other endpoint. The first rate also
+/// covers every order before its date.
+model ProductionRate {
+  id             Int      @id @default(autoincrement())
+  media_id       Int
+  media          Media    @relation(fields: [media_id], references: [id], onDelete: Cascade)
+  rate           Decimal  @db.Decimal(10, 2)
+  /// The unit it was given in, so changing the line item's unit later moves no old profit.
+  per_piece      Boolean  @default(false)
+  effective_from DateTime @db.Date
+  note           String?
+  created_by     Int?
+  created_at     DateTime @default(now())
+
+  @@unique([media_id, effective_from])
+}
+
+/// A fixed monthly cost such as salaries or rent, typed by the Super Admin for Profit & Loss
+/// (owner, 2026-12-28). `month` is its first day.
+model OverheadCost {
+  id         Int      @id @default(autoincrement())
+  month      DateTime @db.Date
+  label      String
+  amount     Decimal  @db.Decimal(12, 2)
+  note       String?
+  created_by Int?
+  created_at DateTime @default(now())
+
+  @@index([month])
 }
 
 /// A production machine (CNC, Epson, Solvent, UV Machine, Outward, Order Sheet). Each operator

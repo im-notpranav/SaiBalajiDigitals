@@ -59,6 +59,7 @@ app.use("/api", shortClientMessages);
 // of the per-IP limiter. It needs no login; a shared secret guards it instead.
 import whatsappRoutes, { webhookRouter } from "./routes/whatsapp.routes";
 import reportsRoutes from "./routes/reports.routes";
+import productionCostsRoutes from "./routes/production-costs.routes";
 import changeRequestsRoutes from "./routes/change-requests.routes";
 import approvalsRoutes from "./routes/approvals.routes";
 import rateCardsRoutes from "./routes/rate-cards.routes";
@@ -157,6 +158,7 @@ app.use("/api/zone-board", zoneBoardRoutes);
 app.use("/api/my", myRoutes);
 app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/reports", reportsRoutes);
+app.use("/api/production-costs", productionCostsRoutes);
 app.use("/api/change-requests", changeRequestsRoutes);
 app.use("/api/approvals", approvalsRoutes);
 app.use("/api/rate-cards", rateCardsRoutes);

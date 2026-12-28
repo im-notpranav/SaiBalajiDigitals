@@ -93,11 +93,11 @@ export const rejectRateBatch = (batch: string, note: string) =>
     data: { note },
   });
 
-/** The standard rate per line item, and the items charged job by job. */
+/** The minimum rate per line item (its figure for the Super Admin only), and the items charged job by job. */
 export const fetchRateStandards = () =>
-  apiFetch<{ items: { media: string; standard: number | null; varies: boolean; per_piece?: boolean }[] }>(`${BASE}/standards`);
+  apiFetch<{ items: { media: string; standard: number | null; has_standard: boolean; varies: boolean; per_piece?: boolean }[] }>(`${BASE}/standards`);
 
-/** How each line item is charged: by the piece or the square foot, and its standard rate. */
+/** How each line item is charged: by the piece or the square foot. */
 export function useLineRules(enabled = true) {
   const { data } = useQuery({ queryKey: ["rate-standards"], queryFn: fetchRateStandards, staleTime: 5 * 60_000, enabled });
   return useMemo(() => {
@@ -105,16 +105,17 @@ export function useLineRules(enabled = true) {
     const of = (media: string) => by.get(media.trim().toLowerCase());
     return {
       perPiece: (media: string) => !!of(media)?.per_piece,
-      standard: (media: string) => (of(media)?.varies ? null : (of(media)?.standard ?? null)),
     };
   }, [data]);
 }
 
-/** An order with rates below the standard, waiting for approval (2026-12-28). */
+/** An order with rates below the allowed rate, waiting for approval (2026-12-28). */
 export interface LowRateOrder {
   order: { id: number; order_no: string; client_name: string };
   by: { id: number; name: string }[];
   since: string;
+  /** What the CSM wrote. */
+  reason: string | null;
   lines: {
     id: number;
     store: string;
@@ -127,7 +128,8 @@ export interface LowRateOrder {
     per_piece: boolean;
     rate: number;
     amount: number;
-    standard: number;
+    /** The minimum rate: only the Super Admin gets it. */
+    standard: number | null;
     card: number | null;
   }[];
 }
@@ -203,8 +205,9 @@ export interface WaitingCard {
     media: string;
     rate: number;
     current: number | null;
-    /** The admin's standard rate for the line item. */
+    /** The minimum rate: only the Super Admin gets it. The others know only whether there is one. */
     standard: number | null;
+    has_standard: boolean;
     change_pct: number | null;
     effective_from: string;
     note: string | null;

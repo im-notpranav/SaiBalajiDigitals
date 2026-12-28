@@ -160,7 +160,8 @@ export const changeDraft = async (req: Request, res: Response) => {
 export const createDraftNow = async (req: Request, res: Response) => {
   try {
     const d = await openDraft(req);
-    const made = await createFromDraft(d.id);
+    const reason = typeof req.body?.low_rate_reason === "string" ? req.body.low_rate_reason.trim().slice(0, 500) : "";
+    const made = await createFromDraft(d.id, reason || undefined);
     if (made.status >= 300) return res.status(made.status).json(made.body);
     return res.status(201).json({ draft: out(await openDraft(req), await perPieceNames()) });
   } catch (err) {

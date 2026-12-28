@@ -458,10 +458,10 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     );
   };
 
-  /** A rate below the standard that still waits: the order goes on, its bill does not (2026-12-28). */
+  /** A rate below the allowed one that still waits: the order goes on, its bill does not (2026-12-28). */
   const lowRateTag = (item: OrderItem) =>
     item.low_rate_state === "PENDING" && (
-      <span className="block whitespace-nowrap text-xs font-medium text-orange-600 dark:text-orange-400" title={`Below the standard rate of ₹${item.low_rate_standard}. The order's bill waits until this is approved.`}>
+      <span className="block whitespace-nowrap text-xs font-medium text-orange-600 dark:text-orange-400" title={`Below the allowed rate.${item.low_rate_reason ? ` Reason: ${item.low_rate_reason}.` : ""} The order's bill waits until this is approved.`}>
         Waits for approval
       </span>
     );

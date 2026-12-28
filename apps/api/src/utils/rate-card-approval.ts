@@ -179,6 +179,7 @@ export interface WaitingCard {
     current: number | null;
     /** The admin's standard rate for the line item. */
     standard: number | null;
+    has_standard: boolean;
     change_pct: number | null;
     effective_from: string;
     note: string | null;
@@ -245,6 +246,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
       rate,
       current,
       standard: r.media.standard_rate == null ? null : Number(r.media.standard_rate),
+      has_standard: r.media.standard_rate != null,
       change_pct: current ? Math.round(((rate - current) / current) * 1000) / 10 : null,
       effective_from: day(r.effective_from),
       note: r.note,
@@ -334,7 +336,7 @@ export async function approveClientCard(
     await notifyUser(
       uid,
       `Rate card approved: ${client?.name ?? "client"}`,
-      `${result.approved} rate${result.approved === 1 ? "" : "s"} live${extra ? ` (${extra})` : ""}.${opts.note ? ` Note: ${opts.note}` : ""} Later rates at or above the standard go live at once.`,
+      `${result.approved} rate${result.approved === 1 ? "" : "s"} live${extra ? ` (${extra})` : ""}.${opts.note ? ` Note: ${opts.note}` : ""} Later rates go live at once, unless they are below the allowed rate.`,
       "success",
       null,
       client ? cardLink(client.name) : "rates/card",

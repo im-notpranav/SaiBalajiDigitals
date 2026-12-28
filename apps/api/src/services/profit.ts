@@ -1,0 +1,246 @@
+import { shortNames } from "../utils/client-short-names";
+import { expenseLabel } from "../utils/expense-labels";
+import { billingFigures } from "../utils/order-billing";
+import { OPEN_STATUSES } from "../utils/order-status";
+import { isConfirmedLoss, itemBillable } from "../utils/order-totals";
+import { payeeName } from "../utils/payment-payees";
+import { prisma } from "../utils/prisma";
+import { istDay, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
+import { add, baseRow, closedOrders, day, FREE_LABEL, inr, NORMAL, noteOf, orderWhere, REGISTER_INCLUDE, summary, table, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
+import type { Cell } from "./styled-xlsx";
+
+/**
+ * Profit & Loss (owner, 2026-12-28), for the Super Admin alone.
+ *
+ * An order's profit = its value before tax, less what was written off, less what its lines cost to
+ * make, less what was paid on its payment requests. Free work earns nothing and still costs, so it
+ * is a loss. An order counts in the month it closed; running orders are given apart, as they stand.
+ * An order with a line whose cost is not known is left out of every total rather than flattered.
+ *
+ * The company's profit also takes off the general expenses, the vehicles' fuel and the monthly costs.
+ */
+
+const nameKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+const DAY_MS = 86_400_000;
+
+interface CostRate {
+  from: string;
+  rate: number;
+  per_piece: boolean;
+}
+export type CostRates = Map<string, CostRate[]>;
+
+export async function costRates(): Promise<CostRates> {
+  const rows = await prisma.productionRate.findMany({ include: { media: { select: { name: true } } }, orderBy: { effective_from: "asc" } });
+  const out: CostRates = new Map();
+  for (const r of rows) {
+    const k = nameKey(r.media.name);
+    out.set(k, [...(out.get(k) ?? []), { from: r.effective_from.toISOString().slice(0, 10), rate: Number(r.rate), per_piece: r.per_piece }]);
+  }
+  return out;
+}
+
+/** The rate in force on a day: the last one started by then, or the first one for an earlier order. */
+export const rateOn = (list: CostRate[] | undefined, on: string): CostRate | null => list?.filter((r) => r.from <= on).pop() ?? list?.[0] ?? null;
+
+/** What a line cost to make, or null when that is not known. */
+export function lineCost(line: { media: string; qty: unknown; total_sft: unknown }, on: string, rates: CostRates): { rate: number; per_piece: boolean; cost: number } | null {
+  const r = rateOn(rates.get(nameKey(line.media)), on);
+  if (!r) return null;
+  const units = Number(r.per_piece ? line.qty : line.total_sft);
+  // A line sold by the piece with no size cannot be costed by the square foot.
+  if (!units && r.rate > 0) return null;
+  return { rate: r.rate, per_piece: r.per_piece, cost: round2(units * r.rate) };
+}
+
+const PAID = ["PAID", "CLOSED"] as const;
+/** What a paid request cost in the end. `paid_amount` already has later extras in and returned money out. */
+const spent = (p: { paid_amount: unknown; amount: unknown }) => Number(p.paid_amount ?? p.amount);
+
+async function paymentsOf(orderIds: number[]) {
+  const rows = await prisma.paymentRequest.findMany({
+    where: { order_id: { in: orderIds }, status: { in: [...PAID, "PAYMENT_PENDING"] } },
+    include: { requester: { select: { name: true } }, payee: { select: { name: true } } },
+    orderBy: { created_at: "asc" },
+  });
+  const by = new Map<number, { id: number; to: string; what: string; purpose: string; amount: number; paid: boolean; on: string }[]>();
+  for (const p of rows) {
+    const paid = p.status !== "PAYMENT_PENDING";
+    by.set(p.order_id, [...(by.get(p.order_id) ?? []), { id: p.id, to: payeeName(p), what: expenseLabel(p.category), purpose: p.purpose, amount: paid ? spent(p) : Number(p.amount), paid, on: istDay(p.paid_at ?? p.status_changed_at) }]);
+  }
+  return by;
+}
+type Payment = Awaited<ReturnType<typeof paymentsOf>> extends Map<number, infer P> ? P : never;
+
+function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRates, payments: Payment) {
+  const b = baseRow(o, short);
+  const lines = o.items.map((i) => ({
+    id: i.id, media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: itemBillable(i), kind: isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL,
+    // A lump-sum order makes nothing: its costs are its payments.
+    cost: o.is_lump_sum ? { rate: 0, per_piece: false, cost: 0 } : lineCost(i, b.order_date, rates),
+  }));
+  const missing = [...new Set(lines.filter((l) => !l.cost).map((l) => l.media))];
+  // What was written off may hold tax, which was never income.
+  const m = billingFigures(o);
+  const written = Math.min(m.value + m.tax, Number(o.write_off_amount ?? 0));
+  const write_off = m.value > 0 ? round2((written * m.value) / (m.value + m.tax)) : 0;
+  const income = round2(m.value - write_off);
+  const production = add(lines, (l) => l.cost?.cost ?? 0);
+  const paid = add(payments.filter((p) => p.paid), (p) => p.amount);
+  const expected = add(payments.filter((p) => !p.paid), (p) => p.amount);
+  const expenses = round2(production + paid);
+  const profit = missing.length ? null : round2(income - expenses);
+  return {
+    row: { ...b, income, write_off, production, payments: paid, expected, expenses, profit, margin: profit == null || income <= 0 ? null : pct(profit, income), missing },
+    lines,
+  };
+}
+type Row = ReturnType<typeof profitRow>["row"];
+
+const totalsOf = (rows: Row[]) => {
+  const known = rows.filter((r) => r.profit != null);
+  const up = known.filter((r) => r.profit! >= 0);
+  const down = known.filter((r) => r.profit! < 0);
+  return {
+    orders: known.length,
+    income: add(known, (r) => r.income),
+    write_off: add(known, (r) => r.write_off),
+    production: add(known, (r) => r.production),
+    payments: add(known, (r) => r.payments),
+    expected: add(known, (r) => r.expected),
+    expenses: add(known, (r) => r.expenses),
+    order_profit: add(known, (r) => r.profit!),
+    profit_orders: up.length,
+    profit_sum: add(up, (r) => r.profit!),
+    loss_orders: down.length,
+    loss_sum: add(down, (r) => -r.profit!),
+    left_out: rows.length - known.length,
+    left_out_value: add(rows.filter((r) => r.profit == null), (r) => r.income),
+  };
+};
+
+/** Costs of the company that belong to no client's order. */
+async function companyCosts(r: ReportRange) {
+  const monthStart = new Date(`${r.from.slice(0, 7)}-01T00:00:00Z`);
+  const [general, fuel, fixed] = await Promise.all([
+    prisma.paymentRequest.findMany({
+      where: { order: { is_general: true }, status: { in: [...PAID] }, paid_at: { gte: r.start, lt: r.end } },
+      include: { order: { select: { order_no: true, client_name: true } }, requester: { select: { name: true } }, payee: { select: { name: true } } },
+    }),
+    prisma.fuelFill.findMany({ where: { filled_on: { gte: r.dateFrom, lte: r.dateTo } }, select: { filled_on: true, amount: true, litres: true, vehicle: { select: { reg_no: true } } } }),
+    prisma.overheadCost.findMany({ where: { month: { gte: monthStart, lte: r.dateTo } } }),
+  ]);
+  return [
+    ...general.map((p) => ({ kind: "General expenses", on: istDay(p.paid_at!), what: `${p.order.client_name} (${p.order.order_no})`, detail: [payeeName(p), p.purpose].filter(Boolean).join(": "), amount: spent(p) })),
+    ...fuel.map((x) => ({ kind: "Vehicle fuel", on: x.filled_on.toISOString().slice(0, 10), what: x.vehicle.reg_no, detail: `${Number(x.litres)} litres`, amount: Number(x.amount) })),
+    ...fixed.map((x) => {
+      // A month only partly inside the dates counts by its days.
+      const days = new Date(Date.UTC(x.month.getUTCFullYear(), x.month.getUTCMonth() + 1, 0)).getUTCDate();
+      const first = Math.max(x.month.getTime(), r.dateFrom.getTime());
+      const last = Math.min(x.month.getTime() + (days - 1) * DAY_MS, r.dateTo.getTime());
+      const inside = Math.round((last - first) / DAY_MS) + 1;
+      return { kind: "Monthly costs", on: x.month.toISOString().slice(0, 10), what: x.label, detail: inside < days ? `${inside} of ${days} days` : (x.note ?? ""), amount: round2((Number(x.amount) * inside) / days) };
+    }),
+  ].sort((a, b) => b.on.localeCompare(a.on));
+}
+
+export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise<Register> {
+  const [closed, open, rates, short, costs] = await Promise.all([
+    closedOrders(r, f).then((xs) => xs.filter((x) => !x.o.merged_into_id)),
+    prisma.order.findMany({ where: { ...orderWhere(f), status: { in: OPEN_STATUSES }, merged_into_id: null }, include: REGISTER_INCLUDE, orderBy: [{ date: "desc" }, { id: "desc" }] }),
+    costRates(),
+    shortNames(),
+    companyCosts(r),
+  ]);
+  const payments = await paymentsOf([...closed.map((c) => c.o.id), ...open.map((o) => o.id)]);
+  const done = closed.map(({ o, on }) => {
+    const p = profitRow(o, short, rates, payments.get(o.id) ?? []);
+    return { ...p, row: { ...p.row, closed_on: istDay(on) } };
+  });
+  const rows = done.map((d) => d.row);
+  const running = open.map((o) => profitRow(o, short, rates, payments.get(o.id) ?? []).row);
+  const known = done.filter((d) => d.row.profit != null);
+
+  // Company costs belong to no CSM or client, so a filtered report stops at the orders' profit.
+  const whole = !f.csm && !f.client;
+  const company = whole ? ["General expenses", "Vehicle fuel", "Monthly costs"].map((kind) => ({ kind, amount: add(costs.filter((c) => c.kind === kind), (c) => c.amount) })) : [];
+  const company_total = add(company, (c) => c.amount);
+  const t = totalsOf(rows);
+  const totals = { ...t, company: company_total, all_expenses: round2(t.expenses + company_total), net: round2(t.order_profit - company_total) };
+
+  const by_month = monthsOf(r).map((m) => {
+    const xs = known.filter((d) => d.row.closed_on.startsWith(m)).map((d) => d.row);
+    const own = whole ? add(costs.filter((c) => c.on.startsWith(m)), (c) => c.amount) : 0;
+    const profit = add(xs, (x) => x.profit!);
+    return { label: monthLabel(m), orders: xs.length, income: add(xs, (x) => x.income), expenses: round2(add(xs, (x) => x.expenses) + own), net: round2(profit - own) };
+  });
+  const gather = (by: (x: Row) => string) => {
+    const m = new Map<string, Row[]>();
+    for (const { row } of known) m.set(by(row), [...(m.get(by(row)) ?? []), row]);
+    return [...m].map(([name, xs]) => ({ name, orders: xs.length, income: add(xs, (x) => x.income), expenses: add(xs, (x) => x.expenses), profit: add(xs, (x) => x.profit!) })).sort((a, b) => b.profit - a.profit);
+  };
+  const by_client = gather((x) => x.client).map((c) => ({ ...c, short: short(c.name) }));
+  const by_csm = gather((x) => x.csm);
+  const lines = known.flatMap((d) => d.lines);
+  const by_media = [...new Set(lines.map((l) => l.media))]
+    .map((media) => {
+      const xs = lines.filter((l) => l.media === media);
+      const income = add(xs, (l) => l.income);
+      const cost = add(xs, (l) => l.cost!.cost);
+      return { media, lines: xs.length, sft: add(xs, (l) => l.sft), qty: add(xs, (l) => l.qty), income, cost, profit: round2(income - cost) };
+    })
+    .sort((a, b) => b.profit - a.profit);
+  const free = Object.values(FREE_LABEL)
+    .map((kind) => {
+      const xs = lines.filter((l) => l.kind === kind);
+      return { kind, lines: xs.length, cost: add(xs, (l) => l.cost!.cost) };
+    })
+    .filter((x) => x.lines);
+  const missingOrders = new Map<string, number>();
+  for (const x of [...rows, ...running]) for (const m of x.missing) missingOrders.set(m, (missingOrders.get(m) ?? 0) + 1);
+  const missing = [...missingOrders].map(([media, orders]) => ({ media, orders })).sort((a, b) => b.orders - a.orders);
+
+  const note = await noteOf(f, r);
+  const title = "Sai Balaji Digitals - Profit & Loss (confidential)";
+  const PL_COLS: [string, number, boolean?][] = [["Order No", 14], ["Order date", 13], ["Client", 30, true], ["CSM", 18, true], ["Kind of work", 22, true], ["Income", 17], ["Written off", 15], ["Cost to make", 17], ["Payments", 16], ["All expenses", 17], ["Profit or loss", 17], ["Margin %", 10], ["Result", 14], ["Cost missing for", 30, true]];
+  const plCells = (x: Row): Cell[] => [x.order_no, day(x.order_date), x.client, x.csm, x.cases.join(", "), inr(x.income), inr(x.write_off), inr(x.production), inr(x.payments), inr(x.expenses), x.profit == null ? "" : inr(x.profit), x.margin ?? "", { text: x.profit == null ? "Cost missing" : x.profit < 0 ? "Loss" : "Profit", fill: x.profit == null ? "grey" : x.profit < 0 ? "red" : "green" }, x.missing.join(", ")];
+  /** One row per order. As on the screen, the total leaves out the orders whose cost is missing. */
+  const plSheet = <T extends Row>(name: string, sub: string, list: T[], closedOn?: (x: T) => string) => {
+    const cells = (x: T): Cell[] => (closedOn ? [x.order_no, day(closedOn(x)), ...plCells(x).slice(1)] : plCells(x));
+    const cols = closedOn ? [PL_COLS[0]!, ["Closed on", 13] as [string, number], ...PL_COLS.slice(1)] : PL_COLS;
+    const sums = [5, 6, 7, 8, 9, 10].map((n) => (closedOn ? n + 1 : n));
+    return table(name, title, sub, cols, list.map(cells), sums, 1, list.filter((x) => x.profit != null).map(cells));
+  };
+  return {
+    data: { totals, whole, company, company_rows: whole ? costs : [], by_month, by_client, by_csm, by_media, free, missing, rows, running: { totals: totalsOf(running), rows: running } },
+    sheets: [
+      summary(title, note, [
+        ["Income from closed orders, before tax", inr(totals.income)], ["Cost to make", inr(totals.production)], ["Payments on those orders", inr(totals.payments)], ["Profit from orders", inr(totals.order_profit)],
+        ...company.map((c): [string, Cell] => [c.kind, inr(c.amount)]),
+        ["All expenses", inr(totals.all_expenses)], [totals.net < 0 ? "Net loss" : "Net profit", inr(totals.net)],
+        ["Orders in profit", totals.profit_orders], ["Total of their profit", inr(totals.profit_sum)], ["Orders in loss", totals.loss_orders], ["Total of their loss", inr(totals.loss_sum)],
+        ["Written off (already out of income)", inr(totals.write_off)], ["Cost of free work", inr(add(free, (x) => x.cost))], ["Orders left out, cost missing", totals.left_out], ["Income of those orders", inr(totals.left_out_value)],
+      ]),
+      plSheet("Closed orders", `${note}    An order whose cost is missing is not in the total or the summary.`, rows, (x) => x.closed_on),
+      table("Order lines", title, note, [["Order No", 14], ["Client", 30, true], ["Line item", 30, true], ["Kind of work", 18], ["Qty", 9], ["SFT", 11], ["Cost rate", 13], ["Charged by", 11], ["Cost to make", 17], ["Income", 17]],
+        done.flatMap((d) => d.lines.map((l): Cell[] => [d.row.order_no, d.row.client, l.media, l.kind, l.qty, l.sft, l.cost ? inr(l.cost.rate) : "Missing", l.cost ? (l.cost.per_piece ? "Piece" : "Sq ft") : "", l.cost ? inr(l.cost.cost) : "", inr(l.income)])), [4, 5, 8, 9]),
+      table("Order payments", title, note, [["Order No", 14], ["Client", 30, true], ["Paid to", 24, true], ["Expense", 20, true], ["Purpose", 40, true], ["Date", 13], ["Amount", 16], ["State", 14]],
+        rows.flatMap((x) => (payments.get(x.order_id) ?? []).map((p): Cell[] => [x.order_no, x.client, p.to, p.what, p.purpose, day(p.on), inr(p.amount), p.paid ? "Paid" : "Expected"])), [6]),
+      ...(whole ? [table("Company costs", title, note, [["Kind", 20], ["Date", 13], ["What", 34, true], ["Detail", 40, true], ["Amount", 17]], costs.map((c) => [c.kind, day(c.on), c.what, c.detail, inr(c.amount)]), [4])] : []),
+      table("By line item", title, note, [["Line item", 32, true], ["Lines", 9], ["SFT", 12], ["Qty", 10], ["Income", 17], ["Cost to make", 17], ["Profit or loss", 17]], by_media.map((m) => [m.media, m.lines, m.sft, m.qty, inr(m.income), inr(m.cost), inr(m.profit)]), [1, 2, 3, 4, 5, 6]),
+      table("By client", title, note, [["Client", 34, true], ["Orders", 9], ["Income", 17], ["Expenses", 17], ["Profit or loss", 17]], by_client.map((c) => [c.name, c.orders, inr(c.income), inr(c.expenses), inr(c.profit)]), [1, 2, 3, 4]),
+      table("Free work", title, note, [["Reason", 24, true], ["Lines", 9], ["Cost to make", 17]], free.map((x) => [x.kind, x.lines, inr(x.cost)]), [1, 2]),
+      plSheet("Running, not final", "Open orders as they stand today. Not in the summary.", running),
+      table("Costs missing", title, "Type these under Production costs.", [["Line item", 36, true], ["Orders waiting for it", 18]], missing.map((m) => [m.media, m.orders])),
+    ],
+  };
+}
+
+/** One order's lines and payments with their cost, for the row that opens. */
+export async function orderProfit(id: number) {
+  const o = await prisma.order.findUnique({ where: { id }, include: REGISTER_INCLUDE });
+  if (!o || o.is_general) return null;
+  const [rates, short, payments] = await Promise.all([costRates(), shortNames(), paymentsOf([id])]);
+  const { row, lines } = profitRow(o, short, rates, payments.get(id) ?? []);
+  return { row, lines, payments: payments.get(id) ?? [] };
+}

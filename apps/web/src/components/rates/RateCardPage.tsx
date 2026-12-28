@@ -189,7 +189,7 @@ export function RateCardPage({ mode }: { mode: "admin" | "csm" | "view" }) {
           isAdmin
             ? "Order lines take the rate in force on the order date."
             : mode === "csm"
-              ? "The agreed rates of your own clients. A rate below the standard waits for the admin."
+              ? "The agreed rates of your own clients. A rate below the allowed rate waits for the admin."
               : "The agreed rate per client and line item."
         }
         crumbs={[{ label: isAdmin ? "Money" : "Orders" }, { label: "Rate Cards" }]}
@@ -452,9 +452,9 @@ function RateDialog({
         !rate && !isAdmin && r.live === false
           ? {
               description:
-                std?.standard != null
-                  ? `It is below the standard ${inr(std.standard)}, so the admin approves it.`
-                  : "This line item has no standard rate yet, so the admin approves it once.",
+                std?.has_standard
+                  ? "It is below the allowed rate, so the admin approves it."
+                  : "This is the first rate of this line item, so the admin approves it once.",
             }
           : undefined,
       );
@@ -472,7 +472,7 @@ function RateDialog({
           <DialogDescription>
             {isAdmin
               ? "It prices order lines from the date you give."
-              : "Live at once at or above the standard rate. A lower rate waits for the admin."}
+              : "Live at once, unless it is below the allowed rate. Then it waits for the admin."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -519,8 +519,7 @@ function RateDialog({
               />
               {std?.standard != null && (
                 <p className={cn("text-xs", below ? "text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>
-                  Standard {inr(std.standard)}
-                  {below && !isAdmin ? ". Below it, the admin approves." : ""}
+                  Minimum {inr(std.standard)}
                 </p>
               )}
             </div>
@@ -758,7 +757,7 @@ function UploadDialog({
               ? "One sheet for many clients. Columns: Client, Line item, Rate, Effective from (blank means today). Pick the client and line item from the lists in the template."
               : "The template lists every line item with the client's current rate, the most used first. Type only the new rates; blank means no change."}{" "}
             Rates not in the sheet stay as they are.
-            {!isAdmin && " Rates below the standard, or with no standard, wait for the admin."}
+            {!isAdmin && " Rates below the allowed rate, or of a line item with none set, wait for the admin."}
           </DialogDescription>
         </DialogHeader>
         <ViewTabs

@@ -877,7 +877,7 @@ export const masterTemplate = async (_req: Request, res: Response) => {
 };
 
 /** GET /api/master-library/export — every name, archived ones too, in the template's format. */
-export const masterExport = async (_req: Request, res: Response) => {
+export const masterExport = async (req: Request, res: Response) => {
   try {
     const [clients, media, locations] = await Promise.all([
       prisma.client.findMany({
@@ -888,7 +888,7 @@ export const masterExport = async (_req: Request, res: Response) => {
     ]);
     const buffer = buildMasterWorkbook({
       clients: clients.sort(byName),
-      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null ? null : Number(m.standard_rate), rate_varies: m.rate_varies, per_piece: m.per_piece })).sort(byName),
+      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null || !req.user!.is_super_admin ? null : Number(m.standard_rate), rate_varies: m.rate_varies, per_piece: m.per_piece })).sort(byName),
       locations: locations.sort(byName),
     });
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -1222,7 +1222,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           // Requests sent before a line item could have several machines carry one id.
           default_machine_ids: machinesAsked({ ids: d.machine_ids, id: d.machine_id }) ?? machinesAsked({ ids: base.machine_ids, id: base.machine_id }),
           hsn_code: pick("hsn_code") as string | null | undefined,
-          standard_rate: d.standard_rate,
+          // Only the Super Admin sets a minimum rate.
+          standard_rate: req.user!.is_super_admin ? d.standard_rate : undefined,
           rate_varies: d.rate_varies,
           payment_no_limit: d.payment_no_limit,
           short_name: pick("short_name") as string | null | undefined,

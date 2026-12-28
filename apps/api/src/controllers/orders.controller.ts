@@ -57,7 +57,7 @@ import { takesLinePo } from "../utils/line-po";
 import { hidesMoney, withoutBills, withoutMoney } from "../utils/money-visibility";
 import { fileRateCards } from "../utils/rate-card";
 import { lineMoney, perPieceNames, sizeProblem, sizeText } from "../utils/line-money";
-import { lowRateCheck } from "../utils/low-rate";
+import { lowRateCheck, lowRateReasonBody } from "../utils/low-rate";
 import { tellLowRates } from "../services/low-rate";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { reopenOrder } from "../utils/order-reopen";
@@ -711,7 +711,10 @@ export const createOrder = async (req: Request, res: Response) => {
 
     const linePo = await takesLinePo(clientName);
     // A CSM's rate below the standard waits for approval; the order is made all the same.
-    const lowRate = await lowRateCheck(user, clientName);
+    const lowReason = parseResult.data.low_rate_reason;
+    const lowRate = await lowRateCheck(user, clientName, undefined, lowReason);
+    const whyLow = lowRateReasonBody(lowRate, stores.flatMap((s) => s.items as { media: string; rate: number }[]), lowReason);
+    if (whyLow) return res.status(400).json(whyLow);
 
     // Items are processed per store; s_no restarts at 1 inside each store.
     const processedByStore = stores.map((store) =>
@@ -1046,7 +1049,10 @@ export const updateOrder = async (req: Request, res: Response) => {
     }
 
     const linePo = await takesLinePo(existingOrder.client_name);
-    const lowRate = await lowRateCheck(user, existingOrder.client_name, existingOrder.date);
+    const lowReason = parseResult.data.low_rate_reason;
+    const lowRate = await lowRateCheck(user, existingOrder.client_name, existingOrder.date, lowReason);
+    const whyLow = lowRateReasonBody(lowRate, ((items ?? []) as any[]).filter((it) => !existingOrder.items.some((i) => i.id === it.id)), lowReason);
+    if (whyLow) return res.status(400).json(whyLow);
     const changes: any[] = [];
     const logChange = (field: string, oldVal: string, newVal: string) => {
       if (oldVal !== newVal) {

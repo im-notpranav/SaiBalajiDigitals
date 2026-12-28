@@ -213,7 +213,7 @@ export function CardHeading({
           {belowStandard > 0 && (
             <span className="text-orange-600 dark:text-orange-400">
               {" "}
-              · {belowStandard} below standard
+              · {belowStandard} below minimum
             </span>
           )}
         </p>
@@ -262,7 +262,7 @@ export function RateTable({
   onRemove,
 }: {
   rows: RateCard[];
-  /** The standard rate by line item, in lower case. */
+  /** The minimum rate by line item, in lower case. Empty for everyone but the Super Admin. */
   standards: Map<string, number>;
   history: boolean;
   oneClient: boolean;
@@ -279,7 +279,7 @@ export function RateTable({
       Client: (r) => r.client.name,
       "Line item": (r) => r.media.name,
       Rate: { number: (r) => r.rate, unit: "₹" },
-      Standard: { number: standardOf, unit: "₹" },
+      Minimum: { number: standardOf, unit: "₹" },
       From: { date: (r) => r.effective_from },
       Status: statusOf,
       By: (r) => r.creator?.name ?? "",
@@ -290,7 +290,8 @@ export function RateTable({
     },
   );
   const actions = isAdmin || (history && rows.some((r) => r.status === "PENDING"));
-  const cols = 5 + (oneClient ? 0 : 1) + (history ? 1 : 0) + (actions ? 1 : 0);
+  const seesMinimum = standards.size > 0;
+  const cols = (seesMinimum ? 5 : 4) + (oneClient ? 0 : 1) + (history ? 1 : 0) + (actions ? 1 : 0);
   const today = istToday();
   // The widest table, the admin's with every client, drops who added the rate until there is room.
   const byColumn = cn(
@@ -321,9 +322,11 @@ export function RateTable({
             <TableHead className="whitespace-nowrap text-right">
               Rate (₹/sft){t.filter("Rate")}
             </TableHead>
-            <TableHead className="hidden whitespace-nowrap text-right sm:table-cell">
-              Standard{t.filter("Standard")}
-            </TableHead>
+            {seesMinimum && (
+              <TableHead className="hidden whitespace-nowrap text-right sm:table-cell">
+                Minimum{t.filter("Minimum")}
+              </TableHead>
+            )}
             <TableHead className="hidden whitespace-nowrap pl-4 sm:table-cell">
               From{t.filter("From")}
             </TableHead>
@@ -410,14 +413,16 @@ export function RateTable({
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
-                  {standard != null ? inr(standard) : "—"}
-                  {below && (
-                    <div className="text-xs text-orange-600 dark:text-orange-400">
-                      {belowBy(r, standard)}
-                    </div>
-                  )}
-                </TableCell>
+                {seesMinimum && (
+                  <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
+                    {standard != null ? inr(standard) : "—"}
+                    {below && (
+                      <div className="text-xs text-orange-600 dark:text-orange-400">
+                        {belowBy(r, standard)}
+                      </div>
+                    )}
+                  </TableCell>
+                )}
                 <TableCell className="hidden whitespace-nowrap pl-4 tabular-nums sm:table-cell">
                   {day(r.effective_from)}
                   {!history && r.effective_from > today && (

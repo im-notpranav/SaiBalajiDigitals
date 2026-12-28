@@ -351,12 +351,6 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     return saved && saved.media === l.media ? !!saved.per_piece : rules.perPiece(l.media);
   };
   const getLineTotal = (l: Line) => (isPiece(l) ? 1 : getSft(l)) * l.qty * numOf(l.rate);
-  /** A new line's rate below both the standard and the client's approved rate: it waits for approval. */
-  const belowStandard = (l: Line): number | null => {
-    const standard = isAdmin || l.originalId ? null : rules.standard(l.media);
-    const rate = numOf(l.rate);
-    return standard != null && rate > 0 && rate < Math.min(standard, cardFor(l.media) ?? standard) ? standard : null;
-  };
   const isLossLine = (l: Line) => isLossRemark(l.remarks);
   /** The Extra / Less figure in rupees, whichever way the Less Amount was typed. */
   const getAdjustment = (l: Line) => {
@@ -1002,7 +996,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                               <SelectItem value="card">
                                 {isAdmin
                                   ? `Update rate card to ₹${numOf(line.rate)} from today`
-                                  : `Update rate card to ₹${numOf(line.rate)}; the admin approves it if it is below the standard rate`}
+                                  : `Update rate card to ₹${numOf(line.rate)}; the admin approves it if it is below the allowed rate`}
                               </SelectItem>
                             </SelectContent>
                           </Select>
@@ -1042,11 +1036,6 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                   </div>
                 </div>
 
-                {!lineItemsLocked && belowStandard(line) != null && (
-                  <p className="mt-2 rounded-md border border-orange-500/40 bg-orange-500/10 px-2 py-1.5 text-xs text-orange-800 sm:ml-8 dark:text-orange-300">
-                    Below the standard rate of ₹{belowStandard(line)}. The order is made at your rate; its bill waits until the rate is approved.
-                  </p>
-                )}
                 {line.remarks && (showLoss || reasonNeeded(line)) && (
                   <Textarea
                     className="mt-2 min-h-[60px] text-xs sm:ml-8 sm:w-[calc(100%-2rem)]"

@@ -159,7 +159,7 @@ function MyApprovalsPage() {
         <Dialog open onOpenChange={(o) => !o && show(null)}>
           <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>Rates below standard</DialogTitle>
+              <DialogTitle>Rates below the allowed rate</DialogTitle>
               <DialogDescription>Keep a typed rate to approve it, or set another. The amount follows the rate.</DialogDescription>
             </DialogHeader>
             <LowRateReview order={low} decide={(id, body) => decideApproval("low_rate", id, "approve", body)} onDone={done} />

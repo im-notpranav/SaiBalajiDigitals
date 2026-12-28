@@ -55,7 +55,7 @@ const rateCards = (page: string) =>
 const FEATURES: Feature[] = [
   ...on("/admin/master-library", [
     ["Clients", "?tab=clients", "customer company"],
-    ["Media", "?tab=media", "line item material hsn sac standard rate per piece unit correct wrong"],
+    ["Media", "?tab=media", "line item material hsn sac minimum rate per piece unit correct wrong"],
     ["Locations", "?tab=locations", "area base city store place"],
     ["Name requests", "?tab=requests", "approve"],
     ["Duplicate names", "?tab=duplicates", "merge"],
@@ -99,6 +99,15 @@ const FEATURES: Feature[] = [
     ["Lump-sum orders to approve", "?tab=lump_sums"],
     ["Payments to approve", "?tab=payments", "expense"],
   ]).map((f) => ({ ...f, roles: ["ADMIN" as const] })),
+  ...on("/admin/reports", [
+    ["Order Register", "?report=orders", "all orders report status completed free of cost warranty", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
+    ["Unbilled Work", "?report=unbilled", "pending not billed ready to bill report", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
+    ["Receivables", "?report=receivables", "outstanding unpaid due collect ageing report", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
+    ["Closed Register", "?report=closed", "closed completed orders report reprint free", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
+    ["Attendance Register", "?report=attendance", "present absent leave month report", { roles: ["ADMIN"] }],
+    ["Profit & Loss", "?report=profit", "margin income expenses p&l", SUPER],
+    ["Production costs", "?report=costs", "making cost rate salary rent monthly", SUPER],
+  ]),
   ...reports("/admin/reports", ["orders", "pending", "outstanding", "money", "turnover", "csm", "production", "printing", "wastage", "loss", "delay", "allocation", "payments", "masters", "system"]),
   ...reports("/accountant/reports", ["money", "turnover", "payments"]),
   ...reports("/prod-manager/reports", ["printing", "production"]),

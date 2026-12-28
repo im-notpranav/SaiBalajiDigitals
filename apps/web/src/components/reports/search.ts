@@ -3,7 +3,14 @@ import type { ReportTab } from "@/api/reports";
 // The report routes read their address through this file. A route's search parser ships in the
 // app's first download, so it must not import the reports page, which brings the charts with it.
 
+/** The registers of the Reports menu, and the Super Admin's cost page (2026-12-28). */
+export type RegisterTab = "orders" | "unbilled" | "receivables" | "closed" | "attendance" | "profit" | "costs";
+const REGISTERS: Record<RegisterTab, true> = { orders: true, unbilled: true, receivables: true, closed: true, attendance: true, profit: true, costs: true };
+
 export interface ReportsSearch {
+  report?: RegisterTab;
+  /** YYYY-MM, for the Attendance Register. */
+  month?: string;
   tab?: ReportTab;
   from?: string;
   to?: string;
@@ -38,6 +45,8 @@ export function parseReportsSearch(s: Record<string, unknown>): ReportsSearch {
   const day = (v: unknown) => (typeof v === "string" && DAY_RE.test(v) ? v : undefined);
   const csm = Number(s.csm);
   return {
+    report: typeof s.report === "string" && s.report in REGISTERS ? (s.report as RegisterTab) : undefined,
+    month: typeof s.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s.month) ? s.month : undefined,
     tab: typeof s.tab === "string" && s.tab in TABS ? (s.tab as ReportTab) : undefined,
     from: day(s.from),
     to: day(s.to),

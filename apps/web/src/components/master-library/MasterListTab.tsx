@@ -182,7 +182,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     Contact: (e) => e.contact_person ?? "",
     "Default machines": (e) => machinesOf(e),
     "HSN code": (e) => e.hsn_code ?? "",
-    "Standard rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
+    "Minimum rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
     "Base City / Out of Base City": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "Base City" : "Out of Base City"),
     District: (e) => e.district ?? "",
     State: (e) => e.state ?? "",
@@ -355,7 +355,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isClient && <TableHead className="hidden md:table-cell">Contact{t.filter("Contact")}</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">Default machines{t.filter("Default machines")}</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">HSN code{t.filter("HSN code")}</TableHead>}
-              {isMedia && <TableHead className="hidden text-right sm:table-cell">Standard rate{t.filter("Standard rate")}</TableHead>}
+              {isMedia && <TableHead className="hidden text-right sm:table-cell">{canEdit ? <>Minimum rate{t.filter("Minimum rate")}</> : "Rate rules"}</TableHead>}
               {isLocation && <TableHead className="hidden sm:table-cell">Base City / Out of Base City{t.filter("Base City / Out of Base City")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">District{t.filter("District")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">State{t.filter("State")}</TableHead>}
@@ -439,7 +439,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                   {isMedia && <TableCell className="hidden font-mono text-xs sm:table-cell">{e.hsn_code || <span className="text-muted-foreground">—</span>}</TableCell>}
                   {isMedia && (
                     <TableCell className="hidden text-right tabular-nums sm:table-cell">
-                      {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? <>{inr(e.standard_rate)}<span className="text-xs text-muted-foreground"> / {e.per_piece ? "piece" : "sft"}</span></> : <span className="text-muted-foreground">—</span>}
+                      {e.rate_varies ? <span className="text-xs text-muted-foreground">Varies by job</span> : e.standard_rate != null ? <>{inr(e.standard_rate)}<span className="text-xs text-muted-foreground"> / {e.per_piece ? "piece" : "sft"}</span></> : canEdit || !e.payment_no_limit ? <span className="text-muted-foreground">—</span> : null}
                       {e.payment_no_limit && <div className="text-xs text-muted-foreground">No payment limit</div>}
                     </TableCell>
                   )}

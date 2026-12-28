@@ -25,7 +25,7 @@ function facts(kind: MasterKind, e: MasterEntry): string {
     kind === "CLIENT"
       ? [e.code, e.short_name, e.csmUser ? `CSM ${e.csmUser.name}` : e.is_house ? "House client" : "No CSM", e.gstin]
       : kind === "MEDIA"
-        ? [e.rate_varies ? "Rate varies by job" : e.standard_rate != null ? `Standard rate ${inr(e.standard_rate)}` : "No standard rate", e.hsn_code && `HSN ${e.hsn_code}`]
+        ? [e.rate_varies ? "Rate varies by job" : e.standard_rate != null && `Minimum rate ${inr(e.standard_rate)}`, e.hsn_code && `HSN ${e.hsn_code}`]
         : [e.locality && LOCALITY_LABELS[e.locality], e.district, e.state];
   return [...parts, usageText(kind, e)].filter(Boolean).join(" · ");
 }

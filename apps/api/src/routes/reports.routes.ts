@@ -1,12 +1,27 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { exportProfit, exportRegister, getProfit, getProfitOrder, getRegister, getRegisterOrder } from "../controllers/registers.controller";
 import { exportReport, getReport, getReportOptions } from "../controllers/reports.controller";
-import { authenticate, denyReadOnlyMutations } from "../middlewares/auth.middleware";
+import { authenticate, denyReadOnlyMutations, requireSuperAdmin } from "../middlewares/auth.middleware";
 
 /** Read-only. Each tab checks its own roles: see REPORT_TABS in the controller. */
 const router = Router();
 
 router.use(authenticate);
 router.use(denyReadOnlyMutations);
+
+// The new registers (owner, 2026-12-28). Profit & Loss is the Super Admin's alone, and no browser
+// or proxy keeps a copy of it.
+const noStore = (_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+};
+router.use("/profit", requireSuperAdmin, noStore);
+router.get("/profit", getProfit);
+router.get("/profit/export", exportProfit);
+router.get("/profit/order/:id", getProfitOrder);
+router.get("/register/order/:id", getRegisterOrder);
+router.get("/register/:name/export", exportRegister);
+router.get("/register/:name", getRegister);
 
 router.get("/options", getReportOptions);
 router.get("/:tab/export", exportReport);

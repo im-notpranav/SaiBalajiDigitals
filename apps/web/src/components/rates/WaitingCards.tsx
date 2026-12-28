@@ -109,8 +109,8 @@ export function WaitingCards({
         title="No rate card waiting"
         description={
           isAdmin
-            ? "Only rates below the standard, or with no standard set, show here: one item per client."
-            : "Your rates below the standard wait here until the admin approves them."
+            ? "Only rates below the allowed rate, or of a line item with none set, show here: one item per client."
+            : "Your rates below the allowed rate wait here until the admin approves them."
         }
       />
     );
@@ -242,7 +242,7 @@ export function CardReview({
           {card.replaces_live
             ? card.is_upload
               ? "From an uploaded sheet. Rates at or above the standard are live already; these need you. Other rates on the card stay."
-              : "Rates below the standard, for a client whose card is live."
+              : "Rates below the allowed rate, for a client whose card is live."
             : "The client's first rate card."}{" "}
           CSM: {card.client.csm?.name ?? "house client"}. Sent by {byNames(card) || "a CSM"}.
         </p>
@@ -299,7 +299,7 @@ export function CardReview({
               </span>
               <div className={cn("min-w-0", !on && "opacity-50")}>
                 <div className="font-medium">{r.media}</div>
-                <div className="text-[11px] text-muted-foreground">{r.standard != null ? `Standard ${inr(r.standard)}` : "No standard rate set"}</div>
+                <div className="text-[11px] text-muted-foreground">{r.standard != null ? `Minimum ${inr(r.standard)}` : r.has_standard ? "Below the allowed rate" : "No minimum rate set"}</div>
                 {r.note && (
                   <div className="truncate text-[11px] text-muted-foreground" title={r.note}>
                     {r.note}

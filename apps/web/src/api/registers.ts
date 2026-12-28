@@ -1,0 +1,256 @@
+import { apiDownload, apiFetch } from "./client";
+import type { DayStatus } from "./attendance";
+
+/** The registers under Reports (owner, 2026-12-28). Profit & Loss and the costs answer the Super Admin only. */
+export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "attendance" | "profit";
+
+export interface RegisterQuery {
+  from?: string;
+  to?: string;
+  csm?: number;
+  client?: string;
+  /** YYYY-MM, for the Attendance Register. */
+  month?: string;
+}
+
+const qs = (q: RegisterQuery) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v != null && v !== "") p.set(k, String(v));
+  return p.size ? `?${p}` : "";
+};
+const base = (name: RegisterName) => (name === "profit" ? "/reports/profit" : `/reports/register/${name}`);
+
+export const fetchRegister = <T>(name: RegisterName, q: RegisterQuery) => apiFetch<T>(`${base(name)}${qs(q)}`);
+export const downloadRegister = (name: RegisterName, q: RegisterQuery) => apiDownload(`${base(name)}/export${qs(q)}`);
+
+/** What every order row carries. */
+export interface OrderRow {
+  order_id: number;
+  order_no: string;
+  order_date: string;
+  client: string;
+  client_short: string;
+  csm: string;
+  po_number: string;
+  stores: string;
+  store_count: number;
+  media: string;
+  lines: number;
+  sft: number;
+  cases: string[];
+  value: number;
+  billed: number;
+  tax: number;
+  received: number;
+  to_collect: number;
+  left_to_bill: number;
+}
+export type Stage = "Not started" | "In production" | "To be installed" | "To be billed" | "Part billed or paid" | "Waiting for payment" | "Closed";
+interface Grouped {
+  name: string;
+  orders: number;
+  amount: number;
+}
+type Period = { period: string };
+
+export interface OrderRegister extends Period {
+  totals: { orders: number; value: number; open: number; open_value: number; closed: number; billed: number; received: number; free: number };
+  stages: { stage: Stage; orders: number; value: number }[];
+  cases: { name: string; orders: number }[];
+  by_month: { label: string; orders: number; value: number }[];
+  by_csm: Grouped[];
+  rows: (OrderRow & { stage: Stage; status: string; stage_days: number | null; closed_on: string | null })[];
+}
+
+export interface UnbilledWork extends Period {
+  totals: { orders: number; left: number; ready: number; ready_orders: number; rest: number; part_billed: number; oldest: number };
+  stages: { stage: string; orders: number; amount: number }[];
+  by_age: { label: string; orders: number; amount: number }[];
+  by_csm: Grouped[];
+  by_client: (Grouped & { short: string })[];
+  rows: (OrderRow & { stages: string[]; next: string; ready: number; rest: number; days: number; bucket: string })[];
+}
+
+export interface Receivables extends Period {
+  totals: { bills: number; orders: number; billed: number; received: number; to_receive: number; overdue: number; overdue_bills: number; soon: number; soon_bills: number };
+  by_age: { label: string; invoices: number; to_receive: number }[];
+  by_client: { name: string; short: string; bills: number; amount: number; overdue: number }[];
+  by_csm: { name: string; bills: number; amount: number }[];
+  rows: {
+    order_id: number;
+    order_no: string;
+    client: string;
+    contact: string;
+    csm: string;
+    stores: string;
+    invoice_no: string;
+    invoice_date: string;
+    due_on: string;
+    bill_amount: number;
+    tax_amount: number;
+    invoice_amount: number;
+    advance_received: number;
+    to_receive: number;
+    days: number;
+    bucket: string;
+    credit_days: number;
+    overdue_days: number;
+    last_paid: string | null;
+    state: "Overdue" | "Due in 7 days" | "Not due yet";
+  }[];
+}
+
+export type CloseKind = "Paid in full" | "Closed by admin" | "Nothing to bill" | "Merged";
+export interface ClosedRegister extends Period {
+  totals: { orders: number; value: number; received: number; written_off: number; written_off_orders: number; avg_days: number | null; free: number };
+  by_how: { how: CloseKind; orders: number; value: number; share: number | null }[];
+  by_month: { label: string; orders: number; value: number }[];
+  speed: { label: string; orders: number }[];
+  cases: { name: string; orders: number }[];
+  rows: (OrderRow & { closed_on: string; how: CloseKind; merged_into: string | null; note: string; written_off: number; days: number })[];
+}
+
+export interface AttendanceRegister extends Period {
+  month: string;
+  totals: { people: number; rate: number | null; days: number; half: number; absent: number; leave: number; minutes: number; overtime_minutes: number };
+  daily: { day: string; off: string | null; present: number; half: number; absent: number; leave: number; overtime: number }[];
+  rows: {
+    user_id: number;
+    name: string;
+    emp_code: string | null;
+    role: string;
+    full_days: number;
+    half_days: number;
+    days: number;
+    absent: number;
+    leave: number;
+    minutes: number;
+    overtime_minutes: number;
+    rate: number | null;
+    marks: { day: string; status: DayStatus | null; off: string | null; minutes: number; overtime: number }[];
+  }[];
+}
+
+export type ProfitRow = OrderRow & {
+  income: number;
+  write_off: number;
+  production: number;
+  payments: number;
+  expected: number;
+  expenses: number;
+  /** Null while the cost of a line item is not known. */
+  profit: number | null;
+  margin: number | null;
+  missing: string[];
+  closed_on?: string;
+};
+export interface ProfitTotals {
+  orders: number;
+  income: number;
+  write_off: number;
+  production: number;
+  payments: number;
+  expected: number;
+  expenses: number;
+  order_profit: number;
+  profit_orders: number;
+  profit_sum: number;
+  loss_orders: number;
+  loss_sum: number;
+  left_out: number;
+  left_out_value: number;
+}
+export interface ProfitGroup {
+  name: string;
+  orders: number;
+  income: number;
+  expenses: number;
+  profit: number;
+}
+export interface ProfitAndLoss extends Period {
+  totals: ProfitTotals & { company: number; all_expenses: number; net: number };
+  /** False while filtered by CSM or client: the company's own costs are then left out. */
+  whole: boolean;
+  company: { kind: string; amount: number }[];
+  company_rows: { kind: string; on: string; what: string; detail: string; amount: number }[];
+  by_month: { label: string; orders: number; income: number; expenses: number; net: number }[];
+  by_client: ProfitGroup[];
+  by_csm: ProfitGroup[];
+  by_media: { media: string; lines: number; sft: number; qty: number; income: number; cost: number; profit: number }[];
+  free: { kind: string; lines: number; cost: number }[];
+  missing: { media: string; orders: number }[];
+  rows: ProfitRow[];
+  running: { totals: ProfitTotals; rows: ProfitRow[] };
+}
+
+export interface OrderLines {
+  lines: { id: number; store: string; location: string; media: string; width: number; height: number; qty: number; sft: number; per_piece: boolean; rate: number; amount: number; kind: string; state: string }[];
+  bills: { id: number; no: string; date: string | null; amount: number; tax: number; received: number }[];
+}
+export const fetchOrderLines = (id: number) => apiFetch<OrderLines>(`/reports/register/order/${id}`);
+
+export interface OrderProfit {
+  row: ProfitRow;
+  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; cost: { rate: number; per_piece: boolean; cost: number } | null }[];
+  payments: { id: number; to: string; what: string; purpose: string; amount: number; paid: boolean; on: string }[];
+}
+export const fetchOrderProfit = (id: number) => apiFetch<OrderProfit>(`/reports/profit/order/${id}`);
+
+// ---------------------------------------------------------------------------------------
+// Production costs and monthly costs
+
+const COSTS = "/production-costs";
+interface CostRate {
+  id: number;
+  rate: number;
+  per_piece: boolean;
+  from: string;
+  note: string | null;
+}
+export interface CostItem {
+  id: number;
+  name: string;
+  is_active: boolean;
+  per_piece: boolean;
+  rate_varies: boolean;
+  /** How many order lines use it. */
+  lines: number;
+  now: CostRate | null;
+  history: CostRate[];
+}
+export const fetchCosts = () => apiFetch<{ items: CostItem[] }>(COSTS);
+export const setCost = (mediaId: number, data: { rate: number; from: string; note?: string | null }) => apiFetch(`${COSTS}/${mediaId}`, { method: "PUT", data });
+export const removeCost = (id: number) => apiFetch(`${COSTS}/rates/${id}`, { method: "DELETE" });
+export const downloadCostSheet = () => apiDownload(`${COSTS}/template`);
+
+export interface TypedCost {
+  row: number;
+  media: string;
+  rate: string;
+  from: string;
+}
+export interface CostCheck {
+  good: { row: number; media: string; per_piece: boolean; rate: number; from: string }[];
+  wrong: (TypedCost & { problem: string })[];
+}
+export const previewCostSheet = (file: File) => apiFetch<CostCheck>(`${COSTS}/preview`, { method: "POST", data: file, headers: { "Content-Type": "application/octet-stream" } });
+export const checkCostRows = (rows: TypedCost[]) => apiFetch<CostCheck>(`${COSTS}/rows`, { method: "POST", data: { rows, save: false } });
+export const saveCostRows = (rows: TypedCost[]) => apiFetch<{ saved: number }>(`${COSTS}/rows`, { method: "POST", data: { rows, save: true } });
+
+export interface Overhead {
+  id: number;
+  label: string;
+  amount: number;
+  note: string | null;
+}
+export interface OverheadMonth {
+  month: string;
+  total: number;
+  rows: Overhead[];
+  /** Salaries already paid through payment requests that month. */
+  salary_paid: number;
+}
+export const fetchOverheads = () => apiFetch<{ months: OverheadMonth[] }>(`${COSTS}/overheads`);
+export const saveOverhead = (id: number | null, data: { month: string; label: string; amount: number; note: string | null }) => apiFetch(`${COSTS}/overheads${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", data });
+export const removeOverhead = (id: number) => apiFetch(`${COSTS}/overheads/${id}`, { method: "DELETE" });
+export const copyOverheads = (month: string) => apiFetch<{ copied: number }>(`${COSTS}/overheads/copy`, { method: "POST", data: { month } });

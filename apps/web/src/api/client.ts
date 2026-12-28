@@ -1,6 +1,7 @@
 import axios from "axios";
 import { MAYBE_SAVED_TEXT, friendlyError } from "@/lib/friendly-error";
 import { fyHeader } from "@/lib/fy";
+import { askLowRateReason } from "@/lib/low-rate-ask";
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
@@ -32,6 +33,18 @@ apiClient.interceptors.response.use(
       } catch {
         // Not JSON after all; the status alone decides the wording.
       }
+    }
+
+    // A rate below the allowed one needs a reason: ask for it, and send the same save again.
+    const low = error?.response?.data;
+    if (error?.response?.status === 400 && low?.low_rate && Array.isArray(low.low_rate_lines)) {
+      const reason = await askLowRateReason(low.low_rate_lines);
+      if (reason) {
+        const { config } = error;
+        const body = typeof config.data === "string" && config.data ? JSON.parse(config.data) : (config.data ?? {});
+        return apiClient.request({ ...config, data: { ...body, low_rate_reason: reason } });
+      }
+      low.message = "Not saved. Change the low rate, or save again and write the reason.";
     }
 
     // Every screen that shows err.message now shows plain words, never

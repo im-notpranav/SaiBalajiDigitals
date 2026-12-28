@@ -81,6 +81,8 @@ export interface OrderItem {
   per_piece?: boolean;
   /** The typed rate is below the standard: PENDING holds the order's bill until it is decided. */
   low_rate_state?: "PENDING" | "APPROVED" | "CHANGED" | null;
+  /** Why the CSM typed a rate below the allowed one (2026-12-28). */
+  low_rate_reason?: string | null;
   low_rate_asked?: number | null;
   low_rate_standard?: number | null;
   remarks_set_at?: string | null;

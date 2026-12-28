@@ -39,12 +39,12 @@ describe("standard rates", () => {
   it("a new client's rate at or above the standard is live; one below it waits", async () => {
     const c = await client();
     expect((await add(c, steel, 100)).body.live).toBe(true);
-    expect((await add(c, wood, 90)).body).toMatchObject({ live: false, standard: 100 });
+    expect((await add(c, wood, 90)).body).toMatchObject({ live: false, standard: null, has_standard: true });
     // With no standard rate, a first card still needs the Admin once.
     expect((await add(c, plain, 40)).body.live).toBe(false);
     expect(await live(c)).toEqual({ [steel]: 100 });
     const card = await waiting(c);
-    expect(card.rates.map((r: any) => [r.media, r.standard])).toEqual(expect.arrayContaining([[wood, 100], [plain, null]]));
+    expect(card.rates.map((r: any) => [r.media, r.standard])).toEqual(expect.arrayContaining([[wood, null], [plain, null]]));
 
     // A better rate for the same item takes the waiting one's place.
     expect((await add(c, wood, 110)).body.live).toBe(true);

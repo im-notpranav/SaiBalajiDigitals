@@ -20,13 +20,13 @@ type Decide = (orderId: number, body: { rates: { id: number; rate: number }[]; n
 
 const amountAt = (l: Line, rate: number) => Math.round((l.per_piece ? l.qty : l.total_sft) * rate * 100) / 100;
 
-/** Orders with a rate below the standard, the oldest first (owner, 2026-12-28). */
+/** Orders with a rate below the allowed rate, the oldest first (owner, 2026-12-28). */
 export function LowRates({ onDone }: { onDone: () => void }) {
   const { data, isPending, error, refetch } = useQuery({ queryKey: ["low-rates"], queryFn: fetchLowRates, refetchInterval: 60_000 });
   if (isPending) return <LoadingState />;
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (!data.orders.length)
-    return <EmptyState icon={Inbox} title="No low rate waiting" description="An order a CSM makes below the standard rate shows here." />;
+    return <EmptyState icon={Inbox} title="No low rate waiting" description="An order a CSM makes below the allowed rate shows here." />;
   return (
     <div className="grid gap-3">
       {data.orders.map((o) => (
@@ -38,10 +38,11 @@ export function LowRates({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** One order's low rates: keep each typed rate, take the standard, or type another. */
+/** One order's low rates: keep each typed rate or type another. The Super Admin also sees the minimum. */
 export function LowRateReview({ order: o, decide, onDone, link = false }: { order: LowRateOrder; decide: Decide; onDone: () => void; link?: boolean }) {
   const [rates, setRates] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
+  const seesMinimum = o.lines.some((l) => l.standard != null);
   const typed = (l: Line) => rates[l.id] ?? String(l.rate);
   const valid = (l: Line) => /^\d+(\.\d{1,2})?$/.test(typed(l).trim()) && Number(typed(l)) > 0;
   const changed = o.lines.filter((l) => valid(l) && Number(typed(l)) !== l.rate);
@@ -75,17 +76,21 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => setAll((l) => l.standard)}>Use standard rates</Button>
+          {seesMinimum && <Button type="button" size="sm" variant="outline" onClick={() => setAll((l) => l.standard ?? l.rate)}>Use minimum rates</Button>}
           {changed.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => setRates({})}>Keep typed rates</Button>}
         </div>
       </div>
+      <p className="rounded-lg border-l-4 border-orange-500 bg-orange-500/10 px-3 py-2 text-sm">
+        <span className="font-semibold">Reason: </span>
+        {o.reason ?? "None written. This order was made before a reason was asked for."}
+      </p>
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Line item</TableHead>
             <TableHead className="hidden text-right sm:table-cell">Size (in)</TableHead>
             <TableHead className="hidden text-right sm:table-cell">Qty</TableHead>
-            <TableHead className="text-right">Standard</TableHead>
+            {seesMinimum && <TableHead className="text-right">Minimum</TableHead>}
             <TableHead className="hidden text-right sm:table-cell">Client&rsquo;s rate</TableHead>
             <TableHead className="text-right">CSM typed</TableHead>
             <TableHead className="text-right">Your rate</TableHead>
@@ -104,7 +109,7 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
                 </TableCell>
                 <TableCell className="hidden text-right sm:table-cell"><Size w={l.width} h={l.height} /></TableCell>
                 <TableCell className="hidden text-right tabular-nums sm:table-cell">{l.qty}</TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{inr(l.standard)}<span className="text-xs text-muted-foreground"> / {l.per_piece ? "piece" : "sft"}</span></TableCell>
+                {seesMinimum && <TableCell className="whitespace-nowrap text-right tabular-nums">{l.standard == null ? "—" : inr(l.standard)}<span className="text-xs text-muted-foreground"> / {l.per_piece ? "piece" : "sft"}</span></TableCell>}
                 <TableCell className="hidden text-right tabular-nums sm:table-cell">{l.card != null ? inr(l.card) : <span className="text-muted-foreground">None</span>}</TableCell>
                 <TableCell className="text-right font-semibold tabular-nums text-orange-600 dark:text-orange-400">{inr(l.rate)}</TableCell>
                 <TableCell className="text-right">

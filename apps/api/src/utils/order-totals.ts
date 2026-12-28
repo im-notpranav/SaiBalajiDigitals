@@ -57,7 +57,7 @@ export function itemBillable(item: any): number {
 export const ratesWaiting = (items: any[] | null | undefined): boolean =>
   (items ?? []).some((i) => i.low_rate_state === "PENDING" && itemBillable(i) > 0);
 
-export const RATE_HOLD_MESSAGE = "A rate below the standard rate waits for approval on this order. It can be billed once that is decided.";
+export const RATE_HOLD_MESSAGE = "A rate below the allowed rate waits for approval on this order. It can be billed once that is decided.";
 
 /** The signed effect of a whole-order adjustment; only Approved rows count. */
 export function orderAdjustmentValue(adj: any): number {

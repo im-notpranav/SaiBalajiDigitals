@@ -18,6 +18,7 @@ export type LowRateColumns = {
   low_rate_standard: number;
   low_rate_by: number;
   low_rate_at: Date;
+  low_rate_reason: string | null;
 };
 
 /** Judges a CSM's rates for one client on one day. An admin's rate is never held. */
@@ -25,6 +26,7 @@ export async function lowRateCheck(
   user: { id: number; role: string },
   clientName: string,
   on: Date | string = new Date(),
+  reason?: string | null,
 ): Promise<(media: string, rate: number) => Partial<LowRateColumns>> {
   if (user.role === "ADMIN") return () => ({});
   const [media, card] = await Promise.all([
@@ -39,6 +41,19 @@ export async function lowRateCheck(
     if (standard == null) return {};
     const floor = Math.min(standard, cards.get(nameKey(name)) ?? standard);
     if (rate >= floor - NOISE) return {};
-    return { low_rate_state: "PENDING", low_rate_asked: rate, low_rate_standard: standard, low_rate_by: user.id, low_rate_at: at };
+    return { low_rate_state: "PENDING", low_rate_asked: rate, low_rate_standard: standard, low_rate_by: user.id, low_rate_at: at, low_rate_reason: reason || null };
   };
+}
+
+/**
+ * The refusal when a rate is below the minimum and nobody wrote why (owner, 2026-12-28), or null.
+ * The page asks for the reason and sends the same thing again with `low_rate_reason`. The minimum
+ * itself is never in the reply: only the Super Admin may see it (utils/minimum-rate.ts).
+ */
+export function lowRateReasonBody(check: Awaited<ReturnType<typeof lowRateCheck>>, lines: { media: string; rate: number }[], reason: string | null | undefined) {
+  if ((reason ?? "").trim().length >= 3) return null;
+  const low = lines.filter((l) => check(l.media, Number(l.rate)).low_rate_state);
+  if (!low.length) return null;
+  const shown = [...new Map(low.map((l) => [`${l.media}|${l.rate}`, { media: l.media, rate: Number(l.rate) }])).values()];
+  return { low_rate: true, low_rate_lines: shown.slice(0, 50), message: `${shown.length === 1 ? `The rate of ${shown[0]!.media} is` : `${shown.length} rates are`} below the allowed rate. Write the reason for the admin.` };
 }

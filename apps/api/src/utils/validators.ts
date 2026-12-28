@@ -107,6 +107,8 @@ export const createOrderSchema = z.object({
   stores: z.array(createOrderStoreSchema).min(1).max(250),
   /** Line items whose typed rate should also go on the client's rate card ("Update rate card"). */
   rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
+  /** Why a rate is below the minimum; asked for only then (2026-12-28). */
+  low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional(),
 })
   .refine(remarksTextRefine, { message: "A reason is required for this remark type.", path: ["remarks_other_text"] })
   .refine(uniqueStores, uniqueStoresConfig);
@@ -151,6 +153,8 @@ export const updateOrderSchema = z.object({
   items: z.array(updateOrderItemSchema).min(1),
   /** Line items whose typed rate should also go on the client's rate card ("Update rate card"). */
   rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
+  /** Why a rate is below the minimum; asked for only then (2026-12-28). */
+  low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional(),
 }).refine(remarksTextRefine, { message: "A reason is required for this remark type.", path: ["remarks_other_text"] });
 
 /**
@@ -615,7 +619,7 @@ export const bulkOrderSchema = z
         .refine(uniqueStores, uniqueStoresConfig);
 
 /** The orders on the upload review screen, one per client. */
-export const bulkOrdersSchema = z.object({ orders: z.array(bulkOrderSchema).min(1).max(200) });
+export const bulkOrdersSchema = z.object({ orders: z.array(bulkOrderSchema).min(1).max(200), low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional() });
 
 /** What a CSM may change on a job they own: its work details, and which of their orders it is on. */
 export const csmJobSchema = z.object({

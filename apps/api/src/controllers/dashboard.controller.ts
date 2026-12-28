@@ -742,7 +742,7 @@ async function adminWaitingData() {
     waiting: [
       { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
       { key: "rate_cards", label: "Rate cards", count: rateCards, to: "/admin/rate-cards?view=waiting" },
-      { key: "low_rates", label: "Rates below standard", count: lowRates.length, to: "/admin/approvals?tab=low_rates" },
+      { key: "low_rates", label: "Rates below the allowed rate", count: lowRates.length, to: "/admin/approvals?tab=low_rates" },
       { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
       { key: "client_access", label: "Client access asks", count: clientAsks, to: "/admin/approvals?tab=client_access" },
       { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },

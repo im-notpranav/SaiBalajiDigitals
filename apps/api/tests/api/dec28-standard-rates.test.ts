@@ -18,7 +18,7 @@ const flex = uniq("Flex "), adaptor = uniq("Adaptor "), open = uniq("Install ");
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const line = (media: string, rate: number, over: object = {}) => ({ media, width_inches: 120, height_inches: 12, qty: 1, rate, ...over });
 const send = (u: U, items: object[], name = client.name) =>
-  as(u).post("/api/orders").send({ client_name: name, date: today(), stores: [{ store_name: uniq("Store "), location: "Hyderabad", items }] });
+  as(u).post("/api/orders").send({ client_name: name, date: today(), low_rate_reason: "Agreed with the client", stores: [{ store_name: uniq("Store "), location: "Hyderabad", items }] });
 async function make(u: U, items: object[]) {
   const res = await send(u, items);
   expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -50,11 +50,11 @@ describe("a rate below the standard", () => {
     await install(o.id);
     const held = await bill(o.id, 100);
     expect(held.status).toBe(409);
-    expect(held.body.message).toMatch(/below the standard rate/);
+    expect(held.body.message).toMatch(/below the allowed rate/);
 
     const list = await as(admin).get("/api/rate-cards/low-rates");
     const row = list.body.orders.find((x: any) => x.order.id === o.id);
-    expect(row.lines).toMatchObject([{ rate: 50, standard: 60, amount: 500, card: null }]);
+    expect(row.lines).toMatchObject([{ rate: 50, standard: null, amount: 500, card: null }]);
     expect((await as(csm).post(`/api/rate-cards/low-rates/${o.id}/approve`).send({})).status).toBe(403);
     expect((await as(admin).post(`/api/rate-cards/low-rates/${o.id}/approve`).send({})).body).toEqual({ approved: 1, changed: 0 });
     expect((await as(admin).post(`/api/rate-cards/low-rates/${o.id}/approve`).send({})).status).toBe(409);

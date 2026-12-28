@@ -17,7 +17,7 @@ export const APPROVAL_KINDS = [
   { key: "AREA_NAME", label: "Area name", hint: "A new location asked for from an order or a recce", head: true },
   { key: "LINE_ITEM", label: "Line item", hint: "A new line item name for the Master Library", head: true },
   { key: "NEW_CLIENT", label: "New client", hint: "A new client name and its details", head: true },
-  { key: "RATE_CARD", label: "Rate card", hint: "A client's rates below the standard", head: true, money: true },
+  { key: "RATE_CARD", label: "Rate card", hint: "A client's rates below the allowed rate", head: true, money: true },
   { key: "PAYMENT_NO_DETAILS", label: "Payment: no need to submit details", hint: "The first check, before Cost Control", head: true, money: true, payment: true },
   { key: "LESS_AMOUNT", label: "Less amount", hint: "Money taken off an order", head: true, money: true },
   { key: "EXTRA_AMOUNT", label: "Extra amount", hint: "Money added to an order", head: true, money: true },

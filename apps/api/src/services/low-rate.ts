@@ -21,6 +21,8 @@ export interface WaitingLowRate {
   order: { id: number; order_no: string; client_name: string };
   by: { id: number; name: string }[];
   since: Date;
+  /** What the CSM wrote. */
+  reason: string | null;
   lines: {
     id: number;
     store: string;
@@ -57,9 +59,10 @@ export async function waitingLowRates(where: Prisma.OrderItemWhereInput = {}): P
     if (!o) {
       const { date, ...order } = i.order;
       cards.set(i.order_id, await cardRatesFor(order.client_name, date));
-      o = { order, by: [], since: i.low_rate_at ?? date, lines: [] };
+      o = { order, by: [], since: i.low_rate_at ?? date, reason: null, lines: [] };
       orders.set(i.order_id, o);
     }
+    if (i.low_rate_reason && !o.reason?.includes(i.low_rate_reason)) o.reason = [o.reason, i.low_rate_reason].filter(Boolean).join(". ");
     const asker = i.low_rate_by ? people.get(i.low_rate_by) : undefined;
     if (asker && !o.by.some((b) => b.id === asker.id)) o.by.push(asker);
     o.lines.push({
@@ -86,12 +89,12 @@ export async function tellLowRates(orderId: number, by: { id: number; name: stri
   try {
     const [o] = await waitingLowRates({ order_id: orderId, ...(itemIds ? { id: { in: itemIds } } : {}) });
     if (!o) return;
-    const shown = o.lines.slice(0, 4).map((l) => `${l.media} ${inr(l.rate)} (standard ${inr(l.standard)})`).join(", ");
+    const shown = o.lines.slice(0, 4).map((l) => `${l.media} ${inr(l.rate)}`).join(", ");
     await notifyApprovers({
       kinds: ["RATE_CARD"],
       parties: [by.id],
-      title: `Rate below standard: ${o.order.order_no}`,
-      body: `${by.name} made ${o.order.order_no} for ${o.order.client_name}: ${shown}${o.lines.length > 4 ? ` and ${o.lines.length - 4} more` : ""}. Its bill waits for you.`,
+      title: `Rate below the allowed rate: ${o.order.order_no}`,
+      body: `${by.name} made ${o.order.order_no} for ${o.order.client_name}: ${shown}${o.lines.length > 4 ? ` and ${o.lines.length - 4} more` : ""}.${o.reason ? ` Reason: ${o.reason}.` : ""} Its bill waits for you.`,
       orderId,
       adminLink: `rates/low/${orderId}`,
       item: `low_rate/${orderId}`,
@@ -135,7 +138,7 @@ export async function settleLowRates(orderId: number, admin: Actor, rateOf: (lin
       else {
         changed.push(`${l.media} ${inr(typed)} to ${inr(rate)}`);
         await tx.orderChangeLog.create({
-          data: { order_id: orderId, changed_by: admin.id, field_changed: `Item ${l.s_no} – Rate`, old_value: typed.toFixed(2), new_value: `${rate.toFixed(2)} (below the standard rate)` },
+          data: { order_id: orderId, changed_by: admin.id, field_changed: `Item ${l.s_no} – Rate`, old_value: typed.toFixed(2), new_value: `${rate.toFixed(2)} (below the allowed rate)` },
         });
       }
     }

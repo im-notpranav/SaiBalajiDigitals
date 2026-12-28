@@ -51,7 +51,7 @@ const HELP: Record<Key, string> = {
   client_access:
     "A CSM asking for one order on another CSM's client. That CSM answers; you step in when they are away or have not answered in a day.",
   low_rates:
-    "Orders with a rate below the standard and below the client's own approved rate. The order is made and work goes on; only its bill waits for you.",
+    "Orders with a rate below the allowed rate and below the client's own approved rate. The order is made and work goes on; only its bill waits for you.",
   rate_cards: "A client's first rate card, or a whole new uploaded card. One item per client.",
   names: "New client, line item or location names asked for from order forms.",
   locations: "Locations not yet marked Base City or Out of Base City. Confirm many at once.",

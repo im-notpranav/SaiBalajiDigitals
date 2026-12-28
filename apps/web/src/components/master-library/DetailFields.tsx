@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { fetchMachines } from "@/api/machines";
 import { MachineMultiSelect } from "@/components/production/MachineMultiSelect";
 import { fetchCsmOptions } from "@/api/allocation";
+import { useAuth } from "@/lib/auth-store";
 import { isNamedCsm } from "@/lib/client-owner";
 import { LocationCombobox } from "@/components/orders/AutocompleteComboboxes";
 import type { MasterKind } from "@/api/masterLibrary";
@@ -41,7 +42,7 @@ export interface Details {
   /** Line items: every machine it is made on. */
   machine_ids: number[];
   hsn_code: string;
-  /** Line items, admin only: the standard rate as text, and whether the rate varies by job. */
+  /** Line items, Super Admin only: the minimum rate as text, and whether the rate varies by job. */
   standard_rate: string;
   rate_varies: boolean;
   /** Line items, admin only: payment requests on an order with it have no order value limit. */
@@ -110,12 +111,12 @@ export const mediaRates = (d: Details) => ({ rate_varies: d.rate_varies, payment
 /** Eight digits for goods, six for a service (SAC). */
 const hsnOk = (code: string) => /^(\d{6}|\d{8})$/.test(code);
 
-/** What is wrong with a line item's HSN code or standard rate, or null. */
+/** What is wrong with a line item's HSN code or minimum rate, or null. */
 export const mediaProblem = (d: Details): string | null =>
   d.hsn_code && !hsnOk(d.hsn_code)
     ? "An HSN code has 8 digits, or 6 for a service."
     : !d.rate_varies && d.standard_rate.trim() && !(Number(d.standard_rate) > 0)
-      ? "The standard rate must be more than zero."
+      ? "The minimum rate must be more than zero."
       : null;
 
 /** Credit days must be a whole number from 0 to 365; blank keeps what is saved. */
@@ -181,13 +182,14 @@ export function DetailFields({
   idPrefix: string;
   /** The admin's dialog: pick the CSM and backup CSM who own the client, not a typed name. */
   owners?: boolean;
-  /** The admin's dialogs: a line item's standard rate, and whether it varies by job. */
+  /** The admin's dialogs: a line item's minimum rate (Super Admin only), and whether it varies by job. */
   rates?: boolean;
   /** A new client: short name, address, GSTIN, contact person, phone and email are required.
    *  A new location: the state is. */
   required?: boolean;
 }) {
   const mark = required ? req : opt;
+  const isSuper = !!useAuth().user?.is_super_admin;
   const set = <K extends keyof Details>(k: K, v: Details[K]) => onChange({ ...value, [k]: v });
   const { data: machines } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const { data: csmData } = useQuery({ queryKey: ["work-jobs", "csm-options"], queryFn: fetchCsmOptions, enabled: kind === "CLIENT" && owners, staleTime: 60_000 });
@@ -401,7 +403,8 @@ export function DetailFields({
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">New order lines use this. Lines already saved keep their amounts.</p>
-            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Standard rate (₹ per {value.per_piece ? "piece" : "sft"}) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            {isSuper && <>
+            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Minimum rate (₹ per {value.per_piece ? "piece" : "sft"}) <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Input
               id={`${idPrefix}-std`}
               value={value.rate_varies ? "" : value.standard_rate}
@@ -410,7 +413,8 @@ export function DetailFields({
               disabled={value.rate_varies}
               placeholder={value.rate_varies ? "Not used" : "e.g. 12.50"}
             />
-            <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits.</p>
+            <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits. Only you see this figure.</p>
+            </>}
             <label className="mt-1 flex items-center gap-2 text-sm">
               <Checkbox checked={value.rate_varies} onCheckedChange={(v) => set("rate_varies", v === true)} />
               The rate varies by job, such as transportation

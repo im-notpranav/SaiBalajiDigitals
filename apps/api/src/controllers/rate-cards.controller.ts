@@ -236,7 +236,7 @@ export const listStandards = async (_req: Request, res: Response) => {
       select: { name: true, standard_rate: true, rate_varies: true, per_piece: true },
       orderBy: { name: "asc" },
     });
-    return res.json({ items: media.map((m) => ({ media: m.name, standard: m.standard_rate == null ? null : Number(m.standard_rate), varies: m.rate_varies, per_piece: m.per_piece })) });
+    return res.json({ items: media.map((m) => ({ media: m.name, standard: m.standard_rate == null ? null : Number(m.standard_rate), has_standard: m.standard_rate != null, varies: m.rate_varies, per_piece: m.per_piece })) });
   } catch (err) {
     console.error("listStandards", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -344,9 +344,9 @@ export const createRateCard = async (req: Request, res: Response) => {
         client,
         user,
         wasWaiting,
-        standard != null ? `${user.name} asks for ${item.name} at ₹${parsed.data.rate}, below the standard ₹${standard}.` : undefined,
+        standard != null ? `${user.name} asks for ${item.name} at ₹${parsed.data.rate}, below the allowed rate.` : undefined,
       );
-      return res.status(201).json({ rate: out(saved), live: false, standard });
+      return res.status(201).json({ rate: out(saved), live: false, standard, has_standard: standard != null });
     }
     const [, created] = await prisma.$transaction([
       // This rate takes the place of one still waiting for the same line item.

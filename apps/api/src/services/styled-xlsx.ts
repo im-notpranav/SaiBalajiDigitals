@@ -1,12 +1,16 @@
 import JSZip from "jszip";
 
 /**
- * Small Excel writer for the attendance files. SheetJS cannot write colours or borders, so the
+ * Small Excel writer for the attendance files and the registers under Reports. SheetJS cannot write colours or borders, so the
  * workbook's XML is written here.
  */
 export type Fill = "green" | "amber" | "red" | "purple" | "grey" | "blue";
 /** `min` is a length of time in minutes, shown as 9:30 and still a number Excel can add up. */
-export type Cell = string | number | { min: number } | { text: string; fill: Fill };
+export type Cell = string | number | { min: number } | { text: string; fill: Fill } | Money | Day;
+/** Rupees, grouped as lakhs and crores, and still a number Excel can add up. */
+export type Money = { inr: number };
+/** A date as YYYY-MM-DD, saved as a real Excel date. */
+export type Day = { day: string };
 export interface Sheet {
   name: string;
   title: string;
@@ -22,6 +26,10 @@ export interface Sheet {
   /** Columns that stay in view when scrolling sideways. */
   freeze?: number;
   landscape?: boolean;
+  /** The registers' look (owner, 2026-12-28): blue headings, an orange totals row, long text wrapped, and Excel's own filters. */
+  report?: boolean;
+  /** Bold last row, for `report` sheets. */
+  total?: Cell[];
 }
 
 const xml = (v: string | number) =>
@@ -46,6 +54,10 @@ const edge = (side: string, style: string) => `<${side} style="${style}"><color 
 const box = (style: string) => `<border>${["left", "right", "top", "bottom"].map((s) => edge(s, style)).join("")}<diagonal/></border>`;
 const xf = (font: number, fill: number, border: number, align: string, numFmt = 0, wrap = false) =>
   `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${align}" vertical="center"${wrap ? ' wrapText="1"' : ""}/></xf>`;
+/** The registers' cells, placed after the ones above. */
+const R = TIME + 1 + FILL_KEYS.length;
+const R_TITLE = R, R_NOTE = R + 1, R_HEAD = R + 2, R_LEFT = R + 3, R_CENTRE = R + 4, R_INR = R + 5, R_DAY = R + 6, R_NUM = R + 7, T_LEFT = R + 8, T_INR = R + 9, T_NUM = R + 10, R_LOSS = R + 11, T_LOSS = R + 12;
+const BLUE = 3 + FILL_KEYS.length, ORANGE = BLUE + 1, PALE = BLUE + 2;
 const XFS = [
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`,
   xf(1, 0, 2, "center"),
@@ -54,13 +66,30 @@ const XFS = [
   xf(0, 0, 1, "center"),
   xf(0, 0, 1, "center", 164),
   ...FILL_KEYS.map((_, i) => xf(0, 3 + i, 1, "center")),
+  xf(4, BLUE, 0, "left"),
+  xf(0, PALE, 0, "left"),
+  xf(3, BLUE, 3, "center", 0, true),
+  xf(0, 0, 3, "left", 0, true),
+  xf(0, 0, 3, "center", 0, true),
+  xf(0, 0, 3, "right", 165),
+  xf(0, 0, 3, "center", 166),
+  xf(0, 0, 3, "right"),
+  xf(2, ORANGE, 3, "left"),
+  xf(2, ORANGE, 3, "right", 165),
+  xf(2, ORANGE, 3, "right"),
+  // A format takes two conditions, so a large loss needs its own to be grouped in lakhs.
+  xf(0, 0, 3, "right", 167),
+  xf(2, ORANGE, 3, "right", 167),
 ];
 const STYLES =
   `${XML}<styleSheet xmlns="${MAIN}">` +
-  `<numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>` +
-  `<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FF0563C1"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
-  `<fills count="${3 + FILL_KEYS.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${solid("FF9DC3E6")}${FILL_KEYS.map((k) => solid(FILLS[k])).join("")}</fills>` +
-  `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>${box("thin")}${box("medium")}</borders>` +
+  `<numFmts count="4"><numFmt numFmtId="164" formatCode="[h]:mm"/>` +
+  `<numFmt numFmtId="165" formatCode="[&gt;=10000000]&quot;₹&quot;##\\,##\\,##\\,##0.00;[&gt;=100000]&quot;₹&quot;##\\,##\\,##0.00;&quot;₹&quot;#,##0.00"/>` +
+  `<numFmt numFmtId="166" formatCode="dd\\-mm\\-yyyy"/>` +
+  `<numFmt numFmtId="167" formatCode="[&lt;=-10000000]\\-&quot;₹&quot;##\\,##\\,##\\,##0.00;[&lt;=-100000]\\-&quot;₹&quot;##\\,##\\,##0.00;&quot;₹&quot;#,##0.00"/></numFmts>` +
+  `<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FF0563C1"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="15"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>` +
+  `<fills count="${6 + FILL_KEYS.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${solid("FF9DC3E6")}${FILL_KEYS.map((k) => solid(FILLS[k])).join("")}${solid("FF1D6FF2")}${solid("FFFFD9A8")}${solid("FFEAF2FF")}</fills>` +
+  `<borders count="4"><border><left/><right/><top/><bottom/><diagonal/></border>${box("thin")}${box("medium")}${box("thin").replaceAll("FF000000", "FFC9D6E8")}</borders>` +
   `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
   `<cellXfs count="${XFS.length}">${XFS.join("")}</cellXfs>` +
   `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
@@ -69,13 +98,35 @@ const STYLES =
 const col = (i: number): string => (i >= 26 ? col(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 
 function cellXml(ref: string, v: Cell, style: number): string {
-  if (typeof v === "number") return `<c r="${ref}" s="${style}"><v>${v}</v></c>`;
+  if (typeof v === "number") return `<c r="${ref}" s="${style === T_LEFT ? T_NUM : style === R_LEFT || style === R_CENTRE ? R_NUM : style}"><v>${v}</v></c>`;
   if (typeof v === "object" && "min" in v) return `<c r="${ref}" s="${TIME}"><v>${v.min / 1440}</v></c>`;
+  if (typeof v === "object" && "inr" in v) return `<c r="${ref}" s="${v.inr < 0 ? (style === T_LEFT ? T_LOSS : R_LOSS) : style === T_LEFT ? T_INR : R_INR}"><v>${v.inr}</v></c>`;
+  if (typeof v === "object" && "day" in v) return `<c r="${ref}" s="${R_DAY}"><v>${Math.round(Date.parse(`${v.day}T00:00:00Z`) / 86_400_000) + 25_569}</v></c>`;
   const [text, s] = typeof v === "string" ? [v, style] : [v.text, fillStyle(v.fill)];
   return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xml(text)}</t></is></c>`;
 }
 
+function reportXml(s: Sheet): string {
+  const last = col(s.head.length - 1);
+  const row = (r: number, cells: Cell[], style: (i: number) => number, height?: number) =>
+    `<row r="${r}"${height ? ` ht="${height}" customHeight="1"` : ""}>${cells.map((v, i) => cellXml(`${col(i)}${r}`, v, style(i))).join("")}</row>`;
+  const across = (text: string) => s.head.map((_, i) => (i ? "" : text));
+  const end = 3 + Math.max(1, s.rows.length);
+  const body = s.rows.length ? s.rows.map((c, i) => row(4 + i, c, (n) => (s.left.includes(n) ? R_LEFT : R_CENTRE))) : [row(4, across(s.empty), () => R_CENTRE)];
+  const merges = [`A1:${last}1`, `A2:${last}2`, ...(s.rows.length ? [] : [`A4:${last}4`])];
+  return (
+    `${XML}<worksheet xmlns="${MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` +
+    `<sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ${s.freeze ? `xSplit="${s.freeze}" ` : ""}ySplit="3" topLeftCell="${col(s.freeze ?? 0)}4" activePane="${s.freeze ? "bottomRight" : "bottomLeft"}" state="frozen"/></sheetView></sheetViews>` +
+    `<cols>${s.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` +
+    `<sheetData>${row(1, across(s.title), () => R_TITLE, 30)}${row(2, across(s.note ?? ""), () => R_NOTE, 20)}${row(3, s.head, () => R_HEAD, 32)}${body.join("")}${s.total && s.rows.length ? row(end + 1, s.total, () => T_LEFT, 22) : ""}</sheetData>` +
+    `${s.rows.length ? `<autoFilter ref="A3:${last}${end}"/>` : ""}` +
+    `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` +
+    `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`
+  );
+}
+
 function sheetXml(s: Sheet): string {
+  if (s.report) return reportXml(s);
   const last = col(s.head.length - 1);
   const row = (r: number, cells: Cell[], style: (i: number) => number, height = 18) =>
     `<row r="${r}" ht="${height}" customHeight="1">${cells.map((v, i) => cellXml(`${col(i)}${r}`, v, style(i))).join("")}</row>`;

@@ -8,7 +8,7 @@ import { kindOfRemark } from "../utils/approval-kinds";
 import { generateOrderId, isOrderNumbersUsedUp, previewOrderNumbers } from "../utils/order-sequence";
 import { buildOrderTemplate, parseOrderTemplate } from "../utils/order-template";
 import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
-import { lowRateCheck } from "../utils/low-rate";
+import { lowRateCheck, lowRateReasonBody } from "../utils/low-rate";
 import { tellLowRates } from "../services/low-rate";
 import { blockedClients } from "../utils/upload-problems";
 import { bulkOrdersSchema } from "../utils/validators";
@@ -143,7 +143,9 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       if (noSize) return res.status(400).json({ message: noSize });
     }
     // A CSM's rates below the standard wait for approval; the orders are made all the same.
-    const lowRates = await Promise.all(parsed.data.orders.map((o) => lowRateCheck(user, o.client_name, o.date)));
+    const lowRates = await Promise.all(parsed.data.orders.map((o) => lowRateCheck(user, o.client_name, o.date, parsed.data.low_rate_reason)));
+    const whyLow = parsed.data.orders.map((o, i) => lowRateReasonBody(lowRates[i]!, o.stores.flatMap((s) => s.items), parsed.data.low_rate_reason)).filter((x) => x !== null);
+    if (whyLow.length) return res.status(400).json({ ...whyLow[0], low_rate_lines: whyLow.flatMap((w) => w.low_rate_lines).slice(0, 50) });
 
     // Each order's CSM must own the client, back it up, or the client must be open to all (D8).
     for (const o of parsed.data.orders) {
