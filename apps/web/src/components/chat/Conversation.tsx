@@ -263,7 +263,7 @@ function Bubble({
             })
           }
           className={cn(
-            "min-w-0 max-w-[82%] rounded-2xl px-3 py-1.5 text-[15px] leading-snug transition-shadow sm:max-w-[70%] sm:text-sm",
+            "min-w-0 max-w-[82%] rounded-2xl px-3.5 py-2 text-[15px] leading-normal shadow-[0_1px_4px_rgb(5_35_80/0.22)] transition-shadow sm:max-w-[70%]",
             mine ? "bg-primary-deep text-white" : "border bg-card",
             tagged &&
               "border-warning bg-[color-mix(in_oklab,var(--color-warning)_15%,var(--color-card))]",
@@ -278,7 +278,7 @@ function Bubble({
           <span
             className={cn(
               "float-right ml-2 mt-1 text-[11px] tabular-nums",
-              mine ? "text-white/80" : "text-muted-foreground",
+              mine ? "text-white/90" : "text-muted-foreground",
             )}
           >
             {foot}
@@ -293,7 +293,7 @@ function Bubble({
               const r = e.currentTarget.getBoundingClientRect();
               onMenu(r.left + r.width / 2, r.bottom - 8);
             }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-foreground/70 opacity-0 hover:bg-card focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-70"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-card/80 text-foreground/80 opacity-0 hover:bg-card focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-70"
           >
             <ChevronDown className="h-4 w-4" aria-hidden />
           </button>
