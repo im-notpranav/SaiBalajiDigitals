@@ -31,7 +31,7 @@ export const Route = createFileRoute("/_portal/accountant/payments")({
     ...(VIEWS.some((v) => v.key === s.state) ? { state: s.state as PayFilter } : {}),
     ...(typeof s.q === "string" && s.q ? { q: s.q } : typeof s.q === "number" ? { q: String(s.q) } : {}),
   }),
-  head: () => ({ meta: [{ title: "Payment Update — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Payment Update — SBD BMS" }] }),
   component: PaymentUpdate,
 });
 

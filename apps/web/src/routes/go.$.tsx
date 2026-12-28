@@ -12,7 +12,7 @@ import { destinationFor, readFromAlert } from "@/lib/use-order-nav";
  * keeps the portal from bouncing to the dashboard while sign-in is still loading.
  */
 export const Route = createFileRoute("/go/$")({
-  head: () => ({ meta: [{ title: "Opening… — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Opening… — SBD BMS" }] }),
   component: GoLink,
 });
 

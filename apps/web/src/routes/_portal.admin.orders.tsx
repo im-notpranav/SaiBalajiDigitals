@@ -28,7 +28,7 @@ import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { StartOrderDialog } from "@/components/orders/StartOrderDialog";
 
 export const Route = createFileRoute("/_portal/admin/orders")({
-  head: () => ({ meta: [{ title: "Order Oversight — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Order Oversight — SBD BMS" }] }),
   validateSearch: parseOrdersSearch,
   component: AdminOrders,
 });

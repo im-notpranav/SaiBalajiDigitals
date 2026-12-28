@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useRowLink } from "@/hooks/useRowLink";
 
 export const Route = createFileRoute("/_portal/designer/dashboard")({
-  head: () => ({ meta: [{ title: "Design Dashboard — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Design Dashboard — SBD BMS" }] }),
   component: DesignerDashboard,
 });
 

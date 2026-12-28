@@ -21,7 +21,7 @@ import { useAuth } from "@/lib/auth-store";
 
 /** `?lead=5` makes the order of that lead, which is then converted; `?request=5` is for that client request. */
 export const Route = createFileRoute("/_portal/employee/new-order")({
-  head: () => ({ meta: [{ title: "New Order — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "New Order — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { lead?: number; request?: number } => ({
     request: Number(search.request) > 0 ? Number(search.request) : undefined,
     lead: Number(search.lead) > 0 ? Number(search.lead) : undefined,

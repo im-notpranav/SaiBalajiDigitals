@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/overtime")({
-  head: () => ({ meta: [{ title: "Overtime — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Overtime — SBD BMS" }] }),
   component: OvertimePage,
 });
 

@@ -46,7 +46,7 @@ export function TrackingCard() {
         <Button type="submit" className="rounded-xl" disabled={!valid || minutes === data?.track_minutes || save.isPending}>Save</Button>
       </form>
       {data && !valid && <p className="mt-2 text-xs text-destructive">Use a whole number from 1 to 60.</p>}
-      {valid && minutes > 10 && <p className="mt-2 text-xs text-muted-foreground">Above 10 minutes needs SBD FieldForce 1.1.0 on the phone. An older copy keeps to 10.</p>}
+      {valid && minutes > 10 && <p className="mt-2 text-xs text-muted-foreground">Above 10 minutes needs app version 2.0.0 on the phone. An older copy keeps to 10.</p>}
     </div>
   );
 }

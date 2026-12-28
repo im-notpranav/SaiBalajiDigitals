@@ -11,7 +11,7 @@ import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/client/payments")({
-  head: () => ({ meta: [{ title: "Payments — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Payments — SBD BMS" }] }),
   component: ClientPaymentsPage,
 });
 

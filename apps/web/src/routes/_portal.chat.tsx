@@ -9,7 +9,7 @@ import { lastWork, openChatDock } from "@/lib/chat-dock";
 const idIn = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
 
 export const Route = createFileRoute("/_portal/chat")({
-  head: () => ({ meta: [{ title: "Chat — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Chat — SBD BMS" }] }),
   validateSearch: (
     s: Record<string, unknown>,
   ): { room?: number; msg?: number; new?: "group" | "message"; full?: boolean } => ({

@@ -52,7 +52,7 @@ const TAB_LABELS: Record<LibraryTab, string> = {
 };
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
-  head: () => ({ meta: [{ title: "Master Library — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Master Library — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab } => ({
     tab: isLibraryTab(search.tab) ? search.tab : undefined,
   }),

@@ -6,7 +6,7 @@ import { OrderDetail } from "@/components/orders/OrderDetail";
 import { fetchOrder } from "@/api/orders";
 
 export const Route = createFileRoute("/_portal/cost-control/orders_/$id")({
-  head: () => ({ meta: [{ title: "Order Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Order Details — SBD BMS" }] }),
   component: CostControlOrder,
 });
 

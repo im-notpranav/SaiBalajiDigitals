@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { LiveMap } from "@/components/tracking/LiveMap";
 
 export const Route = createFileRoute("/_portal/cost-control/live-map")({
-  head: () => ({ meta: [{ title: "Live Map — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Live Map — SBD BMS" }] }),
   component: () => (
     <>
       <PageHeader

@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/employee/clients")({
-  head: () => ({ meta: [{ title: "My Clients — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Clients — SBD BMS" }] }),
   component: MyClients,
 });
 

@@ -9,7 +9,7 @@ import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_portal/accountant/orders")({
-  head: () => ({ meta: [{ title: "Company Orders — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Company Orders — SBD BMS" }] }),
   validateSearch: parseOrdersSearch,
   component: AccountantOrders,
 });

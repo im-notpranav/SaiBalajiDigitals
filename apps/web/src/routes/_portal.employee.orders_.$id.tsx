@@ -23,7 +23,7 @@ const EDITABLE = ["Active", "Installed", "BillingCompleted", "Pending"];
 const LINES_EDITABLE = ["Active", "Installed"];
 
 export const Route = createFileRoute("/_portal/employee/orders_/$id")({
-  head: () => ({ meta: [{ title: "Order Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Order Details — SBD BMS" }] }),
   component: OrderDetailEmployee,
 });
 

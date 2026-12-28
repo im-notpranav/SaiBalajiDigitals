@@ -29,7 +29,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
 
 export const Route = createFileRoute("/_portal/admin/general-expenses")({
-  head: () => ({ meta: [{ title: "General Expenses — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "General Expenses — SBD BMS" }] }),
   component: GeneralExpenses,
 });
 

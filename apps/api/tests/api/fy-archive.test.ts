@@ -101,7 +101,7 @@ async function fullBackup(): Promise<Buffer> {
   expect(await jobEnd()).toMatchObject({ kind: "backup", state: "done" });
   const file = await as(superAdmin).get(`/api/fy-archive/${YEAR}/backup/file`).buffer(true).parse(binary);
   expect(file.status).toBe(200);
-  expect(file.headers["content-disposition"]).toContain("SBD-CRM-FY-2024-25-full-backup.zip");
+  expect(file.headers["content-disposition"]).toContain("SBD-BMS-FY-2024-25-full-backup.zip");
   return file.body as Buffer;
 }
 
@@ -310,7 +310,7 @@ describe("/api/fy-archive", () => {
     expect((await zip.file(pdf!)!.async("nodebuffer")).equals(PDF)).toBe(true);
     expect(await zip.file("All records (CSV)/QuotationItem.csv")!.async("string")).toContain("'=SUM(1)");
 
-    const wb = xlsx.read(await zip.file("SBD-CRM-FY-2024-25.xlsx")!.async("nodebuffer"));
+    const wb = xlsx.read(await zip.file("SBD-BMS-FY-2024-25.xlsx")!.async("nodebuffer"));
     expect(wb.SheetNames).toEqual([
       "Summary",
       "Orders",

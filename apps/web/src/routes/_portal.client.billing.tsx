@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/client/billing")({
-  head: () => ({ meta: [{ title: "Billing — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Billing — SBD BMS" }] }),
   component: ClientBillingPage,
 });
 

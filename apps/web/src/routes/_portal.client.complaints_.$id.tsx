@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ClientTicketPage } from "@/components/client-requests/ClientTickets";
 
 export const Route = createFileRoute("/_portal/client/complaints_/$id")({
-  head: () => ({ meta: [{ title: "Complaint — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Complaint — SBD BMS" }] }),
   component: TicketPage,
 });
 

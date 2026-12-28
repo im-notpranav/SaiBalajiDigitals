@@ -26,7 +26,7 @@ const VIEWS: { key: BillView; label: string }[] = [
 export const Route = createFileRoute("/_portal/accountant/bills")({
   validateSearch: (s: Record<string, unknown>): { view?: BillView } =>
     VIEWS.some((v) => v.key === s.view) ? { view: s.view as BillView } : {},
-  head: () => ({ meta: [{ title: "Receivables — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Receivables — SBD BMS" }] }),
   component: Receivables,
 });
 

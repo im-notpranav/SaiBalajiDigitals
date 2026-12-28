@@ -22,14 +22,14 @@ function wrap(title: string, body: string): string {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.08);">
       <tr><td style="background:#1a5c45;padding:20px 28px;">
         <h1 style="margin:0;color:#ffffff;font-size:18px;font-weight:600;letter-spacing:0.3px;">Sai Balaji Digitals</h1>
-        <p style="margin:4px 0 0;color:#a3d9c5;font-size:12px;letter-spacing:0.5px;">SBD CRM</p>
+        <p style="margin:4px 0 0;color:#a3d9c5;font-size:12px;letter-spacing:0.5px;">SBD BMS</p>
       </td></tr>
       <tr><td style="padding:28px;">
         <h2 style="margin:0 0 16px;font-size:16px;color:#1a1713;font-weight:600;">${title}</h2>
         ${body}
       </td></tr>
       <tr><td style="padding:16px 28px;background:#f9f8f5;border-top:1px solid #e8e6e0;">
-        <p style="margin:0;font-size:11px;color:#8a847a;text-align:center;">This is an automated notification from Sai Balaji Digitals CRM. Do not reply to this email.</p>
+        <p style="margin:0;font-size:11px;color:#8a847a;text-align:center;">This is an automated notification from Sai Balaji Digitals BMS. Do not reply to this email.</p>
       </td></tr>
     </table>
   </td></tr>
@@ -409,7 +409,7 @@ export async function sendFyArchiveEmail(
         infoRow("Attachment", `📎 ${filename}`),
     )}
   `;
-  await deliver(to, `${fyLabel} archive — Sai Balaji CRM`, wrap(`${fyLabel} archive`, body), [
+  await deliver(to, `${fyLabel} archive — Sai Balaji BMS`, wrap(`${fyLabel} archive`, body), [
     { name: filename, data: xlsxBuffer },
   ]);
 }

@@ -11,7 +11,7 @@ import { CompletedOrders } from "@/components/orders/CompletedOrders";
 import { parseOrdersSearch } from "@/components/orders/orders-search";
 
 export const Route = createFileRoute("/_portal/employee/completed")({
-  head: () => ({ meta: [{ title: "Completed — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Completed — SBD BMS" }] }),
   validateSearch: parseOrdersSearch,
   component: CsmCompleted,
 });

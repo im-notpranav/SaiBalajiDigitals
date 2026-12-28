@@ -4,7 +4,7 @@ import { CsmClientAccess } from "@/components/client-access/ClientAccess";
 
 /** Borrowing another CSM's client for one order (change list 2026-12-20 C). */
 export const Route = createFileRoute("/_portal/employee/client-access")({
-  head: () => ({ meta: [{ title: "Client Access — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Client Access — SBD BMS" }] }),
   component: () => (
     <>
       <PageHeader

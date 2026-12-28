@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_portal/accountant/billing")({
     ...(VIEWS.some((v) => v.key === s.view) ? { view: s.view as View } : {}),
     ...(Number.isSafeInteger(Number(s.csm)) && Number(s.csm) > 0 ? { csm: Number(s.csm) } : {}),
   }),
-  head: () => ({ meta: [{ title: "Pending Invoicing — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Pending Invoicing — SBD BMS" }] }),
   component: PendingInvoicing,
 });
 

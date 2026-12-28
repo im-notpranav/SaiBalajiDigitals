@@ -8,7 +8,7 @@ import { InstallCard } from "@/components/recce/InstallField";
 import { fetchInstalls } from "@/api/recces";
 
 export const Route = createFileRoute("/_portal/field/installations")({
-  head: () => ({ meta: [{ title: "Installations — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Installations — SBD BMS" }] }),
   component: FieldInstallations,
 });
 

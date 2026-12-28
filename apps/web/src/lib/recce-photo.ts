@@ -7,7 +7,7 @@
  * The server keeps the result for 60 days after the recce is submitted.
  */
 
-import { hasTracker } from "@/lib/tracker";
+import { trackerAppName } from "@/lib/tracker";
 
 export const MAX_SIDE = 1600;
 /** Marking colours: yellow shows on most walls; the others for yellow or white walls. */
@@ -272,9 +272,10 @@ export const GOOD_ACCURACY_M = 15;
  * (its delegation service had no location handler), and no phone setting changes that.
  */
 function blockedLocationMessage(): string {
-  // SBD FieldForce has always been able to use the location, so there it is the phone's setting.
-  if (hasTracker())
-    return 'Location is blocked. Open the phone\'s Settings > Apps > SBD FieldForce > Permissions > Location, choose "Allow only while using the app" and turn on "Use precise location". Then try again.';
+  // The apps with a tracker can always use the location, so there it is the phone's setting.
+  const app = trackerAppName();
+  if (app)
+    return `Location is blocked. Open the phone's Settings > Apps > ${app} > Permissions > Location, choose "Allow only while using the app" and turn on "Use precise location". Then try again.`;
   let inApp = false;
   try {
     inApp =
@@ -286,7 +287,7 @@ function blockedLocationMessage(): string {
     /* ignore */
   }
   return inApp
-    ? "Location is blocked. Install the new SBD CRM app (account menu > Install app), or open crm.saibalajidigitals.com in Chrome for now. If it still asks, tap Allow."
+    ? "Location is blocked. Install the new SBD BMS app (account menu > Install app), or open bms.saibalajidigitals.com in Chrome for now. If it still asks, tap Allow."
     : "Location is blocked. Tap the icon left of the web address > Permissions > Location > Allow, then try again.";
 }
 

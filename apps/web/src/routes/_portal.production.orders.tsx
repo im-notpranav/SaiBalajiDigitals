@@ -4,7 +4,7 @@ import { parseOrdersSearch } from "@/components/orders/orders-search";
 import { OperatorOrders } from "@/components/production/OperatorOrders";
 
 export const Route = createFileRoute("/_portal/production/orders")({
-  head: () => ({ meta: [{ title: "My Orders — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Orders — SBD BMS" }] }),
   validateSearch: parseOrdersSearch,
   component: MyOrders,
 });

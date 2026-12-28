@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { InstallOffice } from "@/components/recce/InstallOffice";
 
 export const Route = createFileRoute("/_portal/employee/installations")({
-  head: () => ({ meta: [{ title: "Installations — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Installations — SBD BMS" }] }),
   // A notification leads to ?open=<recce id>.
   validateSearch: (s: Record<string, unknown>): { open?: number } => {
     const open = Number(s.open);

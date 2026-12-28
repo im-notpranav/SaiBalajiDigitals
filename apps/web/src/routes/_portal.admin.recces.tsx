@@ -5,7 +5,7 @@ import { RecceTaskUpload } from "@/components/recce/RecceTaskUpload";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/recces")({
-  head: () => ({ meta: [{ title: "Recce & Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Recce & Details — SBD BMS" }] }),
   component: Recces,
 });
 

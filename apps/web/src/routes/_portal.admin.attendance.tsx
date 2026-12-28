@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/attendance")({
-  head: () => ({ meta: [{ title: "Attendance — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Attendance — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { tab?: AttendanceTab } => ({ tab: attendanceTab(search.tab) }),
   component: Page,
 });

@@ -6,7 +6,7 @@ import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { OrderDetail } from "@/components/orders/OrderDetail";
 
 export const Route = createFileRoute("/_portal/designer/orders_/$id")({
-  head: () => ({ meta: [{ title: "Order — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Order — SBD BMS" }] }),
   component: DesignerOrder,
 });
 

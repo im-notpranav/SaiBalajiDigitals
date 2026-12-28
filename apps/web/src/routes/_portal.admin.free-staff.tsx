@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { FreeStaffView } from "@/components/allocation/FreeStaffView";
 
 export const Route = createFileRoute("/_portal/admin/free-staff")({
-  head: () => ({ meta: [{ title: "Free Staff — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Free Staff — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { date?: string } => ({
     date:
       typeof search.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(search.date)

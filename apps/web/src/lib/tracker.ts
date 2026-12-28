@@ -1,36 +1,66 @@
 /**
- * The link to the tracker inside the SBD FieldForce Android app (android/app/src/field). A web page
+ * The link to the tracker inside the Android apps (android/app, package `track`). A web page
  * cannot follow a phone with its screen off, so it hands the app a one-time code instead.
  *
- * Only that app opens the site with `?track=1`. Phones without it are never asked for anything,
- * so a few phones can try it before everyone gets the new app.
+ * Only the apps open the site with `?track=1`, and `app` says which one. Phones without an app are
+ * never asked for anything.
  */
 import { fetchTrackCode } from "@/api/tracking";
 
 const KEY = "sb-track";
 
+/** The three apps are the same but for the name (android/app/build.gradle). */
+const APPS = {
+  one: { name: "SBD One", id: "com.saibalajidigitals.recce" },
+  bms: { name: "SBD BMS", id: "com.saibalajidigitals.oms" },
+  field: { name: "SBD Field Force", id: "com.saibalajidigitals.fieldforce" },
+} as const;
+type AppKey = keyof typeof APPS;
+const known = (v: string | null): v is AppKey => v !== null && Object.keys(APPS).includes(v);
+
 if (typeof window !== "undefined") {
   try {
     const q = new URLSearchParams(window.location.search);
-    if (q.get("track") === "1") localStorage.setItem(KEY, "1");
+    if (q.get("track") === "1") {
+      const app = q.get("app");
+      // SBD FieldForce before 2.0.0 was the only app with a tracker and did not say its name.
+      const key = known(app) ? app : "field";
+      // On this phone the apps share one storage. The visit's own app comes first; the shared one
+      // is for pages the app opens from a link or an alert, which carry no `app`.
+      sessionStorage.setItem(KEY, key);
+      localStorage.setItem(KEY, key);
+    }
     // Android could not open the tracker: the app was removed, or an older copy is installed.
-    if (q.get("tracker") === "missing") localStorage.removeItem(KEY);
+    if (q.get("tracker") === "missing") {
+      sessionStorage.removeItem(KEY);
+      localStorage.removeItem(KEY);
+    }
   } catch {
     /* storage blocked: location on duty is not offered */
   }
 }
 
-export function hasTracker(): boolean {
+/** The app this page is in, or the last one opened on this phone. */
+function trackerApp() {
   try {
-    return /Android/.test(navigator.userAgent) && localStorage.getItem(KEY) === "1";
+    if (!/Android/.test(navigator.userAgent)) return null;
+    const key = sessionStorage.getItem(KEY) ?? localStorage.getItem(KEY);
+    // "1" was stored before the apps said their name; see above.
+    return known(key) ? APPS[key] : key === "1" ? APPS.field : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+export const hasTracker = () => trackerApp() !== null;
+/** The app's name as the phone's settings show it. */
+export const trackerAppName = () => trackerApp()?.name ?? null;
+
 function openApp(path: string) {
+  const app = trackerApp();
+  if (!app) return;
   const back = encodeURIComponent(`${window.location.origin}/field/attendance?tracker=missing`);
-  window.location.href = `intent://${path}#Intent;scheme=sbdtrack;package=com.saibalajidigitals.fieldforce;S.browser_fallback_url=${back};end`;
+  window.location.href = `intent://${path}#Intent;scheme=sbdtrack;package=${app.id};S.browser_fallback_url=${back};end`;
 }
 
 /** Android opens an app only shortly after a tap; later than that the person taps Start instead. */

@@ -4,7 +4,7 @@ import { RecceOffice } from "@/components/recce/RecceOffice";
 import { RecceTaskUpload } from "@/components/recce/RecceTaskUpload";
 
 export const Route = createFileRoute("/_portal/employee/recces")({
-  head: () => ({ meta: [{ title: "Recce & Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Recce & Details — SBD BMS" }] }),
   component: Recces,
 });
 

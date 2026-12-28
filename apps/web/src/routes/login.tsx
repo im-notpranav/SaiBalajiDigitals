@@ -6,8 +6,8 @@ import LoginPageComponent from "@/components/LoginPage";
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: "Sign in — SBD CRM" },
-      { name: "description", content: "Sign in to SBD CRM, Sai Balaji Digitals." },
+      { title: "Sign in — SBD BMS" },
+      { name: "description", content: "Sign in to SBD BMS, Sai Balaji Digitals." },
     ],
   }),
   // The page a signed-out user was sent away from; they go back there after sign-in.

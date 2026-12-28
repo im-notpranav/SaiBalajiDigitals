@@ -4,7 +4,7 @@ import { OfficeFuel } from "@/components/fuel/FuelLog";
 
 /** Every vehicle's fuel and mileage by month, for the Admin and the Production Manager (2026-12-20). */
 export const Route = createFileRoute("/_portal/admin/fuel")({
-  head: () => ({ meta: [{ title: "Fuel Refill — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Fuel Refill — SBD BMS" }] }),
   component: () => (
     <>
       <PageHeader

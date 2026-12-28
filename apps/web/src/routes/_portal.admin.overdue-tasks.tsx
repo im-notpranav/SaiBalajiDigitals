@@ -29,7 +29,7 @@ type Stage = OverdueTask["stage"];
 const STAGES = STAGE_ORDER.filter((s): s is Stage => s !== "completed");
 
 export const Route = createFileRoute("/_portal/admin/overdue-tasks")({
-  head: () => ({ meta: [{ title: "Overdue Tasks — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Overdue Tasks — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { stage?: Stage } => ({ stage: STAGES.find((k) => k === s.stage) }),
   component: OverdueTasksPage,
 });

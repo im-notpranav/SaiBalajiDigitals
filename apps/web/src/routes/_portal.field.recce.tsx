@@ -23,7 +23,7 @@ import { deleteRecce, fetchRecces, type RecceRow } from "@/api/recces";
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/field/recce")({
-  head: () => ({ meta: [{ title: "Recce & Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Recce & Details — SBD BMS" }] }),
   component: FieldRecces,
 });
 

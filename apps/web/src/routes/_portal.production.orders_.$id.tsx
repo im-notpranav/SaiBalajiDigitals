@@ -8,7 +8,7 @@ import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/production/orders_/$id")({
-  head: () => ({ meta: [{ title: "Production Order Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Production Order Details — SBD BMS" }] }),
   component: OrderDetailProduction,
 });
 

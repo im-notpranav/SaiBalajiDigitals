@@ -10,7 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { Input } from "@/components/ui/input";
 
 export const Route = createFileRoute("/_portal/field/completed")({
-  head: () => ({ meta: [{ title: "Completed — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Completed — SBD BMS" }] }),
   component: FieldCompleted,
 });
 

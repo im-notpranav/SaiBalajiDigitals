@@ -15,7 +15,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import { useAuth, isReadOnlyRole } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/orders_/$id")({
-  head: () => ({ meta: [{ title: "Order Details — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Order Details — SBD BMS" }] }),
   component: OrderDetailAdmin,
 });
 

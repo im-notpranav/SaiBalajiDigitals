@@ -20,7 +20,7 @@ import { useRowLink } from "@/hooks/useRowLink";
 const orderLink = (id: unknown) => (id ? { to: "/admin/orders/$id", params: { id: String(id) } } : null);
 
 export const Route = createFileRoute("/_portal/admin/loss-report")({
-  head: () => ({ meta: [{ title: "Loss Report — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Loss Report — SBD BMS" }] }),
   component: LossReportPage,
 });
 

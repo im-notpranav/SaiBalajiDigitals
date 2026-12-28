@@ -45,7 +45,7 @@ import {
 } from "@/components/dashboard/DashboardBits";
 
 export const Route = createFileRoute("/_portal/accountant/dashboard")({
-  head: () => ({ meta: [{ title: "Accountant Dashboard — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Accountant Dashboard — SBD BMS" }] }),
   component: AccountantDashboard,
 });
 

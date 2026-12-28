@@ -6,7 +6,7 @@ import { InstallWork } from "@/components/recce/InstallField";
 import { fetchRecce } from "@/api/recces";
 
 export const Route = createFileRoute("/_portal/field/installations_/$id")({
-  head: () => ({ meta: [{ title: "Installation — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Installation — SBD BMS" }] }),
   component: OpenInstallation,
 });
 

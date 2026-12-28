@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- app_name comes from the flavour in app/build.gradle: SBD CRM, SBD FieldForce or SBD Recce. -->
-    <string name="host">crm.saibalajidigitals.com</string>
-    <!-- ?source=twa tells the site it is inside the app, so it hides "Install app". -->
-    <string name="launch_url">https://crm.saibalajidigitals.com/?source=twa</string>
+    <!-- app_name and launch_url come from the flavour in app/build.gradle. -->
+    <string name="host">bms.saibalajidigitals.com</string>
     <string name="asset_statements" translatable="false">
-        [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://crm.saibalajidigitals.com\" } }]
+        [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://bms.saibalajidigitals.com\" } }]
     </string>
 </resources>

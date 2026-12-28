@@ -27,7 +27,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { friendlyError } from "@/lib/friendly-error";
 
 export const Route = createFileRoute("/_portal/admin/settings")({
-  head: () => ({ meta: [{ title: "System Settings — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "System Settings — SBD BMS" }] }),
   component: SettingsPage,
 });
 

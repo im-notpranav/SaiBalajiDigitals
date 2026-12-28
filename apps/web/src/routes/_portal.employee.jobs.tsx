@@ -9,7 +9,7 @@ import { CsmJobEditDialog } from "@/components/allocation/CsmJobEditDialog";
 import { fetchCsmJobs, type WorkJob } from "@/api/allocation";
 
 export const Route = createFileRoute("/_portal/employee/jobs")({
-  head: () => ({ meta: [{ title: "Field Jobs — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Field Jobs — SBD BMS" }] }),
   component: CsmJobsPage,
 });
 

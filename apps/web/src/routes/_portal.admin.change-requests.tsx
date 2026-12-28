@@ -4,7 +4,7 @@ import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { ChangeQueue } from "@/components/change-requests/ChangeQueue";
 
 export const Route = createFileRoute("/_portal/admin/change-requests")({
-  head: () => ({ meta: [{ title: "Change Requests — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Change Requests — SBD BMS" }] }),
   component: ChangeRequestsPage,
 });
 

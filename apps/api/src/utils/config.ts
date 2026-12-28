@@ -76,7 +76,7 @@ export const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
  * With Brevo: a sender (or on an authenticated domain) verified in the Brevo account.
  */
 export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || (SMTP_HOST && SMTP_USER.includes("@") ? SMTP_USER : "noreply@saibalaji.com");
-export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji CRM";
+export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji BMS";
 
 /** Whether anything can be emailed at all. */
 export const EMAIL_READY = !!(SMTP_HOST || BREVO_API_KEY);
@@ -118,7 +118,7 @@ if (!R2_ENABLED && NODE_ENV !== "test") {
 export const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "").trim();
 export const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "").trim();
 /** A contact the push services can reach about this sender: a mailto: or https: address. */
-export const VAPID_SUBJECT = optional("VAPID_SUBJECT", "https://crm.saibalajidigitals.com");
+export const VAPID_SUBJECT = optional("VAPID_SUBJECT", "https://bms.saibalajidigitals.com");
 export const PUSH_ENABLED = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 
 if (!PUSH_ENABLED && NODE_ENV === "production") {

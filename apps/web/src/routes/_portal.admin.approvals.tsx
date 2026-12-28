@@ -66,7 +66,7 @@ interface Waiting {
 }
 
 export const Route = createFileRoute("/_portal/admin/approvals")({
-  head: () => ({ meta: [{ title: "Approvals — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Approvals — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { tab?: Key; client?: string } => ({
     tab: KEYS.includes(s.tab as Key) ? (s.tab as Key) : undefined,
     client: typeof s.client === "string" ? s.client : undefined,

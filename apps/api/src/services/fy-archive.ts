@@ -612,7 +612,7 @@ export async function buildFyWorkbook(fy: Fy) {
   );
 
   const buffer: Buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx", compression: true });
-  return { buffer, counts, filename: `SBD-CRM-${fy.label.replace(/\s+/g, "-")}.xlsx` };
+  return { buffer, counts, filename: `SBD-BMS-${fy.label.replace(/\s+/g, "-")}.xlsx` };
 }
 
 // ---------------------------------------------------------------------------

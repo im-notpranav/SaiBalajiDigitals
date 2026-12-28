@@ -10,7 +10,7 @@ import { fetchClientOrders } from "@/api/clientPortal";
 import { inr } from "@/lib/format";
 
 export const Route = createFileRoute("/_portal/client/dashboard")({
-  head: () => ({ meta: [{ title: "Dashboard — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Dashboard — SBD BMS" }] }),
   component: ClientDashboard,
 });
 

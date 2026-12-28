@@ -27,7 +27,7 @@ import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/my-approvals")({
-  head: () => ({ meta: [{ title: "My Approvals — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Approvals — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { kind?: string; open?: string } => ({
     kind: typeof s.kind === "string" ? s.kind : undefined,
     open: typeof s.open === "string" ? s.open : undefined,

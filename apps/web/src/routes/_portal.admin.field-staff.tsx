@@ -4,7 +4,7 @@ import { MovedToLibrary } from "@/components/master-library/MovedToLibrary";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/field-staff")({
-  head: () => ({ meta: [{ title: "Field Staff — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Field Staff — SBD BMS" }] }),
   component: Page,
 });
 

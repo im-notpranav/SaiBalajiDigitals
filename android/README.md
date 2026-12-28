@@ -1,17 +1,18 @@
 # SBD Android apps
 
-| App | For | Package | Build output |
+| App | Package | Build output | Installs over |
 |---|---|---|---|
-| SBD CRM | The office and management | `com.saibalajidigitals.oms` | `crm/release/app-crm-release.apk` |
-| SBD FieldForce | Pasters, helpers and drivers; sends location on duty | `com.saibalajidigitals.fieldforce` | `field/release/app-field-release.apk` |
-| SBD Recce | Recce staff | `com.saibalajidigitals.recce` | `recce/release/app-recce-release.apk` |
+| SBD One | `com.saibalajidigitals.recce` | `one/release/app-one-release.apk` | SBD Recce |
+| SBD BMS | `com.saibalajidigitals.oms` | `bms/release/app-bms-release.apk` | SBD CRM |
+| SBD Field Force | `com.saibalajidigitals.fieldforce` | `field/release/app-field-release.apk` | SBD FieldForce |
 
-Each is a Trusted Web Activity (TWA): a small APK that opens https://crm.saibalajidigitals.com full screen
-in the phone's Chrome. Apart from location on duty in SBD FieldForce (below) they hold no app code of
-their own, so every website deploy reaches them at once. Nobody has to reinstall it.
+The three apps are the same but for the name (owner, 2026-12-28), so anyone can use any of them.
+Each is a Trusted Web Activity (TWA): a small APK that opens https://bms.saibalajidigitals.com full
+screen in the phone's Chrome. Apart from location on duty (below) they hold no app code of their
+own, so every website deploy reaches them at once. Nobody has to reinstall them.
 
-- The site serves the SBD CRM APK at `/app/sbd-crm.apk` (`apps/web/public/app/`). The account menu's
-  "Install app" links to it.
+- The site serves the SBD BMS APK at `/app/sbd-bms.apk` (`apps/web/public/app/`). The account menu's
+  "Install app" links to it. The other two are handed out by hand.
 - The site proves it trusts the app with `apps/web/public/.well-known/assetlinks.json`. If that file
   is missing, or its fingerprint does not match the signing key, the app still works but Chrome
   shows its address bar at the top.
@@ -35,20 +36,20 @@ Needs a JDK 17 to 23 and the Android SDK (platform 36). `local.properties` names
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-22"
 cd android
 .\gradlew.bat assembleRelease
-Copy-Item app\build\outputs\apk\crm\release\app-crm-release.apk ..\apps\web\public\app\sbd-crm.apk
+Copy-Item app\build\outputs\apk\bms\release\app-bms-release.apk ..\apps\web\public\app\sbd-bms.apk
 ```
 
 The build reads the key from `../../../SB-OMS-android-signing/keystore.properties`, or from the file
 named in the `SB_OMS_KEYSTORE_PROPS` environment variable.
 
 A new APK is needed only when something in this folder changes (name, icon, address, colours).
-Raise `versionCode` and `versionName` in `app/build.gradle` first, or phones refuse it as an update.
+Raise `versionName` and all three `versionCode`s in `app/build.gradle` first, or phones refuse it as an update.
 
 ## Notifications
 
 From version 1.1.0 (versionCode 2) the app declares the TWA `DelegationService`, so the site's
 push alerts show as the app's own notifications (app name, bell icon `res/drawable/ic_notification.xml`
-in the status bar), and Android 13+ asks "Allow SBD CRM to send notifications?" when the person
+in the status bar), and Android 13+ asks "Allow SBD BMS to send notifications?" when the person
 taps "Turn on alerts" in the app. Phones on 1.0.0 still get alerts, shown as coming from Chrome;
 installing 1.1.0 over it (same key, higher versionCode) keeps the person signed in.
 
@@ -58,9 +59,9 @@ stays hidden.
 
 ## Location on duty
 
-SBD FieldForce (`app/src/field`) sends the location of pasters, helpers and drivers from their
-attendance login to the logout. The office sees it under Live Map on the site, so in SBD CRM too.
-SBD CRM itself sends nothing and asks for no background location.
+All three apps (`app/src/main`, package `track`) send the location of pasters, helpers and drivers
+from their attendance login to the logout. The office sees it under Live Map on the site. Office
+staff have no attendance login, so nothing is ever sent for them.
 
 - After the login the site asks the server for a one-time code and opens `sbdtrack://start?code=...`.
   The app swaps the code for its own token and starts a location service with a fixed notification.
@@ -70,16 +71,22 @@ SBD CRM itself sends nothing and asks for no background location.
   with their next upload, without a new APK.
 - It stops at the logout, or at 10 PM. After a restart, or when the phone's battery saver closes the
   app, Android does not let it start again by itself: a notification asks the person to tap.
-- The site offers it only on phones that have opened SBD FieldForce, so a few phones can try it first.
-- `gradlew testFieldDebugUnitTest` tests when it rests and when it wakes.
+- Each app opens the site with `track=1&app=<one, bms or field>`. The site offers location only on
+  phones that have opened an app, and hands it to that same app (`apps/web/src/lib/tracker.ts`).
+- `gradlew testBmsReleaseUnitTest` tests when it rests and when it wakes.
 
 ## Versions
 
-SBD FieldForce:
+All three apps:
+
+- 2.0.0 (SBD One 2, SBD BMS 9, SBD Field Force 3): the new names, https://bms.saibalajidigitals.com,
+  and location on duty in every app. They install over SBD Recce, SBD CRM and SBD FieldForce.
+
+SBD FieldForce, before it became SBD Field Force:
 
 - 1.0.0 (1): first release, with the location on duty that was tried in SBD CRM 1.6.0.
 
-SBD CRM:
+SBD CRM, before it became SBD BMS:
 
 - 1.0.0 (1): first release as "SB OMS".
 - 1.1.0 (2): push alerts as the app's own notifications.
@@ -95,7 +102,7 @@ SBD CRM:
 
 ## Install on a phone
 
-Download `/app/sbd-crm.apk` on the phone, open it, and let the browser "install unknown apps" when
+Download `/app/sbd-bms.apk` on the phone, open it, and let the browser "install unknown apps" when
 the phone asks. Chrome must be installed (it is on almost every Android phone). On a phone
 without it, the app opens in another browser that supports custom tabs, with an address bar.
 

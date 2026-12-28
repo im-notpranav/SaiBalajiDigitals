@@ -4,7 +4,7 @@ import { UsersPage } from "@/components/users/UsersPage";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/users")({
-  head: () => ({ meta: [{ title: "User Management — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "User Management — SBD BMS" }] }),
   component: Page,
 });
 

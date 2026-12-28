@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { promptInstall, useInstallPlatform } from "@/lib/install";
 
 /** The Android app: a thin wrapper that opens this site full screen (see android/README.md). */
-const ANDROID_APK_URL = "/app/sbd-crm.apk";
+const ANDROID_APK_URL = "/app/sbd-bms.apk";
 
 /**
  * "Install app" in the account menu, with its steps dialog. Hidden once the app is installed.
@@ -62,7 +62,7 @@ export function InstallAppDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Install SBD CRM on your phone</DialogTitle>
+          <DialogTitle>Install SBD BMS on your phone</DialogTitle>
           <DialogDescription>
             It opens full screen from your home screen, like any other app, and always has the
             latest version.
@@ -105,7 +105,7 @@ export function InstallAppDialog({
               </Button>
               <ol className="space-y-3">
                 <Step n={1}>
-                  Open the downloaded file <b className="whitespace-nowrap">sbd-crm.apk</b>.
+                  Open the downloaded file <b className="whitespace-nowrap">sbd-bms.apk</b>.
                 </Step>
                 <Step n={2}>
                   If the phone asks, allow your browser to <b>install unknown apps</b>, then tap{" "}

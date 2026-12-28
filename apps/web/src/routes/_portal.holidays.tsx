@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { HolidayList } from "@/components/master-library/HolidaysTab";
 
 export const Route = createFileRoute("/_portal/holidays")({
-  head: () => ({ meta: [{ title: "Holiday List — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Holiday List — SBD BMS" }] }),
   component: () => (
     <>
       <PageHeader

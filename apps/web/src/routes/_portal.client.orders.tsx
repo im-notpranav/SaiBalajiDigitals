@@ -3,7 +3,7 @@ import { ClientOrdersList } from "@/components/client-portal/ClientOrders";
 import { PageHeader } from "@/components/layout/PageHeader";
 
 export const Route = createFileRoute("/_portal/client/orders")({
-  head: () => ({ meta: [{ title: "My Orders — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Orders — SBD BMS" }] }),
   // ?open=30 comes from a notification about that order.
   validateSearch: (s: Record<string, unknown>): { open?: number } => {
     const open = Number(s.open);

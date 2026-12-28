@@ -64,7 +64,7 @@ const QUEUE_FILTERS: { key: QueueFilter; label: string; empty: string }[] = [
 ];
 
 export const Route = createFileRoute("/_portal/production/queue")({
-  head: () => ({ meta: [{ title: "My Queue — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Queue — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { filter?: QueueFilter } => ({
     filter: QUEUE_FILTERS.some((f) => f.key === search.filter) ? (search.filter as QueueFilter) : undefined,
   }),

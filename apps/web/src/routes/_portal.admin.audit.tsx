@@ -26,7 +26,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchAuditLog } from "@/api/dashboard";
 
 export const Route = createFileRoute("/_portal/admin/audit")({
-  head: () => ({ meta: [{ title: "Audit Log — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Audit Log — SBD BMS" }] }),
   component: AuditPage,
 });
 

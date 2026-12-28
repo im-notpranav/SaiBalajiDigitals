@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 /**
  * The Operation Manager's view of open work: every open order in one table, aged from the
  * order date (0–5 days green, 6–10 orange, 11+ red), with where it is stuck, filters, search
- * and sorting; and today's field jobs as dense sheet-style rows (CRM-WAS).
+ * and sorting; and today's field jobs as dense sheet-style rows (BMS-WAS).
  */
 
 interface PendingRow {

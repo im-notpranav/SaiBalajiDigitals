@@ -21,7 +21,7 @@ import { NewAreaBadge, recceDate } from "@/components/recce/RecceOffice";
 import { fetchRecce, measurementNo, type Recce } from "@/api/recces";
 
 export const Route = createFileRoute("/_portal/field/recce_/$id")({
-  head: () => ({ meta: [{ title: "Recce — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Recce — SBD BMS" }] }),
   component: OpenRecce,
 });
 

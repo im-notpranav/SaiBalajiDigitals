@@ -47,7 +47,7 @@ const KEEP_MS = 24 * 3_600_000;
 const AT_ONCE = 12;
 const DIR = path.join(os.tmpdir(), `sbd-fy-${process.pid}`);
 
-const README = (label: string) => `Sai Balaji CRM: full backup of ${label}
+const README = (label: string) => `Sai Balaji BMS: full backup of ${label}
 
 KEEP THIS ZIP FILE AS IT IS. Do not unzip and zip it again, and do not change anything in it.
 To put ${label} back, upload this same ZIP in Settings > Financial year archive.
@@ -268,7 +268,7 @@ async function makeBackup(j: FyJob, year: number, by: By) {
     const kept = path.join(DIR, `${year}-${backup.digest.slice(0, 12)}.zip`);
     await fs.rename(file, kept);
     const before = ready.get(year);
-    ready.set(year, { file: kept, filename: `SBD-CRM-${fy.label.replace(/\s+/g, "-")}-full-backup.zip`, size, digest: backup.digest, until: Date.now() + KEEP_MS });
+    ready.set(year, { file: kept, filename: `SBD-BMS-${fy.label.replace(/\s+/g, "-")}-full-backup.zip`, size, digest: backup.digest, until: Date.now() + KEEP_MS });
     if (before && before.file !== kept) await fs.rm(before.file, { force: true }).catch(() => {});
     const earlier = (await readArchiveState())[year]?.backups ?? [];
     await saveRecord(year, { backups: [backup, ...earlier].slice(0, 5) }, by.id);

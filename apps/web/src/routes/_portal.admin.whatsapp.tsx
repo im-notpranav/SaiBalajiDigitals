@@ -27,7 +27,7 @@ const TABS = ["log", "templates", "people"] as const;
 type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute("/_portal/admin/whatsapp")({
-  head: () => ({ meta: [{ title: "WhatsApp — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "WhatsApp — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { tab?: Tab } => ({ tab: TABS.find((t) => t === s.tab) }),
   component: WhatsAppPage,
 });

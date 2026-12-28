@@ -39,7 +39,7 @@ interface Totals {
 }
 
 export const Route = createFileRoute("/_portal/admin/csm-orders")({
-  head: () => ({ meta: [{ title: "CSM Orders — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "CSM Orders — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { csm?: string } => ({ csm: s.csm == null || s.csm === "" ? undefined : String(s.csm) }),
   component: CsmOrdersPage,
 });

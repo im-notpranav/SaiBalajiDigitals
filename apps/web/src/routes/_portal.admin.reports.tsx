@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { parseReportsSearch } from "@/components/reports/search";
 
 export const Route = createFileRoute("/_portal/admin/reports")({
-  head: () => ({ meta: [{ title: "Reports — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Reports — SBD BMS" }] }),
   validateSearch: parseReportsSearch,
   component: AdminReports,
 });

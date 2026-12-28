@@ -1,5 +1,5 @@
 /*
- * SBD CRM service worker: shows push alerts and opens the right page when one is tapped.
+ * SBD BMS service worker: shows push alerts and opens the right page when one is tapped.
  *
  * It has no fetch handler on purpose: pages and files load from the network exactly as without
  * it, so a deploy is never held back by an old cached copy. The server sends one alert per in-app
@@ -25,7 +25,7 @@ self.addEventListener("push", (event) => {
       // The chat is on this device's screen. Apple stops alerts for good on a device that gets
       // one and shows nothing, so an iPhone still shows it, without a sound.
       if (onScreen && !APPLE) return void (await told);
-      await self.registration.showNotification(data.title || "SBD CRM", {
+      await self.registration.showNotification(data.title || "SBD BMS", {
         body: data.body || "",
         icon: "/icon-192.png",
         tag: data.tag,

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { MovedToLibrary } from "@/components/master-library/MovedToLibrary";
 
 export const Route = createFileRoute("/_portal/admin/client-logins")({
-  head: () => ({ meta: [{ title: "Client Logins — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Client Logins — SBD BMS" }] }),
   component: Page,
 });
 

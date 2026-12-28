@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { LeadDetailPage } from "@/components/leads/LeadDetailPage";
 
 export const Route = createFileRoute("/_portal/employee/leads_/$id")({
-  head: () => ({ meta: [{ title: "Lead — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Lead — SBD BMS" }] }),
   component: LeadPage,
 });
 

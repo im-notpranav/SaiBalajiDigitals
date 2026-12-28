@@ -89,7 +89,7 @@ const FLAG_CHOICES: {
 ];
 
 export const Route = createFileRoute("/_portal/field/dashboard")({
-  head: () => ({ meta: [{ title: "My Work — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "My Work — SBD BMS" }] }),
   component: FieldDashboard,
 });
 

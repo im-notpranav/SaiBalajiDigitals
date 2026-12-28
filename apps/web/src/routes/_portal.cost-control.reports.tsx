@@ -3,7 +3,7 @@ import { ReportsPage } from "@/components/reports/ReportsPage";
 import { parseReportsSearch } from "@/components/reports/search";
 
 export const Route = createFileRoute("/_portal/cost-control/reports")({
-  head: () => ({ meta: [{ title: "Payment Reports — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Payment Reports — SBD BMS" }] }),
   validateSearch: parseReportsSearch,
   component: CostControlReports,
 });

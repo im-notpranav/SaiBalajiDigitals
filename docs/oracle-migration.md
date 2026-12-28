@@ -182,20 +182,21 @@ sudo bash /opt/sbd/app/deploy/oracle/move-db.sh --from-file /var/backups/sbd/<fi
 - **After the move:** run the load test (`apps/api/tests/load/run.ts`) against a copy on the server,
   and read `pg_stat_statements` after a week of real use to choose any indexes.
 
-## The website on crm.saibalajidigitals.com (added 2026-12-01, renamed 2026-12-15)
+## The website on bms.saibalajidigitals.com (added 2026-12-01, renamed 2026-12-15 and 2026-12-28)
 
 The site was first on `oms.saibalajidigitals.com`. On 2026-12-15 it moved to
-`crm.saibalajidigitals.com` and the `oms` address was removed (see "Changing the site address" below).
+`crm.saibalajidigitals.com`, and from 2026-12-28 to `bms.saibalajidigitals.com`. Each time the old
+address is removed (see "Changing the site address" below).
 
 The domain's DNS is at GoDaddy, and a Cloudflare Worker can only take a custom domain whose DNS
-Cloudflare runs. So the Oracle server serves the website too, on `crm.saibalajidigitals.com`:
+Cloudflare runs. So the Oracle server serves the website too, on `bms.saibalajidigitals.com`:
 Caddy serves the built site from `/srv/sbd-web` and passes `/api/*` to the API on the same
 machine (`deploy/oracle/Caddyfile.web`, which repeats `apps/web/public/_headers`).
 
-1. GoDaddy DNS: **A**, name `crm`, value `140.245.200.120`.
-2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com crm.saibalajidigitals.com`
-3. `/etc/sbd/api.env`: add `https://crm.saibalajidigitals.com` to `CLIENT_URL` (comma-separated)
-   and set `APP_URL='https://crm.saibalajidigitals.com'`.
+1. GoDaddy DNS: **A**, name `bms`, value `140.245.200.120`.
+2. On the server: `sudo bash /opt/sbd/app/deploy/oracle/setup.sh api.saibalajidigitals.com bms.saibalajidigitals.com`
+3. `/etc/sbd/api.env`: add `https://bms.saibalajidigitals.com` to `CLIENT_URL` (comma-separated)
+   and set `APP_URL='https://bms.saibalajidigitals.com'`.
 4. `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`, which now also builds and publishes the website.
 
 From then on `deploy.sh` updates both the API and the website.
@@ -204,7 +205,8 @@ From then on `deploy.sh` updates both the API and the website.
 
 The address lives in four places: the GoDaddy A record, the Caddy config (written by `setup.sh`
 from its second argument), `CLIENT_URL` / `APP_URL` / `VAPID_SUBJECT` in `/etc/sbd/api.env`, and the
-Android app (`android/app/src/main/res/values/strings.xml`). Bring the new address up first, then
+Android apps (`host` in `android/app/src/main/res/values/strings.xml` and `launchUrl` in
+`android/app/build.gradle`). Bring the new address up first, then
 remove the old one. The Android app opens only the address built into it, so publish a new APK
 before the old address goes. Browser logins, push alerts and iPhone home-screen icons are tied to
 the address: people sign in again, allow alerts again and add the icon again.

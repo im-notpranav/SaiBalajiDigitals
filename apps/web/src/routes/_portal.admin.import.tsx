@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { MovedToLibrary } from "@/components/master-library/MovedToLibrary";
 
 export const Route = createFileRoute("/_portal/admin/import")({
-  head: () => ({ meta: [{ title: "Bulk Import — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Bulk Import — SBD BMS" }] }),
   component: Page,
 });
 

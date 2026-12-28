@@ -5,7 +5,7 @@ import { MovedToLibrary } from "@/components/master-library/MovedToLibrary";
 import { useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/masters")({
-  head: () => ({ meta: [{ title: "Allocation Masters — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Allocation Masters — SBD BMS" }] }),
   validateSearch: (s: Record<string, unknown>): { tab?: MastersTab } => ({ tab: MASTERS_TABS.find((t) => t === s.tab) }),
   component: Page,
 });

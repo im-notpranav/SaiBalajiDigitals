@@ -16,37 +16,39 @@ android {
         applicationId "com.saibalajidigitals.oms"
         minSdk 21
         targetSdk 35
-        // Raise both on every APK you hand out, or phones refuse it as an update.
-        versionCode 8
-        versionName "1.7.0"
+        // The three apps are always built and handed out together, so they share the name.
+        // Raise it, and every versionCode below, on every APK you hand out, or phones refuse it.
+        versionName "2.0.0"
     }
 
-    // Three apps from the same code, all opening the same site. Each has its own package, so a
-    // phone can have more than one. Build them all with: gradlew assembleRelease
+    // Three apps from the same code, all opening the same site: only the name differs. Each has its
+    // own package, so a phone can have more than one. The packages are those of the earlier SBD CRM,
+    // SBD FieldForce and SBD Recce, so the new apps install over them. Never change them.
+    // `app` in the address tells the site which app it is in (apps/web/src/lib/tracker.ts), so it
+    // hands the location on duty to the same one. Build them all with: gradlew assembleRelease
+    def launchUrl = { app -> "https://bms.saibalajidigitals.com/?source=twa&track=1&app=" + app }
     flavorDimensions "app"
     productFlavors {
-        // The office and management.
-        crm {
+        one {
             dimension "app"
-            // Unchanged from earlier versions, so installed copies keep updating.
-            applicationId "com.saibalajidigitals.oms"
-            resValue "string", "app_name", "SBD CRM"
+            applicationId "com.saibalajidigitals.recce"
+            resValue "string", "app_name", "SBD One"
+            resValue "string", "launch_url", launchUrl("one")
+            versionCode 2
         }
-        // Pasters, helpers and drivers: the only app that sends location on duty (src/field).
+        bms {
+            dimension "app"
+            applicationId "com.saibalajidigitals.oms"
+            resValue "string", "app_name", "SBD BMS"
+            resValue "string", "launch_url", launchUrl("bms")
+            versionCode 9
+        }
         field {
             dimension "app"
             applicationId "com.saibalajidigitals.fieldforce"
-            resValue "string", "app_name", "SBD FieldForce"
-            versionCode 2
-            versionName "1.1.0"
-        }
-        recce {
-            dimension "app"
-            applicationId "com.saibalajidigitals.recce"
-            resValue "string", "app_name", "SBD Recce"
-            // Its own numbering, raised the same way as the CRM app's.
-            versionCode 1
-            versionName "1.0.0"
+            resValue "string", "app_name", "SBD Field Force"
+            resValue "string", "launch_url", launchUrl("field")
+            versionCode 3
         }
     }
 
@@ -78,8 +80,8 @@ dependencies {
     implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
     // Lets the site use the phone's location inside the app (the recce form), see DelegationService.
     implementation "com.google.androidbrowserhelper:locationdelegation:1.1.2"
-    // Location on duty (src/field). The version the line above already brings, so nothing is added.
-    fieldImplementation "com.google.android.gms:play-services-location:21.0.1"
+    // Location on duty (the track package). The version the line above already brings, so nothing is added.
+    implementation "com.google.android.gms:play-services-location:21.0.1"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
 }

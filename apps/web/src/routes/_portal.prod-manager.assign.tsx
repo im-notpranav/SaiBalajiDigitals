@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 type AssignFilter = "unassigned" | "flagged";
 
 export const Route = createFileRoute("/_portal/prod-manager/assign")({
-  head: () => ({ meta: [{ title: "Assign Work — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Assign Work — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { order?: number; filter?: AssignFilter } => {
     const order = Number(search.order);
     return {

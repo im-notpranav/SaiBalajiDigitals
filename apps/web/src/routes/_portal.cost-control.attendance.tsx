@@ -3,7 +3,7 @@ import { AttendancePage, attendanceTab, type AttendanceTab } from "@/components/
 import { PageHeader } from "@/components/layout/PageHeader";
 
 export const Route = createFileRoute("/_portal/cost-control/attendance")({
-  head: () => ({ meta: [{ title: "Attendance — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Attendance — SBD BMS" }] }),
   validateSearch: (search: Record<string, unknown>): { tab?: AttendanceTab } => ({ tab: attendanceTab(search.tab) }),
   component: Page,
 });

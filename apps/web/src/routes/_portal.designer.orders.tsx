@@ -17,7 +17,7 @@ import { useRowLink } from "@/hooks/useRowLink";
 import { storeLabel } from "@/lib/stores";
 
 export const Route = createFileRoute("/_portal/designer/orders")({
-  head: () => ({ meta: [{ title: "Orders — SBD CRM" }] }),
+  head: () => ({ meta: [{ title: "Orders — SBD BMS" }] }),
   validateSearch: parseOrdersSearch,
   component: DesignerOrders,
 });
