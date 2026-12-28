@@ -151,6 +151,9 @@ export function LiveMap({ ownJobs }: { ownJobs?: boolean }) {
                     ? `Last place ${formatDistance(new Date(onDay.track.last_at), now, { addSuffix: true })}${onDay.track.last_accuracy_m != null ? `, within ${Math.round(onDay.track.last_accuracy_m)} m` : ""}`
                     : "The phone has sent no place yet. The map shows the login place."}
                 </div>
+                {onDay.track?.device && (
+                  <div className="text-xs text-muted-foreground">{onDay.track.device}</div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button asChild size="sm" variant="outline">
                     <a

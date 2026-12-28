@@ -7,6 +7,8 @@
  * The server keeps the result for 60 days after the recce is submitted.
  */
 
+import { hasTracker } from "@/lib/tracker";
+
 export const MAX_SIDE = 1600;
 /** Marking colours: yellow shows on most walls; the others for yellow or white walls. */
 export const MARK_COLORS = ["#FFD400", "#FF3B30", "#FFFFFF", "#0A84FF"] as const;
@@ -259,12 +261,20 @@ export const GOOD_ACCURACY_M = 15;
  * `maxMs`, keeps the best one, reports each improvement, and stops early once it is within
  * GOOD_ACCURACY_M. `signal` stops it early (the form closed): it then rejects with an
  * AbortError, which callers ignore.
+ *
+ * Only time with the page on screen counts. The phone gives a page no location while the camera
+ * covers it, so a slow photo used to use up the whole time and end in "Could not get the location".
+ * When the time runs out with nothing, one rough reading (Wi-Fi or mobile network) is tried, for
+ * places indoors that GPS does not reach.
  */
 /**
  * What to do when the phone refuses the location. The Android app before 1.3.0 always refused it
  * (its delegation service had no location handler), and no phone setting changes that.
  */
 function blockedLocationMessage(): string {
+  // SBD FieldForce has always been able to use the location, so there it is the phone's setting.
+  if (hasTracker())
+    return 'Location is blocked. Open the phone\'s Settings > Apps > SBD FieldForce > Permissions > Location, choose "Allow only while using the app" and turn on "Use precise location". Then try again.';
   let inApp = false;
   try {
     inApp =
@@ -290,11 +300,15 @@ export function takeLocation(
       return reject(new Error("This phone cannot share its location."));
     let best: Fix | null = null;
     let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let left = maxMs;
+    let shownAt = 0;
     const finish = (err?: Error) => {
       if (done) return;
       done = true;
       navigator.geolocation.clearWatch(watch);
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onShown);
       signal?.removeEventListener("abort", stop);
       if (signal?.aborted) reject(new DOMException("Location stopped.", "AbortError"));
       else if (best) resolve(best);
@@ -323,7 +337,41 @@ export function takeLocation(
       },
       { enableHighAccuracy: true, timeout: maxMs, maximumAge: 0 },
     );
-    const timer = setTimeout(() => finish(), maxMs);
+    const timeUp = () => {
+      if (best) return finish();
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          best ??= {
+            lat: p.coords.latitude,
+            lng: p.coords.longitude,
+            accuracy: p.coords.accuracy,
+          };
+          if (!done) onProgress?.(best);
+          finish();
+        },
+        () => finish(),
+        { enableHighAccuracy: false, timeout: 10_000, maximumAge: 60_000 },
+      );
+    };
+    const run = () => {
+      shownAt = Date.now();
+      timer = setTimeout(() => {
+        timer = undefined;
+        left = 0;
+        timeUp();
+      }, left);
+    };
+    const onShown = () => {
+      if (document.hidden) {
+        if (timer === undefined) return;
+        clearTimeout(timer);
+        timer = undefined;
+        // At least a few seconds after coming back: the GPS starts again from there.
+        left = Math.max(5_000, left - (Date.now() - shownAt));
+      } else if (timer === undefined && left > 0) run();
+    };
+    document.addEventListener("visibilitychange", onShown);
+    if (!document.hidden) run();
     const stop = () => finish();
     if (signal?.aborted) stop();
     else signal?.addEventListener("abort", stop);

@@ -277,12 +277,14 @@ function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () =
  * Photo first (it opens the camera), the place found meanwhile, then one press to send both.
  * Overtime also asks what the work is.
  */
-function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; overtime: boolean; onClose: () => void }) {
+function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; onClose: () => void; onStartNeeded: () => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [place, setPlace] = useState<Fix | null>(null);
   const [address, setAddress] = useState<string | null>(null);
+  /** The address being looked up, so that the photo waits for it when Log in is tapped early. */
+  const lookup = useRef<Promise<string | null>>(Promise.resolve(null));
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [file, setFile] = useState<File | null>(null);
@@ -299,9 +301,10 @@ function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; ove
     setProblem(null);
     takeLocation(undefined, 20_000, ctl.signal)
       .then(async (fix) => {
+        lookup.current = attendanceAddress(fix.lat, fix.lng).then((f) => f.address, () => null);
         setPlace(fix);
-        const found = await attendanceAddress(fix.lat, fix.lng).catch(() => null);
-        if (!ctl.signal.aborted) setAddress(found?.address ?? null);
+        const found = await lookup.current;
+        if (!ctl.signal.aborted) setAddress(found);
       })
       .catch((e: Error) => e.name !== "AbortError" && setProblem(e.message));
     return () => ctl.abort();
@@ -321,10 +324,12 @@ function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; ove
   const send = useMutation({
     mutationFn: async () => {
       const bitmap = await loadPhoto(file!);
+      // The coordinates are always on the photo; the address too, unless it takes too long.
+      const where = address ?? (await Promise.race([lookup.current, new Promise<null>((r) => setTimeout(() => r(null), 6_000))]));
       const photo = await finishPhoto(bitmap, {
         store: user?.name ?? "",
         area: stampLabel,
-        address: address ?? "",
+        address: where ?? "",
         lat: place!.lat,
         lng: place!.lng,
         accuracy: place!.accuracy,
@@ -345,8 +350,8 @@ function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; ove
             : undefined,
       });
       onClose();
-      // The app may not open here (too long since the tap): the Start button on the page remains.
-      if (way === "in") void startTrackerAfterLogin().catch(() => {});
+      // The app may not open here (too long since the tap): the person is then asked to tap.
+      if (way === "in") void startTrackerAfterLogin().then((started) => !started && onStartNeeded());
       else stopTrackerAfterLogout();
     },
     onError: (e) => toast.error(`Could not ${word.toLowerCase()}`, { description: friendlyError(e) }),
@@ -407,6 +412,25 @@ function StampDialog({ way, overtime, onClose }: { way: "in" | "out" | null; ove
   );
 }
 
+/** Shown after a login when the app could not open by itself: one tap turns the location on. */
+function StartLocationDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const start = useMutation({ mutationFn: startTracker, onSuccess: onClose, onError: (e) => toast.error("Location did not start", { description: friendlyError(e) }) });
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Turn on location</DialogTitle>
+          <DialogDescription>You are logged in. One more tap shares your location with the office until you log out.</DialogDescription>
+        </DialogHeader>
+        <Button type="button" className="h-12 w-full bg-brand-orange text-base text-white hover:bg-brand-orange/90" disabled={start.isPending} onClick={() => start.mutate()}>
+          {start.isPending ? <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden /> : <MapPin className="mr-2 h-5 w-5" aria-hidden />}
+          Turn on location
+        </Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Whether this phone is sending its location, with a Start button when it is not. */
 function TrackingRow({ sending, ended }: { sending: boolean; ended: boolean }) {
   const start = useMutation({ mutationFn: startTracker, onError: (e) => toast.error("Location did not start", { description: friendlyError(e) }) });
@@ -432,6 +456,7 @@ export function AttendanceCard({ link }: { link?: boolean }) {
     setOvertimeStamp(overtime);
     setStamp({ way, overtime });
   };
+  const [startNeeded, setStartNeeded] = useState(false);
   const tracked = hasTracker();
   const { data, isLoading } = useQuery({
     queryKey: ["attendance", "mine", thisMonth()],
@@ -487,7 +512,8 @@ export function AttendanceCard({ link }: { link?: boolean }) {
         </Button>
       )}
       {tracked && open && <TrackingRow sending={isSending(data.tracking)} ended={data.tracking === "ENDED"} />}
-      <StampDialog way={stamp?.way ?? null} overtime={overtimeStamp} onClose={() => setStamp(null)} />
+      <StampDialog way={stamp?.way ?? null} overtime={overtimeStamp} onClose={() => setStamp(null)} onStartNeeded={() => setStartNeeded(true)} />
+      <StartLocationDialog open={startNeeded && !!open && !isSending(data.tracking)} onClose={() => setStartNeeded(false)} />
     </section>
   );
 }

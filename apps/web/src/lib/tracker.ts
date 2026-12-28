@@ -36,19 +36,39 @@ function openApp(path: string) {
 /** Android opens an app only shortly after a tap; later than that the person taps Start instead. */
 const tapped = () => navigator.userActivation?.isActive ?? false;
 
-export async function startTracker() {
-  const { code } = await fetchTrackCode();
+/** A code fetched too late after its tap, kept so that the next tap opens the app at once. */
+let spare: { code: string; at: number } | null = null;
+/** The server takes a code for two minutes; the app needs some of that to use it. */
+const SPARE_MS = 75_000;
+
+/** Opens the app when Android still allows it. False: the person must tap (again). */
+async function open(): Promise<boolean> {
+  if (!spare || Date.now() - spare.at > SPARE_MS) {
+    spare = null;
+    const { code } = await fetchTrackCode();
+    spare = { code, at: Date.now() };
+  }
+  if (!tapped()) return false;
+  const { code } = spare;
+  spare = null;
   openApp(`start?code=${encodeURIComponent(code)}`);
+  return true;
 }
 
-/** Right after the attendance login. Quiet when it cannot: the Start button is on the page. */
-export async function startTrackerAfterLogin() {
-  if (!hasTracker()) return;
-  const { code } = await fetchTrackCode();
-  if (tapped()) openApp(`start?code=${encodeURIComponent(code)}`);
+export async function startTracker() {
+  if (!(await open())) throw new Error("The internet was slow. Tap once more.");
+}
+
+/**
+ * Right after the attendance login. Sending the photo often takes longer than Android allows after
+ * a tap, so this returns false when the person still has to tap.
+ */
+export async function startTrackerAfterLogin(): Promise<boolean> {
+  return !hasTracker() || (await open().catch(() => false));
 }
 
 /** After the logout: the tracker asks the server at once and stops, instead of at its next upload. */
 export function stopTrackerAfterLogout() {
+  spare = null;
   if (hasTracker() && tapped()) openApp("sync");
 }
