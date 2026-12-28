@@ -204,12 +204,16 @@
 
 /* Behind the messages of the staff chat: print shop drawings after the owner's own artwork, with the
    company logo on the van (scripts/chat-wallpaper.mjs, 2026-12-28). The edges of the picture meet, so
-   it repeats without a line. It has a layer of its own: scrolling the messages never redraws it. */
+   it repeats without a line. A soft blue fade lies over it, deeper towards the message box. It has a layer of its own: scrolling the messages never redraws it. */
 @utility chat-wallpaper {
-  background: #e7f5fd url("./assets/chat-wallpaper-light.svg") center bottom / 540px;
+  background:
+    linear-gradient(to bottom, rgb(56 160 240 / 0) 10%, rgb(56 160 240 / 0.3)),
+    #e7f5fd url("./assets/chat-wallpaper-light.svg") center bottom / 540px;
   will-change: transform;
   .dark & {
-    background: #071928 url("./assets/chat-wallpaper-dark.svg") center bottom / 540px;
+    background:
+      linear-gradient(to bottom, rgb(30 120 220 / 0) 10%, rgb(30 120 220 / 0.26)),
+      #071928 url("./assets/chat-wallpaper-dark.svg") center bottom / 540px;
   }
 }
 

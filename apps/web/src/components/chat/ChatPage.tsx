@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
@@ -32,8 +32,9 @@ import { matchesPerson, peopleQuery } from "./PeoplePicker";
 import { ChatAvatar, newKey, shortWhen } from "./parts";
 
 /** Keeps the page as tall as what a phone's keyboard leaves, so the message box stays in sight. */
-function useKeyboardHeight() {
+function useKeyboardHeight(on: boolean) {
   useEffect(() => {
+    if (!on) return;
     const view = window.visualViewport;
     if (!view) return;
     const root = document.documentElement;
@@ -51,7 +52,7 @@ function useKeyboardHeight() {
       view.removeEventListener("scroll", fit);
       root.style.removeProperty("--app-h");
     };
-  }, []);
+  }, [on]);
 }
 
 /** Staff chat (owner, 2026-12-27). Side by side on a wide screen; the list, then the chat, on a phone. */
@@ -59,6 +60,9 @@ export function ChatPage({
   room,
   msg,
   creating,
+  small = false,
+  quiet = false,
+  tools,
   onOpen,
   onCreate,
 }: {
@@ -66,10 +70,16 @@ export function ChatPage({
   /** A message in it to scroll to. */
   msg?: number;
   creating?: "group" | "message";
+  /** In the small window beside the work: one thing at a time, as on a phone. */
+  small?: boolean;
+  /** Do not take the cursor when a chat shows. */
+  quiet?: boolean;
+  /** Buttons for the page itself, at the top right. */
+  tools?: ReactNode;
   onOpen: (room?: number) => void;
   onCreate: (what?: "group" | "message") => void;
 }) {
-  useKeyboardHeight();
+  useKeyboardHeight(!small);
   const qc = useQueryClient();
   const { data, isPending, error, refetch } = useQuery({
     queryKey: chatKeys.rooms,
@@ -155,11 +165,17 @@ export function ChatPage({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden bg-card sm:rounded-2xl sm:border sm:shadow-soft">
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 overflow-hidden bg-card",
+        !small && "sm:rounded-2xl sm:border sm:shadow-soft",
+      )}
+    >
       <aside
         aria-label="Chats"
         className={cn(
-          "min-h-0 w-full shrink-0 flex-col md:flex md:w-80 md:border-r xl:w-96",
+          "min-h-0 w-full shrink-0 flex-col",
+          !small && "md:flex md:w-80 md:border-r xl:w-96",
           room ? "hidden" : "flex",
         )}
       >
@@ -258,7 +274,16 @@ export function ChatPage({
           )}
         </div>
       </aside>
-      <div className={cn("min-h-0 min-w-0 flex-1 md:flex", room ? "flex" : "hidden")}>
+      <div
+        className={cn(
+          "relative min-h-0 min-w-0 flex-1",
+          !small && "md:flex",
+          room ? "flex" : "hidden",
+        )}
+      >
+        {tools && (!room || (current && current.status !== "ACTIVE")) && (
+          <div className="absolute right-3 top-2.5 hidden items-center gap-1 md:flex">{tools}</div>
+        )}
         {!room ? (
           <div className="m-auto grid max-w-xs justify-items-center gap-2 p-6 text-center text-sm text-muted-foreground">
             <MessagesSquare className="h-9 w-9" aria-hidden />
@@ -268,12 +293,15 @@ export function ChatPage({
             </p>
           </div>
         ) : current && current.status !== "ACTIVE" ? (
-          <NotOpenYet r={current} onBack={() => onOpen()} />
+          <NotOpenYet r={current} small={small} onBack={() => onOpen()} />
         ) : (
           <Conversation
             key={room}
             id={room}
             row={current}
+            small={small}
+            quiet={quiet}
+            tools={tools}
             outgoing={outgoing.filter((o) => o.room === room)}
             target={msg}
             onShown={() => onOpen(room)}
@@ -368,7 +396,7 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
 }
 
 /** A group the person asked for that the Admin has not approved, or refused. */
-function NotOpenYet({ r, onBack }: { r: ChatRoomRow; onBack: () => void }) {
+function NotOpenYet({ r, small, onBack }: { r: ChatRoomRow; small: boolean; onBack: () => void }) {
   const qc = useQueryClient();
   const waits = r.status === "PENDING";
   const drop = useMutation({
@@ -393,7 +421,7 @@ function NotOpenYet({ r, onBack }: { r: ChatRoomRow; onBack: () => void }) {
           : `The Admin rejected this group. Reason: ${r.reject_reason ?? "none given"}`}
       </p>
       <div className="flex gap-2">
-        <Button variant="outline" className="md:hidden" onClick={onBack}>
+        <Button variant="outline" className={cn(!small && "md:hidden")} onClick={onBack}>
           Back
         </Button>
         <Button variant="outline" disabled={drop.isPending} onClick={() => drop.mutate()}>

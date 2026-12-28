@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
@@ -26,6 +26,7 @@ import {
   useNotifications,
 } from "@/components/notifications/notification-ui";
 import { photoSrc } from "@/api/users";
+import { openChatDock, setChatDock, useChatDock, useRoomForDock } from "@/lib/chat-dock";
 import {
   notificationHref,
   notificationLinkLabel,
@@ -63,6 +64,9 @@ export function TopHeader() {
   const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.read).length;
   const unreadChats = useUnreadChats(user?.role);
+  const dock = useChatDock(user?.id);
+  const roomForDock = useRoomForDock();
+  const onChatPage = useLocation().pathname === "/chat";
   // The bell shows the newest unread first. One is read only when it is clicked, or by
   // Mark All Read (owner, 2026-12-23). Each keeps its place until the bell closes.
   const [bellOpen, setBellOpen] = useState(false);
@@ -169,7 +173,18 @@ export function TopHeader() {
 
         {user && user.role !== "CLIENT" && (
           <Button asChild variant="ghost" size="icon" className="relative rounded-full">
-            <Link to="/chat" aria-label={unreadChats ? `Chat, ${unreadChats} unread` : "Chat"}>
+            {/* With room beside the work it opens the small window; on a phone, the page. */}
+            <Link
+              to="/chat"
+              aria-label={unreadChats ? `Chat, ${unreadChats} unread` : "Chat"}
+              title="Chat"
+              onClick={(e) => {
+                if (!roomForDock || onChatPage || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                e.preventDefault();
+                if (dock.open) setChatDock({ open: false });
+                else openChatDock(user.id);
+              }}
+            >
               <MessagesSquare className="h-4.5 w-4.5" />
               {unreadChats > 0 && (
                 <span

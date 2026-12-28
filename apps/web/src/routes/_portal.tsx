@@ -10,6 +10,8 @@ import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
 import { useKeyboardNav } from "@/hooks/useKeyboardNav";
 import { watchTables } from "@/lib/fit-tables";
+import { ChatDock } from "@/components/chat/ChatDock";
+import { rememberWork, useRoomForDock } from "@/lib/chat-dock";
 import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal")({
@@ -53,6 +55,10 @@ function PortalLayout() {
   const location = useLocation();
   useKeyboardNav();
   useEffect(() => watchTables(), []);
+  const wide = useRoomForDock();
+  useEffect(() => {
+    if (location.pathname !== "/chat" && location.pathname !== "/login") rememberWork(location.href);
+  }, [location.pathname, location.href]);
 
   useEffect(() => {
     // On a reload the store starts empty; wait for /auth/me before deciding.
@@ -115,6 +121,8 @@ function PortalLayout() {
   // keyboard (components/chat/ChatPage.tsx).
   const chat = location.pathname === "/chat";
   const full = sheet || chat;
+  // Chat over the whole window. A phone has no button for it: chat fills the screen there already.
+  const alone = chat && wide && !!(location.search as { full?: boolean }).full;
   const talking = chat && !!(location.search as { room?: number }).room;
 
   return (
@@ -124,12 +132,12 @@ function PortalLayout() {
         chat ? "h-[var(--app-h,100dvh)] overflow-hidden overscroll-none" : sheet ? "h-dvh overflow-hidden overscroll-none" : "min-h-screen",
       )}
     >
-      <Sidebar role={user.role} />
+      {!alone && <Sidebar role={user.role} />}
       <PreloadNavPages role={user.role} />
       <PushBridge />
       <LoadingLine />
       <div className={cn("flex min-w-0 flex-1 flex-col", full && "min-h-0")}>
-        <TopHeader />
+        {!alone && <TopHeader />}
         {/* The window scrolls these pages, so main must not be a scroll box: one would stop
             sticky bars inside (Approve/Reject, page tabs) from sticking. Clip only stops a wide
             table pushing the whole page sideways on a phone. */}
@@ -138,7 +146,7 @@ function PortalLayout() {
           <div
             className={cn(
               full
-                ? cn("flex h-full w-full flex-col sm:p-3 lg:p-4", sheet && "p-2")
+                ? cn("flex h-full w-full flex-col", !alone && "sm:p-3 lg:p-4", sheet && "p-2")
                 : "mx-auto w-full max-w-7xl p-4 sm:p-6 2xl:max-w-[96rem] 2xl:p-8",
               // Room for the bottom tab bar (4rem plus the home-indicator inset).
               field &&
@@ -156,6 +164,7 @@ function PortalLayout() {
         </main>
       </div>
       {field && !talking && <FieldTabBar />}
+      {!chat && user.role !== "CLIENT" && <ChatDock user={user.id} raised={field} />}
     </div>
   );
 }

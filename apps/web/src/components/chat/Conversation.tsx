@@ -330,6 +330,9 @@ const FIVE_MIN = 5 * 60_000;
 export function Conversation({
   id,
   row,
+  small,
+  quiet,
+  tools,
   outgoing,
   target,
   onShown,
@@ -340,6 +343,11 @@ export function Conversation({
 }: {
   id: number;
   row?: ChatRoomRow;
+  /** In the small window: the way back to the list always shows. */
+  small?: boolean;
+  /** Do not take the cursor when it opens. */
+  quiet?: boolean;
+  tools?: ReactNode;
   outgoing: Outgoing[];
   /** A message to scroll to: from a tag's alert. */
   target?: number;
@@ -633,7 +641,7 @@ export function Conversation({
         <Button
           variant="ghost"
           size="icon"
-          className="rounded-full md:hidden"
+          className={cn("rounded-full", !small && "md:hidden")}
           onClick={onBack}
           aria-label="Back to all chats"
         >
@@ -705,6 +713,7 @@ export function Conversation({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {tools && <div className="hidden items-center gap-1 border-l pl-2 md:flex">{tools}</div>}
       </header>
       <p className="flex shrink-0 items-center justify-center gap-1.5 border-b bg-warning/15 px-3 py-1.5 text-center text-xs font-medium text-foreground">
         <Timer className="h-3.5 w-3.5 shrink-0" aria-hidden /> Messages are deleted {days} days
@@ -862,6 +871,7 @@ export function Conversation({
           ) : (
             <Composer
               id={id}
+              quiet={quiet}
               members={others}
               reply={reply}
               onDropReply={() => setReply(null)}

@@ -26,6 +26,7 @@ interface Choice {
 
 export function Composer({
   id,
+  quiet,
   members,
   reply,
   onDropReply,
@@ -35,6 +36,8 @@ export function Composer({
   onEdit,
 }: {
   id: number;
+  /** Do not take the cursor when it opens. */
+  quiet?: boolean;
   /** The others in a group, who can be tagged. Empty in a personal chat. */
   members: ChatPerson[];
   reply: ChatQuote | null;
@@ -87,7 +90,9 @@ export function Composer({
   }, [text]);
   // On a phone this would open the keyboard over the messages.
   useEffect(() => {
-    if (!touch) area.current?.focus();
+    if (!touch && !quiet) area.current?.focus();
+    // Only as it opens: `quiet` ending later must not move the cursor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [touch]);
 
   /* The list of people to tag. */

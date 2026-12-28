@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
+import { chatOnScreen } from "@/lib/chat-dock";
 import { useInstallPlatform } from "@/lib/install";
 import { listenForBell } from "@/lib/live-bell";
 import { syncPush, usePush, type PushState } from "@/lib/push";
@@ -39,13 +40,7 @@ export function PushBridge() {
       const msg = e.data as { type?: string; url?: string; chat?: number } | null;
       if (msg?.type === "sb-push") {
         // The worker shows no alert for a chat that is on screen (public/sw.js).
-        const { pathname, search } = window.location;
-        e.ports[0]?.postMessage(
-          !!msg.chat &&
-            document.visibilityState === "visible" &&
-            pathname === "/chat" &&
-            Number(new URLSearchParams(search).get("room")) === msg.chat,
-        );
+        e.ports[0]?.postMessage(!!msg.chat && chatOnScreen(msg.chat));
         void queryClient.invalidateQueries({ queryKey: ["notifications"] });
         void queryClient.invalidateQueries({ queryKey: ["chat"] });
       }
