@@ -14,8 +14,9 @@ import { closeMissedLogouts, MAX_SESSION_HOURS, tellMissedOvertime } from "../se
 import { addOvertimeEntry, closeMissedOvertime, dayOffName, overtimeStart } from "../services/overtime";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { formatMinutes } from "../utils/work-allocation";
-import { monthReport } from "../services/attendance-report";
-import { dailyReport, dailyWorkbook } from "../services/attendance-daily";
+import { isFutureMonth, monthReport, monthWorkbook } from "../services/attendance-report";
+import { fieldDays } from "../services/field-days";
+import { dailyReport, dailyWorkbook, dayReportWorkbook } from "../services/attendance-daily";
 import { contentDisposition } from "../utils/payment-files";
 import { dayQuery } from "../utils/validators";
 
@@ -208,14 +209,18 @@ export const myAttendance = async (req: Request, res: Response) => {
     await closeMissedLogouts();
     const { month, from, to } = monthOf(req.query.month);
     const now = new Date();
-    const [open, rows, track, start] = await Promise.all([
+    const [open, rows, track, start, [me]] = await Promise.all([
       prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
       prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
       prisma.trackSession.findFirst({ where: { attendance: { user_id: req.user!.id, status: "OPEN" } } }),
       overtimeStart(prisma, req.user!.id, now),
+      fieldDays(from, to, { userId: req.user!.id, openToday: true }),
     ]);
     // `tracking` tells the person's page whether their phone is sending its location (2026-12-24).
-    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out), tracking: open && statusOf(track, now, await getSetting("track_minutes")),
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out),
+      /** Present, absent, on leave or off, for the colours of the calendar (2026-12-28). */
+      days: me?.days ?? [],
+      tracking: open && statusOf(track, now, await getSetting("track_minutes")),
       /** Sunday or a holiday's name: overtime only. */
       day_off: start.day_off,
       overtime: start.ok ? { can_start: true, why: null } : { can_start: false, why: start.why },
@@ -258,6 +263,38 @@ export const attendanceReport = async (req: Request, res: Response) => {
   }
 };
 
+/** GET /api/attendance/days?month=&user_id=: one person's every date, for their calendar in the office. */
+export const personDays = async (req: Request, res: Response) => {
+  try {
+    await closeMissedLogouts();
+    const { month, from, to } = monthOf(req.query.month);
+    const [person] = await fieldDays(from, to, { userId: idOf(req.query.user_id), openToday: true });
+    return res.json({ month, days: person?.days ?? [] });
+  } catch (err) {
+    return fail(res, err, "personDays");
+  }
+};
+
+const sendExcel = (res: Response, name: string, file: Buffer) => {
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", contentDisposition(name, true));
+  return res.status(200).end(file);
+};
+
+/** GET /api/attendance/report/excel?month=&user_id=: everyone's month, or one person's when user_id is given (2026-12-28). */
+export const attendanceReportExcel = async (req: Request, res: Response) => {
+  try {
+    const { from, to } = monthOf(req.query.month);
+    if (isFutureMonth(from)) throw new HttpError(400, "That month has not come yet.");
+    await closeMissedLogouts();
+    const made = await monthWorkbook(from, to, req.query.user_id ? idOf(req.query.user_id) : null);
+    if (!made) throw new HttpError(404, "Person not found.");
+    return sendExcel(res, made.name, made.file);
+  } catch (err) {
+    return fail(res, err, "attendanceReportExcel");
+  }
+};
+
 /** ?date=YYYY-MM-DD, today when it is not given. */
 const pastDay = (raw: unknown) => {
   const today = todayIst();
@@ -284,12 +321,20 @@ export const dailyAttendanceExcel = async (req: Request, res: Response) => {
   try {
     const day = pastDay(req.query.date);
     await closeMissedLogouts();
-    const file = await dailyWorkbook(day, await dailyReport(day));
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", contentDisposition(`Absent Detail ${day.split("-").reverse().join("-")}.xlsx`, true));
-    return res.status(200).end(file);
+    return sendExcel(res, `Absent Detail ${day.split("-").reverse().join("-")}.xlsx`, await dailyWorkbook(day, await dailyReport(day)));
   } catch (err) {
     return fail(res, err, "dailyAttendanceExcel");
+  }
+};
+
+/** GET /api/attendance/daily/report/excel?date=: every field person that day, with overtime and the day's counts. */
+export const dayReportExcel = async (req: Request, res: Response) => {
+  try {
+    const day = pastDay(req.query.date);
+    await closeMissedLogouts();
+    return sendExcel(res, `Attendance All Staff ${day.split("-").reverse().join("-")}.xlsx`, await dayReportWorkbook(day, await dailyReport(day)));
+  } catch (err) {
+    return fail(res, err, "dayReportExcel");
   }
 };
 

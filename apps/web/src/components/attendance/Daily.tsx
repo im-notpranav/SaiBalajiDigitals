@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Loader2, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { addDays, todayIST } from "@/api/allocation";
-import { downloadDailyAttendance, fetchDailyAttendance, type DailyRow, type DayStatus } from "@/api/attendance";
+import { downloadDailyAttendance, downloadDayReport, fetchDailyAttendance, type DailyRow, type DayStatus } from "@/api/attendance";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -27,14 +27,16 @@ const isAway = (r: DailyRow) => r.status === "ABSENT" || r.status === "ON_LEAVE"
 
 /**
  * Who was absent on one day, worked out from the logins and approved leave (owner, 2026-12-28).
- * The Excel file has the absent list as the first sheet and everyone as the second.
+ * Two Excel files: the absent list, and the day report of everyone with overtime and the counts.
  */
 export function DailyAttendance() {
   const [day, setDay] = useState(todayIST);
   const [view, setView] = useState<"away" | "all">("away");
   const today = todayIST();
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "daily", day], queryFn: () => fetchDailyAttendance(day), placeholderData: keepPreviousData });
-  const save = useMutation({ mutationFn: () => downloadDailyAttendance(day), onError: (err) => toast.error(friendlyError(err, "Could not make the Excel file")) });
+  const onError = (err: unknown) => toast.error(friendlyError(err, "Could not make the Excel file"));
+  const absentList = useMutation({ mutationFn: () => downloadDailyAttendance(day), onError });
+  const dayReport = useMutation({ mutationFn: () => downloadDayReport(day), onError });
   const all = data?.rows ?? [];
   const away = all.filter(isAway);
   const rows = view === "away" ? away : all;
@@ -52,9 +54,14 @@ export function DailyAttendance() {
           </Button>
         </div>
         <ViewTabs label="Who to show" views={[{ key: "away", label: "Absent and on leave" }, { key: "all", label: "Everyone" }]} counts={{ away: away.length, all: all.length }} value={view} onChange={setView} />
-        <Button className="sm:ml-auto" disabled={!data || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Download className="mr-1.5 h-4 w-4" aria-hidden />} Excel
-        </Button>
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <Button variant="outline" disabled={!data || absentList.isPending} onClick={() => absentList.mutate()}>
+            {absentList.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Download className="mr-1.5 h-4 w-4" aria-hidden />} Absent list
+          </Button>
+          <Button disabled={!data || dayReport.isPending} onClick={() => dayReport.mutate()}>
+            {dayReport.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Download className="mr-1.5 h-4 w-4" aria-hidden />} Day report, all staff
+          </Button>
+        </div>
       </div>
       {data?.day === today && !data.day_off && (
         <p className="mb-3 text-sm text-muted-foreground">Today is not over. Anyone who has not logged in yet shows as absent, and leaves the list when they log in.</p>
@@ -84,6 +91,7 @@ export function DailyAttendance() {
                       <TableHead>Login</TableHead>
                       <TableHead>Logout</TableHead>
                       <TableHead className="text-right">Hours</TableHead>
+                      <TableHead className="text-right">Overtime</TableHead>
                     </>
                   )}
                 </TableRow>
@@ -103,6 +111,10 @@ export function DailyAttendance() {
                         <TableCell className="tabular-nums">{clock(r.in_at, data.day)}</TableCell>
                         <TableCell className="tabular-nums">{r.status === "HALF_DAY" ? <span className="text-destructive">No logout</span> : clock(r.out_at, data.day)}</TableCell>
                         <TableCell className="text-right tabular-nums">{r.minutes ? hours(r.minutes) : "—"}</TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {r.overtime.map((o) => <div key={o.in_at} className="text-xs text-muted-foreground">{clock(o.in_at, data.day)} to {o.out_at ? clock(o.out_at, data.day) : "no logout"}</div>)}
+                          {r.overtime_minutes ? hours(r.overtime_minutes) : "—"}
+                        </TableCell>
                       </>
                     )}
                   </TableRow>

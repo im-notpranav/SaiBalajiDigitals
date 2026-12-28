@@ -11,7 +11,7 @@ export const attendanceTab = (v: unknown): AttendanceTab | undefined => (v === "
 export function AttendancePage({ tab, onTab, canReview, overtime }: { tab?: AttendanceTab; onTab: (t?: AttendanceTab) => void; canReview: boolean; overtime?: boolean }) {
   const views = [
     { key: "logins", label: "Logins" },
-    { key: "daily", label: "Daily absent list" },
+    { key: "daily", label: "Daily attendance" },
     ...(overtime ? [{ key: "overtime", label: "Approved overtime" }] : []),
     { key: "report", label: "Monthly report" },
   ];

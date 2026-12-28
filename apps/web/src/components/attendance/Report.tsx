@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Download, FileSpreadsheet } from "lucide-react";
+import { Download, FileSpreadsheet, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { fetchAttendanceReport, type ReportRow } from "@/api/attendance";
+import { downloadMonthAttendance, fetchAttendanceReport, type ReportRow } from "@/api/attendance";
 import { useTableTools } from "@/components/common/TableTools";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { roleLabel } from "@/lib/constants";
-import { exportSheets } from "@/lib/export-rows";
+import { friendlyError } from "@/lib/friendly-error";
 import type { UserRole } from "@sb-oms/shared-types";
 import { MonthPicker, dayName, hours, thisMonth } from "./Attendance";
 
@@ -21,7 +21,6 @@ export const clock = (iso: string | null | undefined, day: string) => {
   return `${format(at, "h:mm a")}${format(at, "yyyy-MM-dd") > day ? " (+1)" : ""}`;
 };
 const dayWord = (days: number | null) => (days === 1 ? "Full" : days === 0.5 ? "Half" : days === null ? "Logged in" : "Overtime only");
-const decimal = (min: number) => Math.round((min / 60) * 100) / 100;
 const role = (r: { role: string }) => roleLabel(r.role as UserRole);
 const otOut = (r: ReportRow, i: number) => (r.overtime[i] ? (r.overtime[i].out_at ? clock(r.overtime[i].out_at, r.day) : "No logout") : "—");
 /** Two a day is the most now; a day typed in before then may hold more, joined here. */
@@ -29,14 +28,16 @@ const otIn = (r: ReportRow, i: number) => (r.overtime[i] ? clock(r.overtime[i].i
 
 /**
  * The month's attendance and approved overtime, one row per person per date, with each person's
- * totals (owner, 2026-12-27). The Excel file has the same two lists as two sheets.
+ * totals (owner, 2026-12-27). Two Excel files (2026-12-28): everyone's register, with a column for each
+ * date, and every date of the one person picked.
  */
 export function AttendanceReport() {
   const [month, setMonth] = useState(thisMonth);
   const [who, setWho] = useState("");
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "report", month], queryFn: () => fetchAttendanceReport(month) });
-  const names = [...new Set((data?.totals ?? []).map((t) => t.name))];
-  const mine = <T extends { name: string }>(rows: T[] | undefined) => (rows ?? []).filter((r) => !who || r.name === who);
+  /** By id, as two people may share a name. */
+  const people = new Map((data?.totals ?? []).map((p) => [String(p.user_id), p.emp_code ? `${p.name} (${p.emp_code})` : p.name]));
+  const mine = <T extends { user_id: number }>(rows: T[] | undefined) => (rows ?? []).filter((r) => !who || String(r.user_id) === who);
   const rows = mine(data?.rows);
   const totals = mine(data?.totals);
   const t = useTableTools(
@@ -45,56 +46,35 @@ export function AttendanceReport() {
     { label: "days", more: (r) => r.day_off ?? "" },
   );
 
-  const save = () => {
-    const most = Math.max(1, ...rows.map((r) => r.overtime.length));
-    return exportSheets(`attendance-report-${month}${who ? `-${who}` : ""}.xlsx`, {
-      "Day by day": rows.map((r) => ({
-        Person: r.name,
-        Role: role(r),
-        Date: r.day,
-        "Day off": r.day_off ?? "",
-        Login: clock(r.in_at, r.day),
-        Logout: r.in_at && !r.out_at ? "No logout" : clock(r.out_at, r.day),
-        Day: dayWord(r.days),
-        Hours: decimal(r.minutes),
-        ...Object.fromEntries(
-          Array.from({ length: most }, (_, i) => [
-            [`Overtime ${i + 1} in`, otIn(r, i)],
-            [`Overtime ${i + 1} out`, otOut(r, i)],
-            [`Overtime ${i + 1} hours`, r.overtime[i] ? decimal(r.overtime[i].minutes) : null],
-          ]).flat(),
-        ),
-        "Overtime hours": decimal(r.overtime_minutes),
-      })),
-      "Totals per person": totals.map((p) => ({
-        Person: p.name,
-        Role: role(p),
-        "Full days": p.full_days,
-        "Half days": p.half_days,
-        "Days in all": p.days,
-        "Duty hours": decimal(p.minutes),
-        Overtimes: p.overtimes,
-        "Overtime hours": decimal(p.overtime_minutes),
-      })),
-    });
-  };
+  const save = useMutation({
+    mutationFn: (userId?: number) => downloadMonthAttendance(month, userId),
+    onError: (err) => toast.error(friendlyError(err, "Could not make the Excel file")),
+  });
+  const icon = save.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Download className="mr-1.5 h-4 w-4" aria-hidden />;
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <MonthPicker month={month} onChange={setMonth} />
-        <Combobox value={who} onChange={setWho} options={names} placeholder="All staff" emptyText="No one by that name" className="h-10 w-full sm:w-64" />
+        <Combobox value={who} onChange={setWho} options={[...people.keys()]} labelOf={(id) => people.get(id) ?? "Not on this month's list"} listOnly placeholder="All staff" emptyText="No one by that name" className="h-10 w-full sm:w-64" />
         {who && <Button variant="ghost" onClick={() => setWho("")}>Show all staff</Button>}
-        <Button className="sm:ml-auto" disabled={!rows.length} onClick={() => save().catch(() => toast.error("Could not make the Excel file"))}>
-          <Download className="mr-1.5 h-4 w-4" aria-hidden /> Excel
-        </Button>
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          {who && (
+            <Button disabled={!people.has(who) || save.isPending} onClick={() => save.mutate(Number(who))}>
+              {icon} This employee
+            </Button>
+          )}
+          <Button variant={who ? "outline" : "default"} disabled={!people.size || save.isPending} onClick={() => save.mutate(undefined)}>
+            {icon} All employees
+          </Button>
+        </div>
       </div>
       {isLoading ? (
         <LoadingState label="Loading the report…" />
       ) : !data ? (
         <ErrorState error={error} onRetry={() => refetch()} />
-      ) : !rows.length ? (
-        <EmptyState icon={FileSpreadsheet} title="Nothing recorded this month" />
+      ) : !totals.length ? (
+        <EmptyState icon={FileSpreadsheet} title="No field staff this month" />
       ) : (
         <div className="grid gap-6">
           <section aria-labelledby="report-totals">
@@ -104,7 +84,7 @@ export function AttendanceReport() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Person</TableHead>
-                    {["Full days", "Half days", "Days in all", "Duty hours", "Overtimes", "Overtime hours"].map((h) => (
+                    {["Full days", "Half days", "Days in all", "Absent", "On leave", "Duty hours", "Overtimes", "Overtime hours"].map((h) => (
                       <TableHead key={h} className="whitespace-nowrap text-right">{h}</TableHead>
                     ))}
                   </TableRow>
@@ -113,12 +93,14 @@ export function AttendanceReport() {
                   {totals.map((p) => (
                     <TableRow key={p.user_id}>
                       <TableCell>
-                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setWho(p.name)}>{p.name}</button>
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setWho(String(p.user_id))}>{p.name}</button>
                         <div className="text-xs text-muted-foreground">{role(p)}</div>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{p.full_days}</TableCell>
                       <TableCell className="text-right tabular-nums">{p.half_days}</TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">{p.days}</TableCell>
+                      <TableCell className={`text-right tabular-nums ${p.absent ? "font-semibold text-destructive" : ""}`}>{p.absent}</TableCell>
+                      <TableCell className="text-right tabular-nums">{p.leave}</TableCell>
                       <TableCell className="text-right tabular-nums">{hours(p.minutes)}</TableCell>
                       <TableCell className="text-right tabular-nums">{p.overtimes}</TableCell>
                       <TableCell className="text-right font-semibold tabular-nums text-brand-orange">{hours(p.overtime_minutes)}</TableCell>
@@ -167,7 +149,7 @@ export function AttendanceReport() {
                     </TableRow>
                   ))}
                   {!t.rows.length && (
-                    <TableRow><TableCell colSpan={9} className="p-6 text-center text-muted-foreground">Nothing matches your search and filters.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={9} className="p-6 text-center text-muted-foreground">{rows.length ? "Nothing matches your search and filters." : "No logins this month."}</TableCell></TableRow>
                   )}
                 </TableBody>
               </Table>

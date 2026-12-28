@@ -10,9 +10,12 @@ import {
   attendancePhotoUrl,
   fetchAttendance,
   fetchMyAttendance,
+  fetchPersonDays,
   reviewAttendance,
   stampAttendance,
   type AttendanceEntry,
+  type DayStatus,
+  type FieldDay,
 } from "@/api/attendance";
 import type { TrackStatus } from "@/api/tracking";
 import { useTableTools } from "@/components/common/TableTools";
@@ -84,15 +87,71 @@ export function MonthPicker({ month, onChange }: { month: string; onChange: (m: 
   );
 }
 
-/** One person's month: each day with its login, logout and hours. A day opens its entries. */
-function MonthCalendar({ month, today, entries, onOpen }: { month: string; today: string; entries: AttendanceEntry[]; onOpen: (day: string) => void }) {
+/**
+ * One colour for each kind of day (owner, 2026-12-28), the same in the Excel files. The fills are
+ * light with dark text, so they read the same in the light and the dark theme.
+ */
+const DAY_KINDS: { status: DayStatus; label: string; fill: string }[] = [
+  { status: "PRESENT", label: "Present", fill: "bg-emerald-300 text-emerald-950" },
+  { status: "HALF_DAY", label: "Half day", fill: "bg-amber-300 text-amber-950" },
+  { status: "ABSENT", label: "Absent", fill: "bg-red-400 text-red-950" },
+  { status: "ON_LEAVE", label: "On leave", fill: "bg-violet-300 text-violet-950" },
+  { status: "DAY_OFF", label: "Off", fill: "bg-slate-300 text-slate-900" },
+  { status: "OVERTIME", label: "Overtime", fill: "bg-sky-400 text-sky-950" },
+];
+const kindOf = (s: DayStatus) => DAY_KINDS.find((k) => k.status === s)!;
+
+/** A login and its logout in a date box. */
+function BoxTimes({ from, to, open }: { from: string; to: string | null; open?: boolean }) {
+  const at = (iso: string) => {
+    const d = new Date(iso);
+    return <>{format(d, "h:mm")}<span className="sm:ml-0.5">{format(d, "aaa")}</span></>;
+  };
+  return (
+    <>
+      <span className="block whitespace-nowrap"><span className="hidden sm:inline">In </span>{at(from)}</span>
+      <span className="block whitespace-nowrap">{to ? <><span className="hidden sm:inline">Out </span>{at(to)}</> : open ? "Now" : "No out"}</span>
+    </>
+  );
+}
+
+/**
+ * One person's month: each date filled with the colour of its status, and the time of every login
+ * and logout. Overtime on a worked day is a blue strip in the box. A day opens its entries.
+ */
+function MonthCalendar({ month, today, entries, days, onOpen }: { month: string; today: string; entries: AttendanceEntry[]; days: FieldDay[]; onOpen: (day: string) => void }) {
   const first = new Date(`${month}-01T00:00:00`);
   const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const lead = (first.getDay() + 6) % 7; // weeks start on Monday
   const byDay = new Map<string, AttendanceEntry[]>();
   for (const e of entries) byDay.set(e.day, [...(byDay.get(e.day) ?? []), e]);
+  const known = new Map(days.map((d) => [d.day, d]));
+
+  const boxes = Array.from({ length: count }, (_, i) => {
+    const day = `${month}-${String(i + 1).padStart(2, "0")}`;
+    const list = byDay.get(day) ?? [];
+    const info = known.get(day);
+    const duty = list.filter((e) => e.kind === "DUTY");
+    // The person's own entries hold overtime still waiting for approval; the office's list has none,
+    // so there it comes from the day's approved overtime.
+    const own = list.filter((e) => e.kind === "OVERTIME" && e.overtime?.status !== "REJECTED");
+    const overtime = own.length
+      ? own.map((e) => ({ in_at: e.in_at, out_at: e.out_at, minutes: e.overtime?.minutes ?? 0, open: e.status === "OPEN", waiting: e.overtime?.status === "PENDING" }))
+      : (info?.overtime ?? []).map((o) => ({ ...o, open: false, waiting: false }));
+    const status: DayStatus | null = duty.length ? (isHalfDay(duty) ? "HALF_DAY" : "PRESENT") : overtime.length ? "OVERTIME" : (info?.status ?? null);
+    return { day, number: i + 1, list, duty, overtime, status, day_off: info?.day_off ?? null };
+  });
+  const total = (s: DayStatus) => boxes.filter((b) => (s === "OVERTIME" ? b.overtime.length > 0 : b.status === s)).length;
+
   return (
     <div className="surface-panel p-2 sm:p-4">
+      <ul className="mb-3 flex flex-wrap gap-1.5" aria-label="What the colours mean, with the number of days">
+        {DAY_KINDS.map((k) => (
+          <li key={k.status} className={cn("rounded-md px-2 py-1 text-xs font-medium", k.fill)}>
+            {k.label} <strong className="tabular-nums">{total(k.status)}</strong>
+          </li>
+        ))}
+      </ul>
       <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground sm:text-xs" aria-hidden>
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
           <div key={d} className="py-1">{d}</div>
@@ -102,40 +161,46 @@ function MonthCalendar({ month, today, entries, onOpen }: { month: string; today
         {Array.from({ length: lead }, (_, i) => (
           <div key={`x${i}`} aria-hidden />
         ))}
-        {Array.from({ length: count }, (_, i) => {
-          const day = `${month}-${String(i + 1).padStart(2, "0")}`;
-          const list = byDay.get(day) ?? [];
-          const missed = isHalfDay(list);
-          const ot = overtimeOf(list);
-          const open = list.some((e) => e.status === "OPEN");
-          const last = list[list.length - 1];
+        {boxes.map(({ day, number, list, duty, overtime, status, day_off }) => {
+          const worked = sum(duty);
+          const said = [
+            status && kindOf(status).label,
+            day_off,
+            ...duty.map((e) => `login ${time(e.in_at)}, logout ${e.out_at ? time(e.out_at) : "none"}`),
+            ...overtime.map((o) => `overtime ${time(o.in_at)} to ${o.out_at ? time(o.out_at) : "no logout"}${o.waiting ? ", waiting for approval" : ""}`),
+          ].filter(Boolean);
           return (
             <button
               key={day}
               type="button"
               disabled={!list.length}
               onClick={() => onOpen(day)}
-              aria-label={`${dayName(day)}${list.length ? `: login ${time(list[0].in_at)}, logout ${time(last.out_at)}, ${hours(sum(list))}${ot ? `, overtime ${hours(ot)}` : ""}` : ": no login"}`}
+              aria-label={`${dayName(day)}${said.length ? `: ${said.join(", ")}` : ""}`}
+              title={day_off ?? undefined}
               className={cn(
-                "flex min-h-[4.5rem] flex-col items-start rounded-lg border p-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[6rem] sm:p-2",
-                !list.length && "border-transparent bg-muted/20 text-muted-foreground",
-                !!list.length && "border-info/30 bg-info/5 hover:bg-info/10",
-                open && "border-brand-orange/50 bg-brand-orange/10 hover:bg-brand-orange/15",
-                missed && "border-destructive/40 bg-destructive/5 hover:bg-destructive/10",
-                day === today && "ring-1 ring-primary",
+                "flex min-h-[4.75rem] min-w-0 flex-col items-stretch gap-0.5 overflow-hidden rounded-[4px] p-0.5 text-left text-[9px] leading-tight tracking-tight tabular-nums transition-[filter] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[6.5rem] sm:rounded-lg sm:p-2 sm:text-xs sm:tracking-normal",
+                status ? kindOf(status).fill : "bg-muted/30 text-muted-foreground",
+                list.length > 0 && "hover:brightness-95",
+                day === today && "ring-2 ring-primary ring-offset-1 ring-offset-background",
               )}
             >
-              <span className={cn("text-xs font-semibold", day === today && "text-primary")}>{i + 1}</span>
-              {list.length > 0 && (
-                <span className="mt-auto w-full text-[10px] leading-tight tabular-nums sm:text-xs">
-                  <span className="block text-info">{format(new Date(list[0].in_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(list[0].in_at), "a")}</span></span>
-                  <span className={cn("block", missed ? "text-destructive" : "text-brand-orange")}>
-                    {last.out_at ? <>{format(new Date(last.out_at), "h:mm")}<span className="hidden sm:inline"> {format(new Date(last.out_at), "a")}</span></> : last.status === "NO_LOGOUT" ? "No out" : "Now"}
-                  </span>
-                  <span className="block font-semibold">{missed ? "Half day" : sum(list) ? hours(sum(list)) : ot ? "" : "—"}</span>
-                  {ot > 0 && <span className="block font-semibold text-brand-orange">OT {hours(ot)}</span>}
+              <span className="flex items-baseline justify-between gap-1 sm:px-0.5">
+                <span className="text-xs font-bold">{number}</span>
+                {status && <span className="hidden truncate font-medium sm:inline">{kindOf(status).label}</span>}
+              </span>
+              {duty.map((e) => (
+                <span key={e.id} className="sm:px-0.5"><BoxTimes from={e.in_at} to={e.out_at} open={e.status === "OPEN"} /></span>
+              ))}
+              {worked > 0 && <span className="font-bold sm:px-0.5">{hours(worked)}</span>}
+              {overtime.map((o) => (
+                <span key={o.in_at} className={cn("rounded sm:px-0.5", duty.length > 0 && kindOf("OVERTIME").fill)}>
+                  <span className="block font-bold">OT{o.minutes > 0 && ` ${hours(o.minutes)}`}</span>
+                  <BoxTimes from={o.in_at} to={o.out_at} open={o.open} />
+                  {o.waiting && <span className="hidden sm:block">Waiting for approval</span>}
                 </span>
-              )}
+              ))}
+              {!list.length && !overtime.length && status && <span className="mt-auto truncate px-0.5 font-medium sm:hidden">{status === "ON_LEAVE" ? "Leave" : kindOf(status).label}</span>}
+              {day_off && day_off !== "Sunday" && <span className="mt-auto hidden truncate px-0.5 sm:block">{day_off}</span>}
             </button>
           );
         })}
@@ -545,7 +610,7 @@ export function MyAttendance() {
         <MonthPicker month={month} onChange={setMonth} />
         {data && <MonthTotals entries={data.entries} />}
       </div>
-      {isLoading ? <LoadingState label="Loading your calendar…" /> : !data ? <ErrorState error={error} onRetry={() => refetch()} /> : <MonthCalendar month={month} today={data.today} entries={data.entries} onOpen={setDay} />}
+      {isLoading ? <LoadingState label="Loading your calendar…" /> : !data ? <ErrorState error={error} onRetry={() => refetch()} /> : <MonthCalendar month={month} today={data.today} entries={data.entries} days={data.days} onOpen={setDay} />}
       <EntryDialog entries={day ? (data?.entries ?? []).filter((e) => e.day === day) : null} onClose={() => setDay(null)} />
     </>
   );
@@ -576,6 +641,8 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
     { label: "logins", more: (e) => `${e.in_address ?? ""} ${e.out_address ?? ""}` },
   );
   const open = (e: AttendanceEntry) => setShown([e]);
+  const whoId = data?.people.find((p) => p.name === who)?.id ?? entries[0]?.user_id;
+  const person = useQuery({ queryKey: ["attendance", "days", month, whoId], queryFn: () => fetchPersonDays(month, whoId!), enabled: !!who && !!whoId });
 
   return (
     <>
@@ -632,7 +699,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
           {who && (
             <section className="grid gap-3">
               <MonthTotals entries={entries} />
-              <MonthCalendar month={month} today={data.today} entries={[...entries].reverse()} onOpen={(d) => setShown(entries.filter((e) => e.day === d).reverse())} />
+              <MonthCalendar month={month} today={data.today} entries={[...entries].reverse()} days={person.data?.days ?? []} onOpen={(d) => setShown(entries.filter((e) => e.day === d).reverse())} />
             </section>
           )}
           {entries.length === 0 ? (

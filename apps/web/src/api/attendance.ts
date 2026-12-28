@@ -41,6 +41,8 @@ export const fetchMyAttendance = (month: string) =>
     today: string;
     open: AttendanceEntry | null;
     entries: AttendanceEntry[];
+    /** Every date of the month with its status, for the calendar's colours. */
+    days: FieldDay[];
     /** Whether the phone is sending its location; null when not logged in. */
     tracking: TrackStatus | null;
     /** "Sunday" or a holiday's name: overtime only. */
@@ -66,9 +68,30 @@ export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: nu
     headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place), ...(work && { "X-Work-Details": encodeURIComponent(work) }) },
   });
 
+/** One date of one field person. */
+export interface FieldDay {
+  day: string;
+  day_off: string | null;
+  /** Null for a day to come, or one that nothing can be said about. */
+  status: DayStatus | null;
+  /** Approved overtime only. */
+  overtime: DayOvertime[];
+}
+export interface DayOvertime {
+  in_at: string;
+  out_at: string | null;
+  minutes: number;
+  missed_logout: boolean;
+}
+
+/** One person's every date of a month, for their calendar in the office. */
+export const fetchPersonDays = (month: string, user_id: number) =>
+  apiFetch<{ month: string; days: FieldDay[] }>("/attendance/days", { params: { month, user_id } });
+
 export interface ReportRow {
   user_id: number;
   name: string;
+  emp_code: string | null;
   role: string;
   day: string;
   day_off: string | null;
@@ -77,7 +100,7 @@ export interface ReportRow {
   /** 1 full, 0.5 half, 0 overtime only, null while logged in. */
   days: number | null;
   minutes: number;
-  overtime: { in_at: string; out_at: string | null; minutes: number; missed_logout: boolean }[];
+  overtime: DayOvertime[];
   overtime_minutes: number;
 }
 
@@ -85,8 +108,12 @@ export const fetchAttendanceReport = (month: string) =>
   apiFetch<{
     month: string;
     rows: ReportRow[];
-    totals: { user_id: number; name: string; role: string; full_days: number; half_days: number; days: number; minutes: number; overtimes: number; overtime_minutes: number }[];
+    /** Every field person, also one who never came. */
+    totals: { user_id: number; name: string; emp_code: string | null; role: string; full_days: number; half_days: number; days: number; absent: number; leave: number; minutes: number; overtimes: number; overtime_minutes: number }[];
   }>("/attendance/report", { params: { month } });
+
+/** The month in Excel: everyone's register, or every date of one person. */
+export const downloadMonthAttendance = (month: string, user_id?: number) => apiDownload("/attendance/report/excel", { params: { month, user_id } });
 
 export type DayStatus = "PRESENT" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "DAY_OFF" | "OVERTIME";
 export interface DailyRow {
@@ -98,6 +125,8 @@ export interface DailyRow {
   in_at: string | null;
   out_at: string | null;
   minutes: number;
+  overtime: DayOvertime[];
+  overtime_minutes: number;
 }
 
 /** Every field person on one day, in employee code order. */
@@ -106,6 +135,9 @@ export const fetchDailyAttendance = (date: string) =>
 
 /** The Absent Detail Excel file for the day. */
 export const downloadDailyAttendance = (date: string) => apiDownload("/attendance/daily/excel", { params: { date } });
+
+/** Everyone on the day in Excel, with overtime and the counts. */
+export const downloadDayReport = (date: string) => apiDownload("/attendance/daily/report/excel", { params: { date } });
 
 export const attendanceAddress = (lat: number, lng: number) =>
   apiFetch<{ address: string | null; area: string | null }>("/attendance/address", { params: { lat, lng } });
