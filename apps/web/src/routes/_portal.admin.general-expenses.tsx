@@ -23,6 +23,7 @@ import {
   payeeName,
   type GeneralExpense,
 } from "@/api/payments";
+import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
@@ -120,7 +121,7 @@ function GeneralExpenses() {
                   </tr>
                 )}
                 {t.rows.map((r) => (
-                  <tr key={r.id} className="cursor-pointer border-b last:border-0 hover:bg-muted/40" onClick={() => setOpenId(r.id)}>
+                  <tr key={r.id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b last:border-0 hover:bg-muted/40`}>
                     <td className="px-4 py-2.5">
                       <button type="button" className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <span className="block font-medium">{r.order.client_name}</span>

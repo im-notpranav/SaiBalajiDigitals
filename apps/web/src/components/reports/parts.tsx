@@ -278,6 +278,7 @@ export function TrendChart({
   onPick?: (series: string, row: Record<string, any>) => void;
 }) {
   return (
+    <div>
     <div className="h-64 sm:h-72">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
@@ -302,6 +303,19 @@ export function TrendChart({
           ))}
         </BarChart>
       </ResponsiveContainer>
+    </div>
+    {/* The bars as buttons, shown only while the keyboard is on them. */}
+    {onPick && (
+      <div role="group" aria-label="Bars of the chart" className="sr-only focus-within:not-sr-only focus-within:mt-2 focus-within:flex focus-within:flex-wrap focus-within:gap-1.5">
+        {data.flatMap((row) =>
+          series.map((s) => (
+            <Button key={`${row[xKey]}-${s.key}`} type="button" size="sm" variant="outline" onClick={() => onPick(s.key, row)}>
+              {row[xKey]} · {s.label}
+            </Button>
+          )),
+        )}
+      </div>
+    )}
     </div>
   );
 }

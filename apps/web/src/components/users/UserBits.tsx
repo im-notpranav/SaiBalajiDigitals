@@ -163,8 +163,10 @@ export function PhotoField({
           ref={input}
           type="file"
           accept="image/jpeg,image/png,image/webp"
+          // The button beside it does the same: a dialog must not start on a box nobody can see.
           className="sr-only"
-          aria-label="Choose a picture"
+          tabIndex={-1}
+          aria-hidden
           onChange={(e) => e.target.files?.[0] && choose(e.target.files[0])}
         />
         <Button type="button" variant="outline" size="sm" disabled={disabled || reading} onClick={() => input.current?.click()}>

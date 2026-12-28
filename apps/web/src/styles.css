@@ -543,3 +543,20 @@ table[data-fit="scroll"] > :is(thead, tbody, tfoot) > tr > :first-child:not([col
 @media (prefers-reduced-motion: reduce) {
   .loading-line { animation: none; width: 100%; }
 }
+
+/* Where the keyboard is (owner, 2026-12-28): one clear ring on every control, in every theme. Outside
+   any layer, so a component's own thinner ring or "outline-none" does not hide it. Only for the
+   keyboard: a mouse click does not show it. Text boxes keep their own border and ring. */
+:is(button, a, summary, canvas, [data-row-open], [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"], input[type="checkbox"], input[type="radio"], input[type="file"], label:has(> input.sr-only)):focus-visible,
+label:has(> input.sr-only:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Inside boxes that clip, the ring is drawn inwards. */
+:is(tr, [data-row-open], [data-nav-menu] a, [data-nav-menu] button, [role="tab"], [role="radio"], canvas):focus-visible {
+  outline-offset: -2px;
+}
+/* A table row has its own ring as a shadow: one line is enough. */
+tr:focus-visible {
+  box-shadow: none;
+}

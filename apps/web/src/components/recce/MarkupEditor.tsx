@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -124,6 +125,12 @@ export function MarkupEditor({
     ro.observe(el);
     return () => ro.disconnect();
   }, [bitmap]);
+
+  // The keyboard starts on the photo, and comes back to it after a text is typed or dropped.
+  const typing = textAt !== null;
+  useEffect(() => {
+    if (!typing) canvas.current?.focus({ preventScroll: true });
+  }, [typing]);
 
   // No page scrolling underneath while drawing.
   useEffect(() => {
@@ -325,6 +332,76 @@ export function MarkupEditor({
     setMarks((p) => p.filter((_, i) => i !== picked));
     setPicked(null);
   };
+  /**
+   * The photo from the keyboard (owner, 2026-12-28): Enter puts the chosen shape or text in the
+   * middle, the arrows move the picked mark, Shift and the arrows resize it, Delete removes it, and
+   * Page Up and Page Down pick another.
+   */
+  const onKey = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    const used = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (e.key === "Enter" || e.key === " ") {
+      used();
+      if (tool === "move") return;
+      if (tool === "text") {
+        setTextAt([0.4, 0.4]);
+        setTextValue("");
+        return;
+      }
+      const points: Pt[] =
+        tool === "line" || tool === "pen"
+          ? [[0.35, 0.45], [0.65, 0.45]]
+          : [[0.35, 0.35], [0.65, 0.55]];
+      setPicked(marks.length);
+      setMarks((p) => [...p, { kind: tool, points, color }]);
+      return;
+    }
+    if ((e.key === "PageUp" || e.key === "PageDown") && marks.length) {
+      used();
+      const step = e.key === "PageDown" ? 1 : -1;
+      setPicked(picked === null ? 0 : (picked + step + marks.length) % marks.length);
+      return;
+    }
+    const mark = picked === null ? undefined : marks[picked];
+    if (!mark) return;
+    if (e.key === "Delete" || e.key === "Backspace") {
+      used();
+      removePicked();
+      return;
+    }
+    const step = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] }[e.key];
+    if (!step) return;
+    used();
+    const [dx, dy] = step as Pt;
+    const b = markBounds(mark, size.w, size.h);
+    let next: Mark;
+    if (!e.shiftKey) {
+      const x = Math.min(1 - b.x2, Math.max(-b.x1, dx));
+      const y = Math.min(1 - b.y2, Math.max(-b.y1, dy));
+      next = { ...mark, points: mark.points.map(([px, py]) => [px + x, py + y] as Pt) };
+    } else if (mark.kind === "text") {
+      next = { ...mark, size: Math.min(0.25, Math.max(0.02, (mark.size ?? TEXT_SIZE) + (dx || dy) / 4)) };
+    } else {
+      // The top-left corner stays still. A flat line has no height to stretch, so it is tilted.
+      const w = b.x2 - b.x1;
+      const h = b.y2 - b.y1;
+      const last = mark.points.length - 1;
+      const flat = (dx && w < 0.005) || (dy && h < 0.005);
+      const sx = w < 0.005 ? 1 : Math.max(0.03, w + dx) / w;
+      const sy = h < 0.005 ? 1 : Math.max(0.03, h + dy) / h;
+      next = {
+        ...mark,
+        points: mark.points.map(([px, py], i) =>
+          flat
+            ? i === last ? [clamp(px + dx), clamp(py + dy)] : [px, py]
+            : [clamp(b.x1 + (px - b.x1) * sx), clamp(b.y1 + (py - b.y1) * sy)],
+        ) as Pt[],
+      };
+    }
+    setMarks((ms) => ms.map((m, i) => (i === picked ? next : m)));
+  };
   // Changing colour while a mark is picked recolours it.
   const pickColor = (c: string) => {
     setColor(c);
@@ -392,6 +469,11 @@ export function MarkupEditor({
             "touch-none rounded-sm",
             tool === "move" ? "cursor-move" : "cursor-crosshair",
           )}
+          tabIndex={0}
+          role="application"
+          aria-label="Photo. Enter adds the chosen shape, arrows move it, Shift and arrows resize it, Delete removes it."
+          data-own-keys=""
+          onKeyDown={onKey}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
@@ -483,6 +565,9 @@ export function MarkupEditor({
               : picked !== null && marks[picked]
                 ? "Drag the shape to move it, pull a blue dot to resize, or draw a new one."
                 : "Drag on the photo to draw."}
+        </p>
+        <p className="hidden text-center text-[11px] text-white/60 lg:block">
+          Keyboard: Tab to the photo. Enter adds the shape, arrows move it, Shift + arrows resize it, Delete removes it.
         </p>
       </div>
     </div>,

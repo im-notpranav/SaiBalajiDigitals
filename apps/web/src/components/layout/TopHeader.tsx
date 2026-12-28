@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { Bell, LogOut, MessagesSquare, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
+import { Bell, Keyboard, LogOut, MessagesSquare, Search, User, Sun, Moon, ChevronDown, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +35,7 @@ import {
 } from "@/lib/use-order-nav";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
+import { openKeyboardHelp } from "@/hooks/useShortcuts";
 import { roleLabel } from "@/lib/constants";
 import { isDarkTheme, setDarkTheme } from "@/lib/theme";
 import { MobileNav } from "@/components/layout/Sidebar";
@@ -178,6 +179,7 @@ export function TopHeader() {
               to="/chat"
               aria-label={unreadChats ? `Chat, ${unreadChats} unread` : "Chat"}
               title="Chat"
+              data-key="chat"
               onClick={(e) => {
                 if (!roomForDock || onChatPage || e.ctrlKey || e.metaKey || e.shiftKey) return;
                 e.preventDefault();
@@ -204,6 +206,7 @@ export function TopHeader() {
               variant="ghost"
               size="icon"
               className="relative rounded-full"
+              data-key="bell"
               aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
             >
               <Bell className="h-4.5 w-4.5" />
@@ -300,6 +303,7 @@ export function TopHeader() {
           <DropdownMenuTrigger asChild>
             <button
               type="button"
+              data-key="account"
               aria-label={`Account menu for ${user?.name ?? "you"}`}
               className="flex shrink-0 items-center gap-2 rounded-full border bg-background py-1 pl-1 pr-1 transition hover:bg-accent sm:ml-1 sm:pr-3 dark:bg-white/[0.06] dark:hover:bg-white/10"
             >
@@ -343,6 +347,10 @@ export function TopHeader() {
             </DropdownMenuItem>
             {install.menuItem}
             <PushMenuItem />
+            <DropdownMenuItem onSelect={() => setTimeout(openKeyboardHelp)} className="hidden lg:flex">
+              <Keyboard className="mr-2 h-4 w-4" /> Keyboard shortcuts
+              <kbd className="ml-auto rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground">Alt H</kbd>
+            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={handleLogout}
               className="text-destructive focus:text-destructive"

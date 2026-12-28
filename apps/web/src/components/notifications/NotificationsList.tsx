@@ -98,6 +98,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                 <div
                   role="button"
                   tabIndex={0}
+                  data-row-open=""
                   onClick={() => openNotification(n)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {

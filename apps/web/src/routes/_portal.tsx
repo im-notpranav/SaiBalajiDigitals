@@ -8,7 +8,9 @@ import { TopHeader } from "@/components/layout/TopHeader";
 import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
-import { useKeyboardNav } from "@/hooks/useKeyboardNav";
+import { focusPage, useKeyboardNav } from "@/hooks/useKeyboardNav";
+import { useShortcuts } from "@/hooks/useShortcuts";
+import { KeyboardHelp } from "@/components/layout/KeyboardHelp";
 import { watchTables } from "@/lib/fit-tables";
 import { ChatDock } from "@/components/chat/ChatDock";
 import { rememberWork, useRoomForDock } from "@/lib/chat-dock";
@@ -54,6 +56,7 @@ function PortalLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   useKeyboardNav();
+  useShortcuts();
   useEffect(() => watchTables(), []);
   const wide = useRoomForDock();
   useEffect(() => {
@@ -132,16 +135,26 @@ function PortalLayout() {
         chat ? "h-[var(--app-h,100dvh)] overflow-hidden overscroll-none" : sheet ? "h-dvh overflow-hidden overscroll-none" : "min-h-screen",
       )}
     >
+      {/* The first Tab of a fresh page: past the whole menu in one press. */}
+      <button
+        type="button"
+        onClick={focusPage}
+        className="sr-only z-[60] rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:px-4 focus:py-2"
+      >
+        Skip the menu
+      </button>
       {!alone && <Sidebar role={user.role} />}
       <PreloadNavPages role={user.role} />
       <PushBridge />
       <LoadingLine />
+      <KeyboardHelp />
       <div className={cn("flex min-w-0 flex-1 flex-col", full && "min-h-0")}>
         {!alone && <TopHeader />}
         {/* The window scrolls these pages, so main must not be a scroll box: one would stop
             sticky bars inside (Approve/Reject, page tabs) from sticking. Clip only stops a wide
             table pushing the whole page sideways on a phone. */}
-        <main className={cn("flex-1", full ? "min-h-0 overflow-hidden" : "min-w-0 overflow-x-clip")}>
+        {/* Takes the focus on a new page (hooks/useShortcuts.ts), so Tab starts here. */}
+        <main id="page" tabIndex={-1} className={cn("flex-1 outline-none", full ? "min-h-0 overflow-hidden" : "min-w-0 overflow-x-clip")}>
           {/* No page transition: people switch pages all day, and it only delayed each one. */}
           <div
             className={cn(

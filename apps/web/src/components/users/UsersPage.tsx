@@ -309,7 +309,7 @@ export function UsersPage() {
                 <PhotoField name={newUser.name} draft={newPhoto} onChange={setNewPhoto} disabled={createMutation.isPending} />
                 <div className="grid gap-2">
                   <Label htmlFor="nu-name">Name</Label>
-                  <Input id="nu-name" value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} />
+                  <Input id="nu-name" autoFocus value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} />
                 </div>
                 <UsernameField id="nu-username" value={newUser.username} onChange={(v) => setNewUser({ ...newUser, username: v })} />
                 <div className="grid gap-2">

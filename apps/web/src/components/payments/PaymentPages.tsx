@@ -1,4 +1,5 @@
 import { useAddLink } from "@/hooks/useLinkParam";
+import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -494,20 +495,12 @@ export function PaymentReviewQueue({
               t.rows.map((r) => (
                 <TableRow
                   key={r.id}
+                  {...rowOpen(() => setOpenId(r.id))}
                   className={cn(
-                    "cursor-pointer",
+                    ROW_CLASS,
                     r.overdue && "bg-destructive/5 hover:bg-destructive/10",
                   )}
-                  tabIndex={0}
-                  data-row-open=""
                   aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
-                  onClick={() => setOpenId(r.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setOpenId(r.id);
-                    }
-                  }}
                 >
                   <TableCell>
                     <div

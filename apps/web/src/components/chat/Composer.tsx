@@ -239,6 +239,8 @@ export function Composer({
         </div>
       )}
       <form
+        // Ctrl+S must not send a message.
+        data-no-save=""
         className="flex items-end gap-1.5 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:p-3"
         onSubmit={(e) => {
           e.preventDefault();

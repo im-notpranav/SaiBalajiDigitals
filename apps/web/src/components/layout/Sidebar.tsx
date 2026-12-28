@@ -933,7 +933,7 @@ function Found({ title, rows, onOpen }: { title: string; rows: NavMatch[]; onOpe
  */
 export function Sidebar({ role }: { role: UserRole }) {
   return (
-    <aside className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col self-start border-r bg-sidebar lg:flex">
+    <aside data-nav-menu="" className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col self-start border-r bg-sidebar lg:flex">
       <SidebarBody role={role} layoutGroup="sidebar" />
     </aside>
   );
@@ -1018,12 +1018,14 @@ export function MobileNav({ role }: { role: UserRole }) {
           size="icon"
           className="-ml-1 shrink-0 rounded-xl lg:hidden"
           aria-label="Open navigation menu"
+          data-key="menu"
         >
           <Menu className="h-5 w-5" />
         </Button>
       </SheetTrigger>
       <SheetContent
         side="left"
+        data-nav-menu=""
         className="flex w-[19rem] max-w-[85vw] flex-col gap-0 bg-sidebar p-0 pl-[env(safe-area-inset-left)]"
       >
         <SheetTitle className="sr-only">Navigation</SheetTitle>

@@ -68,6 +68,7 @@ export function ChatDock({ user, raised }: { user: number; raised: boolean }) {
     <section
       ref={box}
       aria-label="Chat window"
+      data-chat-dock=""
       style={{ right, bottom: raised ? Math.max(bottom, 88) : bottom }}
       className="fixed z-40 flex h-[min(38rem,calc(100dvh-5.5rem))] w-96 flex-col overflow-hidden rounded-2xl border bg-popover shadow-elevated dark:bg-[var(--surface-solid)]"
     >
