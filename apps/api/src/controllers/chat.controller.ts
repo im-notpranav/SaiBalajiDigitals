@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { Prisma, Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { alertMembers, CHAT_KEEP_DAYS, chatCutoff, findTags, joinByRole, VOICE_MAX_SECONDS, voiceLabel, voiceType } from "../services/chat";
 import { notifyUser } from "../services/notifications.service";
+import { objectStore } from "../utils/object-store";
+import { detectFileType } from "../utils/payment-files";
 import { prisma } from "../utils/prisma";
 import { ROLE_LABEL, withRole } from "../utils/roles";
 
@@ -187,6 +190,7 @@ interface RoomRow {
   other_name: string | null;
   other_role: string | null;
   other_photo: string | null;
+  photo_url: string | null;
   other_active: boolean | null;
   members: number;
   last_body: string | null;
@@ -208,7 +212,7 @@ export const rooms = handle(async (req, res) => {
   await delivered(me);
   const cutoff = asTimestamp(chatCutoff());
   const rows = await prisma.$queryRaw<RoomRow[]>`
-    SELECT r.id, r.kind::text AS kind, r.status::text AS status, r.name, r.owner_id, r.reject_reason, r.last_message_at, r.created_at,
+    SELECT r.id, r.kind::text AS kind, r.status::text AS status, r.name, r.photo_url, r.owner_id, r.reject_reason, r.last_message_at, r.created_at,
            o.id AS other_id, o.name AS other_name, o.role::text AS other_role, o.photo_url AS other_photo, o.is_active AS other_active,
            (SELECT count(*)::int FROM "ChatMember" c JOIN "User" cu ON cu.id = c.user_id AND cu.is_active WHERE c.room_id = r.id AND c.left_at IS NULL) AS members,
            CASE WHEN l.deleted_at IS NULL THEN l.body ELSE 'This message was deleted' END AS last_body, l.system AS last_system, l.sender_id AS last_sender_id, ls.name AS last_sender,
@@ -243,6 +247,7 @@ export const rooms = handle(async (req, res) => {
       kind: r.kind,
       status: r.status,
       name: r.kind === "GROUP" ? r.name : r.other_name,
+      photo_url: r.photo_url,
       reject_reason: r.reject_reason,
       at: r.last_message_at ?? r.created_at,
       members: r.members,
@@ -289,6 +294,7 @@ export const room = handle(async (req, res) => {
     kind: r.kind,
     status: r.status,
     name: r.kind === "GROUP" ? r.name : (other?.name ?? "Chat"),
+    photo_url: r.photo_url,
     owner: r.owner,
     auto_roles: r.auto_roles,
     reject_reason: r.reject_reason,
@@ -767,7 +773,59 @@ export const updateGroup = handle(async (req, res) => {
 export const deleteGroup = handle(async (req, res) => {
   const r = await managed(req, false);
   await prisma.chatRoom.deleteMany({ where: { id: r.id } });
+  await dropPhoto(r.photo_key);
   res.json({ message: "Group deleted" });
+});
+
+const dropPhoto = async (key: string | null) => {
+  if (key) await objectStore?.remove(key).catch((err) => console.error("Could not remove a group's old photo", err));
+};
+
+/** The group's picture: the browser has already shrunk it, and its type is read from its bytes. */
+export const setGroupPhoto = handle(async (req, res) => {
+  const r = await managed(req);
+  if (!objectStore) throw new Refused(503, "Photo uploads are not set up yet. Ask the admin.");
+  const data = Buffer.isBuffer(req.body) ? req.body : null;
+  if (!data?.length) throw new Refused(400, "Choose a picture.");
+  const mime = detectFileType(data);
+  if (mime !== "image/jpeg" && mime !== "image/png" && mime !== "image/webp") throw new Refused(415, "Use a JPG, PNG or WEBP picture.");
+  // A new key and URL for each picture, so browsers can keep one for good and still see a new one at once.
+  const version = createHash("sha256").update(data).digest("hex").slice(0, 12);
+  const photo_key = `chat-groups/${r.id}-${version}`;
+  const photo_url = `/chat/groups/${r.id}/photo?v=${version}`;
+  if (photo_key !== r.photo_key) {
+    await objectStore.put(photo_key, data, mime);
+    await prisma.$transaction(async (tx) => {
+      await tx.chatRoom.update({ where: { id: r.id }, data: { photo_key, photo_url } });
+      await note(tx, r.id, `${req.user!.name} changed the group photo`);
+    });
+    await dropPhoto(r.photo_key);
+  }
+  res.json({ photo_url });
+});
+
+export const removeGroupPhoto = handle(async (req, res) => {
+  const r = await managed(req);
+  if (r.photo_key) {
+    await prisma.$transaction(async (tx) => {
+      await tx.chatRoom.update({ where: { id: r.id }, data: { photo_key: null, photo_url: null } });
+      await note(tx, r.id, `${req.user!.name} removed the group photo`);
+    });
+    await dropPhoto(r.photo_key);
+  }
+  res.json({ photo_url: null });
+});
+
+/** For the group's members, and the Admin, who may see any group's heading. */
+export const groupPhoto = handle(async (req, res) => {
+  const id = idOf(req.params.id);
+  if (!isAdmin(req)) await mine(req, id);
+  const r = await prisma.chatRoom.findUnique({ where: { id }, select: { photo_key: true } });
+  const data = r?.photo_key && objectStore ? await objectStore.get(r.photo_key) : null;
+  if (!data) throw new Refused(404, "No picture");
+  res
+    .set({ "Content-Type": detectFileType(data) ?? "application/octet-stream", "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" })
+    .end(data);
 });
 
 export const setOwner = handle(async (req, res) => {

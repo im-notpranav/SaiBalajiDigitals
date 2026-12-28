@@ -342,7 +342,7 @@ export function ForwardDialog({
         id: r.other?.id ?? r.id,
         name: r.name,
         under: r.other ? roleLabel(r.other.role) : `Group · ${r.members} members`,
-        photo: r.other?.photo_url,
+        photo: r.other?.photo_url ?? r.photo_url,
         group: r.kind === "GROUP",
         fits: (t: string) =>
           r.other ? matchesPerson(r.other, t) : r.name.toLowerCase().includes(t.toLowerCase()),

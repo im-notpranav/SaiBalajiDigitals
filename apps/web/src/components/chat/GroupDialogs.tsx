@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crown, Loader2, LogOut, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { Camera, Crown, Loader2, LogOut, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import {
   addChatMembers,
@@ -9,7 +9,9 @@ import {
   deleteChatGroup,
   fetchChatRoom,
   openDirectChat,
+  removeChatGroupPhoto,
   removeChatMember,
+  setChatGroupPhoto,
   setChatOwner,
   updateChatGroup,
 } from "@/api/chat";
@@ -29,6 +31,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-store";
 import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
+import { shrinkImage } from "@/lib/image";
 import { ChatAvatar } from "./parts";
 import { AutoRoles, PeoplePicker } from "./PeoplePicker";
 
@@ -144,6 +147,7 @@ export function GroupDialog({
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [name, setName] = useState<string | null>(null);
   const [asking, setAsking] = useState<"leave" | "delete" | null>(null);
+  const file = useRef<HTMLInputElement>(null);
   const inIt = useMemo(() => new Set(g?.members.map((m) => m.id)), [g]);
 
   const run = useMutation({
@@ -199,6 +203,56 @@ export function GroupDialog({
           </>
         ) : (
           <>
+            <div className="flex items-center gap-4">
+              <ChatAvatar id={id} name={g.name} photo={g.photo_url} group className="h-16 w-16" />
+              {g.can_manage && (
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={file}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const picture = e.target.files?.[0];
+                      e.target.value = "";
+                      if (picture)
+                        run.mutate({
+                          do: async () =>
+                            setChatGroupPhoto(
+                              id,
+                              await shrinkImage(picture, { maxSide: 256, square: true }),
+                            ),
+                          said: "Group photo changed",
+                        });
+                    }}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => file.current?.click()}
+                  >
+                    <Camera className="mr-1.5 h-4 w-4" aria-hidden />
+                    {g.photo_url ? "Change photo" : "Add group photo"}
+                  </Button>
+                  {g.photo_url && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        run.mutate({
+                          do: () => removeChatGroupPhoto(id),
+                          said: "Group photo removed",
+                        })
+                      }
+                    >
+                      Remove photo
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
             {g.can_manage && (
               <div className="grid gap-4">
                 <form

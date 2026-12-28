@@ -265,7 +265,8 @@ function Bubble({
           className={cn(
             "min-w-0 max-w-[82%] rounded-2xl px-3 py-1.5 text-[15px] leading-snug transition-shadow sm:max-w-[70%] sm:text-sm",
             mine ? "bg-primary-deep text-white" : "border bg-card",
-            tagged && "border-warning bg-warning/15",
+            tagged &&
+              "border-warning bg-[color-mix(in_oklab,var(--color-warning)_15%,var(--color-card))]",
             first && (mine ? "rounded-tr-md" : "rounded-tl-md"),
             flash && "ring-4 ring-warning/60",
           )}
@@ -292,7 +293,7 @@ function Bubble({
               const r = e.currentTarget.getBoundingClientRect();
               onMenu(r.left + r.width / 2, r.bottom - 8);
             }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-70"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-foreground/70 opacity-0 hover:bg-card focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-70"
           >
             <ChevronDown className="h-4 w-4" aria-hidden />
           </button>
@@ -313,8 +314,8 @@ const Pill = ({ children, line }: { children: ReactNode; line?: boolean }) => (
     {line && <span className="h-px flex-1 bg-primary/30" />}
     <span
       className={cn(
-        "max-w-[85%] rounded-full px-3 py-1 [overflow-wrap:anywhere]",
-        !line && "bg-muted",
+        "max-w-[85%] rounded-full bg-card px-3 py-1 [overflow-wrap:anywhere]",
+        !line && "shadow-sm",
       )}
     >
       {children}
@@ -641,7 +642,7 @@ export function Conversation({
         <ChatAvatar
           id={other?.id ?? id}
           name={name}
-          photo={other?.photo_url}
+          photo={other?.photo_url ?? room?.photo_url ?? row?.photo_url}
           group={group}
           className="h-9 w-9"
         />
@@ -739,6 +740,7 @@ export function Conversation({
       ) : (
         <>
           <div className="relative min-h-0 flex-1">
+            <div aria-hidden className="chat-wallpaper absolute inset-0" />
             {searching && (
               <SearchPanel
                 room={id}
@@ -772,12 +774,12 @@ export function Conversation({
               onKeyDown={() => (moved.current = true)}
               tabIndex={0}
               // `relative` holds the hidden words for screen readers, which would stretch the page.
-              className="relative h-full overflow-y-auto overflow-x-hidden overscroll-contain bg-muted/30 px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
+              className="chat-solid-cards relative h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-3 outline-none [overflow-anchor:none] sm:px-5"
             >
               {/* Few messages sit at the bottom, by the box they were written in. */}
               <div className="flex min-h-full flex-col justify-end">
                 {!messages.length && !waiting.length && (
-                  <p className="my-auto py-10 text-center text-sm text-muted-foreground">
+                  <p className="mx-auto my-auto rounded-full bg-card px-4 py-2 text-center text-sm text-muted-foreground shadow-sm">
                     No messages yet. Say hello 👋
                   </p>
                 )}
@@ -985,7 +987,8 @@ const Row = memo(function Row({
                       title={r.names.join(", ")}
                       className={cn(
                         "inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2 text-sm shadow-sm",
-                        r.mine && "border-primary bg-primary/10",
+                        r.mine &&
+                          "border-primary bg-[color-mix(in_oklab,var(--color-primary)_10%,var(--color-card))]",
                       )}
                     >
                       {r.emoji}

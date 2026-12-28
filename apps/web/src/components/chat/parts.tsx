@@ -35,7 +35,8 @@ export function ChatAvatar({
   group?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  // The one that would not load: a new picture is tried afresh.
+  const [failed, setFailed] = useState<string>();
   const src = photoSrc(photo);
   return (
     <span
@@ -47,12 +48,12 @@ export function ChatAvatar({
       )}
     >
       {group ? <Users className="h-[45%] w-[45%]" /> : name.slice(0, 2).toUpperCase()}
-      {src && !failed && (
+      {src && failed !== src && (
         <img
           src={src}
           alt=""
           loading="lazy"
-          onError={() => setFailed(true)}
+          onError={() => setFailed(src)}
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}

@@ -4,6 +4,7 @@ import * as chat from "../controllers/chat.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 import { VOICE_MAX_BYTES } from "../services/chat";
+import { MAX_PHOTO_BYTES } from "../controllers/users.controller";
 import { NODE_ENV } from "../utils/config";
 import { userOrIpKey } from "../utils/rate-limit";
 
@@ -49,6 +50,9 @@ router.post("/groups/:id/reject", authorize("ADMIN"), chat.reject);
 router.put("/groups/:id", chat.updateGroup);
 router.delete("/groups/:id", chat.deleteGroup);
 router.put("/groups/:id/owner", chat.setOwner);
+router.get("/groups/:id/photo", chat.groupPhoto);
+router.post("/groups/:id/photo", rawUpload(MAX_PHOTO_BYTES, "512 KB"), chat.setGroupPhoto);
+router.delete("/groups/:id/photo", chat.removeGroupPhoto);
 router.post("/groups/:id/members", chat.addMembers);
 router.delete("/groups/:id/members/:userId", chat.removeMember);
 

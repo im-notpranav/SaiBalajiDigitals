@@ -202,6 +202,25 @@
   box-shadow: var(--shadow-elevated);
 }
 
+/* Behind the messages of the staff chat: print shop drawings after the owner's own artwork, with the
+   company logo on the van (scripts/chat-wallpaper.mjs, 2026-12-28). The edges of the picture meet, so
+   it repeats without a line. It has a layer of its own: scrolling the messages never redraws it. */
+@utility chat-wallpaper {
+  background: #e7f5fd url("./assets/chat-wallpaper-light.svg") center bottom / 540px;
+  will-change: transform;
+  .dark & {
+    background: #071928 url("./assets/chat-wallpaper-dark.svg") center bottom / 540px;
+  }
+}
+
+/* Cards are see-through in the dark theme, and the drawings would run through the words. */
+@utility chat-solid-cards {
+  .dark & {
+    --card: oklch(0.255 0.032 262);
+    --color-card: var(--card);
+  }
+}
+
 @utility brand-gradient {
   background: var(--gradient-brand);
 }

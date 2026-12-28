@@ -1441,6 +1441,9 @@ model ChatRoom {
   name            String?
   /// Two people only: their ids, smaller first ("12:45"), so there is one chat per pair.
   direct_key      String?        @unique
+  /// Groups only: where the browser loads the picture from, and its key in the file storage.
+  photo_url       String?
+  photo_key       String?
   /// Runs a group: adds and removes members. The Admins can too.
   owner_id        Int?
   owner           User?          @relation("ChatOwner", fields: [owner_id], references: [id], onDelete: SetNull)

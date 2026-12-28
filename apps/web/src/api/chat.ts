@@ -16,6 +16,8 @@ export interface ChatRoomRow {
   kind: "DIRECT" | "GROUP";
   status: "PENDING" | "ACTIVE" | "REJECTED";
   name: string;
+  /** Groups only: a person's picture is on `other`. */
+  photo_url: string | null;
   reject_reason: string | null;
   at: string;
   members: number;
@@ -32,6 +34,7 @@ export interface ChatRoomInfo {
   kind: "DIRECT" | "GROUP";
   status: ChatRoomRow["status"];
   name: string;
+  photo_url: string | null;
   owner: { id: number; name: string } | null;
   auto_roles: string[];
   keep_days: number;
@@ -181,6 +184,14 @@ export const setChatOwner = (id: number, user_id: number) =>
 export const addChatMembers = (id: number, member_ids: number[]) =>
   post<{ added: number }>(`/groups/${id}/members`, { member_ids });
 export const removeChatMember = (id: number, user: number) => del(`/groups/${id}/members/${user}`);
+/** The group's picture, already shrunk by the browser. */
+export const setChatGroupPhoto = (id: number, picture: Blob) =>
+  apiFetch<{ photo_url: string }>(`/chat/groups/${id}/photo`, {
+    method: "POST",
+    data: picture,
+    headers: { "Content-Type": "application/octet-stream" },
+  });
+export const removeChatGroupPhoto = (id: number) => del(`/groups/${id}/photo`);
 export const deleteChatGroup = (id: number) => del(`/groups/${id}`);
 
 const page = (room: number, q: string) =>

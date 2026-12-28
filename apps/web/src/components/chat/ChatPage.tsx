@@ -314,7 +314,7 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
       <ChatAvatar
         id={r.other?.id ?? r.id}
         name={r.name}
-        photo={r.other?.photo_url}
+        photo={r.other?.photo_url ?? r.photo_url}
         group={r.kind === "GROUP"}
         className="h-11 w-11"
       />
