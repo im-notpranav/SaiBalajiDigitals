@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { attendancePhoto, attendanceReport, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, reviewAttendance } from "../controllers/attendance.controller";
+import { attendancePhoto, attendanceReport, dailyAttendance, dailyAttendanceExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, reviewAttendance } from "../controllers/attendance.controller";
 import { trackCode } from "../controllers/tracking.controller";
 import { recceAddress } from "../controllers/recce.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -22,6 +22,8 @@ router.post("/overtime/out", authorize(...FIELD_STAFF), photo, overtimeOut);
 router.post("/track/code", authorize(...FIELD_STAFF), trackCode);
 router.get("/", authorize(...OFFICE), listAttendance);
 router.get("/report", authorize(...OFFICE), attendanceReport);
+router.get("/daily", authorize(...OFFICE), dailyAttendance);
+router.get("/daily/excel", authorize(...OFFICE), dailyAttendanceExcel);
 router.get("/:id/photo/:kind", authorize(...FIELD_STAFF, ...OFFICE), attendancePhoto);
 router.post("/:id/review", authorize("COST_CONTROL_MANAGER", "OPERATION_MANAGER", "ADMIN"), reviewAttendance);
 

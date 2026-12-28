@@ -1,4 +1,4 @@
-import { apiClient, apiFetch } from "./client";
+import { apiClient, apiDownload, apiFetch } from "./client";
 import type { TrackStatus } from "./tracking";
 
 /** Login and logout of field staff, each with a photo, the place and the time (change list 2026-12-22). */
@@ -87,6 +87,25 @@ export const fetchAttendanceReport = (month: string) =>
     rows: ReportRow[];
     totals: { user_id: number; name: string; role: string; full_days: number; half_days: number; days: number; minutes: number; overtimes: number; overtime_minutes: number }[];
   }>("/attendance/report", { params: { month } });
+
+export type DayStatus = "PRESENT" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "DAY_OFF" | "OVERTIME";
+export interface DailyRow {
+  user_id: number;
+  name: string;
+  emp_code: string | null;
+  role: string;
+  status: DayStatus;
+  in_at: string | null;
+  out_at: string | null;
+  minutes: number;
+}
+
+/** Every field person on one day, in employee code order. */
+export const fetchDailyAttendance = (date: string) =>
+  apiFetch<{ day: string; today: string; day_off: string | null; rows: DailyRow[] }>("/attendance/daily", { params: { date } });
+
+/** The Absent Detail Excel file for the day. */
+export const downloadDailyAttendance = (date: string) => apiDownload("/attendance/daily/excel", { params: { date } });
 
 export const attendanceAddress = (lat: number, lng: number) =>
   apiFetch<{ address: string | null; area: string | null }>("/attendance/address", { params: { lat, lng } });

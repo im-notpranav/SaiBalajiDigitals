@@ -15,7 +15,7 @@ import type { UserRole } from "@sb-oms/shared-types";
 import { MonthPicker, dayName, hours, thisMonth } from "./Attendance";
 
 /** "6:00 pm", with (+1) when it is on a later day than the row's own. */
-const clock = (iso: string | null | undefined, day: string) => {
+export const clock = (iso: string | null | undefined, day: string) => {
   if (!iso) return "—";
   const at = new Date(iso);
   return `${format(at, "h:mm a")}${format(at, "yyyy-MM-dd") > day ? " (+1)" : ""}`;

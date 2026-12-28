@@ -15,6 +15,9 @@ import { addOvertimeEntry, closeMissedOvertime, dayOffName, overtimeStart } from
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { formatMinutes } from "../utils/work-allocation";
 import { monthReport } from "../services/attendance-report";
+import { dailyReport, dailyWorkbook } from "../services/attendance-daily";
+import { contentDisposition } from "../utils/payment-files";
+import { dayQuery } from "../utils/validators";
 
 /**
  * Login and logout of pasters, helpers and drivers (owner, 2026-12-22). Each is a photo with the
@@ -252,6 +255,41 @@ export const attendanceReport = async (req: Request, res: Response) => {
     return res.json({ month, ...(await monthReport(from, to, req.query.user_id ? idOf(req.query.user_id) : null)) });
   } catch (err) {
     return fail(res, err, "attendanceReport");
+  }
+};
+
+/** ?date=YYYY-MM-DD, today when it is not given. */
+const pastDay = (raw: unknown) => {
+  const today = todayIst();
+  if (raw === undefined) return today;
+  const d = dayQuery.safeParse(raw);
+  if (!d.success) throw new HttpError(400, "Pick a date.");
+  if (d.data > today) throw new HttpError(400, "That day has not come yet.");
+  return d.data;
+};
+
+/** GET /api/attendance/daily?date=: every field person that day, with who is absent or on leave (2026-12-28). */
+export const dailyAttendance = async (req: Request, res: Response) => {
+  try {
+    const day = pastDay(req.query.date);
+    await closeMissedLogouts();
+    return res.json({ day, today: todayIst(), ...(await dailyReport(day)) });
+  } catch (err) {
+    return fail(res, err, "dailyAttendance");
+  }
+};
+
+/** GET /api/attendance/daily/excel?date=: the Absent Detail sheet, and everyone on a second sheet. */
+export const dailyAttendanceExcel = async (req: Request, res: Response) => {
+  try {
+    const day = pastDay(req.query.date);
+    await closeMissedLogouts();
+    const file = await dailyWorkbook(day, await dailyReport(day));
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", contentDisposition(`Absent Detail ${day.split("-").reverse().join("-")}.xlsx`, true));
+    return res.status(200).end(file);
+  } catch (err) {
+    return fail(res, err, "dailyAttendanceExcel");
   }
 };
 
