@@ -27,16 +27,25 @@ describe("vehicleMileage (full-tank method)", () => {
     expect(r.rows.find((x) => x.id === 3)).toMatchObject({ km: 450, litres: 30, kmpl: 15 });
   });
 
-  it("sorts by odometer and flags a fill well below the vehicle's average", () => {
+  it("sorts by odometer and flags a fill below 14 km per litre", () => {
     const r = vehicleMileage([
       { id: 4, odometer_km: 1750, litres: 20, full_tank: true },
       { id: 2, odometer_km: 1300, litres: 20, full_tank: true },
       { id: 1, odometer_km: 1000, litres: 40, full_tank: true },
       { id: 3, odometer_km: 1600, litres: 20, full_tank: true },
     ]);
-    // 15, 15, 7.5 km/l; average 750 km / 60 l = 12.5; 7.5 is below 12.5 x 0.75.
+    // 15, 15, 7.5 km/l; average 750 km / 60 l = 12.5; 7.5 is below 14.
     expect(r.average).toBe(12.5);
     expect(r.rows.find((x) => x.id === 4)).toMatchObject({ km: 150, kmpl: 7.5, low: true });
     expect(r.rows.find((x) => x.id === 2)?.low).toBe(false);
+  });
+
+  it("takes exactly 14 km per litre as fine and 13.9 as low", () => {
+    const r = vehicleMileage([
+      { id: 1, odometer_km: 1000, litres: 40, full_tank: true },
+      { id: 2, odometer_km: 1140, litres: 10, full_tank: true },
+      { id: 3, odometer_km: 1279, litres: 10, full_tank: true },
+    ]);
+    expect(r.rows.map((x) => x.low)).toEqual([false, false, true]);
   });
 });

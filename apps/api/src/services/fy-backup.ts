@@ -356,6 +356,11 @@ async function readableNames(files: StoredFile[]): Promise<string[]> {
     const rows = await prisma.attendancePhoto.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, attendance: { select: { day: true, user: { select: { name: true } } } } } });
     for (const r of rows) put(r.id, ["Attendance photos", r.attendance.day.toISOString().slice(0, 10)], `${r.attendance.user.name} ${r.kind} ${r.id}`);
   });
+  await each(["FuelFillPhoto"], async (ids, put) => {
+    const rows = await prisma.fuelFillPhoto.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, fill: { select: { filled_on: true, vehicle: { select: { reg_no: true } } } } } });
+    const kind: Record<string, string> = { METER: "Meter", PUMP_ZERO: "Pump at zero", PUMP_FULL: "Pump after filling", BILL: "Bill" };
+    for (const r of rows) put(r.id, ["Fuel refills", r.fill.vehicle.reg_no], `${r.fill.filled_on.toISOString().slice(0, 10)} ${kind[r.kind] ?? r.kind} ${r.id}`);
+  });
   await each(["RecceShot", "RecceShotBlob"], async (ids, put) => {
     const rows = await prisma.recceShot.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, recce: { select: { id: true, recce_no: true, store_name: true } } } });
     for (const r of rows) put(r.id, ["Recces", `${r.recce.recce_no ?? r.recce.id} ${r.recce.store_name}`], `${r.kind} ${r.id}`);

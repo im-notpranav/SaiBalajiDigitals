@@ -1,20 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { toast } from "sonner";
-import { AlertTriangle, Fuel, Gauge, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, Camera, Check, Fuel, Gauge, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
-import { addFuelFill, deleteFuelFill, fetchFuel, fetchFuelVehicles, type FuelFillRow } from "@/api/fuel";
+import { addFuelFill, deleteFuelFill, fetchFuel, fetchFuelVehicles, FUEL_PHOTOS, fuelPhotoUrl, type FuelFillRow, type FuelPhotoKind } from "@/api/fuel";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
-import { rowOpen } from "@/hooks/useRowLink";
+import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
+import { shrinkImage } from "@/lib/image";
 import { cn } from "@/lib/utils";
 
 const KEY = ["fuel"];
@@ -28,7 +31,7 @@ function Mileage({ f }: { f: FuelFillRow }) {
   }
   return (
     <span className={cn("inline-flex items-center gap-1 font-semibold tabular-nums", f.low ? "text-destructive" : "text-blue-600 dark:text-blue-400")}>
-      {f.low && <AlertTriangle className="h-3.5 w-3.5" aria-label="Well below this vehicle's average" />}
+      {f.low && <AlertTriangle className="h-3.5 w-3.5" aria-label="Below the least mileage allowed" />}
       {f.kmpl} km/l
     </span>
   );
@@ -46,7 +49,137 @@ function useRemove() {
   });
 }
 
-/** The driver's form for one fill. */
+interface Shot {
+  /** For the preview: the shrunk photo as a data address. */
+  url: string;
+  base64: string;
+}
+
+/** Shrinks a photo on the phone and reads it, ready to send inside the fill. */
+async function readShot(file: File): Promise<Shot> {
+  let small: Blob;
+  try {
+    small = await shrinkImage(file, { maxSide: 1600, quality: 0.8 });
+  } catch {
+    throw new Error("This photo could not be opened. Take it again with the camera.");
+  }
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("This photo could not be read. Take it again."));
+    reader.readAsDataURL(small);
+  });
+  return { url, base64: url.slice(url.indexOf(",") + 1) };
+}
+
+/** One photo of the refill: a big button that opens the camera, then the photo itself. */
+function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: Shot; onShot: (s: Shot) => void; disabled: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const take = async (file: File) => {
+    setBusy(true);
+    try {
+      onShot(await readShot(file));
+    } catch (e) {
+      toast.error("Take the photo again", { description: friendlyError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        aria-label={label}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void take(f);
+        }}
+      />
+      <button
+        type="button"
+        disabled={disabled || busy}
+        onClick={() => input.current?.click()}
+        className={cn(
+          "relative flex h-36 w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          !shot && "border-dashed border-orange-500/60 bg-orange-500/5 hover:bg-orange-500/10",
+        )}
+      >
+        {shot ? (
+          <>
+            <img src={shot.url} alt={label} className="h-full w-full bg-muted/40 object-contain" />
+            <span className="absolute bottom-2 right-2 rounded-full bg-card px-3 py-1 text-xs shadow">{busy ? "Opening…" : "Take again"}</span>
+          </>
+        ) : (
+          <>
+            {busy ? <Loader2 className="h-7 w-7 animate-spin text-orange-500" aria-hidden /> : <Camera className="h-7 w-7 text-orange-500" aria-hidden />}
+            {label}
+          </>
+        )}
+      </button>
+    </>
+  );
+}
+
+/** A numbered part of the refill, ticked once it is filled in. */
+function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3 border-t pt-4">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs text-white", done ? "bg-blue-500" : "bg-orange-500")}>
+          {done ? <Check className="h-3.5 w-3.5" aria-label="Done" /> : n}
+        </span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** The photos of one fill. */
+function FillPhotos({ f, onClose }: { f: FuelFillRow | null; onClose: () => void }) {
+  return (
+    <Dialog open={!!f} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
+        {f && (
+          <>
+            <DialogHeader>
+              <DialogTitle>
+                {f.vehicle.reg_no} · {day(f.filled_on)}
+              </DialogTitle>
+              <DialogDescription>
+                {km(f.odometer_km)} · {f.litres} litres{f.driver && ` · ${f.driver.name}`}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm">
+              Mileage: <Mileage f={f} />
+              {f.km !== null && <span className="text-muted-foreground"> over {km(f.km)}</span>}
+            </p>
+            {f.photos.length === 0 ? (
+              <p className="rounded-xl border p-6 text-center text-sm text-muted-foreground">No photos with this fill.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {FUEL_PHOTOS.filter((p) => f.photos.includes(p.kind)).map((p) => (
+                  <a key={p.kind} href={fuelPhotoUrl(f.id, p.kind)} target="_blank" rel="noreferrer" className="block rounded-xl border p-2 text-sm font-medium">
+                    <img src={fuelPhotoUrl(f.id, p.kind)} alt={p.label} loading="lazy" className="mb-2 h-52 w-full rounded-lg bg-muted/40 object-contain" />
+                    {p.label}
+                  </a>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The driver's form for one refill: the meter, the pump at zero, the pump when done, the bill. */
 function FillForm() {
   const qc = useQueryClient();
   const [date, setDate] = useState(todayIst());
@@ -58,6 +191,7 @@ function FillForm() {
   const [litres, setLitres] = useState("");
   const [amount, setAmount] = useState("");
   const [full, setFull] = useState(true);
+  const [shots, setShots] = useState<Partial<Record<FuelPhotoKind, Shot>>>({});
 
   // The driver's usual vehicle is picked for them.
   useEffect(() => {
@@ -69,12 +203,15 @@ function FillForm() {
 
   const save = useMutation({
     mutationFn: () =>
-      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full, substitution_reason: substitute ? reason.trim() : undefined }),
+      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full, substitution_reason: substitute ? reason.trim() : undefined, photos: Object.fromEntries(FUEL_PHOTOS.map((p) => [p.kind, shots[p.kind]!.base64])) as Record<FuelPhotoKind, string> }),
     onSuccess: (r) => {
-      if (r.kmpl !== null) {
-        toast.success(`${r.kmpl} km per litre`, {
-          description: `${km(r.km ?? 0)} since the last full tank.${r.low ? " That is well below this vehicle's usual. Tell the office if something is wrong." : ""}`,
+      if (r.kmpl !== null && r.low) {
+        toast.error(`${r.kmpl} km per litre: too low`, {
+          description: `${km(r.km ?? 0)} since the last full tank. It must be at least ${r.min_kmpl} km per litre. The office has been told.`,
+          duration: 10_000,
         });
+      } else if (r.kmpl !== null) {
+        toast.success(`${r.kmpl} km per litre`, { description: `${km(r.km ?? 0)} since the last full tank.` });
       } else {
         toast.success("Fill saved", { description: full ? "Mileage shows from the next full tank." : "Part fill: it counts toward the next full tank." });
       }
@@ -83,12 +220,17 @@ function FillForm() {
       setAmount("");
       setReason("");
       setFull(true);
+      setShots({});
       qc.invalidateQueries({ queryKey: KEY });
     },
     onError: (e) => toast.error("Could not save the fill", { description: friendlyError(e) }),
   });
 
-  const ready = (!substitute || !!reason.trim()) && vehicleId && date && Number(odo) > 0 && Number(litres) > 0 && Number(amount) > 0;
+  const missing = FUEL_PHOTOS.filter((p) => !shots[p.kind]);
+  const photo = (kind: FuelPhotoKind, label: string) => (
+    <PhotoButton label={label} shot={shots[kind]} disabled={save.isPending} onShot={(s) => setShots((old) => ({ ...old, [kind]: s }))} />
+  );
+  const ready = !missing.length && (!substitute || !!reason.trim()) && vehicleId && date && Number(odo) > 0 && Number(litres) > 0 && Number(amount) > 0;
 
   if (isLoading) return <LoadingState label="Loading vehicles…" />;
   if (!vehicles.length) {
@@ -103,7 +245,7 @@ function FillForm() {
       }}
     >
       <h2 className="flex items-center gap-2 text-base font-semibold">
-        <Fuel className="h-5 w-5 text-orange-500" aria-hidden /> Add a fill
+        <Fuel className="h-5 w-5 text-orange-500" aria-hidden /> New refill
       </h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -128,31 +270,44 @@ function FillForm() {
           <Label htmlFor="fuel-date">Date</Label>
           <Input id="fuel-date" type="date" className="h-11" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
         </div>
+      </div>
+      <Step n={1} title="Vehicle meter" done={Number(odo) > 0 && !!shots.METER}>
+        {photo("METER", "Take a photo of the km meter")}
         <div className="space-y-1.5">
-          <Label htmlFor="fuel-odo">Meter reading (km)</Label>
+          <Label htmlFor="fuel-odo">Meter reading now (km)</Label>
           <Input id="fuel-odo" inputMode="numeric" className="h-11" value={odo} onChange={(e) => setOdo(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 12760" />
           {since !== null && <p className="text-xs text-muted-foreground">{km(since)} since the last fill</p>}
         </div>
+      </Step>
+      <Step n={2} title="Pump at 0, before filling" done={!!shots.PUMP_ZERO}>
+        {photo("PUMP_ZERO", "Take a photo of the pump showing 0")}
+      </Step>
+      <Step n={3} title="Pump after filling" done={!!shots.PUMP_FULL && Number(litres) > 0 && Number(amount) > 0}>
+        {photo("PUMP_FULL", "Take a photo of the pump with litres and amount")}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label htmlFor="fuel-litres">Litres</Label>
+            <Label htmlFor="fuel-litres">Litres filled</Label>
             <Input id="fuel-litres" inputMode="decimal" className="h-11" value={litres} onChange={(e) => setLitres(e.target.value.replace(/[^\d.]/g, ""))} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="fuel-amount">Amount ₹</Label>
+            <Label htmlFor="fuel-amount">Amount paid ₹</Label>
             <Input id="fuel-amount" inputMode="decimal" className="h-11" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
           </div>
         </div>
-      </div>
-      <label className="flex items-start gap-2 text-sm">
-        <Checkbox checked={full} onCheckedChange={(v) => setFull(v === true)} className="mt-0.5" />
-        <span>
-          Tank filled full
-          <span className="block text-xs text-muted-foreground">Fill it full each time if you can: mileage is worked out from one full tank to the next.</span>
-        </span>
-      </label>
-      <Button type="submit" className="h-11 w-full sm:w-auto" disabled={!ready || save.isPending}>
-        {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />} Save fill
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox checked={full} onCheckedChange={(v) => setFull(v === true)} className="mt-0.5" />
+          <span>
+            Tank filled full
+            <span className="block text-xs text-muted-foreground">Fill it full each time if you can: mileage is worked out from one full tank to the next.</span>
+          </span>
+        </label>
+      </Step>
+      <Step n={4} title="Bill paid by the company credit card" done={!!shots.BILL}>
+        {photo("BILL", "Take a photo of the bill")}
+      </Step>
+      {missing.length > 0 && <p className="text-xs text-muted-foreground">Photos left: {missing.map((p) => p.label).join(", ")}</p>}
+      <Button type="submit" className="h-12 w-full text-base" disabled={!ready || save.isPending}>
+        {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />} Save refill
       </Button>
     </form>
   );
@@ -162,11 +317,13 @@ function FillForm() {
 export function DriverFuel() {
   const { data, isLoading } = useQuery({ queryKey: [...KEY, "mine"], queryFn: () => fetchFuel() });
   const remove = useRemove();
+  const [open, setOpen] = useState<FuelFillRow | null>(null);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <FillForm />
+      <FillPhotos f={open} onClose={() => setOpen(null)} />
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Your fills</h2>
+        <h2 className="text-sm font-semibold">Your refills</h2>
         {isLoading || !data ? (
           <LoadingState label="Loading…" />
         ) : data.fills.length === 0 ? (
@@ -174,7 +331,7 @@ export function DriverFuel() {
         ) : (
           <ul className="divide-y rounded-xl border">
             {data.fills.map((f) => (
-              <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-3">
+              <li key={f.id} {...rowOpen(() => setOpen(f))} data-focus={f.id} className={cn(ROW_CLASS, "flex items-center justify-between gap-3 px-4 py-3", f.low && "bg-destructive/5")}>
                 <div className="min-w-0">
                   <p className="text-sm font-medium">
                     {f.vehicle.reg_no} · {km(f.odometer_km)}
@@ -203,7 +360,16 @@ export function DriverFuel() {
 
 /** The office's month view: a line per vehicle, then every fill. */
 export function OfficeFuel() {
-  const [month, setMonth] = useState(todayIst().slice(0, 7));
+  // A low mileage alert leads to the month of its fill.
+  const { month: asked } = useSearch({ strict: false }) as { month?: unknown };
+  const linked = typeof asked === "string" && /^\d{4}-\d{2}$/.test(asked) ? asked : null;
+  const [month, setMonth] = useState(linked ?? todayIst().slice(0, 7));
+  useEffect(() => {
+    if (!linked) return;
+    setMonth(linked);
+    setVehicleId(undefined);
+  }, [linked]);
+  const [open, setOpen] = useState<FuelFillRow | null>(null);
   const [vehicleId, setVehicleId] = useState<number | undefined>();
   const { data, isLoading } = useQuery({ queryKey: [...KEY, "office", month, vehicleId], queryFn: () => fetchFuel({ month, vehicle_id: vehicleId }) });
   const remove = useRemove();
@@ -238,6 +404,7 @@ export function OfficeFuel() {
 
   return (
     <div className="space-y-4">
+      <FillPhotos f={open} onClose={() => setOpen(null)} />
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="fuel-month">Month</Label>
@@ -253,7 +420,7 @@ export function OfficeFuel() {
       {isLoading || !data ? (
         <LoadingState label="Loading…" />
       ) : data.fills.length === 0 ? (
-        <EmptyState icon={Fuel} title="No fills this month" description="Drivers enter each fill from Fuel Log on their phone." />
+        <EmptyState icon={Fuel} title="No fills this month" description="Drivers enter each fill from Fuel Refill on their phone." />
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -266,7 +433,7 @@ export function OfficeFuel() {
               <p className="text-xl font-semibold tabular-nums text-blue-600">{Math.round(totals.litres * 100) / 100}</p>
             </div>
             <div className={cn("rounded-xl border p-4", totals.low ? "border-destructive/30 bg-destructive/5" : "")}>
-              <p className="text-xs text-muted-foreground">Fills well below the vehicle's usual</p>
+              <p className="text-xs text-muted-foreground">Fills below {data.min_kmpl} km per litre</p>
               <p className={cn("text-xl font-semibold tabular-nums", totals.low && "text-destructive")}>{totals.low}</p>
             </div>
           </div>
@@ -298,7 +465,7 @@ export function OfficeFuel() {
                     <TableCell className="text-right tabular-nums">{v.km.toLocaleString("en-IN")}</TableCell>
                     <TableCell className="text-right tabular-nums">{v.litres}</TableCell>
                   {!data.hide_costs && <TableCell className="text-right tabular-nums">{inr(v.amount)}</TableCell>}
-                    <TableCell className="text-right font-semibold tabular-nums">{v.kmpl ?? "—"}</TableCell>
+                    <TableCell className={cn("text-right font-semibold tabular-nums", v.kmpl !== null && v.kmpl < data.min_kmpl && "text-destructive")}>{v.kmpl ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">{v.average_kmpl ?? "—"}</TableCell>
                   {!data.hide_costs && <TableCell className="text-right tabular-nums">{v.per_km != null ? `₹${v.per_km}` : "—"}</TableCell>}
                   </TableRow>
@@ -329,8 +496,11 @@ export function OfficeFuel() {
               <TableBody>
                 {fills.rows.length === 0 && <NoMatch cols={9} />}
                 {fills.rows.map((f) => (
-                  <TableRow key={f.id} className={cn(f.low && "bg-destructive/5")}>
-                    <TableCell>{day(f.filled_on)}</TableCell>
+                  <TableRow key={f.id} {...rowOpen(() => setOpen(f))} data-focus={f.id} className={cn(ROW_CLASS, f.low && "bg-destructive/5")}>
+                    <TableCell className="whitespace-nowrap">
+                      {day(f.filled_on)}
+                      {f.photos.length > 0 && <Camera className="ml-1.5 inline h-3.5 w-3.5 text-blue-500" aria-label="Has photos" />}
+                    </TableCell>
                     <TableCell>{f.vehicle.reg_no}{f.substitution_reason && <p className="text-xs">Substitution: {f.substitution_reason}</p>}</TableCell>
                     <TableCell>{f.driver?.name ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{f.odometer_km.toLocaleString("en-IN")}</TableCell>

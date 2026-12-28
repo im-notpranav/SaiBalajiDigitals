@@ -1,6 +1,15 @@
-import { apiFetch } from "./client";
+import { apiClient, apiFetch } from "./client";
 
-/** Driver fuel log (change list 2026-12-20 J). Mileage is worked out by the API. */
+/** Fuel Refill (2026-12-20, photos and the least mileage 2026-12-28). Mileage is worked out by the API. */
+
+/** In the order the driver takes them. */
+export const FUEL_PHOTOS = [
+  { kind: "METER", label: "Vehicle meter" },
+  { kind: "PUMP_ZERO", label: "Pump at 0" },
+  { kind: "PUMP_FULL", label: "Pump after filling" },
+  { kind: "BILL", label: "Bill" },
+] as const;
+export type FuelPhotoKind = (typeof FUEL_PHOTOS)[number]["kind"];
 
 export interface FuelVehicle {
   id: number;
@@ -25,8 +34,10 @@ export interface FuelFillRow {
   /** km since the last full fill, and the km per litre; null for a part fill or the first one. */
   km: number | null;
   kmpl: number | null;
-  /** Well below the vehicle's average. */
+  /** Below the least km per litre allowed. */
   low: boolean;
+  /** The photos this person may see. Fills before 2026-12-28 have none. */
+  photos: FuelPhotoKind[];
   can_delete: boolean;
 }
 
@@ -47,6 +58,8 @@ export interface FuelVehicleLine {
 export interface FuelReport {
   hide_costs?: boolean;
   month: string | null;
+  /** The least km per litre allowed. */
+  min_kmpl: number;
   vehicles: FuelVehicleLine[];
   fills: FuelFillRow[];
 }
@@ -60,8 +73,11 @@ export interface NewFuelFill {
   full_tank: boolean;
   notes?: string;
   substitution_reason?: string;
+  /** Each photo as base64. */
+  photos: Record<FuelPhotoKind, string>;
 }
 
+export const fuelPhotoUrl = (id: number, kind: FuelPhotoKind) => `${apiClient.defaults.baseURL}/fuel/${id}/photo/${kind}`;
 export const fetchFuelVehicles = (date: string) => apiFetch<FuelVehicle[]>("/fuel/vehicles?date=" + encodeURIComponent(date));
 export const fetchFuel = (q: { month?: string; vehicle_id?: number } = {}) => {
   const p = new URLSearchParams();
@@ -71,5 +87,5 @@ export const fetchFuel = (q: { month?: string; vehicle_id?: number } = {}) => {
   return apiFetch<FuelReport>(`/fuel${s ? `?${s}` : ""}`);
 };
 export const addFuelFill = (data: NewFuelFill) =>
-  apiFetch<{ id: number; km: number | null; kmpl: number | null; low: boolean; average_kmpl: number | null }>("/fuel", { method: "POST", data });
+  apiFetch<{ id: number; km: number | null; kmpl: number | null; low: boolean; min_kmpl: number; average_kmpl: number | null }>("/fuel", { method: "POST", data });
 export const deleteFuelFill = (id: number) => apiFetch<{ ok: true }>(`/fuel/${id}`, { method: "DELETE" });

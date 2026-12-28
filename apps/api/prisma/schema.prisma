@@ -1211,9 +1211,29 @@ model FuelFill {
   created_by  Int?
   enteredBy   User?    @relation("FuelFillEnteredBy", fields: [created_by], references: [id], onDelete: SetNull)
   created_at  DateTime @default(now())
+  photos      FuelFillPhoto[]
 
   @@index([vehicle_id, odometer_km])
   @@index([driver_id, filled_on])
+}
+
+/// The photos of a fuel refill (owner, 2026-12-28): the vehicle's meter, the pump at zero, the
+/// pump when done, and the bill paid by the company credit card.
+model FuelFillPhoto {
+  id          Int      @id @default(autoincrement())
+  fill_id     Int
+  fill        FuelFill @relation(fields: [fill_id], references: [id], onDelete: Cascade)
+  /// METER, PUMP_ZERO, PUMP_FULL or BILL.
+  kind        String
+  mime        String
+  size_bytes  Int
+  /// "r2" with its key, or "db" with the bytes in data when no file store is set up.
+  storage     String   @default("db")
+  storage_key String?
+  data        Bytes?
+  created_at  DateTime @default(now())
+
+  @@unique([fill_id, kind])
 }
 
 /// One field job: a team sent to work on an order over one or more days. Replaces a row

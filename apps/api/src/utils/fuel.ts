@@ -21,14 +21,14 @@ export interface FillMileage {
   /** Litres put in since the last full fill, this fill included. */
   litres: number | null;
   kmpl: number | null;
-  /** More than 25% below the vehicle's average: worth a look (leak, theft, wrong reading). */
+  /** Below MIN_KMPL: shown in red, and the Admin is told (leak, theft, wrong reading). */
   low: boolean;
 }
 
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
-/** Below this share of the vehicle's average, a fill is flagged. */
-export const LOW_SHARE = 0.75;
+/** The least km per litre any vehicle may give (owner, 2026-12-28). Exactly this much is fine. */
+export const MIN_KMPL = 14;
 
 /** One vehicle's fills, in any order. */
 export function vehicleMileage(fills: FillIn[]): { rows: FillMileage[]; average: number | null; km: number; litres: number } {
@@ -51,7 +51,8 @@ export function vehicleMileage(fills: FillIn[]): { rows: FillMileage[]; average:
     }
     const km = f.odometer_km - lastFull;
     const litres = pending;
-    rows.push({ id: f.id, km, litres: round(litres), kmpl: litres > 0 && km > 0 ? round(km / litres) : null, low: false });
+    const kmpl = litres > 0 && km > 0 ? round(km / litres) : null;
+    rows.push({ id: f.id, km, litres: round(litres), kmpl, low: kmpl !== null && kmpl < MIN_KMPL });
     if (litres > 0 && km > 0) {
       totalKm += km;
       totalLitres += litres;
@@ -61,6 +62,5 @@ export function vehicleMileage(fills: FillIn[]): { rows: FillMileage[]; average:
   }
   // The average is over all the km and litres, not a mean of the fills' km/l.
   const average = totalLitres > 0 ? round(totalKm / totalLitres) : null;
-  if (average) for (const r of rows) r.low = r.kmpl !== null && r.kmpl < average * LOW_SHARE;
   return { rows, average, km: totalKm, litres: round(totalLitres) };
 }

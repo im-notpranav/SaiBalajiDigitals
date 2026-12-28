@@ -47,6 +47,8 @@ app.use(cookieParser());
 // A payment request with "No need to submit details" carries its bill photo with it (up to 5 MB,
 // a third more as text), so only signed-in people may send a body that large, and only there.
 app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
+// A fuel refill carries its four photos with it (owner, 2026-12-28).
+app.post("/api/fuel", authenticate, express.json({ limit: "12mb" }));
 // A sheet being corrected is kept cell by cell, up to 5,000 rows.
 app.use("/api/upload-fixes", authenticate, express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "1mb" }));

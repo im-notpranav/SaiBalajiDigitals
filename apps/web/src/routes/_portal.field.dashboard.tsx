@@ -193,7 +193,7 @@ function FieldDashboard() {
       )}
 
       {user?.role === "DRIVER" && (
-        // The driver's fuel log shortcut, where the paster has Recce (2026-12-20).
+        // The driver's Fuel Refill shortcut, where the paster has Recce (2026-12-20).
         <Link
           to="/field/fuel"
           className="mb-4 flex items-center gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-4 transition hover:bg-orange-500/10"
@@ -202,9 +202,9 @@ function FieldDashboard() {
             <Fuel className="h-6 w-6" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Add a fuel fill</span>
+            <span className="block font-semibold">Fuel Refill</span>
             <span className="block text-sm text-muted-foreground">
-              Meter reading, litres and amount. Mileage is worked out for you.
+              Photos of the meter, pump and bill, then the litres. Mileage is worked out for you.
             </span>
           </span>
           <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />

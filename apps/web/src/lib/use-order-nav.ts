@@ -177,6 +177,11 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "COST_CONTROL_MANAGER") return "/cost-control/attendance";
     if (isManager) return "/admin/attendance";
   }
+  // A fuel refill with low mileage, and its month (2026-12-28).
+  if (kind === "fuel") {
+    if (isManager) return `/admin/fuel${focus(a)}${id(a) && /^\d{4}-\d{2}$/.test(b ?? "") ? `&month=${b}` : ""}`;
+    if (role === "DRIVER") return `/field/fuel${focus(a)}`;
+  }
   // A bill the CSM asked for, or a reminder to ask for some (2026-12-24).
   if (kind === "bill-requests") {
     if (role === "CSM") return `/employee/bill-requests${focus(b)}`;

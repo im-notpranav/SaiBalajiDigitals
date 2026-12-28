@@ -171,7 +171,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/attendance", label: "Attendance", icon: UserCheck },
     { to: "/admin/live-map", label: "Live Map", icon: Navigation },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
-    { to: "/admin/fuel", label: "Fuel Log", icon: Fuel },
+    { to: "/admin/fuel", label: "Fuel Refill", icon: Fuel },
     { to: "/admin/masters", label: "Allocation Masters", icon: MapPinned },
   ] as NavItem[]
 ).map((i) => ({ ...i, group: "Work Allocation" as const }));
@@ -207,10 +207,10 @@ const PASTER_NAV: NavItem[] = [
   ...FIELD_NAV.slice(1),
 ];
 
-/** A Driver has the same screens plus the fuel log (2026-12-20). */
+/** A Driver has the same screens plus Fuel Refill (2026-12-20). */
 const DRIVER_NAV: NavItem[] = [
   FIELD_NAV[0],
-  { to: "/field/fuel", label: "Fuel Log", icon: Fuel },
+  { to: "/field/fuel", label: "Fuel Refill", icon: Fuel },
   ...FIELD_NAV.slice(1),
 ];
 
@@ -231,7 +231,7 @@ const FIELD_TAB_LABELS: Record<string, string> = {
 const FIELD_TABS = FIELD_NAV.filter((i) => i.to in FIELD_TAB_LABELS);
 /** A paster's bar has Recce in place of Leave, which stays in the menu (owner, 2026-12-12). */
 const PASTER_TABS = PASTER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
-/** A driver's bar has the Fuel Log in place of Leave. */
+/** A driver's bar has Fuel Refill in place of Leave. */
 const DRIVER_TABS = DRIVER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
 
 const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
