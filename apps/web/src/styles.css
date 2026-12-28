@@ -109,15 +109,15 @@
   --elevation-raised: 0 18px 50px -18px oklch(0 0 0 / 75%);
   --elevation-glow: 0 20px 60px -20px oklch(0.62 0.19 258 / 55%);
   --gradient-brand: linear-gradient(135deg, oklch(0.8 0.13 240) 0%, oklch(0.66 0.18 258) 100%);
-  /* Solid equivalent of a card, for anything content has to scroll behind. */
-  --surface-solid: oklch(0.2 0.026 262);
-  --glass-rim: inset 0 1px 0 0 oklch(1 0 0 / 10%);
-  --background: oklch(0.145 0.024 262);
+  /* Solid layers, each clearly lighter than the one it sits on: page, sidebar and bars, card,
+     then menus and dialogs. Nothing shows through a layer. */
+  --surface-solid: var(--card);
+  --surface-rim: inset 0 1px 0 0 oklch(1 0 0 / 7%);
+  --background: oklch(0.165 0.03 262);
   --foreground: oklch(0.97 0.01 250);
-  /* Surfaces are clear rather than grey, so the backdrop on body shows through them. */
-  --card: oklch(1 0 0 / 5.5%);
+  --card: oklch(0.235 0.036 262);
   --card-foreground: oklch(0.97 0.01 250);
-  --popover: oklch(0.21 0.026 262 / 78%);
+  --popover: oklch(0.28 0.04 262);
   --popover-foreground: oklch(0.97 0.01 250);
   --primary: oklch(0.66 0.18 255);
   --primary-foreground: oklch(1 0 0);
@@ -138,16 +138,16 @@
   --warning-foreground: oklch(0.86 0.13 82);
   --info: oklch(0.72 0.13 235);
   --info-foreground: oklch(0.86 0.09 235);
-  --border: oklch(1 0 0 / 11%);
-  --input: oklch(1 0 0 / 16%);
+  --border: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 20%);
   --ring: oklch(0.66 0.18 255);
-  --sidebar: oklch(0.17 0.026 262 / 55%);
+  --sidebar: oklch(0.2 0.034 262);
   --sidebar-foreground: oklch(0.94 0.01 250);
   --sidebar-primary: oklch(0.66 0.18 255);
   --sidebar-primary-foreground: oklch(1 0 0);
   --sidebar-accent: oklch(1 0 0 / 8%);
   --sidebar-accent-foreground: oklch(0.97 0.01 250);
-  --sidebar-border: oklch(1 0 0 / 9%);
+  --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.66 0.18 255);
 }
 
@@ -217,8 +217,8 @@
   }
 }
 
-/* Messages over the picture. Cards are see-through in the dark theme, and the drawings would run
-   through the words; the grey words, and the blue ones in the dark theme, are stronger than elsewhere. */
+/* Messages over the picture. In the dark theme the cards are lighter than elsewhere, to stand clear
+   of the drawings. The grey words, and the blue ones in the dark theme, are stronger than elsewhere. */
 @utility chat-solid-cards {
   --muted-foreground: oklch(0.43 0.03 260);
   --color-muted-foreground: var(--muted-foreground);
@@ -228,6 +228,25 @@
     --muted-foreground: oklch(0.82 0.02 255);
     --primary: oklch(0.79 0.11 245);
     --color-primary: var(--primary);
+  }
+}
+
+/* Your own messages (owner, 2026-12-28): a soft blue box, so the words and the read ticks stand
+   out rather than the box. Read is bright blue; sent and delivered are grey. */
+@utility chat-own {
+  --chat-tick: oklch(0.52 0.025 260);
+  --chat-read: oklch(0.54 0.23 260);
+  --muted-foreground: oklch(0.42 0.04 260);
+  border: 1px solid oklch(0.8 0.08 250);
+  background: oklch(0.915 0.05 248);
+  color: oklch(0.2 0.04 260);
+  .dark & {
+    --chat-tick: oklch(0.8 0.015 255);
+    --chat-read: oklch(0.8 0.15 225);
+    --muted-foreground: oklch(0.86 0.02 250);
+    border-color: oklch(0.54 0.08 255);
+    background: oklch(0.42 0.085 257);
+    color: oklch(0.98 0.005 250);
   }
 }
 
@@ -283,17 +302,15 @@
 }
 
 /* ------------------------------------------------------------------------------------------
-   Liquid glass, dark mode only. Light mode is untouched.
+   Solid layers, dark mode only. Light mode is untouched. This was see-through glass until
+   2026-12-28: what lay behind a card or menu showed through and made it hard to read.
 
    These rules are deliberately outside any @layer so they beat Tailwind's utilities. That is
-   what lets every card, menu and dialog in the app pick up the material from this one place.
-
-   Cost: backdrop-filter is only on floating things (bars, menus, dialogs). Cards get their
-   look from translucency over a smooth backdrop, because a dashboard or order table can hold
-   a lot of them and blurring each one would make scrolling heavy on office PCs.
+   what lets every card, menu and dialog in the app pick up the look from this one place.
    ------------------------------------------------------------------------------------------ */
 
-/* The backdrop the glass picks up colour from: the two brand colours plus a little violet. */
+/* A faint glow on the page itself, seen only between the cards: the two brand colours plus a
+   little violet. */
 .dark body::before {
   content: "";
   position: fixed;
@@ -301,10 +318,10 @@
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(70vw 60vh at 8% -8%, oklch(0.5 0.17 258 / 28%), transparent 70%),
-    radial-gradient(55vw 60vh at 102% 4%, oklch(0.45 0.14 295 / 22%), transparent 70%),
-    radial-gradient(60vw 60vh at 92% 108%, oklch(0.65 0.15 62 / 15%), transparent 70%),
-    radial-gradient(55vw 55vh at 14% 104%, oklch(0.5 0.12 220 / 18%), transparent 70%);
+    radial-gradient(70vw 60vh at 8% -8%, oklch(0.5 0.17 258 / 18%), transparent 70%),
+    radial-gradient(55vw 60vh at 102% 4%, oklch(0.45 0.14 295 / 12%), transparent 70%),
+    radial-gradient(60vw 60vh at 92% 108%, oklch(0.65 0.15 62 / 8%), transparent 70%),
+    radial-gradient(55vw 55vh at 14% 104%, oklch(0.5 0.12 220 / 10%), transparent 70%);
 }
 /* Fine grain, so those long, dim gradients don't show banding on ordinary monitors. */
 .dark body::after {
@@ -317,57 +334,57 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-/* Cards: clear glass, lit along the top edge. Tailwind's own shadow and ring are kept, so
+/* Cards: lit along the top edge. Tailwind's own shadow and ring are kept, so
    selected and focused states still show. */
 .dark .bg-card {
   box-shadow:
-    var(--glass-rim),
+    var(--surface-rim),
     var(--tw-inset-shadow, 0 0 #0000),
     var(--tw-inset-ring-shadow, 0 0 #0000),
     var(--tw-ring-offset-shadow, 0 0 #0000),
     var(--tw-ring-shadow, 0 0 #0000),
     var(--tw-shadow, 0 0 #0000);
 }
-.dark .bg-card:not([class*="bg-gradient"]) {
-  background-image: linear-gradient(165deg, oklch(1 0 0 / 5%), transparent 40%);
-}
 
-/* Glass can't sit under scrolling content: table cells would show through each other. */
+/* Pinned cells need a solid fill: --muted is a clear tint, and rows would show through it. */
 .dark .sticky:is(.bg-card, .bg-muted, .bg-background) {
   background-color: var(--surface-solid);
   background-image: none;
 }
 
-/* Bars that content scrolls beneath. `bg-card/80` would be nearly invisible on clear glass. */
+/* Bars that content scrolls beneath, and the sidebar. `isolate` keeps the active marker
+   (.nav-glide, z-index -1) in front of the bar's own background. */
 .dark .liquid-bar {
-  background-color: oklch(0.17 0.026 262 / 62%);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-color: oklch(1 0 0 / 9%);
+  background-color: var(--sidebar);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--sidebar-border);
+  isolation: isolate;
 }
-
 .dark .bg-sidebar {
-  backdrop-filter: blur(28px) saturate(170%);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  isolation: isolate;
 }
 
-/* Heavier glass for anything floating over the page: more blur, deeper shadow. */
+/* Anything floating over the page: the lightest layer, with a clear outline and a deep shadow. */
 .dark .bg-popover,
 .dark :is([role="dialog"], [role="alertdialog"]).bg-background,
 .dark [data-sonner-toast][data-styled="true"] {
   background-color: var(--popover);
-  backdrop-filter: blur(32px) saturate(170%);
-  -webkit-backdrop-filter: blur(32px) saturate(170%);
-  box-shadow: var(--glass-rim), 0 24px 70px -20px oklch(0 0 0 / 80%);
+  border-color: oklch(1 0 0 / 18%);
+  box-shadow: var(--surface-rim), 0 24px 70px -20px oklch(0 0 0 / 80%);
 }
-/* A calendar is opaque by default, which leaves a dark block in the middle of a glass menu. */
+/* A card inside a dialog or menu goes one step lighter again, or it would look like a hole. */
+.dark .bg-popover,
+.dark :is([role="dialog"], [role="alertdialog"]).bg-background {
+  --card: oklch(0.32 0.042 262);
+  --surface-solid: var(--card);
+}
+/* A calendar is opaque by default, which leaves a dark block in the middle of the menu. */
 .dark .bg-popover [class*="group/calendar"] {
   background-color: transparent;
 }
 .dark .bg-black\/80 {
-  background-color: oklch(0.1 0.02 262 / 55%);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background-color: oklch(0.1 0.025 262 / 72%);
 }
 
 /* Primary fills go deeper than the primary text colour, so white labels stay readable. */
@@ -404,9 +421,9 @@
   background-color: oklch(1 0 0 / 4%);
 }
 
-/* The active nav marker becomes a glass capsule. It stays one shared element (layoutId), so
+/* The active nav marker becomes a capsule. It stays one shared element (layoutId), so
    it slides between rows on its spring. z-index -1 keeps it under the row's icon and label;
-   the bar's backdrop-filter is what stops it dropping behind the bar itself. */
+   the bar's `isolation: isolate` is what stops it dropping behind the bar itself. */
 .dark .nav-glide {
   inset: 0;
   width: auto;
@@ -463,29 +480,14 @@ html.theme-reveal *::after {
   animation-play-state: paused !important;
 }
 
-/* People who ask for less transparency or more contrast get solid surfaces. */
+/* People who ask for less transparency or more contrast get no glow and stronger outlines. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .dark {
-    --card: var(--surface-solid);
-    --popover: var(--surface-solid);
-    --sidebar: var(--surface-solid);
     --border: oklch(1 0 0 / 28%);
   }
   .dark body::before,
   .dark body::after {
     display: none;
-  }
-  .dark .liquid-bar {
-    background-color: var(--surface-solid);
-  }
-  .dark .liquid-bar,
-  .dark .bg-sidebar,
-  .dark .bg-popover,
-  .dark :is([role="dialog"], [role="alertdialog"]).bg-background,
-  .dark [data-sonner-toast][data-styled="true"],
-  .dark .bg-black\/80 {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 

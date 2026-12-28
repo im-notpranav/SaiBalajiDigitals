@@ -281,10 +281,7 @@ export function VoicePlayer({
         type="button"
         onClick={() => void toggle()}
         aria-label={`${state === "on" ? "Pause" : "Play"} voice message, ${length(seconds)}`}
-        className={cn(
-          "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
-          mine ? "bg-white/20 text-white" : "bg-primary/10 text-primary",
-        )}
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
       >
         {state === "loading" ? (
           <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
@@ -297,12 +294,12 @@ export function VoicePlayer({
       <span
         className={cn(
           "h-1.5 min-w-0 flex-1 overflow-hidden rounded-full",
-          mine ? "bg-white/30" : "bg-muted",
+          mine ? "bg-foreground/15" : "bg-muted",
         )}
         aria-hidden
       >
         <span
-          className={cn("block h-full rounded-full", mine ? "bg-white" : "bg-primary")}
+          className="block h-full rounded-full bg-primary"
           style={{ width: `${Math.min(100, (at / seconds) * 100)}%` }}
         />
       </span>

@@ -98,8 +98,10 @@ function Ticks({ state }: { state: Tick }) {
       <Icon
         aria-hidden
         className={cn(
-          "ml-1 inline h-4 w-4 align-[-3px]",
-          state === "read" ? "text-sky-300" : "text-white/75",
+          "ml-1 inline h-[18px] w-[18px] align-[-4px]",
+          state === "read"
+            ? "text-[var(--chat-read)] [stroke-width:3]"
+            : "text-[var(--chat-tick)]",
         )}
       />
       <span className="sr-only">{TICK_WORDS[state]}</span>
@@ -122,11 +124,12 @@ function Quote({
   if (Date.now() - Date.parse(q.created_at) > KEEP_MS) return null;
   const box = cn(
     "mb-1 block w-full rounded-lg border-l-4 px-2 py-1 text-left text-xs",
-    mine ? "border-white/70 bg-white/15" : "border-primary bg-muted",
+    "border-primary",
+    mine ? "bg-foreground/[0.07]" : "bg-muted",
   );
   const words = (
     <>
-      <span className={cn("block truncate font-semibold", mine ? "text-white" : "text-primary")}>
+      <span className="block truncate font-semibold text-primary-deep dark:text-primary">
         {q.sender_id === me ? "You" : (q.sender_name ?? "Deleted user")}
         {q.group && ` · ${q.group}`}
       </span>
@@ -264,7 +267,7 @@ function Bubble({
           }
           className={cn(
             "min-w-0 max-w-[82%] rounded-2xl px-3.5 py-2 text-[15px] leading-normal shadow-[0_1px_4px_rgb(5_35_80/0.22)] transition-shadow sm:max-w-[70%]",
-            mine ? "bg-primary-deep text-white" : "border bg-card",
+            mine ? "chat-own" : "border bg-card",
             tagged &&
               "border-warning bg-[color-mix(in_oklab,var(--color-warning)_15%,var(--color-card))]",
             first && (mine ? "rounded-tr-md" : "rounded-tl-md"),
@@ -276,10 +279,7 @@ function Bubble({
           )}
           {children}
           <span
-            className={cn(
-              "float-right ml-2 mt-1 text-[11px] tabular-nums",
-              mine ? "text-white/90" : "text-muted-foreground",
-            )}
+            className="float-right ml-2 mt-1 text-[11px] tabular-nums text-muted-foreground"
           >
             {foot}
           </span>
@@ -821,7 +821,7 @@ export function Conversation({
                         <button
                           type="button"
                           onClick={() => onRetry(o.key)}
-                          className="font-semibold text-white underline"
+                          className="font-semibold text-destructive underline dark:text-red-200"
                         >
                           Not sent. Try again
                         </button>
