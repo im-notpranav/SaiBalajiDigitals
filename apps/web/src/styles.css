@@ -207,6 +207,8 @@
    the messages stand out. It has a layer of its own: scrolling the messages never redraws it. */
 @utility chat-wallpaper {
   background:
+    /* Half way to white (owner, 2026-12-29). Light mode only. */
+    linear-gradient(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.5)),
     linear-gradient(rgb(226 243 253 / 0.4), rgb(200 231 252 / 0.4)),
     #d9effc url("./assets/chat-wallpaper-light.webp") center / cover;
   will-change: transform;

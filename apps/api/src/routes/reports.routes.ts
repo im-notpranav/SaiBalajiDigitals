@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { exportProfit, exportRegister, getProfit, getProfitOrder, getRegister, getRegisterOrder } from "../controllers/registers.controller";
+import { exportProfit, exportRegister, getOrderExpenses, getProfit, getProfitOrder, getRegister, getRegisterOrder } from "../controllers/registers.controller";
 import { exportReport, getReport, getReportOptions } from "../controllers/reports.controller";
 import { authenticate, denyReadOnlyMutations, requireSuperAdmin } from "../middlewares/auth.middleware";
 
@@ -20,6 +20,8 @@ router.get("/profit", getProfit);
 router.get("/profit/export", exportProfit);
 router.get("/profit/order/:id", getProfitOrder);
 router.get("/register/order/:id", getRegisterOrder);
+// Admins only: the Operations Head, who reads as one elsewhere, has the payments on the order already.
+router.get("/order-expenses/:id", (req, res, next) => (req.user!.view_only ? res.status(403).json({ message: "You don't have access to this." }) : next()), noStore, getOrderExpenses);
 router.get("/register/:name/export", exportRegister);
 router.get("/register/:name", getRegister);
 

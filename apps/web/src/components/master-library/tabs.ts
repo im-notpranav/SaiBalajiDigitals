@@ -2,7 +2,7 @@
 
 /** Master Library's tabs by section. The set-up pages joined the names on 2026-12-27 (owner). */
 export const LIBRARY_SECTIONS = [
-  { key: "names", label: "Names", tabs: ["clients", "media", "locations", "requests", "duplicates", "permission"] },
+  { key: "names", label: "Names", tabs: ["clients", "media", "rate-cards", "locations", "requests", "duplicates", "permission"] },
   { key: "people", label: "Users & logins", tabs: ["users", "client-logins", "field-staff", "csm-codes"] },
   { key: "vehicles", label: "Vehicles & cards", tabs: ["vehicles", "cards"] },
   { key: "setup", label: "Machines, banks, holidays & import", tabs: ["machines", "banks", "holidays", "import"] },

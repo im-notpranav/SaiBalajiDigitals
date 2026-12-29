@@ -598,6 +598,8 @@ model OrderItem {
   /// Every machine of the line when it needs more than one (2026-12-23); empty for one machine.
   /// machine_id is always one of them.
   parts                   OrderItemMachine[]
+  /// What this one line cost to make, when it differs from the usual cost. Super Admin only.
+  ownCost                 OrderItemCost?
   production_completed    Boolean               @default(false)
   production_completed_at DateTime?
   /// A production team member sent the item back as wrongly given to them. Shown to the
@@ -1007,6 +1009,18 @@ model ProductionRate {
   created_at     DateTime @default(now())
 
   @@unique([media_id, effective_from])
+}
+
+/// What one line of one order cost to make, typed on the order in place of the line item's usual
+/// cost (owner, 2026-12-29). A table of its own, so no reply that carries order lines can show it.
+model OrderItemCost {
+  id            Int       @id @default(autoincrement())
+  order_item_id Int       @unique
+  orderItem     OrderItem @relation(fields: [order_item_id], references: [id], onDelete: Cascade)
+  rate          Decimal   @db.Decimal(10, 2)
+  per_piece     Boolean   @default(false)
+  created_by    Int?
+  updated_at    DateTime  @default(now())
 }
 
 /// A fixed monthly cost such as salaries or rent, typed by the Super Admin for Profit & Loss

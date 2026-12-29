@@ -1,6 +1,6 @@
 import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
-import { useDeferredValue, useMemo, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ArrowRightLeft, Link2, Loader2, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +31,7 @@ import {
   type MasterEntry,
   type MasterKind,
 } from "@/api/masterLibrary";
+import { fetchCosts, type CostItem } from "@/api/registers";
 import { EntryDialog } from "./EntryDialog";
 import { ReassignDialog } from "./ReassignDialog";
 import { usageText } from "./names";
@@ -39,6 +40,8 @@ import { useAuth } from "@/lib/auth-store";
 import { fetchMachines } from "@/api/machines";
 import { isNamedCsm } from "@/lib/client-owner";
 import { rowOpen } from "@/hooks/useRowLink";
+
+const CostDialog = lazy(() => import("@/components/reports/CostDialog").then((m) => ({ default: m.CostDialog })));
 
 export const entriesQuery = (kind: MasterKind) => ({
   queryKey: masterKeys.entries(kind),
@@ -116,6 +119,11 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   useAddLink(kind.toLowerCase(), canEdit, () => setAdding(true));
   const { data: machineData } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const machineName = useMemo(() => new Map((machineData?.machines ?? []).map((m) => [m.id, m.name])), [machineData]);
+  // What each line item costs to make: the Super Admin's alone (owner, 2026-12-28 and 29).
+  const seesCost = kind === "MEDIA" && canEdit;
+  const { data: costData } = useQuery({ queryKey: ["production-costs"], queryFn: fetchCosts, enabled: seesCost, gcTime: 0 });
+  const costs = useMemo(() => new Map((costData?.items ?? []).map((i) => [i.id, i])), [costData]);
+  const [costing, setCosting] = useState<CostItem | null>(null);
   /** "CNC + UV Machine": every machine a line item is made on. */
   const machinesOf = (e: MasterEntry) => (e.default_machine_ids ?? []).map((id) => machineName.get(id)).filter(Boolean).join(" + ");
   const search = useDeferredValue(q.trim().toLowerCase());
@@ -183,6 +191,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
     "Default machines": (e) => machinesOf(e),
     "HSN code": (e) => e.hsn_code ?? "",
     "Minimum rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
+    "Production cost": { number: (e) => costs.get(e.id)?.now?.rate ?? null, unit: "₹" },
     "Base City / Out of Base City": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "Base City" : "Out of Base City"),
     District: (e) => e.district ?? "",
     State: (e) => e.state ?? "",
@@ -247,7 +256,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const isLocation = kind === "LOCATION";
   const isClient = kind === "CLIENT";
   const isMedia = kind === "MEDIA";
-  const cols = isClient ? 6 : isLocation ? 6 : 6;
+  const cols = seesCost ? 7 : 6;
 
   return (
     <>
@@ -356,6 +365,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               {isMedia && <TableHead className="hidden sm:table-cell">Default machines{t.filter("Default machines")}</TableHead>}
               {isMedia && <TableHead className="hidden sm:table-cell">HSN code{t.filter("HSN code")}</TableHead>}
               {isMedia && <TableHead className="hidden text-right sm:table-cell">{canEdit ? <>Minimum rate{t.filter("Minimum rate")}</> : "Rate rules"}</TableHead>}
+              {seesCost && <TableHead className="hidden text-right sm:table-cell">Production cost{t.filter("Production cost")}</TableHead>}
               {isLocation && <TableHead className="hidden sm:table-cell">Base City / Out of Base City{t.filter("Base City / Out of Base City")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">District{t.filter("District")}</TableHead>}
               {isLocation && <TableHead className="hidden md:table-cell">State{t.filter("State")}</TableHead>}
@@ -443,6 +453,18 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       {e.payment_no_limit && <div className="text-xs text-muted-foreground">No payment limit</div>}
                     </TableCell>
                   )}
+                  {seesCost && (
+                    <TableCell className="hidden whitespace-nowrap py-1.5 text-right tabular-nums sm:table-cell">
+                      {costs.has(e.id) ? (
+                        <Button variant="outline" size="sm" onClick={() => setCosting(costs.get(e.id)!)} aria-label={`Production cost of ${e.name}`}>
+                          {costs.get(e.id)!.now ? <>{inr(costs.get(e.id)!.now!.rate)}<span className="ml-1 text-xs text-muted-foreground">/ {costs.get(e.id)!.now!.per_piece ? "piece" : "sft"}</span></> : "Add cost"}
+                          <Pencil className="ml-1.5 h-3.5 w-3.5" aria-hidden />
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                  )}
                   {isLocation && (
                     <TableCell className="hidden sm:table-cell"><LocalityBadge locality={e.locality} review={e.needs_confirmation} /></TableCell>
                   )}
@@ -525,6 +547,12 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       </AlertDialog>
 
       <ReassignDialog entry={reassigning} entries={all} onClose={() => setReassigning(null)} />
+
+      {costing && (
+        <Suspense fallback={null}>
+          <CostDialog item={costs.get(costing.id) ?? costing} onClose={() => setCosting(null)} />
+        </Suspense>
+      )}
 
       <EntryDialog
         kind={kind}

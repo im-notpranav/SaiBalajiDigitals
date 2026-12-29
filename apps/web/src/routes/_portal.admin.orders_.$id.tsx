@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { OrderDetail } from "@/components/orders/OrderDetail";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
+import { OrderExpensesPanel } from "@/components/orders/OrderExpenses";
 import { fetchOrder, forceCloseOrder, closeOrder } from "@/api/orders";
 import { Loader2, AlertOctagon, Lock, Pencil, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -151,11 +152,14 @@ function OrderDetailAdmin() {
         // Admin's only: the Production Manager keeps the field work but sees no money (D2). The
         // rest of the page drops its money figures by itself, as the API sends none for that role.
         related={
-          <OrderLinkedWork
-            orderId={data.order.id}
-            orderNo={data.order.order_no}
-            showPayments={user?.role === "ADMIN" || user?.role === "OPERATIONS_HEAD"}
-          />
+          <>
+            {user?.role === "ADMIN" && <OrderExpensesPanel orderId={data.order.id} />}
+            <OrderLinkedWork
+              orderId={data.order.id}
+              orderNo={data.order.order_no}
+              showPayments={user?.role === "ADMIN" || user?.role === "OPERATIONS_HEAD"}
+            />
+          </>
         }
       />
     </>

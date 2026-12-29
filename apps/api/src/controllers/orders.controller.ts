@@ -1153,6 +1153,8 @@ export const updateOrder = async (req: Request, res: Response) => {
                 ...adminRemarkUpdate,
               },
             });
+            // A cost typed for this line was for the old line item.
+            if (oldItem.media !== newItem.media) await tx.orderItemCost.deleteMany({ where: { order_item_id: newItem.id } });
           } else {
             const targetStoreId = newItem.store_id ?? defaultStoreId!;
             const sNo = nextSNoByStore.get(targetStoreId) ?? 1;

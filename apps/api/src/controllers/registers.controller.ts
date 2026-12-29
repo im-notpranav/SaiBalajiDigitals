@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { orderProfit, profitAndLoss } from "../services/profit";
+import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
 import { attendanceRegister, closedRegister, isMonth, orderLines, orderRegister, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
 import { fyRangeQuery } from "../utils/fy";
@@ -59,16 +59,18 @@ export const exportRegister = send(openName, true);
 export const getProfit = send(() => "profit", false);
 export const exportProfit = send(() => "profit", true);
 
-const one = (load: (id: number) => Promise<unknown>) => async (req: Request, res: Response) => {
+const one = (load: (id: number, req: Request) => Promise<unknown>) => async (req: Request, res: Response) => {
   try {
     if (req.user!.role !== "ADMIN") return res.status(403).json({ message: "You don't have access to this report." });
     const id = Number(req.params.id);
-    const found = Number.isInteger(id) && id > 0 ? await load(id) : null;
+    const found = Number.isInteger(id) && id > 0 ? await load(id, req) : null;
     return found ? res.json(found) : res.status(404).json({ message: "No such order." });
   } catch (err) {
     console.error("Register order error:", err);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
-export const getRegisterOrder = one(orderLines);
-export const getProfitOrder = one(orderProfit);
+export const getRegisterOrder = one((id) => orderLines(id));
+export const getProfitOrder = one((id) => orderProfit(id));
+/** The production cost and the profit in it go to the Super Admin only. */
+export const getOrderExpenses = one((id, req) => orderExpenses(id, req.user!.is_super_admin && !req.user!.view_only));

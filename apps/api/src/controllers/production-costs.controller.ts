@@ -83,6 +83,34 @@ export const removeCost = async (req: Request, res: Response) => {
   }
 };
 
+const lineSchema = z.object({ rate: rateSchema.shape.rate, per_piece: z.boolean() });
+
+/** PUT /lines/:itemId {rate, per_piece}: what this one line of an order cost, in place of the usual cost. */
+export const setLineCost = async (req: Request, res: Response) => {
+  try {
+    const parsed = lineSchema.safeParse(req.body);
+    if (!parsed.success) return bad(res, parsed.error.issues[0]?.message ?? "Type the cost.");
+    const line = await prisma.orderItem.findUnique({ where: { id: Number(req.params.itemId) || 0 }, select: { id: true, qty: true, total_sft: true } });
+    if (!line) return res.status(404).json({ message: "This line is no longer on the order." });
+    if (parsed.data.rate > 0 && !Number(parsed.data.per_piece ? line.qty : line.total_sft)) return bad(res, "This line has no size. Give its cost per piece.");
+    const data = { rate: round2(parsed.data.rate), per_piece: parsed.data.per_piece, created_by: req.user!.id, updated_at: new Date() };
+    await prisma.orderItemCost.upsert({ where: { order_item_id: line.id }, create: { order_item_id: line.id, ...data }, update: data });
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "setLineCost");
+  }
+};
+
+/** DELETE /lines/:itemId: the line goes back to the usual cost of its line item. */
+export const removeLineCost = async (req: Request, res: Response) => {
+  try {
+    await prisma.orderItemCost.deleteMany({ where: { order_item_id: Number(req.params.itemId) || 0 } });
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "removeLineCost");
+  }
+};
+
 const HEAD = ["Line item", "Charged by", "Present cost", "New cost", "Valid from (dd-mm-yyyy)"];
 
 export const costTemplate = async (_req: Request, res: Response) => {

@@ -77,9 +77,14 @@ export function HolidaysTab() {
   const [day, setDay] = useState("");
   const [name, setName] = useState("");
   const [removing, setRemoving] = useState<PublicHoliday | null>(null);
+  /** The attendance calendar and reports show the holidays too. */
+  const refresh = () => {
+    for (const key of ["holidays", "attendance", "register"])
+      void qc.invalidateQueries({ queryKey: [key] });
+  };
   const saved = (text: string) => {
     toast.success(text);
-    qc.invalidateQueries({ queryKey: ["holidays"] });
+    refresh();
   };
   const add = useMutation({
     mutationFn: () => addHoliday({ day, name: name.trim() }),
@@ -110,9 +115,13 @@ export function HolidaysTab() {
     <div className="grid gap-4">
       <form
         className="surface-panel flex flex-wrap items-end gap-3 p-4"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          if (day && name.trim() && !add.isPending) add.mutate();
+          if (add.isPending) return;
+          if (!day) return void toast.error("Pick the date.");
+          if (name.trim().length < 2) return void toast.error("Write the holiday's name.");
+          add.mutate();
         }}
       >
         <div className="grid gap-1.5">
@@ -125,7 +134,8 @@ export function HolidaysTab() {
             onChange={(e) => setDay(e.target.value)}
           />
         </div>
-        <div className="grid min-w-0 flex-1 gap-1.5 sm:max-w-sm">
+        {/* A width of its own: the buttons beside it once squeezed this box to nothing. */}
+        <div className="grid w-full gap-1.5 sm:w-72">
           <Label htmlFor="holiday-name">Holiday</Label>
           <Input
             id="holiday-name"
@@ -135,7 +145,7 @@ export function HolidaysTab() {
             onChange={(e) => setName(e.target.value)}
           />
         </div>
-        <Button type="submit" disabled={!day || name.trim().length < 2 || add.isPending}>
+        <Button type="submit" disabled={add.isPending}>
           {add.isPending ? (
             <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
           ) : (
@@ -143,10 +153,7 @@ export function HolidaysTab() {
           )}{" "}
           Add holiday
         </Button>
-        <HolidayImport
-          show={longDay}
-          onSaved={() => qc.invalidateQueries({ queryKey: ["holidays"] })}
-        />
+        <HolidayImport show={longDay} onSaved={refresh} />
         <p className="w-full text-xs text-muted-foreground">
           Sunday is the week off for everyone and needs no entry. On these days field staff have no
           normal login, only overtime.

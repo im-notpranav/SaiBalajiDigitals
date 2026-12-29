@@ -191,9 +191,18 @@ export const fetchOrderLines = (id: number) => apiFetch<OrderLines>(`/reports/re
 
 export interface OrderProfit {
   row: ProfitRow;
-  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; cost: { rate: number; per_piece: boolean; cost: number } | null }[];
+  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; cost: { rate: number; per_piece: boolean; cost: number } | null; own: boolean; usual: { rate: number; per_piece: boolean } | null }[];
   payments: { id: number; to: string; what: string; purpose: string; amount: number; paid: boolean; on: string }[];
 }
+/** The expenses box on an order. `cost` and `profit` come to the Super Admin only. */
+export interface OrderExpenses {
+  division: { kind: string; billed: boolean; lines: number; qty: number; sft: number; worth: number; cost?: number | null }[];
+  by_expense: { what: string; amount: number }[];
+  paid: number;
+  expected: number;
+  profit?: OrderProfit;
+}
+export const fetchOrderExpenses = (id: number) => apiFetch<OrderExpenses>(`/reports/order-expenses/${id}`);
 export const fetchOrderProfit = (id: number) => apiFetch<OrderProfit>(`/reports/profit/order/${id}`);
 
 // ---------------------------------------------------------------------------------------
@@ -220,6 +229,9 @@ export interface CostItem {
 }
 export const fetchCosts = () => apiFetch<{ items: CostItem[] }>(COSTS);
 export const setCost = (mediaId: number, data: { rate: number; from: string; note?: string | null }) => apiFetch(`${COSTS}/${mediaId}`, { method: "PUT", data });
+/** One line of one order, in place of the usual cost. */
+export const setLineCost = (itemId: number, data: { rate: number; per_piece: boolean }) => apiFetch(`${COSTS}/lines/${itemId}`, { method: "PUT", data });
+export const removeLineCost = (itemId: number) => apiFetch(`${COSTS}/lines/${itemId}`, { method: "DELETE" });
 export const removeCost = (id: number) => apiFetch(`${COSTS}/rates/${id}`, { method: "DELETE" });
 export const downloadCostSheet = () => apiDownload(`${COSTS}/template`);
 

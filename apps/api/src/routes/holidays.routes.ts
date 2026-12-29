@@ -8,7 +8,7 @@ const router = Router();
 router.use(authenticate);
 
 const bodySchema = z.object({
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), "Pick a date"),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), "Pick a date").refine((d) => d >= "2020" && d < "2100", "Check the year of the date"),
   name: z.string().trim().min(2, "Write the holiday's name").max(80),
 });
 const out = (h: { id: number; day: Date; name: string }) => ({ id: h.id, day: h.day.toISOString().slice(0, 10), name: h.name });

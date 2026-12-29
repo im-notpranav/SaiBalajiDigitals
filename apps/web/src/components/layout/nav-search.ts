@@ -56,6 +56,7 @@ const FEATURES: Feature[] = [
   ...on("/admin/master-library", [
     ["Clients", "?tab=clients", "customer company"],
     ["Media", "?tab=media", "line item material hsn sac minimum rate per piece unit correct wrong"],
+    ["Client rate cards", "?tab=rate-cards", "price agreed rate per client"],
     ["Locations", "?tab=locations", "area base city store place"],
     ["Name requests", "?tab=requests", "approve"],
     ["Duplicate names", "?tab=duplicates", "merge"],

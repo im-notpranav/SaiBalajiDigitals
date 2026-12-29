@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { FileDown, Upload } from "lucide-react";
+import { AlertTriangle, FileDown, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { importHolidays } from "@/api/holidays";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { exportRows } from "@/lib/export-rows";
 import { friendlyError } from "@/lib/friendly-error";
 import { readGrid, type Cell } from "@/lib/sheet-grid";
@@ -31,6 +32,12 @@ function dayOf(cell: Cell | undefined): string | null {
   return !Number.isNaN(t) && new Date(t).toISOString().startsWith(day) ? day : null;
 }
 
+interface Row {
+  row: number;
+  day: string | null;
+  name: string;
+}
+
 /** A year's holidays from Excel: a Date column and a Holiday column, looked over before saving. */
 export function HolidayImport({
   show,
@@ -40,14 +47,24 @@ export function HolidayImport({
   onSaved: () => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
-  const [rows, setRows] = useState<{ row: number; day: string | null; name: string }[] | null>(
-    null,
-  );
-  const good = (rows ?? []).filter(
-    (r): r is { row: number; day: string; name: string } =>
-      !!r.day && r.name.length >= 2 && r.name.length <= 80,
-  );
-  const bad = (rows ?? []).filter((r) => !good.some((g) => g.row === r.row));
+  const [rows, setRows] = useState<Row[] | null>(null);
+  /** Rows that were wrong stay in the red block while they are corrected, right or not yet. */
+  const [fixing, setFixing] = useState<number[]>([]);
+  const all = rows ?? [];
+  const problemOf = (r: Row): string | null =>
+    !r.day
+      ? "The date is not right."
+      : r.day < "2020" || r.day >= "2100"
+        ? "Check the year."
+        : r.name.trim().length < 2 || r.name.trim().length > 80
+          ? "Write the holiday's name."
+          : all.some((x) => x.row < r.row && x.day === r.day)
+            ? "This date is on the sheet twice."
+            : null;
+  const good = all.filter((r): r is Row & { day: string } => !problemOf(r));
+  const bad = all.filter((r) => problemOf(r));
+  const change = (row: number, to: Partial<Row>) =>
+    setRows(all.map((r) => (r.row === row ? { ...r, ...to } : r)));
   const read = async (f: File) => {
     try {
       const grid = (await readGrid(f))[0]?.rows ?? [];
@@ -68,13 +85,31 @@ export function HolidayImport({
         .slice(head + 1)
         .filter((r) => !r.empty);
       if (!found.length) toast.error("The sheet has no holidays.");
-      else setRows(found);
+      else {
+        const seen = new Set<string>();
+        setFixing(
+          found
+            .filter((r) => {
+              const wrong =
+                !r.day ||
+                r.day < "2020" ||
+                r.day >= "2100" ||
+                r.name.length < 2 ||
+                r.name.length > 80 ||
+                seen.has(r.day);
+              if (r.day) seen.add(r.day);
+              return wrong;
+            })
+            .map((r) => r.row),
+        );
+        setRows(found);
+      }
     } catch (e) {
       toast.error(friendlyError(e));
     }
   };
   const save = useMutation({
-    mutationFn: () => importHolidays(good.map(({ day, name }) => ({ day, name }))),
+    mutationFn: () => importHolidays(good.map(({ day, name }) => ({ day, name: name.trim() }))),
     onSuccess: (r) => {
       toast.success(`${r.added} added${r.skipped ? `, ${r.skipped} already in the list` : ""}`);
       setRows(null);
@@ -117,10 +152,54 @@ export function HolidayImport({
               Check the dates. A date already in the list stays as it is.
             </DialogDescription>
           </DialogHeader>
-          {bad.length > 0 && (
-            <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              Left out, date or name not right: row {bad.map((r) => r.row).join(", ")}.
-            </p>
+          {all.some((r) => fixing.includes(r.row)) && (
+            <section
+              aria-label="Fix this"
+              className="grid gap-2 rounded-xl border-2 border-destructive bg-destructive/5 p-3"
+            >
+              <p className="flex items-center gap-2 text-sm font-semibold text-destructive">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+                {bad.length
+                  ? "Fix this: correct or remove each row before you add."
+                  : "Every row is right now."}
+              </p>
+              <ul className="grid max-h-[30dvh] gap-3 overflow-y-auto p-0.5">
+                {all
+                  .filter((r) => fixing.includes(r.row))
+                  .map((r) => (
+                    <li key={r.row} className="grid gap-1.5">
+                      <span className="text-sm">
+                        Row {r.row}: {problemOf(r) ?? "right"}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <Input
+                          type="date"
+                          aria-label={`Date of row ${r.row}`}
+                          className="w-40"
+                          value={r.day ?? ""}
+                          onChange={(e) => change(r.row, { day: e.target.value || null })}
+                        />
+                        <Input
+                          aria-label={`Holiday of row ${r.row}`}
+                          className="min-w-32 flex-1"
+                          maxLength={80}
+                          value={r.name}
+                          onChange={(e) => change(r.row, { name: e.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="outline"
+                          aria-label={`Remove row ${r.row}`}
+                          onClick={() => setRows(all.filter((x) => x.row !== r.row))}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            </section>
           )}
           <ul className="max-h-[45dvh] divide-y overflow-y-auto rounded-xl border">
             {good.map((r) => (
@@ -134,7 +213,7 @@ export function HolidayImport({
             <Button variant="outline" onClick={() => setRows(null)}>
               Cancel
             </Button>
-            <Button disabled={!good.length || save.isPending} onClick={() => save.mutate()}>
+            <Button disabled={!good.length || bad.length > 0 || save.isPending} onClick={() => save.mutate()}>
               Add holidays
             </Button>
           </DialogFooter>

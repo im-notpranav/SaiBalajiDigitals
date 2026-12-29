@@ -45,12 +45,22 @@ export const rateOn = (list: CostRate[] | undefined, on: string): CostRate | nul
 
 /** What a line cost to make, or null when that is not known. */
 export function lineCost(line: { media: string; qty: unknown; total_sft: unknown }, on: string, rates: CostRates): { rate: number; per_piece: boolean; cost: number } | null {
-  const r = rateOn(rates.get(nameKey(line.media)), on);
+  return costAt(rateOn(rates.get(nameKey(line.media)), on), line);
+}
+
+function costAt(r: Pick<CostRate, "rate" | "per_piece"> | null, line: { qty: unknown; total_sft: unknown }): { rate: number; per_piece: boolean; cost: number } | null {
   if (!r) return null;
   const units = Number(r.per_piece ? line.qty : line.total_sft);
   // A line sold by the piece with no size cannot be costed by the square foot.
   if (!units && r.rate > 0) return null;
   return { rate: r.rate, per_piece: r.per_piece, cost: round2(units * r.rate) };
+}
+
+/** Costs typed on an order's own lines, by line. Each stands in place of the usual cost (owner, 2026-12-29). */
+type OwnCosts = Map<number, { rate: number; per_piece: boolean }>;
+async function ownCostsOf(orderIds: number[]): Promise<OwnCosts> {
+  const rows = await prisma.orderItemCost.findMany({ where: { orderItem: { order_id: { in: orderIds } } } });
+  return new Map(rows.map((r) => [r.order_item_id, { rate: Number(r.rate), per_piece: r.per_piece }]));
 }
 
 const PAID = ["PAID", "CLOSED"] as const;
@@ -72,12 +82,12 @@ async function paymentsOf(orderIds: number[]) {
 }
 type Payment = Awaited<ReturnType<typeof paymentsOf>> extends Map<number, infer P> ? P : never;
 
-function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRates, payments: Payment) {
+function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRates, own: OwnCosts, payments: Payment) {
   const b = baseRow(o, short);
   const lines = o.items.map((i) => ({
-    id: i.id, media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: itemBillable(i), kind: isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL,
+    id: i.id, own: own.has(i.id), usual: rateOn(rates.get(nameKey(i.media)), b.order_date), media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: itemBillable(i), kind: isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL,
     // A lump-sum order makes nothing: its costs are its payments.
-    cost: o.is_lump_sum ? { rate: 0, per_piece: false, cost: 0 } : lineCost(i, b.order_date, rates),
+    cost: own.has(i.id) ? costAt(own.get(i.id)!, i) : o.is_lump_sum ? { rate: 0, per_piece: false, cost: 0 } : lineCost(i, b.order_date, rates),
   }));
   const missing = [...new Set(lines.filter((l) => !l.cost).map((l) => l.media))];
   // What was written off may hold tax, which was never income.
@@ -152,13 +162,14 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
     shortNames(),
     companyCosts(r),
   ]);
-  const payments = await paymentsOf([...closed.map((c) => c.o.id), ...open.map((o) => o.id)]);
+  const ids = [...closed.map((c) => c.o.id), ...open.map((o) => o.id)];
+  const [payments, own] = await Promise.all([paymentsOf(ids), ownCostsOf(ids)]);
   const done = closed.map(({ o, on }) => {
-    const p = profitRow(o, short, rates, payments.get(o.id) ?? []);
+    const p = profitRow(o, short, rates, own, payments.get(o.id) ?? []);
     return { ...p, row: { ...p.row, closed_on: istDay(on) } };
   });
   const rows = done.map((d) => d.row);
-  const running = open.map((o) => profitRow(o, short, rates, payments.get(o.id) ?? []).row);
+  const running = open.map((o) => profitRow(o, short, rates, own, payments.get(o.id) ?? []).row);
   const known = done.filter((d) => d.row.profit != null);
 
   // Company costs belong to no CSM or client, so a filtered report stops at the orders' profit.
@@ -240,7 +251,40 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
 export async function orderProfit(id: number) {
   const o = await prisma.order.findUnique({ where: { id }, include: REGISTER_INCLUDE });
   if (!o || o.is_general) return null;
-  const [rates, short, payments] = await Promise.all([costRates(), shortNames(), paymentsOf([id])]);
-  const { row, lines } = profitRow(o, short, rates, payments.get(id) ?? []);
+  const [rates, short, payments, own] = await Promise.all([costRates(), shortNames(), paymentsOf([id]), ownCostsOf([id])]);
+  const { row, lines } = profitRow(o, short, rates, own, payments.get(id) ?? []);
   return { row, lines, payments: payments.get(id) ?? [] };
+}
+
+/**
+ * The expenses box on an order (owner, 2026-12-29). Every admin sees the payments and how the work
+ * divides: billed, reprint, free of cost and so on. `profit` is added for the Super Admin alone.
+ */
+export async function orderExpenses(id: number, full: boolean) {
+  const o = await prisma.order.findUnique({ where: { id }, include: REGISTER_INCLUDE });
+  if (!o || o.is_general) return null;
+  const payments = (await paymentsOf([id])).get(id) ?? [];
+  const profit = full ? await orderProfit(id) : null;
+  const costOf = new Map((profit?.lines ?? []).map((l) => [l.id, l.cost?.cost ?? null]));
+  const kindOf = (i: RegisterOrder["items"][number]) => (isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL);
+  const division = [NORMAL, ...Object.values(FREE_LABEL)].flatMap((kind) => {
+    const xs = o.items.filter((i) => kindOf(i) === kind);
+    if (!xs.length) return [];
+    const costs = xs.map((i) => costOf.get(i.id) ?? null);
+    return [{
+      kind, billed: kind === NORMAL, lines: xs.length, qty: add(xs, (i) => Number(i.qty)), sft: add(xs, (i) => Number(i.total_sft)),
+      // What the work is worth at its rate. For free work this is the amount given up.
+      worth: add(xs, (i) => (kind === NORMAL ? itemBillable(i) : Number(i.amount))),
+      ...(full ? { cost: costs.some((c) => c == null) ? null : add(costs, (c) => c!) } : {}),
+    }];
+  });
+  const sums = new Map<string, number>();
+  for (const p of payments) if (p.paid) sums.set(p.what, round2((sums.get(p.what) ?? 0) + p.amount));
+  return {
+    division,
+    by_expense: [...sums].map(([what, amount]) => ({ what, amount })).sort((a, b) => b.amount - a.amount),
+    paid: add(payments.filter((p) => p.paid), (p) => p.amount),
+    expected: add(payments.filter((p) => !p.paid), (p) => p.amount),
+    ...(profit ? { profit } : {}),
+  };
 }

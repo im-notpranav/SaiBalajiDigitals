@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { copyOverheads, costTemplate, listCosts, listOverheads, previewCosts, removeCost, removeOverhead, saveCosts, saveOverhead, setCost } from "../controllers/production-costs.controller";
+import { copyOverheads, costTemplate, listCosts, listOverheads, previewCosts, removeCost, removeLineCost, removeOverhead, saveCosts, saveOverhead, setCost, setLineCost } from "../controllers/production-costs.controller";
 import { authenticate, requireSuperAdmin } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -21,6 +21,8 @@ router.delete("/overheads/:id", removeOverhead);
 router.get("/template", costTemplate);
 router.post("/preview", rawUpload(5 * 1024 * 1024, "5 MB"), previewCosts);
 router.post("/rows", saveCosts);
+router.put("/lines/:itemId", setLineCost);
+router.delete("/lines/:itemId", removeLineCost);
 router.get("/", listCosts);
 router.put("/:mediaId", setCost);
 router.delete("/rates/:id", removeCost);

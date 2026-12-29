@@ -30,11 +30,13 @@ const FieldStaffPage = lazy(() => import("@/components/allocation/FieldStaffPage
 const CsmCodesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.CsmCodesTab })));
 const VehiclesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.VehiclesTab })));
 const FuelCardsPanel = lazy(() => import("@/components/fuel/FuelCards").then((m) => ({ default: m.FuelCardsPanel })));
+const RateCardPage = lazy(() => import("@/components/rates/RateCardPage").then((m) => ({ default: m.RateCardPage })));
 const ImportPage = lazy(() => import("@/components/orders/BulkImportPage").then((m) => ({ default: m.ImportPage })));
 
 const TAB_LABELS: Record<LibraryTab, string> = {
   clients: "Clients",
   media: "Media",
+  "rate-cards": "Rate cards",
   locations: "Locations",
   requests: "Requests",
   duplicates: "Duplicates",
@@ -53,8 +55,11 @@ const TAB_LABELS: Record<LibraryTab, string> = {
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
   head: () => ({ meta: [{ title: "Master Library — SBD BMS" }] }),
-  validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab } => ({
+  validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab; client?: string; view?: string } => ({
     tab: isLibraryTab(search.tab) ? search.tab : undefined,
+    // Read by the Rate cards tab: whose card to open, and which list.
+    client: typeof search.client === "string" ? search.client : undefined,
+    view: typeof search.view === "string" ? search.view : undefined,
   }),
   component: MasterLibraryPage,
 });
@@ -138,7 +143,7 @@ function Library() {
         description="Names that order forms pick from, and everything the Admin sets up: users, logins, vehicles, credit cards, machines and banks."
         crumbs={CRUMBS}
         actions={
-          section.key === "names" && <>
+          section.key === "names" && tab !== "rate-cards" && <>
             <Button variant="outline" className="rounded-xl" onClick={() => download.mutate("template")} disabled={busy("template")}>
               {busy("template") ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />}
               Template
@@ -175,6 +180,7 @@ function Library() {
         </TabsList>
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
+        <PageTab value="rate-cards"><RateCardPage mode="admin" /></PageTab>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
         <TabsContent value="requests"><RequestsTab /></TabsContent>
         <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
