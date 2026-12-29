@@ -196,8 +196,9 @@ export async function saveLogin(req: Request, res: Response) {
   if (!id && !b.password) return fail(res, 400, "Set a password for the new login.");
   try {
     if (id && b.password && !(await privileged(req))) return fail(res,403,"Only a designated admin can reset a client password.");
-    const client = await prisma.client.findUnique({ where: { id: b.client_id }, select: { id: true } });
+    const client = await prisma.client.findUnique({ where: { id: b.client_id }, select: { id: true, is_cash: true } });
     if (!client) return fail(res, 400, "Pick a client from the list.");
+    if (!id && client.is_cash) return fail(res, 400, "A cash customer does not get a login.");
     const taken = await prisma.user.findFirst({ where: { username: b.username, ...(id ? { NOT: { id } } : {}) }, select: { id: true } });
     if (taken) return fail(res, 409, "That username is taken.");
     const hashed = b.password ? await bcrypt.hash(b.password, PASSWORD_HASH_ROUNDS) : null;
@@ -240,7 +241,7 @@ export async function exportLogins(_req:Request,res:Response) {
     const book=xlsx.utils.book_new();
     const rows = [["Client ID","Client","Name","Username","Phone","Email","Active","Password"],...logins.map(l=>[l.client_id,l.client?.name,l.name,l.username,l.phone,l.email,l.is_active?"Yes":"No",""])];
     xlsx.utils.book_append_sheet(book,xlsx.utils.aoa_to_sheet(rows),"Client logins");
-    const clients=await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true,code:true},orderBy:{name:"asc"}});
+    const clients=await prisma.client.findMany({where:{is_active:true,is_cash:false},select:{id:true,name:true,code:true},orderBy:{name:"asc"}});
     xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(clients),"Company IDs");
     res.attachment("client-logins.xlsx").send(writeBook(book));
   } catch(err){serverError(res,"export logins",err);}
@@ -261,7 +262,7 @@ export async function importLogins(req:Request,res:Response) {
       heads=((xlsx.utils.sheet_to_json(sheet,{header:1,raw:false})[0]??[]) as unknown[]).map(h=>String(h??""));
     } catch {return fail(res,400,"Invalid workbook.");}
     if (!rows.length || rows.length>500) return fail(res,400,"Use 1 to 500 rows.");
-    const clients=new Map((await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true}})).map(c=>[c.id,c.name]));
+    const clients=new Map((await prisma.client.findMany({where:{is_active:true,is_cash:false},select:{id:true,name:true}})).map(c=>[c.id,c.name]));
     const preview=req.query.preview==="1";
     const errors:RowProblem[]=[];
     const good:{b:z.infer<typeof loginBody>;active:boolean}[]=[];

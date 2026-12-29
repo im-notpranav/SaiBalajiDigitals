@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { SumInput } from "@/components/ui/sum-input";
 import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,8 @@ export interface Details {
   is_house: boolean;
   /** Only a name, an area (kept as the address) and a phone (owner, 2026-12-28). */
   is_cash: boolean;
+  /** No Bill: no GSTIN, and its orders go straight to Payments (owner, 2026-12-29). */
+  no_bill: boolean;
   line_po: boolean;
   /** Line items: every machine it is made on. */
   machine_ids: number[];
@@ -55,7 +58,7 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", production_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, no_bill: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", production_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -68,6 +71,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     gstin: s("gstin"),
     is_house: src?.is_house === true,
     is_cash: src?.is_cash === true,
+    no_bill: src?.no_bill === true,
     line_po: src?.line_po === true,
     backup_finance: src?.backup_finance === true,
     backup_conversion: src?.backup_conversion === true,
@@ -98,13 +102,14 @@ export function detailsBody(
 ): Record<string, unknown> {
   const v = (x: string) => x.trim() || null;
   const id = (x: string) => (x ? Number(x) : null);
-  const gst = (x: string) => x.replace(/\s+/g, "").toUpperCase() || null;
+  // A No Bill client's GSTIN box is hidden, so nothing is sent for it.
+  const gst = d.no_bill ? {} : { gstin: d.gstin.replace(/\s+/g, "").toUpperCase() || null };
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), is_house: d.is_house, is_cash: d.is_cash, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), ...gst, is_house: d.is_house, is_cash: d.is_cash, no_bill: d.no_bill, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
-    return { is_cash: d.is_cash, short_name: v(d.short_name), address: v(d.address), gstin: gst(d.gstin), contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
+    return { is_cash: d.is_cash, no_bill: d.no_bill, short_name: v(d.short_name), address: v(d.address), ...gst, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
   return { state: v(d.state) };
 }
@@ -144,18 +149,12 @@ const phoneBad = (d: Details) => {
   return d.contact_number.trim() !== "" && (n < 10 || n > 12);
 };
 
-/** A CSM's cash customer needs an Indian mobile number: ten digits, with or without 0 or +91 (owner, 2026-12-29). */
-export const mobileBad = (d: Details) => {
-  const t = d.contact_number.trim();
-  return t !== "" && !(/^\+?[\d\s().-]+$/.test(t) && /^(?:0|91)?[6-9]\d{9}$/.test(t.replace(/\D/g, "")));
-};
-
 /** What a new client still lacks, by label (empty when it can be saved). */
 export function clientMissing(d: Details): string[] {
   const need: [keyof Details, string][] = d.is_cash ? [["address", "area"], ["contact_number", "phone"]] : [
     ["short_name", "short name"],
     ["address", "address"],
-    ["gstin", "GSTIN"],
+    ...(d.no_bill ? [] : ([["gstin", "GSTIN"]] as [keyof Details, string][])),
     ["contact_person", "contact person"],
     ["contact_number", "phone"],
     ["email", "email"],
@@ -174,7 +173,7 @@ export function locationMissing(locality: string, district: string, d: Details):
 
 /** True when a client's details can be saved: every field filled when `required`, formats right. */
 export const clientDetailsOk = (d: Details, required: boolean) =>
-  !emailBad(d) && !gstinBad(d) && (!required || (clientMissing(d).length === 0 && !phoneBad(d)));
+  !emailBad(d) && (d.no_bill || !gstinBad(d)) && (!required || (clientMissing(d).length === 0 && !phoneBad(d)));
 
 const opt = <span className="font-normal text-muted-foreground">(optional)</span>;
 const req = <span className="text-destructive">*</span>;
@@ -188,6 +187,7 @@ export function DetailFields({
   rates = false,
   newItem = false,
   required = false,
+  wasCash = false,
 }: {
   kind: MasterKind;
   value: Details;
@@ -202,6 +202,8 @@ export function DetailFields({
   /** A new client: short name, address, GSTIN, contact person, phone and email are required.
    *  A new location: the state is. */
   required?: boolean;
+  /** A cash customer saved as a client of its own before 2026-12-29: un-tick it to make it a client. */
+  wasCash?: boolean;
 }) {
   const mark = required ? req : opt;
   const isSuper = !!useAuth().user?.is_super_admin;
@@ -252,28 +254,45 @@ export function DetailFields({
       <Checkbox
         id={`${idPrefix}-cash`}
         checked={value.is_cash}
-        onCheckedChange={(c) =>
-          // A new client's form changes with the tick: what the other form held is cleared, not sent unseen.
-          required
-            ? onChange({ ...EMPTY_DETAILS, is_cash: c === true, contact_number: value.contact_number, csm_name: value.csm_name, csm_user_id: value.csm_user_id })
-            : set("is_cash", c === true)
-        }
+        onCheckedChange={(c) => set("is_cash", c === true)}
         className="mt-0.5"
       />
       <div className="grid gap-0.5">
         <Label htmlFor={`${idPrefix}-cash`}>Cash customer</Label>
         <p className="text-xs text-muted-foreground">
-          Only the name, area and phone are needed. Its orders go straight to Payments, and are never sent for billing. Archived by itself after 3 months without an order.
+          It has no SBDC number and stays off the client list. Take the tick off to make it a client of its own.
         </p>
       </div>
     </div>
   );
 
-  // A new cash customer: name, area and phone, and nothing else to fill in.
+  const billChoice = (
+    <fieldset className="sm:col-span-2">
+      <legend className="mb-2 text-sm font-medium">Billing</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {([[false, "Bill", "GSTIN needed. Accounts raises its bills."], [true, "No Bill", "No GSTIN. Its orders go straight to Payments."]] as const).map(([noBill, label, hint]) => (
+          <label
+            key={label}
+            className={cn(
+              "flex cursor-pointer items-start gap-2 rounded-xl border p-3 transition-colors focus-within:ring-2 focus-within:ring-ring",
+              value.no_bill === noBill ? (noBill ? "border-orange-500 bg-orange-500/10" : "border-blue-500 bg-blue-500/10") : "hover:bg-muted/50",
+            )}
+          >
+            <input type="radio" name={`${idPrefix}-billing`} checked={value.no_bill === noBill} onChange={() => set("no_bill", noBill)} className="mt-1" />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-semibold">{label}</span>
+              <span className="text-xs text-muted-foreground">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+
+  // A cash customer asked for before every CSM shared one: name, area and phone, and nothing else to fill in.
   if (kind === "CLIENT" && required && value.is_cash)
     return (
       <div className="grid gap-4 sm:grid-cols-2">
-        {cashTick}
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-area`}>Area {mark}</Label>
           <LocationCombobox id={`${idPrefix}-area`} value={value.address} onChange={(v) => set("address", v)} keepAsked />
@@ -286,12 +305,12 @@ export function DetailFields({
   if (kind === "CLIENT")
     return (
       <div className="grid gap-4 sm:grid-cols-2">
-        {required && cashTick}
+        {!value.is_cash && billChoice}
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-short`}>Short name {mark}</Label>
           <Input id={`${idPrefix}-short`} value={value.short_name} onChange={(e) => set("short_name", e.target.value)} maxLength={100} />
         </div>
-        <div className="grid gap-2">
+        {!value.no_bill && <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-gstin`}>GSTIN {mark}</Label>
           <Input
             id={`${idPrefix}-gstin`}
@@ -302,7 +321,7 @@ export function DetailFields({
             className="font-mono uppercase"
           />
           {gstinBad(value) && <p className="text-xs text-destructive">A GSTIN has 15 characters, like 36ABCDE1234F1Z5.</p>}
-        </div>
+        </div>}
         <div className="grid gap-2 sm:col-span-2">
           <Label htmlFor={`${idPrefix}-address`}>{value.is_cash ? "Area" : "Address"} {mark}</Label>
           <Textarea id={`${idPrefix}-address`} rows={2} value={value.address} onChange={(e) => set("address", e.target.value)} maxLength={500} placeholder="Billing address, with city and PIN" />
@@ -347,7 +366,7 @@ export function DetailFields({
             </div>
           </div>
         )}
-        {owners && !required && cashTick}
+        {owners && wasCash && cashTick}
         {owners && (
           <div className="flex items-start gap-2 sm:col-span-2">
             <Checkbox id={`${idPrefix}-line-po`} checked={value.line_po} onCheckedChange={(c) => set("line_po", c === true)} className="mt-0.5" />

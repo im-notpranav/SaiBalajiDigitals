@@ -21,6 +21,7 @@ import {
   rejectNameRequest,
   updateMasterEntry,
 } from "../controllers/master-library.controller";
+import { listCashCustomers } from "../controllers/cash-customers.controller";
 import { authenticate, authorize, requireSuperAdmin } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -41,6 +42,7 @@ router.post("/requests/:id/reject", rejectNameRequest);
 // Flagged locations confirmed many at a time from the Approvals inbox (2026-12-20).
 router.post("/locations/confirm", confirmLocations);
 
+router.get("/cash-customers", listCashCustomers);
 router.get("/duplicates", listDuplicates);
 // Changing the lists themselves is the super admin's (NMG); other admins approve requests and look.
 router.post("/duplicates/not-same", requireSuperAdmin, markNotSame);

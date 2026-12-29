@@ -54,7 +54,7 @@ function Receivables() {
   const t = useTableTools(
     data?.bills,
     {
-      Client: (b) => b.client_name,
+      Client: (b) => b.cash_contact?.name ?? b.client_name,
       CSM: (b) => b.csm_name,
       Status: (b) => STATE[b.state].label,
       Bill: (b) => b.invoice_no ?? "No bill yet",
@@ -74,7 +74,7 @@ function Receivables() {
     <>
       <PageHeader
         title="Receivables"
-        description="Bills raised, orders of cash customers, and what is left to collect."
+        description="Bills raised, orders of cash customers and No Bill clients, and what is left to collect."
         crumbs={[{ label: "Accountant" }, { label: "Receivables" }]}
       />
       {isLoading && !data ? (
@@ -128,13 +128,13 @@ function Receivables() {
                         className="border-b transition-colors last:border-0 hover:bg-blue-500/5"
                       >
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs">
-                          {!b.is_cash && <span className="font-medium">{b.invoice_no}</span>}
-                          {b.is_cash && (
+                          {!b.is_cash && !b.no_bill && <span className="font-medium">{b.invoice_no}</span>}
+                          {(b.is_cash || b.no_bill) && (
                             <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
-                              Cash
+                              {b.is_cash ? "Cash" : "No Bill"}
                             </span>
                           )}
-                          {b.is_cash && <span className="mt-1 block text-[11px] text-muted-foreground">{b.invoice_no ?? "Bill on installation"}</span>}
+                          {(b.is_cash || b.no_bill) && <span className="mt-1 block text-[11px] text-muted-foreground">{b.invoice_no ?? (b.is_cash ? "Bill on installation" : "Entered on installation")}</span>}
                           {b.rate_waiting && <span className="block text-[11px] font-medium text-orange-600 dark:text-orange-400">Rate not approved yet</span>}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5">
@@ -148,7 +148,7 @@ function Receivables() {
                           <CsmTag id={b.csm_id} name={b.csm_name} className="block" />
                         </td>
                         <td className="px-4 py-2.5 text-xs">
-                          <ClientName name={b.client_name} className={b.is_cash ? "text-sm font-semibold" : undefined} />
+                          <ClientName name={b.client_name} person={b.cash_contact?.name} className={b.is_cash ? "text-sm font-semibold" : undefined} />
                           {b.cash_contact && <CashContactLine contact={b.cash_contact} className="text-muted-foreground" />}
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">{day(b.billing_date)}</td>

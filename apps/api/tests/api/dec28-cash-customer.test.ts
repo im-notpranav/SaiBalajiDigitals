@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { archiveIdleCashCustomers } from "../../src/services/cash-archive";
-import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, prisma, sharedCash, uniq } from "./helpers";
 
 /**
- * Cash customers (owner, 2026-12-28): created with a name, an area and a phone; their orders wait in
+ * Cash customers saved as clients of their own (owner, 2026-12-28; the shared one is in
+ * dec29-bill-no-bill): their orders wait in
  * Payments from the day they are made; office staff see the phone on the order; idle for three
  * months, they are archived.
  */
@@ -17,7 +18,8 @@ beforeAll(async () => {
   admin = await makeUser("ADMIN", { is_super_admin: true });
   csm = await makeUser("CSM");
   accounts = await makeUser("ACCOUNTS");
-  await addMasters({ clients: ["Cash Customer"], media: ["Flex"], locations: ["Hyderabad", "Kukatpally", "Miyapur"] });
+  await sharedCash();
+  await addMasters({ media: ["Flex"], locations: ["Hyderabad", "Kukatpally", "Miyapur"] });
 });
 
 const ask = (name: string, details: object) => as(csm).post("/api/master-library/requests").send({ kind: "CLIENT", name, details: { is_cash: true, ...details } });
@@ -31,38 +33,14 @@ async function cashOrder(over: object = {}) {
 const inBills = async (orderId: number, view = "collect") =>
   (await as(accounts).get(`/api/billing/bills?view=${view}`)).body.bills.filter((b: { order_id: number }) => b.order_id === orderId);
 
-describe("creating a cash customer", () => {
-  it("needs only the name, area and phone, and belongs at once to the CSM who made it", async () => {
-    expect((await ask(uniq("Ravi "), { address: "Kukatpally" })).body.message).toMatch(/phone number/);
-    expect((await ask(uniq("Ravi "), { contact_number: phone() })).body.message).toMatch(/area/);
-    const res = await ask(uniq("Ravi "), { address: "Kukatpally", contact_number: phone() });
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    // No approval since 2026-12-29: the area is in the list.
-    expect(await prisma.client.findUniqueOrThrow({ where: { id: res.body.client.id } })).toMatchObject({ is_cash: true, address: "Kukatpally", csm_user_id: csm.id });
-  });
-
-  it("still needs every detail for any other client", async () => {
-    expect((await ask(uniq("Other "), { is_cash: false, address: "Kukatpally", contact_number: phone() })).status).toBe(400);
-  });
-
-  it("checks the phone when the name is taken", async () => {
-    const name = uniq("Same Name ");
-    const first = phone();
-    const made = await as(admin).post("/api/master-library/clients").send({ name, is_cash: true, address: "Ameerpet", contact_number: first });
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const listed = made.body.entry.name;
-
-    const same = await ask(name, { address: "Ameerpet", contact_number: `+91 ${first}` });
-    expect(same.status).toBe(409);
-    expect(same.body.existing).toBe(listed);
-
-    const other = await ask(name, { address: "Miyapur", contact_number: phone() });
-    expect(other.status, JSON.stringify(other.body)).toBe(201);
-    expect(other.body.client.name).toBe(`${listed} - Miyapur`);
-
-    const third = await ask(name, { address: "Miyapur", contact_number: phone() });
-    expect(third.status).toBe(409);
-    expect(third.body.message).toMatch(/another phone number/);
+describe("a cash customer saved as a client of its own", () => {
+  it("is no longer made: the order takes the details instead (owner, 2026-12-29)", async () => {
+    const details = { is_cash: true, address: "Kukatpally", contact_number: phone() };
+    const asked = await as(csm).post("/api/master-library/requests").send({ kind: "CLIENT", name: uniq("Ravi "), details });
+    expect(asked.status).toBe(400);
+    expect(asked.body.message).toMatch(/Cash Customer/);
+    const added = await as(admin).post("/api/master-library/clients").send({ name: uniq("Ravi "), ...details });
+    expect(added.status).toBe(400);
   });
 
   it("does not let an edit take the phone away", async () => {
@@ -70,12 +48,11 @@ describe("creating a cash customer", () => {
     expect((await as(admin).patch(`/api/master-library/clients/${client.id}`).send({ contact_number: null })).status).toBe(400);
   });
 
-  it("takes no new order on the old shared client", async () => {
-    const res = await as(admin).post("/api/orders/start").send({ client_name: "Cash Customer", csm_user_id: csm.id });
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/not used for new orders/);
-    const list = await as(csm).get("/api/clients?q=cash customer&standard=1");
-    expect(list.body.clients).not.toContain("Cash Customer");
+  it("is not in a new order's list, where only the shared one is", async () => {
+    const { client } = await cashOrder();
+    const list = async (q: string) => (await as(admin).get(`/api/clients?q=${encodeURIComponent(q)}&standard=1`)).body.clients;
+    expect(await list(client.name)).toEqual([]);
+    expect(await list("cash customer")).toEqual(["Cash Customer"]);
   });
 });
 
@@ -119,7 +96,7 @@ describe("the phone on the order", () => {
     for (const role of ["ADMIN", "CSM", "ACCOUNTS", "OPERATIONS_HEAD", "OPERATION_MANAGER", "COST_CONTROL_MANAGER"] as const) {
       const res = await as(await makeUser(role)).get(`/api/orders/${order.id}`);
       expect(res.status, role).toBe(200);
-      expect(res.body.cash_contact, role).toEqual({ phone: client.contact_number, area: "Kukatpally" });
+      expect(res.body.cash_contact, role).toEqual({ name: null, phone: client.contact_number, area: "Kukatpally" });
     }
     const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
     const operator = await makeUser("PRODUCTION");

@@ -31,14 +31,16 @@ const FULL_NAME_PAGES = /^\/accountant\/|\/quotations(\/|$)/;
 export function useShortClient() {
   const { data } = useClientShortNames();
   const inFull = useRouterState({ select: (s) => FULL_NAME_PAGES.test(s.location.pathname) });
-  return (name: string | null | undefined) => {
+  /** `person`: who a cash customer's order is for, shown in place of "Cash Customer" (owner, 2026-12-29). */
+  return (name: string | null | undefined, person?: string | null) => {
+    if (person?.trim()) return person.trim();
     const full = (name ?? "").trim();
     return (!inFull && full && data?.[full.toLowerCase()]) || full;
   };
 }
 
 /** A client's name as this page shows it. */
-export function ClientName({ name, className }: { name: string | null | undefined; className?: string }) {
+export function ClientName({ name, person, className }: { name: string | null | undefined; person?: string | null; className?: string }) {
   const short = useShortClient();
-  return <span className={className}>{short(name)}</span>;
+  return <span className={className}>{short(name, person)}</span>;
 }

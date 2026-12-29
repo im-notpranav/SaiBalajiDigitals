@@ -116,7 +116,7 @@ export function OrdersTable({
   const short = useShortClient();
   const cols = useColumnFilters(orders, {
     order_no: (o) => o.order_no,
-    client_name: (o) => short(o.client_name),
+    client_name: (o) => short(o.client_name, o.cash_name),
     store: (o) => (isWaitingForCsm(o) ? waitingLabel : storeLabel(o)),
     creator_name: (o) => o.creator_name ?? "",
     items: { number: (o) => o.items.length },
@@ -132,7 +132,7 @@ export function OrdersTable({
       if (key === "created_at") return o.created_at ? new Date(o.created_at) : new Date(0);
       if (key === "total_amount") return o.total_amount ?? 0;
       if (key === "order_no") return o.order_no;
-      if (key === "client_name") return o.client_name;
+      if (key === "client_name") return o.cash_name ?? o.client_name;
       if (key === "store") return storeLabel(o);
       if (key === "status") return STAGE_ORDER.indexOf(orderStage(o));
       if (key === "creator_name") return o.creator_name ?? "";
@@ -199,7 +199,7 @@ export function OrdersTable({
                   <div className="min-w-0 flex-1">
                     <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></div>
                     {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
-                    <div className="truncate font-medium"><ClientName name={o.client_name} /></div>
+                    <div className="truncate font-medium"><ClientName name={o.client_name} person={o.cash_name} /></div>
                   </div>
                   <div className="grid shrink-0 justify-items-end gap-1">
                     <OrderStageBadge order={o} />
@@ -310,7 +310,7 @@ export function OrdersTable({
                       <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></span>
                       {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     </TableCell>
-                    <TableCell className="font-medium"><ClientName name={o.client_name} /></TableCell>
+                    <TableCell className="font-medium"><ClientName name={o.client_name} person={o.cash_name} /></TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {isWaitingForCsm(o) ? (
                         <WaitingBadge label={waitingLabel} />

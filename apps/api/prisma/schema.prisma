@@ -453,12 +453,27 @@ model Order {
   designSetter        User?                 @relation("OrderDesignSetter", fields: [design_set_by], references: [id], onDelete: SetNull)
   draft               UploadDraft?
   paymentClaims       ClientPaymentClaim[]
+  cashCustomer        OrderCashCustomer?
 
   @@index([client_id])
   @@index([client_name])
   @@index([status])
   @@index([created_by])
   @@index([created_at])
+}
+
+/// Who the order is for when its client is the shared "Cash Customer" (owner, 2026-12-29). Apart from
+/// Order so that the phone never travels with an order row to field staff, operators or designers.
+model OrderCashCustomer {
+  id         Int      @id @default(autoincrement())
+  order_id   Int      @unique
+  order      Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  name       String
+  phone      String
+  area       String
+  created_at DateTime @default(now())
+
+  @@index([phone])
 }
 
 /// Money received from a client on an order (2026-12-22): an advance, a part or the rest. Billing
@@ -966,6 +981,9 @@ model Client {
   cc_emails           String?
   /// A cash customer: its order is billed by itself on the CASH series when installed (2026-12-20).
   is_cash             Boolean     @default(false)
+  /// No Bill (owner, 2026-12-29): no GSTIN, and its orders go straight to Payments. The system numbers
+  /// them on the NB series when installed.
+  no_bill             Boolean     @default(false)
   /// Its orders take a PO on each line item, beside the job and store POs (2026-12-26).
   line_po             Boolean     @default(false)
   /// The CSM the client sheet names. Information only: an order's CSM is whoever raised it.

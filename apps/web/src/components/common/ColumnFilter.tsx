@@ -84,7 +84,7 @@ export function useColumnFilters<T>(rows: T[], columns: ColumnValues<T>, { sorta
   const short = useShortClient();
   const today = startOfDay(new Date());
   /** Text as it reads on screen: a client goes by its short name. */
-  const texts = (c: Text<T>, row: T) => valuesOf(c(row)).map(short);
+  const texts = (c: Text<T>, row: T) => valuesOf(c(row)).map((v) => short(v));
 
   const keys = Object.keys(picked).filter((k) => columns[k] && isOn(picked[k]));
   const passes = (row: T, skip?: string) =>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { validateCustomOrderNo } from "./order-sequence";
+import { indianMobile as tenDigitMobile } from "./validators-master";
 
 export const remarkEnum = z.enum([
   "Reprint",
@@ -99,12 +100,25 @@ const uniqueStores = (data: { stores: { store_name: string; location: string }[]
 };
 const uniqueStoresConfig = { message: "The same store at the same location appears more than once in this order.", path: ["stores"] };
 
+/** Who the order is for when its client is the shared "Cash Customer" (owner, 2026-12-29). */
+const cashCustomerSchema = z.object({
+  name: z.string().trim().min(2, "Enter the customer's name.").max(100),
+  phone: z.string().transform((v, ctx) => {
+    const phone = tenDigitMobile(v);
+    if (phone) return phone;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Type a 10-digit Indian mobile number." });
+    return z.NEVER;
+  }),
+  area: z.string().trim().min(1, "Enter the customer's area.").max(100),
+});
+
 export const createOrderSchema = z.object({
   /** The lead this order comes from: it is converted with the order (owner, 2026-12-27). */
   lead_id: z.number().int().positive().optional().nullable(),
   /** The client's request this order is opened for (owner, 2026-12-27). */
   request_id: z.number().int().positive().optional().nullable(),
   client_name: z.string().min(1).max(100),
+  cash_customer: cashCustomerSchema.optional().nullable(),
   date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Date cannot be in the future"),
   /** Job-level PO covering the whole order. Per-store POs live on each store. */
   po_number: z.string().max(50).optional().nullable(),
@@ -130,6 +144,7 @@ export const createOrderSchema = z.object({
  */
 export const startOrderSchema = z.object({
   client_name: z.string().trim().min(1).max(100),
+  cash_customer: cashCustomerSchema.optional().nullable(),
   csm_user_id: z.number().int().positive(),
   order_no: z.preprocess(
     (v) => (typeof v === "string" && !v.trim() ? null : v),
@@ -174,6 +189,7 @@ export const updateOrderSchema = z.object({
  */
 export const updateOrderDetailsSchema = z.object({
   client_name: z.string().min(1).max(100).optional(),
+  cash_customer: cashCustomerSchema.optional(),
   po_number: z.string().max(50).optional().nullable(),
   remarks: remarkEnum.optional().nullable(),
   remarks_other_text: z.string().max(500).optional().nullable(),

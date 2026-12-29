@@ -25,7 +25,9 @@ import { apiErrorMessage, fetchCsmOptions } from "@/api/allocation";
 import { fetchNextOrderNumber, startOrder } from "@/api/orders";
 import { fetchClientOwners } from "@/api/nameRequests";
 import { checkOrderNo, currentYearCode } from "@/lib/order-number";
+import { NO_PERSON, isSharedCash, personProblem, type CashPerson } from "@/lib/cash-customer";
 import { ClientCombobox } from "./AutocompleteComboboxes";
+import { CashCustomerFields } from "./CashCustomerFields";
 
 /**
  * Allot Order: an admin opens an order for a CSM, who then adds its line items. The number field
@@ -37,6 +39,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
   const qc = useQueryClient();
   const [digits, setDigits] = useState("");
   const [client, setClient] = useState("");
+  const [person, setPerson] = useState<CashPerson>(NO_PERSON);
   const [csmId, setCsmId] = useState<number | null>(null);
 
   const { data: series } = useQuery({
@@ -57,6 +60,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
 
   // The client's own CSM and backup (D8): only they may hold its orders, so the list narrows to them.
   const pickedClient = client.trim();
+  const cash = isSharedCash(pickedClient);
   const { data: owners } = useQuery({
     queryKey: ["clients", "owners", pickedClient.toLowerCase()],
     queryFn: () => fetchClientOwners(pickedClient),
@@ -80,6 +84,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
   useEffect(() => {
     if (!open) return;
     setClient("");
+    setPerson(NO_PERSON);
     setCsmId(null);
     setDigits("");
   }, [open]);
@@ -93,6 +98,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
     mutationFn: () =>
       startOrder({
         client_name: client.trim(),
+        ...(cash && { cash_customer: person }),
         csm_user_id: csmId!,
         // The suggestion itself goes through the sequence, so the series moves on.
         order_no: number === suggested ? null : number,
@@ -166,8 +172,9 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
           </div>
           <div className="grid gap-2">
             <Label htmlFor="start-order-client">Client</Label>
-            <ClientCombobox id="start-order-client" value={client} onChange={setClient} />
+            <ClientCombobox standard id="start-order-client" value={client} onChange={setClient} />
           </div>
+          {cash && <CashCustomerFields idPrefix="start-cash" value={person} onChange={setPerson} />}
           <div className="grid gap-2">
             <Label>CSM</Label>
             <Select value={csmId ? String(csmId) : undefined} onValueChange={(v) => setCsmId(Number(v))}>
@@ -197,7 +204,7 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
             Cancel
           </Button>
           <Button
-            disabled={!check.ok || !client.trim() || !csmId || save.isPending}
+            disabled={!check.ok || !client.trim() || (cash && !!personProblem(person)) || !csmId || save.isPending}
             onClick={() => save.mutate()}
           >
             {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

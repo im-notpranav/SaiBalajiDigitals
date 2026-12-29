@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth-store";
 import { downloadMasterExport, downloadMasterTemplate, type MissingRate } from "@/api/masterLibrary";
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
+import { CashCustomersTab } from "@/components/master-library/CashCustomersTab";
 import { HolidaysTab } from "@/components/master-library/HolidaysTab";
 import { PermissionTab } from "@/components/master-library/PermissionTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
@@ -35,6 +36,7 @@ const ImportPage = lazy(() => import("@/components/orders/BulkImportPage").then(
 
 const TAB_LABELS: Record<LibraryTab, string> = {
   clients: "Clients",
+  "cash-customers": "Cash Customers",
   media: "Media",
   "rate-cards": "Rate cards",
   locations: "Locations",
@@ -183,6 +185,7 @@ function Library() {
             ))}
         </TabsList>
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
+        <TabsContent value="cash-customers"><CashCustomersTab /></TabsContent>
         <TabsContent value="media"><MasterListTab kind="MEDIA" missing={search.missing} onMissing={(missing) => navigate({ search: { tab: "media", missing } })} /></TabsContent>
         <PageTab value="rate-cards"><RateCardPage mode="admin" /></PageTab>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>

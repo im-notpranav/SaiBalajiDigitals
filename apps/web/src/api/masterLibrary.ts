@@ -40,8 +40,10 @@ export interface MasterEntry {
   gstin?: string | null;
   /** A Sai Balaji Digitals company: no CSM of its own, and the admin keeps its rate card. */
   is_house?: boolean;
-  /** A cash customer: billed on the CASH series when installed. */
+  /** A cash customer: billed on the CASH series when installed. Those with a client of their own came before 2026-12-29. */
   is_cash?: boolean;
+  /** No Bill: no GSTIN, and its orders go straight to Payments. */
+  no_bill?: boolean;
   /** Its orders take a PO on each line item. */
   line_po?: boolean;
   /** Clients only: new-client fields still empty (older clients came from the sheet without them). */
@@ -104,6 +106,7 @@ export interface MasterEntryInput {
   gstin?: string | null;
   is_house?: boolean;
   is_cash?: boolean;
+  no_bill?: boolean;
   line_po?: boolean;
   contact_person?: string | null;
   contact_number?: string | null;
@@ -182,6 +185,21 @@ const BASE = "/master-library";
 /** Every entry of a kind, archived ones too; the page filters on screen. */
 export const fetchMasterEntries = (kind: MasterKind) =>
   apiFetch<{ entries: MasterEntry[] }>(`${BASE}/${KIND_PATH[kind]}`, { params: { status: "all" } });
+
+/** One cash customer: a person on the shared client's orders, or one saved as a client before 2026-12-29. */
+export interface CashCustomer {
+  key: string;
+  name: string;
+  phone: string | null;
+  area: string | null;
+  orders: number;
+  last_order: { id: number; order_no: string; date: string } | null;
+  csms: string[];
+  /** Set for one saved as a client of its own. */
+  client_id: number | null;
+  is_active: boolean;
+}
+export const fetchCashCustomers = () => apiFetch<{ customers: CashCustomer[] }>(`${BASE}/cash-customers`);
 
 export const createMasterEntry = (kind: MasterKind, data: MasterEntryInput) =>
   apiFetch<{ entry: MasterEntry }>(`${BASE}/${KIND_PATH[kind]}`, { method: "POST", data });
@@ -273,6 +291,7 @@ export const masterKeys = {
   missing: (which: MissingRate) => ["master-library", "missing", which] as const,
   duplicates: ["master-library", "duplicates"] as const,
   requests: ["master-library", "requests"] as const,
+  cash: ["master-library", "cash-customers"] as const,
 };
 
 /** Confirms many flagged locations at once (Approvals inbox, 2026-12-20). */

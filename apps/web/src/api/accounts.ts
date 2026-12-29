@@ -29,6 +29,8 @@ export interface PaymentOrderRow {
   last_paid_on: string | null;
   /** Set for a cash customer, whose orders are listed from the day they are made. */
   cash_contact: CashContact | null;
+  /** A cash customer's or a No Bill client's order. */
+  not_billed: boolean;
   lines_installed: number;
   line_count: number;
   /** Installed work with no bill: asked for by the CSM, or not yet. Null when nothing can be billed. */
@@ -41,10 +43,10 @@ export const fetchPaymentOrders = (q: string, state: PayFilter) =>
   apiFetch<{ orders: PaymentOrderRow[]; more: number; counts: Record<PayFilter, number> }>("/billing/payment-orders", { params: { q: q || undefined, state } });
 
 export interface OrderPaymentPicture {
-  order: { id: number; order_no: string; client_name: string; csm_name: string; status: string; date: string; cash_contact: CashContact | null };
+  order: { id: number; order_no: string; client_name: string; csm_name: string; status: string; date: string; cash_contact: CashContact | null; not_billed: boolean };
   stores: { id: number; s_no: number; store_name: string; location: string; installed_at: string | null; invoice_id: number | null }[];
   figures: BillingFigures & { advance: number; installed_value: number };
-  bills: { id: number; invoice_no: string; bill_amount: number; tax_amount: number; total: number; billing_date: string | null; is_cash: boolean; received: number; due: number }[];
+  bills: { id: number; invoice_no: string; bill_amount: number; tax_amount: number; total: number; billing_date: string | null; is_cash: boolean; no_bill: boolean; received: number; due: number }[];
   payments: { id: number; amount: number; paid_on: string; method: string | null; reference: string | null; note: string | null; recorded_by: string | null; created_at: string }[];
   follow_ups: { id: number; note: string; created_at: string; author: { id: number; name: string } | null }[];
 }

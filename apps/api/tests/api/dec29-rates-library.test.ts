@@ -212,83 +212,38 @@ describe("the pick-list of a rate card", () => {
   });
 });
 
-describe("a cash customer by a CSM", () => {
-  const ask = (u: U, name: string, address: string, contact_number: string) => as(u).post("/api/master-library/requests").send({ kind: "CLIENT", name, details: { is_cash: true, address, contact_number } });
+describe("a cash customer asked for before every CSM shared one", () => {
   const find = (name: string) => prisma.client.findMany({ where: { name } });
-  const place = { locality: "NON_LOCAL", district: "Warangal", state: "Telangana" };
+  /** As they were saved then: the customer waits for its new area. */
+  async function waiting(u: U, name: string, area: string, contact_number: string) {
+    const place = (await prisma.masterNameRequest.findFirst({ where: { name: area } })) ?? (await prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: area, requested_by: u.id } }));
+    const row = await prisma.masterNameRequest.create({ data: { kind: "CLIENT", name, requested_by: u.id, waits_for_id: place.id, details: { is_cash: true, address: area, contact_number } } });
+    return { place, row };
+  }
 
-  it("checks the name, the mobile number and the area", async () => {
-    const name = uniq("Bad Cash ");
-    for (const bad of ["12345", "1234567890", "98480123456789", "98480abc12", ""]) expect((await ask(csm, name, AREA, bad)).status, bad).toBe(400);
-    expect((await ask(csm, name, "", phone())).status).toBe(400);
-    expect((await ask(csm, " ", AREA, phone())).status).toBe(400);
-    expect(await find(name)).toEqual([]);
-  });
-
-  it("in a listed area is made at once and is the CSM's; another role still asks", async () => {
-    const [name, p] = [uniq("Cash Now "), phone()];
-    const res = await ask(csm, name, AREA.toLowerCase(), `+91 ${p.slice(0, 5)} ${p.slice(5)}`);
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ created: true, client: { name } });
-    expect(await find(name)).toMatchObject([{ is_cash: true, csm_user_id: csm.id, contact_number: p, address: AREA }]);
-    expect(await prisma.masterNameRequest.count({ where: { name } })).toBe(0);
-    const again = await ask(csm, name, AREA, p);
-    expect([again.status, again.body.created, again.body.client.name]).toEqual([200, false, name]);
-    expect((await ask(csm2, name, AREA, p)).status).toBe(409);
-    const asked = await ask(om, uniq("Cash Om "), AREA, phone());
-    expect(asked.body.request).toMatchObject({ status: "PENDING", waits_for_id: null });
-  });
-
-  it("two clicks at once, or two CSMs at once, make one customer", async () => {
-    const [name, p] = [uniq("Twice Cash "), phone()];
-    const both = await Promise.all([ask(csm, name, AREA, p), ask(csm, name, AREA, p), ask(csm2, name, AREA, p)]);
-    expect(await find(name)).toHaveLength(1);
-    expect(both.filter((r) => r.status === 201)).toHaveLength(1);
-    expect(both.every((r) => [200, 201, 409].includes(r.status))).toBe(true);
-    // The same name with another phone is another customer, named with its area.
-    const other = await ask(csm, name, AREA, phone());
-    expect(other.body.client.name).toBe(`${name} - ${AREA}`);
-  });
-
-  it("in a new area waits for it: approving the area makes the customer and tells the CSM", async () => {
+  it("is still made when its area is approved, and has no SBDC number", async () => {
     const [name, name2, area, p] = [uniq("Wait Cash "), uniq("Wait Two "), uniq("Newtown "), phone()];
-    const res = await ask(csm, name, area, p);
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body.waits_for).toBe(area);
-    const [a, b] = await Promise.all([ask(csm, name, area, p), ask(csm2, name2, area, phone())]);
-    expect([a.status, b.status]).toEqual([200, 201]);
-    const reqs = await prisma.masterNameRequest.findMany({ where: { name: { in: [name, name2, area] } }, orderBy: { id: "asc" } });
-    expect(reqs.map((r) => r.kind).sort()).toEqual(["CLIENT", "CLIENT", "LOCATION"]);
-    const place_ = reqs.find((r) => r.kind === "LOCATION")!;
-    const waiting = reqs.find((r) => r.name === name)!;
-    expect(waiting.waits_for_id).toBe(place_.id);
-
-    // Not an approval of its own.
+    const { place, row } = await waiting(csm, name, area, p);
+    await waiting(csm2, name2, area, phone());
     const list = (await as(admin).get("/api/master-library/requests?status=PENDING")).body;
-    expect(list.requests.some((r: any) => r.id === waiting.id)).toBe(false);
-    expect(list.requests.find((r: any) => r.id === place_.id).customers.sort()).toEqual([name, name2].sort());
-    expect(JSON.stringify((await as(admin).get("/api/approvals/queue")).body)).not.toContain(`"title":"${name}"`);
-    expect((await as(csm).get("/api/master-library/requests")).body.requests.some((r: any) => r.id === waiting.id)).toBe(true);
-    expect((await as(admin).post(`/api/master-library/requests/${waiting.id}/approve`).send({})).status).toBe(409);
+    expect(list.requests.some((r: any) => r.id === row.id)).toBe(false);
+    expect(list.requests.find((r: any) => r.id === place.id).customers.sort()).toEqual([name, name2].sort());
+    expect((await as(admin).post(`/api/master-library/requests/${row.id}/approve`).send({})).status).toBe(409);
 
-    const done = await Promise.all([1, 2].map(() => as(admin).post(`/api/master-library/requests/${place_.id}/approve`).send(place)));
+    const body = { locality: "NON_LOCAL", district: "Warangal", state: "Telangana" };
+    const done = await Promise.all([1, 2].map(() => as(admin).post(`/api/master-library/requests/${place.id}/approve`).send(body)));
     expect(done.map((r) => r.status).sort()).toEqual([200, 409]);
-    expect(await find(name)).toMatchObject([{ is_cash: true, csm_user_id: csm.id, address: area, contact_number: p }]);
+    expect(await find(name)).toMatchObject([{ is_cash: true, csm_user_id: csm.id, address: area, contact_number: p, code: null }]);
     expect(await find(name2)).toMatchObject([{ csm_user_id: csm2.id }]);
-    expect(await prisma.masterNameRequest.findUnique({ where: { id: waiting.id } })).toMatchObject({ status: "APPROVED", final_name: name });
-    const told = await prisma.notification.findMany({ where: { user_id: csm.id, title: { contains: name } } });
-    expect(told).toHaveLength(1);
+    expect(await prisma.notification.count({ where: { user_id: csm.id, title: { contains: name } } })).toBe(1);
   });
 
-  it("rejecting the area rejects the customer with the same reason", async () => {
+  it("is rejected with its area, for the same reason", async () => {
     const [name, area] = [uniq("No Cash "), uniq("Nowhere ")];
-    await ask(csm, name, area, phone());
-    const place_ = await prisma.masterNameRequest.findFirstOrThrow({ where: { name: area } });
-    expect((await as(admin).post(`/api/master-library/requests/${place_.id}/reject`).send({ reason: "Use Warangal" })).status).toBe(200);
+    const { place } = await waiting(csm, name, area, phone());
+    expect((await as(admin).post(`/api/master-library/requests/${place.id}/reject`).send({ reason: "Use Warangal" })).status).toBe(200);
     expect(await prisma.masterNameRequest.findFirst({ where: { name } })).toMatchObject({ status: "REJECTED", reject_reason: "Use Warangal" });
     expect(await find(name)).toEqual([]);
-    const told = await prisma.notification.findMany({ where: { user_id: csm.id, body: { contains: name } } });
-    expect(told.map((n) => n.body).join()).toContain("Use Warangal");
   });
 });
 

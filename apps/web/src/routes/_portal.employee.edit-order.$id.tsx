@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth-store";
 import { Loader2, Plus } from "lucide-react";
 import { RequestChangeButton } from "@/components/orders/RequestChange";
 import { friendlyError } from "@/lib/friendly-error";
+import { personPatch } from "@/lib/cash-customer";
 import { createChangeRequest, type LineEditPayload } from "@/api/changeRequests";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -189,6 +190,7 @@ function EditOrderEmployee() {
     const headerPatch: Record<string, unknown> = {};
     if ((payload.po_number || "") !== (order.po_number || "")) headerPatch.po_number = payload.po_number || null;
     if ((payload.order_remark || "") !== (order.order_remark || "")) headerPatch.order_remark = payload.order_remark || null;
+    Object.assign(headerPatch, personPatch(order, payload));
     const prevStores = new Map((order.stores ?? []).map((s) => [s.id, s]));
     const storePos = (payload.stores ?? [])
       .filter((s) => s.id && prevStores.get(s.id) && (s.po_number || "") !== (prevStores.get(s.id)!.po_number || ""))
@@ -207,7 +209,7 @@ function EditOrderEmployee() {
       await saveDirect(headerPatch, storePos, linePos, fresh);
       done(
         `Order ${order.order_no} updated`,
-        fresh.count ? `${fresh.count} new line${fresh.count === 1 ? "" : "s"} added.` : "PO and remark saved.",
+        fresh.count ? `${fresh.count} new line${fresh.count === 1 ? "" : "s"} added.` : "Your changes are saved.",
       );
     } catch (err: any) {
       if (toastMissingNames(err, { isAdmin })) return;
@@ -259,6 +261,7 @@ function EditOrderEmployee() {
       if (payload.client_name !== order.client_name) headerPatch.client_name = payload.client_name;
       if ((payload.po_number || "") !== (order.po_number || "")) headerPatch.po_number = payload.po_number || null;
       if ((payload.order_remark || "") !== (order.order_remark || "")) headerPatch.order_remark = payload.order_remark || null;
+      Object.assign(headerPatch, personPatch(order, payload));
       if (Object.keys(headerPatch).length > 0) await updateOrderDetails(orderId, headerPatch);
 
       // 2. Existing stores — name, location, store PO.
@@ -363,6 +366,7 @@ function EditOrderEmployee() {
         lineItemsLocked={lineItemsLocked}
         startWithNewLine={!!addLine}
         requestMode={requestMode}
+        canEditPerson={isAdmin || isCreator}
         addLineSignal={addLineSignal}
       />
       <Dialog open={!!pendingRequest} onOpenChange={(o) => !o && setPendingRequest(null)}>

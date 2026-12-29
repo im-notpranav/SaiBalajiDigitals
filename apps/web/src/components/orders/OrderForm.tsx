@@ -32,6 +32,8 @@ import {
 } from "@/lib/constants";
 import type { CreateOrderInput, CreateOrderItemInput, Order, UserRole } from "@sb-oms/shared-types";
 import { ClientCombobox, LocationCombobox, MediaCombobox } from "./AutocompleteComboboxes";
+import { CashCustomerFields } from "./CashCustomerFields";
+import { NO_PERSON, isSharedCash, personProblem, samePerson, type CashPerson } from "@/lib/cash-customer";
 import { useTakesLinePo } from "@/components/common/ClientName";
 import { fetchClientOwners } from "@/api/nameRequests";
 import { OrderBlockNotice, useOrderBlock } from "./OrderBlockNotice";
@@ -254,6 +256,8 @@ export interface OrderFormProps {
    * the essentials (rate, size, qty, lines, client, store, location) to the admin for approval.
    */
   requestMode?: boolean;
+  /** A saved cash order: this person may change who it is for. */
+  canEditPerson?: boolean;
   /** Bumped by the page's "Add line item" shortcut: each new value adds a blank line on the last store. */
   addLineSignal?: number;
 }
@@ -267,8 +271,14 @@ const savedLineChanged = (l: Line, item: any) =>
     Number(l.qty) !== Number(item.qty) ||
     numOf(l.rate) !== Number(item.rate));
 
-export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, addLineSignal = 0 }: OrderFormProps) {
+export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, canEditPerson = true, addLineSignal = 0 }: OrderFormProps) {
   const [clientName, setClientName] = useState(defaultValues?.client_name || start?.client_name || "");
+  /** Who the order is for, when its client is the one every CSM's cash customers share. */
+  const [person, setPerson] = useState<CashPerson>(() => {
+    const c = defaultValues?.cash_contact;
+    return c && isSharedCash(defaultValues?.client_name) ? { name: c.name ?? "", phone: c.phone ?? "", area: c.area ?? "" } : NO_PERSON;
+  });
+  const sharedCash = isSharedCash(clientName);
   const [poNumber, setPoNumber] = useState(defaultValues?.po_number || "");
   // In request mode a new client waits for approval, so the saved one still decides.
   const linePo = useTakesLinePo(requestMode ? defaultValues?.client_name : clientName);
@@ -284,7 +294,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     staleTime: 60_000,
     retry: false,
   });
-  const cashArea = defaultValues ? "" : (clientInfo?.cash_area?.trim() ?? "");
+  const cashArea = defaultValues ? "" : sharedCash ? person.area.trim() : (clientInfo?.cash_area?.trim() ?? "");
   const filledArea = useRef("");
   useEffect(() => {
     const was = filledArea.current;
@@ -383,6 +393,11 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues, savedTrip, tripChanged]);
 
   const isAdmin = userRole === "ADMIN";
+  // On a saved order only its own CSM or an admin changes who it is for.
+  const wasShared = isSharedCash(defaultValues?.client_name);
+  const askPerson = sharedCash && canEditPerson && (!requestMode || wasShared);
+  /** An order from before the details were asked for can still be saved without them. */
+  const personGiven = askPerson && !(wasShared && !defaultValues?.cash_name && samePerson(person, NO_PERSON));
   const rules = useLineRules(userRole === "CSM" || isAdmin);
   const getSft = (l: Line) => (numOf(l.width_inches) * numOf(l.height_inches)) / 144;
   /** Charged by the piece: qty x rate. A saved line keeps its own unit while its item stays. */
@@ -622,6 +637,10 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     e.preventDefault();
     if (wrongRows > 0) throw new Error("Correct the rows in the red Fix this block first.");
     if (!clientName.trim()) throw new Error("Client Name is required");
+    if (personGiven) {
+      const problem = personProblem(person);
+      if (problem) throw new Error(problem);
+    }
     if (stores.some((s) => !s.store_name.trim() || !s.location.trim())) {
       throw new Error("Every store needs a name and a location.");
     }
@@ -656,6 +675,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     const payload: CreateOrderInput = {
       ...(newTrip && { transport: newTrip }),
       client_name: clientName,
+      ...(personGiven && { cash_customer: { name: person.name.trim(), phone: person.phone.trim(), area: person.area.trim() } }),
       date: defaultValues?.created_at ? new Date(defaultValues.created_at).toISOString().split("T")[0] : new Date().toISOString().split("T")[0],
       po_number: poNumber || undefined,
       order_remark: orderRemark.trim() || null,
@@ -762,6 +782,11 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
               <Label htmlFor="clientName" className={fieldLabel}>Client *</Label>
               <ClientCombobox keepAsked={!defaultValues} standard={!defaultValues} id="clientName" value={clientName} onChange={setClientName} className="mt-1 h-9" />
             </div>
+            {askPerson && (
+              <div className="sm:col-span-3">
+                <CashCustomerFields idPrefix="cash" value={person} onChange={setPerson} keepAsked={!defaultValues} />
+              </div>
+            )}
             {checkBlock && clientName.trim() && (
               <div className="sm:col-span-3">
                 <OrderBlockNotice client={clientName} enabled={checkBlock} />

@@ -1,4 +1,4 @@
-import { cashClientName } from "../utils/cash-customer";
+import { cashClientName, isSharedCash, SHARED_CASH_NAME } from "../utils/cash-customer";
 import { isMissingRate, MISSING_RATE } from "../utils/master-rates";
 import { todayIst } from "../utils/report-range";
 import { Request, Response } from "express";
@@ -44,7 +44,6 @@ import {
   requestDetailsSchema,
   notSameSchema,
   rejectRequestSchema,
-  indianMobile,
   newClientProblem,
   newLocationProblem,
 } from "../utils/validators-master";
@@ -144,6 +143,7 @@ const CLIENT_SELECT = {
   gstin: true,
   is_house: true,
   is_cash: true,
+  no_bill: true,
   line_po: true,
   csm_name: true,
   csm_user_id: true,
@@ -320,6 +320,11 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   if (e.locality !== undefined) out.locality = e.locality;
   if (e.district !== undefined) out.district = e.district;
   if (e.needs_confirmation !== undefined) out.needs_confirmation = e.needs_confirmation;
+  if ("no_bill" in e) {
+    const c = e as unknown as { is_cash: boolean; no_bill: boolean };
+    out.is_cash = c.is_cash;
+    out.no_bill = c.no_bill;
+  }
   if ("standard_rate" in e) {
     const m = e as unknown as { hsn_code: string | null; standard_rate: unknown; rate_varies: boolean; payment_no_limit: boolean; per_piece: boolean };
     out.per_piece = m.per_piece;
@@ -341,7 +346,7 @@ function present(e: Entry, uses: Uses) {
       ...e,
       usage: total(uses),
       uses,
-      details_missing: (c.is_cash ? (["address", "contact_number"] as const) : CLIENT_NEEDS).filter((k) => !String(c[k] ?? "").trim()),
+      details_missing: (c.is_cash ? (["address", "contact_number"] as const) : CLIENT_NEEDS).filter((k) => !(c.no_bill && k === "gstin") && !String(c[k] ?? "").trim()),
       // No CSM and not a Sai Balaji Digitals company: the admin should assign one.
       needs_csm: !c.csm_user_id && !c.is_house,
     };
@@ -467,6 +472,7 @@ type EntryInput = {
   backup_csm_user_id?: number | null;
   is_house?: boolean;
   is_cash?: boolean;
+  no_bill?: boolean;
   line_po?: boolean;
   backup_finance?: boolean;
   backup_conversion?: boolean;
@@ -492,15 +498,16 @@ async function mediaWithMachines(tx: Db, id: number, d: EntryInput, currentMain?
 }
 
 /**
- * New clients, new locations and the requests for them are saved one after the other, so a double
- * click or two CSMs at once cannot make the same cash customer twice (owner, 2026-12-29).
+ * New clients, new locations and the decisions on requests for them are saved one after the other,
+ * so a double click cannot make the same one twice (owner, 2026-12-29).
  */
 const oneAtATime = (tx: Db) => tx.$executeRaw`SELECT pg_advisory_xact_lock(7229, 1)`;
 
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
   const is_active = d.is_active ?? true;
   if (kind === "CLIENT") {
-    const code = d.code || (await nextClientCodes(tx, 1))[0]!;
+    // A cash customer gets no SBDC number (owner, 2026-12-29).
+    const code = d.is_cash ? null : d.code || (await nextClientCodes(tx, 1))[0]!;
     const owners = await resolveCsmIds(tx, d);
     return tx.client.create({
       data: {
@@ -508,12 +515,14 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
         code,
         is_active,
         ...clientExtras(d),
+        ...(d.no_bill ? { gstin: null } : {}),
         ...owners,
         ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}),
         ...(d.is_house !== undefined ? { is_house: d.is_house } : {}),
         backup_finance: !!owners.backup_csm_user_id && !!d.backup_finance,
         backup_conversion: !!owners.backup_csm_user_id && !!d.backup_conversion,
         ...(d.is_cash !== undefined ? { is_cash: d.is_cash } : {}),
+        no_bill: !d.is_cash && !!d.no_bill,
         ...(d.line_po !== undefined ? { line_po: d.line_po } : {}),
       },
       select: CLIENT_SELECT,
@@ -537,6 +546,13 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
   });
 }
 
+/** Every walk-in is an order on the one shared client (owner, 2026-12-29). */
+const NO_OWN_CASH = `Cash customers are not added as clients. Pick "${SHARED_CASH_NAME}" on the order and type the customer's name, phone and area there.`;
+
+function notShared(...entries: Entry[]) {
+  if (entries.some((e) => "is_cash" in e && isSharedCash(e.name))) throw new HttpError(409, `"${SHARED_CASH_NAME}" is shared by every CSM, so it cannot be changed.`);
+}
+
 /** POST /api/master-library/:kind — add a name. */
 export const createMasterEntry = async (req: Request, res: Response) => {
   try {
@@ -550,9 +566,9 @@ export const createMasterEntry = async (req: Request, res: Response) => {
       d.name = properName(d.name);
       const listed = await loadEntries(tx, kind);
       if (kind === "CLIENT") {
+        if (d.is_cash) throw new HttpError(400, NO_OWN_CASH);
         const problem = newClientProblem(d);
         if (problem) throw new HttpError(400, problem);
-        if (d.is_cash) d.name = cashName(listed, d.name, d);
       }
       assertNameFree(listed, d.name);
       if (kind === "CLIENT") {
@@ -600,10 +616,20 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
 
       let updated: Entry;
       if (kind === "CLIENT") {
-        // A client becoming a cash customer needs its area and phone, and one that has them keeps them.
-        const was = current as unknown as { is_cash: boolean; address: string | null; contact_number: string | null };
-        const becomes = d.is_cash === true && !was.is_cash;
-        if ((d.is_cash ?? was.is_cash) && (becomes || (was.contact_number && d.contact_number === null) || (was.address && d.address === null))) {
+        notShared(current);
+        // A saved cash customer keeps the area and phone it has.
+        const was = current as unknown as { is_cash: boolean; no_bill: boolean; address: string | null; contact_number: string | null; gstin: string | null };
+        if (d.is_cash && !was.is_cash) throw new HttpError(400, NO_OWN_CASH);
+        const cash = d.is_cash ?? was.is_cash;
+        const noBill = !cash && (d.no_bill ?? was.no_bill);
+        const billed = !cash && !noBill;
+        // A client that is, or becomes, Bill has a GSTIN; an older one still without may be edited.
+        const gst = d.gstin !== undefined ? d.gstin : was.gstin;
+        if (billed && !gst && (was.gstin || was.is_cash || was.no_bill)) throw new HttpError(400, "A Bill client needs its GSTIN.");
+        // It takes its SBDC number once it is no longer a cash customer.
+        if (cash) d.code = null;
+        else if (was.is_cash && !d.code) d.code = (await nextClientCodes(tx, 1))[0]!;
+        if (cash && ((was.contact_number && d.contact_number === null) || (was.address && d.address === null))) {
           const now = <K extends "address" | "contact_number">(k: K) => (d[k] !== undefined ? d[k] : was[k]);
           const problem = newClientProblem({ is_cash: true, address: now("address"), contact_number: now("contact_number") });
           if (problem) throw new HttpError(400, problem);
@@ -624,6 +650,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             credit_days: d.credit_days,
             is_house: d.is_house,
             is_cash: d.is_cash,
+            no_bill: noBill,
             line_po: d.line_po,
             backup_finance: d.backup_csm_user_id === null ? false : d.backup_finance ?? (d.backup_csm_user_id !== undefined ? false : undefined),
             backup_conversion: d.backup_csm_user_id === null ? false : d.backup_conversion ?? (d.backup_csm_user_id !== undefined ? false : undefined),
@@ -749,6 +776,7 @@ export const deleteClientEntry = async (req: Request, res: Response) => {
       await tx.$queryRaw`SELECT id FROM "Client" WHERE id = ${id} FOR UPDATE`;
       const [entry] = await loadEntries(tx, "CLIENT", [id]);
       if (!entry) throw new HttpError(404, "Not found. It may have been merged or removed.");
+      notShared(entry);
       const refuse = (why: string) => new HttpError(409, `"${entry.name}" ${why}, so it cannot be deleted.${entry.is_active ? " Archive it instead." : " It stays archived."}`, { in_use: true });
       const uses = await clientUses(tx, id, entry.name);
       if (uses.length) throw refuse(`is used on ${uses.join(", ")}`);
@@ -761,7 +789,7 @@ export const deleteClientEntry = async (req: Request, res: Response) => {
       const c = entry as unknown as Record<string, unknown>;
       await audit(tx, user, "CLIENT", id, "DELETE", {
         ...snapshot(entry),
-        ...Object.fromEntries([...CLIENT_EXTRA, "is_cash" as const].map((k) => [k, (c[k] ?? null) as string | boolean | null])),
+        ...Object.fromEntries([...CLIENT_EXTRA, "is_cash" as const, "no_bill" as const].map((k) => [k, (c[k] ?? null) as string | boolean | null])),
         rate_cards: rates.map((r) => ({ media: r.media.name, rate: String(r.rate), from: r.effective_from.toISOString().slice(0, 10), status: r.status })),
       }, null);
       return { deleted: entry.name, rate_cards: rates.length };
@@ -916,6 +944,7 @@ export const mergeEntries = async (req: Request, res: Response) => {
         throw new HttpError(409, "Some of these names were changed or merged already. Reload and try again.");
       }
       gone.forEach(keepsTransport);
+      if (kind === "CLIENT") notShared(...found);
 
       // The kept spelling's own case variants on orders are tidied up as well.
       const from = [...new Set([keep, ...gone].map((e) => lowerKey(e.name)))];
@@ -934,7 +963,7 @@ export const mergeEntries = async (req: Request, res: Response) => {
         await tx.clientTicket.updateMany(theirs);
         await tx.client.deleteMany({ where: { id: { in: mergeIds } } });
         // A code on a merged spelling is not lost when the kept one has none.
-        const code = keep.code ? null : gone.find((g) => g.code)?.code;
+        const code = keep.code || (keep as unknown as { is_cash: boolean }).is_cash ? null : gone.find((g) => g.code)?.code;
         if (code) await tx.client.update({ where: { id: keep.id }, data: { code } });
       } else if (kind === "MEDIA") {
         await tx.media.deleteMany({ where: { id: { in: mergeIds } } });
@@ -994,6 +1023,7 @@ export const masterExport = async (req: Request, res: Response) => {
   try {
     const [clients, media, locations] = await Promise.all([
       prisma.client.findMany({
+        where: { is_cash: false },
         select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
       prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, per_piece: true, defaultMachine: { select: { name: true } }, machines: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } } } }),
@@ -1119,6 +1149,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
           });
         }
         for (const u of p.updates) {
+          if (kind === "CLIENT" && isSharedCash(u.name)) continue;
           if (kind === "CLIENT") await tx.client.update({ where: { id: u.id }, data: { code: u.data.code, is_active: u.data.is_active, ...clientExtras(u.data) } });
           else if (kind === "MEDIA") {
             await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, ...mediaColumns(u.data) } });
@@ -1128,7 +1159,8 @@ export const applyMasterImport = async (req: Request, res: Response) => {
         }
         if (kind === "MEDIA") await retireVaryingRates(tx, p.updates.filter((u) => u.data.rate_varies).map((u) => u.id), user.id);
         // Client sheet: link each client's CSM name to a CSM user (D8).
-        if (kind === "CLIENT") csmLink = await linkCsmNames(tx, { name: { in: [...p.adds.map((a) => a.name), ...p.updates.map((u) => u.name)] } });
+        if (kind === "CLIENT") await tx.client.updateMany({ where: { is_cash: true, code: { not: null } }, data: { code: null } });
+        if (kind === "CLIENT") csmLink = await linkCsmNames(tx, { NOT: { name: { equals: SHARED_CASH_NAME, mode: "insensitive" } }, name: { in: [...p.adds.map((a) => a.name), ...p.updates.map((u) => u.name)] } });
         await audit(tx, user, kind, 0, "IMPORT", null, {
           added: p.adds.slice(0, 200).map((a) => a.name),
           updated: p.updates.slice(0, 200).map((u) => ({ name: u.name, change: u.detail })),
@@ -1165,67 +1197,7 @@ function cashName(listed: { name: string }[], name: string, d: { address?: strin
   return found.name;
 }
 
-interface CashAsk {
-  name: string;
-  address: string;
-  contact_number: string;
-  note?: string | null;
-}
-type CashAnswer =
-  | { created: boolean; entry: Entry }
-  | { created: boolean; waiting: Prisma.MasterNameRequestGetPayload<{ include: typeof requestInclude }>; area_request: { id: number; name: string; is_new: boolean } };
-
 const detailsOf = (r: { details: Prisma.JsonValue }) => (r.details ?? {}) as { address?: string; contact_number?: string; is_cash?: boolean };
-
-/**
- * A CSM's cash customer needs no approval (owner, 2026-12-29). With its area in the list it is made at
- * once and belongs to the CSM. With a new area, the area goes to the admin and the customer waits for
- * it. Sending the same one again gives the same answer. Null when only the admin can decide: the
- * customer is archived and not this CSM's.
- */
-async function cashCustomerNow(tx: Db, user: { id: number; name: string; username: string }, ask: CashAsk): Promise<CashAnswer | null> {
-  await oneAtATime(tx);
-  const listed = await loadEntries(tx, "CLIENT");
-  const pending = await tx.masterNameRequest.findMany({ where: { kind: "CLIENT", status: "PENDING" }, include: requestInclude });
-  // Someone else's request counts too: two "Ravi Traders" may both be waiting.
-  const name = cashName([...(listed as { name: string }[]), ...pending.map((p) => ({ name: p.name, contact_number: detailsOf(p).contact_number }))], ask.name, ask);
-  const match = matchOf(listed, name) as (Entry & { is_cash: boolean; csm_user_id: number | null }) | undefined;
-  if (match) {
-    const mine = match.is_cash && match.csm_user_id === user.id;
-    if (match.is_active) {
-      if (mine) return { created: false, entry: match };
-      throw new HttpError(409, `"${match.name}" is already in the list. Pick that one.`, { existing: match.name, can_compare: true });
-    }
-    if (!mine) return null;
-    const entry = await restore(tx, "CLIENT", match.id);
-    await audit(tx, user, "CLIENT", match.id, "UPDATE", { is_active: false }, { is_active: true, via: "cash customer" });
-    return { created: false, entry };
-  }
-
-  const areas = await loadEntries(tx, "LOCATION");
-  const area = matchOf(areas.filter((a) => a.is_active), ask.address);
-  const asked = pending.find((p) => nameKey(p.name) === nameKey(name));
-  const waitsFor = asked?.waits_for_id ? await tx.masterNameRequest.findUnique({ where: { id: asked.waits_for_id } }) : null;
-  if (asked) {
-    if (waitsFor && asked.requested_by === user.id) return { created: false, waiting: asked, area_request: { id: waitsFor.id, name: waitsFor.name, is_new: false } };
-    throw new HttpError(409, `"${asked.name}" has already been asked for. The admin will add it soon.`, { existing_request: asked });
-  }
-  if (area) return { created: true, entry: await newCashCustomer(tx, user, { name, area: area.name, phone: ask.contact_number, csm_id: user.id }) };
-
-  const areaName = properName(ask.address);
-  if (areaName.length > 100) throw new HttpError(400, "An area name can be up to 100 letters.");
-  const same = (await tx.masterNameRequest.findMany({ where: { kind: "LOCATION", status: "PENDING" } })).find((p) => nameKey(p.name) === nameKey(areaName));
-  const area_request =
-    same ?? (await tx.masterNameRequest.create({ data: { kind: "LOCATION", name: areaName, note: `For the cash customer "${name}".`, requested_by: user.id } }));
-  const waiting = await tx.masterNameRequest.create({
-    data: {
-      kind: "CLIENT", name, note: ask.note ?? null, requested_by: user.id, waits_for_id: area_request.id,
-      details: { is_cash: true, address: area_request.name, contact_number: ask.contact_number },
-    },
-    include: requestInclude,
-  });
-  return { created: true, waiting, area_request: { id: area_request.id, name: area_request.name, is_new: !same } };
-}
 
 async function newCashCustomer(tx: Db, user: { id: number; username: string }, c: { name: string; area: string; phone: string; csm_id?: number }, more: Prisma.InputJsonObject = {}) {
   const entry = await createEntry(tx, "CLIENT", { name: c.name, is_cash: true, address: c.area, contact_number: c.phone, ...(c.csm_id ? { csm_user_id: c.csm_id } : {}) });
@@ -1275,12 +1247,14 @@ export const createNameRequest = async (req: Request, res: Response) => {
     const parsed = nameRequestSchema.safeParse(req.body);
     if (!parsed.success) return badInput(res, parsed.error);
     const { kind, note } = parsed.data;
-    let name = properName(parsed.data.name);
+    const name = properName(parsed.data.name);
     if (kind === "LOCATION" && name.length > 100) return res.status(400).json({ message: "A location name can be up to 100 letters." });
     const user = req.user!;
     const details = requestDetailsSchema.safeParse(parsed.data.details ?? {});
     if (!details.success) return badInput(res, details.error);
     if (kind === "CLIENT") {
+      if (details.data.is_cash) return res.status(400).json({ message: NO_OWN_CASH });
+      if (details.data.no_bill) details.data.gstin = null;
       const problem = newClientProblem(details.data);
       if (problem) return res.status(400).json({ message: problem });
     }
@@ -1289,29 +1263,8 @@ export const createNameRequest = async (req: Request, res: Response) => {
       if (problem) return res.status(400).json({ message: problem });
     }
 
-    if (kind === "CLIENT" && details.data.is_cash && user.role === "CSM" && !parsed.data.compare) {
-      const phone = indianMobile(details.data.contact_number);
-      if (!phone) return res.status(400).json({ message: "Type a 10-digit Indian mobile number." });
-      const answer = await withAudit(user.id, (tx) => cashCustomerNow(tx, user, { name, address: details.data.address!, contact_number: phone, note }));
-      if (answer && "entry" in answer) {
-        await refreshDrafts();
-        return res.status(answer.created ? 201 : 200).json({ client: { id: answer.entry.id, name: answer.entry.name }, created: answer.created });
-      }
-      if (answer) {
-        const area = answer.area_request;
-        if (area.is_new) await notifyNameRequested({ id: area.id, kind: "LOCATION", name: area.name, by: user.name, by_id: user.id, details: {}, note: `The cash customer "${answer.waiting.name}" waits for it.` }).catch((e) => console.error("Name request notification failed:", e));
-        await refreshDrafts();
-        return res.status(answer.created ? 201 : 200).json({ request: answer.waiting, waits_for: area.name });
-      }
-    }
-
     const listed = await loadEntries(prisma, kind);
     const pending = await prisma.masterNameRequest.findMany({ where: { kind, status: "PENDING" }, include: requestInclude });
-    if (kind === "CLIENT" && details.data.is_cash && !parsed.data.compare) {
-      // Someone else's request counts too: two "Ravi Traders" may both be waiting.
-      const waiting = pending.map((p) => ({ name: p.name, contact_number: (p.details as { contact_number?: string } | null)?.contact_number }));
-      name = cashName([...(listed as { name: string }[]), ...waiting], name, details.data);
-    }
     const match = matchOf(listed, name);
     // An archived name may be asked for: approving it brings it back.
     // A client that is there may still be sent with new details, for the admin to compare (2026-12-28).
@@ -1407,7 +1360,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
       const asked = requestDetailsSchema.safeParse(request.details ?? {});
       const base: Partial<z.infer<typeof requestDetailsSchema>> = asked.success ? asked.data : {};
       const pick = <K extends keyof typeof d>(k: K) => (d[k] !== undefined ? d[k] : (base as Record<string, unknown>)[k as string]);
-      const cash = kind === "CLIENT" && pick("is_cash") === true;
+      // Only a cash customer asked for before they all shared one client.
+      const cash = kind === "CLIENT" && base.is_cash === true && d.is_cash !== false;
       if (cash && !same) {
         const about = { is_cash: true, address: pick("address") as string | null, contact_number: pick("contact_number") as string | null };
         const problem = newClientProblem(about);
@@ -1433,6 +1387,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
             contact_person: pick("contact_person") as string | null,
             contact_number: pick("contact_number") as string | null,
             email: pick("email") as string | null,
+            no_bill: pick("no_bill") === true,
           });
           if (problem) throw new HttpError(400, problem);
         }
@@ -1454,6 +1409,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           name,
           code: d.code,
           ...(cash ? { is_cash: true } : {}),
+          no_bill: pick("no_bill") === true,
           ...(asker ? { csm_user_id: asker } : {}),
           locality: pick("locality") as Locality | undefined,
           district: pick("district") as string | null | undefined,

@@ -7,7 +7,8 @@ import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigu
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
 import { billingFigures, billTotal, authorisedRoom, systemBills } from "../utils/order-billing";
-import { unbilledCashOrders } from "../utils/cash-customer";
+import { creditDaysOf } from "../utils/cash-bill";
+import { notBilledNames, unbilledCashOrders } from "../utils/cash-customer";
 import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
@@ -575,7 +576,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     };
     const monthStart = istMonthStart(now);
     const lastMonthStart = istMonthStart(new Date(monthStart.getTime() - 86_400_000));
-    const [installed, billedOpen, overdue, today, cashClients, extras, thisMonth, lastMonth, unpaid, credit] = await Promise.all([
+    const [installed, billedOpen, overdue, today, notBilled, extras, thisMonth, lastMonth, unpaid, credit] = await Promise.all([
       // Anything installed and nothing billed: a part-installed order may be billed by amount.
       prisma.order.findMany({
         where: { ...baseWhere, status: { notIn: ["Completed", "PaymentReceived"] }, invoices: { none: {} }, OR: [{ stores: { some: { installed_at: { not: null } } } }, { items: { some: { installed_at: { not: null } } } }, { advance_limit: { gt: 0 } }] },
@@ -584,14 +585,13 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       prisma.order.findMany({ where: { ...baseWhere, status: { in: ["Installed", "Pending", "BillingCompleted"] }, invoices: { some: {} } }, include }),
       overdueBills(now).then((bills) => overdueInFy(bills, req.fy)),
       todaysCollections(now),
-      prisma.client.findMany({ where: { is_cash: true }, select: { name: true } }),
+      notBilledNames(),
       accountsExtras(now, req.fy),
       collectedBetween(monthStart, new Date(now.getTime() + 86_400_000)),
       collectedBetween(lastMonthStart, monthStart),
-      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, tax_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, order: { select: { client_name: true } } } }),
+      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, tax_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, invoice_no: true, order: { select: { client_name: true } } } }),
       prisma.client.findMany({ select: { name: true, credit_days: true } }),
     ]);
-    const cash = new Set(cashClients.map((c) => c.name.toLowerCase()));
 
     const row = (o: (typeof installed)[number]) => {
       const f = billingFigures(o);
@@ -618,7 +618,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const ready = installed
       .filter(
         (o) =>
-          !systemBills(o, cash.has(o.client_name.toLowerCase())) &&
+          !systemBills(o, notBilled.has(o.client_name.toLowerCase())) &&
           authorisedRoom(o) >= 0.005,
       )
       .map((o) => {
@@ -649,11 +649,11 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     for (const i of unpaid) {
       const due = billTotal(i) - Number(i.amount_received ?? 0);
       if (due < 0.005) continue;
-      const days = i.is_cash ? 0 : (creditOf.get(i.order.client_name.toLowerCase()) ?? 30);
+      const days = creditDaysOf(i, creditOf.get(i.order.client_name.toLowerCase()));
       const late = Math.floor((now.getTime() + IST_OFFSET_MS) / 86_400_000) - Math.floor(((i.billing_date ?? i.created_at).getTime() + IST_OFFSET_MS) / 86_400_000) - days;
       ageing[late <= 0 ? "not_due" : late <= 30 ? "d30" : late <= 60 ? "d60" : "over60"] += due;
     }
-    // A cash customer's order is owed from the day it is made, as Receivables counts it (2026-12-28).
+    // A cash or No Bill order is owed from the day it is made, as Receivables counts it.
     for (const o of await unbilledCashOrders()) ageing.not_due += o.figures.short;
     for (const k of Object.keys(ageing) as (keyof typeof ageing)[]) ageing[k] = Math.round(ageing[k] * 100) / 100;
 

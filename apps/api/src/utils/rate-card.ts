@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { recomputeOrderStatus } from "./order-derive";
 import { byStandard, noticeCardWaiting, rateGate, waitingCount } from "./rate-card-approval";
+import { isSharedCash } from "./cash-customer";
 import { clientsOpenTo } from "./client-owner";
 import { lineMoney } from "./line-money";
 
@@ -154,7 +155,8 @@ export async function fileRateCards(
       },
     },
   });
-  if (!order || order.is_lump_sum || order.items.length === 0) return none;
+  // The shared cash client stands for many people, so a rate typed for one is no rate for the next.
+  if (!order || order.is_lump_sum || order.items.length === 0 || isSharedCash(order.client_name)) return none;
   const client = await prisma.client.findFirst({
     where: { name: { equals: order.client_name, mode: "insensitive" }, is_active: true },
     select: { id: true, name: true },

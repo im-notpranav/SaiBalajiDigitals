@@ -239,8 +239,10 @@ export interface Order {
   design_path?: string | null;
   design_set_at?: string | null;
   designSetter?: { id: number; name: string } | null;
+  /** Who a shared "Cash Customer" order is for: shown in place of the client's name. Null for any other. */
+  cash_name?: string | null;
   /** Detail reads by office staff: a cash customer's phone and area. Null for any other client. */
-  cash_contact?: { phone: string | null; area: string | null } | null;
+  cash_contact?: { name: string | null; phone: string | null; area: string | null } | null;
 }
 
 export interface ProductionOrder {
@@ -325,6 +327,8 @@ export interface CreateOrderInput {
   /** Up and down kilometres and their rate, when a store is Out of Base City (2026-12-29). */
   transport?: { km: number; rate: number } | null;
   client_name: string;
+  /** Who the order is for, when its client is the shared "Cash Customer" (2026-12-29). */
+  cash_customer?: { name: string; phone: string; area: string } | null;
   /** The lead this order comes from: it is converted when the order is made (2026-12-27). */
   lead_id?: number | null;
   /** The client's request this order is opened for (2026-12-27). */

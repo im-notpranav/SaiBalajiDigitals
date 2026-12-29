@@ -4,6 +4,7 @@
  * CSM still finds it in the list. Never while an order is open or a bill unpaid.
  */
 import { openWorkOf } from "../controllers/clients.controller";
+import { SHARED_CASH_NAME } from "../utils/cash-customer";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser } from "./notifications.service";
 import { refreshDrafts } from "./upload-drafts";
@@ -24,7 +25,11 @@ const monthsBefore = (now: Date, months: number) => {
 export async function archiveIdleCashCustomers(now = new Date()): Promise<string[]> {
   const cutoff = monthsBefore(now, IDLE_MONTHS);
   // A client edited or restored since then counts as in use.
-  const idle = { is_cash: true, is_active: true, created_at: { lt: cutoff }, updated_at: { lt: cutoff } };
+  const idle = {
+    is_cash: true, is_active: true, created_at: { lt: cutoff }, updated_at: { lt: cutoff },
+    // The shared client is always in use.
+    NOT: { name: { equals: SHARED_CASH_NAME, mode: "insensitive" as const } },
+  };
   const candidates = await prisma.client.findMany({ where: idle, select: { id: true } });
   const done: { name: string; csm: number | null }[] = [];
   for (const { id } of candidates) {

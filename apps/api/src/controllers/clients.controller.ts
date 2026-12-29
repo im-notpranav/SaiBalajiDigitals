@@ -5,7 +5,7 @@ import { clientsShownTo, ownersOf } from "../utils/client-owner";
 import { notifyRole } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
 import { linePoClients } from "../utils/line-po";
-import { cashContactOf, SHARED_CASH_NAMES } from "../utils/cash-customer";
+import { SHARED_CASH_NAME } from "../utils/cash-customer";
 import { shortNameMap } from "../utils/client-short-names";
 
 /** How many names a pick-list shows at a time. Typing narrows it. */
@@ -29,8 +29,8 @@ export const searchClients = async (req: Request, res: Response) => {
         AND: [
           ...(q ? [{ OR: [{ name: has }, { short_name: has }, { code: has }] }] : []),
           user.role === "CSM" ? clientsShownTo(user.id, req.query.standard === "1") : { is_active: true },
-          // A new order takes a cash customer by name, not the client they all used to share.
-          ...(req.query.standard === "1" ? SHARED_CASH_NAMES.map((name) => ({ NOT: { name: { equals: name, mode: "insensitive" as const } } })) : []),
+          // A new cash order is for the one client every CSM shares; those saved one by one are the admin's list.
+          ...(req.query.standard === "1" ? [{ OR: [{ is_cash: false }, { name: { equals: SHARED_CASH_NAME, mode: "insensitive" as const } }] }] : []),
         ],
       },
       select: { name: true, short_name: true, is_active: true },
@@ -52,7 +52,7 @@ export const searchClients = async (req: Request, res: Response) => {
 export const myClients = async (req: Request, res: Response) => {
   try {
     const clients = await prisma.client.findMany({
-      where: { csm_user_id: req.user!.id },
+      where: { csm_user_id: req.user!.id, is_cash: false },
       select: { id: true, code: true, name: true, short_name: true, contact_person: true, contact_number: true, is_active: true },
       orderBy: { name: "asc" },
     });
@@ -142,7 +142,8 @@ export const clientOwners = async (req: Request, res: Response) => {
     if (!name) return res.status(400).json({ message: "Pick a client." });
     const owners = await ownersOf(prisma, name);
     if (!owners) return res.status(404).json({ message: "That client is not in the Master Library." });
-    return res.status(200).json({ ...owners, cash_area: (await cashContactOf(owners.name))?.area ?? null });
+    const cash = await prisma.client.findFirst({ where: { is_cash: true, name: { equals: owners.name, mode: "insensitive" } }, select: { address: true } });
+    return res.status(200).json({ ...owners, cash_area: cash?.address ?? null });
   } catch (error) {
     console.error("Error reading client owners:", error);
     return res.status(500).json({ message: "Internal server error" });

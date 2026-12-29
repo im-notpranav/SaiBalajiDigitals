@@ -38,7 +38,7 @@ import { ReassignDialog } from "./ReassignDialog";
 import { MediaUsageDialog } from "./MediaUsage";
 import { MissingRates } from "./MissingRates";
 import { usageText } from "./names";
-import { ArchivedBadge, FilterPill, LocalityBadge, ReviewBadge, SearchBox, SkeletonRows } from "./shared";
+import { ArchivedBadge, FilterPill, LocalityBadge, NoBillBadge, ReviewBadge, SearchBox, SkeletonRows } from "./shared";
 import { useAuth } from "@/lib/auth-store";
 import { fetchMachines } from "@/api/machines";
 import { isNamedCsm } from "@/lib/client-owner";
@@ -105,6 +105,8 @@ export function MasterListTab({ kind, missing, onMissing }: {
   const [reviewOnly, setReviewOnly] = useState(false);
   const [sort, setSort] = useState<SortKey>("az");
   const [csmFilter, setCsmFilter] = useState("all");
+  /** Clients: Bill, or No Bill, whose orders go straight to Payments (owner, 2026-12-29). */
+  const [billFilter, setBillFilter] = useState("all");
   const [machineFilter, setMachineFilter] = useState("all");
   const [rateFilter, setRateFilter] = useState("all");
   const [onHoldOnly, setOnHoldOnly] = useState(false);
@@ -116,9 +118,9 @@ export function MasterListTab({ kind, missing, onMissing }: {
   const [noShortOnly, setNoShortOnly] = useState(false);
   const [addedFrom, setAddedFrom] = useState("");
   const [addedTo, setAddedTo] = useState("");
-  const moreFilters = sort !== "az" || csmFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || noShortOnly || !!addedFrom || !!addedTo;
+  const moreFilters = sort !== "az" || csmFilter !== "all" || billFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || noShortOnly || !!addedFrom || !!addedTo;
   const clearFilters = () => {
-    setSort("az"); setCsmFilter("all"); setMachineFilter("all"); setRateFilter("all");
+    setSort("az"); setCsmFilter("all"); setBillFilter("all"); setMachineFilter("all"); setRateFilter("all");
     setOnHoldOnly(false); setNoContactOnly(false); setMissingOnly(false); setNeedsCsmOnly(false); setNoCodeOnly(false); setNoShortOnly(false); setAddedFrom(""); setAddedTo("");
   };
   const [editing, setEditing] = useState<MasterEntry | null>(null);
@@ -143,13 +145,14 @@ export function MasterListTab({ kind, missing, onMissing }: {
   // Long lists draw in pages, so typing in the search box stays quick on a phone.
   const [limit, setLimit] = useState(PAGE);
   const [filterKey, setFilterKey] = useState("");
-  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${missingOnly}|${needsCsmOnly}|${noCodeOnly}|${noShortOnly}|${addedFrom}|${addedTo}`;
+  const key = `${search}|${show}|${reviewOnly}|${sort}|${csmFilter}|${billFilter}|${machineFilter}|${rateFilter}|${onHoldOnly}|${noContactOnly}|${missingOnly}|${needsCsmOnly}|${noCodeOnly}|${noShortOnly}|${addedFrom}|${addedTo}`;
   if (key !== filterKey) {
     setFilterKey(key);
     setLimit(PAGE);
   }
 
-  const all = useMemo(() => data?.entries ?? [], [data]);
+  // Cash customers are in a list of their own (owner, 2026-12-29).
+  const all = useMemo(() => (data?.entries ?? []).filter((e) => !e.is_cash), [data]);
   const counts = useMemo(
     () => ({
       active: all.filter((e) => e.is_active).length,
@@ -182,6 +185,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
           (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)) &&
           // The client's CSM: owner or backup; "open" means no owner at all.
           (csmFilter === "all" || (csmFilter === "open" ? !e.csm_user_id : e.csm_user_id === Number(csmFilter) || e.backup_csm_user_id === Number(csmFilter))) &&
+          (billFilter === "all" || !!e.no_bill === (billFilter === "no")) &&
           (!onHoldOnly || !!e.on_hold) &&
           (!noContactOnly || (!e.contact_person && !e.contact_number && !e.email)) &&
           (!missingOnly || (e.details_missing?.length ?? 0) > 0) &&
@@ -195,7 +199,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
       ).sort((a, b) =>
         sort === "za" ? b.name.localeCompare(a.name) : sort === "new" ? addedTime(b) - addedTime(a) : sort === "old" ? addedTime(a) - addedTime(b) : a.name.localeCompare(b.name),
       ),
-    [all, show, reviewOnly, search, csmFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, noShortOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
+    [all, show, reviewOnly, search, csmFilter, billFilter, onHoldOnly, noContactOnly, missingOnly, needsCsmOnly, noCodeOnly, noShortOnly, machineFilter, rateFilter, addedFrom, addedTo, sort],
   );
   const t = useTableTools(listed, {
     Name: (e) => e.name,
@@ -326,6 +330,14 @@ export function MasterListTab({ kind, missing, onMissing }: {
             options={[{ value: "all", label: "Every CSM" }, { value: "open", label: "Open to all CSMs" }, ...csmChoices]}
           />
         )}
+        {isClient && (
+          <LibrarySelect
+            label="Billing"
+            value={billFilter}
+            onChange={setBillFilter}
+            options={[{ value: "all", label: "Bill and No Bill" }, { value: "yes", label: "Bill" }, { value: "no", label: "No Bill" }]}
+          />
+        )}
         {isMedia && (
           <LibrarySelect
             label="Machine"
@@ -418,6 +430,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
                       <span className="font-medium text-foreground">{e.name}</span>
                       {isLocation && e.needs_confirmation && e.is_active && <ReviewBadge />}
                       {!e.is_active && <ArchivedBadge />}
+                      {isClient && e.no_bill && <NoBillBadge />}
                       {isClient && e.is_active && e.on_hold && (
                         <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning" title="New orders are stopped: an open order or an unpaid bill is past its limit.">
                           On hold
@@ -585,7 +598,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
         kind={kind}
         open={adding || !!editing}
         entry={editing}
-        entries={all}
+        entries={data?.entries ?? all}
         onClose={() => { setAdding(false); setEditing(null); }}
       />
     </>

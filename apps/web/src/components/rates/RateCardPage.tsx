@@ -833,7 +833,7 @@ function UploadDialog({
                   "A row with no client could belong to any card, so nothing can be submitted until it is right."
                 ) : (
                   <>
-                    <strong>{result.blocked_clients.map(short).join(", ")}</strong> cannot be submitted until {result.wrong_rows === 1 ? "this row is" : "these rows are"} right.
+                    <strong>{result.blocked_clients.map((c) => short(c)).join(", ")}</strong> cannot be submitted until {result.wrong_rows === 1 ? "this row is" : "these rows are"} right.
                     {result.clients.length + result.held.length > 0 && " The other clients below can."}
                   </>
                 )

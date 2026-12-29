@@ -52,7 +52,7 @@ export function newLocationProblem(d: { locality?: string | null; district?: str
 
 /**
  * What a new client must carry (2026-12-14): full name, short name, address, GSTIN, contact
- * person, phone and email. Older clients from the sheet may lack them; this runs on create only.
+ * person, phone and email. A No Bill client has no GSTIN (owner, 2026-12-29). Older clients from the sheet may lack them; this runs on create only.
  * Returns the first problem in words, or null.
  */
 export function newClientProblem(d: {
@@ -63,6 +63,7 @@ export function newClientProblem(d: {
   contact_number?: string | null;
   email?: string | null;
   is_cash?: boolean;
+  no_bill?: boolean;
 }): string | null {
   // A cash customer needs only its name, area (kept as the address) and phone (owner, 2026-12-28).
   if (d.is_cash) {
@@ -74,7 +75,7 @@ export function newClientProblem(d: {
   const need: [keyof typeof d, string][] = [
     ["short_name", "short name"],
     ["address", "address"],
-    ["gstin", "GSTIN"],
+    ...(d.no_bill ? [] : ([["gstin", "GSTIN"]] as [keyof typeof d, string][])),
     ["contact_person", "contact person's name"],
     ["contact_number", "phone number"],
     ["email", "email"],
@@ -126,6 +127,8 @@ export const clientEntrySchema = z.object({
   is_house: z.boolean().optional(),
   /** A cash customer: billed on the CASH series by itself once installed (2026-12-20). */
   is_cash: z.boolean().optional(),
+  /** No Bill: no GSTIN, and its orders go straight to Payments (2026-12-29). */
+  no_bill: z.boolean().optional(),
   /** Its orders take a PO on each line item (2026-12-26). */
   line_po: z.boolean().optional(),
   backup_finance: z.boolean().optional(),
@@ -185,6 +188,7 @@ export const nameRequestSchema = z.object({
 export const requestDetailsSchema = z.object({
   ...clientDetails,
   is_cash: z.boolean().optional(),
+  no_bill: z.boolean().optional(),
   machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
@@ -208,6 +212,7 @@ export const approveRequestSchema = z.object({
   state: opt(60),
   ...clientDetails,
   is_cash: z.boolean().optional(),
+  no_bill: z.boolean().optional(),
   machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),

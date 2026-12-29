@@ -128,6 +128,8 @@ export async function fetchToBill() {
 
 /** A cash customer's phone and area (owner, 2026-12-28). */
 export interface CashContact {
+  /** Who the order is for, when its client is the shared "Cash Customer". */
+  name: string | null;
   phone: string | null;
   area: string | null;
 }
@@ -140,6 +142,8 @@ export interface BillRow {
   invoice_id: number | null;
   invoice_no: string | null;
   is_cash: boolean;
+  /** A No Bill client's order: entered by the system, never sent for billing. */
+  no_bill: boolean;
   cash_contact: CashContact | null;
   /** A rate on the order is not approved yet, so the amount may change. */
   rate_waiting: boolean;

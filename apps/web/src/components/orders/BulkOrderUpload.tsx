@@ -299,7 +299,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
               "A row with no client name could belong to any order, so no order can be submitted until it is right."
             ) : (
               <>
-                <strong>{preview.blocked_clients.map(short).join(", ")}</strong> cannot be submitted until {preview.wrong_rows === 1 ? "this row is" : "these rows are"} right.
+                <strong>{preview.blocked_clients.map((c) => short(c)).join(", ")}</strong> cannot be submitted until {preview.wrong_rows === 1 ? "this row is" : "these rows are"} right.
                 {everyOrder.length > 0 && " The other clients below can."}
               </>
             )

@@ -8,7 +8,8 @@ import { authorisedRoom, billingFigures, billTotal, installedValue, stampBilling
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
-import { cashContacts, unbilledCashOrders, type CashContact } from "../utils/cash-customer";
+import { creditDaysOf, isNoBill } from "../utils/cash-bill";
+import { cashContactsFor, notBilledNames, unbilledCashOrders, type CashContact } from "../utils/cash-customer";
 import { serializeDecimals } from "../utils/serialize";
 import { notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
@@ -460,16 +461,14 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
   });
-  const cash = new Set(
-    (await prisma.client.findMany({ where: { is_cash: true }, select: { name: true } })).map((c) => c.name.toLowerCase()),
-  );
+  const notBilled = await notBilledNames();
   const rows: ToBillRow[] = [];
   for (const o of orders) {
-    // A cash customer's order is billed by the system once every store is installed, so it waits
+    // A cash or No Bill order is billed by the system once every store is installed, so it waits
     // till then. One fully installed with no bill (installed before cash bills existed, or of no
     // value then) is listed, so the accountant can still bill it.
     const advance = Number(o.advance_limit);
-    if (systemBills(o, cash.has(o.client_name.toLowerCase()))) continue;
+    if (systemBills(o, notBilled.has(o.client_name.toLowerCase()))) continue;
     const review = !!o.cash_review_at && !o.cash_reviewed_by;
     const f = billingFigures(o);
     const can = authorisedRoom(o);
@@ -528,7 +527,9 @@ export interface BillRow {
   invoice_id: number | null;
   invoice_no: string | null;
   is_cash: boolean;
-  /** A cash customer's phone and area. */
+  /** A No Bill client's: no tax invoice, numbered by the system on the NB series. */
+  no_bill: boolean;
+  /** Who the cash order is for, with the phone and area. */
   cash_contact: CashContact | null;
   /** A rate on the order is not approved yet, so its amount may change. */
   rate_waiting: boolean;
@@ -582,17 +583,19 @@ export const getBills = async (req: Request, res: Response) => {
     const creditOf = new Map(clients.map((c) => [c.name.toLowerCase(), c.credit_days]));
     const today = istDay(now);
     const fy = req.fy;
-    const contacts = await cashContacts();
+    const unbilled = await unbilledCashOrders();
+    const contacts = await cashContactsFor([...unbilled, ...invoices.map((i) => i.order)]);
     const all: BillRow[] = [];
-    for (const o of await unbilledCashOrders()) {
+    for (const o of unbilled) {
       const { value, received, short } = o.figures;
       const state: BillState = short < 0.005 ? "paid" : received > 0 ? "part_paid" : "unpaid";
       if (fy && !inFy(o.date.toISOString(), fy) && !(fy.current && state !== "paid")) continue;
       all.push({
         invoice_id: null,
         invoice_no: null,
-        is_cash: true,
-        cash_contact: contacts.get(o.client_name.toLowerCase()) ?? null,
+        is_cash: !o.no_bill,
+        no_bill: o.no_bill,
+        cash_contact: contacts.get(o.id) ?? null,
         rate_waiting: o.rate_waiting,
         order_date: o.date.toISOString(),
         order_id: o.id,
@@ -620,14 +623,15 @@ export const getBills = async (req: Request, res: Response) => {
       const billedOn = i.billing_date ?? i.created_at;
       const inPicked = !fy || inFy(billedOn.toISOString(), fy) || (fy.current && (state === "unpaid" || state === "part_paid"));
       if (!inPicked) continue;
-      const credit = i.is_cash ? 0 : (creditOf.get(i.order.client_name.toLowerCase()) ?? 30);
+      const credit = creditDaysOf(i, creditOf.get(i.order.client_name.toLowerCase()));
       const dueDay = istDay(billedOn) + credit;
       const open = state === "unpaid" || state === "part_paid";
       all.push({
         invoice_id: i.id,
         invoice_no: i.invoice_no,
-        is_cash: i.is_cash,
-        cash_contact: contacts.get(i.order.client_name.toLowerCase()) ?? null,
+        is_cash: i.is_cash && !isNoBill(i),
+        no_bill: isNoBill(i),
+        cash_contact: contacts.get(i.order.id) ?? null,
         rate_waiting: false,
         order_date: i.order.date.toISOString(),
         order_id: i.order.id,

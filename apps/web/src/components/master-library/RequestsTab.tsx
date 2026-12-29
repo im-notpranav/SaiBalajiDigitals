@@ -28,7 +28,7 @@ import {
 import { entriesQuery } from "./MasterListTab";
 import { cashNameOf, clashOf, cleanName, lowerKey } from "./names";
 import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, mediaRates, type Details } from "./DetailFields";
-import { FilterPill } from "./shared";
+import { FilterPill, NoBillBadge } from "./shared";
 import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
@@ -105,6 +105,7 @@ export function RequestsTab() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>
                   {r.details?.is_cash === true && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Cash customer</Badge>}
+                  {r.details?.no_bill === true && <NoBillBadge />}
                   <span className="font-semibold">{r.name}</span>
                   {r.status === "PENDING" && r.same_as_id && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Already a client: compare</Badge>}
                   {r.status === "APPROVED" && (
@@ -348,7 +349,7 @@ export function ApproveDialog({
               </p>
             )}
           </div>
-          {kind === "CLIENT" && !existing && (
+          {kind === "CLIENT" && !existing && !details.is_cash && (
             <div className="grid gap-2">
               <Label htmlFor="rq-code">Code <span className="font-normal text-muted-foreground">(optional)</span></Label>
               <Input id="rq-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={30} className="font-mono uppercase" placeholder="Blank gives the next SBDC number" />

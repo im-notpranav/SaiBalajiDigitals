@@ -5,9 +5,13 @@ import { ratesWaiting } from "./order-totals";
 import { prisma } from "./prisma";
 
 /**
- * Cash customers (owner, 2026-12-28). A cash customer carries only a company name, an area (kept in
- * `address`) and a phone. Its orders wait in Payments from the day they are made: money taken before
- * the installation is an advance, which the cash bill picks up when it is raised (utils/cash-bill.ts).
+ * Cash customers and No Bill clients: their orders wait in Payments from the day they are made. Money
+ * taken before the installation is an advance, which the bill the system raises then picks up
+ * (utils/cash-bill.ts).
+ *
+ * Every CSM shares one client, "Cash Customer" (owner, 2026-12-29): the person's name, phone and area
+ * are typed on the order and kept with it (OrderCashCustomer). Cash customers saved as clients of
+ * their own before that keep their phone and area (`address`) on the client.
  */
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -15,36 +19,62 @@ type Db = Prisma.TransactionClient | typeof prisma;
 /** An order's client name can hold this many letters. */
 const MAX_CLIENT_NAME = 100;
 
-/** The one client every walk-in used to share. Its old orders stay; new ones need a real customer. */
-export const SHARED_CASH_NAMES = ["cash customer", "cash customers"];
+/** The one client every walk-in shares. */
+export const SHARED_CASH_NAME = "Cash Customer";
+export const isSharedCash = (clientName: string) => clientName.trim().toLowerCase() === SHARED_CASH_NAME.toLowerCase();
+
+export const CASH_DETAILS_MESSAGE = "Enter the cash customer's name, phone and area.";
+
+/** For ways of making an order that have no place to type who the customer is. */
 export const sharedCashProblem = (clientName: string): string | null =>
-  SHARED_CASH_NAMES.includes(clientName.trim().toLowerCase())
-    ? `"${clientName.trim()}" is not used for new orders. Pick the customer by name, or request a new cash customer with the company name, area and phone.`
-    : null;
+  isSharedCash(clientName) ? `Open the order for "${SHARED_CASH_NAME}" from New Order, where the customer's name, phone and area are typed.` : null;
+
+/** Clients whose orders the system bills by itself, so nobody asks for a bill: cash and No Bill. */
+export const NOT_BILLED = { OR: [{ is_cash: true }, { no_bill: true }] } satisfies Prisma.ClientWhereInput;
+
+/** Their names, in lower case. */
+export async function notBilledNames(db: Db = prisma): Promise<Set<string>> {
+  return new Set((await db.client.findMany({ where: NOT_BILLED, select: { name: true } })).map((c) => c.name.toLowerCase()));
+}
 
 /** Office staff who see a cash customer's phone on the order. Never field staff, operators or designers. */
 const CONTACT_ROLES = new Set(["ADMIN", "CSM", "ACCOUNTS", "OPERATIONS_HEAD", "OPERATION_MANAGER", "COST_CONTROL_MANAGER"]);
 export const seesCashContact = (role: string | undefined) => !!role && CONTACT_ROLES.has(role);
 
 export interface CashContact {
+  /** Who the order is for, when its client is the shared one. */
+  name: string | null;
   phone: string | null;
   area: string | null;
 }
 
-/** Each cash customer's phone and area, by lower-case client name. */
-export async function cashContacts(db: Db = prisma): Promise<Map<string, CashContact>> {
-  const rows = await db.client.findMany({ where: { is_cash: true }, select: { name: true, contact_number: true, address: true } });
-  return new Map(rows.map((c) => [c.name.toLowerCase(), { phone: c.contact_number, area: c.address }]));
+/** Who each of these orders is for, by order id. Orders of other clients are left out. */
+export async function cashContactsFor(orders: { id: number; client_name: string }[], db: Db = prisma): Promise<Map<number, CashContact>> {
+  const shared = orders.filter((o) => isSharedCash(o.client_name)).map((o) => o.id);
+  const [saved, typed] = await Promise.all([
+    db.client.findMany({ where: { is_cash: true }, select: { name: true, contact_number: true, address: true } }),
+    shared.length ? db.orderCashCustomer.findMany({ where: { order_id: { in: shared } } }) : [],
+  ]);
+  const byName = new Map(saved.map((c) => [c.name.toLowerCase(), { name: null, phone: c.contact_number, area: c.address }]));
+  const byOrder = new Map(typed.map((t) => [t.order_id, { name: t.name, phone: t.phone, area: t.area }]));
+  const out = new Map<number, CashContact>();
+  for (const o of orders) {
+    const contact = byOrder.get(o.id) ?? byName.get(o.client_name.toLowerCase());
+    if (contact) out.set(o.id, contact);
+  }
+  return out;
 }
 
-/** The phone and area to show on this client's orders; null when it is not a cash customer. */
-export async function cashContactOf(clientName: string): Promise<CashContact | null> {
-  const c = await prisma.client.findFirst({
-    where: { is_cash: true, name: { equals: clientName, mode: "insensitive" } },
-    select: { contact_number: true, address: true },
-  });
-  return c && { phone: c.contact_number, area: c.address };
-}
+export const cashContactOf = async (order: { id: number; client_name: string }): Promise<CashContact | null> =>
+  (await cashContactsFor([order])).get(order.id) ?? null;
+
+/** "Cash Customer (Ravi)" where the order says who, else the client's name. */
+export const cashLabel = (clientName: string, person: { name: string | null } | null | undefined) =>
+  person?.name ? `${clientName} (${person.name})` : clientName;
+
+/** For a change log that more people read than may see the phone. */
+export const maskedCustomer = (c: { name: string; phone: string; area: string } | null | undefined) =>
+  c ? `${c.name}, ${c.area}, phone ending ${c.phone.slice(-4)}` : "";
 
 /** The last ten digits, so "+91 98480 12345" and "9848012345" are one phone. */
 export const phoneKey = (raw: unknown) => String(raw ?? "").replace(/\D/g, "").slice(-10);
@@ -75,9 +105,9 @@ export function cashClientName(
   return { name: full, problem: `"${full}" is already in the list with another phone number. Type a different name.` };
 }
 
-/** Cash orders with no bill yet, open and worth something: what Payments waits for before the bill. */
+/** Cash and No Bill orders with no bill yet, open and worth something: what Payments waits for before the bill. */
 export async function unbilledCashOrders(db: Db = prisma) {
-  const clients = await db.client.findMany({ where: { is_cash: true }, select: { id: true, name: true } });
+  const clients = await db.client.findMany({ where: NOT_BILLED, select: { id: true, name: true, is_cash: true } });
   if (!clients.length) return [];
   const orders = await db.order.findMany({
     where: {
@@ -94,9 +124,12 @@ export async function unbilledCashOrders(db: Db = prisma) {
     },
     orderBy: { id: "desc" },
   });
+  const cash = new Set(clients.filter((c) => c.is_cash).map((c) => c.name.toLowerCase()));
   return orders
     .map((o) => ({
       ...o,
+      /** A No Bill client's, not a cash customer's. */
+      no_bill: !cash.has(o.client_name.toLowerCase()),
       figures: billingFigures(o),
       /** A rate below the standard is not approved yet, so the amount may still change. */
       rate_waiting: ratesWaiting(o.items),

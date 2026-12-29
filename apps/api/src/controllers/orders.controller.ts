@@ -1,7 +1,7 @@
 import { liveClientAsk } from "./client-billing.controller";
 import { clientsByShortName } from "../utils/client-short-names";
-import { billAskBlocker, isCashClient } from "../utils/bill-followup";
-import { cashContactOf, seesCashContact, sharedCashProblem } from "../utils/cash-customer";
+import { billAskBlocker, isNotBilled } from "../utils/bill-followup";
+import { CASH_DETAILS_MESSAGE, cashContactOf, isSharedCash, maskedCustomer, seesCashContact } from "../utils/cash-customer";
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals, RATE_HOLD_MESSAGE, ratesWaiting } from "../utils/order-totals";
@@ -232,6 +232,9 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
           { client_name: { contains: String(q), mode: "insensitive" } },
           { client_name: { in: await clientsByShortName(String(q)) } },
           { creator_name: { contains: String(q), mode: "insensitive" } },
+          // The person on a cash customer's order; the phone only for those who may see it.
+          { cashCustomer: { name: { contains: String(q), mode: "insensitive" } } },
+          ...(seesCashContact(user.role) ? [{ cashCustomer: { phone: { contains: String(q) } } }] : []),
           ...storeMatch(String(q)),
         ],
       });
@@ -311,6 +314,7 @@ export const getOrders = async (req: Request, res: Response) => {
             : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
           stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
+          cashCustomer: { select: { name: true } },
           _count: { select: { stores: true, notes: true } },
         },
       });
@@ -335,6 +339,7 @@ export const getOrders = async (req: Request, res: Response) => {
         id: o.id,
         order_no: o.order_no,
         client_name: o.client_name,
+        cash_name: o.cashCustomer?.name ?? null,
         store_name: storeLabelOf(o),
         location: storeLocationOf(o),
         stores: o.stores,
@@ -377,9 +382,11 @@ export const getOrders = async (req: Request, res: Response) => {
     
     const ordersWithTotal = orders.map((o: any) => {
       const { total_amount, loss_amount, adjustment_amount } = computeTotals(o.items, o.adjustments);
-      const { _count, items, adjustments, ...rest } = o;
+      const { _count, items, adjustments, cashCustomer, ...rest } = o;
       return {
         ...rest,
+        // Who a shared cash order is for: shown in place of "Cash Customer" (owner, 2026-12-29).
+        cash_name: cashCustomer?.name ?? null,
         items: fullItems ? items : items.map((i: any) => ({
           id: i.id,
           order_store_id: i.order_store_id,
@@ -470,6 +477,7 @@ export const getOrder = async (req: Request, res: Response) => {
         workJobs: { where: { status: "COMPLETED" }, select: { completed_at: true, stores: { select: { order_store_id: true } } }, orderBy: { completed_at: "asc" } },
         designSetter: { select: { id: true, name: true } },
         billRequests: { select: { id: true, status: true, created_at: true, asked_note: true, return_reason: true, decided_at: true, asker: { select: { name: true } } }, orderBy: { id: "desc" }, take: 1 },
+        cashCustomer: { select: { name: true } },
         _count: { select: { notes: true } },
       },
     });
@@ -530,6 +538,7 @@ export const getOrder = async (req: Request, res: Response) => {
         id: order.id,
         order_no: order.order_no,
         client_name: order.client_name,
+        cash_name: order.cashCustomer?.name ?? null,
         store_name: storeLabelOf(order),
         location: storeLocationOf(order),
         // With their lines, so Detailed View is store by store as it is for the CSM. No money, no PO.
@@ -567,7 +576,7 @@ export const getOrder = async (req: Request, res: Response) => {
       field_done_at: fieldDone.get(s.id) ?? null,
       ...computeTotals(s.items, order.adjustments.filter((a: any) => a.order_store_id === s.id)),
     }));
-    const { _count, creator, billRequests, workJobs: _jobs, ...orderOut } = order;
+    const { _count, creator, billRequests, workJobs: _jobs, cashCustomer, ...orderOut } = order;
     const approved = order.adjustments.filter((a: any) => a.status === "Approved");
     const billing = {
       ...billingFigures({ items: order.items, adjustments: approved, invoices: order.invoices, payments: order.payments }),
@@ -584,7 +593,7 @@ export const getOrder = async (req: Request, res: Response) => {
     const open = last && last.status !== "CONFIRMED" && last.status !== "CANCELLED" ? last : null;
     const asks = (actor.role === "CSM" && !assisting) || actor.role === "ADMIN";
     const bill_ask = !asks || open ? null : {
-      blocker: billAskBlocker({ ...order, adjustments: approved }, await isCashClient(order.client_name)),
+      blocker: billAskBlocker({ ...order, adjustments: approved }, await isNotBilled(order.client_name)),
       amount: authorisedRoom({ ...order, adjustments: approved }),
       sent_back: last?.status === "CANCELLED" && last.return_reason ? last.return_reason : null,
       // The client asked for it from their portal (2026-12-25).
@@ -592,8 +601,10 @@ export const getOrder = async (req: Request, res: Response) => {
       client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
     const detail = { ...orderOut, warranty_open: order.items.some(isOpenWarranty), stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
+      // Who a shared cash order is for: everyone sees the name in place of "Cash Customer".
+      cash_name: cashCustomer?.name ?? null,
       // A cash customer's phone, for the office staff who may open the order (owner, 2026-12-28).
-      cash_contact: seesCashContact(actor.role) ? await cashContactOf(order.client_name) : null };
+      cash_contact: seesCashContact(actor.role) ? await cashContactOf(order) : null };
     return res.status(200).json(serializeDecimals(
       actor.role === "COST_CONTROL_MANAGER" ? withoutBills(detail) : hidesMoney(actor.role) || assisting ? withoutMoney(detail) : detail,
     ));
@@ -625,8 +636,8 @@ export const startOrder = async (req: Request, res: Response) => {
     parseResult.data.client_name = clientCheck.spell("CLIENT", parseResult.data.client_name);
 
     const { client_name, csm_user_id, order_no: typedNo } = parseResult.data;
-    const shared = sharedCashProblem(client_name);
-    if (shared) return res.status(400).json({ message: shared });
+    const person = isSharedCash(client_name) ? parseResult.data.cash_customer : null;
+    if (isSharedCash(client_name) && !person) return res.status(400).json({ message: CASH_DETAILS_MESSAGE });
     const user = req.user!;
 
     const csm = await prisma.user.findUnique({ where: { id: csm_user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
@@ -640,7 +651,7 @@ export const startOrder = async (req: Request, res: Response) => {
     let wasArchived = false;
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-      const created = await tx.order.create({ data: { order_no, client_name, client_id: await uniqueClientId(tx, client_name), created_by: csm.id, creator_name: csm.name, status: "Active" } });
+      const created = await tx.order.create({ data: { order_no, client_name, client_id: await uniqueClientId(tx, client_name), created_by: csm.id, creator_name: csm.name, status: "Active", ...(person ? { cashCustomer: { create: person } } : {}) } });
       wasArchived = await reactivateClient(tx, client_name, order_no, user);
       if (borrowing) await useBorrowedAccess(tx, borrowing.id, created.id);
       // The audit trigger only sees updates and deletes, and created_by names the CSM.
@@ -733,8 +744,8 @@ export const createOrder = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, namesOfOrder(parseResult.data));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const clientName = spellOrder(parseResult.data, names.spell).client_name;
-    const shared = sharedCashProblem(clientName);
-    if (shared) return res.status(400).json({ message: shared });
+    const person = isSharedCash(clientName) ? parseResult.data.cash_customer : null;
+    if (isSharedCash(clientName) && !person) return res.status(400).json({ message: CASH_DETAILS_MESSAGE });
     // A CSM opens orders only for their own clients, those they back up, and open clients (D8),
     // or one order for a client its CSM lent them (2026-12-20).
     let borrowing: { id: number; owner_id: number | null } | null = null;
@@ -816,6 +827,7 @@ export const createOrder = async (req: Request, res: Response) => {
           remarks,
           remarks_other_text,
           order_remark: order_remark || null,
+          ...(person ? { cashCustomer: { create: person } } : {}),
           stores: {
             create: stores.map((s, index) => ({
               s_no: index + 1,
@@ -1363,14 +1375,14 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
     if (!parseResult.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
-    const { client_name, po_number, remarks, remarks_other_text, order_remark } = parseResult.data;
+    const { client_name, po_number, remarks, remarks_other_text, order_remark, cash_customer } = parseResult.data;
     const user = req.user!;
     const isAdmin = user.role === "ADMIN";
 
-    const order = await prisma.order.findUnique({ where: { id } });
+    const order = await prisma.order.findUnique({ where: { id }, include: { cashCustomer: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    if (!isAdmin && order.created_by !== user.id && ((client_name !== undefined && client_name !== order.client_name) || (order_remark !== undefined && order_remark !== order.order_remark) || remarks !== undefined || remarks_other_text !== undefined))
+    if (!isAdmin && order.created_by !== user.id && (cash_customer !== undefined || (client_name !== undefined && client_name !== order.client_name) || (order_remark !== undefined && order_remark !== order.order_remark) || remarks !== undefined || remarks_other_text !== undefined))
       return res.status(403).json({message:"Only store, location and PO assistance is permitted."});
     // No creator check: any active CSM may correct a header field. If the CSM who raised
     // the order is on leave, the PO still has to get in.
@@ -1405,8 +1417,18 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
       }
     }
 
+    // Who a cash customer's order is for. It goes when the order moves to a client of its own.
+    const shared = isSharedCash(clientName ?? order.client_name);
+    if (shared && !isSharedCash(order.client_name) && !cash_customer) return res.status(400).json({ message: CASH_DETAILS_MESSAGE });
+
     const { changes, log } = collectChanges();
     if (clientName !== undefined) log("Client Name", order.client_name, clientName);
+    if (shared && cash_customer) {
+      const was = order.cashCustomer;
+      if (was && was.name === cash_customer.name && was.area === cash_customer.area && was.phone !== cash_customer.phone && was.phone.slice(-4) === cash_customer.phone.slice(-4))
+        log("Cash Customer Phone", "Old number", "New number");
+      log("Cash Customer", maskedCustomer(was), maskedCustomer(cash_customer));
+    }
     // undefined leaves the PO alone; an explicit null clears it.
     if (po_number !== undefined) log("PO Number", order.po_number || "", po_number || "");
     if (order_remark !== undefined) log("Order Remark", order.order_remark || "", order_remark || "");
@@ -1426,6 +1448,8 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
           order_remark: order_remark !== undefined ? order_remark || null : undefined,
         },
       });
+      if (shared && cash_customer) await tx.orderCashCustomer.upsert({ where: { order_id: id }, create: { order_id: id, ...cash_customer }, update: cash_customer });
+      else if (!shared && order.cashCustomer) await tx.orderCashCustomer.delete({ where: { order_id: id } });
       if (movedTo) wasArchived = await reactivateClient(tx, movedTo, order.order_no, user);
       await recordHeaderChanges(tx, id, user, changes);
       return o;

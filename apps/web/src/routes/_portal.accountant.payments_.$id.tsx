@@ -57,7 +57,7 @@ function OrderPayments() {
     <>
       <PageHeader
         title={data ? `Payments: ${data.order.order_no}` : "Payment Update"}
-        description={data ? <><ClientName name={data.order.client_name} /> · {data.order.csm_name}{data.order.cash_contact && <CashContactLine contact={data.order.cash_contact} />}</> : undefined}
+        description={data ? <><ClientName name={data.order.client_name} person={data.order.cash_contact?.name} />{data.order.not_billed && !data.order.cash_contact && " (No Bill)"} · {data.order.csm_name}{data.order.cash_contact && <CashContactLine contact={data.order.cash_contact} />}</> : undefined}
         crumbs={[{ label: "Accountant" }, { label: "Payment Update", to: "/accountant/payments" }, { label: data?.order.order_no ?? "Order" }]}
         actions={
           <>

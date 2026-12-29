@@ -1,3 +1,4 @@
+import type { CashPerson } from "@/lib/cash-customer";
 import type { RowProblem } from "@/components/uploads/FixThis";
 import { apiFetch, apiDownload, apiClient } from "./client";
 import type { Transport } from "@/lib/transport-ask";
@@ -152,6 +153,7 @@ export async function deleteOrder(id: number) {
 
 export interface OrderDetailsPatch {
   client_name?: string;
+  cash_customer?: CashPerson;
   /** null clears the PO; omit the key to leave it alone. */
   po_number?: string | null;
   remarks?: string | null;
@@ -191,7 +193,7 @@ export function changedLinePos(order: Order, payload: CreateOrderInput) {
 }
 
 /** Allot Order: an admin opens an order for a CSM. Leave the number out to take the next in the series. */
-export async function startOrder(data: { client_name: string; csm_user_id: number; order_no?: string | null }) {
+export async function startOrder(data: { client_name: string; cash_customer?: CashPerson; csm_user_id: number; order_no?: string | null }) {
   return apiFetch<Order>("/orders/start", { method: "POST", data });
 }
 

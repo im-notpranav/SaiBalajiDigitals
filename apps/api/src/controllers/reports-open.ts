@@ -1,6 +1,7 @@
 import { shortNames } from "../utils/client-short-names";
 import { isGiven } from "../utils/given-lines";
 import { billingFigures, billTotal, EPSILON, installedLeftToBill } from "../utils/order-billing";
+import { creditDaysOf } from "../utils/cash-bill";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { countedLines } from "../utils/redo";
 import { prisma } from "../utils/prisma";
@@ -187,7 +188,7 @@ export async function outstandingReport(f: Filters): Promise<Built> {
         // Aged from the invoice date Accounts entered.
         const billed = i.billing_date ?? i.created_at;
         const days = Math.max(0, calendarDays(billed, now));
-        const credit = i.is_cash ? 0 : (client?.credit_days ?? 30);
+        const credit = creditDaysOf(i, client?.credit_days);
         const stores = o.stores.filter((s) => s.invoice_id === i.id);
         return [{
           key: `inv-${i.id}`,

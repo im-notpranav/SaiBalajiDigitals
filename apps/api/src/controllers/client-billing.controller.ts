@@ -27,7 +27,7 @@ const serverError = (res: Response, where: string, err: unknown) => {
 export async function clientOf(req: Request) {
   const u = await prisma.user.findUnique({
     where: { id: req.user!.id },
-    select: { client: { select: { id: true, name: true, is_cash: true } } },
+    select: { client: { select: { id: true, name: true, is_cash: true, no_bill: true } } },
   });
   return u?.client ?? null;
 }
@@ -48,7 +48,7 @@ const BILL_INCLUDE = {
 };
 
 /** This client's open orders with installed work that is not billed yet. */
-export async function ordersInBilling(client: { id: number; is_cash: boolean }, orderId?: number) {
+export async function ordersInBilling(client: { id: number; is_cash: boolean; no_bill: boolean }, orderId?: number) {
   const orders = await prisma.order.findMany({
     where: {
       client_id: client.id,
@@ -61,7 +61,7 @@ export async function ordersInBilling(client: { id: number; is_cash: boolean }, 
     orderBy: [{ date: "desc" }, { id: "desc" }],
   });
   return orders
-    .filter((o) => billAskBlocker(o, client.is_cash) === null)
+    .filter((o) => billAskBlocker(o, client.is_cash || client.no_bill) === null)
     .map((o) => {
       const asked = liveClientAsk(o);
       const installed = new Set(o.stores.filter((s) => s.installed_at).map((s) => s.id));
@@ -113,7 +113,7 @@ export async function billsOf(clientId: number) {
 }
 
 /** What the dashboard counts beside the orders: orders in billing, bills to pay and their total. */
-export async function moneySummary(client: { id: number; is_cash: boolean }) {
+export async function moneySummary(client: { id: number; is_cash: boolean; no_bill: boolean }) {
   const [billing, bills] = await Promise.all([ordersInBilling(client), billsOf(client.id)]);
   const due = bills.filter((b) => b.due >= EPSILON);
   return { billing: billing.length, payments: due.length, due: round2(due.reduce((s, b) => s + b.due, 0)) };

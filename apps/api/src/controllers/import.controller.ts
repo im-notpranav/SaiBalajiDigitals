@@ -19,7 +19,7 @@ import { fileRateCards } from "../utils/rate-card";
 import { clearTransportMachine, outOfBaseCity, settleTransport, transportName } from "../utils/order-transport";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
-import { sharedCashProblem } from "../utils/cash-customer";
+import { isSharedCash, sharedCashProblem } from "../utils/cash-customer";
 import { uniqueClientId, clientsShownTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /**
@@ -33,8 +33,8 @@ export const orderTemplate = async (req: Request, res: Response) => {
     const masters = await loadAllMasterNames(prisma);
     const clients =
       user.role === "CSM"
-        ? (await prisma.client.findMany({ where: clientsShownTo(user.id), select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
-        : [...masters.CLIENT.values()];
+        ? (await prisma.client.findMany({ where: { ...clientsShownTo(user.id), is_cash: false }, select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
+        : [...masters.CLIENT.values()].filter((name) => !isSharedCash(name));
     const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()], per_piece: [...masters.MEDIA.values()].filter(await perPieceNames()) };
     res.setHeader("Content-Disposition", "attachment; filename=Bulk_Order_Request.xlsx");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

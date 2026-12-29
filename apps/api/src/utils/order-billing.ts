@@ -111,11 +111,11 @@ export function installedValue(order: {
 export const anyInstalled = (order: { stores?: { installed_at: Date | string | null }[] | null; items?: ({ installed_at?: Date | string | null } & RedoLine)[] | null }) =>
   (order.stores ?? []).some((s) => s.installed_at) || (order.items ?? []).some((i) => i.installed_at && !isWarrantyRedo(i) && !redoUnbilled(i));
 
-/** A cash customer's order is billed by the system once everything is installed, so nobody asks for it before. */
+/** A cash or No Bill order is billed by the system once everything is installed, so nobody asks for it before. */
 export const systemBills = (
   order: { advance_limit?: unknown; invoices?: unknown[] | null; stores?: { installed_at: Date | string | null }[] | null },
-  isCash: boolean,
-) => isCash && !Number(order.advance_limit) && !order.invoices?.length && (order.stores ?? []).some((s) => !s.installed_at);
+  notBilled: boolean,
+) => notBilled && !Number(order.advance_limit) && !order.invoices?.length && (order.stores ?? []).some((s) => !s.installed_at);
 
 /** Remaining authorised billing capacity, including a separately approved advance. */
 export function authorisedRoom(order: Parameters<typeof installedValue>[0] & {

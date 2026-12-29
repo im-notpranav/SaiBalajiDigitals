@@ -732,7 +732,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           </div>
           <div>
             <div className="text-xs text-muted-foreground uppercase">Client</div>
-            <div className="font-semibold"><ClientName name={order.client_name} /></div>
+            <div className="font-semibold"><ClientName name={order.client_name} person={order.cash_name} /></div>
           </div>
           {order.cash_contact && (
             <div>

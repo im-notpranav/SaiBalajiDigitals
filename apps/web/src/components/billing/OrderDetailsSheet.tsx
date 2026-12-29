@@ -50,7 +50,7 @@ function Body({ orderId }: { orderId: number }) {
           <div>
             {order ? (
               <>
-                <ClientName name={order.client_name} />
+                <ClientName name={order.client_name} person={order.cash_name} />
                 {order.creator_name && <> · {order.creator_name}</>}
                 {order.date && <> · {format(new Date(order.date), "dd MMM yyyy")}</>}
               </>

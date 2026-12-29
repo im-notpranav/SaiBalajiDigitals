@@ -1,3 +1,4 @@
+import { isSharedCash, SHARED_CASH_NAME } from "../utils/cash-customer";
 import { delegated } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -165,6 +166,8 @@ export function describeLineEdit(order: OrderForRequest, p: LineEditPayload, byP
 
 /** Checks a line edit can still be applied, and that every name is in the Master Library. */
 async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
+  if (p.client_name && p.client_name !== order.client_name && isSharedCash(p.client_name))
+    throw new HttpError(400, `An order is moved to "${SHARED_CASH_NAME}" by the admin on Edit Order, where the customer's details are typed.`);
   const itemIds = new Set(order.items.map((i) => i.id));
   const storeIds = new Set(order.stores.map((s) => s.id));
   for (const it of p.items ?? []) {
@@ -298,6 +301,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
 };
 
 function checkCombinable(target: OrderForRequest, other: OrderForRequest) {
+  if (isSharedCash(target.client_name)) throw new HttpError(409, "Cash customers' orders are for different people, so they cannot be combined.");
   if (other.client_name !== target.client_name) {
     throw new HttpError(409, `${other.order_no} is for ${other.client_name}, not ${target.client_name}. Only orders of the same client can be combined.`);
   }
@@ -330,6 +334,7 @@ export const combineOptions = async (req: Request, res: Response) => {
     const orderId = Number(req.params.id);
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { client_name: true } });
     if (!order) throw new HttpError(404, "Order not found");
+    if (isSharedCash(order.client_name)) return res.json({ orders: [] });
     const orders = await prisma.order.findMany({
       where: { id: { not: orderId }, client_name: order.client_name, status: { not: "Completed" }, merged_into_id: null, invoices: { none: {} } },
       select: { id: true, order_no: true, date: true, creator_name: true, _count: { select: { stores: true, items: true } } },

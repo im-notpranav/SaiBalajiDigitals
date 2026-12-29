@@ -275,7 +275,7 @@ export function AssignOrderSection({
             <OrderStageBadge order={order} />
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            <ClientName name={order.client_name} /> · {storeLabel(order)}
+            <ClientName name={order.client_name} person={order.cash_name} /> · {storeLabel(order)}
             {storeSubLabel(order) ? ` (${storeSubLabel(order)})` : ""}
           </p>
           {directCount > 0 && (

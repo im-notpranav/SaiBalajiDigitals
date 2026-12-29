@@ -74,7 +74,7 @@ function PaymentUpdate() {
   const t = useTableTools(data?.orders, {
     Order: (r) => r.order_no,
     Date: { date: (r) => r.date },
-    Client: (r) => r.client_name,
+    Client: (r) => r.cash_contact?.name ?? r.client_name,
     CSM: (r) => r.csm_name,
     "Order value": { number: (r) => r.value, unit: "₹" },
     Billed: { number: (r) => r.billed, unit: "₹" },
@@ -90,7 +90,7 @@ function PaymentUpdate() {
     <>
       <PageHeader
         title="Payment Update"
-        description="Partly and fully installed orders are listed, and every order of a cash customer. To record an advance on an order still in production, search for it."
+        description="Partly and fully installed orders are listed, and every order of a cash customer or a No Bill client. To record an advance on an order still in production, search for it."
         crumbs={[{ label: "Accountant" }, { label: "Payment Update" }]}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -148,7 +148,12 @@ function PaymentUpdate() {
                       {r.lines_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
                     </td>
                     <td className="px-4 py-2.5 text-xs">
-                      <ClientName name={r.client_name} className={r.cash_contact ? "font-semibold" : undefined} />
+                      <ClientName name={r.client_name} person={r.cash_contact?.name} className={r.cash_contact ? "font-semibold" : undefined} />
+                      {r.not_billed && (
+                        <span className="ml-1.5 whitespace-nowrap rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
+                          {r.cash_contact ? "Cash" : "No Bill"}
+                        </span>
+                      )}
                       {r.cash_contact && <CashContactLine contact={r.cash_contact} className="text-muted-foreground" />}
                     </td>
                     <td className="px-4 py-2.5 text-xs">{r.csm_name}</td>

@@ -62,19 +62,15 @@ export const searchNames: Record<MasterKind, (search: string) => Promise<PickOpt
 /* ─── Asking the admin for a missing name ────────────────────────── */
 
 export type NameRequestResult =
-  /** `name`: as it was asked for; a cash customer with a taken name gets its area added. */
-  | { status: "sent"; name: string; waitsFor?: string }
-  /** A CSM's cash customer needs no approval: it is in the list now (owner, 2026-12-29). */
-  | { status: "created"; name: string }
+  | { status: "sent"; name: string }
   /** Already in the list (`existing` is its spelling), or someone has already asked. */
   | { status: "refused"; message: string; existing?: string; canCompare?: boolean };
 
 /** POST /master-library/requests. A 409 is an answer, not a failure, so it comes back as one. */
 export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown>; compare?: boolean }): Promise<NameRequestResult> {
   try {
-    const res = await apiFetch<{ request?: { name: string }; client?: { name: string }; waits_for?: string }>("/master-library/requests", { method: "POST", data });
-    if (res.client) return { status: "created", name: res.client.name };
-    return { status: "sent", name: res.request?.name ?? data.name, waitsFor: res.waits_for };
+    const res = await apiFetch<{ request?: { name: string } }>("/master-library/requests", { method: "POST", data });
+    return { status: "sent", name: res.request?.name ?? data.name };
   } catch (err: any) {
     const res = err?.response;
     if (res?.status === 409) {

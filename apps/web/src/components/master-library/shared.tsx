@@ -119,3 +119,8 @@ export function CountBubble({ n, tone }: { n: number; tone?: "warning" }) {
     </span>
   );
 }
+
+/** A client that takes no bill: its orders go straight to Payments. */
+export function NoBillBadge() {
+  return <span className="whitespace-nowrap rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-300">No Bill</span>;
+}

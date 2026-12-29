@@ -36,7 +36,7 @@ function DesignerOrders() {
   const media = (o: Order) => [...new Set((o.items ?? []).map((i) => i.media))];
   const t = useTableTools(orders, {
     Order: (o) => o.order_no,
-    Client: (o) => o.client_name,
+    Client: (o) => o.cash_name ?? o.client_name,
     CSM: (o) => o.creator_name ?? "—",
     "Line items": media,
   });
@@ -71,7 +71,7 @@ function DesignerOrders() {
                     {o.date && <div className="text-[11px] text-muted-foreground">{format(new Date(o.date), "dd MMM yyyy")}</div>}
                   </TableCell>
                   <TableCell>
-                    <ClientName name={o.client_name} />
+                    <ClientName name={o.client_name} person={o.cash_name} />
                     <div className="text-xs text-muted-foreground">{storeLabel(o as never)}</div>
                   </TableCell>
                   <TableCell>

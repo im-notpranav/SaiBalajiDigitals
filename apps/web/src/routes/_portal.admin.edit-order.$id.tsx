@@ -12,6 +12,7 @@ import { Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
+import { personPatch } from "@/lib/cash-customer";
 
 export const Route = createFileRoute("/_portal/admin/edit-order/$id")({
   head: () => ({ meta: [{ title: "Edit Order — SBD BMS" }] }),
@@ -51,6 +52,7 @@ function EditOrderAdmin() {
       if (payload.client_name !== order.client_name) headerPatch.client_name = payload.client_name;
       if ((payload.po_number || "") !== (order.po_number || "")) headerPatch.po_number = payload.po_number || null;
       if ((payload.order_remark || "") !== (order.order_remark || "")) headerPatch.order_remark = payload.order_remark || null;
+      Object.assign(headerPatch, personPatch(order, payload));
       if (Object.keys(headerPatch).length > 0) await updateOrderDetails(orderId, headerPatch);
 
       const existingById = new Map((order.stores ?? []).map((s) => [s.id, s]));

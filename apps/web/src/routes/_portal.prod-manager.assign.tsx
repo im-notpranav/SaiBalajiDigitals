@@ -73,7 +73,7 @@ function ProdManagerAssignPage() {
         [
           o.order_no,
           o.client_name,
-          short(o.client_name),
+          short(o.client_name, o.cash_name),
           o.creator_name,
           ...(o.stores ?? []).flatMap((s) => [s.store_name, s.location]),
           ...(o.items ?? []).map((i) => i.media),

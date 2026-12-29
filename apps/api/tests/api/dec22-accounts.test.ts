@@ -220,7 +220,7 @@ describe("bill requests", () => {
     await prisma.order.update({ where: { id: order.id }, data: { client_id: client.id, client_name: client.name } });
     const second = await line(order.id, store.id, 2, 500);
     await as(csm).put(`/api/orders/${order.id}/items/${second.id}/install`);
-    expect((await ask(csm, order.id)).body.message).toMatch(/cash customer/);
+    expect((await ask(csm, order.id)).body.message).toMatch(/not billed/);
   });
 
   it("reminds each CSM once, about every order whose bill they have not asked for", async () => {

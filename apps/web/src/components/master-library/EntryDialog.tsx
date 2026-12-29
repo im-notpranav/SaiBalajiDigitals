@@ -18,7 +18,7 @@ import {
   type MasterEntryInput,
   type MasterKind,
 } from "@/api/masterLibrary";
-import { byName, cashNameOf, cleanName, clashOf, lowerKey, usageText } from "./names";
+import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
 import { MediaUsage } from "./MediaUsage";
 import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
@@ -66,8 +66,7 @@ export function EntryDialog({
   const label = KIND_LABELS[kind].toLowerCase();
   const name = cleanName(form.name);
   const renamed = !!entry && name !== entry.name;
-  const cash = kind === "CLIENT" && !entry && form.details.is_cash && name ? cashNameOf(entries, name, form.details.address, form.details.contact_number) : null;
-  const clash = cash ? cash.clash : name && (!entry || lowerKey(name) !== lowerKey(entry.name)) ? clashOf(entries, name, entry?.id) : undefined;
+  const clash = name && (!entry || lowerKey(name) !== lowerKey(entry.name)) ? clashOf(entries, name, entry?.id) : undefined;
   const codeBad = !CODE_OK.test(form.code.trim());
 
   const save = useMutation({
@@ -102,8 +101,11 @@ export function EntryDialog({
   // A new client or location needs every detail; an older one may be saved as it is.
   const required = kind !== "MEDIA" && !entry;
   const missing = !required ? [] : kind === "CLIENT" ? clientMissing(form.details) : locationMissing(form.locality, form.district, form.details);
+  /** Back to Bill, or out of the cash list: its GSTIN is needed now (the server checks the same). */
+  const gstinNeeded = kind === "CLIENT" && !!entry && !form.details.no_bill && !form.details.is_cash && !!(entry.no_bill || entry.is_cash || entry.gstin) && !form.details.gstin.trim();
   const canSave =
     !!name &&
+    !gstinNeeded &&
     !clash &&
     !codeBad &&
     !emailBad(form.details) &&
@@ -128,17 +130,15 @@ export function EntryDialog({
           }}
         >
           <div className="grid gap-2">
-            <Label htmlFor="ml-name">{kind === "CLIENT" && form.details.is_cash ? "Company name" : "Name"}</Label>
+            <Label htmlFor="ml-name">Name</Label>
             <Input id="ml-name" value={form.name} onChange={(e) => set("name", e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
             {clash ? (
               <p className="flex items-start gap-1.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {lowerKey(clash.name) === lowerKey(cash?.name ?? name)
+                {lowerKey(clash.name) === lowerKey(name)
                   ? `"${clash.name}" is already in the list.`
                   : `Looks the same as "${clash.name}". Use that one, or merge them in Duplicates.`}
               </p>
-            ) : cash && cash.name !== name ? (
-              <p className="text-xs text-muted-foreground">Another client has this name with a different phone. This one is saved as &ldquo;{cash.name}&rdquo;.</p>
             ) : renamed && entry.usage > 0 ? (
               <p className="text-xs text-muted-foreground">
                 The new spelling replaces "{entry.name}" on {usageText(kind, entry).toLowerCase()}.
@@ -146,7 +146,7 @@ export function EntryDialog({
             ) : null}
           </div>
 
-          {kind === "CLIENT" && (
+          {kind === "CLIENT" && !form.details.is_cash && (
             <div className="grid gap-2">
               <Label htmlFor="ml-code">Code <span className="font-normal text-muted-foreground">(optional)</span></Label>
               <Input
@@ -181,7 +181,8 @@ export function EntryDialog({
             </div>
           )}
 
-          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners rates required={required} />
+          <DetailFields kind={kind} value={form.details} onChange={(d) => set("details", d)} idPrefix="ml" owners rates required={required} wasCash={!!entry?.is_cash} />
+          {gstinNeeded && <p className="text-xs text-destructive">A Bill client needs its GSTIN.</p>}
           {required && missing.length > 0 && (
             <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.{kind === "CLIENT" && " The client gets its SBDC number when saved."}</p>
           )}

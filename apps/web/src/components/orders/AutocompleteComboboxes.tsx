@@ -1,3 +1,4 @@
+import { SHARED_CASH_NAME } from "@/lib/cash-customer";
 import { searchClientNames as orderClients } from "@/api/nameRequests";
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
@@ -16,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiErrorMessage } from "@/api/allocation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, mobileBad, detailsBody, emailBad, mediaProblem, type Details } from "@/components/master-library/DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, emailBad, mediaProblem, type Details } from "@/components/master-library/DetailFields";
 import {
   MASTER_KIND_LABELS,
   REQUEST_SENT,
@@ -242,7 +243,6 @@ export function RequestNameDialog({
   onUseExisting?: (name: string) => void;
   onSent?: (name: string) => void;
 }) {
-  const qc = useQueryClient();
   const [name, setName] = useState(initialName);
   const [note, setNote] = useState("");
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
@@ -250,7 +250,6 @@ export function RequestNameDialog({
   const [district, setDistrict] = useState("");
   const [refusal, setRefusal] = useState<{ message: string; existing?: string; canCompare?: boolean } | null>(null);
   const label = MASTER_KIND_LABELS[kind];
-  const isCsm = useAuth().user?.role === "CSM";
 
   useEffect(() => {
     if (open) {
@@ -274,16 +273,8 @@ export function RequestNameDialog({
       return requestMasterName({ kind, name: name.trim(), note: note.trim() || undefined, details: extra, ...(compare ? { compare } : {}) });
     },
     onSuccess: (res) => {
-      if (res.status === "created") {
-        // In the list now, so the form that asked takes it like any other name.
-        toast.success(`"${res.name}" is added. You can use it now.`);
-        for (const key of [["master-pick"], ["client-owners"], ["rate-card-clients"]]) void qc.invalidateQueries({ queryKey: key });
-        (onUseExisting ?? onSent)?.(res.name);
-        onOpenChange(false);
-      } else if (res.status === "sent") {
-        toast.success(res.waitsFor ? `"${res.name}" is added by itself once the admin approves the area "${res.waitsFor}". You'll be told.` : REQUEST_SENT);
-        // The order form fills the store from a cash customer's area before the admin has added it.
-        if (kind === "CLIENT" && details.is_cash) qc.setQueryData(["client-owners", res.name], { name: res.name, csm: null, backup: null, cash_area: details.address.trim() });
+      if (res.status === "sent") {
+        toast.success(REQUEST_SENT);
         onSent?.(res.name);
         onOpenChange(false);
       } else {
@@ -295,29 +286,27 @@ export function RequestNameDialog({
 
   // A new client or location needs every detail: the admin then only checks and approves.
   const missing = kind === "CLIENT" ? clientMissing(details) : kind === "LOCATION" ? locationMissing(locality, district, details) : [];
-  /** A CSM's cash customer needs no approval (owner, 2026-12-29). */
-  const madeAtOnce = kind === "CLIENT" && details.is_cash && isCsm;
   const canSend =
-    name.trim().length > 0 && !emailBad(details) && (kind !== "MEDIA" || !mediaProblem(details)) && missing.length === 0 && (kind !== "CLIENT" || clientDetailsOk(details, true)) && !(madeAtOnce && mobileBad(details)) && !send.isPending;
+    name.trim().length > 0 && !emailBad(details) && (kind !== "MEDIA" || !mediaProblem(details)) && missing.length === 0 && (kind !== "CLIENT" || clientDetailsOk(details, true)) && !send.isPending;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Request a {label.toLowerCase()}</DialogTitle>
-          <DialogDescription>{kind === "MEDIA" ? "Fill in what you know." : "Fill in every detail."} {madeAtOnce ? "The customer is added at once and is yours. If its area is new, the admin approves the area first." : "The admin checks it and adds it to Master Library; you'll be told when it's added."}</DialogDescription>
+          <DialogDescription>{kind === "MEDIA" ? "Fill in what you know." : "Fill in every detail."} The admin checks it and adds it to Master Library; you&rsquo;ll be told when it&rsquo;s added.{kind === "CLIENT" && ` For a walk-in, pick "${SHARED_CASH_NAME}" in the list instead.`}</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            // Opened from another form (an order, or a cash customer's area): that one is not sent too.
+            // Opened from another form (such as an order): that one is not sent too.
             e.stopPropagation();
             if (canSend) send.mutate(false);
           }}
         >
           <div className="grid gap-2">
-            <Label htmlFor={`ask-${kind}-name`}>{kind === "CLIENT" && details.is_cash ? "Company" : label} name</Label>
+            <Label htmlFor={`ask-${kind}-name`}>{label} name</Label>
             <Input
               id={`ask-${kind}-name`}
               value={name}
@@ -349,7 +338,6 @@ export function RequestNameDialog({
             </div>
           )}
           <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix={`ask-${kind}`} required={kind !== "MEDIA"} />
-          {madeAtOnce && mobileBad(details) && <p className="text-xs text-warning">Type a 10-digit Indian mobile number.</p>}
           {missing.length > 0 && (
             <p className="text-xs text-muted-foreground">Still needed: {missing.join(", ")}.</p>
           )}
@@ -394,7 +382,7 @@ export function RequestNameDialog({
             </Button>
             <Button type="submit" disabled={!canSend}>
               {send.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {madeAtOnce ? "Add customer" : "Send request"}
+              Send request
             </Button>
           </DialogFooter>
         </form>

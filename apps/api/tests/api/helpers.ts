@@ -92,6 +92,10 @@ export async function makeOrder(csm: U, opts: { installed?: boolean; produced?: 
 }
 
 /** Only `keep` stays an active Cost Control Manager. */
+/** The one client every CSM's cash orders share. The migration makes it; the test database starts without its rows. */
+export const sharedCash = () =>
+  prisma.client.upsert({ where: { name: "Cash Customer" }, create: { name: "Cash Customer", is_cash: true, is_house: true }, update: { is_cash: true, is_house: true, is_active: true, code: null } });
+
 export const onlyActiveCcm = (keep: { id: number } | null) =>
   prisma.user.updateMany({
     where: { role: "COST_CONTROL_MANAGER", ...(keep ? { id: { not: keep.id } } : {}) },
