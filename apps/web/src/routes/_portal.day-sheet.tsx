@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -303,7 +304,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
           </Button>
         )}
         <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this job" onClick={() => setForm({ entry: e })}><Pencil className="h-3.5 w-3.5" /></Button>
-        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Remove this job" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove this job from your day sheet?")) remove.mutate(e.id); }}>
+        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Remove this job" disabled={remove.isPending} onClick={() => { if (askConfirm("Remove this job from your day sheet?")) remove.mutate(e.id); }}>
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
       </div>
@@ -430,7 +431,7 @@ function MonthlyList({ jobs, canEdit, onAdd, onEdit, onChanged }: { jobs: Monthl
               {canEdit && (
                 <div className="flex items-center gap-1">
                   <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Edit this monthly work" onClick={() => onEdit(m)}><Pencil className="h-3.5 w-3.5" /></Button>
-                  <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Stop this monthly work" disabled={stop.isPending} onClick={() => { if (window.confirm("Stop this monthly work? What is already on your day sheet stays.")) stop.mutate(m.id); }}>
+                  <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="Stop this monthly work" disabled={stop.isPending} onClick={() => { if (askConfirm("Stop this monthly work? What is already on your day sheet stays.")) stop.mutate(m.id); }}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>

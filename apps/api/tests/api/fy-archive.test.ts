@@ -314,22 +314,22 @@ describe("/api/fy-archive", () => {
     expect(wb.SheetNames).toEqual([
       "Summary",
       "Orders",
-      "Line items",
+      "Line Items",
       "Stores",
       "Bills",
-      "Payments received",
-      "Field jobs",
-      "Payment requests",
+      "Payments Received",
+      "Field Jobs",
+      "Payment Requests",
       "Leave",
       "Overtime",
-      "Day sheets",
+      "Day Sheets",
     ]);
     const orders = xlsx.utils.sheet_to_json<Record<string, string>>(wb.Sheets.Orders);
     // Three client orders, and the general expense number money was asked on.
     expect(orders).toHaveLength(4);
     expect(orders.filter((o) => o["In Software"] === "Kept (still open)")).toHaveLength(2);
-    expect(xlsx.utils.sheet_to_json(wb.Sheets["Field jobs"])).toHaveLength(1);
-    expect(xlsx.utils.sheet_to_json(wb.Sheets["Day sheets"])).toHaveLength(1);
+    expect(xlsx.utils.sheet_to_json(wb.Sheets["Field Jobs"])).toHaveLength(1);
+    expect(xlsx.utils.sheet_to_json(wb.Sheets["Day Sheets"])).toHaveLength(1);
   });
 
   it("removes the year only with its own backup and its name, and keeps what is open", async () => {

@@ -134,7 +134,7 @@ export function EmailExportDialog({
                       key={email}
                       type="button"
                       onClick={() => selectSuggestion(email)}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-muted transition-colors"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-sm as-typed hover:bg-muted transition-colors"
                     >
                       <Mail className="h-3.5 w-3.5 text-muted-foreground" />
                       {email}

@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -613,7 +614,7 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
                               ? `${inr(r.was)} applies again.`
                               : "The line item has no rate again.";
                           if (
-                            window.confirm(
+                            askConfirm(
                               `Undo ${r.media} at ${short(r.client.name)} (${inr(r.rate)})? ${back}`,
                             )
                           )

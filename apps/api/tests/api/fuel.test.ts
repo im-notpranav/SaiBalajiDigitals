@@ -156,7 +156,7 @@ describe("my month in Excel", () => {
     const d = await book(driver);
     expect(d.SheetNames).toEqual(["Jobs", "Leave", "Overtime", "Payments", "Fuel"]);
     const fuel = xlsx.utils.sheet_to_json<Record<string, unknown>>(d.Sheets.Fuel);
-    expect(fuel.at(-1)).toMatchObject({ "Meter km": 12760, "km per litre": "" });
+    expect(fuel.at(-1)).toMatchObject({ "Meter Km": 12760, "Km Per Litre": "" });
     const helper = await makeUser("HELPER");
     expect((await book(helper)).SheetNames).toEqual(["Jobs", "Leave", "Overtime", "Payments"]);
     expect((await book(paster)).SheetNames).toEqual(["Jobs", "Leave", "Overtime", "Payments"]);

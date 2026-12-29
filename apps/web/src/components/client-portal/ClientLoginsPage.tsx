@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { apiFetch, apiDownload } from "@/api/client";
@@ -307,7 +308,7 @@ function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}
       <FixThis fix={fix} problems={checked.errors} wrongRows={checked.wrong_rows} checking={bulk.isPending}
         onCheck={()=>bulk.mutate({from:null,preview:true})} blocks="No login is created until every row here is right."/>
       <div className="flex flex-wrap items-center gap-2">
-        <span>{fix.fileName}: {checked.count} login{checked.count===1?"":"s"} ready</span>
+        <span><span className="as-typed">{fix.fileName}</span>: {checked.count} login{checked.count===1?"":"s"} ready</span>
         <Button size="sm" disabled={bulk.isPending||checked.wrong_rows>0||!checked.count} onClick={()=>bulk.mutate({from:null,preview:false})}>Create {checked.count} login{checked.count===1?"":"s"}</Button>
         <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={()=>{fix.close(); setChecked(null)}}>Cancel</Button>
       </div>
@@ -317,7 +318,7 @@ function AccountTools({privileged,refresh}:{privileged:boolean;refresh:()=>void}
       {data?.orders.map(o=><form key={o.id} className="flex flex-wrap items-center gap-2 border-t py-2" onSubmit={e=>{
         e.preventDefault();
         const select=e.currentTarget.elements.namedItem("company") as HTMLSelectElement;
-        if(window.confirm("Show "+o.order_no+" to "+select.selectedOptions[0].text+"?")) link.mutate({id:o.id,client_id:Number(select.value),client_name:o.client_name});
+        if(askConfirm("Show "+o.order_no+" to "+select.selectedOptions[0].text+"?")) link.mutate({id:o.id,client_id:Number(select.value),client_name:o.client_name});
       }}>
         <span>{o.order_no} · <ClientName name={o.client_name} /></span>
         <select required name="company" aria-label={"Company for "+o.order_no} className="max-w-full rounded border bg-background p-2">

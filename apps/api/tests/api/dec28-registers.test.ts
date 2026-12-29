@@ -97,8 +97,8 @@ describe("the registers", () => {
       expect(f.rows(f.names[1]!).length, name).toBeGreaterThan(3);
     }
     const orders = await file(admin, `/api/reports/register/orders/export?${q()}`);
-    expect(orders.rows("Line items")[2]).toContain("Billable amount");
-    expect((await file(admin, "/api/reports/register/attendance/export")).names).toContain("Day by day");
+    expect(orders.rows("Line Items")[2]).toContain("Billable Amount");
+    expect((await file(admin, "/api/reports/register/attendance/export")).names).toContain("Day By Day");
   });
 });
 
@@ -167,7 +167,7 @@ describe("Profit & Loss", () => {
 
   it("the cost sheet comes back filled in, and wrong rows hold the save", async () => {
     const f = await file(owner, "/api/production-costs/template");
-    const rows = f.rows("Production costs");
+    const rows = f.rows("Production Costs");
     const mineAt = rows.findIndex((r) => r[0] === flex);
     rows[mineAt]![3] = 6;
     rows.push(["Not there", "", "", 3, ""], [stand, "", "", "x", "31-02-2026"]);
@@ -184,7 +184,7 @@ describe("Profit & Loss", () => {
 
   it("its Excel file has every sheet", async () => {
     const f = await file(owner, `/api/reports/profit/export?from=${today()}&to=${today()}`);
-    expect(f.names).toEqual(["Summary", "Closed orders", "Order lines", "Order payments", "Company costs", "By line item", "By client", "Free work", "Running, not final", "Costs missing"]);
+    expect(f.names).toEqual(["Summary", "Closed Orders", "Order Lines", "Order Payments", "Company Costs", "By Line Item", "By Client", "Free Work", "Running, Not Final", "Costs Missing"]);
   });
 });
 

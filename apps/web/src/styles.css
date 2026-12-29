@@ -195,6 +195,29 @@
   }
 }
 
+/* Every word on screen starts with a capital (owner, 2026-12-29). Only the look changes: saved text
+   and what people type in a box stay as they are. Mark text that must show exactly as typed (chat
+   messages, emails, links, file names) with as-typed. lib/title-case.ts does the same for tooltips. */
+@layer base {
+  /* Browsers reset the case of buttons and lists, so they are named too. */
+  body, button, select, ::placeholder {
+    text-transform: capitalize;
+  }
+  code, pre, kbd {
+    text-transform: none;
+  }
+}
+
+@utility as-typed {
+  text-transform: none;
+  & :where(button) {
+    text-transform: none;
+  }
+  &::placeholder {
+    text-transform: none;
+  }
+}
+
 @utility glass-card {
   background: color-mix(in oklch, var(--card) 82%, transparent);
   backdrop-filter: blur(20px) saturate(140%);

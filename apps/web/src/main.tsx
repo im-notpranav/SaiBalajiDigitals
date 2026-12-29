@@ -6,6 +6,7 @@ import { getRouter } from "./router";
 import { queryClient } from "./lib/query-client";
 import { lastHome } from "./lib/auth-store";
 import { registerServiceWorker } from "./lib/push";
+import { installTooltipCase } from "./lib/title-case";
 import "./styles.css";
 
 const router = getRouter(queryClient);
@@ -58,6 +59,7 @@ setTimeout(() => {
 
 // The worker that shows push alerts (public/sw.js). It does not touch how pages load.
 registerServiceWorker();
+installTooltipCase();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

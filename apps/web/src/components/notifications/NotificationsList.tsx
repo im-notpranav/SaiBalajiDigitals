@@ -1,3 +1,4 @@
+import { titleCase } from "@/lib/title-case";
 import { Fragment, useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, BellOff, Loader2 } from "lucide-react";
@@ -118,7 +119,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <div className={cn("truncate", fresh ? "font-semibold" : "font-medium")}>{n.title}</div>
+                      <div className={cn("as-typed truncate", fresh ? "font-semibold" : "font-medium")}>{titleCase(n.title)}</div>
                       {fresh && (
                         <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">New</span>
                       )}
@@ -126,7 +127,7 @@ export function NotificationsList({ title = "Notifications", crumbs = [{ label: 
                         {isToday(when) ? formatDistanceToNow(when, { addSuffix: true }) : format(when, "d MMM, h:mm a")}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-sm text-muted-foreground">{n.body}</p>
+                    <p className="as-typed mt-0.5 text-sm text-muted-foreground">{titleCase(n.body)}</p>
                     {href && <p className="mt-1 text-xs font-medium text-primary">{notificationLinkLabel(n, href, user?.role)}</p>}
                   </div>
                 </div>

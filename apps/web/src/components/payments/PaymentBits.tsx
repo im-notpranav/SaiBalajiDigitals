@@ -576,7 +576,7 @@ export function NewPaymentRequestDialog({
                         <SelectLabel>{g.label}</SelectLabel>
                         {g.list.map((p) => (
                           <SelectItem key={p.id} value={String(p.id)} disabled={!!p.held} title={p.held ?? undefined}>
-                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to?.upi_id ?? "no number saved")}
+                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to?.upi_id ? <span className="as-typed">{p.pay_to.upi_id}</span> : "no number saved")}
                           </SelectItem>
                         ))}
                       </SelectGroup>

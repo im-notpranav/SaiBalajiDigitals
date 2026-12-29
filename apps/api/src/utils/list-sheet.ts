@@ -1,3 +1,4 @@
+import { writeBook } from "./title-book";
 import * as xlsx from "xlsx";
 import { withListChecks, type ListCheck } from "./order-template";
 
@@ -24,5 +25,5 @@ export function writeWithLists(wb: xlsx.WorkBook, lists: PickList[], lastRow: nu
     const col = String.fromCharCode(65 + i);
     return l.columns.map((c) => ({ sqref: `${c}2:${c}${lastRow}`, source: `Lists!$${col}$2:$${col}$${l.names.length + 1}`, what: l.what, error: l.error }));
   });
-  return withListChecks(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer, "xl/worksheets/sheet1.xml", checks);
+  return withListChecks(writeBook(wb), "xl/worksheets/sheet1.xml", checks);
 }

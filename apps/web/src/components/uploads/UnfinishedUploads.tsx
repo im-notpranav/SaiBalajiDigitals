@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { format } from "date-fns";
@@ -29,7 +30,7 @@ export function UnfinishedUploads({ kind }: { kind?: FixKind }) {
         {fixes.map((f) => (
           <li key={f.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-sm">
-              <p className="truncate font-medium">{FIX_LABELS[f.kind]}{f.file_name && ` · ${f.file_name}`}</p>
+              <p className="truncate font-medium">{FIX_LABELS[f.kind]}{f.file_name && <span className="as-typed"> · {f.file_name}</span>}</p>
               <p className="text-xs text-muted-foreground">
                 <span className="font-medium text-destructive">{f.wrong_count ? `${f.wrong_count} row${f.wrong_count === 1 ? "" : "s"} to fix` : "Fixed, not submitted yet"}</span>
                 {" · "}{format(new Date(f.updated_at), "dd MMM yyyy, h:mm a")}
@@ -44,7 +45,7 @@ export function UnfinishedUploads({ kind }: { kind?: FixKind }) {
                 variant="ghost"
                 disabled={remove.isPending}
                 aria-label={`Delete ${f.file_name ?? FIX_LABELS[f.kind]}`}
-                onClick={() => window.confirm("Delete this upload? Nothing from it that is not submitted yet is kept.") && remove.mutate(f)}
+                onClick={() => askConfirm("Delete this upload? Nothing from it that is not submitted yet is kept.") && remove.mutate(f)}
               >
                 <Trash2 className="h-4 w-4" aria-hidden />
               </Button>

@@ -136,7 +136,7 @@ export function ImportDialog({ open, saved, onClose: onClosed }: { open: boolean
           <div className="grid min-h-[12rem] gap-3">
             <div className="flex items-center gap-2 rounded-xl border p-2.5 text-sm">
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-success" />
-              <span className="min-w-0 flex-1 truncate">{fix.fileName || "Reading the file"}</span>
+              <span className="min-w-0 flex-1 as-typed truncate">{fix.fileName || "Reading The File"}</span>
               <Button variant="ghost" size="sm" onClick={() => input.current?.click()} disabled={preview.isPending || apply.isPending}>
                 Choose another
               </Button>

@@ -61,7 +61,7 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-xs text-muted-foreground">Pay {payeeName(r)}</div>
-          {r.upi_id && <div className="break-all font-mono text-xl font-bold tabular-nums">{payeeText(r)}</div>}
+          {r.upi_id && <div className="as-typed break-all font-mono text-xl font-bold tabular-nums">{payeeText(r)}</div>}
         </div>
         {r.upi_id && (
           <Button

@@ -224,7 +224,7 @@ export function Composer({
                 ? "Edit message"
                 : `Reply to ${reply!.sender_name ?? "message"}${reply!.group ? ` · ${reply!.group}` : ""}`}
             </span>
-            <span className="block truncate text-muted-foreground">{(editing ?? reply!).body}</span>
+            <span className="as-typed block truncate text-muted-foreground">{(editing ?? reply!).body}</span>
           </span>
           <Button
             type="button"

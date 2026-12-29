@@ -203,7 +203,7 @@ function ColumnFilter({
           <Icon className="h-3.5 w-3.5" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-2 text-left text-sm font-normal normal-case tracking-normal text-foreground">
+      <PopoverContent align="start" className="w-64 p-2 text-left text-sm font-normal capitalize tracking-normal text-foreground">
         {onSort && (
           <div className="mb-2 grid grid-cols-2 gap-1 border-b pb-2">
             {dirs.map((d) => (

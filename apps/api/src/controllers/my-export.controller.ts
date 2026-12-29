@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
@@ -163,7 +164,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
     const name = `${(user.username ?? "me").replace(/[^A-Za-z0-9_-]/g, "")}-${raw}.xlsx`;
     res.setHeader("Content-Disposition", `attachment; filename=${name}`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    return res.send(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }));
+    return res.send(writeBook(wb));
   } catch (err) {
     console.error("myMonthExport", err);
     return res.status(500).json({ message: "Internal server error" });

@@ -26,7 +26,7 @@ describe("order template pick-lists (D20)", () => {
   it("adds a hidden Lists sheet and warning-style drop-downs on the name columns", () => {
     const book = buildOrderTemplate({ clients: ["Ad India", "B & Co"], locations: ["Malakpet"], media: ["Eco Solvent"] });
     const wb = xlsx.read(book, { type: "buffer" });
-    expect(wb.SheetNames).toEqual(["Orders", "How to fill", "Lists"]);
+    expect(wb.SheetNames).toEqual(["Orders", "How To Fill", "Lists"]);
     expect(wb.Workbook?.Sheets?.[2]?.Hidden).toBe(1);
     expect(wb.Sheets.Lists!.A3!.v).toBe("B & Co");
     expect(wb.Sheets.Orders!.N1!.v).toBe("Remark");

@@ -604,7 +604,7 @@ export function UsersPage() {
                           {" · "}
                           {u.phone ? u.phone : <span className="text-warning">no phone</span>}
                           {" · "}
-                          {u.email ? u.email : <span className="text-warning">no email</span>}
+                          {u.email ? <span className="as-typed">{u.email}</span> : <span className="text-warning">no email</span>}
                           {u.whatsapp_opt_out && " · WhatsApp off"}
                         </div>
                       </div>

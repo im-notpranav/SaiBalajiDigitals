@@ -220,7 +220,7 @@ function DecideBox({
           <div className="flex flex-wrap gap-2">
             {files.map((f) => (
               <Button key={f.id} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => openApprovalFile(f.url).catch((e) => toast.error("Could not open the file", { description: friendlyError(e) }))}>
-                <FileText className="mr-1.5 h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">{f.name}</span>
+                <FileText className="mr-1.5 h-4 w-4 shrink-0" aria-hidden /> <span className="as-typed truncate">{f.name}</span>
               </Button>
             ))}
           </div>

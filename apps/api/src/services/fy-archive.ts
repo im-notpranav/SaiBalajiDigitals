@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import { shortNames } from "../utils/client-short-names";
 import { payeeName } from "../utils/payment-payees";
 import { expenseLabel } from "../utils/expense-labels";
@@ -611,7 +612,7 @@ export async function buildFyWorkbook(fy: Fy) {
     ["Person", "Day", "Activity", "Client", "Area", "Note", "Remarks", "Time", "Completed On"],
   );
 
-  const buffer: Buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx", compression: true });
+  const buffer: Buffer = writeBook(wb, true);
   return { buffer, counts, filename: `SBD-BMS-${fy.label.replace(/\s+/g, "-")}.xlsx` };
 }
 

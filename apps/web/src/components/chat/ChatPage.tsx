@@ -369,6 +369,7 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-[13px]",
+              r.last && !r.last.system && r.status !== "PENDING" && r.status !== "REJECTED" && "as-typed",
               r.unread ? "text-foreground" : "text-muted-foreground",
             )}
           >

@@ -57,10 +57,10 @@ describe("attendance reports", () => {
   it("the day report has everyone, with overtime and the counts", async () => {
     const f = await excel("daily/report/excel?date=2027-01-04");
     expect(f.name).toContain("Attendance All Staff 04-01-2027.xlsx");
-    const [title, note, head, ...rows] = f.rows("Day report");
+    const [title, note, head, ...rows] = f.rows("Day Report");
     expect(title[0]).toContain("04-01-2027");
-    expect(note[0]).toMatch(/Present \d+ .*Half day \d+ .*Absent \d+ .*Overtime \d+/);
-    expect(head).toContain("Overtime hours");
+    expect(note[0]).toMatch(/Present \d+ .*Half Day \d+ .*Absent \d+ .*Overtime \d+/);
+    expect(head).toContain("Overtime Hours");
     const mine = rows.find((r) => r[1] === p.name)!;
     expect(mine.slice(4, 7)).toEqual(["Present", expect.stringMatching(/^9:00/), expect.stringMatching(/^6:30/)]);
     expect(mine[7]).toBeCloseTo(570 / 1440);
@@ -72,7 +72,7 @@ describe("attendance reports", () => {
   it("the register has a mark for each date and the totals", async () => {
     const f = await excel("report/excel?month=2027-01");
     expect(f.name).toContain("Attendance All Staff January 2027.xlsx");
-    expect(f.sheets).toEqual(["Attendance", "Overtime hours"]);
+    expect(f.sheets).toEqual(["Attendance", "Overtime Hours"]);
     const [, , head, ...rows] = f.rows("Attendance");
     expect(head).toHaveLength(4 + 31 + 8);
     const mark = (u: U, day: number) => rows.find((r) => r[1] === u.name)![3 + day];
@@ -81,7 +81,7 @@ describe("attendance reports", () => {
     expect(rows.find((r) => r[1] === never.name)!.slice(35)).toEqual([0, 0, 14, 0, 3, 0, 0, 0]);
     expect([11, 12, 13].map((d) => mark(joined, d))).toEqual(["", "A", "A"]);
     expect([5, 6, 7].map((d) => mark(office, d))).toEqual(["", "P", ""]);
-    const [, , ...ot] = f.rows("Overtime hours");
+    const [, , ...ot] = f.rows("Overtime Hours");
     expect(ot.find((r) => r[1] === p.name)!.at(-1)).toBeCloseTo(240 / 1440);
   });
 
@@ -90,7 +90,7 @@ describe("attendance reports", () => {
     expect(f.name).toContain(p.name);
     const [title, note, , ...rows] = f.rows("Attendance");
     expect(title[0]).toContain(p.name);
-    expect(note[0]).toContain("Present 1   Half days 1");
+    expect(note[0]).toContain("Present 1   Half Days 1");
     expect(rows).toHaveLength(32);
     expect(rows[4].slice(0, 5)).toEqual(["05-01-2027", "Tue", "Half day", expect.stringMatching(/^9:00/), "No logout"]);
     expect(rows[2]).toEqual(["03-01-2027", "Sun", "Day off", "", "", "", "", "", "", "Sunday"]);

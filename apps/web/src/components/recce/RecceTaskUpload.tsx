@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -219,7 +220,7 @@ function AssignDialog({ saved, onClose }: { saved: FullUploadFix | null; onClose
   const close = () => {
     if (busy) return;
     if (fix.saved === "yes") toast.info("Kept in Drafts. Open it there to finish.");
-    else if (rows?.length && !window.confirm("Close without assigning these Recces?")) return;
+    else if (rows?.length && !askConfirm("Close without assigning these Recces?")) return;
     onClose();
   };
 
@@ -303,7 +304,7 @@ function AssignDialog({ saved, onClose }: { saved: FullUploadFix | null; onClose
                   stores={earlier.data?.stores ?? []}
                   onChange={(next) => change(r.key, next)}
                   onRemove={() =>
-                    window.confirm(
+                    askConfirm(
                       `Remove store ${i + 1}${r.store_name ? ` (${r.store_name})` : ""} from this upload?`,
                     ) && setRows(rows.filter((x) => x.key !== r.key))
                   }

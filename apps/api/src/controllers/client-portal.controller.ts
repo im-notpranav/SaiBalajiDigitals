@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import type { RowProblem } from "../utils/upload-problems";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
@@ -234,7 +235,7 @@ export async function exportLogins(_req:Request,res:Response) {
     xlsx.utils.book_append_sheet(book,xlsx.utils.aoa_to_sheet(rows),"Client logins");
     const clients=await prisma.client.findMany({where:{is_active:true},select:{id:true,name:true,code:true},orderBy:{name:"asc"}});
     xlsx.utils.book_append_sheet(book,xlsx.utils.json_to_sheet(clients),"Company IDs");
-    res.attachment("client-logins.xlsx").send(xlsx.write(book,{type:"buffer",bookType:"xlsx"}));
+    res.attachment("client-logins.xlsx").send(writeBook(book));
   } catch(err){serverError(res,"export logins",err);}
 }
 

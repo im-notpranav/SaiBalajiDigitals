@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -452,7 +453,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                       className="shrink-0 text-destructive"
                       aria-label={`Remove ${short(o.client_name)} from this upload`}
                       disabled={busy}
-                      onClick={() => window.confirm(`Remove ${short(o.client_name)} from this upload? Its order will not be created.`) && takeOff([o])}
+                      onClick={() => askConfirm(`Remove ${short(o.client_name)} from this upload? Its order will not be created.`) && takeOff([o])}
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

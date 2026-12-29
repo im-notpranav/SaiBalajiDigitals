@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,7 @@ export function FixThis({
                   className="h-8 shrink-0 text-destructive"
                   disabled={checking}
                   onClick={() => {
-                    if (!window.confirm(`Remove ${where.toLowerCase()} from this upload? It will not be submitted.`)) return;
+                    if (!askConfirm(`Remove ${where.toLowerCase()} from this upload? It will not be submitted.`)) return;
                     fix.clearRows((_, n) => n === row, tab);
                     onCheck();
                   }}

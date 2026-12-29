@@ -81,7 +81,7 @@ export function SearchPanel({
                         {shortWhen(m.created_at)}
                       </span>
                     </span>
-                    <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">
+                    <span className="as-typed line-clamp-2 text-sm [overflow-wrap:anywhere]">
                       <Found text={m.body} q={q} />
                     </span>
                   </button>
@@ -90,7 +90,7 @@ export function SearchPanel({
             </ul>
           ) : (
             <p className="p-8 text-center text-sm text-muted-foreground">
-              Nothing found for &ldquo;{q}&rdquo;.
+              Nothing found for &ldquo;<span className="as-typed">{q}</span>&rdquo;.
             </p>
           )
         ) : isFetching ? (

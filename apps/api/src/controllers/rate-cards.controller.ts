@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
@@ -506,7 +507,7 @@ function sendBook(res: Response, rows: (string | number)[][], filename: string, 
     "Content-Type",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   );
-  return res.send(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }));
+  return res.send(writeBook(wb));
 }
 
 /**
@@ -529,7 +530,7 @@ function bulkTemplate(clients: string[], items: string[]): Buffer {
   ]
     .filter((c) => c.names.length)
     .map((c) => ({ sqref: `${c.col}2:${c.col}5001`, source: `Lists!$${c.col}$2:$${c.col}$${c.names.length + 1}`, what: c.what }));
-  return withListChecks(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }), "xl/worksheets/sheet1.xml", checks, "that client's rates");
+  return withListChecks(writeBook(wb), "xl/worksheets/sheet1.xml", checks, "that client's rates");
 }
 
 const CLIENT_HEADERS = ["Client", "Line item", "Current rate", "New rate", "Effective from"];

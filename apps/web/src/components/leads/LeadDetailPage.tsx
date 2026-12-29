@@ -238,7 +238,7 @@ function Details({ l }: { l: Lead }) {
         {row("Company", l.company_name)}
         {row("Person", l.contact_name)}
         {row("Mobile", l.mobile)}
-        {row("Email", l.email ?? "–")}
+        {row("Email", <span className="as-typed">{l.email ?? "–"}</span>)}
         {row("Area", l.area_name)}
         {row("Lead from", l.source)}
         {row("CSM", l.csm ? `${l.csm.name}${l.assigned_by ? ` (given by ${l.assigned_by})` : ""}` : "Not assigned yet")}

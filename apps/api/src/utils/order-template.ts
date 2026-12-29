@@ -1,3 +1,4 @@
+import { writeBook } from "./title-book";
 import { shortNames } from "./client-short-names";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
@@ -428,7 +429,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
       checks.push({ sqref: `${c.cell}2:${c.cell}${MAX_ROWS + 1}`, source: `Lists!$${col}$2:$${col}$${c.names.length + 1}`, what: c.what });
     });
   }
-  return withListChecks(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }), "xl/worksheets/sheet1.xml", checks);
+  return withListChecks(writeBook(wb), "xl/worksheets/sheet1.xml", checks);
 }
 
 /** An export of the matching orders, in the template's columns and nothing else. */
@@ -498,6 +499,6 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
     ["FY starting", year ?? "All"], ["Matching orders",orders.length],
     ...["section","status","q","order_no","client","store","creator","from","to","waiting"].filter(k=>filters[k]).map(k=>[k,String(filters[k])])
   ]),"Selection");
-  const buffer: Buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
+  const buffer: Buffer = writeBook(wb);
   return { buffer, orderCount: orders.length, itemCount: orders.reduce((n,o)=>n+o.items.length,0) };
 }

@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useLineRules } from "@/api/rateCards";
 import { Size } from "@/components/common/Size";
 import { useTableTools } from "@/components/common/TableTools";
@@ -475,7 +476,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                     className="text-destructive"
                     disabled={remove.isPending}
                     onClick={() => {
-                      if (confirm(`Delete draft ${d.quote_no}? This cannot be undone.`))
+                      if (askConfirm(`Delete draft ${d.quote_no}? This cannot be undone.`))
                         remove.mutate();
                     }}
                   >

@@ -434,7 +434,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                       {e.contact_person || e.contact_number || e.email ? (
                         <>
                           <div>{[e.short_name, e.contact_person].filter(Boolean).join(" · ") || "—"}</div>
-                          <div className="text-muted-foreground">{[e.contact_number, e.email].filter(Boolean).join(" · ")}</div>
+                          <div className="as-typed text-muted-foreground">{[e.contact_number, e.email].filter(Boolean).join(" · ")}</div>
                         </>
                       ) : (
                         <span className="text-muted-foreground">{e.short_name || "—"}</span>

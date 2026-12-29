@@ -1,3 +1,4 @@
+import { titleCase } from "@/lib/title-case";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -140,7 +141,7 @@ export function PushBanner({ placement }: { placement: "page" | "app" }) {
       <BellRing className="hidden h-5 w-5 shrink-0 text-primary sm:block" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-sm font-semibold">Get alerts on this device</div>
-        <p className="text-xs text-muted-foreground">{text}</p>
+        <p className="as-typed text-xs text-muted-foreground">{titleCase(text)}</p>
       </div>
       {state === "off" && (
         <Button size="sm" className="shrink-0 rounded-xl" onClick={turnOn} disabled={busy}>

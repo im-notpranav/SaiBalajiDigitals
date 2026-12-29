@@ -1,3 +1,4 @@
+import { writeBook } from "./title-book";
 import * as xlsx from "xlsx";
 import { MAX_MACHINES_PER_LINE } from "./line-machines";
 import { HSN_PATTERN } from "./validators-master";
@@ -589,5 +590,5 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   ]);
   guide["!cols"] = [{ wch: 110 }];
   xlsx.utils.book_append_sheet(wb, guide, "How to fill");
-  return xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
+  return writeBook(wb);
 }

@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -96,7 +97,7 @@ function OrderDetailAdmin() {
         <Button 
           variant="destructive" 
           onClick={() => {
-            if (confirm("Are you sure you want to force close this order? This action cannot be fully undone.")) {
+            if (askConfirm("Are you sure you want to force close this order? This action cannot be fully undone.")) {
               forceCloseMutation.mutate();
             }
           }}

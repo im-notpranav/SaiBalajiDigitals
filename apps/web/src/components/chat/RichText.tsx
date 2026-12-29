@@ -62,7 +62,7 @@ export function RichText({
     if (from < text.length) out.push(text.slice(from));
     return out;
   }, [text, tags, mine, orders]);
-  return <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{parts}</span>;
+  return <span className="as-typed whitespace-pre-wrap [overflow-wrap:anywhere]">{parts}</span>;
 }
 
 function OrderLink({ no }: { no: string }) {

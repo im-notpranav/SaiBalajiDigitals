@@ -489,7 +489,7 @@ export function BillRequestDialog({ request: r, as, onClose }: { request: BillRe
         {r.status === "CANCELLED" && r.return_reason && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">Accounts sent it back: {r.return_reason}</p>}
         {r.file_name && (
           <Button variant="outline" size="sm" className="justify-self-start" onClick={() => openBillFile(r.id).catch(failed)}>
-            <FileText aria-hidden /> <span className="max-w-72 truncate">{r.file_name}</span>
+            <FileText aria-hidden /> <span className="as-typed max-w-72 truncate">{r.file_name}</span>
           </Button>
         )}
         {isOpen(r) && accounts && reason === null && <BillForm r={r} onDone={(no) => done(`Bill ${no} made for ${r.order_no}`)} onError={failed} onSendBack={() => setReason("")} />}
@@ -566,7 +566,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
       )}
       <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed px-3 py-3 text-sm hover:bg-muted/40 focus-within:ring-2 focus-within:ring-ring">
         <Paperclip className="h-4 w-4 text-primary" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{file?.name ?? r.file_name ?? "Attach the bill (PDF or photo, up to 5 MB)"}</span>
+        <span className="as-typed min-w-0 flex-1 truncate">{file?.name ?? r.file_name ?? "Attach The Bill (PDF Or Photo, Up To 5 MB)"}</span>
         <input type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
       <DialogFooter className="gap-2 sm:space-x-0">

@@ -209,9 +209,9 @@ function DeliveryLog() {
                   <div className="text-xs text-muted-foreground">{formatWhen(m.created_at)}</div>
                 </div>
                 <div className="min-w-0 text-sm">
-                  <div className="whitespace-pre-wrap break-words">{m.preview}</div>
+                  <div className="as-typed whitespace-pre-wrap break-words">{m.preview}</div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    <span className="font-mono">{m.template}</span>
+                    <span className="as-typed font-mono">{m.template}</span>
                     {m.attempts > 1 ? ` · ${m.attempts} tries` : ""}
                     {m.delivered_at ? ` · delivered ${formatWhen(m.delivered_at)}` : ""}
                     {m.read_at ? ` · read ${formatWhen(m.read_at)}` : ""}
@@ -223,7 +223,7 @@ function DeliveryLog() {
                       rel="noopener noreferrer"
                       className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
                     >
-                      <ExternalLink className="h-3 w-3" /> {m.link}
+                      <ExternalLink className="h-3 w-3" /> <span className="as-typed">{m.link}</span>
                     </a>
                   )}
                   {m.error && (
@@ -288,7 +288,7 @@ function Templates({ setup }: { setup: WhatsAppSetup }) {
         <div className="mt-3 grid gap-1 rounded-lg border bg-muted/40 px-3 py-2 text-foreground">
           <div className="font-medium">Add the same button to every template</div>
           <div>
-            Type <strong>Visit website</strong>, text <strong>{setup.button.text}</strong>, URL type <strong>Dynamic</strong>:
+            Type <strong>Visit website</strong>, text <strong className="as-typed">{setup.button.text}</strong>, URL type <strong>Dynamic</strong>:
           </div>
           <div className="flex items-center gap-2">
             <code className="break-all rounded bg-background px-2 py-1 text-xs">{setup.button.url}</code>
@@ -306,7 +306,7 @@ function Templates({ setup }: { setup: WhatsAppSetup }) {
         <div key={t.template} className="surface-panel grid gap-2 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-semibold">{t.template}</span>
+              <span className="as-typed font-mono text-sm font-semibold">{t.template}</span>
               <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => copy(t.template, "Name")} aria-label={`Copy ${t.template}`}>
                 <Copy className="h-3.5 w-3.5" />
               </Button>
@@ -316,13 +316,13 @@ function Templates({ setup }: { setup: WhatsAppSetup }) {
             </span>
           </div>
           <div className="flex items-start gap-2">
-            <p className="flex-1 rounded-lg bg-muted/60 px-3 py-2 text-sm">{t.body}</p>
+            <p className="flex-1 rounded-lg bg-muted/60 as-typed px-3 py-2 text-sm">{t.body}</p>
             <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => copy(t.body, "Text")} aria-label="Copy text">
               <Copy className="h-3.5 w-3.5" />
             </Button>
           </div>
           <div className="text-xs text-muted-foreground">
-            Button sample: <span className="font-mono">{t.button_sample}</span>
+            Button sample: <span className="as-typed font-mono">{t.button_sample}</span>
           </div>
           <div className="text-xs text-muted-foreground">
             {t.vars.map((v, i) => (

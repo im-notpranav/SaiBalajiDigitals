@@ -67,7 +67,7 @@ export async function shareLinkText(url: string, title: string, what: string): P
     toast.success("Link copied. Paste it into WhatsApp or an email.");
     return true;
   } catch {
-    toast.info(url, { duration: 30_000, description: "Copy this link and send it." });
+    toast.info(url, { className: "as-typed", duration: 30_000, description: "Copy This Link And Send It." });
     return true;
   }
 }

@@ -133,8 +133,8 @@ function Quote({
         {q.sender_id === me ? "You" : (q.sender_name ?? "Deleted user")}
         {q.group && ` · ${q.group}`}
       </span>
-      <span className="line-clamp-2 [overflow-wrap:anywhere]">
-        {q.deleted ? "This message was deleted" : q.body}
+      <span className="as-typed line-clamp-2 [overflow-wrap:anywhere]">
+        {q.deleted ? "This Message Was Deleted" : q.body}
       </span>
     </>
   );
@@ -730,7 +730,7 @@ export function Conversation({
             <span className="block truncate font-semibold text-primary">
               Pinned · {data.pinned.sender_name ?? "Deleted user"}
             </span>
-            <span className="block truncate">{data.pinned.body}</span>
+            <span className="as-typed block truncate">{data.pinned.body}</span>
           </span>
         </button>
       )}

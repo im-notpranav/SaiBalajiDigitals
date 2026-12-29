@@ -1,3 +1,4 @@
+import { titleCase } from "../utils/title-case";
 import { withShortClients } from "../utils/client-short-names";
 import { Agent } from "node:https";
 import webpush from "web-push";
@@ -75,8 +76,9 @@ export async function pushNotifications(written: PushNote[]): Promise<void> {
       .map((n) => ({
         sub,
         payload: JSON.stringify({
-          title: clip(n.title, 120),
-          body: clip(n.body, 400),
+          // Chat messages go out as they were typed.
+          title: clip(n.chat ? n.title : titleCase(n.title), 120),
+          body: clip(n.chat ? n.body : titleCase(n.body), 400),
           // The /go page works out the right page for the reader's role, as WhatsApp links do.
           // A stored page path ("/admin/lump-sum") opens as it is; any other link goes through /go,
           // which works out the page for the reader's role.

@@ -802,7 +802,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           </div>
 
           <h3 className={`mb-2 mt-4 ${sectionTitle}`}>
-            Line items <span className="font-normal normal-case tracking-normal">({store.lines.length})</span>
+            Line items <span className="font-normal capitalize tracking-normal">({store.lines.length})</span>
           </h3>
 
           {lineItemsLocked && (

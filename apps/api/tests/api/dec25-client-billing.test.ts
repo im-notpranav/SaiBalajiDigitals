@@ -179,7 +179,7 @@ describe("outstanding report", () => {
     });
     expect(file.headers["content-disposition"]).toContain("outstanding_");
     const [row] = xlsx.utils.sheet_to_json<Record<string, unknown>>(xlsx.read(file.body).Sheets.Outstanding!);
-    expect(row).toMatchObject({ "Order No": order.order_no, "Invoice No": invoice_no, "Invoice Amount": 1180, "Advance Received": 200, "Total To Be Received": 980, "Ageing (days)": 40 });
+    expect(row).toMatchObject({ "Order No": order.order_no, "Invoice No": invoice_no, "Invoice Amount": 1180, "Advance Received": 200, "Total To Be Received": 980, "Ageing (Days)": 40 });
   });
 
   it("both are for the Admin and the Operations Head", async () => {

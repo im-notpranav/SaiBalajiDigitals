@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import { guardRoster } from "../utils/roster";
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
@@ -125,7 +126,7 @@ function sendBook(res: Response, rows: unknown[][], filename: string) {
   xlsx.utils.book_append_sheet(wb, ws, "OMS User Template");
   res.setHeader("Content-Disposition", `attachment; filename=${filename}`);
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  return res.send(xlsx.write(wb, { type: "buffer", bookType: "xlsx" }));
+  return res.send(writeBook(wb));
 }
 
 /**

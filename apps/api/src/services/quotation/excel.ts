@@ -4,6 +4,7 @@
  *   can be pasted into a bulk order upload; the quotation's own details come after Amount;
  * - the blank sheet for bulk-uploading lines, and the reader for it.
  */
+import { writeBook } from "../../utils/title-book";
 import type { RowProblem } from "../../utils/upload-problems";
 import * as xlsx from "xlsx";
 import { writeWithLists } from "../../utils/list-sheet";
@@ -70,7 +71,7 @@ export function quotationWorkbook(q: SheetQuote): Buffer {
   ws["!cols"] = header.map((h) => ({ wch: Math.max(8, Math.min(32, h.length + 4)) }));
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, "Quotation");
-  return xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  return writeBook(wb);
 }
 
 /** The columns of the bulk-upload sheet for quotation lines. */

@@ -239,7 +239,7 @@ export function ReceiptsDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Read by</DialogTitle>
-          <DialogDescription className="line-clamp-2 [overflow-wrap:anywhere]">
+          <DialogDescription className="as-typed line-clamp-2 [overflow-wrap:anywhere]">
             {m.body}
           </DialogDescription>
         </DialogHeader>
@@ -379,7 +379,7 @@ export function ForwardDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Forward to</DialogTitle>
-          <DialogDescription className="line-clamp-2 [overflow-wrap:anywhere]">
+          <DialogDescription className="as-typed line-clamp-2 [overflow-wrap:anywhere]">
             {m.body}
           </DialogDescription>
         </DialogHeader>

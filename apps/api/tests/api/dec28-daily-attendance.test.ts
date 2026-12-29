@@ -92,15 +92,15 @@ describe("the daily absent list", () => {
     expect(res.status).toBe(200);
     expect(res.headers["content-disposition"]).toContain("Absent Detail 05-01-2027.xlsx");
     const wb = xlsx.read(res.body, { type: "buffer" });
-    expect(wb.SheetNames).toEqual(["Absent Detail", "All staff"]);
+    expect(wb.SheetNames).toEqual(["Absent Detail", "All Staff"]);
     const [title, head, ...rows] = xlsx.utils.sheet_to_json<any[]>(wb.Sheets["Absent Detail"], { header: 1 });
     expect(title[0]).toBe("05-01-2027 - Absent Detail");
-    expect(head).toEqual(["S.No", "Name of Emp", "Code", "Status"]);
+    expect(head).toEqual(["S.No", "Name Of Emp", "Code", "Status"]);
     expect(rows.map((r) => r[0])).toEqual(rows.map((_, i) => i + 1));
     expect(rows.find((r) => r[1] === absent.name)?.slice(1)).toEqual([absent.name, 99003, "Absent"]);
     expect(rows.find((r) => r[1] === leave.name)?.[3]).toBe("On leave");
     expect(rows.some((r) => r[1] === present.name)).toBe(false);
-    const all = xlsx.utils.sheet_to_json<any[]>(wb.Sheets["All staff"], { header: 1 });
+    const all = xlsx.utils.sheet_to_json<any[]>(wb.Sheets["All Staff"], { header: 1 });
     expect(all.find((r) => r[1] === present.name)?.slice(3)).toEqual(["Paster", "Present", expect.stringMatching(/^9:00/), expect.stringMatching(/^6:00/), expect.any(String)]);
   });
 });

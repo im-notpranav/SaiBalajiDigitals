@@ -1,3 +1,4 @@
+import { writeBook } from "../utils/title-book";
 import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
@@ -1793,7 +1794,7 @@ export const exportReport = async (req: Request, res: Response) => {
       }
       xlsx.utils.book_append_sheet(wb, sheet, sheetName(s.name));
     }
-    const buffer = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
+    const buffer = writeBook(wb);
     res.setHeader(
       "Content-Disposition",
       `attachment; filename=${AS_OF_NOW.has(String(req.params.tab)) ? `${req.params.tab === "pending" ? "pending_orders" : "outstanding"}_${todayIst()}` : `report_${req.params.tab}_${built.range.from}_to_${built.range.to}`}.xlsx`,

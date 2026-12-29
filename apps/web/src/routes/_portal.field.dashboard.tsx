@@ -266,7 +266,7 @@ function JobGroup({
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
         {title}
         {jobs.length > 0 && (
-          <span className="font-medium normal-case tracking-normal tabular-nums">
+          <span className="font-medium capitalize tracking-normal tabular-nums">
             {jobs.length}
           </span>
         )}

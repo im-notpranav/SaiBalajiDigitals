@@ -1,3 +1,4 @@
+import { titleCase } from "../utils/title-case";
 import JSZip from "jszip";
 
 /**
@@ -152,7 +153,9 @@ function sheetXml(s: Sheet): string {
   );
 }
 
-export async function workbook(sheets: Sheet[]): Promise<Buffer> {
+export async function workbook(given: Sheet[]): Promise<Buffer> {
+  // A capital on every word of the app's own text (owner, 2026-12-29); the rows stay as they are.
+  const sheets = given.map((s) => ({ ...s, name: titleCase(s.name), title: titleCase(s.title), note: s.note && titleCase(s.note), head: s.head.map(titleCase), empty: titleCase(s.empty) }));
   const zip = new JSZip();
   const type = "application/vnd.openxmlformats-officedocument.spreadsheetml";
   zip.file(

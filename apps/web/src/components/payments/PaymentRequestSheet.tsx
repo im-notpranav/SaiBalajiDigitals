@@ -178,7 +178,7 @@ export function PaymentRequestSheet({
                     toast.success(`${UPI_METHOD_LABELS[r.upi_method]} copied`);
                   }}
                 >
-                  <span className="break-all">{payeeText(r)}</span>
+                  <span className="as-typed break-all">{payeeText(r)}</span>
                   <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 </button> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
               </div>

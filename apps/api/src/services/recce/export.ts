@@ -4,6 +4,7 @@
  * and one Excel file with a row per
  * measurement in the order template's layout. The old app only had the Excel.
  */
+import { writeBook } from "../../utils/title-book";
 import * as xlsx from "xlsx";
 import { prisma } from "../../utils/prisma";
 import { ddmmyyyy, measurementNo, sftOf } from "../../utils/recce";
@@ -127,5 +128,5 @@ export async function recceWorkbook(ids: number[]): Promise<Buffer> {
   const ws = xlsx.utils.json_to_sheet(rows, { header });
   ws["!cols"] = [6, 11, 28, 16, 24, 12, 32, 14, 14, 6, 10, 8, 10, 36, 12, 16, 40, 30, 18, 14, 18, 18, 30].map((wch) => ({ wch }));
   xlsx.utils.book_append_sheet(wb, ws, "Recces");
-  return xlsx.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  return writeBook(wb);
 }

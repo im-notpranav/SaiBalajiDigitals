@@ -1,3 +1,4 @@
+import { titleCase } from "@/lib/title-case";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -266,8 +267,8 @@ export function TopHeader() {
                 >
                   <div className="flex w-full items-center gap-2">
                     <NotificationIcon n={n} className="h-3.5 w-3.5 shrink-0" />
-                    <span className={cn("line-clamp-1", fresh ? "font-semibold" : "font-medium")}>
-                      {n.title}
+                    <span className={cn("as-typed line-clamp-1", fresh ? "font-semibold" : "font-medium")}>
+                      {titleCase(n.title)}
                     </span>
                     {fresh && (
                       <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-primary" />
@@ -276,7 +277,7 @@ export function TopHeader() {
                       {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
                     </span>
                   </div>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>
+                  <span className="as-typed line-clamp-2 text-xs text-muted-foreground">{titleCase(n.body)}</span>
                   {href ? (
                     <span className="text-[11px] font-medium text-primary">
                       {notificationLinkLabel(n, href, user?.role)}

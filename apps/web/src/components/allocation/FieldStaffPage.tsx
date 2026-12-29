@@ -294,7 +294,7 @@ export function FieldStaffPage() {
                   <TableCell className="tabular-nums">{s.emp_code ?? "—"}</TableCell>
                   <TableCell className="tabular-nums">
                     <div>{s.phone ?? <span className="text-muted-foreground">Missing</span>}</div>
-                    <div className="text-xs text-muted-foreground">{s.email ?? "No email"}</div>
+                    <div className="as-typed text-xs text-muted-foreground">{s.email ?? "No Email"}</div>
                   </TableCell>
                   <TableCell>
                     {s.is_active ? (

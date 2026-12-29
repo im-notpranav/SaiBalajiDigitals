@@ -64,7 +64,7 @@ describe("the client's template", () => {
     const sheet = xlsx.read(res.body, { type: "buffer" }).Sheets["Rate Card"]!;
     expect(sheet["!autofilter"]).toBeTruthy();
     const rows = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: "" }) as unknown[][];
-    expect(rows[0]).toEqual(HEAD);
+    expect(rows[0]).toEqual(["Client", "Line Item", "Current Rate", "New Rate", "Effective From"]);
     const items = rows.slice(1).map((r) => r[1]);
     expect(items[0]).toBe(busy);
     expect(items.indexOf(common)).toBeLessThan(items.indexOf(quiet));

@@ -138,7 +138,7 @@ export function UserSheetButtons() {
           <DialogHeader>
             <DialogTitle>Check the sheet</DialogTitle>
             <DialogDescription>
-              {fix.fileName && <span className="font-medium text-foreground">{fix.fileName}. </span>}
+              {fix.fileName && <span className="as-typed font-medium text-foreground">{fix.fileName}. </span>}
               Nothing is saved yet. A user name already in the app is updated; its password changes only where the Password cell is filled.
             </DialogDescription>
           </DialogHeader>

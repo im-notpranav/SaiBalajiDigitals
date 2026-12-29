@@ -205,13 +205,13 @@ export function MoneyTab({ data, orderLink }: TabProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <div className="mb-2 flex items-baseline justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Loss <span className="text-sm normal-case tracking-normal text-destructive">{fmt.inr(k.loss)}</span>
+                Loss <span className="text-sm capitalize tracking-normal text-destructive">{fmt.inr(k.loss)}</span>
               </div>
               <BarList rows={data.loss_by_reason.map((l: any) => ({ label: remarkLabel(l.reason), value: l.amount }))} format={fmt.inr} color={COLORS.bad} empty="No loss." />
             </div>
             <div>
               <div className="mb-2 flex items-baseline justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Adjustments <span className="text-sm normal-case tracking-normal">{fmt.signed(k.net_adjustment)}</span>
+                Adjustments <span className="text-sm capitalize tracking-normal">{fmt.signed(k.net_adjustment)}</span>
               </div>
               <BarList rows={data.adjustments_by_type.map((a: any) => ({ label: remarkLabel(a.type), value: a.amount }))} format={fmt.signed} color={COLORS.info} empty="No adjustments." />
             </div>

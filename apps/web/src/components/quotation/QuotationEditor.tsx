@@ -1,3 +1,4 @@
+import { askConfirm } from "@/lib/title-case";
 import { useLineRules } from "@/api/rateCards";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -400,7 +401,7 @@ export function QuotationEditor({
   const removeStore = (s: DraftStore) => {
     if (
       !storeIsBlank(s) &&
-      !confirm(`Remove ${s.store_name.trim() || "this store"} and its ${s.lines.length} line(s)?`)
+      !askConfirm(`Remove ${s.store_name.trim() || "this store"} and its ${s.lines.length} line(s)?`)
     )
       return;
     setStores((ss) => {

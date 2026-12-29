@@ -71,7 +71,7 @@ export function InstallAppDialog({
 
         {ios ? (
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold">iPhone / iPad</h3>
+            <h3 className="as-typed text-sm font-semibold">iPhone / iPad</h3>
             <ol className="space-y-3">
               <Step n={1}>
                 Open this page in <b>Safari</b>.
@@ -82,7 +82,7 @@ export function InstallAppDialog({
                   className="inline h-4 w-4 align-text-bottom text-primary"
                   aria-label="Share icon"
                 />{" "}
-                at the bottom of the screen (top right on iPad).
+                at the bottom of the screen (top right on <span className="as-typed">iPad</span>).
               </Step>
               <Step n={3}>
                 Scroll down and tap <b>Add to Home Screen</b>{" "}
@@ -105,7 +105,7 @@ export function InstallAppDialog({
               </Button>
               <ol className="space-y-3">
                 <Step n={1}>
-                  Open the downloaded file <b className="whitespace-nowrap">sbd-bms.apk</b>.
+                  Open the downloaded file <b className="as-typed whitespace-nowrap">sbd-bms.apk</b>.
                 </Step>
                 <Step n={2}>
                   If the phone asks, allow your browser to <b>install unknown apps</b>, then tap{" "}
@@ -117,7 +117,7 @@ export function InstallAppDialog({
               </p>
             </section>
             <section className="space-y-2 border-t pt-4">
-              <h3 className="text-sm font-semibold">iPhone</h3>
+              <h3 className="as-typed text-sm font-semibold">iPhone</h3>
               <p className="text-sm text-muted-foreground">
                 Open this site in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.
               </p>

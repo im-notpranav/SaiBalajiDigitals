@@ -850,7 +850,7 @@ function SidebarBody({
                 <span className="flex-1 truncate">{group}</span>
                 {/* Folded away, a module still shows what is waiting inside it. */}
                 {!isOpen && waiting > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold normal-case tracking-normal text-white">
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold capitalize tracking-normal text-white">
                     {waiting > 99 ? "99+" : waiting}
                     <span className="sr-only"> waiting</span>
                   </span>
