@@ -10,6 +10,8 @@ import { CLOSED_STATUSES } from "../utils/order-status";
 import { currentStage } from "../utils/order-stage";
 import { OTHERS_LINE } from "../utils/install";
 import { WAITING_PART } from "../utils/line-machines";
+import { OPEN_WORK } from "../utils/operator-lines";
+import { PRINTABLE, WORKABLE } from "../utils/redo";
 import { STATUS_LABELS } from "../utils/payment-workflow";
 
 const IST_MS = 330 * 60_000;
@@ -115,7 +117,7 @@ async function productionRows(w: DayWindow): Promise<SheetRow[]> {
             { OR: [{ assignments: { some: {} } }, { machine_id: { not: null }, returned_at: null }] },
             {
               OR: [
-                { production_completed: false, installed_at: null, order: { status: "Active" } },
+                { production_completed: false, installed_at: null, AND: [WORKABLE] },
                 { production_completed_at: { gte: w.start } },
                 { installed_at: { gte: w.start } },
                 { machine_assigned_at: { gte: w.start, lt: w.end } },
@@ -130,7 +132,7 @@ async function productionRows(w: DayWindow): Promise<SheetRow[]> {
       created_at: true,
       work_details: true,
       items: {
-        where: { NOT: OTHERS_LINE, orderStore: { no_printing: false } },
+        where: { NOT: OTHERS_LINE, orderStore: { no_printing: false }, AND: [PRINTABLE] },
         select: {
           machine_id: true, returned_at: true, machine_assigned_at: true, production_completed: true, production_completed_at: true, installed_at: true,
           assignments: { select: { assigned_at: true } },
@@ -185,7 +187,7 @@ async function operatorRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
         OR: [
           { assigned_at: { gte: w.start } },
           { completed_at: { gte: w.start } },
-          { completed: false, orderItem: { production_completed: false, installed_at: null, order: { status: "Active" } } },
+          { completed: false, orderItem: { production_completed: false, installed_at: null, AND: [PRINTABLE, OPEN_WORK] } },
         ],
       },
       select: { assigned_at: true, completed: true, completed_at: true, orderItem: { select: lineSelect } },
@@ -197,7 +199,7 @@ async function operatorRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
           where: {
             production_completed: false,
             installed_at: null,
-            order: { status: "Active" },
+            AND: [PRINTABLE, OPEN_WORK],
             OR: [
               { machine_id: { in: ids }, returned_at: null, assignments: { none: {} }, parts: { none: {} } },
               { parts: { some: { machine_id: { in: ids }, ...WAITING_PART } } },

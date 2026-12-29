@@ -139,7 +139,7 @@ describe("the sheets", () => {
     const count = (name: string) => prisma.rateCard.count({ where: { client: { name } } });
     expect([await count(a), await count(b)]).toEqual([0, 1]);
     await ask("MEDIA", item);
-    await decide(item, "approve", {});
+    await decide(item, "approve", { standard_rate: 45 });
     expect((await draftOf(done.body.drafts[0])).status).toBe("CREATED");
     expect(await count(a)).toBe(2);
   });

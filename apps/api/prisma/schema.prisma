@@ -265,6 +265,11 @@ model User {
   chatMessages             ChatMessage[]
   chatReactions            ChatReaction[]
   chatReads                ChatRead[]
+  billFilesAdded           BillRequestAttachment[]
+  paymentClaimsMade        ClientPaymentClaim[]  @relation("ClaimMaker")
+  paymentClaimsDecided     ClientPaymentClaim[]  @relation("ClaimDecider")
+  navPreferences           NavPreference[]
+  navUses                  NavUse[]
 
   @@index([client_id])
 }
@@ -284,6 +289,22 @@ model ApprovalPermission {
 
   @@unique([user_id, kind])
   @@index([kind])
+}
+
+/// A line made again (owner, 2026-12-29). The new line points at the one it replaces or repairs.
+enum RedoKind {
+  REPRINT
+  /// Printed at once, before the approval.
+  URGENT_REPRINT
+  WARRANTY
+}
+
+enum RedoState {
+  /// Bills nothing until decided. Only an urgent one may be printed meanwhile.
+  PENDING
+  APPROVED
+  /// Kept only when its printing had begun; bills nothing.
+  REJECTED
 }
 
 enum LowRateState {
@@ -431,6 +452,7 @@ model Order {
   design_set_by       Int?
   designSetter        User?                 @relation("OrderDesignSetter", fields: [design_set_by], references: [id], onDelete: SetNull)
   draft               UploadDraft?
+  paymentClaims       ClientPaymentClaim[]
 
   @@index([client_id])
   @@index([client_name])
@@ -457,6 +479,7 @@ model OrderPayment {
   recorded_by Int?
   recorder    User?    @relation("OrderPaymentRecorder", fields: [recorded_by], references: [id], onDelete: SetNull)
   created_at  DateTime @default(now())
+  claim       ClientPaymentClaim?
 
   @@index([order_id])
   @@index([paid_on])
@@ -511,6 +534,7 @@ model BillRequest {
   file          BillRequestFile?
   created_at    DateTime          @default(now())
   updated_at    DateTime          @updatedAt
+  attachments   BillRequestAttachment[]
 
   @@index([order_id])
   @@index([csm_id, status])
@@ -612,9 +636,27 @@ model OrderItem {
   installed_at            DateTime?
   installed_by            Int?
   itemInstaller           User?                 @relation("ItemInstaller", fields: [installed_by], references: [id], onDelete: SetNull)
+  /// Set on a line made again: the line it redoes. Approving a reprint makes that one a loss.
+  redo_of_id              Int?
+  redoOf                  OrderItem?            @relation("ItemRedo", fields: [redo_of_id], references: [id], onDelete: SetNull)
+  redos                   OrderItem[]           @relation("ItemRedo")
+  redo_kind               RedoKind?
+  redo_state              RedoState?
+  redo_reason             String?
+  redo_by                 Int?
+  redo_at                 DateTime?
+  redo_decided_by         Int?
+  redo_decided_at         DateTime?
+  redo_note               String?
+  /// The order's one transportation line (owner, 2026-12-29): never printed or installed.
+  is_transport            Boolean               @default(false)
+  /// Up and down kilometres for every store, typed by the CSM.
+  transport_km            Decimal?              @db.Decimal(10, 2)
 
   @@index([order_id])
   @@index([order_store_id])
+  @@index([redo_of_id])
+  @@index([redo_state])
 }
 
 /// One physical store within an order. Twenty stores handed over together share a single
@@ -723,6 +765,7 @@ model Invoice {
   billRequest          BillRequest?
   created_at           DateTime     @default(now())
   updated_at           DateTime     @updatedAt
+  paymentClaims        ClientPaymentClaim[]
 
   /// Scoped to the order, not global: historical invoice numbers are not globally unique.
   @@unique([order_id, invoice_no])
@@ -991,6 +1034,8 @@ model Media {
   per_piece          Boolean     @default(false)
   recceWorks         RecceWork[]
   productionRates    ProductionRate[]
+  /// The line item that every order's transportation line uses; at most one.
+  is_transport       Boolean     @default(false)
 }
 
 /// What a line item costs to make, from a date (owner, 2026-12-28). Profit & Loss reads it, and
@@ -1154,6 +1199,9 @@ model MasterNameRequest {
   /// CLIENT only: the client it may be the same as, when the CSM asked although one was found.
   same_as_id    Int?
   created_at    DateTime            @default(now())
+  /// A cash customer whose area is not approved yet: the LOCATION request it waits for. Approving
+  /// that one creates the customer (owner, 2026-12-29).
+  waits_for_id  Int?
 
   @@index([status])
   @@index([requested_by])
@@ -2915,4 +2963,105 @@ model ClientTicketEvent {
   created_at DateTime     @default(now())
 
   @@index([ticket_id, created_at])
+}
+
+enum BillAttachmentKind {
+  PO
+  WORK_DETAILS
+  ANNEXURE
+  OTHER
+}
+
+/// Papers a CSM sends with a bill request, for the accountant (owner, 2026-12-29).
+model BillRequestAttachment {
+  id              Int                @id @default(autoincrement())
+  bill_request_id Int
+  billRequest     BillRequest        @relation(fields: [bill_request_id], references: [id], onDelete: Cascade)
+  kind            BillAttachmentKind
+  file_name       String
+  mime            String
+  size_bytes      Int
+  storage         String             @default("db")
+  storage_key     String?
+  data            Bytes?
+  uploaded_by     Int?
+  uploader        User?              @relation(fields: [uploaded_by], references: [id], onDelete: SetNull)
+  created_at      DateTime           @default(now())
+
+  @@index([bill_request_id])
+}
+
+enum PaymentClaimKind {
+  ADVANCE
+  PARTIAL
+  BILL
+}
+
+enum PaymentClaimStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Money a CSM says the client paid, with a photo and remarks. It counts only once the accountant
+/// approves it, which records the OrderPayment (owner, 2026-12-29).
+model ClientPaymentClaim {
+  id               Int                @id @default(autoincrement())
+  order_id         Int
+  order            Order              @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  /// BILL only: the bill it pays.
+  invoice_id       Int?
+  invoice          Invoice?           @relation(fields: [invoice_id], references: [id], onDelete: SetNull)
+  kind             PaymentClaimKind
+  amount           Decimal            @db.Decimal(10, 2)
+  paid_on          DateTime
+  method           String?
+  reference        String?
+  remarks          String
+  photo_name       String
+  photo_mime       String
+  photo_size       Int
+  photo_storage    String             @default("db")
+  photo_key        String?
+  photo_data       Bytes?
+  status           PaymentClaimStatus @default(PENDING)
+  submitted_by     Int?
+  submitter        User?              @relation("ClaimMaker", fields: [submitted_by], references: [id], onDelete: SetNull)
+  decided_by       Int?
+  decider          User?              @relation("ClaimDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at       DateTime?
+  decision_note    String?
+  order_payment_id Int?               @unique
+  orderPayment     OrderPayment?      @relation(fields: [order_payment_id], references: [id], onDelete: SetNull)
+  created_at       DateTime           @default(now())
+  updated_at       DateTime           @updatedAt
+
+  @@index([order_id])
+  @@index([status])
+}
+
+/// How a person arranged their menu, per role they act in (owner, 2026-12-29).
+model NavPreference {
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role       Role
+  /// Page addresses, in the person's own order. Pages missing from `ordered` follow in the usual order.
+  favourites String[] @default([])
+  ordered    String[] @default([])
+  updated_at DateTime @updatedAt
+
+  @@id([user_id, role])
+}
+
+/// How often and how lately a person opened a menu page.
+model NavUse {
+  user_id Int
+  user    User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role    Role
+  path    String
+  uses    Int      @default(1)
+  last_at DateTime @default(now())
+
+  @@id([user_id, role, path])
 }

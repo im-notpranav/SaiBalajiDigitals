@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Loader2, SlidersHorizontal } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { CustomiseMenu } from "@/components/layout/Sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -17,12 +18,16 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/_portal/profile")({
   head: () => ({ meta: [{ title: "My Profile — SBD BMS" }] }),
+  // The menu's search opens the window straight away.
+  validateSearch: (s: Record<string, unknown>): { menu?: 1 } => ({ menu: Number(s.menu) === 1 ? 1 : undefined }),
   component: ProfilePage,
 });
 
 function ProfilePage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const navigate = Route.useNavigate();
+  const { menu } = Route.useSearch();
 
   const [name, setName] = useState(user?.name || "");
   const [whatsapp, setWhatsapp] = useState(!user?.whatsapp_opt_out);
@@ -93,6 +98,7 @@ function ProfilePage() {
             </div>
           </div>
         </div>
+        {user && <CustomiseMenu role={user.role} open={menu === 1} onClose={() => navigate({ search: {}, replace: true })} />}
         <form
           className="surface-panel space-y-4 p-4 sm:p-5 lg:col-span-2"
           onSubmit={(e) => {
@@ -167,6 +173,15 @@ function ProfilePage() {
             </Button>
           </div>
         </form>
+        <section aria-labelledby="profile-menu" className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 lg:col-span-2 lg:col-start-2">
+          <div className="min-w-0">
+            <h2 id="profile-menu" className="text-sm font-semibold">My Menu</h2>
+            <p className="mt-1 text-xs text-muted-foreground">Keep your favourite pages on top, and put the others in the order you like.</p>
+          </div>
+          <Button type="button" variant="outline" onClick={() => navigate({ search: { menu: 1 }, replace: true })}>
+            <SlidersHorizontal className="mr-2 h-4 w-4" aria-hidden /> Customise Menu
+          </Button>
+        </section>
       </div>
     </>
   );

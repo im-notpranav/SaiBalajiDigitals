@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
 import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
 
@@ -16,6 +16,11 @@ beforeAll(async () => {
     create: { id: 1, year_code, last_number: 12 },
   });
 });
+
+/** Only a rate below the standard waits (owner, 2026-12-29), so a test of the waiting sets one first. */
+const setStandard = (standard_rate: number | null) =>
+  prisma.media.updateMany({ where: { name: { in: ["Flex", "Vinyl"] } }, data: { standard_rate } });
+afterEach(() => setStandard(null));
 
 /**
  * A client of its own per test, so rate cards never cross between tests. The test CSM owns it
@@ -58,8 +63,9 @@ const upload = (who: { id: number }, file: Buffer, preview = false) =>
 
 describe("rate cards", () => {
   it("an admin's rate goes live; a CSM's first card for a client waits, as one item (2026-12-20)", async () => {
+    await setStandard(100);
     const client = await freshClient();
-    // A client with no card yet: the CSM's rates wait, together, as one card.
+    // A client with no card yet: the CSM's low rates wait, together, as one card.
     const f = await as(csm)
       .post("/api/rate-cards")
       .send({ client_name: client, media: "Flex", rate: 12 });
@@ -121,7 +127,8 @@ describe("rate cards", () => {
       (await as(admin).post(`/api/rate-cards/clients/${clientId}/approve`).send({})).status,
     ).toBe(409);
 
-    // The card is live: the CSM's later changes go live at once, with no approval.
+    // Without a standard rate the CSM's changes go live at once, with no approval.
+    await setStandard(null);
     const later = await as(csm)
       .post("/api/rate-cards")
       .send({ client_name: client, media: "Vinyl", rate: 40 });
@@ -137,6 +144,7 @@ describe("rate cards", () => {
   });
 
   it("a CSM's uploaded card for a live client waits; a rate left out keeps its live rate", async () => {
+    await setStandard(100);
     const client = await freshClient();
     await as(admin)
       .post("/api/rate-cards")
@@ -147,8 +155,8 @@ describe("rate cards", () => {
     const res = await upload(
       csm,
       sheet([
-        [client, "Flex", 12, "2026-02-01"],
-        [client, "Vinyl", 25, "2026-02-01"],
+        [client, "Flex", 8, "2026-02-01"],
+        [client, "Vinyl", 15, "2026-02-01"],
       ]),
     );
     expect(res.status).toBe(200);
@@ -157,9 +165,9 @@ describe("rate cards", () => {
     );
     expect(card).toMatchObject({ replaces_live: true, is_upload: true });
     expect(card.rates.find((r: any) => r.media === "Flex")).toMatchObject({
-      rate: 12,
+      rate: 8,
       current: 10,
-      change_pct: 20,
+      change_pct: -20,
     });
     const vinyl = card.rates.find((r: any) => r.media === "Vinyl").id;
     expect(
@@ -171,7 +179,7 @@ describe("rate cards", () => {
     ).toBe(200);
     const look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(client)}`);
     expect(look.body.rates.map((r: any) => [r.media, r.rate]).sort()).toEqual([
-      ["Flex", 12],
+      ["Flex", 8],
       ["Vinyl", 20],
     ]);
   });
@@ -271,7 +279,7 @@ describe("rate cards", () => {
     expect(live.note).toContain(res.body.order_no);
   });
 
-  it("a new client's first rates from an order wait as one card; once approved, new line items go live (D10, 2026-12-20)", async () => {
+  it("a new client's first rates from an order go live at once, on a client with no CSM too (D10; owner, 2026-12-29)", async () => {
     const client = await freshClient();
     await as(admin).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 10 });
     await as(csm).post("/api/orders").send(orderBody(client, 10));
@@ -283,15 +291,8 @@ describe("rate cards", () => {
     const res = await as(csm).post("/api/orders").send(orderBody(other, 17));
     expect(res.status).toBe(201);
     const card = await prisma.rateCard.findFirstOrThrow({ where: { client: { name: other } } });
-    expect(card.status).toBe("PENDING");
+    expect(card.status).toBe("ACTIVE");
     expect(Number(card.rate)).toBe(17);
-    expect(
-      (await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(other)}`)).body.rates,
-    ).toEqual([]);
-    const otherId = (await prisma.client.findUniqueOrThrow({ where: { name: other } })).id;
-    expect(
-      (await as(admin).post(`/api/rate-cards/clients/${otherId}/approve`).send({})).status,
-    ).toBe(200);
     // A line item the live card lacks goes live at once.
     const vinyl = {
       ...orderBody(other, 17),
@@ -310,12 +311,12 @@ describe("rate cards", () => {
       ["Vinyl", 30],
     ]);
 
-    // A client with no CSM: the CSM may bill it, but its first rate waits for the admin.
+    // A client with no CSM: no line item here has a standard rate, so nothing waits.
     const open = await freshClient(false);
     expect((await as(csm).post("/api/orders").send(orderBody(open, 19))).status).toBe(201);
     expect(
       (await prisma.rateCard.findFirstOrThrow({ where: { client: { name: open } } })).status,
-    ).toBe("PENDING");
+    ).toBe("ACTIVE");
   });
 
   it("an admin's 'Update rate card' changes the card at once", async () => {
@@ -465,6 +466,7 @@ describe("rate cards", () => {
   });
 
   it("a CSM's upload waits as one batch; approving it updates the card, rejecting keeps the old rates", async () => {
+    await setStandard(100);
     const client = await freshClient();
     await as(admin)
       .post("/api/rate-cards")
@@ -472,7 +474,7 @@ describe("rate cards", () => {
     const first = await upload(
       csm,
       sheet([
-        [client, "Flex", 12, "2026-02-01"],
+        [client, "Flex", 8, "2026-02-01"],
         [client, "Vinyl", 40, "2026-02-01"],
       ]),
     );
@@ -485,14 +487,14 @@ describe("rate cards", () => {
     await upload(
       csm,
       sheet([
-        [client, "Flex", 13, "2026-02-01"],
+        [client, "Flex", 7, "2026-02-01"],
         [client, "Vinyl", 41, "2026-02-01"],
       ]),
     );
     const waiting = await prisma.rateCard.findMany({
       where: { client: { name: client }, status: "PENDING" },
     });
-    expect(waiting.map((w) => Number(w.rate)).sort()).toEqual([13, 41]);
+    expect(waiting.map((w) => Number(w.rate)).sort()).toEqual([41, 7]);
     const batch = waiting[0]!.batch!;
     expect(new Set(waiting.map((w) => w.batch)).size).toBe(1);
     // One by one is refused; the batch is decided whole.
@@ -508,11 +510,11 @@ describe("rate cards", () => {
     expect(ok.body).toMatchObject({ rates: 2, replaced: 1 });
     look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(client)}`);
     expect(look.body.rates.map((r: any) => [r.media, r.rate]).sort()).toEqual([
-      ["Flex", 13],
+      ["Flex", 7],
       ["Vinyl", 41],
     ]);
 
-    await upload(csm, sheet([[client, "Flex", 99, ""]]));
+    await upload(csm, sheet([[client, "Flex", 5, ""]]));
     const next = await prisma.rateCard.findFirstOrThrow({
       where: { client: { name: client }, status: "PENDING" },
     });
@@ -520,10 +522,10 @@ describe("rate cards", () => {
       (
         await as(admin)
           .post(`/api/rate-cards/batches/${next.batch}/reject`)
-          .send({ note: "Too high" })
+          .send({ note: "Too low" })
       ).status,
     ).toBe(200);
     look = await as(csm).get(`/api/rate-cards/lookup?client=${encodeURIComponent(client)}`);
-    expect(look.body.rates.find((r: any) => r.media === "Flex").rate).toBe(13);
+    expect(look.body.rates.find((r: any) => r.media === "Flex").rate).toBe(7);
   });
 });

@@ -97,13 +97,16 @@ export const OPERATIONS_HEAD = "OPERATIONS_HEAD";
  * A client's own login (2026-12-16) reaches only its dashboard and its own account: sign-in,
  * profile, password and their notifications. Every other route is refused here, whatever its own role checks say.
  */
-const CLIENT_ALLOWED = /^\/api\/(auth|users\/me|notifications|client-portal\/(orders|requests))(\/|$)/;
+const CLIENT_ALLOWED = /^\/api\/(auth|users\/me|notifications|nav|client-portal\/(orders|requests))(\/|$)/;
 
 const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/auth\/(logout|switch-role)$/],
   ["PUT", /^\/api\/users\/me$/],
   ["PUT", /^\/api\/notifications\/(read-all|[^/]+\/read)$/],
   ["POST", /^\/api\/notifications\/push\/(subscribe|unsubscribe)$/],
+  // Their own menu (owner, 2026-12-29).
+  ["PUT", /^\/api\/nav$/],
+  ["POST", /^\/api\/nav\/use$/],
   ["POST", /^\/api\/orders\/\d+\/notes$/],
   ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
   ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
@@ -119,7 +122,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
 ];
 
 /** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
-const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|chat)(\/|$)/;
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|pending-tasks|nav|chat)(\/|$)/;
 
 export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 

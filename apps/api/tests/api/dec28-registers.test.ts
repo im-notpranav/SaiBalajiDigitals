@@ -191,6 +191,8 @@ describe("Profit & Loss", () => {
 describe("the minimum rate", () => {
   it("is in no reply to anyone but the Super Admin, and a lower rate needs a reason", async () => {
     const name = uniq("Secret ");
+    // Whole numbers only: a phone number in another request may hold the same digits.
+    const SECRET = /(?<!\d)76543(?!\d)/;
     await prisma.media.create({ data: { name, standard_rate: 76543.21 } });
     await prisma.client.update({ where: { name: client }, data: { csm_user_id: csm.id } });
     const body = { client_name: client, date: today(), stores: [{ store_name: "S", location: "Hyderabad", items: [{ media: name, width_inches: 12, height_inches: 12, qty: 1, rate: 10 }] }] };
@@ -208,13 +210,13 @@ describe("the minimum rate", () => {
       await as(admin).get("/api/rate-cards/low-rates"), await as(head).get("/api/approvals/queue"), await as(admin).get(`/api/master-library/media?q=${encodeURIComponent(name)}`),
       await as(admin).get("/api/admin/audit-logs"),
     ];
-    for (const [i, r] of replies.entries()) expect(JSON.stringify(r.body), `reply ${i}`).not.toMatch(/76543/);
+    for (const [i, r] of replies.entries()) expect(JSON.stringify(r.body), `reply ${i}`).not.toMatch(SECRET);
     const notices = await prisma.notification.findMany({ where: { order_id: line.order_id } });
     expect(notices.some((n) => n.body.includes("Yearly contract"))).toBe(true);
-    expect(JSON.stringify(notices)).not.toMatch(/76,?543/);
+    expect(JSON.stringify(notices)).not.toMatch(/(?<!\d)76,?543(?!\d)/);
     const std = (await as(csm).get("/api/rate-cards/standards")).body.items.find((x: any) => x.media === name);
     expect(std).toMatchObject({ standard: null, has_standard: true });
-    expect(JSON.stringify((await as(owner).get("/api/rate-cards/standards")).body)).toMatch(/76543/);
-    expect(JSON.stringify((await file(admin, "/api/master-library/export")).rows("Media") ?? [])).not.toMatch(/76543/);
+    expect(JSON.stringify((await as(owner).get("/api/rate-cards/standards")).body)).toMatch(SECRET);
+    expect(JSON.stringify((await file(admin, "/api/master-library/export")).rows("Media") ?? [])).not.toMatch(SECRET);
   });
 });

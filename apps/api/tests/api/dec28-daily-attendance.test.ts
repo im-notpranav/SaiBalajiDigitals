@@ -9,9 +9,10 @@ type U = Awaited<ReturnType<typeof makeUser>>;
 const DAY = "2027-01-05";
 let ccm: U, csm: U, present: U, half: U, absent: U, leave: U, pending: U, gone: U, office: U, later: U;
 
-const person = async (role: "PASTER" | "HELPER" | "DRIVER", emp_code: string | null, over = {}) => {
+/** The code is the username without its leading SBD (owner, 2026-12-29). */
+const person = async (role: "PASTER" | "HELPER" | "DRIVER", code: string | null, over = {}) => {
   const u = await makeUser(role);
-  return prisma.user.update({ where: { id: u.id }, data: { emp_code, created_at: new Date("2026-06-01"), ...over } });
+  return prisma.user.update({ where: { id: u.id }, data: { ...(code && { username: `SBD${code.toUpperCase()}` }), created_at: new Date("2026-06-01"), ...over } });
 };
 const login = (u: U, status: "DONE" | "NO_LOGOUT", day = DAY) =>
   prisma.attendance.create({
@@ -57,7 +58,7 @@ describe("the daily absent list", () => {
     expect([gone, later, office].map((u) => statusOf(body, u))).toEqual([undefined, undefined, undefined]);
     const order = body.rows.map((r: any) => r.user_id);
     expect(order.indexOf(absent.id)).toBeLessThan(order.indexOf(present.id)); // 99003 before 990001
-    expect(order.indexOf(leave.id)).toBeLessThan(order.indexOf(pending.id)); // no code goes last
+    expect(order.indexOf(present.id)).toBeLessThan(order.indexOf(pending.id)); // numbers before letters
   });
 
   it("lists someone who has left, or an office person, on a day they worked", async () => {

@@ -14,6 +14,10 @@ import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
 import { hidesMoney } from "../utils/money-visibility";
 import { invokeHandler } from "../utils/invoke-handler";
 import { approveRateChange, rejectRateChange as rejectRateCardChange } from "../utils/rate-card";
+import { isWarrantyRedo, redoUnbilled, replacedIds, WAITING_REMARK } from "../utils/redo";
+import { REDO_LABEL, remarkOfRedo } from "../utils/order-redo";
+import { mergeTransport, transportMedia, transportNeededBody, wantsTransport } from "../utils/order-transport";
+import { transportAskSchema } from "../utils/validators";
 import { addStore, updateOrder, updateOrderDetails, updateStore } from "./orders.controller";
 
 /* ------------------------------------------------------------------ input shapes */
@@ -61,6 +65,8 @@ export const lineEditPayloadSchema = z.object({
     .optional(),
   items: z.array(lineShape).max(500).optional(),
   remove_item_ids: z.array(z.number().int().positive()).max(500).optional(),
+  /** Kilometres and rate, when a store added or moved is Out of Base City and the order has no transportation. */
+  transport: transportAskSchema.optional(),
 });
 export type LineEditPayload = z.infer<typeof lineEditPayloadSchema>;
 
@@ -153,6 +159,7 @@ export function describeLineEdit(order: OrderForRequest, p: LineEditPayload, byP
     const total = s.items.reduce((sum, i) => sum + amountOf(i, byPiece(i.media)), 0);
     out.push(`New store: ${s.store_name} (${s.location}) with ${s.items.length} line${s.items.length === 1 ? "" : "s"}, ${money(total)}`);
   }
+  if (p.transport && !order.items.some((i) => i.is_transport)) out.push(`Transportation: ${p.transport.km} km @ ${money(p.transport.rate)} = ${money(p.transport.km * p.transport.rate)}`);
   return out;
 }
 
@@ -164,13 +171,35 @@ async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
     if (it.id && !itemIds.has(it.id)) throw new HttpError(400, `Line ${it.id} is not on this order.`);
     if (it.store_id && !storeIds.has(it.store_id)) throw new HttpError(400, `Store ${it.store_id} is not on this order.`);
   }
+  // A line made again follows its own request, so an edit leaves it, and the line it replaced, alone.
+  const replaced = replacedIds(order.items);
+  const waiting = new Set(order.items.filter((i) => i.redo_state === "PENDING").map((i) => i.redo_of_id));
+  const fixed = (i: OrderForRequest["items"][number]) => redoUnbilled(i) || isWarrantyRedo(i) || replaced.has(i.id);
+  for (const it of p.items ?? []) {
+    const cur = it.id ? order.items.find((i) => i.id === it.id) : undefined;
+    if (cur && fixed(cur)) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is part of a reprint or warranty work, so it cannot be edited.`);
+  }
   for (const s of p.stores ?? []) if (!storeIds.has(s.id)) throw new HttpError(400, `Store ${s.id} is not on this order.`);
   for (const id of p.remove_item_ids ?? []) {
     const cur = order.items.find((i) => i.id === id);
     if (!cur) throw new HttpError(400, `Line ${id} is not on this order.`);
+    if (fixed(cur) || cur.redo_state || waiting.has(cur.id)) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is part of a reprint or warranty work, so it cannot be removed.`);
     if (cur.production_completed) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is already produced and cannot be removed.`);
     const store = order.stores.find((s) => s.id === cur.order_store_id);
     if (store?.invoice_id) throw new HttpError(409, `Line ${cur.s_no} (${cur.media}) is already invoiced and cannot be removed.`);
+  }
+  // Transportation: wanted once a store is added or moved, and kept while a store is Out of Base City.
+  const line = order.items.find((i) => i.is_transport);
+  const dropsIt = !!line && !!p.remove_item_ids?.includes(line.id);
+  const moved = (p.stores ?? []).some((s) => s.location && s.location !== order.stores.find((x) => x.id === s.id)?.location) || !!p.new_stores?.length;
+  if (!order.is_lump_sum && !order.is_general && (dropsIt || (moved && !line && !p.transport))) {
+    const locations = [...order.stores.map((x) => p.stores?.find((s) => s.id === x.id)?.location ?? x.location), ...(p.new_stores ?? []).map((s) => s.location)];
+    if (await wantsTransport(prisma, locations)) {
+      if (dropsIt) throw new HttpError(409, "A store is Out of Base City, so the transportation line stays.");
+      const { message, ...rest } = transportNeededBody();
+      const named = (await transportMedia()).name.trim().toLowerCase();
+      if (!order.items.some((i) => i.media.trim().toLowerCase() === named)) throw new HttpError(400, message, rest);
+    }
   }
   const byPiece = await perPieceNames();
   for (const it of [...(p.items ?? []), ...(p.new_stores ?? []).flatMap((s) => s.items)]) {
@@ -345,7 +374,7 @@ export const adjustmentInclude = {
   requester: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
 } as const;
-export const lineRemarkInclude = { order: queueOrderSel, remarksSetter: { select: { id: true, name: true } }, orderStore: { select: { s_no: true, store_name: true } } } as const;
+export const lineRemarkInclude = { order: queueOrderSel, remarksSetter: { select: { id: true, name: true } }, redoOf: { select: { s_no: true } }, orderStore: { select: { s_no: true, store_name: true } } } as const;
 
 /** One queue row, whatever its source. The compare page reads payload and the line it concerns. */
 export const changeRow = (c: any) => ({
@@ -378,11 +407,41 @@ export const adjustmentRow = (a: any) => ({
   store_id: a.order_store_id as number,
 });
 
+/** A line made again, as its request reads: which line it redoes, and what happens to the bill. */
+interface RedoInfo {
+  kind: string;
+  state: string;
+  of_id: number | null;
+  s_no: number;
+  begun: boolean;
+}
+/** The remark on such a line is its own only once decided, or when another was proposed on it since. */
+const isRedoRow = (i: any) => !!i.redo_state && (i.redo_state !== "APPROVED" || !i.remarks || i.remarks_confirmed);
+const redoRow = (i: any, figures: boolean) => ({
+  ...changeRow({ id: i.id, kind: remarkOfRedo(i.redo_kind), status: i.redo_state, order: i.order, reason: i.redo_reason ?? "", requester: i.redoAsker ?? null, decision_note: i.redo_note }),
+  source: "line_remark" as const,
+  label: REDO_LABEL[i.redo_kind]!,
+  redo: { kind: i.redo_kind, state: i.redo_state, of_id: i.redo_of_id, s_no: i.s_no, begun: !!i.started_at || i.production_completed } as RedoInfo | null,
+  summary: `${sNo(i.orderStore.s_no)} line ${i.redoOf?.s_no ?? "?"} (${i.media}${figures ? `, ${money(num(i.amount))}` : ""}): ${REDO_LABEL[i.redo_kind]} as line ${i.s_no}${i.redo_kind === "WARRANTY" ? ", free" : ", the order value stays the same"}`,
+  amount: null as number | null,
+  store_id: i.order_store_id as number,
+  item_id: i.id as number,
+  created_at: i.redo_at ?? new Date(0),
+  decided_at: (i.redo_decided_at ?? null) as Date | null,
+});
+/** Adds who asked for each line made again; the line keeps only their id. */
+export async function withAskers<T extends { redo_by: number | null }>(lines: T[]) {
+  const ids = [...new Set(lines.flatMap((l) => (l.redo_by ? [l.redo_by] : [])))];
+  const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  return lines.map((l) => ({ ...l, redoAsker: users.find((u) => u.id === l.redo_by) ?? null }));
+}
+
 /** `figures` false leaves the line's amount out, for an approver who sees no money. */
-export const lineRemarkRow = (i: any, figures = true) => ({
+export const lineRemarkRow = (i: any, figures = true) => (isRedoRow(i) ? redoRow(i, figures) : {
   ...changeRow({ id: i.id, kind: i.remarks, status: i.remarks_confirmed ? "APPROVED" : "PENDING", order: i.order, reason: i.remarks_other_text ?? "", requester: i.remarksSetter }),
   source: "line_remark" as const,
   label: remarkLabel(i.remarks),
+  redo: null as RedoInfo | null,
   summary: `${sNo(i.orderStore.s_no)} line ${i.s_no} (${i.media}${figures ? `, ${money(num(i.amount))}` : ""}): ${remarkLabel(i.remarks)}${figures && i.adjustment_amount ? ` ${money(num(i.adjustment_amount))}` : ""}`,
   amount: i.adjustment_amount != null ? num(i.adjustment_amount) : null,
   store_id: i.order_store_id as number,
@@ -416,11 +475,11 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
       decided
         ? Promise.resolve([] as any[])
         : prisma.orderItem.findMany({
-            where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } },
+            where: WAITING_REMARK,
             include: lineRemarkInclude,
-            orderBy: { remarks_set_at: "desc" },
+            orderBy: { id: "desc" },
             take: 500,
-          }),
+          }).then(withAskers),
     ]);
 
     const rows = [...changes.map(changeRow), ...adjustments.map(adjustmentRow), ...(lines as any[]).map((i) => lineRemarkRow(i))].sort(
@@ -448,7 +507,7 @@ export const changeRequestView = async (req: Request, res: Response) => {
       row = a ? adjustmentRow(a) : null;
     } else if (source === "line_remark") {
       const i = await prisma.orderItem.findUnique({ where: { id }, include: lineRemarkInclude });
-      row = i?.remarks ? lineRemarkRow(i) : null;
+      row = i && (i.remarks || i.redo_state) ? lineRemarkRow((await withAskers([i]))[0]) : null;
     } else throw new HttpError(400, "Unknown request type");
     if (!row) throw new HttpError(404, "This request is no longer there. It may have been decided or withdrawn.");
     return res.json({ request: serializeDecimals(row) });
@@ -463,7 +522,7 @@ export const changeRequestCount = async (_req: Request, res: Response) => {
     const [c, a, l] = await Promise.all([
       prisma.changeRequest.count({ where: { status: "PENDING" } }),
       prisma.orderAdjustment.count({ where: { status: "Requested" } }),
-      prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
+      prisma.orderItem.count({ where: WAITING_REMARK }),
     ]);
     return res.json({ pending: c + a + l });
   } catch (err) {
@@ -492,6 +551,9 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
     try {
       if (cr.kind === "LINE_EDIT") {
         const payload = lineEditPayloadSchema.parse(cr.payload);
+        // A request from before the store's location was Out of Base City: the admin types it on approving.
+        const trip = transportAskSchema.safeParse(req.body?.transport);
+        if (trip.success && !payload.transport) payload.transport = trip.data;
         await checkLineEdit(order, payload);
         await applyLineEdit(order, payload, admin, cr.reason);
       } else if (cr.kind === "COMBINE_ORDERS") {
@@ -585,10 +647,10 @@ async function applyLineEdit(order: OrderForRequest, p: LineEditPayload, admin: 
     await step("Client", invokeHandler(updateOrderDetails, admin, { params, body: { client_name: p.client_name } }));
   }
   for (const s of p.stores ?? []) {
-    const body: Record<string, string> = {};
+    const body: Record<string, unknown> = p.transport ? { transport: p.transport } : {};
     if (s.store_name) body.store_name = s.store_name;
     if (s.location) body.location = s.location;
-    if (Object.keys(body).length) {
+    if (s.store_name || s.location) {
       await step("Store", invokeHandler(updateStore, admin, { params: { orderId: String(order.id), storeId: String(s.id) }, body }));
     }
   }
@@ -636,7 +698,7 @@ async function applyLineEdit(order: OrderForRequest, p: LineEditPayload, admin: 
   for (const s of p.new_stores ?? []) {
     const created = await step(
       "New store",
-      invokeHandler(addStore, admin, { params, body: { store_name: s.store_name, location: s.location, po_number: s.po_number ?? null } }),
+      invokeHandler(addStore, admin, { params, body: { store_name: s.store_name, location: s.location, po_number: s.po_number ?? null, transport: p.transport } }),
     );
     for (const it of s.items) items.push({ ...it, store_id: created.id });
   }
@@ -650,6 +712,7 @@ async function applyLineEdit(order: OrderForRequest, p: LineEditPayload, admin: 
 async function combineOrders(target: OrderForRequest, other: OrderForRequest, admin: Actor, reason: string) {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
+    await mergeTransport(tx, target.id, other.id);
     let next = target.stores.reduce((m, s) => Math.max(m, s.s_no), 0);
     for (const s of other.stores) {
       next += 1;
@@ -661,6 +724,7 @@ async function combineOrders(target: OrderForRequest, other: OrderForRequest, ad
     await tx.paymentFollowUp.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     // Money received before any bill goes with the work. An open bill request is asked for again.
     await tx.orderPayment.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    await tx.clientPaymentClaim.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.billRequest.updateMany({
       where: { order_id: other.id, status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } },
       data: { status: "CANCELLED", decided_at: new Date(), return_reason: `Order merged into ${target.order_no}` },

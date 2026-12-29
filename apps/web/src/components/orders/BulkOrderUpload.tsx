@@ -54,12 +54,13 @@ const dayLabel = (d: string) => {
 const nameId = (m: MissingName) => `${m.kind}:${m.name.trim().toLowerCase()}`;
 const rowList = (rows: number[]) => (rows.length === 1 ? `Row ${rows[0]}` : `Rows ${rows.join(", ")}`);
 
+const tripAmount = (t: { km: number; rate: number }) => Math.round(t.km * t.rate * 100) / 100;
 const totalsOf = (o: BulkOrder) => {
   const items = o.stores.flatMap((s) => s.items);
   return {
     items: items.length,
     sft: items.reduce((n, i) => n + i.total_sft, 0),
-    amount: items.reduce((n, i) => n + i.amount, 0),
+    amount: items.reduce((n, i) => n + i.amount, 0) + (o.transport ? tripAmount(o.transport) : 0),
   };
 };
 
@@ -121,6 +122,14 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
       if (!p) {
         void fix.finish();
         return clear();
+      }
+      // A sheet from before 2026-12-29 has no transportation columns: they are added, so the red block can ask for them.
+      if (!((p.cols.km ?? -1) >= 0) && p.errors.some((e) => e.message.startsWith("This store is Out of Base City"))) {
+        const at = Math.max(...fix.rows().map((r) => r.length));
+        fix.setCell(p.header_row, at, "Transport Km");
+        fix.setCell(p.header_row, at + 1, "Transport Rate");
+        read.mutate(null);
+        return;
       }
       setPreview(p);
       const all = [...p.orders, ...(p.held ?? [])];
@@ -232,6 +241,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
           <li>The first date on a client's rows is the order date.</li>
           <li>S.No, Order No, Total SFT and Amount in the file are ignored. The system gives the number and works out the SFT and Amount.</li>
           <li>A new client, location or line item keeps that client's order as a <strong>draft</strong> until the admin approves the name.</li>
+          <li>When a store is <strong>Out of Base City</strong>, enter Transport Km (up and down, for all such stores) and Transport Rate once for that client.</li>
           <li>A row with a mistake is left out and shown in red. Its client's order can be submitted once you <strong>fix</strong> it.</li>
           <li>Nothing is saved until you check the orders below and press create.</li>
         </ul>
@@ -422,6 +432,11 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                     <div className="mt-1 text-sm">
                       {totals.sft.toFixed(2)} SFT · <span className="font-medium">{inr(totals.amount)}</span>
                     </div>
+                    {o.transport && (
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        Transportation: {o.transport.km} km x {inr(o.transport.rate)} = <span className="font-medium text-foreground">{inr(tripAmount(o.transport))}</span>
+                      </div>
+                    )}
                     {ownerIssue(o) && <div className="mt-1 text-xs text-destructive">{ownerIssue(o)}</div>}
                     {o.has_other_dates && (
                       <div className="mt-1 text-xs text-warning">

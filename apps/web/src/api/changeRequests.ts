@@ -35,6 +35,8 @@ export interface QueueRow {
   item_id: number | null;
   /** A change request's own data: a LineEditPayload, or a rate change's lines. */
   payload: unknown;
+  /** A line made again: the request is the new line, `of_id` the old one. `begun`: printing has started. */
+  redo?: { kind: "REPRINT" | "URGENT_REPRINT" | "WARRANTY"; state: string; of_id: number | null; s_no: number; begun: boolean } | null;
   other_order_id: number | null;
   requester: { id: number; name: string } | null;
   decider: { id: number; name: string } | null;
@@ -64,6 +66,8 @@ export interface LineEditPayload {
   new_stores?: { store_name: string; location: string; po_number?: string | null; items: Omit<LineEditLine, "id" | "store_id">[] }[];
   items?: LineEditLine[];
   remove_item_ids?: number[];
+  /** Kilometres and rate, when a store moves Out of Base City. */
+  transport?: { km: number; rate: number } | null;
 }
 
 export type NewChangeRequest =
@@ -102,5 +106,5 @@ export const cancelChangeRequest = (id: number) =>
   apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/cancel`, { method: "POST" });
 
 /** CSM: ask for Reprint, Sample, Under Warranty, Free of Cost or Other on one saved line. */
-export const requestLineRemark = (orderId: number, itemId: number, data: { type: "Reprint" | "Sample" | "UnderWarranty" | "FreeOfCost" | "Recce" | "Other"; reason: string }) =>
+export const requestLineRemark = (orderId: number, itemId: number, data: { type: "Reprint" | "Sample" | "UnderWarranty" | "FreeOfCost" | "Recce" | "Other"; urgent?: boolean; reason: string }) =>
   apiFetch<any>(`/orders/${orderId}/items/${itemId}/adjustment-request`, { method: "POST", data });

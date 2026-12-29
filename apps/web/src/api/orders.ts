@@ -1,5 +1,6 @@
 import type { RowProblem } from "@/components/uploads/FixThis";
 import { apiFetch, apiDownload, apiClient } from "./client";
+import type { Transport } from "@/lib/transport-ask";
 import type { CreateOrderInput, Invoice, Order, OrderStore } from "@sb-oms/shared-types";
 
 export interface BulkItem {
@@ -31,6 +32,8 @@ export interface BulkOrder {
   client_backup_csm?: { id: number; name: string } | null;
   /** For a CSM: why this client is not theirs to order for, or null. */
   owner_problem?: string | null;
+  /** The sheet's transportation, for an order with a store Out of Base City. */
+  transport?: { km: number; rate: number } | null;
   stores: BulkStore[];
 }
 export interface BulkPreview {
@@ -67,6 +70,7 @@ export async function createBulkOrders(orders: (BulkOrder & { csm_user_id?: numb
         client_name: o.client_name,
         date: o.date,
         csm_user_id: o.csm_user_id,
+        ...(o.transport && { transport: o.transport }),
         stores: o.stores.map((s) => ({
           store_name: s.store_name,
           location: s.location,
@@ -165,6 +169,7 @@ export interface StorePatch {
   location?: string;
   /** null clears the PO; omit the key to leave it alone. */
   po_number?: string | null;
+  transport?: Transport | null;
 }
 
 export async function updateStore(orderId: number, storeId: number, data: StorePatch) {
@@ -199,7 +204,7 @@ export async function fetchNextOrderNumber() {
   return { next: res.data.next_order_number, yearCode: res.data.seq.year_code };
 }
 
-export async function addStore(orderId: number, data: { store_name: string; location: string; po_number?: string | null; no_printing?: boolean }) {
+export async function addStore(orderId: number, data: { store_name: string; location: string; po_number?: string | null; no_printing?: boolean; transport?: Transport | null }) {
   return apiFetch<OrderStore>(`/orders/${orderId}/stores`, { method: "POST", data });
 }
 
@@ -289,13 +294,20 @@ export async function closeOrder(id: number, payload: { remarks?: string | null,
   return { order: res };
 }
 
-export async function forceCloseOrder(id: number, payload: { remarks: string, remarks_other_text?: string | null }) {
+export async function forceCloseOrder(id: number, payload: { remarks: string, remarks_other_text?: string | null, confirm_order_no: string }) {
   const res = await apiFetch<Order>(`/orders/${id}/force-close`, {
     method: "PUT",
     data: payload,
   });
   return { order: res };
 }
+
+/** Which of these locations are Out of Base City, and what the transportation line is called. */
+export const fetchFarLocations = (locations: string[]) =>
+  apiFetch<{ locations: string[]; transport: string }>("/orders/out-of-base-city", { method: "POST", data: { locations } });
+
+/** Takes the transportation line off an order with no store Out of Base City. */
+export const removeTransport = (id: number) => apiFetch<unknown>(`/orders/${id}/transport`, { method: "DELETE" });
 
 /** Admin only: a closed order that is not fully paid goes back to where it stands. */
 export const reopenOrder = (id: number, reason: string) =>
@@ -312,6 +324,8 @@ export async function flagOrderItem(orderId: number, itemId: number, is_flagged:
 export interface ItemRemarkPayload {
   remarks: string | null;
   remarks_other_text?: string | null;
+  /** With Reprint: printed before its approval, first in every queue. */
+  urgent?: boolean;
   /** Extra / Less Amount figure. */
   adjustment_amount?: number | null;
   /** Sent to the CSM when their proposal is rejected or changed. */
@@ -356,10 +370,11 @@ export const setDesignPath = (orderId: number, path: string | null) =>
     data: { path },
   });
 
-export async function completeOrderItem(orderId: number, itemId: number, production_completed: boolean) {
+/** `machine_id` says which machine an operator finished, on a line that is on several. */
+export async function completeOrderItem(orderId: number, itemId: number, production_completed: boolean, machine_id?: number) {
   return apiFetch<any>(`/orders/${orderId}/items/${itemId}/complete`, {
     method: "PATCH",
-    data: { production_completed },
+    data: { production_completed, machine_id },
   });
 }
 

@@ -2,6 +2,8 @@ import { sizeText } from "../utils/line-money";
 import { prisma } from "../utils/prisma";
 import { withRole } from "../utils/roles";
 import { isWaitingPart } from "../utils/line-machines";
+import { OPEN_WORK } from "../utils/operator-lines";
+import { PRINTABLE } from "../utils/redo";
 
 /**
  * What operators hear about (owner, 2026-12-26): only work that reaches a machine they work. An
@@ -11,14 +13,14 @@ import { isWaitingPart } from "../utils/line-machines";
 /** Line id to the machines it is waiting on. */
 export type WaitingLines = Map<number, number[]>;
 
-/** The lines of an order an operator could start now, as the machine queue shows them. */
+/** The lines of an order waiting on a machine, as the operators' queue shows them. */
 export async function waitingLines(orderId: number): Promise<WaitingLines> {
   const lines = await prisma.orderItem.findMany({
     where: {
       order_id: orderId,
       production_completed: false,
       installed_at: null,
-      order: { status: { notIn: ["Completed", "PaymentReceived"] } },
+      AND: [PRINTABLE, OPEN_WORK],
       orderStore: { no_printing: false },
     },
     select: { id: true, machine_id: true, returned_at: true, assignments: { select: { id: true }, take: 1 }, parts: true },

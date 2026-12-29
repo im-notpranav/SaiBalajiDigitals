@@ -1,4 +1,6 @@
 import { cashClientName } from "../utils/cash-customer";
+import { isMissingRate, MISSING_RATE } from "../utils/master-rates";
+import { todayIst } from "../utils/report-range";
 import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -11,6 +13,8 @@ import { matchCsm } from "../utils/client-owner";
 import { machinesAsked, machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
+import { purgedYearList } from "../services/fy-archive";
+import { fyOf } from "../utils/fy";
 import { sendClientWelcomeEmail } from "../services/email.service";
 import {
   MASTER_KINDS,
@@ -40,6 +44,7 @@ import {
   requestDetailsSchema,
   notSameSchema,
   rejectRequestSchema,
+  indianMobile,
   newClientProblem,
   newLocationProblem,
 } from "../utils/validators-master";
@@ -153,7 +158,7 @@ const CLIENT_SELECT = {
   credit_days: true,
   created_at: true,
 } as const;
-const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true, per_piece: true } as const;
+const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true, per_piece: true, is_transport: true } as const;
 const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBDC001, SBDC002, ...: the next free ones after the highest in use. */
@@ -397,6 +402,7 @@ async function assertCodeFree(tx: Db, code: string | null | undefined, exceptId?
 /**
  * GET /api/master-library/:kind (clients | media | locations)
  * ?q= search · ?status=active|archived|all (default all) · ?review=true (locations needing review)
+ * ?missing=standard|production: the Super Admin's active line items without that rate (2026-12-29)
  *
  * For the screen's filters, clients also carry `on_hold` (new orders stopped now) and media carry
  * `rate_cards` (active rate cards for it).
@@ -407,8 +413,16 @@ export const listEntries = async (req: Request, res: Response) => {
     const q = String(req.query.q ?? "").trim().toLowerCase();
     const status = String(req.query.status ?? "all");
     const review = req.query.review === "true";
+    const missing = req.query.missing;
+    let without: Set<number> | null = null;
+    if (missing !== undefined) {
+      if (kind !== "MEDIA" || !isMissingRate(missing)) throw new HttpError(400, "Pick standard or production.");
+      if (!req.user!.is_super_admin) throw new HttpError(403, "Only the Super Admin sees this list.");
+      without = new Set((await prisma.media.findMany({ where: MISSING_RATE[missing], select: { id: true } })).map((m) => m.id));
+    }
     const entries = (await entriesWithUsage(prisma, kind)).filter(
       (e) =>
+        (!without || without.has(e.id)) &&
         (status === "active" ? e.is_active : status === "archived" ? !e.is_active : true) &&
         (!review || e.needs_confirmation) &&
         (!q || `${e.name} ${e.code ?? ""} ${e.district ?? ""}`.toLowerCase().includes(q)),
@@ -477,6 +491,12 @@ async function mediaWithMachines(tx: Db, id: number, d: EntryInput, currentMain?
   return withDefaultMachines(await tx.media.findUniqueOrThrow({ where: { id }, select: MEDIA_SELECT }));
 }
 
+/**
+ * New clients, new locations and the requests for them are saved one after the other, so a double
+ * click or two CSMs at once cannot make the same cash customer twice (owner, 2026-12-29).
+ */
+const oneAtATime = (tx: Db) => tx.$executeRaw`SELECT pg_advisory_xact_lock(7229, 1)`;
+
 async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: string; needs_confirmation?: boolean }): Promise<Entry> {
   const is_active = d.is_active ?? true;
   if (kind === "CLIENT") {
@@ -526,6 +546,7 @@ export const createMasterEntry = async (req: Request, res: Response) => {
     const d = parsed.data as EntryInput & { name: string };
     const user = req.user!;
     const entry = await withAudit(user.id, async (tx) => {
+      if (kind !== "MEDIA") await oneAtATime(tx);
       d.name = properName(d.name);
       const listed = await loadEntries(tx, kind);
       if (kind === "CLIENT") {
@@ -666,6 +687,7 @@ export const deleteMediaEntry = async (req: Request, res: Response) => {
       await tx.$queryRaw`SELECT id FROM "Media" WHERE id = ${id} FOR UPDATE`;
       const [entry] = await loadEntries(tx, "MEDIA", [id]);
       if (!entry) throw new HttpError(404, "Not found. It may have been merged or removed.");
+      if ((entry as { is_transport?: boolean }).is_transport) throw new HttpError(409, `"${entry.name}" is the transportation line of every order out of the base city, so it cannot be deleted.`);
       const key = lowerKey(entry.name);
       const [named] = await tx.$queryRaw<{ items: number; quotes: number }[]>`
         SELECT (SELECT count(*)::int FROM "OrderItem" WHERE ${normalised("media")} = ${key}) AS items,
@@ -691,6 +713,95 @@ export const deleteMediaEntry = async (req: Request, res: Response) => {
   }
 };
 
+/** What a client's name or id is still on, in words. An empty list means nothing points at it. */
+async function clientUses(tx: Db, id: number, name: string): Promise<string[]> {
+  const key = lowerKey(name);
+  // Orders, quotations and Recces made before clients had ids carry the name alone.
+  const [n] = await tx.$queryRaw<Record<"orders" | "bills" | "quotations" | "recces" | "leads" | "tickets" | "logins" | "lump_sums" | "holds", number>[]>`
+    WITH theirs AS (SELECT id FROM "Order" WHERE client_id = ${id} OR ${normalised("client_name")} = ${key})
+    SELECT (SELECT count(*)::int FROM theirs) AS orders,
+           (SELECT count(*)::int FROM "Invoice" WHERE order_id IN (SELECT id FROM theirs)) AS bills,
+           (SELECT count(*)::int FROM "Quotation" WHERE client_id = ${id} OR ${normalised("client_name")} = ${key}) AS quotations,
+           (SELECT count(*)::int FROM "Recce" WHERE client_id = ${id} OR ${normalised("client_name")} = ${key}) AS recces,
+           (SELECT count(*)::int FROM "Lead" WHERE order_id IN (SELECT id FROM theirs) OR ${normalised("company_name")} = ${key}) AS leads,
+           (SELECT count(*)::int FROM "ClientTicket" WHERE client_id = ${id}) AS tickets,
+           (SELECT count(*)::int FROM "User" WHERE client_id = ${id}) AS logins,
+           (SELECT count(*)::int FROM "LumpSumRequest" WHERE ${normalised("client_name")} = ${key}) AS lump_sums,
+           (SELECT count(*)::int FROM "OrderBlockException" WHERE ${normalised("client_name")} = ${key}) AS holds`;
+  const uses: [number, string, string?][] = [
+    [n!.orders, "order"], [n!.bills, "bill"], [n!.quotations, "quotation"], [n!.recces, "Recce"], [n!.leads, "lead"], [n!.tickets, "client request"], [n!.logins, "client login"],
+    [n!.lump_sums, "lump sum request"], [n!.holds, "request to order while on hold", "requests to order while on hold"],
+  ];
+  return uses.filter(([count]) => count > 0).map(([count, one, many]) => counted(count, one, many));
+}
+
+/**
+ * DELETE /api/master-library/clients/:id — remove a client for good (owner, 2026-12-29). Only one that
+ * nothing points at; its rate cards and requests to borrow it go with it. Otherwise it is archived.
+ */
+export const deleteClientEntry = async (req: Request, res: Response) => {
+  try {
+    const id = idOf(req);
+    const user = req.user!;
+    const result = await withAudit(user.id, async (tx) => {
+      await oneAtATime(tx);
+      // Holds off an order, quotation or login being linked to it meanwhile.
+      await tx.$queryRaw`SELECT id FROM "Client" WHERE id = ${id} FOR UPDATE`;
+      const [entry] = await loadEntries(tx, "CLIENT", [id]);
+      if (!entry) throw new HttpError(404, "Not found. It may have been merged or removed.");
+      const refuse = (why: string) => new HttpError(409, `"${entry.name}" ${why}, so it cannot be deleted.${entry.is_active ? " Archive it instead." : " It stays archived."}`, { in_use: true });
+      const uses = await clientUses(tx, id, entry.name);
+      if (uses.length) throw refuse(`is used on ${uses.join(", ")}`);
+      // A removed year's orders are in its backup and need their client when they are put back.
+      const purged = purgedYearList().pop();
+      if (purged != null && (entry as unknown as { created_at: Date }).created_at < fyOf(purged).end) throw refuse("may have orders in a financial year that was archived");
+      const rates = await tx.rateCard.findMany({ where: { client_id: id }, select: { rate: true, effective_from: true, status: true, media: { select: { name: true } } } });
+      await tx.masterNameRequest.updateMany({ where: { same_as_id: id }, data: { same_as_id: null } });
+      await tx.client.delete({ where: { id } });
+      const c = entry as unknown as Record<string, unknown>;
+      await audit(tx, user, "CLIENT", id, "DELETE", {
+        ...snapshot(entry),
+        ...Object.fromEntries([...CLIENT_EXTRA, "is_cash" as const].map((k) => [k, (c[k] ?? null) as string | boolean | null])),
+        rate_cards: rates.map((r) => ({ media: r.media.name, rate: String(r.rate), from: r.effective_from.toISOString().slice(0, 10), status: r.status })),
+      }, null);
+      return { deleted: entry.name, rate_cards: rates.length };
+    });
+    await refreshDrafts();
+    return res.status(200).json(result);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+const USAGE_PAGE = 20;
+
+/** GET /api/master-library/media/:id/usage?page= — how often a line item is used, and its orders, newest first (2026-12-29). */
+export const mediaUsage = async (req: Request, res: Response) => {
+  try {
+    const media = await prisma.media.findUnique({ where: { id: idOf(req) }, select: { name: true } });
+    if (!media) throw new HttpError(404, "Not found. It may have been merged or removed.");
+    const key = lowerKey(media.name);
+    const page = Math.min(100_000, Math.max(1, Math.trunc(Number(req.query.page)) || 1));
+    const [[sum], rows] = await Promise.all([
+      prisma.$queryRaw<{ lines: number; orders: number }[]>`
+        SELECT count(*)::int AS lines, count(DISTINCT order_id)::int AS orders FROM "OrderItem" WHERE ${normalised("media")} = ${key}`,
+      prisma.$queryRaw<{ order_id: number; order_no: string; client: string; date: Date; status: string; lines: number; qty: number }[]>`
+        SELECT o.id AS order_id, o.order_no, o.client_name AS client, o.date, o.status::text AS status, u.lines, u.qty
+        FROM (SELECT order_id, count(*)::int AS lines, sum(qty)::float8 AS qty FROM "OrderItem" WHERE ${normalised("media")} = ${key} GROUP BY order_id) u
+        JOIN "Order" o ON o.id = u.order_id
+        ORDER BY o.date DESC, o.id DESC LIMIT ${USAGE_PAGE} OFFSET ${(page - 1) * USAGE_PAGE}`,
+    ]);
+    return res.status(200).json({ name: media.name, lines: sum!.lines, orders: sum!.orders, page, pages: Math.max(1, Math.ceil(sum!.orders / USAGE_PAGE)), rows });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+/** Every order out of the base city needs the transportation line item, so no other name may take its place. */
+function keepsTransport(entry: { name: string }) {
+  if ((entry as { is_transport?: boolean }).is_transport) throw new HttpError(409, `"${entry.name}" is the transportation line of every order out of the base city, so it cannot be changed to another line item.`);
+}
+
 const reassignSchema = z.object({ to_id: z.number().int().positive() });
 
 /**
@@ -712,6 +823,7 @@ export const reassignMedia = async (req: Request, res: Response) => {
       const right = found.find((e) => e.id === to_id);
       if (!wrong || !right) throw new HttpError(404, "One of these line items is gone. Reload and try again.");
       if (!right.is_active) throw new HttpError(400, `"${right.name}" is archived. Pick an active line item.`);
+      keepsTransport(wrong);
       const items = await rewriteNames(tx, "MEDIA", [lowerKey(wrong.name)], right.name);
       const quotes = await tx.$executeRaw`
         UPDATE "QuotationItem" SET "description" = ${right.name} WHERE ${normalised("description")} = ${lowerKey(wrong.name)}`;
@@ -803,6 +915,7 @@ export const mergeEntries = async (req: Request, res: Response) => {
       if (!keep || gone.length !== mergeIds.length) {
         throw new HttpError(409, "Some of these names were changed or merged already. Reload and try again.");
       }
+      gone.forEach(keepsTransport);
 
       // The kept spelling's own case variants on orders are tidied up as well.
       const from = [...new Set([keep, ...gone].map((e) => lowerKey(e.name)))];
@@ -1052,6 +1165,106 @@ function cashName(listed: { name: string }[], name: string, d: { address?: strin
   return found.name;
 }
 
+interface CashAsk {
+  name: string;
+  address: string;
+  contact_number: string;
+  note?: string | null;
+}
+type CashAnswer =
+  | { created: boolean; entry: Entry }
+  | { created: boolean; waiting: Prisma.MasterNameRequestGetPayload<{ include: typeof requestInclude }>; area_request: { id: number; name: string; is_new: boolean } };
+
+const detailsOf = (r: { details: Prisma.JsonValue }) => (r.details ?? {}) as { address?: string; contact_number?: string; is_cash?: boolean };
+
+/**
+ * A CSM's cash customer needs no approval (owner, 2026-12-29). With its area in the list it is made at
+ * once and belongs to the CSM. With a new area, the area goes to the admin and the customer waits for
+ * it. Sending the same one again gives the same answer. Null when only the admin can decide: the
+ * customer is archived and not this CSM's.
+ */
+async function cashCustomerNow(tx: Db, user: { id: number; name: string; username: string }, ask: CashAsk): Promise<CashAnswer | null> {
+  await oneAtATime(tx);
+  const listed = await loadEntries(tx, "CLIENT");
+  const pending = await tx.masterNameRequest.findMany({ where: { kind: "CLIENT", status: "PENDING" }, include: requestInclude });
+  // Someone else's request counts too: two "Ravi Traders" may both be waiting.
+  const name = cashName([...(listed as { name: string }[]), ...pending.map((p) => ({ name: p.name, contact_number: detailsOf(p).contact_number }))], ask.name, ask);
+  const match = matchOf(listed, name) as (Entry & { is_cash: boolean; csm_user_id: number | null }) | undefined;
+  if (match) {
+    const mine = match.is_cash && match.csm_user_id === user.id;
+    if (match.is_active) {
+      if (mine) return { created: false, entry: match };
+      throw new HttpError(409, `"${match.name}" is already in the list. Pick that one.`, { existing: match.name, can_compare: true });
+    }
+    if (!mine) return null;
+    const entry = await restore(tx, "CLIENT", match.id);
+    await audit(tx, user, "CLIENT", match.id, "UPDATE", { is_active: false }, { is_active: true, via: "cash customer" });
+    return { created: false, entry };
+  }
+
+  const areas = await loadEntries(tx, "LOCATION");
+  const area = matchOf(areas.filter((a) => a.is_active), ask.address);
+  const asked = pending.find((p) => nameKey(p.name) === nameKey(name));
+  const waitsFor = asked?.waits_for_id ? await tx.masterNameRequest.findUnique({ where: { id: asked.waits_for_id } }) : null;
+  if (asked) {
+    if (waitsFor && asked.requested_by === user.id) return { created: false, waiting: asked, area_request: { id: waitsFor.id, name: waitsFor.name, is_new: false } };
+    throw new HttpError(409, `"${asked.name}" has already been asked for. The admin will add it soon.`, { existing_request: asked });
+  }
+  if (area) return { created: true, entry: await newCashCustomer(tx, user, { name, area: area.name, phone: ask.contact_number, csm_id: user.id }) };
+
+  const areaName = properName(ask.address);
+  if (areaName.length > 100) throw new HttpError(400, "An area name can be up to 100 letters.");
+  const same = (await tx.masterNameRequest.findMany({ where: { kind: "LOCATION", status: "PENDING" } })).find((p) => nameKey(p.name) === nameKey(areaName));
+  const area_request =
+    same ?? (await tx.masterNameRequest.create({ data: { kind: "LOCATION", name: areaName, note: `For the cash customer "${name}".`, requested_by: user.id } }));
+  const waiting = await tx.masterNameRequest.create({
+    data: {
+      kind: "CLIENT", name, note: ask.note ?? null, requested_by: user.id, waits_for_id: area_request.id,
+      details: { is_cash: true, address: area_request.name, contact_number: ask.contact_number },
+    },
+    include: requestInclude,
+  });
+  return { created: true, waiting, area_request: { id: area_request.id, name: area_request.name, is_new: !same } };
+}
+
+async function newCashCustomer(tx: Db, user: { id: number; username: string }, c: { name: string; area: string; phone: string; csm_id?: number }, more: Prisma.InputJsonObject = {}) {
+  const entry = await createEntry(tx, "CLIENT", { name: c.name, is_cash: true, address: c.area, contact_number: c.phone, ...(c.csm_id ? { csm_user_id: c.csm_id } : {}) });
+  await audit(tx, user, "CLIENT", entry.id, "INSERT", null, { ...snapshot(entry), via: "cash customer", ...more });
+  return entry;
+}
+
+/** The person, when they may still own a client: an active CSM. */
+async function activeCsmId(tx: Db, id: number | null) {
+  const u = id ? await tx.user.findUnique({ where: { id }, select: { id: true, role: true, extra_roles: true, is_active: true } }) : null;
+  return u?.is_active && holdsRole(u, "CSM") ? u.id : undefined;
+}
+
+type WaitingCustomer = { id: number; name: string; requested_by: number | null; added: string | null };
+
+/** The customers that waited for this area, made now that it is approved (owner, 2026-12-29). */
+async function releaseCustomers(tx: Db, user: { id: number; username: string }, areaRequestId: number, area: string): Promise<WaitingCustomer[]> {
+  const waiting = await tx.masterNameRequest.findMany({ where: { waits_for_id: areaRequestId, status: "PENDING" }, orderBy: { id: "asc" } });
+  const out: WaitingCustomer[] = [];
+  for (const r of waiting) {
+    const listed = await loadEntries(tx, "CLIENT");
+    const phone = detailsOf(r).contact_number ?? "";
+    const free = cashClientName(listed, r.name, area, phone);
+    if (free.problem) {
+      // The name was taken by another customer meanwhile: the admin decides this one on its own.
+      await tx.masterNameRequest.update({ where: { id: r.id }, data: { waits_for_id: null, details: { is_cash: true, address: area, contact_number: phone } } });
+      out.push({ id: r.id, name: r.name, requested_by: r.requested_by, added: null });
+      continue;
+    }
+    const match = matchOf(listed, free.name);
+    const entry = match
+      ? match.is_active ? match : await restore(tx, "CLIENT", match.id)
+      : await newCashCustomer(tx, user, { name: free.name, area, phone, csm_id: await activeCsmId(tx, r.requested_by) }, { request_id: r.id });
+    await tx.masterNameRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decided_by: user.id, decided_at: new Date(), final_name: entry.name } });
+    out.push({ id: r.id, name: r.name, requested_by: r.requested_by, added: entry.name });
+  }
+  return out;
+}
+
 /**
  * POST /api/master-library/requests {kind, name, note?} — a CSM, Operation Manager or Admin asks
  * for a name missing from a pick-list. Refused when the name is already there (the reply carries
@@ -1074,6 +1287,22 @@ export const createNameRequest = async (req: Request, res: Response) => {
     if (kind === "LOCATION") {
       const problem = newLocationProblem(details.data);
       if (problem) return res.status(400).json({ message: problem });
+    }
+
+    if (kind === "CLIENT" && details.data.is_cash && user.role === "CSM" && !parsed.data.compare) {
+      const phone = indianMobile(details.data.contact_number);
+      if (!phone) return res.status(400).json({ message: "Type a 10-digit Indian mobile number." });
+      const answer = await withAudit(user.id, (tx) => cashCustomerNow(tx, user, { name, address: details.data.address!, contact_number: phone, note }));
+      if (answer && "entry" in answer) {
+        await refreshDrafts();
+        return res.status(answer.created ? 201 : 200).json({ client: { id: answer.entry.id, name: answer.entry.name }, created: answer.created });
+      }
+      if (answer) {
+        const area = answer.area_request;
+        if (area.is_new) await notifyNameRequested({ id: area.id, kind: "LOCATION", name: area.name, by: user.name, by_id: user.id, details: {}, note: `The cash customer "${answer.waiting.name}" waits for it.` }).catch((e) => console.error("Name request notification failed:", e));
+        await refreshDrafts();
+        return res.status(answer.created ? 201 : 200).json({ request: answer.waiting, waits_for: area.name });
+      }
     }
 
     const listed = await loadEntries(prisma, kind);
@@ -1126,12 +1355,18 @@ export const listNameRequests = async (req: Request, res: Response) => {
     const where: Prisma.MasterNameRequestWhereInput = {
       ...(user.role === "ADMIN" ? {} : { requested_by: user.id }),
       ...(["PENDING", "APPROVED", "REJECTED"].includes(status) ? { status: status as "PENDING" } : {}),
+      // A customer waiting for its area is decided with the area, so it is no approval of its own.
+      ...(user.role === "ADMIN" ? { NOT: { status: "PENDING", waits_for_id: { not: null } } } : {}),
     };
     const [requests, pending] = await Promise.all([
       prisma.masterNameRequest.findMany({ where, include: requestInclude, orderBy: { created_at: "desc" }, take: 300 }),
-      prisma.masterNameRequest.count({ where: { ...where, status: "PENDING" } }),
+      prisma.masterNameRequest.count({ where: { ...where, status: "PENDING", waits_for_id: null } }),
     ]);
-    return res.status(200).json({ requests, pending });
+    const open = requests.filter((r) => r.kind === "LOCATION" && r.status === "PENDING").map((r) => r.id);
+    const customers = open.length
+      ? await prisma.masterNameRequest.findMany({ where: { waits_for_id: { in: open }, status: "PENDING", ...(user.role === "ADMIN" ? {} : { requested_by: user.id }) }, select: { name: true, waits_for_id: true } })
+      : [];
+    return res.status(200).json({ requests: requests.map((r) => ({ ...r, customers: customers.filter((c) => c.waits_for_id === r.id).map((c) => c.name) })), pending });
   } catch (err) {
     return fail(res, err);
   }
@@ -1141,6 +1376,7 @@ async function pendingRequest(tx: Db, id: number) {
   const request = await tx.masterNameRequest.findUnique({ where: { id } });
   if (!request) throw new HttpError(404, "Request not found.");
   if (request.status !== "PENDING") throw new HttpError(409, "This request was already decided.");
+  if (request.waits_for_id) throw new HttpError(409, "This customer waits for its area. Decide the area, and the customer follows.");
   return request;
 }
 
@@ -1158,6 +1394,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     const user = req.user!;
 
     const result = await withAudit(user.id, async (tx) => {
+      await oneAtATime(tx);
       const request = await pendingRequest(tx, id);
       const kind = request.kind as MasterKind;
       let name = properName(d.name ?? request.name);
@@ -1207,15 +1444,17 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           });
           if (problem) throw new HttpError(400, problem);
         }
+        // The Super Admin gives a new line item its standard rate (owner, 2026-12-29).
+        if (kind === "MEDIA" && user.is_super_admin && !d.rate_varies && d.standard_rate == null) {
+          throw new HttpError(400, "Enter the minimum (standard) rate. Type 1 when it has no fixed rate.");
+        }
         // A cash customer belongs to the CSM who asked for it, unless another is named.
-        const asker = cash && !pick("csm_name") && request.requested_by
-          ? await tx.user.findUnique({ where: { id: request.requested_by }, select: { id: true, role: true, extra_roles: true, is_active: true } })
-          : null;
+        const asker = cash && !pick("csm_name") ? await activeCsmId(tx, request.requested_by) : undefined;
         entry = await createEntry(tx, kind, {
           name,
           code: d.code,
           ...(cash ? { is_cash: true } : {}),
-          ...(asker?.is_active && holdsRole(asker, "CSM") ? { csm_user_id: asker.id } : {}),
+          ...(asker ? { csm_user_id: asker } : {}),
           locality: pick("locality") as Locality | undefined,
           district: pick("district") as string | null | undefined,
           state: pick("state") as string | null | undefined,
@@ -1226,6 +1465,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           standard_rate: req.user!.is_super_admin ? d.standard_rate : undefined,
           rate_varies: d.rate_varies,
           payment_no_limit: d.payment_no_limit,
+          per_piece: d.per_piece,
           short_name: pick("short_name") as string | null | undefined,
           address: pick("address") as string | null | undefined,
           gstin: pick("gstin") as string | null | undefined,
@@ -1235,13 +1475,17 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           csm_name: pick("csm_name") as string | null | undefined,
         });
         await audit(tx, user, kind, entry.id, "INSERT", null, { name: entry.name, via: "name request", request_id: request.id });
+        if (kind === "MEDIA" && user.is_super_admin && d.production_rate != null) {
+          await tx.productionRate.create({ data: { media_id: entry.id, rate: d.production_rate, per_piece: !!d.per_piece, effective_from: new Date(`${todayIst()}T00:00:00Z`), created_by: user.id } });
+        }
       }
       const updated = await tx.masterNameRequest.update({
         where: { id },
         data: { status: "APPROVED", decided_by: user.id, decided_at: new Date(), final_name: entry.name },
         include: requestInclude,
       });
-      return { request: updated, entry, existed: !!match };
+      const customers = kind === "LOCATION" ? await releaseCustomers(tx, user, id, entry.name) : [];
+      return { request: updated, entry, existed: !!match, customers };
     });
 
     // A new client with an email address gets the welcome email.
@@ -1249,7 +1493,16 @@ export const approveNameRequest = async (req: Request, res: Response) => {
       const c = result.entry as { name: string; code?: string | null; email?: string | null; contact_person?: string | null };
       sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null).catch((e) => console.error("Welcome email failed:", e));
     }
-    if (result.request.requested_by) {
+    for (const c of result.customers) {
+      if (c.added && c.requested_by) {
+        await notifyNameRequestDecided(c.requested_by, { approved: true, kind: "CLIENT", asked: c.name, added: c.added }).catch((e) => console.error("Name request notification failed:", e));
+      } else if (!c.added && c.requested_by) {
+        const by = await prisma.user.findUnique({ where: { id: c.requested_by }, select: { name: true } });
+        await notifyNameRequested({ id: c.id, kind: "CLIENT", name: c.name, by: by?.name ?? "A CSM", by_id: c.requested_by, details: {} }).catch((e) => console.error("Name request notification failed:", e));
+      }
+    }
+    // The CSM hears of the customer, not of its area as well.
+    if (result.request.requested_by && !result.customers.some((c) => c.added && c.requested_by === result.request.requested_by)) {
       await notifyNameRequestDecided(result.request.requested_by, {
         approved: true,
         kind: result.request.kind as MasterKind,
@@ -1326,19 +1579,24 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
     if (!parsed.success) return badInput(res, parsed.error);
     const user = req.user!;
 
-    const request = await prisma.$transaction(async (tx) => {
+    const { request, customers } = await prisma.$transaction(async (tx) => {
+      await oneAtATime(tx);
       await pendingRequest(tx, id);
-      return tx.masterNameRequest.update({
-        where: { id },
-        data: { status: "REJECTED", decided_by: user.id, decided_at: new Date(), reject_reason: parsed.data.reason },
-        include: requestInclude,
-      });
+      const decided = { status: "REJECTED" as const, decided_by: user.id, decided_at: new Date(), reject_reason: parsed.data.reason };
+      const request = await tx.masterNameRequest.update({ where: { id }, data: decided, include: requestInclude });
+      // The customers that waited for this area are turned down with it, for the same reason.
+      const customers = await tx.masterNameRequest.findMany({ where: { waits_for_id: id, status: "PENDING" }, select: { id: true, name: true, kind: true, requested_by: true } });
+      if (customers.length) await tx.masterNameRequest.updateMany({ where: { id: { in: customers.map((c) => c.id) } }, data: decided });
+      return { request, customers };
     });
-    if (request.requested_by) {
-      await notifyNameRequestDecided(request.requested_by, {
+    // The CSM hears of the customer, not of its area as well.
+    const told = [...customers, ...(customers.some((c) => c.requested_by === request.requested_by) ? [] : [request])];
+    for (const r of told) {
+      if (!r.requested_by) continue;
+      await notifyNameRequestDecided(r.requested_by, {
         approved: false,
-        kind: request.kind as MasterKind,
-        asked: request.name,
+        kind: r.kind as MasterKind,
+        asked: r.name,
         reason: parsed.data.reason,
       }).catch((e) => console.error("Name request notification failed:", e));
     }

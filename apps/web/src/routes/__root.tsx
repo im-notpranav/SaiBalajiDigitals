@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
+import { TransportDialog } from "@/components/orders/Transport";
 import { LowRateReasonDialog } from "@/components/rates/LowRateReasonDialog";
 import { useDockOpen } from "@/lib/chat-dock";
 import { NotFoundPage } from "@/components/NotFoundPage";
@@ -63,6 +64,7 @@ function RootComponent() {
       {/* Bottom-right and short-lived, so a toast never sits over the account menu (Sign out). */}
       <Toasts />
       <LowRateReasonDialog />
+      <TransportDialog />
     </QueryClientProvider>
   );
 }

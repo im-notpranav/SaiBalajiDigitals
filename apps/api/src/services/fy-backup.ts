@@ -352,6 +352,14 @@ async function readableNames(files: StoredFile[]): Promise<string[]> {
     const rows = await prisma.billRequest.findMany({ where: { id: { in: ids } }, select: { id: true, file_name: true, order: { select: { order_no: true } } } });
     for (const r of rows) put(r.id, ["Client bills", r.order.order_no], `Bill ${r.id} ${r.file_name ?? ""}`);
   });
+  await each(["BillRequestAttachment"], async (ids, put) => {
+    const rows = await prisma.billRequestAttachment.findMany({ where: { id: { in: ids } }, select: { id: true, file_name: true, billRequest: { select: { order: { select: { order_no: true } } } } } });
+    for (const r of rows) put(r.id, ["Client bills", r.billRequest.order.order_no], `Paper ${r.id} ${r.file_name}`);
+  });
+  await each(["ClientPaymentClaim"], async (ids, put) => {
+    const rows = await prisma.clientPaymentClaim.findMany({ where: { id: { in: ids } }, select: { id: true, photo_name: true, order: { select: { order_no: true } } } });
+    for (const r of rows) put(r.id, ["Client payments", r.order.order_no], `Photo ${r.id} ${r.photo_name}`);
+  });
   await each(["AttendancePhoto"], async (ids, put) => {
     const rows = await prisma.attendancePhoto.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, attendance: { select: { day: true, user: { select: { name: true } } } } } });
     for (const r of rows) put(r.id, ["Attendance photos", r.attendance.day.toISOString().slice(0, 10)], `${r.attendance.user.name} ${r.kind} ${r.id}`);

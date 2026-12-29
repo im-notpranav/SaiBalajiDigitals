@@ -18,7 +18,7 @@ import { EmailError } from "../services/mailer";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
-import { installLines, lineInstallBlocker, OTHERS_LINE, uninstall } from "../utils/install";
+import { installLines, installOthers, lineInstallBlocker, OTHERS_LINE, uninstall } from "../utils/install";
 import {
   CLEAR_RETURN,
   lineMachinesInclude,
@@ -31,7 +31,13 @@ import {
   setLineMachines,
   syncItemCompletion,
 } from "../utils/line-machines";
+import { machinesToFinish, operatorTodo } from "../utils/operator-lines";
+import { finishOwnLine, machineIdsOf } from "../services/operator-work";
 
+import { isPrintable, isOpenWarranty, isWarrantyRedo, isWorkable, PRINTABLE, redoUnbilled, REPRINT_KINDS, replacedIds, STORE_LINE, storeLines, WORKABLE } from "../utils/redo";
+import { approveRedo, askRedo, REDO_DECIDED, REDO_LABEL, redoKindOf, RedoRefused, rejectRedo } from "../utils/order-redo";
+import { asTransport, clearTransportMachine, keepTransport, moveTransportOff, outOfBaseCity, settleTransport, transportMedia, transportName, TRANSPORT_ONCE, transportNeededBody, TransportNeeded, wantsTransport } from "../utils/order-transport";
+import { OPEN_WORK, isOpenWork } from "../utils/operator-lines";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { notifyNewMachineWork, waitingLines } from "../services/machine-notices";
 import { queueWhatsApp, queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
@@ -141,11 +147,8 @@ const notifyApproversOfAdjustmentRequest = async (
   }
 };
 
-/** An order with a line this operator still has to finish. */
-const operatorPending = (userId: number) => ({
-  status: "Active" as const,
-  items: { some: { production_completed: false, assignments: { some: { user_id: userId, completed: false } } } },
-});
+/** An order with a line this operator still has to finish: theirs, or on their machines. */
+const operatorPending = (userId: number): Prisma.OrderWhereInput => ({ items: { some: operatorTodo(userId) } });
 
 /**
  * The All list shows every pending order before the first completed one, across its pages (owner,
@@ -161,12 +164,13 @@ const pendingOf = (req: Request) => {
  * order moves to their Completed page, however far the rest of the order is. Null for the roles
  * whose part ends when the order closes: the CSM, the Accountant and the Admin.
  */
+const REDO_TO_MAKE = { redo_state: { not: null }, production_completed: false, installed_at: null, NOT: OTHERS_LINE, AND: [PRINTABLE, OPEN_WORK] } satisfies Prisma.OrderItemWhereInput;
 const partPending = (role: string): Prisma.OrderWhereInput | null => {
   // The Production Manager is done once every store is installed.
   if (role === "OPERATION_MANAGER")
     return { status: { in: ["Active", "Pending"] }, OR: [{ stores: { none: {} } }, { stores: { some: { installed_at: null } } }] };
   // The Production Executive is done once every line for production is made.
-  if (role === "PRODUCTION_MANAGER") return { status: "Active", items: { some: { NOT: OTHERS_LINE, production_completed: false } } };
+  if (role === "PRODUCTION_MANAGER") return { OR: [{ status: "Active", items: { some: { NOT: OTHERS_LINE, production_completed: false, AND: [PRINTABLE] } } }, { items: { some: REDO_TO_MAKE } }] };
   if (role === "DESIGNER") return { status: { in: OPEN_STATUSES }, OR: [{ design_path: null }, { design_path: "" }] };
   return null;
 };
@@ -244,10 +248,10 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
     if (andClauses.length > 0) where.AND = andClauses;
 
     if (user.role === "PRODUCTION") {
-      // Production users only see orders that have at least one item assigned to them. Their queue
-      // asks for no section and gets the active ones; My Orders asks for one, and there an order is
-      // pending while any line of theirs is unfinished, whatever the rest of the order is doing.
-      where.items = { some: { assignments: { some: { user_id: user.id } } } };
+      // Production users only see orders with a line they worked on or can complete now. A list with
+      // no section gets the active ones; My Orders asks for one, and there an order is pending
+      // while any line of theirs is unfinished, whatever the rest of the order is doing.
+      where.items = { some: { OR: [{ assignments: { some: { user_id: user.id } } }, operatorTodo(user.id)] } };
       if (!section) where.status = "Active";
       else {
         delete where.status;
@@ -259,7 +263,12 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
     }
 
     if (user.role === "PRODUCTION_MANAGER") {
-      if (section !== "completed" && !order_id) where.status = { in: OPEN_STATUSES };
+      // A closed order comes back while warranty work on it is still to be made.
+      if (section !== "completed" && !order_id) {
+        delete where.status;
+        andClauses.push({ OR: [{ status: { in: OPEN_STATUSES } }, { items: { some: REDO_TO_MAKE } }] });
+        where.AND = andClauses;
+      }
       // An order an admin has started has nothing to assign until its CSM adds items.
       // One with only lines given to others is not for production at all (2026-12-25).
       where.items = { some: { NOT: OTHERS_LINE } };
@@ -291,7 +300,7 @@ export const getOrders = async (req: Request, res: Response) => {
           // jumped around the Assign Work page after every assignment.
           items: fullItems
             ? {
-                ...(user.role === "PRODUCTION_MANAGER" ? { where: { NOT: OTHERS_LINE } } : {}),
+                ...(user.role === "PRODUCTION_MANAGER" ? { where: { NOT: OTHERS_LINE, is_transport: false } } : {}),
                 include: {
                   assignments: { include: { user: { select: { id: true, name: true } } } },
                   returner: { select: { id: true, name: true } },
@@ -299,7 +308,7 @@ export const getOrders = async (req: Request, res: Response) => {
                 },
                 orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
               }
-            : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
+            : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
           stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
           _count: { select: { stores: true, notes: true } },
@@ -320,6 +329,8 @@ export const getOrders = async (req: Request, res: Response) => {
 
     // Role-based field stripping for PRODUCTION — no financials, and only their own items.
     if (user.role === "PRODUCTION") {
+      const myMachines = await machineIdsOf(user.id);
+      const todoOf = (o: any, i: any) => machinesToFinish(i, { status: o.status, no_printing: !!o.stores.find((s: any) => s.id === i.order_store_id)?.no_printing }, user.id, myMachines).length > 0;
       const sanitizedOrders = orders.map((o: any) => ({
         id: o.id,
         order_no: o.order_no,
@@ -336,8 +347,9 @@ export const getOrders = async (req: Request, res: Response) => {
         date: o.date,
         design_path: o.design_path,
         items: o.items
-          .filter((i: any) => i.assignments.some((a: any) => a.user_id === user.id))
+          .filter((i: any) => i.assignments.some((a: any) => a.user_id === user.id) || todoOf(o, i))
           .map((i: any) => ({
+            my_todo: todoOf(o, i),
             id: i.id,
             order_store_id: i.order_store_id,
             s_no: i.s_no,
@@ -356,6 +368,7 @@ export const getOrders = async (req: Request, res: Response) => {
             production_completed_at: i.production_completed_at,
             is_flagged: i.is_flagged,
             flag_reason: i.flag_reason,
+            ...redoView(i),
           })),
       }));
       return res.status(200).json(serializeDecimals({ data: sanitizedOrders, total, page: Number(page) }));
@@ -375,7 +388,11 @@ export const getOrders = async (req: Request, res: Response) => {
           machine_id: i.machine_id,
           returned_at: i.returned_at,
           installed_at: i.installed_at,
+          // Only on the few lines that have them: the stage leaves these lines out.
+          ...(i.redo_state ? { redo_of_id: i.redo_of_id, redo_kind: i.redo_kind, redo_state: i.redo_state } : {}),
+          ...(i.is_transport ? { is_transport: true } : {}),
         })),
+        warranty_open: items.some(isOpenWarranty),
         store_count: _count.stores,
         notes_count: _count.notes,
         total_amount,
@@ -392,6 +409,16 @@ export const getOrders = async (req: Request, res: Response) => {
   }
 };
 
+/** What a line made again says about itself, and whether it is transportation. */
+const redoView = (i: any) => ({
+  redo_of_id: i.redo_of_id,
+  redo_kind: i.redo_kind,
+  redo_state: i.redo_state,
+  redo_reason: i.redo_reason,
+  redo_at: i.redo_at,
+  is_transport: i.is_transport,
+});
+
 /** A line's machine, and every machine when it is on several. */
 const machineInclude = {
   machine: { select: { id: true, name: true } },
@@ -402,7 +429,7 @@ export const getOrder = async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id as string, 10);
     // Production never sees a line given to others (owner, 2026-12-25).
-    const forProduction = ["PRODUCTION", "PRODUCTION_MANAGER"].includes(req.user!.role) ? { where: { NOT: OTHERS_LINE } } : {};
+    const forProduction = ["PRODUCTION", "PRODUCTION_MANAGER"].includes(req.user!.role) ? { where: { NOT: OTHERS_LINE, is_transport: false } } : {};
     const order = await prisma.order.findUnique({
       where: { id },
       include: {
@@ -459,17 +486,22 @@ export const getOrder = async (req: Request, res: Response) => {
       // An operator sees the whole order (2026-12-23) once any line of it is theirs or on one of
       // their machines; `mine` marks the lines they are on, and only those can they act on.
       const me = req.user!.id;
-      const myMachines = new Set((await prisma.operatorMachine.findMany({ where: { user_id: me }, select: { machine_id: true } })).map((m) => m.machine_id));
+      const machineIds = await machineIdsOf(me);
+      const myMachines = new Set(machineIds);
+      /** What they can complete here now, machine by machine. */
+      const todo = (i: any) => machinesToFinish(i, { status: order.status, no_printing: !!order.stores.find((s) => s.id === i.order_store_id)?.no_printing }, me, machineIds);
       const isMine = (i: any) => i.assignments.some((a: any) => a.user_id === me);
       const onMyMachine = (i: any) => machinesOf(i).some((m) => myMachines.has(m));
       // Past production, only those who worked on it can look back at it (My Orders).
-      if (!order.items.some((i: any) => isMine(i) || (order.status === "Active" && onMyMachine(i)))) {
+      if (!order.items.some((i: any) => isMine(i) || (order.status === "Active" && onMyMachine(i)) || todo(i).length > 0)) {
         return res.status(403).json({ message: "This order has no line of yours or on your machines any more." });
       }
 
       const lines = order.items.map((i: any) => ({
         mine: isMine(i),
         on_my_machine: onMyMachine(i),
+        my_todo: todo(i).length > 0,
+        my_todo_machines: todo(i),
         machine_id: i.machine_id,
         machine: i.machine,
         parts: i.parts,
@@ -491,6 +523,7 @@ export const getOrder = async (req: Request, res: Response) => {
         production_completed_at: i.production_completed_at,
         is_flagged: i.is_flagged,
         flag_reason: i.flag_reason,
+        ...redoView(i),
       }));
 
       return res.status(200).json(serializeDecimals({
@@ -558,7 +591,7 @@ export const getOrder = async (req: Request, res: Response) => {
       client_asked_at: liveClientAsk(order),
       client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
-    const detail = { ...orderOut, stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
+    const detail = { ...orderOut, warranty_open: order.items.some(isOpenWarranty), stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
       // A cash customer's phone, for the office staff who may open the order (owner, 2026-12-28).
       cash_contact: seesCashContact(actor.role) ? await cashContactOf(order.client_name) : null };
     return res.status(200).json(serializeDecimals(
@@ -678,10 +711,15 @@ export const createOrder = async (req: Request, res: Response) => {
     const leadProblem = leadId ? await leadOrderProblem(leadId, user) : null;
     if (leadProblem) return res.status(leadProblem.status).json({ message: leadProblem.message });
 
+    // An order with a store Out of Base City carries one transportation line (owner, 2026-12-29).
+    const noTransport = await settleTransport(prisma, stores, parseResult.data.transport);
+    if (noTransport) return res.status(400).json(noTransport);
+
     const byPiece = await perPieceNames();
     // Every line is new here, so Revised is refused; Less Amount cannot exceed its line.
     for (const st of stores) {
       for (const item of st.items as any[]) {
+        if (item.is_transport) continue;
         const noSize = sizeProblem({ media: item.media, width: item.width_inches, height: item.height_inches }, byPiece(item.media));
         if (noSize) return res.status(400).json({ message: noSize });
         const lineAmount = lineMoney({ width: item.width_inches, height: item.height_inches, qty: item.qty, rate: item.rate, per_piece: byPiece(item.media) }).amount;
@@ -728,7 +766,7 @@ export const createOrder = async (req: Request, res: Response) => {
           throw new Error("Qty and rate must be positive numbers.");
         }
 
-        const per_piece = byPiece(item.media);
+        const per_piece = !!item.is_transport || byPiece(item.media);
         const { total_sft, amount } = lineMoney({ width: w, height: h, qty: q, rate: r, per_piece });
 
         return {
@@ -742,7 +780,7 @@ export const createOrder = async (req: Request, res: Response) => {
           rate: r,
           amount,
           per_piece,
-          ...lowRate(item.media, r),
+          ...(item.is_transport ? { is_transport: true, transport_km: q } : lowRate(item.media, r)),
           // Line remarks: employees may PROPOSE (remarks_confirmed=false, billed at the plain amount
           // until an admin approves); an admin setting a remark auto-confirms it.
           ...remarkColumns(item),
@@ -811,6 +849,7 @@ export const createOrder = async (req: Request, res: Response) => {
           }))
         ),
       });
+      await clearTransportMachine(tx, created.id);
       return tx.order.findUniqueOrThrow({
         where: { id: created.id },
         include: { items: true, stores: { orderBy: { s_no: "asc" } } },
@@ -964,19 +1003,42 @@ export const updateOrder = async (req: Request, res: Response) => {
 
     const byPiece = await perPieceNames();
     const savedLines = new Map(existingOrder.items.map((i) => [i.id, i]));
+    // Transportation is kilometres x rate, with no size and no line item to pick. One per order.
+    if (items) {
+      const media = await transportMedia();
+      const named = (name: string) => name.trim().toLowerCase() === media.name.trim().toLowerCase();
+      const has = existingOrder.items.some((i) => i.is_transport || named(i.media));
+      const typed = (items as any[]).filter((it) => !(it.id && savedLines.has(it.id)) && (it.is_transport || named(it.media)));
+      if (typed.length + (has ? 1 : 0) > 1) return res.status(400).json({ message: TRANSPORT_ONCE });
+      for (const it of typed) {
+        asTransport(it, media.name);
+        const isFar = await outOfBaseCity(prisma, existingOrder.stores.map((s) => s.location));
+        it.store_id = existingOrder.stores.find((s) => isFar(s.location))?.id ?? it.store_id;
+      }
+      for (const it of items as any[]) {
+        const saved = it.id ? savedLines.get(it.id) : undefined;
+        if (!saved) continue;
+        it.is_transport = saved.is_transport;
+        if (saved.is_transport) Object.assign(it, { media: saved.media, width_inches: Number(saved.width_inches), height_inches: Number(saved.height_inches), qty: it.transport_km ?? it.qty });
+      }
+    }
     /** A saved line keeps the unit it was made with, unless its line item changes. */
     const perPieceOf = (it: any): boolean => {
       const saved = it.id ? savedLines.get(it.id) : undefined;
-      return saved && saved.media === it.media ? saved.per_piece : byPiece(it.media);
+      return saved && saved.media === it.media ? saved.per_piece : !!it.is_transport || byPiece(it.media);
     };
 
+    /** Saved lines an admin marked Reprint or Under Warranty: each makes a new line, approved at once. */
+    const redoAsks: { id: number; remark: string; reason: string | null }[] = [];
+    const replaced = replacedIds(existingOrder.items);
     if (items && items.length > 0) {
       const oldItemsById = new Map(existingOrder.items.map((i: any) => [i.id, i]));
       const incomingIds = new Set(items.filter((i: any) => i.id).map((i: any) => i.id));
 
       if (user.role === "CSM") {
         for (const oldItem of existingOrder.items) {
-          if (!incomingIds.has(oldItem.id)) {
+          // Adding a far store has just made the transportation line, which the form does not know yet. It stays.
+          if (!incomingIds.has(oldItem.id) && !oldItem.is_transport) {
             return res.status(403).json({ message: NEEDS_APPROVAL_MESSAGE, needs_approval: true });
           }
         }
@@ -1006,11 +1068,22 @@ export const updateOrder = async (req: Request, res: Response) => {
           if (!newItem.id) continue;
           const oldItem: any = oldItemsById.get(newItem.id);
           if (!oldItem) continue;
+          const remarkMoved = (newItem.remarks ?? null) !== (oldItem.remarks ?? null);
           const amountChanged =
             Number(newItem.width_inches) !== Number(oldItem.width_inches) ||
             Number(newItem.height_inches) !== Number(oldItem.height_inches) ||
             Number(newItem.qty) !== Number(oldItem.qty) ||
             Number(newItem.rate) !== Number(oldItem.rate);
+          // A line made again follows the line it redoes, and is decided on its own (2026-12-29).
+          if ((amountChanged || remarkMoved || newItem.media !== oldItem.media) && (redoUnbilled(oldItem) || isWarrantyRedo(oldItem) || replaced.has(oldItem.id))) {
+            return res.status(409).json({ message: `Line #${oldItem.s_no} is part of a reprint or warranty work, so it cannot be edited. Approve or reject it, or change the line that is billed.` });
+          }
+          if (remarkMoved && !existingOrder.is_lump_sum && redoKindOf(newItem.remarks)) {
+            redoAsks.push({ id: oldItem.id, remark: newItem.remarks!, reason: newItem.remarks_other_text?.trim() || null });
+            Object.assign(newItem, { remarks: oldItem.remarks, remarks_other_text: oldItem.remarks_other_text, adjustment_amount: oldItem.adjustment_amount == null ? null : Number(oldItem.adjustment_amount) });
+            if (amountChanged) return res.status(400).json({ message: `Change line #${oldItem.s_no}'s size, qty or rate first, then ask for the ${remarkName(redoAsks.at(-1)!.remark)}.` });
+            continue;
+          }
           if (amountChanged && !newItem.remarks) {
             return res.status(400).json({
               message: `A remark is required to adjust the amount on item #${oldItem.s_no}. Select Revised and give the reason.`,
@@ -1147,6 +1220,7 @@ export const updateOrder = async (req: Request, res: Response) => {
                 // Left out: the line keeps its PO.
                 po_number: linePo && newItem.po_number !== undefined ? newItem.po_number || null : undefined,
                 qty: q, total_sft, rate: r, amount,
+                ...(oldItem.is_transport ? { transport_km: q } : {}),
                 ...remarkColumns(newItem),
                 // Revised keeps what the line came to before its first correction.
                 original_amount: newItem.remarks === "Revised" ? (oldItem.original_amount ?? oldItem.amount) : null,
@@ -1163,7 +1237,8 @@ export const updateOrder = async (req: Request, res: Response) => {
               data: {
                 order_id: id, order_store_id: targetStoreId, s_no: sNo, media: newItem.media,
                 po_number: linePo ? newItem.po_number || null : null,
-                width_inches: w, height_inches: h, qty: q, per_piece, ...lowRate(newItem.media, r),
+                width_inches: w, height_inches: h, qty: q, per_piece,
+                ...(newItem.is_transport ? { is_transport: true, transport_km: q } : lowRate(newItem.media, r)),
                 total_sft, rate: r, amount,
                 // Line remarks: employees propose (unconfirmed, billed at the plain amount); admins auto-confirm.
                 ...remarkColumns(newItem),
@@ -1194,6 +1269,12 @@ export const updateOrder = async (req: Request, res: Response) => {
         });
       }
 
+      if (items?.some((i) => i.is_transport)) await clearTransportMachine(tx, id);
+      for (const ask of redoAsks) {
+        const made = await askRedo(tx, ask.id, redoKindOf(ask.remark)!, ask.reason, user.id);
+        await approveRedo(tx, made.id, user.id);
+      }
+
       // Line-item changes move the billable total, which can flip an order between
       // BillingCompleted and Pending.
       await recomputeOrderStatus(tx, id);
@@ -1206,7 +1287,7 @@ export const updateOrder = async (req: Request, res: Response) => {
 
     // New lines: the typed rates stand; the rate card learns new ones and files changes.
     const before = new Set(existingOrder.items.map((i) => i.id));
-    const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id)).map((i) => i.id);
+    const added = (updatedOrder?.items ?? []).filter((i) => !before.has(i.id) && !i.redo_of_id && !i.is_transport).map((i) => i.id);
     if (added.length > 0) await fileRateCards(id, user, added, parseResult.data.rate_card_updates).catch((err) => console.error("fileRateCards", err));
 
     if (added.length > 0) await tellLowRates(id, user, added);
@@ -1231,6 +1312,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     const { total_amount, loss_amount, adjustment_amount } = computeTotals(updatedOrder?.items, updatedOrder?.adjustments);
     return res.status(200).json(serializeDecimals({ ...updatedOrder, total_amount, loss_amount, adjustment_amount }));
   } catch (err) {
+    if (err instanceof RedoRefused) return res.status(err.status).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1448,6 +1530,11 @@ export const updateStore = async (req: Request, res: Response) => {
         },
       });
       await recordHeaderChanges(tx, orderId, user, changes);
+      // A store moved Out of Base City asks for transportation (owner, 2026-12-29).
+      if (location !== undefined && location !== store.location && order.status !== "Completed") {
+        await keepTransport(tx, orderId, parseResult.data.transport);
+        await recomputeOrderStatus(tx, orderId);
+      }
       return s;
     });
 
@@ -1457,6 +1544,7 @@ export const updateStore = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof TransportNeeded) return res.status(400).json(transportNeededBody());
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1630,6 +1718,7 @@ export const addStore = async (req: Request, res: Response) => {
       await recordHeaderChanges(tx, orderId, user, [
         { field: `S${String(s.s_no).padStart(2, "0")} Store (added)`, oldValue: "—", newValue: `${store_name}, ${location}` },
       ]);
+      if (order.status !== "Completed") await keepTransport(tx, orderId, parseResult.data.transport);
       // A new, uninstalled store reopens an order that had finished installing.
       await recomputeOrderStatus(tx, orderId);
       return s;
@@ -1637,6 +1726,7 @@ export const addStore = async (req: Request, res: Response) => {
 
     return res.status(201).json(serializeDecimals(created));
   } catch (err) {
+    if (err instanceof TransportNeeded) return res.status(400).json(transportNeededBody());
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1652,7 +1742,7 @@ export const deleteStore = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { stores: { include: { _count: { select: { items: true } } }, orderBy: { s_no: "asc" } } },
+      include: { stores: { include: { _count: { select: { items: { where: { is_transport: false } } } } }, orderBy: { s_no: "asc" } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
@@ -1674,6 +1764,7 @@ export const deleteStore = async (req: Request, res: Response) => {
 
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      await moveTransportOff(tx, orderId, storeId);
       await tx.orderStore.delete({ where: { id: storeId } });
       await recordHeaderChanges(tx, orderId, user, [
         {
@@ -1694,6 +1785,42 @@ export const deleteStore = async (req: Request, res: Response) => {
 };
 
 /**
+ * DELETE /api/orders/:id/transport — the transportation line of an order whose stores are all in the
+ * Base City (owner, 2026-12-29). The order's CSM may until billing starts, or an admin.
+ */
+export const removeTransport = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id as string, 10);
+    const user = req.user!;
+    const order = await prisma.order.findUnique({
+      where: { id },
+      select: { status: true, created_by: true, stores: { select: { location: true, invoice_id: true, items: { where: { is_transport: true }, select: { id: true, s_no: true, qty: true, amount: true } } } }, _count: { select: { invoices: true } } },
+    });
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (user.role !== "ADMIN" && order.created_by !== user.id) return res.status(403).json({ message: "Only the order's CSM can remove its transportation." });
+    if (order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
+    if (user.role !== "ADMIN" && !isCsmEditable(order.status)) return res.status(403).json({ message: "Transportation can only be removed before billing starts." });
+    const line = order.stores.flatMap((s) => s.items)[0];
+    if (!line) return res.status(404).json({ message: "This order has no transportation line." });
+    if (order._count.invoices > 0) return res.status(409).json({ message: "This order has a bill, so its transportation stays." });
+    if (await wantsTransport(prisma, order.stores.map((s) => s.location))) {
+      return res.status(409).json({ message: "A store of this order is Out of Base City, so transportation is needed." });
+    }
+    await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, id);
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      await tx.orderItem.delete({ where: { id: line.id } });
+      await tx.orderChangeLog.create({ data: { order_id: id, changed_by: user.id, field_changed: "Transportation removed", old_value: `${Number(line.qty)} km, ${inr2(Number(line.amount))}`, new_value: "—" } });
+      await recomputeOrderStatus(tx, id);
+    });
+    return res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
  * Why an order may not be deleted, or null when it is untouched. Only an order nobody has
  * billed, installed, staffed or claimed money against can go; anything further along is
  * closed instead, so billed revenue is never erased (GAP-F01). Checked here, inside the
@@ -1703,7 +1830,7 @@ async function deleteBlocker(tx: any, id: number): Promise<string | null> {
   const order = await tx.order.findUnique({
     where: { id },
     select: {
-      _count: { select: { invoices: true, workJobs: true, paymentRequests: true } },
+      _count: { select: { invoices: true, workJobs: true, paymentRequests: true, paymentClaims: { where: { status: { in: ["PENDING", "APPROVED"] } } } } },
       stores: { where: { installed_at: { not: null } }, select: { id: true }, take: 1 },
     },
   });
@@ -1712,6 +1839,8 @@ async function deleteBlocker(tx: any, id: number): Promise<string | null> {
   if (order.stores.length) return "This order has installed stores. Close it instead of deleting it.";
   // Jobs keep their order whatever their status, cancelled ones included.
   if (order._count.workJobs) return "This order has field jobs, which keep their order even when cancelled. Close it instead.";
+  // They hold the photo of money a client paid, and would go with the order.
+  if (order._count.paymentClaims) return "This order has client payments sent by the CSM. Close it instead of deleting it.";
   if (order._count.paymentRequests) return "This order has payment requests. Close it instead of deleting it.";
   return null;
 }
@@ -1969,6 +2098,22 @@ class InvoiceConflict extends Error {}
  * hand-off from production to billing: only after installation can Accounts invoice.
  * Applies to orders that went through production (have assigned items).
  */
+/**
+ * POST /api/orders/out-of-base-city { locations } — which of these are Out of Base City, so the
+ * order form can ask for the transportation as the stores are typed (owner, 2026-12-29).
+ */
+export const farLocations = async (req: Request, res: Response) => {
+  try {
+    const typed: unknown = req.body?.locations;
+    const locations = Array.isArray(typed) ? typed.filter((l): l is string => typeof l === "string" && l.length <= 100).slice(0, 250) : [];
+    const isFar = await outOfBaseCity(prisma, locations);
+    return res.json({ locations: locations.filter(isFar), transport: await transportName() });
+  } catch (err) {
+    console.error("farLocations", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 /** The Production Manager and admins mark any order installed; a CSM only their own. */
 const installsAny = (user: { role: string; extra_roles?: readonly string[] | null }) =>
   holdsRole(user, "ADMIN") || holdsRole(user, "OPERATION_MANAGER");
@@ -2034,7 +2179,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     // The production guard is scoped to this store's own items: store 1 can be installed
     // while store 2 is still on the press. Every store is installed before it bills, even one
     // with nothing printed (owner, 2026-12-20).
-    const stillInProduction = store.items.filter((i: any) => !i.installed_at && lineInstallBlocker(i, store.no_printing || installsUnmade(user, order)));
+    const stillInProduction = storeLines(store.items).filter((i: any) => !i.installed_at && lineInstallBlocker(i, store.no_printing || installsUnmade(user, order)));
     if (stillInProduction.length > 0) {
       return res.status(400).json({
         message: `Cannot confirm installation — ${stillInProduction.length} item(s) are still in production.`,
@@ -2096,7 +2241,7 @@ export const markStoresInstalled = async (req: Request, res: Response) => {
         if (now.stores.length !== ids.length) throw new FinanceConflict("One of these stores is not on this order any more. Open the order again.");
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
         for (const s of now.stores) {
-          const waiting = s.items.filter((i) => !i.installed_at && lineInstallBlocker(i, s.no_printing || installsUnmade(user, order))).length;
+          const waiting = storeLines(s.items).filter((i) => !i.installed_at && lineInstallBlocker(i, s.no_printing || installsUnmade(user, order))).length;
           const reason = s.installed_at ? "It is already installed." : waiting ? `${waiting} ${waiting === 1 ? "line is" : "lines are"} still being printed.` : null;
           if (reason) skipped.push({ store_id: s.id, store_name: s.store_name, reason });
           else if (await installLines(tx, s.id, null, user.id)) installed++;
@@ -2176,7 +2321,13 @@ export const markLineInstalled = async (req: Request, res: Response) => {
     if (!installsAny(user) && item.order.created_by !== user.id) {
       return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
     }
-    if (item.order.status !== "Active") return res.status(400).json({ message: "Only active orders can be marked installed." });
+    if (item.is_transport) return res.status(400).json({ message: "Transportation is not installed." });
+    if (!isPrintable(item)) return res.status(400).json({ message: item.redo_state === "PENDING" ? "This line waits for the admin's approval." : "This line was rejected, so it is not installed." });
+    if (await prisma.orderItem.count({ where: { redo_of_id: item.id, redo_state: "APPROVED", redo_kind: { in: REPRINT_KINDS } } })) {
+      return res.status(400).json({ message: "This line was reprinted. Mark the new line installed instead." });
+    }
+    // Work made again may be fitted after the order has moved on; warranty work even when it is closed.
+    if (!isWorkable(item.order.status, item)) return res.status(400).json({ message: "Only active orders can be marked installed." });
     const blocker = lineInstallBlocker(item, item.orderStore.no_printing || installsUnmade(user, item.order));
     if (blocker) return res.status(400).json({ message: blocker });
 
@@ -2184,9 +2335,10 @@ export const markLineInstalled = async (req: Request, res: Response) => {
       await lockFinance(tx, orderId);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const storeDone = await installLines(tx, item.orderStore.id, [item.id], user.id);
-      return { storeDone, status: await recomputeOrderStatus(tx, orderId) };
+      // Warranty work moves nothing on the order itself.
+      return { storeDone, status: isWarrantyRedo(item) ? item.order.status : await recomputeOrderStatus(tx, orderId) };
     });
-    if (status === "Installed") await announceInstalled(item.order, user);
+    if (status === "Installed" && item.order.status === "Active") await announceInstalled(item.order, user);
     return res.status(200).json({ store_installed: storeDone, status });
   } catch (err) {
     if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
@@ -2216,25 +2368,28 @@ export const rejectInstall = async (req: Request, res: Response) => {
         installed_by: true,
         invoice_id: true,
         order: { select: { id: true, order_no: true, created_by: true, status: true } },
-        items: { select: { id: true, s_no: true, media: true, installed_at: true, installed_by: true } },
+        items: { select: { id: true, s_no: true, media: true, installed_at: true, installed_by: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true } },
       },
     });
     if (!store) return res.status(404).json({ message: "Store not found on this order" });
     if (!holdsRole(user, "ADMIN") && store.order.created_by !== user.id) {
       return res.status(403).json({ message: "Only the order's CSM can send an installation back." });
     }
-    if (store.invoice_id != null) return res.status(400).json({ message: "This store is on a bill already, so the installation stays." });
-    if (store.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
     const line = itemId ? store.items.find((i) => i.id === itemId) : null;
     if (itemId && !line) return res.status(404).json({ message: "Line not found on this store" });
-    const targets = line ? [line] : store.items;
+    // Warranty work, or a reprint not approved, is on no bill and holds no store: only the line goes back.
+    const beside = !!line && (isWarrantyRedo(line) || redoUnbilled(line));
+    if (!beside && store.invoice_id != null) return res.status(400).json({ message: "This store is on a bill already, so the installation stays." });
+    if (!beside && store.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
+    const targets = line ? [line] : storeLines(store.items);
     if (!targets.some((i) => i.installed_at)) return res.status(400).json({ message: "Nothing here is marked installed." });
 
     await prisma.$transaction(async (tx) => {
-      await checkReversal(tx, orderId, storeId, false, line?.id ?? null);
+      if (beside) await lockFinance(tx, orderId);
+      else await checkReversal(tx, orderId, storeId, false, line?.id ?? null);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await uninstall(tx, storeId, line?.id ?? null, reason);
-      await recomputeOrderStatus(tx, orderId);
+      if (!beside) await recomputeOrderStatus(tx, orderId);
     });
 
     const what = line ? `Line ${line.s_no} (${line.media}) of ${store.store_name}` : store.store_name;
@@ -2428,11 +2583,17 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
     
-    const { remarks, remarks_other_text } = parseResult.data;
-    
+    const { remarks, remarks_other_text, confirm_order_no } = parseResult.data;
+
+    // It writes money off for good, so it is the Super Admin's alone (owner, 2026-12-29).
+    if (!req.user!.is_super_admin) return res.status(403).json({ message: "Only the Super Admin can force close an order." });
+
     const order = await prisma.order.findUnique({ where: { id }, include: CLOSE_INCLUDE });
-    
+
     if (!order) return res.status(404).json({ message: "Order not found" });
+    if (confirm_order_no.toLowerCase() !== order.order_no.trim().toLowerCase()) {
+      return res.status(400).json({ message: `Type the order number ${order.order_no} to confirm.` });
+    }
     // A closed or fully paid order keeps its outcome: force-closing it again would overwrite
     // the original closing remark, or turn a paid order into an admin closure.
     if (isClosed(order.status)) {
@@ -2793,10 +2954,13 @@ async function tellCreatorIfProductionDone(
   order: { id: number; order_no: string; client_name: string; created_by: number | null },
   actorName: string,
 ) {
+  // Work made again on an order past this point is told line by line, not as the order's.
+  if ((await prisma.order.findUnique({ where: { id: order.id }, select: { status: true } }))?.status !== "Active") return;
   const remaining = await prisma.orderItem.count({
     where: {
       order_id: order.id,
       production_completed: false,
+      ...STORE_LINE,
       OR: [
         { assignments: { some: {} } },
         { machine_id: { not: null }, returned_at: null, installed_at: null, orderStore: { no_printing: false } },
@@ -2852,9 +3016,6 @@ export const setItemsMachine = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (order.status === "Completed" || order.status === "PaymentReceived") {
-      return res.status(400).json({ message: "Work on a closed order cannot be moved." });
-    }
     const machines = await prisma.machine.findMany({
       where: { id: { in: machineIds }, is_active: true },
       select: { id: true },
@@ -2866,6 +3027,11 @@ export const setItemsMachine = async (req: Request, res: Response) => {
       include: { ...lineMachinesInclude, orderStore: { select: { no_printing: true, store_name: true } } },
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
+    // Warranty work goes on after the order is closed; nothing else does.
+    if (items.some((i) => !isOpenWork(order.status, i))) return res.status(400).json({ message: "Work on a closed order cannot be moved." });
+    if (items.some((i) => i.is_transport)) return res.status(400).json({ message: "Transportation goes on no machine." });
+    const barred = items.find((i) => !isPrintable(i));
+    if (barred) return res.status(400).json({ message: barred.redo_state === "PENDING" ? "This line waits for the admin's approval." : "A rejected line is not printed." });
     // A direct-install store has nothing to print (2026-12-13).
     const direct = items.find((i) => i.orderStore.no_printing);
     if (direct) return res.status(400).json({ message: directInstallMessage(direct.orderStore.store_name) });
@@ -2881,7 +3047,11 @@ export const setItemsMachine = async (req: Request, res: Response) => {
       const status = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
         for (const item of changes) await setLineMachines(tx, item, machineIds);
-        // Lines given to others are installed at once (2026-12-25).
+        // Lines given to others are installed at once (2026-12-25). A closed order is not worked out again.
+        if (isClosed(order.status)) {
+          await installOthers(tx, orderId);
+          return order.status;
+        }
         return recomputeOrderStatus(tx, orderId);
       }, { timeout: 60_000 });
       if (status === "Installed" && order.status === "Active") await announceInstalled(order, user);
@@ -2903,7 +3073,7 @@ export const completeOrderItem = async (req: Request, res: Response) => {
   try {
     const parseResult = completeItemSchema.safeParse(req.body);
     if (!parseResult.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
-    const { production_completed, confirmation_reason } = parseResult.data;
+    const { production_completed, confirmation_reason, machine_id } = parseResult.data;
     const personal = req.user!.role === "PRODUCTION";
     if (!personal && !confirmation_reason) return res.status(400).json({ message: "Give a reason for confirming on behalf of the assigned workers." });
     const orderId = parseInt(req.params.orderId as string, 10);
@@ -2915,6 +3085,17 @@ export const completeOrderItem = async (req: Request, res: Response) => {
 
     const item = await prisma.orderItem.findUnique({ where: { id: itemId }, include: { assignments: true } });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Line item not found" });
+    // An operator completes a line straight from their list, with no start before it (2026-12-29).
+    if (personal && production_completed) {
+      const done = await finishOwnLine(user, itemId, await machineIdsOf(user.id), machine_id);
+      if (!done.ok) return res.status(done.status).json({ message: done.message });
+      if (done.produced) await announceProduced(order, item, user.name);
+      const assignments = await prisma.orderItemAssignment.findMany({ where: { order_item_id: itemId, user_id: user.id }, include: { user: { select: { id: true, name: true } } } });
+      return res.status(200).json({ id: itemId, production_completed: done.nowComplete, assignments });
+    }
+    if (production_completed && !isPrintable(item)) {
+      return res.status(400).json({ message: item.is_transport ? "Transportation is not printed." : item.redo_state === "PENDING" ? "This line waits for the admin's approval." : "A rejected line is not printed." });
+    }
     if (item.assignments.length === 0) {
       return res.status(400).json({ message: "This item has not been assigned yet." });
     }
@@ -2974,37 +3155,49 @@ export const completeOrderItem = async (req: Request, res: Response) => {
   }
 };
 
-const completeLinesSchema = z.object({ item_ids: z.array(z.number().int().positive()).min(1).max(200) });
+/** Tells the CSM a line is made, and asks them to confirm installation once the whole order is. */
+async function announceProduced(order: { id: number; order_no: string; client_name: string; created_by: number | null }, item: any, actorName: string) {
+  if (order.created_by) {
+    await notifyUser(order.created_by, `Item produced on ${order.order_no}`, `Production finished item ${itemLabelOf(item)}.`, "success", order.id);
+  }
+  await tellCreatorIfProductionDone(order, actorName);
+}
+
+/** The lines to complete; `machine_id` says which machine's part on a line that is on several. */
+const completeLinesSchema = z.union([
+  z.object({ lines: z.array(z.object({ id: z.number().int().positive(), machine_id: z.number().int().positive().nullish() })).min(1).max(200) }),
+  z.object({ item_ids: z.array(z.number().int().positive()).min(1).max(200) }).transform((v) => ({ lines: [...new Set(v.item_ids)].map((id) => ({ id, machine_id: null })) })),
+]);
 
 /**
- * POST /api/production/lines/complete-many {item_ids} — an operator marks their own work on many
- * lines complete at once, after ticking them off on a printed sheet (owner, 2026-12-25). Lines on
- * hold, not theirs, or already finished are left out and counted. The CSM hears once per order.
+ * POST /api/production/lines/complete-many {lines: [{id, machine_id?}]} — an operator marks many
+ * lines on their machines complete at once, after ticking them off on a printed sheet (owner,
+ * 2026-12-25). Lines on hold, not on their machines, or already finished are left out and counted.
+ * The CSM hears once per order.
  */
 export const completeMyLines = async (req: Request, res: Response) => {
   try {
     const parsed = completeLinesSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Select up to 200 lines at a time." });
-    const ids = [...new Set(parsed.data.item_ids)];
+    const { lines } = parsed.data;
     const user = req.user!;
-    const items = await prisma.orderItem.findMany({
-      where: { id: { in: ids }, is_flagged: false, order: { status: "Active" }, assignments: { some: { user_id: user.id, completed: false } } },
-      select: { id: true, production_completed: true, order: { select: { id: true, order_no: true, client_name: true, created_by: true } } },
-    });
+    const machines = await machineIdsOf(user.id);
+    const items = new Map(
+      (await prisma.orderItem.findMany({
+        where: { id: { in: lines.map((l) => l.id) } },
+        select: { id: true, order: { select: { id: true, order_no: true, client_name: true, created_by: true } } },
+      })).map((i) => [i.id, i]),
+    );
     const produced = new Map<number, number>();
-    for (const item of items) {
-      const nowComplete = await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-        await tx.orderItemAssignment.updateMany({
-          where: { order_item_id: item.id, user_id: user.id, completed: false },
-          data: { completed: true, completed_at: new Date(), confirmed_by: user.id, confirmation_reason: null },
-        });
-        await markParts(tx, item.id, [user.id], true);
-        return syncItemCompletion(tx, item.id);
-      });
-      if (nowComplete && !item.production_completed) produced.set(item.order.id, (produced.get(item.order.id) ?? 0) + 1);
+    let completed = 0;
+    for (const line of lines) {
+      const done = await finishOwnLine(user, line.id, machines, line.machine_id ?? undefined);
+      if (!done.ok || done.repeated) continue;
+      completed++;
+      const orderId = items.get(line.id)?.order.id;
+      if (done.produced && orderId) produced.set(orderId, (produced.get(orderId) ?? 0) + 1);
     }
-    for (const order of new Map(items.map((i) => [i.order.id, i.order])).values()) {
+    for (const order of new Map([...items.values()].map((i) => [i.order.id, i.order])).values()) {
       const n = produced.get(order.id);
       if (!n) continue;
       if (order.created_by) {
@@ -3012,7 +3205,7 @@ export const completeMyLines = async (req: Request, res: Response) => {
       }
       await tellCreatorIfProductionDone(order, user.name);
     }
-    return res.json({ completed: items.length, skipped: ids.length - items.length });
+    return res.json({ completed, skipped: lines.length - completed });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
@@ -3034,23 +3227,30 @@ export const completeProduction = async (req: Request, res: Response) => {
     if (worker && !(await prisma.user.findFirst({ where: {id:worker, is_active:true, deleted_at:null, ...withRole("PRODUCTION")} })))
       return res.status(400).json({message:"Choose an active operator for unassigned items."});
     const confirmation = {confirmed_by:user.id, confirmation_reason:parsed.data.confirmation_reason};
+    const named = parsed.data.orders.flatMap((o) => o.item_ids ?? []);
+    const barred = named.length ? await prisma.orderItem.findFirst({ where: { id: { in: named }, production_completed: false, NOT: PRINTABLE }, select: { s_no: true, media: true, is_transport: true, redo_state: true } }) : null;
+    if (barred) return res.status(400).json({ message: `Line ${barred.s_no} (${barred.media}) is not to be printed: ${barred.is_transport ? "it is transportation" : barred.redo_state === "PENDING" ? "it waits for the admin's approval" : "it was rejected"}.` });
     const result = { orders: 0, items: 0, skipped_flagged: 0, skipped_orders: 0, skipped_unassigned: 0 };
 
     for (const entry of parsed.data.orders) {
       const order = await prisma.order.findUnique({ where: { id: entry.order_id } });
-      // Production happens while an order is Active; anything later is already past it.
-      if (!order || order.status !== "Active") {
+      // Production happens while an order is Active; anything later is already past it, except work
+      // made again (utils/redo.ts, WORKABLE).
+      const items = order
+        ? await prisma.orderItem.findMany({
+            where: {
+              order_id: order.id,
+              production_completed: false,
+              ...(entry.item_ids ? { id: { in: entry.item_ids } } : {}),
+              AND: [WORKABLE],
+            },
+            include: { assignments: true },
+          })
+        : [];
+      if (!order || (order.status !== "Active" && items.length === 0)) {
         result.skipped_orders++;
         continue;
       }
-      const items = await prisma.orderItem.findMany({
-        where: {
-          order_id: order.id,
-          production_completed: false,
-          ...(entry.item_ids ? { id: { in: entry.item_ids } } : {}),
-        },
-        include: { assignments: true },
-      });
       const todo = items.filter((i) => !i.is_flagged && (i.assignments.length || worker));
       result.skipped_unassigned += items.filter(i=>!i.is_flagged && !i.assignments.length && !worker).length;
       result.skipped_flagged += items.filter((i) => i.is_flagged).length;
@@ -3305,6 +3505,49 @@ const notifyRequesterOfDecision = async (
   await queueWhatsAppAfter("ORDER_UPDATE", [requesterId], [order.order_no, order.client_name, body], { type: "order", id: order.id });
 };
 
+/** Decides a line waiting as a reprint or warranty job: the admin's half of askForRedo. */
+async function decideRedo(req: Request, res: Response, itemId: number, orderId: number, approve: boolean, note: string | null) {
+  const user = req.user!;
+  const line = await prisma.orderItem.findUnique({
+    where: { id: itemId },
+    include: { redoOf: { select: { s_no: true } }, order: { select: { id: true, order_no: true, client_name: true, status: true } } },
+  });
+  if (!line || line.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
+  const label = REDO_LABEL[line.redo_kind!]!;
+  const waitingBefore = await waitingLines(orderId);
+  const { item, after, kept } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+    if (approve) {
+      const done = await approveRedo(tx, itemId, user.id, note);
+      return { item: done.item, after: done.status as string, kept: false };
+    }
+    const done = await rejectRedo(tx, itemId, user.id, note);
+    return { item: null, after: line.order.status as string, kept: done.kept };
+  });
+  const wasActive = line.order.status === "Active";
+  if (approve) {
+    await notifyNewMachineWork(orderId, waitingBefore);
+    if (line.redo_kind !== "URGENT_REPRINT" && !line.production_completed) await tellProductionOfRedo(line.order, line, label);
+    if (after === "Installed" && wasActive) await announceInstalled(line.order, user);
+  }
+  if (line.redo_by && line.redo_by !== user.id) {
+    const asked = `Your ${label} request on item #${line.redoOf?.s_no ?? line.s_no}`;
+    await notifyRequesterOfDecision(
+      line.order,
+      line.redo_by,
+      approve ? `${asked} was approved. The new line is #${line.s_no}` : `${asked} was rejected. Line #${line.s_no} ${kept ? "stays as wasted, because its printing had begun" : "was removed"}`,
+      !approve,
+      note,
+    );
+  }
+  await notifyAccountsIfUnsettled(line.order, line.order.status, after);
+  return res.status(200).json(serializeDecimals(item ?? { id: itemId, removed: !kept, redo_state: "REJECTED" }));
+}
+
+/** The Production Executive hears of a line that must be printed again. */
+const tellProductionOfRedo = (order: { id: number; order_no: string }, line: any, label: string) =>
+  notifyRole("PRODUCTION_MANAGER", `${label} on ${order.order_no}`, `Print ${itemLabelOf(line)} again: ${line.redo_reason || "no reason given"}.`.slice(0, 300), line.redo_kind === "URGENT_REPRINT" ? "warning" : "info", order.id).catch(() => {});
+
 const ALREADY_DECIDED = "Someone else has already decided this request. Reload to see the answer.";
 /** A request was decided by someone else between reading and saving. */
 class AlreadyDecided extends Error {}
@@ -3325,13 +3568,40 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
 
     const existing = await prisma.orderItem.findUnique({
       where: { id: itemId },
-      include: { order: { select: { id: true, order_no: true, client_name: true, status: true } } },
+      include: {
+        redos: { where: { redo_state: "APPROVED", redo_kind: { in: ["REPRINT", "URGENT_REPRINT"] } }, select: { id: true } },
+        order: { select: { id: true, order_no: true, client_name: true, status: true, is_lump_sum: true } },
+      },
     });
     if (!existing || existing.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
+    const onlyWaiting = req.body?.only_waiting === true;
+    // A line made again is its own request: any remark approves it, none rejects it (2026-12-29).
+    if (existing.redo_state === "PENDING") return await decideRedo(req, res, itemId, orderId, remarks != null, decision_note?.trim() || null);
+    if (onlyWaiting && existing.redo_state && (existing.remarks == null || existing.remarks_confirmed)) return res.status(409).json({ message: REDO_DECIDED });
+    if (existing.is_transport && remarks && !AMOUNT_REMARKS.has(remarks) && remarks !== "Revised") return res.status(400).json({ message: "Transportation takes no remark." });
+    const redoKind = existing.order.is_lump_sum ? null : redoKindOf(remarks, parseResult.data.urgent);
+    const wasWaiting = existing.remarks != null && !existing.remarks_confirmed;
+    if (redoKind && existing.remarks !== remarks) {
+      if (wasWaiting) return res.status(409).json({ message: `A ${remarkName(existing.remarks)} request is waiting on this line. Approve or reject it first.` });
+      // An admin choosing it approves in the same step.
+      const waitingBefore = await waitingLines(orderId);
+      const { item, after } = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+        const made = await askRedo(tx, itemId, redoKind, parseResult.data.remarks_other_text?.trim() || null, user.id);
+        const done = await approveRedo(tx, made.id, user.id, decision_note);
+        return { item: done.item, after: done.status };
+      });
+      await notifyNewMachineWork(orderId, waitingBefore);
+      await tellProductionOfRedo(existing.order, item, REDO_LABEL[redoKind]!);
+      await notifyAccountsIfUnsettled(existing.order, existing.order.status, after);
+      return res.status(200).json(serializeDecimals(item));
+    }
+    if (isWarrantyRedo(existing)) return res.status(409).json({ message: "This is warranty work, so it stays free." });
+    if (redoUnbilled(existing)) return res.status(409).json({ message: "This line was rejected, so it is on no bill." });
+    if (existing.redos.length && remarks !== "Reprint") return res.status(409).json({ message: "Another line was printed in place of this one, so it stays off the bill." });
     if (existing.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
 
     // Someone else may have decided it since this screen was opened (owner, 2026-12-27).
-    const onlyWaiting = req.body?.only_waiting === true;
     if (onlyWaiting && (existing.remarks == null || existing.remarks_confirmed)) return res.status(409).json({ message: ALREADY_DECIDED });
 
     // Revised comes from editing the line's size, qty or rate, not from this dialog.
@@ -3392,6 +3662,7 @@ export const setItemLossRemark = async (req: Request, res: Response) => {
     return res.status(200).json(serializeDecimals(item));
   } catch (err) {
     if (err instanceof AlreadyDecided) return res.status(409).json({ message: ALREADY_DECIDED });
+    if (err instanceof RedoRefused) return res.status(err.status).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -3413,12 +3684,40 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
 
     const item = await prisma.orderItem.findUnique({
       where: { id: itemId },
-      include: { order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true } } },
+      include: { redos: { where: { redo_state: "PENDING" }, select: { s_no: true } }, order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, is_lump_sum: true } } },
     });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
     if (item.order.created_by !== user.id) {
       return res.status(403).json({ message: "Only the order's CSM can ask for an amount change." });
     }
+    // Reprint and warranty work are a new line, made at once and waiting for approval (2026-12-29).
+    const redoKind = item.order.is_lump_sum ? null : redoKindOf(type, parsed.data.urgent);
+    if (redoKind) {
+      const waitingBefore = await waitingLines(orderId);
+      const made = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+        return askRedo(tx, itemId, redoKind, reason, user.id);
+      });
+      const label = REDO_LABEL[redoKind]!;
+      await notifyApprovers({
+        kinds: [kindOfRemark(type)],
+        parties: [user.id],
+        title: `${label} requested on ${item.order.order_no}`,
+        body: `${user.name} asked for ${label} on item #${item.s_no} (${item.media}): ${reason}`.slice(0, 300),
+        orderId: item.order.id,
+        adminLink: `review/line_remark/${made.id}`,
+        item: `line_remark/${made.id}`,
+      });
+      // An urgent one is printed before its approval.
+      if (redoKind === "URGENT_REPRINT") {
+        await notifyNewMachineWork(orderId, waitingBefore);
+        await tellProductionOfRedo(item.order, made, label);
+      }
+      return res.status(200).json(serializeDecimals(made));
+    }
+    if (item.is_transport) return res.status(400).json({ message: "Transportation takes no remark." });
+    if (item.redos.length) return res.status(409).json({ message: `Line ${item.redos[0]!.s_no}, made again from this one, waits for approval. Wait for that answer first.` });
+    if (item.redo_state && (redoUnbilled(item) || isWarrantyRedo(item))) return res.status(409).json({ message: "This line is on no bill, so it needs no remark." });
     if (item.order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
     if (item.remarks) {
       return res.status(409).json({
@@ -3459,6 +3758,7 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
     });
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    if (err instanceof RedoRefused) return res.status(err.status).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }

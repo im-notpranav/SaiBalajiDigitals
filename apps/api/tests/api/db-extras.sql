@@ -277,3 +277,9 @@ CREATE TRIGGER order_item_media_parts
 
 -- 20270106000000_day_sheets_bill_tax
 ALTER TABLE "Invoice" ADD CONSTRAINT "Invoice_tax_check" CHECK ("tax_amount" >= 0);
+
+-- 20270128000000_redo_transport_claims_nav
+-- One transportation line per order, and one line item that stands for it.
+CREATE UNIQUE INDEX "OrderItem_one_transport_key" ON "OrderItem" ("order_id") WHERE "is_transport";
+CREATE UNIQUE INDEX "Media_one_transport_key" ON "Media" ("is_transport") WHERE "is_transport";
+ALTER TABLE "ClientPaymentClaim" ADD CONSTRAINT "ClientPaymentClaim_amount_check" CHECK ("amount" > 0);

@@ -16,19 +16,23 @@ import {
   setLineMachines,
 } from "../utils/line-machines";
 import { OTHERS_LINE } from "../utils/install";
+import { CLOSED_STATUSES } from "../utils/order-status";
+import { OPEN_WORK, isOpenWork, machinesToFinish, operatorTodo } from "../utils/operator-lines";
+import { PRINTABLE, isPrintable, isUrgent } from "../utils/redo";
+import { machineIdsOf } from "../services/operator-work";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { announceInstalled } from "./orders.controller";
 import { machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 
 /**
- * Machines and the machine queue. Each line item has default machines, one or several; a
+ * Machines and the operators' queue. Each line item has default machines, one or several; a
  * new line takes them (database triggers fill them) and waits in each one's queue for every
- * operator on that machine. The first operator to start it takes it. An operator who can't do a line rejects
+ * operator on that machine, who marks it complete with no start before it (owner, 2026-12-29;
+ * services/operator-work.ts). An operator who can't do a line rejects
  * it with a reason and it goes to the Production Executive, who may change a line's machine at
  * any time. A line may be on several machines at once (utils/line-machines.ts).
  */
 
-const OPEN_ORDER = { status: { notIn: ["Completed", "PaymentReceived"] as any } };
 const sNo = (n: number) => `S${String(n).padStart(2, "0")}`;
 
 const machineSchema = z.object({
@@ -64,10 +68,6 @@ const withMachineIds = <T extends { machines: { machine_id: number }[] }>({ mach
   ...rest,
   machine_ids: machines.map((m) => m.machine_id),
 });
-
-/** The machines this operator works. */
-const machineIdsOf = async (userId: number) =>
-  (await prisma.operatorMachine.findMany({ where: { user_id: userId }, select: { machine_id: true } })).map((m) => m.machine_id);
 
 // --- Machines ---------------------------------------------------------------
 
@@ -205,18 +205,69 @@ const lineSelect = {
   returned_reason: true,
   returned_at: true,
   is_flagged: true,
+  flag_reason: true,
+  redo_kind: true,
+  redo_state: true,
+  redo_reason: true,
+  redo_at: true,
+  is_transport: true,
   production_completed: true,
   installed_at: true,
-  orderStore: { select: { s_no: true, store_name: true, location: true } },
-  order: { select: { id: true, order_no: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
+  orderStore: { select: { s_no: true, store_name: true, location: true, no_printing: true } },
+  order: { select: { id: true, order_no: true, status: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
   assignments: { select: { user_id: true, completed: true, assigned_at: true, user: { select: { id: true, name: true } } } },
   /** Every machine when the line needs more than one; empty for one machine. */
   parts: { select: partSelect, orderBy: { machine_id: "asc" } },
 } as const;
 
+/** A line's age runs from its order's date; a line made again, from when it was asked for. */
+const since = (l: { redo_at: Date | null; order: { date: Date } }) => l.redo_at ?? l.order.date;
+const urgentThenOldest = <L extends { id: number; redo_at: Date | null; redo_kind: string | null; redo_state: string | null; order: { date: Date } }>(a: L, b: L) =>
+  Number(isUrgent(b)) - Number(isUrgent(a)) || since(a).getTime() - since(b).getTime() || a.id - b.id;
+
+/**
+ * GET /api/production/my-queue — everything this operator can complete now: the lines on their
+ * machines and the lines given to them, in one list (owner, 2026-12-29). Urgent reprints first, then
+ * the oldest. A line on several of their machines comes once for each. No money.
+ */
+export const myQueue = async (req: Request, res: Response) => {
+  try {
+    const me = req.user!.id;
+    const [machines, found] = await Promise.all([
+      prisma.machine.findMany({ where: { workedBy: { some: { user_id: me } } }, orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
+      prisma.orderItem.findMany({
+        where: operatorTodo(me),
+        select: { ...lineSelect, machine: { select: { id: true, name: true } } },
+        orderBy: [{ order: { date: "asc" } }, { id: "asc" }],
+        take: 2000,
+      }),
+    ]);
+    const ids = machines.map((m) => m.id);
+    const lines = found.sort(urgentThenOldest).flatMap((l) =>
+      machinesToFinish(l, { status: l.order.status, no_printing: l.orderStore.no_printing }, me, ids).map((machine_id) => {
+        const part = l.parts.find((p) => p.machine_id === machine_id);
+        const mine = l.assignments.find((a) => a.user_id === me);
+        return {
+          ...l,
+          machine_id,
+          machine: part?.machine ?? (machine_id ? l.machine : null),
+          since: since(l),
+          given_at: part?.assigned_at ?? l.machine_assigned_at ?? mine?.assigned_at ?? null,
+          urgent: isUrgent(l),
+          warranty: l.redo_kind === "WARRANTY",
+        };
+      }),
+    );
+    return res.json({ machines, lines: serializeDecimals(lines) });
+  } catch (err) {
+    return fail(res, err, "myQueue");
+  }
+};
+
 /**
  * GET /api/production/machine-queue — the operator's machines and the lines waiting on them. A line
- * on several of their machines comes once for each, with that machine's id.
+ * on several of their machines comes once for each, with that machine's id. Kept, with the two start
+ * calls below, for pages left open since before the one list (2026-12-29).
  */
 export const myMachineQueue = async (req: Request, res: Response) => {
   try {
@@ -230,7 +281,7 @@ export const myMachineQueue = async (req: Request, res: Response) => {
       where: {
         production_completed: false,
         installed_at: null,
-        order: OPEN_ORDER,
+        AND: [PRINTABLE, OPEN_WORK],
         OR: [
           { machine_id: { in: ids }, returned_at: null, assignments: { none: {} }, parts: { none: {} } },
           { parts: { some: { machine_id: { in: ids }, ...WAITING_PART } } },
@@ -263,7 +314,8 @@ async function takeLine(user: { id: number }, id: number, myMachines: number[], 
   const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true } } } });
   if (!line) return { status: 404, body: { message: "Line not found." } };
   if (line.production_completed || line.installed_at) return { status: 400, body: { message: "This line is already made." } };
-  if (["Completed", "PaymentReceived"].includes(line.order.status)) return { status: 400, body: { message: "This order is closed." } };
+  if (!isPrintable(line)) return { status: 400, body: { message: "This line waits for the admin's approval." } };
+  if (!isOpenWork(line.order.status, line)) return { status: 400, body: { message: "This order is closed." } };
 
   if (line.parts.length > 0) {
     const running = line.parts.some((p) => p.started_by === user.id && !p.completed_at && (!asked || p.machine_id === asked));
@@ -426,6 +478,8 @@ export const changeLineMachine = async (req: Request, res: Response) => {
     const status = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await setLineMachines(tx, line, machineIds);
+      // A warranty job on a closed order moves nothing on the order itself.
+      if (CLOSED_STATUSES.includes(line.order.status)) return line.order.status;
       // A line given to others is installed at once (2026-12-25).
       return recomputeOrderStatus(tx, line.order_id);
     });
@@ -452,7 +506,7 @@ export const machineBoard = async (_req: Request, res: Response) => {
         select: { id: true, name: true, machines: { select: { machine_id: true } } },
       }),
       prisma.orderItem.findMany({
-        where: { production_completed: false, installed_at: null, order: OPEN_ORDER, NOT: OTHERS_LINE },
+        where: { production_completed: false, installed_at: null, AND: [PRINTABLE, OPEN_WORK], NOT: OTHERS_LINE },
         select: lineSelect,
         orderBy: [{ order: { date: "asc" } }, { id: "asc" }],
         take: 2000,
@@ -461,7 +515,7 @@ export const machineBoard = async (_req: Request, res: Response) => {
     const completedToday = await prisma.orderItem.count({
       where: { production_completed: true, production_completed_at: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
     });
-    return res.json({ machines, operators: operators.map(withMachineIds), lines: serializeDecimals(lines), completed_today: completedToday });
+    return res.json({ machines, operators: operators.map(withMachineIds), lines: serializeDecimals(lines.sort(urgentThenOldest)), completed_today: completedToday });
   } catch (err) {
     return fail(res, err, "machineBoard");
   }

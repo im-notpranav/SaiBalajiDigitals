@@ -51,7 +51,7 @@ import { AutoCreateBox } from "@/components/drafts/Drafts";
 import { FixThis } from "@/components/uploads/FixThis";
 import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
 import type { FullUploadFix } from "@/api/uploadFixes";
-import { MediaCombobox } from "@/components/orders/AutocompleteComboboxes";
+import { RateItemPicker } from "@/components/rates/RateItemPicker";
 import {
   CardHeading,
   ClientRail,
@@ -451,10 +451,7 @@ function RateDialog({
             : "Rate added to the card waiting for approval",
         !rate && !isAdmin && r.live === false
           ? {
-              description:
-                std?.has_standard
-                  ? "It is below the allowed rate, so the admin approves it."
-                  : "This is the first rate of this line item, so the admin approves it once.",
+              description: "It is below the allowed rate, so the admin approves it.",
             }
           : undefined,
       );
@@ -501,7 +498,7 @@ function RateDialog({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rate-media">Line item *</Label>
-                <MediaCombobox id="rate-media" value={media} onChange={setMedia} className="h-9" />
+                <RateItemPicker id="rate-media" client={client} value={media} onChange={setMedia} />
                 {std?.varies && (
                   <p className="text-xs text-warning">This rate varies by job, so it is not kept on a rate card.</p>
                 )}

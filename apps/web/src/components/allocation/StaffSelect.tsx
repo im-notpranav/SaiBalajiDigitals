@@ -111,7 +111,7 @@ export function StaffSelect({
                     return (
                       <CommandItem
                         key={s.id}
-                        value={`${s.name} ${s.emp_code ?? ""} ${s.id}`}
+                        value={`${s.name} ${s.code ?? ""} ${s.id}`}
                         onSelect={() => {
                           if (multi) onToggle?.(s.id, !on);
                           else {
@@ -122,8 +122,8 @@ export function StaffSelect({
                       >
                         <Check className={cn("mr-2 h-4 w-4", on ? "opacity-100" : "opacity-0")} />
                         <span className="flex-1 truncate">{s.name}</span>
-                        {s.emp_code && (
-                          <span className="text-xs text-muted-foreground">{s.emp_code}</span>
+                        {s.code && (
+                          <span className="text-xs text-muted-foreground">{s.code}</span>
                         )}
                       </CommandItem>
                     );

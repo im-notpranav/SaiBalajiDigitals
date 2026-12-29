@@ -211,7 +211,11 @@ function OrderDetailEmployee() {
               )}
             </div>
           ) : order.created_by === user?.id ? (
-            <ReopenOrderButton order={order as any} ask />
+            <div className="flex flex-wrap gap-2">
+              {/* Warranty work goes on a closed order, which stays closed (owner, 2026-12-29). */}
+              {!needsStores && !order.merged_into_no && !(order as any).is_lump_sum && <RequestChangeButton order={order} only="UnderWarranty" />}
+              <ReopenOrderButton order={order as any} ask />
+            </div>
           ) : undefined
         }
       />

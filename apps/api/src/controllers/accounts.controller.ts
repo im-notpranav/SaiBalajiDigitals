@@ -26,27 +26,27 @@ import { billRefusal, raiseBill } from "./orders.controller";
  *  - Bill requests: the order's CSM asks for the bill, the accountant makes it (2026-12-24).
  */
 
-const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const setActor = (tx: Prisma.TransactionClient, id: number) => tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(id)}, true)`;
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+export const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+export const setActor = (tx: Prisma.TransactionClient, id: number) => tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(id)}, true)`;
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
 }
-const fail = (res: Response, err: unknown, what: string) => {
+export const fail = (res: Response, err: unknown, what: string) => {
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
   if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
   console.error(what, err);
   return res.status(500).json({ message: "Internal server error" });
 };
-const idOf = (raw: unknown) => {
+export const idOf = (raw: unknown) => {
   const id = Number(raw);
   if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, "Invalid id.");
   return id;
 };
-const read = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): T => {
+export const read = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): T => {
   const parsed = schema.safeParse(body ?? {});
   if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? "Invalid input");
   return parsed.data;
@@ -63,7 +63,7 @@ const MONEY_SELECT = {
   advance_limit: true, cash_review_at: true, cash_reviewed_by: true, invoice_reminded_at: true,
   creator: { select: { is_active: true } },
   billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] as BillRequestStatus[] } }, select: { id: true }, take: 1 },
-  items: { select: { id: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
+  items: { select: { id: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
   adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true, order_store_id: true } },
   invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
   payments: { select: { amount: true, paid_on: true } },
@@ -165,10 +165,11 @@ export const getOrderPayments = async (req: Request, res: Response) => {
   }
 };
 
-const money = z.coerce.number({ invalid_type_error: "Enter an amount." }).finite().positive("Enter an amount above zero.").max(99_999_999).multipleOf(0.01, "Use at most two decimals.");
+export const money = z.coerce.number({ invalid_type_error: "Enter an amount." }).finite().positive("Enter an amount above zero.").max(99_999_999).multipleOf(0.01, "Use at most two decimals.");
+export const paidOn = z.coerce.date({ invalid_type_error: "Pick the payment date." }).refine((d) => d.getTime() <= Date.now() + 86_400_000, "The payment date cannot be in the future.");
 const paymentBody = z.object({
   amount: money,
-  paid_on: z.coerce.date({ invalid_type_error: "Pick the payment date." }).refine((d) => d.getTime() <= Date.now() + 86_400_000, "The payment date cannot be in the future."),
+  paid_on: paidOn,
   method: z.enum(PAYMENT_METHODS).nullish(),
   reference: z.string().trim().max(100).nullish(),
   note: z.string().trim().max(500).nullish(),
@@ -187,29 +188,63 @@ async function lockedOrder(tx: Prisma.TransactionClient, id: number) {
   return order;
 }
 
+export interface Payment {
+  amount: number;
+  paid_on: Date;
+  method?: string | null;
+  reference?: string | null;
+  note?: string | null;
+  seen_paid?: number;
+  /** The bill it pays. Left out, it goes to the oldest unpaid bill, or waits as an advance. */
+  invoice_id?: number | null;
+}
+
+/** Why this much cannot be received on the order now, or null. One rule for Accounts and for a CSM's claim. */
+export function paymentProblem(order: Omit<Parameters<typeof billingFigures>[0], "invoices"> & { status: string; invoices: { id: number; invoice_no: string; bill_amount: unknown; tax_amount: unknown; amount_received: unknown }[] }, p: Pick<Payment, "amount" | "invoice_id">): string | null {
+  if (order.status === "Completed") return "This order is closed. No payment can be added to it.";
+  const f = billingFigures(order);
+  if (p.amount > f.short + EPSILON)
+    return f.short < EPSILON
+      ? `The order's ${inr(round2(f.value + f.tax))} is already received in full.`
+      : `Only ${inr(f.short)} of the order's ${inr(round2(f.value + f.tax))} is still to be received${f.tax ? ", tax included" : ""}.`;
+  if (!p.invoice_id) return null;
+  const bill = order.invoices.find((i) => i.id === p.invoice_id);
+  if (!bill) return "That bill is not on this order.";
+  const due = round2(billTotal(bill) - Number(bill.amount_received ?? 0));
+  if (p.amount <= due + EPSILON) return null;
+  return due < EPSILON ? `Bill ${bill.invoice_no} is already paid in full.` : `Only ${inr(due)} is left to pay on bill ${bill.invoice_no}.`;
+}
+
+/** Records a payment inside the caller's transaction: checked under the order's lock, then its bills and status follow. */
+export async function takePayment(tx: Prisma.TransactionClient, id: number, p: Payment, userId: number) {
+  const order = await lockedOrder(tx, id);
+  const f = billingFigures(order);
+  if (order.status !== "Completed" && p.seen_paid !== undefined && Math.abs(p.seen_paid - f.received) >= EPSILON)
+    throw new HttpError(409, "A payment was just recorded on this order. Check it before adding another.");
+  const problem = paymentProblem(order, p);
+  if (problem) throw new HttpError(400, problem);
+  await setActor(tx, userId);
+  const payment = await tx.orderPayment.create({
+    data: { order_id: id, amount: p.amount, paid_on: p.paid_on, method: p.method ?? null, reference: p.reference || null, note: p.note || null, recorded_by: userId },
+  });
+  if (p.invoice_id) {
+    const bill = order.invoices.find((i) => i.id === p.invoice_id)!;
+    await tx.invoice.update({
+      where: { id: bill.id },
+      data: { amount_received: round2(Number(bill.amount_received ?? 0) + p.amount), payment_received_at: p.paid_on, payment_received_by: userId },
+    });
+  }
+  await recomputeOrderStatus(tx, id);
+  return { order, payment, short: round2(f.short - p.amount) };
+}
+
 /** POST /api/orders/:id/payments: an advance, a part payment or the full amount. */
 export const recordOrderPayment = async (req: Request, res: Response) => {
   try {
     const id = idOf(req.params.id);
     const p = read(paymentBody, req.body);
     const user = req.user!;
-    const done = await prisma.$transaction(async (tx) => {
-      const order = await lockedOrder(tx, id);
-      if (order.status === "Completed") throw new HttpError(400, "This order is closed. No payment can be added to it.");
-      const f = billingFigures(order);
-      if (p.seen_paid !== undefined && Math.abs(p.seen_paid - f.received) >= EPSILON)
-        throw new HttpError(409, "A payment was just recorded on this order. Check it before adding another.");
-      if (p.amount > f.short + EPSILON)
-        throw new HttpError(400, f.short < EPSILON
-          ? `The order's ${inr(round2(f.value + f.tax))} is already received in full.`
-          : `Only ${inr(f.short)} of the order's ${inr(round2(f.value + f.tax))} is still to be received${f.tax ? ", tax included" : ""}.`);
-      await setActor(tx, user.id);
-      await tx.orderPayment.create({
-        data: { order_id: id, amount: p.amount, paid_on: p.paid_on, method: p.method ?? null, reference: p.reference || null, note: p.note || null, recorded_by: user.id },
-      });
-      await recomputeOrderStatus(tx, id);
-      return { order, short: round2(f.short - p.amount), before: f };
-    });
+    const done = await prisma.$transaction((tx) => takePayment(tx, id, p, user.id));
     if (done.order.created_by) {
       const kind = done.order.invoices.length === 0 ? "Advance" : done.short < EPSILON ? "Full payment" : "Part payment";
       await notifyUser(
@@ -317,9 +352,12 @@ export const correctOrderPayment = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 /** SUBMITTED and RETURNED belong to the flow before 2026-12-24; a row still in them is open too. */
-const OPEN: ("REQUESTED" | "SUBMITTED" | "RETURNED")[] = ["REQUESTED", "SUBMITTED", "RETURNED"];
+export const OPEN: ("REQUESTED" | "SUBMITTED" | "RETURNED")[] = ["REQUESTED", "SUBMITTED", "RETURNED"];
 const REMIND_GAP_MS = 60 * 60 * 1000;
 export const BILL_FILE_MAX = 5 * 1024 * 1024;
+
+/** A paper as listed: never its bytes. */
+export const PAPER_SELECT = { id: true, kind: true, file_name: true, mime: true, size_bytes: true, created_at: true } satisfies Prisma.BillRequestAttachmentSelect;
 
 const requestInclude = {
   order: {
@@ -335,6 +373,7 @@ const requestInclude = {
   csm: { select: { id: true, name: true } },
   asker: { select: { id: true, name: true } },
   invoice: { select: { id: true, invoice_no: true } },
+  attachments: { select: PAPER_SELECT, orderBy: { id: "asc" as const } },
 } satisfies Prisma.BillRequestInclude;
 type RequestRow = Prisma.BillRequestGetPayload<{ include: typeof requestInclude }>;
 
@@ -345,7 +384,7 @@ function requestOut(r: RequestRow) {
     csm_id: r.csm_id, csm_name: r.csm?.name ?? order.creator_name, asked_by: r.asker?.name ?? null, asked_note: r.asked_note,
     created_at: r.created_at, decided_at: r.decided_at, return_reason: r.return_reason,
     invoice_no: r.invoice_no, bill_amount: r.bill_amount == null ? null : Number(r.bill_amount), tax_amount: r.tax_amount == null ? null : Number(r.tax_amount), billing_date: r.billing_date, store_ids: r.store_ids,
-    file_name: r.file_name, file_size: r.file_size, invoice: r.invoice,
+    file_name: r.file_name, file_size: r.file_size, invoice: r.invoice, papers: r.attachments,
     days_waiting: businessDaysBetween(r.created_at, r.decided_at ?? new Date()),
     order_value: billingFigures(order).value,
     can_bill_now: authorisedRoom(order),
@@ -462,7 +501,7 @@ export const listBillRequests = async (req: Request, res: Response) => {
 };
 
 /** The request, if this person may see it: Accounts, the Admin, the order's CSM or the client's financial backup. */
-async function requestFor(id: number, user: { id: number; role: string }) {
+export async function requestFor(id: number, user: { id: number; role: string }) {
   const r = await prisma.billRequest.findUnique({ where: { id }, include: requestInclude });
   if (!r) throw new HttpError(404, "Bill request not found.");
   if (user.role === "CSM" && r.csm_id !== user.id && r.order.created_by !== user.id && !(await delegated(prisma, r.order.client_id, user.id, "backup_finance")))

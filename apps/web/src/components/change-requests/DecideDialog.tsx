@@ -98,6 +98,17 @@ export function DecideDialog({
               {row.amount != null && Number(amount) !== row.amount && <p className="text-xs text-muted-foreground">Asked for {inr(row.amount)}.</p>}
             </div>
           )}
+          {row.redo && (
+            <p className="text-xs text-muted-foreground">
+              {approve
+                ? row.redo.kind === "WARRANTY"
+                  ? "The new line is printed and fitted free. The old line and the bill stay as they are."
+                  : "The new line is billed and the old one becomes the loss, so the order value stays the same."
+                : row.redo.begun
+                  ? "Printing has begun, so the new line stays on the order as wasted and is not billed."
+                  : "The new line is removed. The old line stays as it is."}
+            </p>
+          )}
           {approve && row.source === "change" && row.kind === "LINE_EDIT" && (
             <p className="text-xs text-muted-foreground">
               The lines change exactly as asked and are marked Revised. To use other figures, approve and then edit the order, or reject with a note.

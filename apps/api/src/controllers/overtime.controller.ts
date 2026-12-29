@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import type { OvertimeStatus, Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { withEmpCode } from "../utils/emp-code";
 import { overtimeDecisionSchema, overtimeEditSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fieldPerson } from "../utils/roles";
@@ -52,7 +53,7 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 }
 
 const otInclude = {
-  user: { select: { id: true, name: true, role: true, extra_roles: true, emp_code: true } },
+  user: { select: { id: true, name: true, role: true, extra_roles: true, username: true } },
   workJob: { select: { id: true, work_details: true, order: { select: { order_no: true } } } },
   csmCode: { select: { id: true, code: true } },
   creator: { select: { id: true, name: true } },
@@ -74,7 +75,7 @@ export function serializeOvertime(o: OtRow) {
   const { photos, track, ...login } = o.attendance ?? {};
   return {
     id: o.id,
-    user: fieldPerson(o.user),
+    user: withEmpCode(fieldPerson(o.user)),
     work_date: dayKey(o.work_date),
     start_time: o.start_time,
     end_time: o.end_time,

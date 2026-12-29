@@ -44,7 +44,8 @@ import {
  * whole new card a CSM uploads). After that a CSM's single rates go live at once, and the admin
  * gets a daily summary with an Undo on each (utils/rate-card-approval.ts).
  *
- * 2026-12-22 (owner): with a standard rate on the line item, only a rate below it waits.
+ * 2026-12-22 (owner): with a standard rate on the line item, only a rate below it waits. Since
+ * 2026-12-29 a line item with none never waits.
  */
 
 const isoDay = z
@@ -309,7 +310,7 @@ export const createRateCard = async (req: Request, res: Response) => {
     }
     if (item.rate_varies) return res.status(400).json({ message: `${item.name}: ${VARIES} Type it on each order.` });
     const from = parsed.data.effective_from ?? todayIST();
-    // Only a rate below the standard waits; without a standard, a first card does.
+    // Only a rate below the standard waits.
     const gate = await rateGate(client.id);
     const standard = gate.standard(item.id);
     const live = isAdmin || gate.goesLive(item.id, parsed.data.rate);
@@ -535,7 +536,10 @@ function bulkTemplate(clients: string[], items: string[]): Buffer {
 
 const CLIENT_HEADERS = ["Client", "Line item", "Current rate", "New rate", "Effective from"];
 
-/** Every line item a card can hold: those this client orders most, then everyone, then A to Z. */
+/**
+ * Every line item a card can hold: those this client orders most, then everyone, then A to Z, each
+ * with how many order lines have it.
+ */
 async function mediaByUse(clientName: string) {
   const [media, own, all] = await Promise.all([
     prisma.media.findMany({ where: { is_active: true, rate_varies: false }, select: { name: true } }),
@@ -556,14 +560,37 @@ async function mediaByUse(clientName: string) {
   };
   const [byClient, byAll] = [tally(own), tally(all)];
   return media
-    .map((m) => m.name)
-    .sort(
-      (a, b) =>
-        byClient(b) - byClient(a) ||
-        byAll(b) - byAll(a) ||
-        a.localeCompare(b, "en", { sensitivity: "base", numeric: true }),
-    );
+    .map((m) => ({ name: m.name, client: byClient(m.name), all: byAll(m.name) }))
+    .sort((a, b) => b.client - a.client || b.all - a.all || alphabetical(a.name, b.name));
 }
+const alphabetical = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
+
+/** How many line items the "used most" group of the pick-list holds. */
+const MOST_USED = 20;
+
+/**
+ * GET /api/rate-cards/line-items?client= — the pick-list for a new rate (owner, 2026-12-29): what
+ * this client bought before, then what all orders use most, then the rest A to Z.
+ */
+export const rateCardLineItems = async (req: Request, res: Response) => {
+  try {
+    const name = typeof req.query.client === "string" ? req.query.client.trim() : "";
+    const client = name && (await prisma.client.findFirst({
+      where: { ...rateCardClientWhere(req.user!), name: { equals: name, mode: "insensitive" } },
+      select: { name: true },
+    }));
+    if (!client) return res.status(403).json({ message: `${name || "This client"}'s rate card is managed by its CSM or the admin.` });
+    const items = await mediaByUse(client.name);
+    const bought = items.filter((m) => m.client);
+    const most = items.filter((m) => !m.client && m.all).slice(0, MOST_USED);
+    const shown = new Set([...bought, ...most]);
+    const names = (xs: typeof items) => xs.map((m) => m.name);
+    return res.json({ bought: names(bought), most: names(most), rest: names(items.filter((m) => !shown.has(m))).sort(alphabetical) });
+  } catch (err) {
+    console.error("rateCardLineItems", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 /**
  * GET /api/rate-cards/template[?client=] — with a client, every line item with the client's rate
@@ -591,7 +618,7 @@ export const rateCardTemplate = async (req: Request, res: Response) => {
         .status(403)
         .json({ message: `${name}'s rate card is managed by its CSM or the admin.` });
     const [items, rates] = await Promise.all([mediaByUse(client.name), cardRatesFor(client.name)]);
-    const rows = items.map((m) => [client.name, m, rates.get(m.toLowerCase())?.rate ?? "", "", ""]);
+    const rows = items.map((m) => [client.name, m.name, rates.get(m.name.toLowerCase())?.rate ?? "", "", ""]);
     const safe = client.name.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40);
     return sendBook(res, [CLIENT_HEADERS, ...rows], `Rate_Card_Template_${safe}.xlsx`, true);
   } catch (err) {
@@ -823,12 +850,14 @@ export const importRateCards = async (req: Request, res: Response) => {
       missing: missingFrom(emptyLookup(), names),
     }));
     for (const g of good) byClient.set(g.client_id, [...(byClient.get(g.client_id) ?? []), g]);
-    // The rows the admin has to approve: those below the standard, or with none set.
+    // The rows the admin has to approve: those below the standard.
     const waits = new Set<number>();
+    const gates = new Map<number, Awaited<ReturnType<typeof rateGate>>>();
     if (!isAdmin) {
       for (const [id, list] of byClient) {
         const gate = await rateGate(id);
-        for (const g of list) if (!gate.goesLive(g.media_id, g.rate, true)) waits.add(g.row);
+        gates.set(id, gate);
+        for (const g of list) if (!gate.goesLive(g.media_id, g.rate)) waits.add(g.row);
       }
     }
     const summary = [...byClient.entries()].map(([id, list]) => ({
@@ -890,7 +919,7 @@ export const importRateCards = async (req: Request, res: Response) => {
                 effective_from: dayOf(g.from),
                 status: waits.has(g.row) ? ("PENDING" as const) : ("ACTIVE" as const),
                 created_by: user.id,
-                ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : waits.has(g.row) ? {} : byStandard()),
+                ...(isAdmin ? { decided_by: user.id, decided_at: new Date() } : waits.has(g.row) || gates.get(clientId)?.standard(g.media_id) == null ? {} : byStandard()),
                 note: isAdmin
                   ? "Uploaded"
                   : `Uploaded by ${user.name}`,
@@ -920,7 +949,7 @@ export const importRateCards = async (req: Request, res: Response) => {
           await notifyRole(
             "ADMIN",
             "Rate card changed",
-            `${user.name} uploaded rates for ${names}. Every rate is at or above the standard, so it is live.`,
+            `${user.name} uploaded rates for ${names}. None is below the allowed rate, so they are live.`,
             "info",
             null,
             "rates/card",

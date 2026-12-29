@@ -208,6 +208,7 @@ export function ChangeQueue() {
                     >
                       {r.status.toLowerCase()}
                     </span>
+                    {r.redo?.begun && <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-destructive">Printing has begun</span>}
                   </div>
                   <p className="line-clamp-3 whitespace-pre-wrap text-sm">{r.summary}</p>
                   {r.reason && r.kind !== "OTHER" && (

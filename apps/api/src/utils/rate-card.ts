@@ -108,8 +108,8 @@ export interface FiledRates {
 /**
  * After lines are saved: the typed rate always stands on the order (role review D9/D10,
  * 2026-12-11). The rate card learns from it:
- *  - a line item the client has no card for gets one, live from the order's date when the
- *    user manages the client's card (rateCardClientWhere), else PENDING for the admin;
+ *  - a line item the client has no card for gets one, live from the order's date, or PENDING
+ *    when the rate is below the standard;
  *  - a rate other than the card changes the card only when the user chose "Update rate card"
  *    for that line item (`updateMedia`, 2026-12-14): an admin's goes live from today, a CSM's
  *    is filed PENDING for the admin. "This order only" (the default) files nothing.
@@ -121,6 +121,9 @@ export interface FiledRates {
  *
  * 2026-12-22 (owner): only a rate below the line item's standard rate waits (rateGate), and a line
  * item whose rate varies by job, such as transportation, never reaches the card.
+ *
+ * 2026-12-29 (owner): a rate equal to the standard, or for a line item with none, waits for nobody,
+ * on another CSM's client or one with no CSM too.
  */
 export async function fileRateCards(
   orderId: number,
@@ -170,14 +173,14 @@ export async function fileRateCards(
     where: {
       is_active: true,
       rate_varies: false,
+      is_transport: false,
       name: { in: [...firstByMedia.values()].map((i) => i.media.trim()), mode: "insensitive" },
     },
     select: { id: true, name: true },
   });
   const mediaOf = new Map(media.map((m) => [m.name.toLowerCase(), m]));
   const isAdmin = user.role === "ADMIN";
-  const manages = await managesCard(prisma, user, client.id);
-  // Live at once: the admin's; a managing CSM's when the gate lets it through.
+  // Live at once: the admin's; a CSM's when the gate lets it through.
   const gate = await rateGate(client.id);
   const wasWaiting = (await waitingCount(prisma, client.id)) > 0;
   const out: FiledRates = { created: [], proposed: [], updated: [] };
@@ -188,7 +191,7 @@ export async function fileRateCards(
       const m = mediaOf.get(key);
       if (!m) continue;
       const rate = Number(line.rate);
-      const goesLive = isAdmin || (manages && gate.goesLive(m.id, rate));
+      const goesLive = isAdmin || gate.goesLive(m.id, rate);
       const decided = isAdmin
         ? { decided_by: user.id, decided_at: new Date() }
         : goesLive && gate.standard(m.id) != null
@@ -256,7 +259,7 @@ export async function fileRateCards(
     const list = out.proposed.map((p) => `${p.media} ${money(p.rate)}`).join(", ");
     const why = out.proposed.some((p) => p.card != null)
       ? `${user.name} billed ${order.order_no} for ${client.name} at new rates: ${list}. Approve them once, as one card.`
-      : `${user.name} priced ${order.order_no} for ${client.name}, which has no rate card yet: ${list}. Approve the card once.`;
+      : `${user.name} priced ${order.order_no} for ${client.name}, which has no rate for these yet: ${list}. Approve the card once.`;
     await noticeCardWaiting(client, user, wasWaiting, why);
   }
   return out;

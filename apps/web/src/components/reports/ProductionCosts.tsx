@@ -41,13 +41,13 @@ function ItemCosts() {
   const template = useMutation({ mutationFn: downloadCostSheet, onError: failed });
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (!data) return <LoadingState label="Loading the costs…" />;
-  const missing = data.items.filter((i) => !i.now);
+  const missing = data.items.filter((i) => !i.now && !i.is_transport);
   const rows = (missingOnly ? missing : data.items).slice().sort((a, b) => Number(!!a.now) - Number(!!b.now) || b.lines - a.lines || a.name.localeCompare(b.name));
   return (
     <>
       <Panel
         title="What it costs you to make each line item"
-        description="Only you see this page. A cost counts from its date. The first one also covers every order before it."
+        description="Only you see this page. A cost counts from its date. The first one also covers every order before it. Without a cost, the standard rate is used."
         actions={
           <div className="flex flex-wrap gap-2" data-actions="">
             <Button variant="outline" onClick={() => template.mutate()} disabled={template.isPending}>
@@ -91,7 +91,7 @@ function ItemCosts() {
             { heads: ["Line item"], width: 34, tone: "key", cell: (r) => <><span className="font-semibold">{r.name}</span>{!r.is_active && <Sub>No longer in use</Sub>}</> },
             { heads: ["Charged by"], width: 13, cell: (r) => (r.per_piece ? "Piece" : "Sq ft") },
             { heads: ["Used on"], width: 13, align: "right", cell: (r) => plural(r.lines, "line") },
-            { heads: ["Cost to make"], width: 18, align: "right", tone: "money", cell: (r) => (r.now ? <><b className="tabular-nums">₹{num(r.now.rate)}</b><Sub>per {unit(r.now.per_piece)}</Sub></> : <Tag tone="strong">Needed</Tag>) },
+            { heads: ["Cost to make"], width: 18, align: "right", tone: "money", cell: (r) => (r.now ? <><b className="tabular-nums">₹{num(r.now.rate)}</b><Sub>per {unit(r.now.per_piece)}</Sub></> : r.is_transport ? <Sub>Paid through payment requests</Sub> : r.instead != null ? <><span className="tabular-nums">₹{num(r.instead)}</span><Sub>Standard rate used</Sub></> : <Tag tone="strong">Needed</Tag>) },
             { heads: ["From"], width: 14, cell: (r) => (r.now ? <>{day(r.now.from)}{r.history.length > 1 && <Sub>{plural(r.history.length, "cost")} in all</Sub>}</> : "—") },
             { heads: ["Change"], width: 10, align: "center", cell: (r) => <Button size="sm" variant="outline" onClick={() => setEditing(r)} aria-label={`${r.now ? "Change" : "Type"} the cost of ${r.name}`}>{r.now ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}</Button> },
           ]}

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { empCode } from "../utils/emp-code";
 import { FIELD_ROLES, fieldPerson } from "../utils/roles";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
 
@@ -33,15 +34,15 @@ export interface FieldDay {
 export interface FieldMonth {
   user_id: number;
   name: string;
-  emp_code: string | null;
+  /** From the username (utils/emp-code.ts). */
+  emp_code: string;
   role: string;
   days: FieldDay[];
 }
 
-/** In code order as on the owner's sheet; people without a code come last, by name. */
+/** In code order as on the owner's sheet. */
 const byCode = (a: FieldMonth, b: FieldMonth) =>
-  Number(!a.emp_code) - Number(!b.emp_code) ||
-  (a.emp_code ?? "").localeCompare(b.emp_code ?? "", "en", { numeric: true }) ||
+  a.emp_code.localeCompare(b.emp_code, "en", { numeric: true }) ||
   a.name.localeCompare(b.name);
 
 /** Typed-in overtime has no login: its minute line starts at 1970 in India time. */
@@ -70,7 +71,7 @@ export async function fieldDays(from: Date, to: Date, { userId, openToday = fals
         name: true,
         role: true,
         extra_roles: true,
-        emp_code: true,
+        username: true,
         is_active: true,
         created_at: true,
         attendance: { where: { kind: "DUTY", day: range }, orderBy: { in_at: "asc" }, select: { day: true, status: true, in_at: true, out_at: true, minutes: true } },
@@ -128,7 +129,7 @@ export async function fieldDays(from: Date, to: Date, { userId, openToday = fals
           overtime_minutes: overtime.reduce((sum, o) => sum + o.minutes, 0),
         };
       });
-      return { user_id: u.id, name: u.name, emp_code: u.emp_code, role: fieldPerson(u).role ?? u.role, days };
+      return { user_id: u.id, name: u.name, emp_code: empCode(u.username), role: fieldPerson(u).role ?? u.role, days };
     })
     .sort(byCode);
 }

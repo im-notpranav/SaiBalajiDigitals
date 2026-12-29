@@ -17,6 +17,7 @@ import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 import { applyAdvance } from "./order-payments";
 import { billTotal } from "./order-billing";
 import { installOthers } from "./install";
+import { isWarrantyRedo, redoUnbilled } from "./redo";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
 const EPSILON = 0.005;
@@ -82,9 +83,10 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
 }
 
 /** Every line approved as not billed, and nothing else to charge: Free of Cost, Under Warranty, Sample ... */
+const ownLines = (order: any): any[] => order.items.filter((i: any) => !redoUnbilled(i) && !isWarrantyRedo(i));
 const nothingToBill = (order: any) =>
-  order.items.length > 0 &&
-  order.items.every((i: any) => isConfirmedLoss(i)) &&
+  ownLines(order).length > 0 &&
+  ownLines(order).every((i: any) => isConfirmedLoss(i)) &&
   order.invoices.length === 0 &&
   Math.abs(computeTotals(order.items, order.adjustments).total_amount) < EPSILON;
 
@@ -104,7 +106,7 @@ async function closeIfFree(tx: any, order: any): Promise<boolean> {
     tx.orderAdjustment.count({ where: { order_id: order.id, status: "Requested" } }),
   ]);
   if (payments + changes + amounts > 0) return false;
-  const kinds = [...new Set(order.items.map((i: any) => i.remarks as string))] as string[];
+  const kinds = [...new Set(ownLines(order).map((i: any) => i.remarks as string))] as string[];
   const names = kinds.map((k) => REMARK_NAME[k] ?? k).join(", ");
   const { count } = await tx.order.updateMany({
     where: { id: order.id, status: { not: "Completed" } },

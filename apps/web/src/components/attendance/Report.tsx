@@ -36,14 +36,15 @@ export function AttendanceReport() {
   const [who, setWho] = useState("");
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "report", month], queryFn: () => fetchAttendanceReport(month) });
   /** By id, as two people may share a name. */
-  const people = new Map((data?.totals ?? []).map((p) => [String(p.user_id), p.emp_code ? `${p.name} (${p.emp_code})` : p.name]));
+  const people = new Map((data?.totals ?? []).map((p) => [String(p.user_id), `${p.name} (${p.emp_code})`]));
   const mine = <T extends { user_id: number }>(rows: T[] | undefined) => (rows ?? []).filter((r) => !who || String(r.user_id) === who);
+  const codes = new Map((data?.totals ?? []).map((p) => [p.user_id, p.emp_code]));
   const rows = mine(data?.rows);
   const totals = mine(data?.totals);
   const t = useTableTools(
     rows,
     { Person: (r) => r.name, Role: role, Date: { date: (r) => r.day }, Day: (r) => dayWord(r.days), Overtime: (r) => (r.overtime_minutes ? "With overtime" : "No overtime") },
-    { label: "days", more: (r) => r.day_off ?? "" },
+    { label: "days", more: (r) => `${codes.get(r.user_id) ?? ""} ${r.day_off ?? ""}` },
   );
 
   const save = useMutation({
@@ -137,7 +138,7 @@ export function AttendanceReport() {
                       </TableCell>
                       <TableCell>
                         <span className="font-medium">{r.name}</span>
-                        <div className="text-xs text-muted-foreground">{role(r)}</div>
+                        <div className="text-xs text-muted-foreground">{[role(r), codes.get(r.user_id)].filter(Boolean).join(" · ")}</div>
                       </TableCell>
                       <TableCell className="tabular-nums">{clock(r.in_at, r.day)}</TableCell>
                       <TableCell className="tabular-nums">{r.days === 0.5 && !r.out_at ? <span className="text-destructive">No logout</span> : clock(r.out_at, r.day)}</TableCell>

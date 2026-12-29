@@ -7,6 +7,7 @@ import { ViewTabs } from "@/components/common/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { inr } from "@/lib/format";
+import { storeLines } from "@/lib/redo";
 import { cn } from "@/lib/utils";
 
 type State = "INSTALLED" | "READY" | "PRINTING" | "WAITING";
@@ -27,12 +28,14 @@ const VIEWS: { key: View; label: string }[] = [
 const PAGE = 25;
 
 const itemsOf = (s: OrderStore): OrderItem[] => s.items ?? [];
-const madeOf = (s: OrderStore) => itemsOf(s).filter((i) => i.production_completed || i.installed_at).length;
+/** The lines the store waits for: no transportation, and no line made again that is not in its place yet. */
+const waitedOf = (s: OrderStore) => storeLines(itemsOf(s));
+const madeOf = (s: OrderStore) => waitedOf(s).filter((i) => i.production_completed || i.installed_at).length;
 /** A line given to an operator and not finished. Only the order's CSM and an admin may install it. */
-export const inProduction = (s: OrderStore) => !s.no_printing && itemsOf(s).some((i) => !i.installed_at && (i.assignments?.length ?? 0) > 0 && !i.production_completed);
+export const inProduction = (s: OrderStore) => !s.no_printing && waitedOf(s).some((i) => !i.installed_at && ((i.assignments?.length ?? 0) > 0 || !!i.redo_state) && !i.production_completed);
 const stateOf = (s: OrderStore): State => {
   if (s.installed_at) return "INSTALLED";
-  if (s.no_printing || (itemsOf(s).length > 0 && madeOf(s) === itemsOf(s).length)) return "READY";
+  if (s.no_printing || (waitedOf(s).length > 0 && madeOf(s) === waitedOf(s).length)) return "READY";
   return inProduction(s) || madeOf(s) > 0 ? "PRINTING" : "WAITING";
 };
 const inView = (state: State, view: View) =>
@@ -138,7 +141,7 @@ export function StoreCards({
         {shown.map((r) => {
           const { s, state } = r;
           const open = opened.has(s.id);
-          const lines = itemsOf(s).length;
+          const lines = waitedOf(s).length;
           const on = ticked.has(s.id) && canTick(r);
           return (
             <li key={s.id} className={cn("overflow-hidden rounded-xl border bg-card", on && "border-primary ring-1 ring-primary")}>

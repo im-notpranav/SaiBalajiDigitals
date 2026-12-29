@@ -1,3 +1,4 @@
+import { isWarrantyRedo, redoSelect, storeLines } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
 import type { RowProblem } from "../utils/upload-problems";
 import * as xlsx from "xlsx";
@@ -57,7 +58,7 @@ const ORDER = {
       installed_at: true,
       items: {
         orderBy: { s_no: "asc" as const },
-        select: { id: true, s_no: true, media: true, po_number: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, installed_at: true, production_completed: true },
+        select: { ...redoSelect, s_no: true, media: true, po_number: true, width_inches: true, height_inches: true, qty: true, total_sft: true, started_at: true, installed_at: true, production_completed: true },
       },
     },
   },
@@ -67,8 +68,14 @@ const loadOrders = (clientId: number, where: Prisma.OrderWhereInput = {}, skip =
   prisma.order.findMany({ where: { AND: [{client_id:clientId, merged_into_id:null},where] }, orderBy: [{ date: "desc" },{id:"desc"}], skip, take: 25, select: ORDER });
 type Loaded = Awaited<ReturnType<typeof loadOrders>>[number];
 
+/** The client sees their work once: not a reprint still being decided, the line it replaced, or transportation. */
+const shown = (items: Loaded["stores"][number]["items"]) => {
+  const own = new Set(storeLines(items).map((i) => i.id));
+  return items.filter((i) => own.has(i.id) || (isWarrantyRedo(i) && i.redo_state === "APPROVED"));
+};
+
 function view(o: Loaded) {
-  const lines = o.stores.flatMap((s) => s.items);
+  const lines = o.stores.flatMap((s) => shown(s.items));
   return {
     id: o.id,
     order_no: o.order_no,
@@ -78,7 +85,7 @@ function view(o: Loaded) {
     store_count: o.stores.length,
     stores_installed: o.stores.filter((s) => s.installed_at).length,
     line_count: lines.length,
-    total_sft: lines.reduce((t, i) => t + Number(i.total_sft), 0),
+    total_sft: storeLines(lines).reduce((t, i) => t + Number(i.total_sft), 0),
     stores: o.stores.map((s) => ({
       id: s.id,
       s_no: s.s_no,
@@ -86,7 +93,7 @@ function view(o: Loaded) {
       location: s.location,
       po_number: s.po_number,
       installed_at: s.installed_at,
-      items: s.items.map((i) => ({
+      items: shown(s.items).map((i) => ({
         id: i.id,
         s_no: i.s_no,
         media: i.media,

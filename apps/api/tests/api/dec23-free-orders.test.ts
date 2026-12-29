@@ -22,7 +22,7 @@ const approve = (o: { id: number }, i: { id: number }) => as(admin).put(`/api/or
 const now = (id: number) => prisma.order.findUniqueOrThrow({ where: { id } });
 
 beforeAll(async () => {
-  [csm, other, admin] = await Promise.all([makeUser("CSM"), makeUser("CSM"), makeUser("ADMIN")]);
+  [csm, other, admin] = await Promise.all([makeUser("CSM"), makeUser("CSM"), makeUser("ADMIN", { is_super_admin: true })]);
 });
 
 describe("an order with nothing to bill", () => {
@@ -87,7 +87,7 @@ describe("reopening", () => {
 
   it("works on an order closed by hand, and refuses paid and merged ones", async () => {
     const { order } = await fresh(true);
-    await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Other", remarks_other_text: "Client went away" });
+    await as(admin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Other", remarks_other_text: "Client went away" });
     const res = await as(admin).post(`/api/orders/${order.id}/reopen`).send({ reason: "Client came back" });
     expect(res.body).toEqual({ status: "Installed" });
     expect(await now(order.id)).toMatchObject({ remarks: null, write_off_amount: null, hold_auto_close: false });

@@ -1,9 +1,13 @@
 import type { Prisma } from "@prisma/client";
+import { STORE_LINE, WORKABLE } from "./redo";
 
 /**
  * Installation, line by line (owner, 2026-12-20). A line is installed on its own; a store is
  * installed when every line on it is, and only an installed store can be billed. The CSM may send
  * an installation back, with a reason, until the store is on a bill.
+ *
+ * Transportation, warranty work, a reprint not approved and a line a reprint replaced never hold a
+ * store back (owner, 2026-12-29): they are not marked with it, and it is installed without them.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -14,6 +18,7 @@ export interface InstallLine {
   installed_at: Date | null;
   production_completed: boolean;
   assignments: unknown[];
+  redo_state?: string | null;
 }
 
 /**
@@ -23,7 +28,8 @@ export interface InstallLine {
  */
 export function lineInstallBlocker(line: InstallLine, skipProduction: boolean): string | null {
   if (line.installed_at) return "This line is already installed.";
-  if (!skipProduction && line.assignments.length > 0 && !line.production_completed) return "This line is still being printed.";
+  // Work made again exists to be printed, so it holds even before a machine or an operator has it.
+  if (!skipProduction && (line.assignments.length > 0 || !!line.redo_state) && !line.production_completed) return "This line is still being printed.";
   return null;
 }
 
@@ -43,7 +49,7 @@ export async function installOthers(tx: Tx, orderId: number) {
     data: { completed_at: new Date(), returned_at: null },
   });
   const lines = await tx.orderItem.findMany({
-    where: { order_id: orderId, installed_at: null, returned_at: null, ...OTHERS_LINE, order: { status: "Active" }, orderStore: { auto_install_undone_at: null } },
+    where: { order_id: orderId, installed_at: null, returned_at: null, AND: [OTHERS_LINE, WORKABLE], orderStore: { auto_install_undone_at: null } },
     select: { id: true, order_store_id: true },
   });
   const byStore = new Map<number, number[]>();
@@ -52,9 +58,11 @@ export async function installOthers(tx: Tx, orderId: number) {
 }
 
 /** Work still open on lines being installed is closed as finished, and the order's history says so. */
+const linesOf = (itemIds: number[] | null): Prisma.OrderItemWhereInput => (itemIds ? { id: { in: itemIds } } : STORE_LINE);
+
 async function closeOpenWork(tx: Tx, storeId: number, itemIds: number[] | null, by: number | null, at: Date) {
   const open = await tx.orderItem.findMany({
-    where: { order_store_id: storeId, installed_at: null, production_completed: false, assignments: { some: {} }, ...(itemIds ? { id: { in: itemIds } } : {}) },
+    where: { order_store_id: storeId, installed_at: null, production_completed: false, assignments: { some: {} }, ...linesOf(itemIds) },
     select: { id: true, order_id: true, s_no: true, media: true, orderStore: { select: { store_name: true } } },
   });
   if (open.length === 0) return;
@@ -94,10 +102,12 @@ export async function installLines(
   const at = opts.at ?? new Date();
   await closeOpenWork(tx, storeId, itemIds, by, at);
   await tx.orderItem.updateMany({
-    where: { order_store_id: storeId, installed_at: null, ...(itemIds ? { id: { in: itemIds } } : {}) },
+    where: { order_store_id: storeId, installed_at: null, ...linesOf(itemIds) },
     data: { installed_at: at, installed_by: by },
   });
-  const open = await tx.orderItem.count({ where: { order_store_id: storeId, installed_at: null } });
+  // Lines that do not count for the store leave it as it is.
+  if (itemIds && !(await tx.orderItem.count({ where: { id: { in: itemIds }, ...STORE_LINE } }))) return false;
+  const open = await tx.orderItem.count({ where: { order_store_id: storeId, installed_at: null, ...STORE_LINE } });
   if (open > 0) return false;
   const { count } = await tx.orderStore.updateMany({
     where: { id: storeId, installed_at: null },
@@ -112,9 +122,10 @@ export async function installLines(
  */
 export async function uninstall(tx: Tx, storeId: number, itemId: number | null, reason: string | null) {
   await tx.orderItem.updateMany({
-    where: { order_store_id: storeId, ...(itemId ? { id: itemId } : {}) },
+    where: { order_store_id: storeId, ...linesOf(itemId ? [itemId] : null) },
     data: { installed_at: null, installed_by: null },
   });
+  if (itemId && !(await tx.orderItem.count({ where: { id: itemId, ...STORE_LINE } }))) return;
   const now = new Date();
   await tx.orderStore.update({
     where: { id: storeId },

@@ -18,7 +18,9 @@ import {
   permissionRow,
   type ApprovalKind,
 } from "../utils/approval-kinds";
-import { adjustmentInclude, adjustmentRow, approveChangeRequest, changeRow, fail, HttpError, lineRemarkInclude, lineRemarkRow, rejectChangeRequest, requestInclude } from "./change-requests.controller";
+import { adjustmentInclude, adjustmentRow, approveChangeRequest, changeRow, fail, HttpError, lineRemarkInclude, lineRemarkRow, rejectChangeRequest, requestInclude, withAskers } from "./change-requests.controller";
+import { WAITING_REMARK } from "../utils/redo";
+import { remarkOfRedo } from "../utils/order-redo";
 import { decideOrderAdjustment, setItemLossRemark } from "./orders.controller";
 import { approveNameRequest, listEntries, rejectNameRequest } from "./master-library.controller";
 import { approveCard, rejectCard } from "./rate-cards.controller";
@@ -83,10 +85,10 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
       : none,
     has("LESS_AMOUNT", "EXTRA_AMOUNT") ? prisma.orderAdjustment.findMany({ where: { status: "Requested" }, include: adjustmentInclude, take: 500 }) : none,
     has("REPRINT", "SAMPLE", "UNDER_WARRANTY", "FREE_OF_COST", "RECCE_ORDER", "OTHER_REQUEST", "LESS_AMOUNT", "EXTRA_AMOUNT", "ORDER_CHANGE")
-      ? prisma.orderItem.findMany({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } }, include: lineRemarkInclude, take: 500 })
+      ? prisma.orderItem.findMany({ where: WAITING_REMARK, include: lineRemarkInclude, take: 500 }).then(withAskers)
       : none,
     has("AREA_NAME", "LINE_ITEM", "NEW_CLIENT")
-      ? prisma.masterNameRequest.findMany({ where: { status: "PENDING" }, include: { requester: person, decider: person }, take: 300 })
+      ? prisma.masterNameRequest.findMany({ where: { status: "PENDING", waits_for_id: null }, include: { requester: person, decider: person }, take: 300 })
       : none,
     has("RATE_CARD") ? waitingCards({}) : none,
     has("PAYMENT_NO_DETAILS", "PAYMENT_OVER_LIMIT")
@@ -127,7 +129,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
   const rows: Row[] = [
     ...changes.map((c) => fromQueue(changeRow(c), "change", kindOfChange(c.kind))),
     ...adjustments.map((a) => fromQueue(adjustmentRow(a) as unknown as ReturnType<typeof changeRow>, "adjustment", kindOfRemark(a.type))),
-    ...lines.map((i) => fromQueue(lineRemarkRow(i, money) as unknown as ReturnType<typeof changeRow>, "line_remark", kindOfRemark(i.remarks!))),
+    ...lines.map((i) => fromQueue(lineRemarkRow(i, money) as unknown as ReturnType<typeof changeRow>, "line_remark", kindOfRemark(i.redo_state === "PENDING" ? remarkOfRedo(i.redo_kind!) : i.remarks!))),
     ...names.map((n) =>
       row({ source: "name", id: n.id, kind: kindOfName(n.kind), title: n.name, order: null, client: null, requester: n.requester, created_at: n.created_at, summary: "", reason: n.note ?? "", amount: null, data: n }),
     ),
@@ -268,7 +270,11 @@ async function load(source: Source, id: number): Promise<Waiting | null> {
       return r && { kind: kindOfRemark(r.type), waiting: r.status === "Requested", parties: [r.requested_by], orderId: r.order_id };
     }
     case "line_remark": {
-      const r = await prisma.orderItem.findUnique({ where: { id }, select: { order_id: true, remarks: true, remarks_confirmed: true, remarks_set_by: true, remarks_other_text: true, adjustment_amount: true } });
+      const r = await prisma.orderItem.findUnique({ where: { id }, select: { order_id: true, remarks: true, remarks_confirmed: true, remarks_set_by: true, remarks_other_text: true, adjustment_amount: true, redo_kind: true, redo_state: true, redo_by: true, redo_reason: true } });
+      if (r?.redo_state && (r.redo_state !== "APPROVED" || !r.remarks || r.remarks_confirmed)) {
+        const type = remarkOfRedo(r.redo_kind!);
+        return { kind: kindOfRemark(type), waiting: r.redo_state === "PENDING", parties: [r.redo_by], orderId: r.order_id, remark: { type, reason: r.redo_reason, amount: null } };
+      }
       return r?.remarks ? { kind: kindOfRemark(r.remarks), waiting: !r.remarks_confirmed, parties: [r.remarks_set_by], orderId: r.order_id, remark: { type: r.remarks, reason: r.remarks_other_text, amount: r.adjustment_amount == null ? null : Number(r.adjustment_amount) } } : null;
     }
     case "name": {
@@ -333,7 +339,7 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
     case "name": {
       if (!approve) return { handler: rejectNameRequest, params, body: { reason: note } };
       // The minimum rate is the Super Admin's alone, who approves names in Master Library.
-      const { standard_rate: _minimum, rate_varies, payment_no_limit, per_piece, note: _note, ...rest } = sent;
+      const { standard_rate: _minimum, production_rate: _cost, rate_varies, payment_no_limit, per_piece, note: _note, ...rest } = sent;
       // Someone who sees no rates sets none, nor lifts the payment limit.
       return { handler: approveNameRequest, params, body: money ? { ...rest, rate_varies, payment_no_limit, per_piece } : rest };
     }

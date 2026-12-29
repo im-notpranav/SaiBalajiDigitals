@@ -47,6 +47,8 @@ import {
 import { FixThis } from "@/components/uploads/FixThis";
 import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
 import type { FullUploadFix } from "@/api/uploadFixes";
+import { REDO_LABEL, RECCE_REASON, isRecceItem, redoUnbilled } from "@/lib/redo";
+import { EMPTY_TRANSPORT, TRANSPORT_NOTE, TransportFields, transportAmount, transportOf, useFarLocations, type TransportText } from "./Transport";
 import { parseOrderSheet, type ParsedStore, type SheetParseResult } from "@/lib/order-sheet";
 
 interface Line {
@@ -78,7 +80,20 @@ interface Line {
    * ("Update rate card": live for an admin, sent to the admin for a CSM). Default: this order only.
    */
   updateCard?: boolean;
+  /** A line made again (reprint or warranty): shown, and changed only through its own request. */
+  redo?: string;
+  /** Such a line that is not edited here: waiting, rejected or warranty work. */
+  fixed?: boolean;
+  /** Such a line waiting or rejected: in no total. */
+  unbilled?: boolean;
 }
+
+/** A recce line item makes its line a Recce order by itself (owner, 2026-12-29); another item takes that off. */
+const recceRemark = (l: Pick<Line, "remarks" | "remarks_other_text" | "originalId">, media: string): Partial<Line> => {
+  if (l.originalId) return {};
+  if (isRecceItem(media)) return l.remarks ? {} : { remarks: "Recce", remarks_other_text: RECCE_REASON };
+  return l.remarks === "Recce" && l.remarks_other_text === RECCE_REASON ? { remarks: null, remarks_other_text: null } : {};
+};
 
 /**
  * Keep only digits and a single decimal point, capped at two decimal places
@@ -149,7 +164,13 @@ const toLine = (item: any): Line => ({
   lessMode: "discount",
   confirmed: !!item.remarks_confirmed,
   original_amount: item.original_amount ?? null,
+  ...(item.redo_state && { redo: `${REDO_LABEL[item.redo_kind as keyof typeof REDO_LABEL]}${item.redo_state === "PENDING" ? ", waiting" : item.redo_state === "REJECTED" ? ", wasted" : ""}`, unbilled: redoUnbilled(item), fixed: redoUnbilled(item) || item.redo_kind === "WARRANTY" }),
 });
+/** A row of a sheet, which names no remark. */
+const toNewLine = (item: any): Line => {
+  const line = toLine(item);
+  return { ...line, ...recceRemark(line, line.media) };
+};
 
 /**
  * What makes a store distinct within an order: its name AND its location. A chain has
@@ -170,7 +191,7 @@ const toStoreBlock = (s: ParsedStore): StoreBlock => ({
   po_number: s.po_number,
   no_printing: false,
   // A store whose rows all failed validation still gets an editable block.
-  lines: s.items.length > 0 ? s.items.map(toLine) : [blankLine()],
+  lines: s.items.length > 0 ? s.items.map(toNewLine) : [blankLine()],
 });
 
 /** Existing order -> store blocks. Falls back to the flat item list for older payloads. */
@@ -184,7 +205,8 @@ function storeBlocksOf(order?: Order): StoreBlock[] {
       location: s.location,
       po_number: s.po_number ?? "",
       no_printing: !!s.no_printing,
-      lines: (s.items ?? []).map(toLine),
+      // Transportation has its own place at the end of the form.
+      lines: (s.items ?? []).filter((i) => !i.is_transport).map(toLine),
     }));
   }
   return [{
@@ -311,6 +333,21 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     setFocusLineId(null);
   }, [focusLineId, stores]);
 
+  /**
+   * Transportation (owner, 2026-12-29): one line for the whole order once a store is Out of Base
+   * City. A saved order without it is asked only when a store is added or moved.
+   */
+  const savedTrip: any = useMemo(() => (defaultValues?.items ?? []).find((i: any) => i.is_transport), [defaultValues]);
+  const [trip, setTrip] = useState<TransportText>(() => (savedTrip ? { km: String(savedTrip.transport_km ?? savedTrip.qty), rate: String(savedTrip.rate) } : EMPTY_TRANSPORT));
+  const { data: farData } = useFarLocations(stores.map((s) => s.location), !lineItemsLocked && !(defaultValues as any)?.is_lump_sum);
+  const far = useMemo(() => new Set((farData?.locations ?? []).map((l) => l.trim().toLowerCase())), [farData]);
+  const isFar = (s: StoreBlock) => far.has(s.location.trim().toLowerCase());
+  const storesMoved = !defaultValues || stores.some((s) => !s.originalId || s.location !== (defaultValues.stores ?? []).find((p) => p.id === s.originalId)?.location);
+  const needsTrip = stores.some(isFar) && storesMoved;
+  const showTrip = !!savedTrip || needsTrip;
+  const tripAmount = showTrip ? transportAmount(trip) : 0;
+  const tripChanged = !!savedTrip && (numOf(trip.km) !== Number(savedTrip.qty) || numOf(trip.rate) !== Number(savedTrip.rate));
+
   // Request mode: what saves at once and what goes to the admin, worked out as the CSM types.
   const savedItems = useMemo(() => new Map<number, any>((defaultValues?.items ?? []).map((i: any) => [i.id, i])), [defaultValues]);
   const savedStores = useMemo(() => new Map<number, any>((defaultValues?.stores ?? []).map((s: any) => [s.id, s])), [defaultValues]);
@@ -337,10 +374,12 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
         }
       }
     }
+    if (savedTrip) kept.add(savedTrip.id);
+    if (tripChanged) changedLines++;
     const removedLines = [...savedItems.keys()].filter((id) => !kept.has(id)).length;
     const clientChanged = !!defaultValues && clientName !== defaultValues.client_name;
     return { newLines, newStores, changedLines, removedLines, storeEdits, clientChanged, needsApproval: changedLines + removedLines + storeEdits + (clientChanged ? 1 : 0) };
-  }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues]);
+  }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues, savedTrip, tripChanged]);
 
   const isAdmin = userRole === "ADMIN";
   const rules = useLineRules(userRole === "CSM" || isAdmin);
@@ -350,7 +389,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     const saved = l.originalId ? savedItems.get(l.originalId) : undefined;
     return saved && saved.media === l.media ? !!saved.per_piece : rules.perPiece(l.media);
   };
-  const getLineTotal = (l: Line) => (isPiece(l) ? 1 : getSft(l)) * l.qty * numOf(l.rate);
+  const getLineTotal = (l: Line) => l.unbilled ? 0 : (isPiece(l) ? 1 : getSft(l)) * l.qty * numOf(l.rate);
   const isLossLine = (l: Line) => isLossRemark(l.remarks);
   /** The Extra / Less figure in rupees, whichever way the Less Amount was typed. */
   const getAdjustment = (l: Line) => {
@@ -367,13 +406,13 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   const storeTotal = (s: StoreBlock) => s.lines.reduce((sum, l) => sum + getLineTotal(l), 0);
 
   const allLines = useMemo(() => stores.flatMap((s) => s.lines), [stores]);
-  const total = useMemo(() => allLines.reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules]);
+  const total = useMemo(() => tripAmount + allLines.reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules, tripAmount]);
   const totalSft = useMemo(() => allLines.reduce((s, l) => s + (getSft(l) * l.qty), 0), [allLines]);
   const lossTotal = useMemo(() => allLines.filter(isLossLine).reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules]);
   const lossCount = useMemo(() => allLines.filter(isLossLine).length, [allLines]);
   // An admin's remarks are applied on save; an employee's are proposals that keep billing at
   // the plain amount until confirmed.
-  const billable = useMemo(() => allLines.reduce((s, l) => s + getLineBillable(l), 0), [allLines, isAdmin, rules]);
+  const billable = useMemo(() => tripAmount + allLines.reduce((s, l) => s + getLineBillable(l), 0), [allLines, isAdmin, rules, tripAmount]);
   const adjustmentNet = useMemo(
     () => allLines.filter((l) => !isLossLine(l)).reduce((s, l) => s + getLineBillable(l) - getLineTotal(l), 0),
     [allLines, isAdmin, rules],
@@ -417,7 +456,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           }
           const existing = next[at]!;
           const kept = existing.lines.filter(lineHasContent);
-          const merged = [...kept, ...parsed.items.map(toLine)];
+          const merged = [...kept, ...parsed.items.map(toNewLine)];
           next[at] = { ...existing, lines: merged.length > 0 ? merged : [blankLine()] };
         }
         return next;
@@ -533,6 +572,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
       const fresh = result.stores
         .map((s) => ({ ...s, items: s.items.filter((i) => !takenRows.current.has(i.row)) }))
         .filter((s) => s.items.length > 0);
+      if (result.transport && !savedTrip && !trip.km && !trip.rate) setTrip(result.transport);
       const totalItems = fresh.reduce((n, st) => n + st.items.length, 0);
       if (totalItems === 0) return;
       for (const s of fresh) for (const i of s.items) takenRows.current.add(i.row);
@@ -607,7 +647,13 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
       }
     }
 
+    const newTrip = !savedTrip && needsTrip ? transportOf(trip) : null;
+    if (needsTrip && !transportOf(trip)) throw new Error("One or more stores are Out of Base City. Enter the transportation kilometres and rate at the end of the form.");
+    if (savedTrip && !transportOf(trip)) throw new Error("Enter the transportation kilometres and rate.");
+    const tripStore = savedTrip && (stores.find((s) => s.originalId === savedTrip.order_store_id) ?? stores.find((s) => s.originalId));
+
     const payload: CreateOrderInput = {
+      ...(newTrip && { transport: newTrip }),
       client_name: clientName,
       date: defaultValues?.created_at ? new Date(defaultValues.created_at).toISOString().split("T")[0] : new Date().toISOString().split("T")[0],
       po_number: poNumber || undefined,
@@ -619,7 +665,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
         po_number: s.po_number || undefined,
         // A saved store changes this on the order page, not here.
         no_printing: s.originalId ? undefined : s.no_printing,
-        items: s.lines.map((l) => ({
+        items: [...s.lines.map((l) => ({
           id: l.originalId,
           media: l.media,
           po_number: linePo ? l.po_number.trim() || null : undefined,
@@ -631,6 +677,22 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           remarks_other_text: l.remarks ? (l.remarks_other_text ?? "").trim() || null : null,
           adjustment_amount: isAmountRemark(l.remarks) ? Number(getAdjustment(l).toFixed(2)) : null,
         })),
+        ...(s === tripStore
+          ? [{
+              id: savedTrip.id,
+              media: savedTrip.media,
+              width_inches: Number(savedTrip.width_inches),
+              height_inches: Number(savedTrip.height_inches),
+              qty: numOf(trip.km),
+              rate: numOf(trip.rate),
+              // An admin's change to a saved line is a revision, with its reason.
+              remarks: isAdmin && tripChanged && !savedTrip.remarks ? ("Revised" as const) : (savedTrip.remarks ?? null),
+              remarks_other_text: isAdmin && tripChanged && !savedTrip.remarks ? "Transportation kilometres or rate changed" : (savedTrip.remarks_other_text ?? null),
+              adjustment_amount: savedTrip.adjustment_amount ?? null,
+              is_transport: true,
+              transport_km: numOf(trip.km),
+            }]
+          : [])],
       })),
       // New lines the user chose to put on the rate card (their rate differs from it).
       rate_card_updates: [
@@ -742,7 +804,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           fix={sheetFix}
           problems={sheetErrors.errors}
           headerRow={sheetErrors.headerRow}
-          hide={["s.no", "date", "order no", "total sft", "amount", "remark", "reason"]}
+          hide={["transport km", "transport rate", "s.no", "date", "order no", "total sft", "amount", "remark", "reason"]}
           onCheck={() => void readSheet(null)}
           checking={isSubmitting}
           blocks={`The other rows are on the form. This order cannot be ${defaultValues ? "saved" : "submitted"} until ${wrongRows === 1 ? "this row is" : "these rows are"} right.`}
@@ -818,9 +880,9 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
 
           <div className="space-y-2">
             {store.lines.map((line, idx) => {
-              const isReadOnlyItem = lineItemsLocked || (userRole === "CSM" && !!line.originalId && !requestMode);
+              const isReadOnlyItem = lineItemsLocked || !!line.fixed || (userRole === "CSM" && !!line.originalId && !requestMode);
               // Line remarks are asked for from Change Request on the order page, not here.
-              const showLoss = !requestMode && (!line.originalId || isAdmin);
+              const showLoss = !requestMode && !line.fixed && (!line.originalId || isAdmin);
               // Revised corrects a saved line, and only an admin does that. Extra / Less
               // belong to the whole order now; a line keeps one only if it already had it.
               const amountRemarks = ADJUSTMENT_REMARK_TYPES.filter(
@@ -857,16 +919,23 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           id={`media-${line.id}`}
                           value={line.media}
                           onChange={(val) => {
+                            if (farData && val.trim().toLowerCase() === farData.transport.trim().toLowerCase()) {
+                              return void toast.info("Transportation is not a line item", { description: "The form asks for it at the end when a store is Out of Base City." });
+                            }
                             // Take the card rate when the box is empty or still holds the old item's card rate.
                             const before = cardFor(line.media);
                             const card = cardFor(val);
                             const fill = card != null && (!line.rate || (before != null && numOf(line.rate) === before));
-                            update(store.id, line.id, fill ? { media: val, rate: String(card) } : { media: val });
+                            update(store.id, line.id, { media: val, ...(fill && { rate: String(card) }), ...recceRemark(line, val) });
                           }}
                           className="h-9"
                           disabled={isReadOnlyItem}
                         />
                       </div>
+                      {line.redo && <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">{line.redo}</span>}
+                      {requestMode && !line.originalId && line.remarks === "Recce" && (
+                        <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300" title="Not billed once the admin approves">Recce order</span>
+                      )}
                       {lineState && (
                         <span
                           title={lineState === "new" ? "Saves at once" : "Goes to the admin for approval"}
@@ -1099,6 +1168,16 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           )}
         </motion.section>
         ))}
+
+        {showTrip && (
+          <section className="surface-panel p-3 sm:p-4" aria-label="Transportation">
+            <h2 className={`mb-3 ${sectionTitle}`}>Transportation</h2>
+            <TransportFields value={trip} onChange={setTrip} disabled={lineItemsLocked || (!!savedTrip && userRole === "CSM" && !requestMode)} />
+            <p className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
+              {farData && !stores.some(isFar) ? "No store is Out of Base City now. Save, then remove the transportation on the order page if it is not wanted." : TRANSPORT_NOTE}
+            </p>
+          </section>
+        )}
 
         {!lineItemsLocked && (
           <Button

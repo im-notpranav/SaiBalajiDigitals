@@ -1,3 +1,4 @@
+import { redoSelect } from "../utils/redo";
 import { clientsByShortName } from "../utils/client-short-names";
 import { Request, Response } from "express";
 import { createHash } from "node:crypto";
@@ -135,7 +136,7 @@ const requestInclude = {
 type RequestRow = Prisma.PaymentRequestGetPayload<{ include: typeof requestInclude }>;
 
 const eligibilityInclude = {
-  items: { select: { production_completed: true, order_store_id: true, machine_id: true, machine: { select: { no_production: true } }, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
+  items: { select: { ...redoSelect, production_completed: true, order_store_id: true, machine_id: true, machine: { select: { no_production: true } }, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
   stores: { select: { id: true, no_printing: true, invoice_id: true } },
   invoices: { select: { id: true } },
 } satisfies Prisma.OrderInclude;

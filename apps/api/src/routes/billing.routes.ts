@@ -2,8 +2,11 @@ import { financeDecision } from "../controllers/finance-controls.controller";
 import { Router } from "express";
 import { approveCloseRequest, getBills, getOverdueBills, getToBill, listCloseRequests, rejectCloseRequest } from "../controllers/billing.controller";
 import { BILL_FILE_MAX, cancelBillRequest, getBillFile, listBillRequests, listPaymentOrders, makeRequestedBill, remindCsms, requestBill, uploadBillFile } from "../controllers/accounts.controller";
+import { addPaper, getPaper, listOrderPapers, removePaper } from "../controllers/bill-papers.controller";
+import { approveClaim, cancelClaim, createClaim, editClaim, getClaimPhoto, listClaims, listOrderClaims, rejectClaim } from "../controllers/payment-claims.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
+import { PAPER_MAX, PAPER_MAX_LABEL } from "../utils/bill-files";
 
 /** Accounts after the bills: overdue bills (D15) and close-short requests (D14). */
 const router = Router();
@@ -25,6 +28,20 @@ router.get("/requests/:id/file", authorize("ACCOUNTS", "ADMIN", "CSM"), getBillF
 router.post("/requests/:id/file", authorize("ACCOUNTS", "ADMIN"), rawUpload(BILL_FILE_MAX, "5 MB"), uploadBillFile);
 router.post("/requests/:id/bill", authorize("ACCOUNTS", "ADMIN"), makeRequestedBill);
 router.post("/requests/:id/cancel", authorize("ACCOUNTS", "ADMIN", "CSM"), cancelBillRequest);
+// The papers a CSM sends with a request (2026-12-29); the controller checks the order is theirs.
+router.get("/orders/:id/papers", authorize("ACCOUNTS", "ADMIN", "CSM"), listOrderPapers);
+router.get("/requests/:id/papers/:paperId", authorize("ACCOUNTS", "ADMIN", "CSM"), getPaper);
+router.post("/requests/:id/papers", authorize("CSM", "ADMIN"), rawUpload(PAPER_MAX, PAPER_MAX_LABEL), addPaper);
+router.delete("/requests/:id/papers/:paperId", authorize("CSM", "ADMIN"), removePaper);
+// Money a CSM says the client paid (2026-12-29); Accounts or an Admin decides.
+router.get("/claims", authorize("ACCOUNTS", "ADMIN"), listClaims);
+router.get("/orders/:id/claims", authorize("ACCOUNTS", "ADMIN", "CSM"), listOrderClaims);
+router.get("/claims/:id/photo", authorize("ACCOUNTS", "ADMIN", "CSM"), getClaimPhoto);
+router.post("/claims", authorize("CSM"), createClaim);
+router.put("/claims/:id", authorize("CSM"), editClaim);
+router.post("/claims/:id/cancel", authorize("CSM"), cancelClaim);
+router.post("/claims/:id/approve", authorize("ACCOUNTS", "ADMIN"), approveClaim);
+router.post("/claims/:id/reject", authorize("ACCOUNTS", "ADMIN"), rejectClaim);
 router.get("/close-requests", authorize("ACCOUNTS", "ADMIN"), listCloseRequests);
 router.post("/close-requests/:id/approve", authorize("ADMIN"), approveCloseRequest);
 router.post("/close-requests/:id/reject", authorize("ADMIN"), rejectCloseRequest);

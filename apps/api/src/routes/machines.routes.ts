@@ -6,6 +6,7 @@ import {
   machineBoard,
   machineSetup,
   myMachineQueue,
+  myQueue,
   rejectLine,
   setMediaMachine,
   setOperatorMachine,
@@ -29,6 +30,7 @@ machinesRouter.put("/operators/:id", authorize("ADMIN", "PRODUCTION_MANAGER"), s
 /** /api/production: the machine queue for operators and the board for the Production Manager. */
 export const productionRouter = Router();
 productionRouter.use(authenticate);
+productionRouter.get("/my-queue", authorize("PRODUCTION"), myQueue);
 productionRouter.get("/machine-queue", authorize("PRODUCTION"), myMachineQueue);
 productionRouter.post("/lines/start-many", authorize("PRODUCTION"), startLines);
 productionRouter.post("/lines/complete-many", authorize("PRODUCTION"), completeMyLines);

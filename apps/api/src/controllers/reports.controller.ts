@@ -1,3 +1,4 @@
+import { PRINTABLE } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
 import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
@@ -6,6 +7,7 @@ import type { Role } from "@prisma/client";
 import { payeeName } from "../utils/payment-payees";
 import { shortNames } from "../utils/client-short-names";
 import { prisma } from "../utils/prisma";
+import { empCode } from "../utils/emp-code";
 import { fyRangeQuery } from "../utils/fy";
 import { serializeDecimals } from "../utils/serialize";
 import {
@@ -755,13 +757,13 @@ async function productionReport(r: ReportRange): Promise<Built> {
       },
     }),
     prisma.orderItem.findMany({
-      where: { is_flagged: true, production_completed: false, order: { status: { in: OPEN_STATUSES } } },
+      where: { AND: [PRINTABLE], is_flagged: true, production_completed: false, order: { status: { in: OPEN_STATUSES } } },
       include: { order: { select: { id: true, order_no: true, client_name: true } }, flagger: { select: { name: true } } },
       orderBy: { flagged_at: "asc" },
     }),
     prisma.orderItem.findMany({
       // Not on a machine. Lines on a direct-install store (no printing) never go to one.
-      where: { production_completed: false, assignments: { none: {} }, OR: [{ machine_id: null }, { returned_at: { not: null } }], orderStore: { no_printing: false }, order: { status: "Active" } },
+      where: { AND: [PRINTABLE], production_completed: false, assignments: { none: {} }, OR: [{ machine_id: null }, { returned_at: { not: null } }], orderStore: { no_printing: false }, order: { status: "Active" } },
       select: {
         total_sft: true,
         order: { select: { id: true, order_no: true, client_name: true, created_at: true, creator_name: true } },
@@ -925,7 +927,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
     }),
     prisma.user.findMany({
       where: { role: { in: FIELD_ROLES }, deleted_at: null },
-      select: { id: true, name: true, role: true, is_active: true, emp_code: true },
+      select: { id: true, name: true, role: true, is_active: true, username: true },
       orderBy: { name: "asc" },
     }),
     prisma.leaveRecord.findMany({
@@ -1011,7 +1013,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
       user_id: u.id,
       name: u.name,
       role: u.role,
-      emp_code: u.emp_code,
+      emp_code: empCode(u.username),
       active: u.is_active,
       jobs: slots.length,
       job_days: jobDays,
@@ -1118,7 +1120,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
       rows: data.staff.map((s) => ({
         Name: s.name,
         Role: s.role,
-        "Emp code": s.emp_code ?? "",
+        "Emp code": s.emp_code,
         Active: s.active ? "Yes" : "No",
         Jobs: s.jobs,
         "Days on jobs": s.job_days,
@@ -1395,7 +1397,7 @@ async function mastersReport(r: ReportRange): Promise<Built> {
     prisma.orderItem.groupBy({ by: ["media"], _count: { _all: true }, _sum: { total_sft: true } }),
     prisma.orderStore.groupBy({ by: ["location"], _count: { _all: true } }),
     prisma.masterNameRequest.findMany({
-      where: { status: "PENDING" },
+      where: { status: "PENDING", waits_for_id: null },
       include: { requester: { select: { name: true } } },
       orderBy: { created_at: "asc" },
     }),

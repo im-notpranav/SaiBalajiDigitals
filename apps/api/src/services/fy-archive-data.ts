@@ -229,6 +229,9 @@ export interface StoredFile {
   storage_key: string | null;
 }
 
+/** Columns naming a file in the cloud store; a client payment's photo is under `photo_key`. */
+const KEY_COLUMNS = ["storage_key", "photo_key"];
+
 export async function storedFiles(tx: Tx, year: YearRows): Promise<StoredFile[]> {
   const out: StoredFile[] = [];
   for (const { table } of year.tables) {
@@ -236,8 +239,8 @@ export async function storedFiles(tx: Tx, year: YearRows): Promise<StoredFile[]>
     const from = `FROM ${q(table)} t JOIN ${goes(table)} g ON ${same("g", pk, "t", pk)}`;
     const key = `jsonb_build_object(${pk.map((c) => `${lit(c)}, t.${q(c)}`).join(", ")}) AS key`;
     const sort = `ORDER BY ${pk.map((c) => `t.${q(c)}`).join(", ")}`;
-    if (year.cat.columns.get(table)!.includes("storage_key")) {
-      const rows = await tx.$queryRawUnsafe<{ key: Record<string, unknown>; k: string }[]>(`SELECT ${key}, t.storage_key AS k ${from} WHERE t.storage_key IS NOT NULL ${sort}`);
+    for (const col of KEY_COLUMNS.filter((c) => year.cat.columns.get(table)!.includes(c))) {
+      const rows = await tx.$queryRawUnsafe<{ key: Record<string, unknown>; k: string }[]>(`SELECT ${key}, t.${q(col)} AS k ${from} WHERE t.${q(col)} IS NOT NULL ${sort}`);
       for (const r of rows) out.push({ table, key: r.key, column: null, storage_key: r.k });
     }
     for (const column of year.cat.bytes.get(table) ?? []) {
@@ -266,9 +269,10 @@ export async function keysInUse(db: Tx, keys: string[]): Promise<Set<string>> {
   const cat = await readCatalog(db);
   const used = new Set<string>();
   for (const [table, cols] of cat.columns) {
-    if (!cols.includes("storage_key")) continue;
-    const rows = await db.$queryRawUnsafe<{ k: string }[]>(`SELECT t.storage_key AS k FROM ${q(table)} t WHERE t.storage_key = ANY($1::text[])`, keys);
-    for (const r of rows) used.add(r.k);
+    for (const col of KEY_COLUMNS.filter((c) => cols.includes(c))) {
+      const rows = await db.$queryRawUnsafe<{ k: string }[]>(`SELECT t.${q(col)} AS k FROM ${q(table)} t WHERE t.${q(col)} = ANY($1::text[])`, keys);
+      for (const r of rows) used.add(r.k);
+    }
   }
   return used;
 }

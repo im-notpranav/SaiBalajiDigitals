@@ -1,4 +1,3 @@
-import { askConfirm } from "@/lib/title-case";
 import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +6,8 @@ import { OrderDetail } from "@/components/orders/OrderDetail";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
 import { OrderExpensesPanel } from "@/components/orders/OrderExpenses";
-import { fetchOrder, forceCloseOrder, closeOrder } from "@/api/orders";
+import { ForceCloseDialog } from "@/components/orders/ForceCloseDialog";
+import { fetchOrder, closeOrder } from "@/api/orders";
 import { Loader2, AlertOctagon, Lock, Pencil, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useState } from "react";
@@ -35,15 +35,7 @@ function OrderDetailAdmin() {
   const canSubmitClose = closeRemarkReady(closeRemark);
   const closeBody = () => ({ remarks: closeRemark.remarks, remarks_other_text: closeRemark.text.trim() });
 
-  const forceCloseMutation = useMutation({
-    mutationFn: () => forceCloseOrder(Number(id), closeBody()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["order", id] });
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      toast.success("Order force closed");
-    },
-    onError: (err: any) => toast.error("Failed to force close", { description: friendlyError(err) }),
-  });
+  const [forcing, setForcing] = useState(false);
 
   const closeMutation = useMutation({
     mutationFn: () => closeOrder(Number(id), closeBody()),
@@ -63,9 +55,12 @@ function OrderDetailAdmin() {
     return <div className="p-8 text-destructive">Failed to load order.</div>;
   }
 
-  const actions = !isReadOnlyRole(user?.role) && data.order.status !== "Completed" && (
+  const canClose = data.order.status === "Pending";
+  /** Writes money off, so it is the Super Admin's alone (owner, 2026-12-29). */
+  const canForce = user?.role === "ADMIN" && !!user.is_super_admin && !["Completed", "PaymentReceived"].includes(data.order.status);
+  const actions = !isReadOnlyRole(user?.role) && (canClose || canForce) && (
     <div className="space-y-4 mt-6">
-      <div className="surface-panel p-4 border-warning/20 bg-warning/5">
+      {canClose && <div className="surface-panel p-4 border-warning/20 bg-warning/5">
         <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
           <Lock className="w-4 h-4 text-warning" /> Close Order
         </h3>
@@ -74,39 +69,28 @@ function OrderDetailAdmin() {
           <CloseRemarkFields value={closeRemark} onChange={setCloseRemark} idPrefix="detail-close" />
         </div>
 
-        {data.order.status === "Pending" && (
-          <Button 
-            onClick={() => closeMutation.mutate()}
-            disabled={!canSubmitClose || closeMutation.isPending}
-            className="mb-4"
-          >
-            {closeMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Close Order
-          </Button>
-        )}
-      </div>
+        <Button
+          onClick={() => closeMutation.mutate()}
+          disabled={!canSubmitClose || closeMutation.isPending}
+          className="mb-4"
+        >
+          {closeMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          Close Order
+        </Button>
+      </div>}
 
-      <div className="surface-panel p-4 border-destructive/20 bg-destructive/5">
+      {canForce && <div className="surface-panel p-4 border-destructive/20 bg-destructive/5">
         <h3 className="text-sm font-semibold text-destructive mb-2 flex items-center gap-2">
           <AlertOctagon className="w-4 h-4" /> Danger Zone
         </h3>
         <p className="text-xs text-muted-foreground mb-4">
-          Force closing an order bypasses all standard workflow checks and transitions it immediately to Completed.
-          It uses the same remark written above, which is required.
+          Force closing skips every check on the order, closes it at once and writes off what is not received.
         </p>
-        <Button 
-          variant="destructive" 
-          onClick={() => {
-            if (askConfirm("Are you sure you want to force close this order? This action cannot be fully undone.")) {
-              forceCloseMutation.mutate();
-            }
-          }}
-          disabled={!canSubmitClose || forceCloseMutation.isPending}
-        >
-          {forceCloseMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        <Button variant="destructive" onClick={() => setForcing(true)}>
           Force Close Order
         </Button>
-      </div>
+        <ForceCloseDialog order={forcing ? data.order : null} onClose={() => setForcing(false)} />
+      </div>}
     </div>
   );
 

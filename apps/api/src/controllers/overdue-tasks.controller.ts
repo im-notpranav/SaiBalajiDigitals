@@ -1,3 +1,4 @@
+import { isPrintable, storeLines } from "../utils/redo";
 import { sizeText } from "../utils/line-money";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
@@ -45,7 +46,7 @@ export const listOverdueTasks = async (_req: Request, res: Response) => {
       after_days: OVERDUE_AFTER_DAYS,
       orders: orders.map((o) => {
         const storeOf = new Map(o.stores.map((s) => [s.id, s]));
-        const toMake = o.items.filter((i) => !i.production_completed && !i.installed_at && !outside.has(i.id) && !storeOf.get(i.order_store_id)?.no_printing);
+        const toMake = o.items.filter((i) => isPrintable(i) && !i.production_completed && !i.installed_at && !outside.has(i.id) && !storeOf.get(i.order_store_id)?.no_printing);
         const active = o.status === "Active";
         return {
           id: o.id,
@@ -59,7 +60,7 @@ export const listOverdueTasks = async (_req: Request, res: Response) => {
           locations: [...new Set(o.stores.map((s) => s.location))].join(", "),
           stores_total: o.stores.length,
           stores_open: active ? o.stores.filter((s) => !s.installed_at).map((s) => ({ id: s.id, s_no: s.s_no, store_name: s.store_name, location: s.location })) : [],
-          lines_total: o.items.length,
+          lines_total: storeLines(o.items).length,
           lines_to_make: active ? toMake.length : 0,
           lines_flagged: active ? toMake.filter((i) => i.is_flagged).length : 0,
           lines_no_machine: active

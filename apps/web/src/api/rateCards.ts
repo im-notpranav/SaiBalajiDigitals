@@ -36,7 +36,7 @@ export interface RateImportResult {
   unchanged: number;
   /** Per client: its rates, and how many of them update one the card already has. */
   clients: { client: string; rows: number; replaces: number; waits: number }[];
-  /** Rates the admin has to approve: below the standard rate, or with none set. */
+  /** Rates the admin has to approve: those below the standard rate. */
   wait_count: number;
   /** Clients whose card waits as a draft for a name to be approved. */
   held: { client: string; rows: number; missing: { kind: "CLIENT" | "MEDIA"; name: string }[] }[];
@@ -96,6 +96,9 @@ export const rejectRateBatch = (batch: string, note: string) =>
 /** The minimum rate per line item (its figure for the Super Admin only), and the items charged job by job. */
 export const fetchRateStandards = () =>
   apiFetch<{ items: { media: string; standard: number | null; has_standard: boolean; varies: boolean; per_piece?: boolean }[] }>(`${BASE}/standards`);
+
+/** The pick-list for a client's new rate: what it bought before, what all orders use most, then the rest A to Z. */
+export const fetchRateLineItems = (client: string) => apiFetch<{ bought: string[]; most: string[]; rest: string[] }>(`${BASE}/line-items`, { params: { client } });
 
 /** How each line item is charged: by the piece or the square foot. */
 export function useLineRules(enabled = true) {

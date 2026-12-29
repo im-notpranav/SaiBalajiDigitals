@@ -53,6 +53,11 @@ export const WA_TEMPLATES = {
     body: "Hi {{1}}, update on order {{2}} for {{3}}: {{4}}. Open the Sai Balaji app for more.",
     vars: ["Order number", "Client", "Update"],
   },
+  LEAVE_UPDATE: {
+    template: "sbd_leave_update",
+    body: "Hi {{1}}, {{2}} {{3}} for {{4}}. Open Leave in the Sai Balaji app to see it.",
+    vars: ["Person", "What they did", "Dates"],
+  },
 } as const satisfies Record<string, { template: string; body: string; vars: readonly string[] }>;
 
 export type WaEvent = keyof typeof WA_TEMPLATES;
@@ -65,7 +70,7 @@ export type WaEvent = keyof typeof WA_TEMPLATES;
 export const WA_BUTTON_TEXT = "Open in app";
 
 /** A believable button value per event, for the template's sample in AskEva. */
-export const sampleLink = (event: WaEvent) => (event.startsWith("JOB_") ? "job/12/30" : event.startsWith("PAYMENT_") ? "pr/28" : "order/30");
+export const sampleLink = (event: WaEvent) => (event.startsWith("JOB_") ? "job/12/30" : event.startsWith("PAYMENT_") ? "pr/28" : event.startsWith("LEAVE_") ? "leave/14" : "order/30");
 
 /** Longest a single variable may be; the whole body must stay under WhatsApp's 1024. */
 const MAX_PARAM = 160;

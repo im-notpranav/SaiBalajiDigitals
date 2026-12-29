@@ -19,6 +19,7 @@ import {
   Sparkles,
   TestTube2,
   Undo2,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -46,6 +47,7 @@ type Choice =
   | "LessAmount"
   | "UnderWarranty"
   | "Reprint"
+  | "UrgentReprint"
   | "Sample"
   | "FreeOfCost"
   | "Recce"
@@ -58,8 +60,9 @@ const CHOICES: { key: Choice; label: string; hint: string; icon: typeof Plus; gr
   { key: "edit", label: "Change a saved line", hint: "Rate, size, qty, line item, or remove it. Also client, store, location", icon: FilePenLine, group: "order" },
   { key: "ExtraAmount", label: "Extra Amount", hint: "Charge more on the whole order", icon: Plus, group: "money" },
   { key: "LessAmount", label: "Less Amount", hint: "Charge less on the whole order", icon: Minus, group: "money" },
-  { key: "UnderWarranty", label: "Under Warranty", hint: "A line is not billed", icon: ShieldCheck, group: "line" },
-  { key: "Reprint", label: "Reprint", hint: "A line is redone, not billed", icon: Printer, group: "line" },
+  { key: "UnderWarranty", label: "Under Warranty", hint: "A line is made and fitted again, free", icon: ShieldCheck, group: "line" },
+  { key: "Reprint", label: "Reprint", hint: "A line is printed again once approved", icon: Printer, group: "line" },
+  { key: "UrgentReprint", label: "Urgent Reprint", hint: "Printed first, before the approval", icon: Zap, group: "line" },
   { key: "Sample", label: "Sample", hint: "A line is a free sample", icon: TestTube2, group: "line" },
   { key: "FreeOfCost", label: "Free of Cost", hint: "A line is given free", icon: Gift, group: "line" },
   { key: "Recce", label: "Recce order", hint: "A survey visit, not billed", icon: ScanSearch, group: "line" },
@@ -81,25 +84,25 @@ const GROUPS: { key: Group; title: string }[] = [
  * lines need no approval, so they are not here: the order page and the edit form add them.
  * On the edit form itself, onEditHere replaces the link back to the form.
  */
-export function RequestChangeButton({ order, onEditHere }: { order: any; onEditHere?: () => void }) {
+export function RequestChangeButton({ order, onEditHere, only }: { order: any; onEditHere?: () => void; /** Just this one request, e.g. warranty work on a closed order. */ only?: "UnderWarranty" }) {
   const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState<Choice | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(only ?? null);
   const close = () => {
     setOpen(false);
-    setTimeout(() => setChoice(null), 200);
+    setTimeout(() => setChoice(only ?? null), 200);
   };
   const picked = CHOICES.find((c) => c.key === choice);
 
   return (
     <>
       <Button onClick={() => setOpen(true)} className="gap-2">
-        <Sparkles className="h-4 w-4" aria-hidden /> Change Request
+        {only ? <ShieldCheck className="h-4 w-4" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />} {only ? "Warranty Work" : "Change Request"}
       </Button>
       <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
         <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              {choice && (
+              {choice && !only && (
                 <button type="button" onClick={() => setChoice(null)} className="rounded p-1 hover:bg-muted" aria-label="Back to the list">
                   <ArrowLeft className="h-4 w-4" />
                 </button>
@@ -319,23 +322,32 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
   );
 }
 
-function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Reprint" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
+function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Reprint" | "UrgentReprint" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
+  const urgent = type === "UrgentReprint";
+  const reprint = urgent || type === "Reprint";
+  const again = reprint || type === "UnderWarranty";
   const lines = useMemo(() => {
     const stores: any[] = order.stores ?? [];
     return (order.items ?? [])
-      .filter((i: any) => !i.remarks)
+      // One request on a line at a time. Warranty work is redone only as warranty work.
+      .filter((i: any) => !i.remarks && !i.is_transport && i.redo_state !== "PENDING" && i.redo_state !== "REJECTED" && !(order.items ?? []).some((r: any) => r.redo_of_id === i.id && r.redo_state === "PENDING"))
       .map((i: any) => {
         const s = stores.find((x) => x.id === i.order_store_id);
         const where = s ? `S${String(s.s_no).padStart(2, "0")} · ` : "";
         return { id: i.id as number, label: `${where}${i.s_no}. ${i.media} ${Number(i.width_inches) ? `${i.width_inches}×${i.height_inches} ` : ""}×${i.qty} — ${inr(Number(i.amount) || 0)}` };
       });
   }, [order]);
+  const effect = again
+    ? type === "UnderWarranty"
+      ? "A new line is made at once and waits for approval. It is printed and fitted free, and this order's bill does not change."
+      : `A new line is made at once. ${urgent ? "It is printed now, before the approval." : "It is printed once approved."} The order value stays the same.`
+    : "Once approved, this line is not billed.";
   const [itemId, setItemId] = useState(String(lines[0]?.id ?? ""));
   const [reason, setReason] = useState("");
   const label = CHOICES.find((c) => c.key === type)!.label;
   const done = useDone(order.id, onDone, `${label} sent for approval`);
   const send = useMutation({
-    mutationFn: () => requestLineRemark(order.id, Number(itemId), { type, reason: reason.trim() }),
+    mutationFn: () => requestLineRemark(order.id, Number(itemId), { type: type === "UrgentReprint" ? "Reprint" : type, ...(urgent && { urgent }), reason: reason.trim() }),
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -363,7 +375,7 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">Once approved, this line is not billed.</p>
+        <p className="text-xs text-muted-foreground">{effect}</p>
       </div>
       <ReasonBox value={reason} onChange={setReason} />
       <SendButton pending={send.isPending} />

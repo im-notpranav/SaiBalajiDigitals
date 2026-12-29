@@ -13,6 +13,8 @@ import {
   createFollowUp,
 } from "@/api/orders";
 import { BillFileButton, BillRequestDialog, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
+import { BillTaxField, useBillTax } from "@/components/billing/BillTax";
+import { OrderDetailsButton } from "@/components/billing/OrderDetailsSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,7 +50,7 @@ function OrderDetailAccountant() {
   // New invoice
   const [invoiceNo, setInvoiceNo] = useState("");
   const [billAmount, setBillAmount] = useState("");
-  const [taxAmount, setTaxAmount] = useState("");
+  const newTax = useBillTax(billAmount);
   const [billingDate, setBillingDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [selectedStores, setSelectedStores] = useState<number[]>([]);
   /** A partial bill names no store: only an amount, taken off what is left (2026-12-20). */
@@ -59,7 +61,7 @@ function OrderDetailAccountant() {
   const [editingBillingId, setEditingBillingId] = useState<number | null>(null);
   const [editInvoiceNo, setEditInvoiceNo] = useState("");
   const [editBillAmount, setEditBillAmount] = useState("");
-  const [editTax, setEditTax] = useState("");
+  const editTax = useBillTax(editBillAmount);
   const [editBillingDate, setEditBillingDate] = useState("");
 
   const [followUpNote, setFollowUpNote] = useState("");
@@ -168,7 +170,7 @@ function OrderDetailAccountant() {
       await createInvoice(Number(id), {
         invoice_no: invoiceNo,
         bill_amount: amt,
-        tax_amount: Number(taxAmount || 0),
+        tax_amount: Number(newTax.tax || 0),
         billing_date: billingDate,
         store_ids: partial ? [] : selectedStores,
       });
@@ -176,7 +178,7 @@ function OrderDetailAccountant() {
       setPartial(false);
       setInvoiceNo("");
       setBillAmount("");
-      setTaxAmount("");
+      newTax.use18();
       setSelectedStores([]);
       toast.success(`Invoice raised on ${order.order_no}`);
     } catch (err: any) {
@@ -191,7 +193,7 @@ function OrderDetailAccountant() {
   const openBillingEdit = (inv: any) => {
     setEditInvoiceNo(inv.invoice_no || "");
     setEditBillAmount(String(inv.bill_amount ?? ""));
-    setEditTax(String(inv.tax_amount ?? 0));
+    editTax.load(Number(inv.tax_amount ?? 0), String(inv.bill_amount ?? ""));
     setEditBillingDate(inv.billing_date ? format(new Date(inv.billing_date), "yyyy-MM-dd") : "");
     setEditingBillingId(inv.id);
   };
@@ -201,7 +203,7 @@ function OrderDetailAccountant() {
     const payload: any = {};
     if (editInvoiceNo !== (inv.invoice_no || "")) payload.invoice_no = editInvoiceNo;
     if (editBillAmount !== String(inv.bill_amount ?? "")) payload.bill_amount = Number(editBillAmount);
-    if (Number(editTax || 0) !== Number(inv.tax_amount ?? 0)) payload.tax_amount = Number(editTax || 0);
+    if (Number(editTax.tax || 0) !== Number(inv.tax_amount ?? 0)) payload.tax_amount = Number(editTax.tax || 0);
     const prevDate = inv.billing_date ? format(new Date(inv.billing_date), "yyyy-MM-dd") : "";
     if (editBillingDate && editBillingDate !== prevDate) payload.billing_date = editBillingDate;
     if (Object.keys(payload).length === 0) return toast.info("No changes to save.");
@@ -294,9 +296,12 @@ function OrderDetailAccountant() {
             {/* No active CSM to ask: the accountant raises the bill over a set of stores. */}
             {canInvoice && !order.csm_active && !order.bill_request && (
               <div className="rounded-xl border bg-card p-4">
-                <h3 className="mb-2 flex items-center gap-2 text-lg font-semibold">
-                  <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
-                </h3>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-lg font-semibold">
+                    <Receipt className="h-5 w-5 text-primary" /> Raise Invoice
+                  </h3>
+                  <OrderDetailsButton orderId={order.id} />
+                </div>
                 <div className="mb-3 inline-flex rounded-lg border bg-muted/40 p-0.5 text-sm" role="radiogroup" aria-label="Bill type">
                   {[
                     { on: false, label: "Bill installed stores" },
@@ -371,10 +376,7 @@ function OrderDetailAccountant() {
                       value={billAmount} onChange={(e) => setBillAmount(e.target.value)} required
                     />
                   </div>
-                  <div className="w-full flex-1 space-y-2">
-                    <label className="text-sm font-medium">Tax Amount (₹)</label>
-                    <Input aria-label="Tax Amount (₹)" type="number" step="0.01" min="0" placeholder="0" value={taxAmount} onChange={(e) => setTaxAmount(e.target.value)} />
-                  </div>
+                  <BillTaxField tax={newTax} className="w-full flex-1 space-y-2" labelClassName="text-sm font-medium" />
                   <div className="w-full flex-1 space-y-2">
                     <label className="text-sm font-medium">Billing Date</label>
                     <Input aria-label="Billing Date"
@@ -384,7 +386,7 @@ function OrderDetailAccountant() {
                   </div>
                   <div className="flex h-10 items-center gap-2 whitespace-nowrap text-sm">
                     <span className="text-muted-foreground">Total</span>
-                    <span className="font-semibold tabular-nums">{inr(invoiceTotal({ bill_amount: billAmount || 0, tax_amount: taxAmount || 0 }))}</span>
+                    <span className="font-semibold tabular-nums">{inr(invoiceTotal({ bill_amount: billAmount || 0, tax_amount: newTax.tax || 0 }))}</span>
                   </div>
                   <Button type="submit" disabled={submitting} className="h-10 w-full sm:w-auto">
                     {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Submit Invoice"}
@@ -452,10 +454,7 @@ function OrderDetailAccountant() {
                           <label className="text-xs font-medium">Amount before tax (₹)</label>
                           <Input aria-label="Amount before tax (₹)" type="number" step="0.01" min="0" value={editBillAmount} onChange={(e) => setEditBillAmount(e.target.value)} />
                         </div>
-                        <div className="w-full flex-1 space-y-1">
-                          <label className="text-xs font-medium">Tax Amount (₹)</label>
-                          <Input aria-label="Tax Amount (₹)" type="number" step="0.01" min="0" value={editTax} onChange={(e) => setEditTax(e.target.value)} />
-                        </div>
+                        <BillTaxField tax={editTax} className="w-full flex-1 space-y-1" labelClassName="text-xs font-medium" />
                         <div className="w-full flex-1 space-y-1">
                           <label className="text-xs font-medium">Billing Date</label>
                           <Input aria-label="Billing Date" type="date" value={editBillingDate} max={format(new Date(), "yyyy-MM-dd")} onChange={(e) => setEditBillingDate(e.target.value)} />

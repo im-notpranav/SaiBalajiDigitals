@@ -68,6 +68,8 @@ import {
   Building2,
   MessageSquareWarning,
   Wrench,
+  ListTodo,
+  SlidersHorizontal,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
@@ -82,9 +84,11 @@ import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
 import { useUnreadChats } from "@/api/chat";
 import { fetchTicketCounts } from "@/api/clientRequests";
-import { searchRecords } from "@/api/search";
-import { useShortClient } from "@/components/common/ClientName";
-import { matchFeatures, recordMatches, type NavMatch } from "./nav-search";
+import { recordNavUse, useNavPrefs } from "@/api/nav";
+import { usePendingCount } from "@/api/pendingTasks";
+import { matchFeatures, type NavMatch } from "./nav-search";
+import { arrange } from "./nav-order";
+import { CustomiseMenuDialog } from "./CustomiseMenu";
 import { AllocationSwitch } from "./AllocationSwitch";
 import { WasMark, type WasKind } from "@/components/brand/WasMark";
 
@@ -395,7 +399,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   // set-up, where only the users list is theirs (C6). Nothing on these pages can be changed by them.
   OPERATIONS_HEAD: [
     { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
-    { to: "/admin/approvals", label: "Approvals & exceptions", icon: Inbox },
+    { to: "/admin/approvals", label: "Approval Oversight", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
     // Every CSM's orders with their amounts (owner, 2026-12-26).
     { to: "/admin/csm-orders", label: "CSM Orders", icon: Users },
@@ -444,39 +448,70 @@ const roleLabels: Record<UserRole, string> = {
 /** A role's modules as shortcuts for its dashboard: every page but the dashboard itself. */
 export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => i.to !== COMPLAINTS && !i.to.endsWith("/dashboard"));
 
-/** For anyone who may approve requests (owner, 2026-12-27). */
-const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "My Approvals", icon: UserCheck };
+/** What this person may approve, and every request they sent (owner, 2026-12-29). The Admin has their own page. */
+const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "Approvals", icon: UserCheck };
+/** What waits on them, for all staff (owner, 2026-12-29). */
+const PENDING_TASKS: NavItem = { to: "/pending-tasks", label: "Pending Tasks", icon: ListTodo };
 
 /** For all staff (owner, 2026-12-27). The Admin keeps the holidays in Master Library. */
 const CHAT: NavItem = { to: "/chat", label: "Chat", icon: MessagesSquare };
 const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: CalendarDays };
 const sharedPages = (role: UserRole) => (role === "CLIENT" ? [] : role === "ADMIN" ? [CHAT] : [CHAT, HOLIDAYS]);
 
-/** The nav items this user actually gets. */
-function useNavItems(role: UserRole) {
-  const { data: mine } = useMyApprovals(role);
+/** The menu this person gets, in its usual order. */
+function useUsualItems(role: UserRole) {
   const isSuper = !!useAuth().user?.is_super_admin;
-  const approver = !!mine?.kinds.length;
   return useMemo(() => {
-    const own = NAV[role].filter((i) => i.to !== COMPLAINTS || isSuper);
-    const bell = own.findIndex((i) => i.to.endsWith("/notifications"));
-    const items = [...own.slice(0, bell), ...sharedPages(role), ...own.slice(bell)];
-    if (!approver) return items;
-    // Second for the Operations Head, whose work it is; above Notifications for anyone else, so
-    // the order of their own pages stays as it was.
-    const at = role === "OPERATIONS_HEAD" ? 1 : items.findIndex((i) => i.to.endsWith("/notifications"));
-    return at < 0 ? [...items, MY_APPROVALS] : [...items.slice(0, at), MY_APPROVALS, ...items.slice(at)];
-  }, [role, approver, isSuper]);
+    const [home, ...rest] = NAV[role].filter((i) => i.to !== COMPLAINTS || isSuper);
+    if (role === "CLIENT") return [home!, ...rest];
+    const bell = rest.findIndex((i) => i.to.endsWith("/notifications"));
+    // Near the top for the Operations Head, whose work it is; above Notifications for anyone else,
+    // so the order of their own pages stays as it was.
+    const top = role === "OPERATIONS_HEAD" ? [PENDING_TASKS, MY_APPROVALS] : [PENDING_TASKS];
+    const low = role === "OPERATIONS_HEAD" || role === "ADMIN" ? [] : [MY_APPROVALS];
+    return [home!, ...top, ...rest.slice(0, bell), ...sharedPages(role), ...low, ...rest.slice(bell)];
+  }, [role, isSuper]);
+}
+
+/** The same in the order the person chose, with their favourites and the pages they use most. */
+function useNavItems(role: UserRole) {
+  const usual = useUsualItems(role);
+  const { data: prefs } = useNavPrefs(role);
+  return useMemo(() => {
+    const items = arrange(usual, prefs?.ordered ?? []);
+    const starred = new Set(prefs?.favourites);
+    const home = usual[0]!.to;
+    const by = new Map(items.map((i) => [i.to, i]));
+    const used = (prefs?.used ?? []).flatMap((to) => (to !== home && !starred.has(to) && by.get(to)) || []);
+    return { items, home, favourites: items.filter((i) => starred.has(i.to)), used: used.slice(0, MOST_USED) };
+  }, [usual, prefs]);
+}
+const MOST_USED = 5;
+
+/** The window to star and move pages, opened from the menu and from the Profile page. */
+export function CustomiseMenu({ role, open, onClose }: { role: UserRole; open: boolean; onClose: () => void }) {
+  const pages = useUsualItems(role);
+  const { data: prefs } = useNavPrefs(role);
+  return <CustomiseMenuDialog role={role} pages={pages} prefs={prefs} open={open} onClose={onClose} />;
 }
 
 /**
  * Once the browser is idle, fetch the code of this person's other pages, so the first tap on each
  * opens at once. Phones have no hover to do it for them. Skipped when the phone asks to save data.
+ * It also counts each page opened, for "Most Used and Recent": this is on screen once, the menu twice.
  */
 export function PreloadNavPages({ role }: { role: UserRole }) {
   const router = useRouter();
-  const items = useNavItems(role);
+  const { items, home } = useNavItems(role);
   const paths = items.map((i) => i.to).join();
+  const pathname = useLocation({ select: (l) => l.pathname });
+  const page = items.find((i) => isActive(pathname, i.to))?.to;
+
+  // Once for each move to another page of the menu, however long they stay in it. The first page is
+  // always on top, so it needs no counting.
+  useEffect(() => {
+    if (page && page !== home) recordNavUse(page);
+  }, [page, home]);
 
   useEffect(() => {
     if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
@@ -566,10 +601,11 @@ function SidebarBody({
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const items = useNavItems(role);
+  const { items, home, favourites, used } = useNavItems(role);
+  const [customising, setCustomising] = useState(false);
+  const { data: pendingTasks } = usePendingCount(role !== "CLIENT");
   const { data: mine } = useMyApprovals(role);
   const unreadChats = useUnreadChats(role);
-  const home = items[0]!.to;
   // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
     queryKey: ["change-requests", "count"],
@@ -626,6 +662,7 @@ function SidebarBody({
     : {};
   const waitingFor: Record<string, number> = {
     "/chat": unreadChats,
+    "/pending-tasks": pendingTasks?.count ?? 0,
     "/my-approvals": mine?.total ?? 0,
     "/employee/client-requests": tickets?.requests ?? 0,
     "/admin/client-requests": tickets?.requests ?? 0,
@@ -641,8 +678,8 @@ function SidebarBody({
   const activeGroup = items.find((i) => isActive(location.pathname, i.to))?.group;
   const [openGroups, toggleGroup] = useOpenGroups(role, activeGroup);
 
-  // The search box (change list 2026-12-20 K): type "rate", press Enter. From 2026-12-27 it also
-  // finds tabs and actions inside pages, and records. A client's short menu does without it.
+  // The search box (change list 2026-12-20 K): type "rate", press Enter. It finds pages, and tabs and
+  // actions inside them, never records (owner, 2026-12-29). A client's short menu does without it.
   const searchable = role !== "CLIENT";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -657,24 +694,6 @@ function SidebarBody({
   const isSuper = !!user?.is_super_admin;
   const features = useMemo(() => matchFeatures(query, new Map(items.map((i) => [i.to, i.label])), role, isSuper), [items, query, role, isSuper]);
 
-  // Records wait for a pause in typing, so a name does not ask the server once per letter.
-  const [asked, setAsked] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setAsked(query.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [query]);
-  const wantsRecords = query.trim().length >= 2;
-  const short = useShortClient();
-  const found = useQuery({
-    queryKey: ["nav-search", role, asked],
-    queryFn: ({ signal }) => searchRecords(asked, signal),
-    enabled: searchable && wantsRecords && asked.length >= 2,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const settled = asked === query.trim();
-  const records = wantsRecords && settled && found.data ? recordMatches(role, found.data.hits, short) : [];
-  const looking = wantsRecords && (!settled || found.isLoading);
   const openHref = (href: string) => {
     setQuery("");
     navigate({ href });
@@ -703,7 +722,8 @@ function SidebarBody({
     navigate({ to: "/login" });
   };
 
-  const renderItem = (item: NavItem) => {
+  /** `onTop` is a copy above the usual menu: its marker does not slide, as the item's own one does. */
+  const renderItem = (item: NavItem, onTop = false) => {
     const active = isActive(location.pathname, item.to);
     const Icon = item.icon;
     const waiting = waitingFor[item.to] ?? 0;
@@ -721,7 +741,8 @@ function SidebarBody({
             : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         )}
       >
-        {active && (
+        {active && onTop && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-primary" />}
+        {active && !onTop && (
           <motion.span
             layoutId={`${layoutGroup}-active`}
             className="nav-glide absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-primary"
@@ -760,9 +781,19 @@ function SidebarBody({
         <BrandLockup logoSize={44} />
       </Link>
       <AllocationSwitch role={role} layoutGroup={layoutGroup} onNavigate={onNavigate} />
-      <div className="shrink-0 px-5 pt-5 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-2 pl-5 pr-3 pt-3 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
         {roleLabels[role]}
+        <button
+          type="button"
+          onClick={() => setCustomising(true)}
+          title="Customise Menu"
+          aria-label="Customise Menu"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+        </button>
       </div>
+      <CustomiseMenu role={role} open={customising} onClose={() => setCustomising(false)} />
       {/* Scrolls on its own so a long nav (admin has four modules) stays reachable on a
           short screen without pushing the sign-out block off the bottom. */}
       {searchable && (
@@ -779,14 +810,14 @@ function SidebarBody({
                 e.currentTarget.blur();
               }
               if (e.key === "Enter") {
-                const first = matches?.[0]?.to ?? features[0]?.href ?? records[0]?.href;
+                const first = matches?.[0]?.to ?? features[0]?.href;
                 if (!first) return;
                 e.preventDefault();
                 openHref(first);
               }
             }}
-            placeholder="Search anything"
-            aria-label="Search pages, features and records"
+            placeholder="Search the menu"
+            aria-label="Search pages, tabs and actions"
             className="h-10 w-full rounded-xl border bg-background pl-9 pr-14 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
@@ -815,14 +846,20 @@ function SidebarBody({
               </div>
             ))}
             <Found title="Inside pages" rows={features} onOpen={openHref} />
-            <Found title="Records" rows={records} onOpen={openHref} />
-            {looking && <p className="px-3 py-2 text-xs text-muted-foreground" role="status">Looking for records…</p>}
-            {!looking && wantsRecords && found.isError && <p className="px-3 py-2 text-xs text-muted-foreground" role="status">Records could not be searched just now.</p>}
-            {!looking && !found.isError && !matches.length && !features.length && !records.length && (
+            {!matches.length && !features.length && (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">Nothing matches &ldquo;{query.trim()}&rdquo;.</p>
             )}
           </div>
         )}
+        {!matches &&
+          ([["Favourites", favourites], ["Most Used and Recent", used]] as const).map(([title, rows]) =>
+            rows.length ? (
+              <section key={title} aria-label={title} className="mb-2 space-y-1 border-b pb-2">
+                <h3 className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
+                {rows.map((i) => renderItem(i, true))}
+              </section>
+            ) : null,
+          )}
         {!matches && sections.map((section, s) => {
           // Notifications and Profile after the modules belong to none of them: a rule above.
           const ruled = !section.group && !!sections[s - 1]?.group;
@@ -830,7 +867,7 @@ function SidebarBody({
             return (
               <div key={section.items[0]!.to} className="space-y-1">
                 {ruled && <div className="mx-3 my-2 border-t" />}
-                {section.items.map(renderItem)}
+                {section.items.map((i) => renderItem(i))}
               </div>
             );
           }
@@ -873,7 +910,7 @@ function SidebarBody({
                 )}
               >
                 <div className="min-h-0 space-y-1 overflow-hidden pt-1">
-                  {section.items.map(renderItem)}
+                  {section.items.map((i) => renderItem(i))}
                 </div>
               </div>
             </div>

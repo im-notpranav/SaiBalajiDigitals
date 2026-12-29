@@ -56,7 +56,6 @@ const emptyForm = {
   role: "PASTER" as FieldRole,
   phone: "",
   email: "",
-  emp_code: "",
 };
 
 export function FieldStaffPage() {
@@ -102,7 +101,6 @@ export function FieldStaffPage() {
         role: form.role,
         phone: form.phone,
         email: form.email,
-        emp_code: form.emp_code || null,
       });
       // The person exists first; the picture follows, so a failed upload never loses them.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadFieldStaffPhoto(u.id, p), () => removeFieldStaffPhoto(u.id));
@@ -126,7 +124,6 @@ export function FieldStaffPage() {
         role: u.role,
         phone: u.phone ?? "",
         email: u.email ?? "",
-        emp_code: u.emp_code || null,
       });
       return applyPhotoDraft(editPhoto, (p) => uploadFieldStaffPhoto(u.id, p), () => removeFieldStaffPhoto(u.id));
     },
@@ -182,12 +179,12 @@ export function FieldStaffPage() {
   const filtered = staff.filter(
     (s) =>
       (roleFilter === "ALL" || (s.field_roles ?? [s.role]).includes(roleFilter)) &&
-      `${s.name} ${s.username} ${s.emp_code ?? ""} ${s.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()),
+      `${s.name} ${s.username} ${s.code ?? ""} ${s.phone ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
   const t = useTableTools(filtered, {
     Name: (s) => s.name,
     Role: (s) => (s.field_roles ?? [s.role]).map((r) => FIELD_ROLE_LABELS[r]),
-    "Emp code": (s) => s.emp_code ?? "",
+    "Emp code": (s) => s.code ?? "",
     Phone: (s) => s.phone ?? "Missing",
     Status: (s) => (s.is_active ? "Active" : "Inactive"),
   });
@@ -291,7 +288,7 @@ export function FieldStaffPage() {
                     </div>
                   </TableCell>
                   <TableCell><Badge variant="outline">{(s.field_roles ?? [s.role]).map(r => FIELD_ROLE_LABELS[r]).join(', ')}</Badge></TableCell>
-                  <TableCell className="tabular-nums">{s.emp_code ?? "—"}</TableCell>
+                  <TableCell className="tabular-nums">{s.code ?? "—"}</TableCell>
                   <TableCell className="tabular-nums">
                     <div>{s.phone ?? <span className="text-muted-foreground">Missing</span>}</div>
                     <div className="as-typed text-xs text-muted-foreground">{s.email ?? "No Email"}</div>
@@ -336,7 +333,7 @@ export function FieldStaffPage() {
               <Label htmlFor="fs-name">Name (as used daily)</Label>
               <Input id="fs-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3">
               <div className="grid gap-2">
                 <Label>Role</Label>
                 <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v as FieldRole })}>
@@ -347,10 +344,6 @@ export function FieldStaffPage() {
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="fs-code">Emp code</Label>
-                <Input id="fs-code" value={form.emp_code} onChange={(e) => setForm({ ...form, emp_code: e.target.value })} placeholder="Optional" />
               </div>
             </div>
             <div className="grid gap-2">
@@ -399,7 +392,7 @@ export function FieldStaffPage() {
                 <Input id="fe-name" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
               </div>
               <UsernameField id="fe-user" value={editing.username} onChange={(v) => setEditing({ ...editing, username: v })} />
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3">
                 <div className="grid gap-2">
                   <Label>Role</Label>
                   <Select value={editing.role} onValueChange={(v) => setEditing({ ...editing, role: v as FieldRole })}>
@@ -410,10 +403,6 @@ export function FieldStaffPage() {
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="fe-code">Emp code</Label>
-                  <Input id="fe-code" value={editing.emp_code ?? ""} onChange={(e) => setEditing({ ...editing, emp_code: e.target.value })} />
                 </div>
               </div>
               <div className="grid gap-2">

@@ -19,6 +19,7 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { byName, cashNameOf, cleanName, clashOf, lowerKey, usageText } from "./names";
+import { MediaUsage } from "./MediaUsage";
 import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
@@ -193,6 +194,7 @@ export function EntryDialog({
             </Button>
           </DialogFooter>
         </form>
+        {kind === "MEDIA" && entry && <MediaUsage key={entry.id} id={entry.id} />}
       </DialogContent>
     </Dialog>
   );

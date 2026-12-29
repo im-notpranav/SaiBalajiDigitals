@@ -104,7 +104,7 @@ export function DailyAttendance() {
                       <span className="font-medium">{r.name}</span>
                       <div className="text-xs text-muted-foreground">{roleLabel(r.role as UserRole)}</div>
                     </TableCell>
-                    <TableCell className="tabular-nums">{r.emp_code ?? "—"}</TableCell>
+                    <TableCell className="tabular-nums">{r.emp_code}</TableCell>
                     <TableCell className={`font-medium ${STATUS[r.status].className}`}>{STATUS[r.status].label}</TableCell>
                     {view === "all" && (
                       <>

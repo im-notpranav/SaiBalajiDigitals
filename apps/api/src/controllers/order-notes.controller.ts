@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { notifyUser } from "../services/notifications.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { operatorTodo } from "../utils/operator-lines";
 
 const FIELD_ROLES = new Set(["PASTER", "HELPER", "DRIVER"]);
 
@@ -21,7 +22,9 @@ export async function canUseOrderNotes(user: { id: number; role: string }, order
     const mine = await prisma.orderItemAssignment.count({ where: { user_id: user.id, orderItem: { order_id: orderId } } });
     if (mine > 0) return true;
     const onMachine = { machine: { workedBy: { some: { user_id: user.id } } } };
-    return (await prisma.orderItem.count({ where: { order_id: orderId, order: { status: "Active" }, OR: [onMachine, { parts: { some: onMachine } }] } })) > 0;
+    const onActive = { order: { status: "Active" as const }, OR: [onMachine, { parts: { some: onMachine } }] };
+    // Also a warranty job of theirs on a closed order.
+    return (await prisma.orderItem.count({ where: { order_id: orderId, OR: [onActive, operatorTodo(user.id)] } })) > 0;
   }
   if (FIELD_ROLES.has(user.role)) {
     const mine = await prisma.workJobMember.count({ where: { user_id: user.id, job: { order_id: orderId } } });

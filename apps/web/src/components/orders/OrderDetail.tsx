@@ -18,11 +18,15 @@ import { OrderStageBadge } from "./StatusBadge";
 import { inr } from "@/lib/format";
 import { remarkLabel, LOSS_REMARK_TYPES, isLossRemark, isAmountRemark, remarkNeedsReason, lineBillable, NORMAL_REMARK_LABEL } from "@/lib/constants";
 import type { Order, OrderItem, OrderStore, RemarkType } from "@sb-oms/shared-types";
-import { completeOrderItem, flagOrderItem, setItemLossRemark, markStoresInstalled, markLineInstalled, rejectInstall, updateStore, updateLinePos, updateOrderDetails, setStorePrinting, type ItemRemarkPayload } from "@/api/orders";
+import { completeOrderItem, flagOrderItem, setItemLossRemark, markStoresInstalled, markLineInstalled, rejectInstall, updateStore, updateLinePos, updateOrderDetails, setStorePrinting, removeTransport, type ItemRemarkPayload } from "@/api/orders";
 import { AgeBadge, AssignedAt, isMineDone, lateEdge, orderAssignedAt } from "@/components/production/my-work";
 import { DesignPath, DesignPathEditor } from "@/components/production/DesignPath";
 import { cn } from "@/lib/utils";
 import { givenLines } from "@/lib/order-stage";
+import { isRedoToFit, isWarranty, redoUnbilled, replacedIds } from "@/lib/redo";
+import { askConfirm } from "@/lib/title-case";
+import { RedoTag, WarrantyOpenTag } from "./RedoTag";
+import { useFarLocations } from "./Transport";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel } from "./RequestChange";
@@ -34,7 +38,6 @@ import { inProduction, StoreCards } from "./StoreCards";
 import { OrderViewToggle, SimpleOrder, storeNo } from "./SimpleOrder";
 import { Size } from "@/components/common/Size";
 import { useOrderView } from "@/lib/use-order-view";
-import { startLine } from "@/api/machines";
 import { MachineParts } from "@/components/production/MachinePicker";
 import { useQueryClient } from "@tanstack/react-query";
 import { friendlyError } from "@/lib/friendly-error";
@@ -58,15 +61,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const [view, setView] = useOrderView(userRole);
   const simple = view === "simple";
   /**
-   * The operator sees the whole order (owner, 2026-12-23) with their own lines marked, and starts
-   * and finishes only those here.
+   * The operator sees the whole order (owner, 2026-12-23) with their own lines marked, and marks
+   * complete those on their machines or given to them, with no start first (2026-12-29). A warranty
+   * job is theirs to finish on a closed order too.
    */
-  const isOperator = userRole === "PRODUCTION" && order.status === "Active";
-  const myLines: OrderItem[] = isOperator ? (order.items ?? []).filter((i: OrderItem) => i.mine) : [];
-  const mineLeft = myLines.filter((i) => !isMineDone(i) && !i.is_flagged);
-  /** Waiting on one of the operator's machines, for whoever starts it first. */
-  const canStart = (i: OrderItem) => isOperator && !!i.on_my_machine && !i.production_completed && !i.installed_at && (!i.mine || isMineDone(i));
-  const isMyLine = (i: OrderItem) => userRole === "PRODUCTION" && (!!i.mine || canStart(i));
+  const isOperator = userRole === "PRODUCTION";
+  const isMyLine = (i: OrderItem) => isOperator && (!!i.mine || !!i.my_todo);
+  const myLines: OrderItem[] = (order.items ?? []).filter(isMyLine);
+  const mineLeft = myLines.filter((i) => i.my_todo && !i.is_flagged);
   const isCreator = currentUserId != null && order.created_by === currentUserId;
   /**
    * Installation, store by store or line by line (owner, 2026-12-20): the order's CSM, the
@@ -80,9 +82,35 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   /** Asks first when the work is still in production. */
   const confirmUnmade = (what: string | null) =>
     what === null ? Promise.resolve(true) : new Promise<boolean>((resolve) => setUnmade({ what, run: (yes) => { setUnmade(null); resolve(yes); } }));
-  const lineInProduction = (i: OrderItem) => !i.installed_at && !i.production_completed && (i.assignments?.length ?? 0) > 0 && !storeOf(i)?.no_printing;
+  /** Those who may mark work installed, on a line made again too: its store may be installed, or its order closed. */
+  const installer = isAdmin || userRole === "OPERATION_MANAGER" || (userRole === "CSM" && isCreator);
+  const replaced = replacedIds(order.items ?? []);
+  /** An approved line made again is fitted on its own, by the same people; the line it replaced is not. */
+  const canInstallItem = (i: OrderItem, storeInstalled: boolean) =>
+    !i.is_transport && !redoUnbilled(i) && !replaced.has(i.id) && (i.redo_state ? installer && isRedoToFit(order.status, i) : canInstall && !storeInstalled);
+  const lineInProduction = (i: OrderItem) => !i.installed_at && !i.production_completed && ((i.assignments?.length ?? 0) > 0 || !!i.redo_state) && !storeOf(i)?.no_printing;
   /** The CSM sends an installation back, with a reason, until the store is on a bill. */
   const canSendBack = order.status !== "Completed" && (isAdmin || (userRole === "CSM" && isCreator));
+  const canSendLineBack = (i: OrderItem, store: OrderStore) => (isWarranty(i) ? isAdmin || (userRole === "CSM" && isCreator) : canSendBack && store.invoice_id == null);
+  /** Transportation comes off only when no store is Out of Base City any more. */
+  const hasTransport = (order.items ?? []).some((i: OrderItem) => i.is_transport);
+  const mayDropTransport = hasTransport && (isAdmin || (userRole === "CSM" && isCreator)) && ["Active", "Installed"].includes(order.status) && !(order.invoices?.length > 0);
+  const { data: far } = useFarLocations((order.stores ?? []).map((s: OrderStore) => s.location), mayDropTransport);
+  const canDropTransport = mayDropTransport && !!far && far.locations.length === 0;
+  const dropTransport = async () => {
+    if (!askConfirm("Remove the transportation from this order? No store is Out of Base City.")) return;
+    setIsSubmitting(true);
+    try {
+      await removeTransport(order.id);
+      toast.success("Transportation removed");
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    } catch (err: unknown) {
+      toast.error("Not removed", { description: friendlyError(err) });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
   const [sendBack, setSendBack] = useState<{ storeId: number; label: string; itemId?: number } | null>(null);
   const storeOf = (item: OrderItem) => (order.stores ?? []).find((s: OrderStore) => s.id === item.order_store_id);
 
@@ -101,12 +129,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const showLinePo = showPo && (takesLinePo || (order.items ?? []).some((i: OrderItem) => !!i.po_number));
 
   /** One line, or every line left. One failing does not undo the ones already saved. */
-  const completeMine = async (items: OrderItem[]) => {
+  const completeMine = async (items: OrderItem[], machineId?: number) => {
     setIsSubmitting(true);
     let saved = 0;
     try {
       for (const item of items) {
-        await completeOrderItem(order.id, item.id!, true);
+        // One press for each of their machines the line is on.
+        for (const m of machineId ? [machineId] : (item.my_todo_machines ?? [null])) await completeOrderItem(order.id, item.id!, true, m ?? undefined);
         saved++;
       }
       toast.success(saved === 1 ? "Marked complete" : `${saved} items marked complete`);
@@ -116,21 +145,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       setIsSubmitting(false);
       refresh();
       queryClient.invalidateQueries({ queryKey: ["orders"] });
-    }
-  };
-
-  const handleStart = async (item: OrderItem) => {
-    setIsSubmitting(true);
-    try {
-      await startLine(item.id!);
-      toast.success("Line is yours", { description: "Mark it complete when it is made." });
-    } catch (err: unknown) {
-      toast.error("Not started", { description: friendlyError(err) });
-    } finally {
-      setIsSubmitting(false);
-      refresh();
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      queryClient.invalidateQueries({ queryKey: ["machine-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["my-queue"] });
     }
   };
 
@@ -286,6 +301,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     try {
       await setItemLossRemark(order.id, itemId, payload);
       toast.success(payload.remarks ? "Remark saved" : "Remark removed");
+      queryClient.invalidateQueries({ queryKey: ["change-requests"] });
       queryClient.invalidateQueries({ queryKey: ["order", order.id.toString()] });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     } catch (err: any) {
@@ -309,6 +325,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   /** Flag and loss-remark badges for one item; shared by the phone list and the table. */
   const remarksFor = (item: OrderItem) => (
     <div className="space-y-1">
+      <RedoTag item={item} lines={order.items ?? []} />
       {item.is_flagged && (
         <div className="inline-flex items-center rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
           Flagged
@@ -348,7 +365,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           <div className="mt-0.5 text-muted-foreground">billed at the rate card until approved</div>
         </div>
       )}
-      {!item.is_flagged && !item.remarks && item.rate_requested == null && (
+      {!item.is_flagged && !item.remarks && !item.redo_state && !item.is_transport && item.rate_requested == null && (
         <span className="text-muted-foreground">-</span>
       )}
     </div>
@@ -358,24 +375,21 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     const store = storeOf(item);
     return (
     <div className="flex items-center justify-end space-x-2">
-      {canStart(item) && (
-        <Button size="sm" variant="outline" disabled={isSubmitting || item.is_flagged} onClick={() => handleStart(item)}>
-          Start
-        </Button>
+      {isOperator && item.mine && !item.my_todo && isMineDone(item) && (
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
+          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
+        </span>
       )}
-      {isOperator && item.mine && !canStart(item) &&
-        (isMineDone(item) ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
-            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
-          </span>
-        ) : (
+      {isOperator && item.my_todo &&
+        (item.my_todo_machines ?? [null]).map((m, _i, all) => (
           <Button
+            key={m ?? 0}
             size="sm"
             disabled={isSubmitting || item.is_flagged}
             title={item.is_flagged ? "Flagged items must be resolved by an admin first" : undefined}
-            onClick={() => completeMine([item])}
+            onClick={() => completeMine([item], m ?? undefined)}
           >
-            Mark Complete
+            Mark Complete{all.length > 1 && `: ${item.parts?.find((p) => p.machine_id === m)?.machine.name ?? ""}`}
           </Button>
         ))}
       {item.installed_at ? (
@@ -383,23 +397,22 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           <PackageCheck className="h-3.5 w-3.5" /> Installed
         </span>
       ) : (
-        canInstall &&
         store &&
-        !store.installed_at &&
-        (canInstallUnmade || !lineInProduction(item)) && (
+        canInstallItem(item, !!store.installed_at) &&
+        (userRole !== "OPERATION_MANAGER" || !lineInProduction(item)) && (
           <Button
             size="sm"
             variant="outline"
             className="h-7 rounded-lg px-2 text-xs"
             disabled={isSubmitting}
-            title="Mark this line installed. The store is installed when all its lines are."
+            title={item.redo_state && store.installed_at ? "Mark this work installed. The store stays as it is." : "Mark this line installed. The store is installed when all its lines are."}
             onClick={() => handleInstallLine(item)}
           >
             Mark installed
           </Button>
         )
       )}
-      {item.installed_at && canSendBack && store && store.invoice_id == null && (
+      {item.installed_at && store && canSendLineBack(item, store) && (
         <Button
           size="sm"
           variant="ghost"
@@ -430,9 +443,16 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           <Ban className="h-3.5 w-3.5" />
         </Button>
       )}
-      {userRole === "ADMIN" && order.status !== "Completed" && (
+      {item.is_transport && canDropTransport && (
+        <Button size="sm" variant="ghost" className="h-7 rounded-lg px-2 text-xs text-destructive" disabled={isSubmitting} onClick={dropTransport}>
+          Remove
+        </Button>
+      )}
+      {userRole === "ADMIN" && !order.is_lump_sum && !order.merged_into_id && !item.is_transport && item.redo_state !== "REJECTED" && !(isWarranty(item) && item.redo_state === "APPROVED") &&
+        (order.status !== "Completed" || !item.remarks || item.remarks_confirmed) && (
         <RemarkDialog
           item={item}
+          closed={order.status === "Completed"}
           onSave={(payload) => handleSetRemark(item.id!, payload)}
           isSubmitting={isSubmitting}
         />
@@ -444,7 +464,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
 
   /** What the line is billed at once its remark is confirmed; proposals stay at the plain amount. */
   const billedAt = (item: OrderItem) =>
-    item.remarks_confirmed ? lineBillable(Number(item.amount) || 0, item.remarks, item.adjustment_amount) : Number(item.amount) || 0;
+    redoUnbilled(item) ? 0 : item.remarks_confirmed ? lineBillable(Number(item.amount) || 0, item.remarks, item.adjustment_amount) : Number(item.amount) || 0;
   const amountCell = (item: OrderItem) => {
     const plain = Number(item.amount) || 0;
     const billed = billedAt(item);
@@ -493,14 +513,20 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               )}
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-              <Size w={item.width_inches} h={item.height_inches} unit="in" />
-              <span>Qty {item.qty}</span>
-              <span>{(item.total_sft || 0).toFixed(2)} sft</span>
-              {hasFinancials && <span>@ ₹{item.rate}{item.per_piece && " per piece"}{lowRateTag(item)}</span>}
+              {item.is_transport ? (
+                <span>{item.qty} km</span>
+              ) : (
+                <>
+                  <Size w={item.width_inches} h={item.height_inches} unit="in" />
+                  <span>Qty {item.qty}</span>
+                  <span>{(item.total_sft || 0).toFixed(2)} sft</span>
+                </>
+              )}
+              {hasFinancials && <span>@ ₹{item.rate}{item.is_transport ? " per km" : item.per_piece && " per piece"}{lowRateTag(item)}</span>}
             </div>
             {showLinePo && <div className="text-xs">PO: {linePoCell(item)}</div>}
             {showProduction && <ProductionCell item={item} />}
-            {(item.is_flagged || item.remarks) && remarksFor(item)}
+            {(item.is_flagged || item.remarks || item.redo_state || item.is_transport) && remarksFor(item)}
             {userRole && <div className="flex justify-end">{actionsFor(item)}</div>}
           </li>
         ))}
@@ -537,10 +563,10 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
                 <TableCell className="min-w-36 font-medium">{item.media}</TableCell>
                 {showLinePo && <TableCell className="text-xs">{linePoCell(item)}</TableCell>}
-                <TableCell className="text-right"><Size w={item.width_inches} h={item.height_inches} /></TableCell>
-                <TableCell className="text-right">{item.qty}</TableCell>
-                <TableCell className="text-right">{(item.total_sft || 0).toFixed(2)}</TableCell>
-                {hasFinancials && <TableCell className="text-right">{item.rate}{item.per_piece && <span className="block text-xs text-muted-foreground">per piece</span>}{lowRateTag(item)}</TableCell>}
+                <TableCell className="text-right">{item.is_transport ? "–" : <Size w={item.width_inches} h={item.height_inches} />}</TableCell>
+                <TableCell className="whitespace-nowrap text-right">{item.qty}{item.is_transport && " km"}</TableCell>
+                <TableCell className="text-right">{item.is_transport ? "–" : (item.total_sft || 0).toFixed(2)}</TableCell>
+                {hasFinancials && <TableCell className="text-right">{item.rate}{(item.is_transport || item.per_piece) && <span className="block text-xs text-muted-foreground">{item.is_transport ? "per km" : "per piece"}</span>}{lowRateTag(item)}</TableCell>}
                 {hasFinancials && <TableCell className="text-right font-semibold">{amountCell(item)}</TableCell>}
                 {showProduction && (
                   <TableCell>
@@ -664,7 +690,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             </Button>
           ) : (
             <span className="text-sm font-medium text-success">
-              {myLines.every(isMineDone) ? "Your work on this order is complete" : "Only flagged items are left"}
+              {!myLines.some((i) => i.my_todo) ? "Your work on this order is complete" : "Only flagged items are left"}
             </span>
           )}
         </div>
@@ -695,6 +721,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Order Details</h2>
           <div className="flex flex-wrap items-center gap-2">
             <OrderNotesButton orderId={order.id} orderNo={order.order_no} count={order.notes_count} size="sm" />
+            <WarrantyOpenTag order={order} />
             <OrderStageBadge order={order} />
           </div>
         </div>
@@ -1080,7 +1107,7 @@ function FlagDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave: (
  * is approved by saving it, changed by picking another, or rejected with a note. Revised is
  * not offered here: it comes from editing the line's size, qty or rate.
  */
-function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave: (p: ItemRemarkPayload) => void, isSubmitting: boolean }) {
+function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem, /** A closed order takes warranty work only. */ closed: boolean, onSave: (p: ItemRemarkPayload) => void, isSubmitting: boolean }) {
   const [open, setOpen] = useState(false);
   const [remark, setRemark] = useState<string>(item.remarks || "none");
   const [reason, setReason] = useState(item.remarks_other_text || "");
@@ -1089,6 +1116,9 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
   const [note, setNote] = useState("");
 
   const isProposed = !!item.remarks && !item.remarks_confirmed;
+  /** A line made again is its own request: approving bills it (or keeps warranty work free), rejecting drops it. */
+  const redo = item.redo_state === "PENDING" ? item.redo_kind : null;
+  const redoRemark: RemarkType = redo === "WARRANTY" ? "UnderWarranty" : "Reprint";
   const base = Number(item.amount) || 0;
   const reset = () => {
     setRemark(item.remarks || "none");
@@ -1098,8 +1128,14 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
     setNote("");
   };
 
-  const save = (r: string | null) => {
-    const payload: ItemRemarkPayload = { remarks: r, decision_note: note.trim() || null };
+  const decideRedo = (yes: boolean) => {
+    onSave({ remarks: yes ? redoRemark : null, remarks_other_text: yes ? item.redo_reason || null : null, decision_note: note.trim() || null });
+    setOpen(false);
+  };
+  const save = (choice: string | null) => {
+    const urgent = choice === "UrgentReprint";
+    const r = urgent ? "Reprint" : choice;
+    const payload: ItemRemarkPayload = { remarks: r, decision_note: note.trim() || null, ...(urgent && { urgent }) };
     if (r && remarkNeedsReason(r) && !reason.trim()) return toast.error("A reason is required.");
     if (r) payload.remarks_other_text = reason.trim() || null;
     if (isAmountRemark(r)) {
@@ -1113,8 +1149,10 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
   };
 
   const picked = remark === "none" ? null : remark;
-  const options = [
-    ...LOSS_REMARK_TYPES,
+  /** These make a new line at once, approved in the same step. */
+  const makesLine = (picked === "Reprint" || picked === "UrgentReprint" || picked === "UnderWarranty") && picked !== item.remarks;
+  const options: { value: string; label: string }[] = [
+    ...LOSS_REMARK_TYPES.filter((r) => !closed || r.value === "UnderWarranty").flatMap((r) => (r.value === "Reprint" && !isProposed ? [r, { value: "UrgentReprint", label: "Urgent Reprint" }] : [r])),
     // Extra / Less belong to the whole order; kept here only for a line that already has one.
     ...(isAmountRemark(item.remarks) ? [{ value: item.remarks as RemarkType, label: remarkLabel(item.remarks as RemarkType) }] : []),
     // Kept visible only when the line is already Revised.
@@ -1125,18 +1163,38 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (o) reset(); }}>
       <DialogTrigger asChild>
         <Button
-          variant={isProposed ? "default" : item.remarks ? "secondary" : "outline"}
+          variant={isProposed || redo ? "default" : item.remarks ? "secondary" : "outline"}
           size="icon"
           className="h-7 w-7"
-          title={isProposed ? "Review the CSM's request" : item.remarks ? "Update remark" : "Add remark"}
+          title={isProposed || redo ? "Review the CSM's request" : item.remarks ? "Update remark" : "Add remark"}
         >
           <MessageSquare className="h-3.5 w-3.5" />
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{isProposed ? "Review request" : "Line remark"}</DialogTitle>
+          <DialogTitle>{isProposed || redo ? "Review request" : closed ? "Warranty work" : "Line remark"}</DialogTitle>
         </DialogHeader>
+        {redo ? (
+          <form className="space-y-4 pt-2" onSubmit={(e) => { e.preventDefault(); decideRedo(true); }}>
+            <div className="rounded-md bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
+              The CSM asked for <strong>{redo === "WARRANTY" ? "Under Warranty" : redo === "URGENT_REPRINT" ? "Urgent Reprint" : "Reprint"}</strong>
+              {item.redo_reason && <> because: <strong className="whitespace-pre-wrap">{item.redo_reason}</strong></>}.{" "}
+              {redo === "WARRANTY" ? "Approved, this line is made and fitted free." : "Approved, this line is billed in place of the old one, so the order value stays the same."}{" "}
+              Rejected, it is removed, or kept as wasted if printing has begun.
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor={`redo-${item.id}-note`}>Note to the CSM (optional)</Label>
+              <Input id={`redo-${item.id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Sent with your decision" />
+            </div>
+            <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
+              <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={isSubmitting} onClick={() => decideRedo(false)}>
+                Reject
+              </Button>
+              <Button type="submit" disabled={isSubmitting}>Approve</Button>
+            </DialogFooter>
+          </form>
+        ) : (
         <form onSubmit={(e) => { e.preventDefault(); save(picked); }} className="space-y-4 pt-2">
           {isProposed && (
             <div className="rounded-md bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
@@ -1156,7 +1214,11 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {isLossRemark(picked)
+              {makesLine
+                ? picked === "UnderWarranty"
+                  ? "A new line is made and fitted free. This line stays as it is."
+                  : `A new line is printed${picked === "UrgentReprint" ? " first" : ""} and billed. This line becomes the loss, so the order value stays the same.`
+                : isLossRemark(picked)
                 ? "Not billed: the whole line is written off."
                 : isAmountRemark(picked)
                   ? "Billed with the figure below."
@@ -1205,6 +1267,7 @@ function RemarkDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave:
             </Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

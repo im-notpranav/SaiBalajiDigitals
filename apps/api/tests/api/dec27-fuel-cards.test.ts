@@ -85,47 +85,9 @@ describe("a vehicle's driver", () => {
   });
 });
 
+// The menu's search box finds pages, tabs and actions only (owner, 2026-12-29).
 describe("record search", () => {
-  const kinds = async (u: U, q: string) => {
-    const res = await as(u).get(`/api/search?q=${encodeURIComponent(q)}`);
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    return (res.body.hits as { kind: string; id: number }[]).map((h) => `${h.kind}:${h.id}`);
-  };
-
-  it("finds an order for its own CSM and the office, not another CSM or an unassigned operator", async () => {
-    const { order } = await makeOrder(csm);
-    const key = `order:${order.id}`;
-    for (const u of [csm, admin, head, pm]) expect(await kinds(u, order.order_no)).toContain(key);
-    for (const u of [otherCsm, driver, cc, operator]) expect(await kinds(u, order.order_no)).not.toContain(key);
-  });
-
-  it("gives each role only the records its pages list", async () => {
-    const name = uniq("Zebra ");
-    await addMasters({ clients: [name] });
-    const client = await prisma.client.update({ where: { name }, data: { csm_user_id: csm.id } });
-    expect(await kinds(admin, name)).toEqual([`client:${client.id}`]);
-    expect(await kinds(csm, name)).toEqual([`client:${client.id}`]);
-    for (const u of [otherCsm, pm, head, cc, driver]) expect(await kinds(u, name)).toEqual([]);
-
-    const v = await addVehicle(admin);
-    expect(await kinds(admin, v.reg_no)).toEqual([`vehicle:${v.id}`]);
-    expect(await kinds(pm, v.reg_no)).toEqual([`vehicle:${v.id}`]);
-    for (const u of [csm, cc, head]) expect(await kinds(u, v.reg_no)).toEqual([]);
-
-    const card = await addCard(cc);
-    for (const u of [admin, cc]) expect(await kinds(u, card.short_name)).toEqual([`fuel_card:${card.id}`]);
-    expect(await kinds(pm, card.short_name)).toEqual([]);
-
-    // Their orders come too: an order is found by its CSM's name.
-    expect(await kinds(admin, csm.username)).toContain(`user:${csm.id}`);
-    expect(await kinds(pm, driver.username)).toEqual([`field_staff:${driver.id}`]);
-    expect(await kinds(pm, csm.username)).not.toContain(`user:${csm.id}`);
-  });
-
-  it("answers nothing for one letter and refuses a client's login", async () => {
-    expect(await kinds(admin, "a")).toEqual([]);
-    const client = await makeUser("CLIENT");
-    expect((await as(client).get("/api/search?q=test")).status).toBe(403);
-    expect(await kinds(admin, client.username)).toEqual([]);
+  it("is gone, for everyone", async () => {
+    for (const u of [admin, csm, cc, driver]) expect((await as(u).get("/api/search?q=test")).status, u.role).toBe(404);
   });
 });

@@ -39,6 +39,8 @@ export interface SheetParseResult {
   hadStoreColumn: boolean;
   /** Each different Client Name on the sheet, in the first spelling seen. */
   clients: string[];
+  /** The sheet's up and down kilometres and their rate, when it has both. */
+  transport?: { km: string; rate: string };
 }
 
 const MAX_ROWS = 1000;
@@ -54,6 +56,8 @@ const H: Record<string, string[]> = {
   width: ["Size (W) Inches", "Size (W) in", "Width", "Width (in)", "W", "width_inches", "width"],
   height: ["Size (H) Inches", "Size (H) in", "Height", "Height (in)", "H", "height_inches", "height"],
   qty: ["Qty", "Quantity", "qty", "QTY"],
+  km: ["Transport Km", "Transportation Km"],
+  kmRate: ["Transport Rate", "Transportation Rate"],
   rate: ["Rate", "Rate (per Sq.Ft.)", "rate", "RATE"],
 };
 
@@ -192,7 +196,9 @@ export function parseOrderSheet(cells: Cell[][], perPiece: (media: string) => bo
   if (drafts.size > MAX_STORES) return refuse(`This file has ${drafts.size} stores. An order can hold at most ${MAX_STORES}.`);
   const drafted = [...drafts.values()].filter((d) => d.items.length > 0);
 
+  const trip = rows.find((r) => num(r, H.km!) > 0 && num(r, H.kmRate!) > 0);
   return {
+    ...(trip && { transport: { km: String(num(trip, H.km!)), rate: String(num(trip, H.kmRate!)) } }),
     stores: drafted.map((d) => ({
       store_name: d.store_name,
       location: d.location,

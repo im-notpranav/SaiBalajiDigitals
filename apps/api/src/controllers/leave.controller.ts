@@ -3,17 +3,25 @@ import type { LeaveStatus, Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { leaveSchema, leaveCancelSchema, leaveRequestSchema, leaveDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { fieldPerson } from "../utils/roles";
+import { withEmpCode } from "../utils/emp-code";
+import { fieldPerson, withRole } from "../utils/roles";
+import { queueWhatsAppAfter } from "../services/whatsapp/outbox";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { addDays, dayKey, daysBetween, findLeaveClashes, isLeaveOverlapViolation, lockPeople, lockRows, parseDay, todayIST } from "../utils/work-allocation";
 
-/** Admin and the Operation Manager both decide leave, so both hear about requests (GAP-A07). */
-const notifyLeaveDeciders = (id: number, title: string, body: string) =>
-  Promise.all((["ADMIN", "OPERATION_MANAGER"] as const).map((role) => notifyRole(role, title, body, "info", null, `leave/${id}`).catch(() => {})));
+/**
+ * A field person's own request or withdrawal goes to the Production Manager only, in the app, as a
+ * push and on WhatsApp (owner, 2026-12-29). The Admin may still decide it as backup, and is not told.
+ */
+async function tellProductionManager(leave: { id: number; user: { name: string } }, title: string, body: string, what: string, dates: string) {
+  await notifyRole("OPERATION_MANAGER", title, body, "info", null, `leave/${leave.id}`).catch(() => {});
+  const managers = await prisma.user.findMany({ where: { ...withRole("OPERATION_MANAGER"), is_active: true }, select: { id: true } }).catch(() => []);
+  await queueWhatsAppAfter("LEAVE_UPDATE", managers.map((m) => m.id), [leave.user.name, what, dates], { type: "leave", id: leave.id });
+}
 
 /**
  * Leave register for field staff (the old "Leave Details" sheet). Field staff request their
- * own leave and the Operation Manager approves or rejects it; leave a manager records is
+ * own leave and the Production Manager approves or rejects it; leave a manager records is
  * approved at once. Approved leave blocks allocation: a job cannot take someone on leave,
  * and approving leave over existing jobs needs an explicit "anyway". A pending request
  * holds the days against other leave but blocks nothing else. Cancelled and rejected leave
@@ -49,7 +57,7 @@ async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) =
 }
 
 const leaveInclude = {
-  user: { select: { id: true, name: true, role: true, extra_roles: true, phone: true, emp_code: true } },
+  user: { select: { id: true, name: true, role: true, extra_roles: true, phone: true, username: true } },
   creator: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
   canceller: { select: { id: true, name: true } },
@@ -62,7 +70,7 @@ export function serializeLeave(l: LeaveRow, today = todayIST()) {
   const to = dayKey(l.to_date);
   return {
     id: l.id,
-    user: fieldPerson(l.user),
+    user: withEmpCode(fieldPerson(l.user)),
     from_date: from,
     to_date: to,
     days: daysBetween(from, to) + 1,
@@ -344,7 +352,7 @@ export const myLeave = async (req: Request, res: Response) => {
   }
 };
 
-/** A field-staff member asks for leave. It waits for the Operation Manager's or Admin's decision. */
+/** A field-staff member asks for leave. It waits for the Production Manager, with the Admin as backup. */
 export const requestMyLeave = async (req: Request, res: Response) => {
   try {
     const parsed = leaveRequestSchema.safeParse(req.body);
@@ -366,7 +374,8 @@ export const requestMyLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyLeaveDeciders(leave.id, `Leave request: ${leave.user.name}`, `${leave.user.name} asked for leave for ${fmtRange(s.from_date, s.to_date)}.${s.reason ? ` Reason: ${sentence(s.reason)}` : ""} Approve or reject it in Leave.`);
+    const dates = fmtRange(s.from_date, s.to_date);
+    await tellProductionManager(leave, `Leave request: ${leave.user.name}`, `${leave.user.name} asked for leave for ${dates}.${s.reason ? ` Reason: ${sentence(s.reason)}` : ""} Approve or reject it in Leave.`, "asked for leave", dates);
     return res.status(201).json(s);
   } catch (err) {
     return sendError(res, err);
@@ -393,7 +402,8 @@ export const withdrawMyLeave = async (req: Request, res: Response) => {
       });
     });
     const s = serializeLeave(leave);
-    await notifyLeaveDeciders(leave.id, `Leave request withdrawn: ${leave.user.name}`, `${leave.user.name} withdrew the request for leave for ${fmtRange(s.from_date, s.to_date)}. Nothing to decide.`);
+    const dates = fmtRange(s.from_date, s.to_date);
+    await tellProductionManager(leave, `Leave request withdrawn: ${leave.user.name}`, `${leave.user.name} withdrew the request for leave for ${dates}. Nothing to decide.`, "withdrew the leave request", dates);
     return res.status(200).json(s);
   } catch (err) {
     return sendError(res, err);

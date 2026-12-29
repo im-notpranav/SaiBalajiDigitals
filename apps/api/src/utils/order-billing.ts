@@ -1,3 +1,4 @@
+import { isWarrantyRedo, redoUnbilled, type RedoLine } from "./redo";
 import { computeTotals, ratesWaiting } from "./order-totals";
 
 /**
@@ -107,8 +108,8 @@ export function installedValue(order: {
 }
 
 /** Whether any work is in: a whole store, or one line of it. */
-export const anyInstalled = (order: { stores?: { installed_at: Date | string | null }[] | null; items?: { installed_at?: Date | string | null }[] | null }) =>
-  (order.stores ?? []).some((s) => s.installed_at) || (order.items ?? []).some((i) => i.installed_at);
+export const anyInstalled = (order: { stores?: { installed_at: Date | string | null }[] | null; items?: ({ installed_at?: Date | string | null } & RedoLine)[] | null }) =>
+  (order.stores ?? []).some((s) => s.installed_at) || (order.items ?? []).some((i) => i.installed_at && !isWarrantyRedo(i) && !redoUnbilled(i));
 
 /** A cash customer's order is billed by the system once everything is installed, so nobody asks for it before. */
 export const systemBills = (

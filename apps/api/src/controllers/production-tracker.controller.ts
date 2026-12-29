@@ -1,3 +1,4 @@
+import { redoSelect } from "../utils/redo";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { withFy } from "../utils/fy";
@@ -26,6 +27,7 @@ export const productionTracker = async (req: Request, res: Response) => {
         stores: { select: { id: true, store_name: true, location: true, installed_at: true, no_printing: true }, orderBy: { s_no: "asc" } },
         items: {
           select: {
+            ...redoSelect,
             order_store_id: true,
             production_completed: true,
             production_completed_at: true,

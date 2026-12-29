@@ -9,14 +9,15 @@
  *
  * Standard rates (owner, 2026-12-22): the admin sets one standard rate per line item, and only a
  * rate below it waits. One at or above it goes live by itself, on a first card and an uploaded
- * card too: such a row has a decided_at but no decider. A line item with no standard rate keeps
- * the 2026-12-20 rules. A line item whose rate varies by job (transportation) is never on a card.
+ * card too: such a row has a decided_at but no decider. A line item with no standard rate never
+ * waits either (owner, 2026-12-29). A line item whose rate varies by job (transportation) is never on a card.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
 import { deciderSays } from "./approval-kinds";
+import { atLeast } from "./rate-card-compare";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -31,23 +32,14 @@ export async function hasLiveCard(db: Db, clientId: number) {
   return (await db.rateCard.count({ where: { client_id: clientId, status: "ACTIVE" } })) > 0;
 }
 
-/** True when the admin has approved a card for this client: more than rates that passed on the standard alone. */
-export async function hasApprovedCard(db: Db, clientId: number) {
-  return (
-    (await db.rateCard.count({
-      where: { client_id: clientId, status: "ACTIVE", NOT: { decided_by: null, decided_at: { not: null } } },
-    })) > 0
-  );
-}
-
 export const VARIES = "This rate varies by job, so it is not kept on a rate card.";
 
 /** What a rate that passed on the standard alone carries: decided, but by nobody. */
 export const byStandard = () => ({ decided_at: new Date(), decision_note: "At or above the standard rate." });
 
 export interface RateGate {
-  /** Whether a CSM's rate goes live by itself. An uploaded card's rates are judged with upload: true. */
-  goesLive: (mediaId: number, rate: number, upload?: boolean) => boolean;
+  /** Whether a CSM's rate goes live by itself. */
+  goesLive: (mediaId: number, rate: number) => boolean;
   standard: (mediaId: number) => number | null;
 }
 
@@ -56,19 +48,18 @@ export interface RateGate {
  * lower than what was accepted before, so sending the same figure again never waits.
  */
 export async function rateGate(clientId: number): Promise<RateGate> {
-  const [media, live, approved] = await Promise.all([
+  const [media, live] = await Promise.all([
     prisma.media.findMany({ where: { standard_rate: { not: null } }, select: { id: true, standard_rate: true } }),
     liveRates([clientId]),
-    hasApprovedCard(prisma, clientId),
   ]);
   const std = new Map(media.map((m) => [m.id, Number(m.standard_rate)]));
   return {
     standard: (id) => std.get(id) ?? null,
-    goesLive: (id, rate, upload = false) => {
+    goesLive: (id, rate) => {
       const standard = std.get(id);
-      if (standard == null) return approved && !upload;
+      if (standard == null) return true;
       const now = live.get(`${clientId}:${id}`)?.rate ?? standard;
-      return rate >= Math.min(standard, now) - 0.004;
+      return atLeast(rate, Math.min(standard, now));
     },
   };
 }

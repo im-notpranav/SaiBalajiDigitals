@@ -34,7 +34,8 @@ async function askRemark(type: string, by = csm) {
   const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
   const r = await as(by).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type, reason: "Client asked for it" });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
-  return { order, item };
+  // A reprint or warranty job is a new line, and the request sits on it (2026-12-29).
+  return { order, item: r.body.redo_state ? await prisma.orderItem.findUniqueOrThrow({ where: { id: r.body.id } }) : item, old: item };
 }
 async function askAmount(type: "LessAmount" | "ExtraAmount", amount = 200) {
   const { order, store } = await makeOrder(csm);
@@ -89,17 +90,18 @@ describe("The Permission menu", () => {
     await give(head, ["REPRINT"], false);
     const { item } = await askRemark("Reprint");
     expect((await as(head).post(`/api/approvals/line_remark/${item.id}/approve`).send({})).status).toBe(404);
-    expect((await prisma.orderItem.findUniqueOrThrow({ where: { id: item.id } })).remarks_confirmed).toBe(false);
+    expect((await prisma.orderItem.findUniqueOrThrow({ where: { id: item.id } })).redo_state).toBe("PENDING");
   });
 });
 
 describe("Deciding", () => {
   it.each(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce"])("the Head approves %s, keeping the CSM's reason", async (type) => {
-    const { item } = await askRemark(type);
+    const { item, old } = await askRemark(type);
     const r = await as(head).post(`/api/approvals/line_remark/${item.id}/approve`).send({});
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toEqual({ ok: true });
-    const row = await prisma.orderItem.findUniqueOrThrow({ where: { id: item.id } });
+    // An approved reprint makes the old line the loss; the others mark the line asked about.
+    const row = await prisma.orderItem.findUniqueOrThrow({ where: { id: type === "Reprint" ? old.id : item.id } });
     expect([row.remarks, row.remarks_confirmed, row.remarks_confirmed_by, row.remarks_other_text]).toEqual([type, true, head.id, "Client asked for it"]);
     expect((await as(head).post(`/api/approvals/line_remark/${item.id}/reject`).send({ note: "Changed my mind" })).status).toBe(409);
   });
@@ -138,6 +140,8 @@ describe("Deciding", () => {
     const row = q.body.requests.find((r: { id: number }) => r.id === item.id);
     expect(row.summary).toContain("Flex");
     expect(JSON.stringify(q.body)).not.toContain("₹");
+    expect(row).toMatchObject({ kind: "REPRINT", amount: null });
+    expect(JSON.stringify(row)).not.toMatch(/"(rate|total_amount)"/);
     expect((await as(paster).post(`/api/approvals/line_remark/${item.id}/approve`).send({})).status).toBe(200);
   });
 

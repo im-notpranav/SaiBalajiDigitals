@@ -1,3 +1,4 @@
+import { countedLines, PRINTABLE, WAITING_REMARK } from "../utils/redo";
 import { computeTotals } from "../utils/order-totals";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
@@ -258,7 +259,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     const now = new Date();
 
     for (const order of openOrders) {
-      const items = order.items ?? [];
+      const items = countedLines(order.items ?? []);
       const assignedItems = givenLines(order);
       const hasProduction = assignedItems.length > 0;
       const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
@@ -313,7 +314,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     }
 
     const completedList = completedOrders.map((order) => {
-      const items = order.items ?? [];
+      const items = countedLines(order.items ?? []);
       const totalAmount = items.reduce((s: number, i: any) => s + Number(i.amount), 0);
       const totalQty = items.reduce((s: number, i: any) => s + Number(i.qty), 0);
       const lp = lastProducedAt(order);
@@ -361,7 +362,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     });
 
     const allOrders = [...openOrders, ...completedOrders];
-    const allItems = allOrders.flatMap((o) => o.items ?? []);
+    const allItems = allOrders.flatMap((o) => countedLines(o.items ?? []));
 
     return res.status(200).json({
       summary: {
@@ -405,6 +406,7 @@ export const getProdManagerDashboard = async (req: Request, res: Response) => {
       where: withFy({ status: "Active" }, req.fy),
       include: {
         items: {
+          where: PRINTABLE,
           include: {
             assignments: {
               include: { user: { select: { id: true, name: true } } },
@@ -712,7 +714,8 @@ async function adminWaitingData() {
     await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
-    prisma.orderItem.count({ where: { remarks: { not: null }, remarks_confirmed: false, order: { status: { not: "Completed" } } } }),
+    // Remarks, and the reprints and warranty jobs decided with them (owner, 2026-12-29).
+    prisma.orderItem.count({ where: WAITING_REMARK }),
     // One per client card waiting (2026-12-20), not one per rate.
     prisma.rateCard.groupBy({ by: ["client_id"], where: { status: "PENDING" } }),
     prisma.orderBlockException.count({ where: { status: "PENDING" } }),
@@ -722,7 +725,7 @@ async function adminWaitingData() {
     prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true, tax_amount: true } }),
     collectedBetween(monthStart, new Date(Date.now() + 86_400_000)),
     overdueBills(),
-    prisma.masterNameRequest.count({ where: { status: "PENDING" } }),
+    prisma.masterNameRequest.count({ where: { status: "PENDING", waits_for_id: null } }),
     prisma.area.count({ where: { is_active: true, needs_confirmation: true } }),
     // A CSM's ask to borrow a client is the client's CSM's to answer; the admin steps in when
     // that CSM is gone or has not answered in a day (2026-12-20).
@@ -852,7 +855,8 @@ export const getOpsHeadOverview = async (req: Request, res: Response) => {
         {
           who: "Production Manager",
           items: [
-            { key: "leave", label: "Leave requests", count: allocation[0]._count._all, oldest: oldest(allocation[0]), to: "/admin/leave" },
+            // The Operations Head's overview only: waiting leave is never a figure for the Admin (owner, 2026-12-29).
+            ...(req.user!.view_only ? [{ key: "leave", label: "Leave requests", count: allocation[0]._count._all, oldest: oldest(allocation[0]), to: "/admin/leave" }] : []),
             { key: "overtime", label: "Overtime entries", count: allocation[1]._count._all, oldest: oldest(allocation[1]), to: "/admin/overtime" },
             { key: "custom_jobs", label: "Custom job requests", count: allocation[2]._count._all, oldest: oldest(allocation[2]), to: "/admin/jobs" },
           ],

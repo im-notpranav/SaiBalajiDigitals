@@ -143,6 +143,13 @@ function buildCompare(row: QueueRow, order: any, other: any | null, perPiece: (m
       l.state = "removed";
       delta -= l.now.amount;
     }
+    if (p.transport && !(order.items ?? []).some((i: any) => i.is_transport)) {
+      const { km, rate } = p.transport;
+      const at = stores.find((s) => s.locationAfter) ?? stores[0];
+      const amount = Number((km * rate).toFixed(2));
+      at?.lines.push({ key: "transport", sNo: null, now: null, after: { media: "Transportation", width: 0, height: 0, qty: km, rate, amount, perPiece: true }, state: "new", note: "Up and down kilometres x rate" });
+      delta += amount;
+    }
     for (const [n, s] of (p.new_stores ?? []).entries()) {
       const lines = s.items.map((it, k) => ({ key: `ns${n}-${k}`, sNo: null, now: null, after: plainFigures(it, perPiece(it.media)), state: "new" as LineState }));
       delta += lines.reduce((sum, l) => sum + l.after.amount, 0);
@@ -172,6 +179,24 @@ function buildCompare(row: QueueRow, order: any, other: any | null, perPiece: (m
     const st = row.store_id ? storeById.get(row.store_id) : undefined;
     if (st) st.state = "focus";
     delta += (row.kind === "ExtraAmount" ? 1 : -1) * Number(row.amount ?? 0);
+  } else if (pending && row.redo && row.item_id) {
+    // A line made again. A reprint is billed in place of the old line, so the total stays the same.
+    const made = lineById.get(row.item_id);
+    const old = row.redo.of_id ? lineById.get(row.redo.of_id) : undefined;
+    const free = row.redo.kind === "WARRANTY";
+    if (made?.now) {
+      made.state = "new";
+      made.note = `${row.label}${row.reason ? `: ${row.reason}` : ""}. ${free ? "Made and fitted free" : "Billed once approved"}${row.redo.begun ? ". Printing has begun" : ""}`;
+      if (free) made.now = { ...made.now, amount: 0 };
+    }
+    if (old?.now && !free) {
+      old.state = "focus";
+      old.after = { ...old.now, amount: 0 };
+      old.note = `Becomes the loss: line ${row.redo.s_no} is printed in its place`;
+    } else if (old) {
+      old.state = "focus";
+      old.note = "Stays as it is, with its bill";
+    }
   } else if (pending && row.source === "line_remark" && row.item_id) {
     const l = lineById.get(row.item_id);
     if (l && l.now) {

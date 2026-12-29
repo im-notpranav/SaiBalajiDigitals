@@ -3,6 +3,7 @@ import { expenseLabel } from "../utils/expense-labels";
 import { billingFigures } from "../utils/order-billing";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable } from "../utils/order-totals";
+import { redoUnbilled, isPrintable } from "../utils/redo";
 import { payeeName } from "../utils/payment-payees";
 import { prisma } from "../utils/prisma";
 import { istDay, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
@@ -17,6 +18,10 @@ import type { Cell } from "./styled-xlsx";
  * is a loss. An order counts in the month it closed; running orders are given apart, as they stand.
  * An order with a line whose cost is not known is left out of every total rather than flattered.
  *
+ * Owner, 2026-12-29: a line item with no production cost costs its standard rate, unless that is 1,
+ * which means no fixed rate. Transportation costs nothing by itself: it is paid through payment
+ * requests. A reprint waiting or turned down earns nothing, and what was printed still costs.
+ *
  * The company's profit also takes off the general expenses, the vehicles' fuel and the monthly costs.
  */
 
@@ -27,34 +32,63 @@ interface CostRate {
   from: string;
   rate: number;
   per_piece: boolean;
+  /** No production cost is typed, so the line item's standard rate stands in. */
+  standard_used?: boolean;
 }
-export type CostRates = Map<string, CostRate[]>;
+type CostRates = Map<string, CostRate[]>;
 
-export async function costRates(): Promise<CostRates> {
-  const rows = await prisma.productionRate.findMany({ include: { media: { select: { name: true } } }, orderBy: { effective_from: "asc" } });
+/** A standard rate of 1 is typed on line items that have no fixed rate. */
+const NO_FIXED_RATE = 1;
+
+async function costRates(): Promise<CostRates> {
+  const media = await prisma.media.findMany({
+    select: { name: true, per_piece: true, standard_rate: true, rate_varies: true, is_transport: true, productionRates: { orderBy: { effective_from: "asc" } } },
+  });
   const out: CostRates = new Map();
-  for (const r of rows) {
-    const k = nameKey(r.media.name);
-    out.set(k, [...(out.get(k) ?? []), { from: r.effective_from.toISOString().slice(0, 10), rate: Number(r.rate), per_piece: r.per_piece }]);
+  for (const m of media) {
+    const standard = m.standard_rate == null || m.rate_varies ? NO_FIXED_RATE : Number(m.standard_rate);
+    const rates: CostRate[] = m.is_transport
+      ? [{ from: "", rate: 0, per_piece: false }]
+      : m.productionRates.length
+        ? m.productionRates.map((r) => ({ from: r.effective_from.toISOString().slice(0, 10), rate: Number(r.rate), per_piece: r.per_piece }))
+        : standard !== NO_FIXED_RATE
+          ? [{ from: "", rate: standard, per_piece: m.per_piece, standard_used: true }]
+          : [];
+    if (rates.length) out.set(nameKey(m.name), rates);
   }
   return out;
 }
 
 /** The rate in force on a day: the last one started by then, or the first one for an earlier order. */
-export const rateOn = (list: CostRate[] | undefined, on: string): CostRate | null => list?.filter((r) => r.from <= on).pop() ?? list?.[0] ?? null;
+const rateOn = (list: CostRate[] | undefined, on: string): CostRate | null => list?.filter((r) => r.from <= on).pop() ?? list?.[0] ?? null;
 
-/** What a line cost to make, or null when that is not known. */
-export function lineCost(line: { media: string; qty: unknown; total_sft: unknown }, on: string, rates: CostRates): { rate: number; per_piece: boolean; cost: number } | null {
-  return costAt(rateOn(rates.get(nameKey(line.media)), on), line);
+interface LineCost {
+  rate: number;
+  per_piece: boolean;
+  cost: number;
+  standard_used?: boolean;
 }
 
-function costAt(r: Pick<CostRate, "rate" | "per_piece"> | null, line: { qty: unknown; total_sft: unknown }): { rate: number; per_piece: boolean; cost: number } | null {
+/** What a line cost to make, or null when that is not known. */
+function costAt(r: Pick<CostRate, "rate" | "per_piece" | "standard_used"> | null, line: { qty: unknown; total_sft: unknown }): LineCost | null {
   if (!r) return null;
   const units = Number(r.per_piece ? line.qty : line.total_sft);
   // A line sold by the piece with no size cannot be costed by the square foot.
   if (!units && r.rate > 0) return null;
-  return { rate: r.rate, per_piece: r.per_piece, cost: round2(units * r.rate) };
+  return { rate: r.rate, per_piece: r.per_piece, cost: round2(units * r.rate), ...(r.standard_used ? { standard_used: true } : {}) };
 }
+const NO_COST: LineCost = { rate: 0, per_piece: false, cost: 0 };
+
+/** Work made again that no one has agreed to pay for, beside the free kinds of the registers. */
+const REDO_WAITING = "Reprint, not approved yet";
+const WASTED = "Wasted reprint";
+const UNPAID_KINDS = [...Object.values(FREE_LABEL), REDO_WAITING, WASTED];
+
+type Item = RegisterOrder["items"][number];
+const kindOf = (i: Item) => (i.redo_state === "REJECTED" ? WASTED : i.redo_state === "PENDING" ? REDO_WAITING : isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL);
+const incomeOf = (i: Item) => (redoUnbilled(i) ? 0 : itemBillable(i));
+/** Waiting for approval and not printed: it has cost nothing so far. */
+const notMade = (i: Item) => i.redo_state === "PENDING" && !i.production_completed && !isPrintable(i);
 
 /** Costs typed on an order's own lines, by line. Each stands in place of the usual cost (owner, 2026-12-29). */
 type OwnCosts = Map<number, { rate: number; per_piece: boolean }>;
@@ -84,11 +118,15 @@ type Payment = Awaited<ReturnType<typeof paymentsOf>> extends Map<number, infer 
 
 function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRates, own: OwnCosts, payments: Payment) {
   const b = baseRow(o, short);
-  const lines = o.items.map((i) => ({
-    id: i.id, own: own.has(i.id), usual: rateOn(rates.get(nameKey(i.media)), b.order_date), media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: itemBillable(i), kind: isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL,
-    // A lump-sum order makes nothing: its costs are its payments.
-    cost: own.has(i.id) ? costAt(own.get(i.id)!, i) : o.is_lump_sum ? { rate: 0, per_piece: false, cost: 0 } : lineCost(i, b.order_date, rates),
-  }));
+  const lines = o.items.map((i) => {
+    const usual = i.is_transport ? NO_COST : rateOn(rates.get(nameKey(i.media)), b.order_date);
+    return {
+      id: i.id, own: own.has(i.id), usual: usual && { rate: usual.rate, per_piece: usual.per_piece, ...("standard_used" in usual && usual.standard_used ? { standard_used: true } : {}) },
+      media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: incomeOf(i), kind: kindOf(i),
+      // A lump-sum order makes nothing: its costs are its payments.
+      cost: own.has(i.id) ? costAt(own.get(i.id)!, i) : o.is_lump_sum || notMade(i) ? NO_COST : costAt(usual, i),
+    };
+  });
   const missing = [...new Set(lines.filter((l) => !l.cost).map((l) => l.media))];
   // What was written off may hold tax, which was never income.
   const m = billingFigures(o);
@@ -201,7 +239,7 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
       return { media, lines: xs.length, sft: add(xs, (l) => l.sft), qty: add(xs, (l) => l.qty), income, cost, profit: round2(income - cost) };
     })
     .sort((a, b) => b.profit - a.profit);
-  const free = Object.values(FREE_LABEL)
+  const free = UNPAID_KINDS
     .map((kind) => {
       const xs = lines.filter((l) => l.kind === kind);
       return { kind, lines: xs.length, cost: add(xs, (l) => l.cost!.cost) };
@@ -233,8 +271,8 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
         ["Written off (already out of income)", inr(totals.write_off)], ["Cost of free work", inr(add(free, (x) => x.cost))], ["Orders left out, cost missing", totals.left_out], ["Income of those orders", inr(totals.left_out_value)],
       ]),
       plSheet("Closed orders", `${note}    An order whose cost is missing is not in the total or the summary.`, rows, (x) => x.closed_on),
-      table("Order lines", title, note, [["Order No", 14], ["Client", 30, true], ["Line item", 30, true], ["Kind of work", 18], ["Qty", 9], ["SFT", 11], ["Cost rate", 13], ["Charged by", 11], ["Cost to make", 17], ["Income", 17]],
-        done.flatMap((d) => d.lines.map((l): Cell[] => [d.row.order_no, d.row.client, l.media, l.kind, l.qty, l.sft, l.cost ? inr(l.cost.rate) : "Missing", l.cost ? (l.cost.per_piece ? "Piece" : "Sq ft") : "", l.cost ? inr(l.cost.cost) : "", inr(l.income)])), [4, 5, 8, 9]),
+      table("Order lines", title, note, [["Order No", 14], ["Client", 30, true], ["Line item", 30, true], ["Kind of work", 18], ["Qty", 9], ["SFT", 11], ["Cost rate", 13], ["Charged by", 11], ["Cost to make", 17], ["Income", 17], ["Note", 20]],
+        done.flatMap((d) => d.lines.map((l): Cell[] => [d.row.order_no, d.row.client, l.media, l.kind, l.qty, l.sft, l.cost ? inr(l.cost.rate) : "Missing", l.cost ? (l.cost.per_piece ? "Piece" : "Sq ft") : "", l.cost ? inr(l.cost.cost) : "", inr(l.income), l.cost?.standard_used ? "Standard rate used" : ""])), [4, 5, 8, 9]),
       table("Order payments", title, note, [["Order No", 14], ["Client", 30, true], ["Paid to", 24, true], ["Expense", 20, true], ["Purpose", 40, true], ["Date", 13], ["Amount", 16], ["State", 14]],
         rows.flatMap((x) => (payments.get(x.order_id) ?? []).map((p): Cell[] => [x.order_no, x.client, p.to, p.what, p.purpose, day(p.on), inr(p.amount), p.paid ? "Paid" : "Expected"])), [6]),
       ...(whole ? [table("Company costs", title, note, [["Kind", 20], ["Date", 13], ["What", 34, true], ["Detail", 40, true], ["Amount", 17]], costs.map((c) => [c.kind, day(c.on), c.what, c.detail, inr(c.amount)]), [4])] : []),
@@ -266,15 +304,14 @@ export async function orderExpenses(id: number, full: boolean) {
   const payments = (await paymentsOf([id])).get(id) ?? [];
   const profit = full ? await orderProfit(id) : null;
   const costOf = new Map((profit?.lines ?? []).map((l) => [l.id, l.cost?.cost ?? null]));
-  const kindOf = (i: RegisterOrder["items"][number]) => (isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL);
-  const division = [NORMAL, ...Object.values(FREE_LABEL)].flatMap((kind) => {
+  const division = [NORMAL, ...UNPAID_KINDS].flatMap((kind) => {
     const xs = o.items.filter((i) => kindOf(i) === kind);
     if (!xs.length) return [];
     const costs = xs.map((i) => costOf.get(i.id) ?? null);
     return [{
       kind, billed: kind === NORMAL, lines: xs.length, qty: add(xs, (i) => Number(i.qty)), sft: add(xs, (i) => Number(i.total_sft)),
       // What the work is worth at its rate. For free work this is the amount given up.
-      worth: add(xs, (i) => (kind === NORMAL ? itemBillable(i) : Number(i.amount))),
+      worth: add(xs, (i) => (kind === NORMAL ? incomeOf(i) : Number(i.amount))),
       ...(full ? { cost: costs.some((c) => c == null) ? null : add(costs, (c) => c!) } : {}),
     }];
   });

@@ -3,7 +3,7 @@ import { format } from "date-fns";
 import { CalendarClock, Search, X } from "lucide-react";
 import type { Order, OrderItem } from "@sb-oms/shared-types";
 import { fetchOrders } from "@/api/orders";
-import { LATE_AFTER_DAYS, ageDays, ageTone, fetchMyMachineQueue } from "@/api/machines";
+import { LATE_AFTER_DAYS, ageDays, ageTone, fetchMyQueue, type MyLine } from "@/api/machines";
 import { useShortClient } from "@/components/common/ClientName";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 const PAGE = 200;
 
-/** Every active order with work assigned to this operator, however many pages that takes. */
+/** Every active order this operator worked on or has work on, however many pages that takes. */
 async function fetchMyOrders(): Promise<Order[]> {
   const first = await fetchOrders({ status: "Active", limit: PAGE });
   const pages = Math.ceil((Number(first.pagination.total) || 0) / PAGE);
@@ -26,14 +26,14 @@ async function fetchMyOrders(): Promise<Order[]> {
 
 export const useMyOrders = () => useQuery({ queryKey: ["orders", "mine"], queryFn: fetchMyOrders });
 
+/** Everything they can complete now, in one list (owner, 2026-12-29). */
+export const useMyQueue = () => useQuery({ queryKey: ["my-queue"], queryFn: fetchMyQueue, refetchInterval: 30_000 });
+
 /** "Mine" is this person's own assignment, which can finish before the item as a whole does. */
 export const isMineDone = (item: OrderItem) => item.my_assignment_completed ?? item.production_completed ?? false;
 
 /** How many of an order's lines this operator still has to finish. */
-export const mineLeft = (order: Order) => (order.items ?? []).filter((i) => !isMineDone(i)).length;
-
-/** Orders with work left first, then the finished ones; each part keeps the order it came in. */
-export const pendingFirst = (orders: Order[]) => [...orders].sort((a, b) => Number(mineLeft(b) > 0) - Number(mineLeft(a) > 0));
+export const mineLeft = (order: Order) => (order.items ?? []).filter((i) => i.my_todo ?? !isMineDone(i)).length;
 
 /** When this item was given to this operator. */
 export function assignedAt(item: OrderItem, userId: number | undefined): string | null {
@@ -86,23 +86,6 @@ export function ageMatches(filter: AgeFilter, date: string | Date | null | undef
   return filter === "ontime" ? days <= LATE_AFTER_DAYS : filter === "orange" ? days > LATE_AFTER_DAYS && days <= 10 : days > 10;
 }
 
-/** True when the order, its client (full or short name), a store or one of its media has the text. */
-export function orderMatches(order: Order, q: string, short: (name: string) => string) {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return true;
-  const o = order as any;
-  return [
-    order.order_no,
-    order.client_name,
-    short(order.client_name),
-    order.creator_name,
-    o.store_name,
-    o.location,
-    ...(o.stores ?? []).flatMap((s: any) => [s.store_name, s.location]),
-    ...(order.items ?? []).map((i) => i.media),
-  ].some((v) => String(v ?? "").toLowerCase().includes(needle));
-}
-
 export interface WorkFilters {
   q: string;
   media: string;
@@ -113,35 +96,39 @@ export interface WorkFilters {
 export const NO_FILTERS: WorkFilters = { q: "", media: "all", age: "all", client: "all", csm: "all" };
 export const anyFilter = (f: WorkFilters) => f.q.trim() !== "" || f.media !== "all" || f.age !== "all" || f.client !== "all" || f.csm !== "all";
 
-/** The client and CSM filters, the same for an order and for a line in the machine queue. */
-export const whoMatches = (f: WorkFilters, o: { client_name: string; creator_name?: string | null }) =>
-  (f.client === "all" || o.client_name === f.client) && (f.csm === "all" || o.creator_name === f.csm);
+/** True when a line passes the search and every filter. The search reads its order, client, CSM, store and media. */
+export function lineMatches(f: WorkFilters, l: MyLine, short: (name: string) => string) {
+  const needle = f.q.trim().toLowerCase();
+  const { order: o, orderStore: s } = l;
+  return (
+    (f.media === "all" || l.media === f.media) &&
+    ageMatches(f.age, l.since) &&
+    (f.client === "all" || o.client_name === f.client) &&
+    (f.csm === "all" || o.creator_name === f.csm) &&
+    (!needle || [o.order_no, o.client_name, short(o.client_name), o.creator_name, s?.store_name, s?.location, l.media].some((v) => (v ?? "").toLowerCase().includes(needle)))
+  );
+}
 
 const uniqueSorted = (list: (string | null | undefined)[]) =>
   [...new Set(list.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b));
 
-/** Search, client, CSM, media and age, above the operator's lists and their machines' queue. */
+/** Search, client, CSM, media and age, above the operator's lists. */
 export function WorkFilterBar({
   value,
   onChange,
-  orders,
-  withQueue = true,
-  label = "Search my orders",
+  lines,
+  label = "Search my lines",
 }: {
   value: WorkFilters;
   onChange: (v: WorkFilters) => void;
-  orders: Order[];
-  /** Offer what waits on this person's machines as well as what is theirs. */
-  withQueue?: boolean;
+  /** What the choices are taken from. */
+  lines: MyLine[];
   label?: string;
 }) {
   const short = useShortClient();
-  // The same query as the queue panel below, so what waits on a machine can be filtered too.
-  const { data: queue } = useQuery({ queryKey: ["machine-queue"], queryFn: fetchMyMachineQueue, refetchInterval: 30_000, enabled: withQueue });
-  const lines = (withQueue && queue?.lines) || [];
-  const media = uniqueSorted([...orders.flatMap((o) => (o.items ?? []).map((i) => i.media as string)), ...lines.map((l) => l.media)]);
-  const clients = uniqueSorted([...orders.map((o) => o.client_name), ...lines.map((l) => l.order.client_name)]);
-  const csms = uniqueSorted([...orders.map((o) => o.creator_name), ...lines.map((l) => l.order.creator_name)]);
+  const media = uniqueSorted(lines.map((l) => l.media));
+  const clients = uniqueSorted(lines.map((l) => l.order.client_name));
+  const csms = uniqueSorted(lines.map((l) => l.order.creator_name));
   const pick = (key: "client" | "csm", every: string, label: string, list: string[], show: (v: string) => string) => (
     <Select value={value[key]} onValueChange={(v) => onChange({ ...value, [key]: v })}>
       <SelectTrigger className="w-full sm:w-44" aria-label={label}>
@@ -187,7 +174,7 @@ export function WorkFilterBar({
         </SelectContent>
       </Select>
       <Select value={value.age} onValueChange={(v) => onChange({ ...value, age: v as AgeFilter })}>
-        <SelectTrigger className="w-full sm:w-44" aria-label="Order age">
+        <SelectTrigger className="w-full sm:w-44" aria-label="Age">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

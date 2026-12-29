@@ -5,6 +5,8 @@ import { billingFigures, EPSILON, installedLeftToBill } from "../utils/order-bil
 import { closedAt, currentStage } from "../utils/order-stage";
 import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable, LOSS_REMARKS, ratesWaiting } from "../utils/order-totals";
+import { countedLines, isPrintable, redoUnbilled, storeLines } from "../utils/redo";
+import { REDO_LABEL } from "../utils/order-redo";
 import { prisma } from "../utils/prisma";
 import { ageBucket, bucketLabels, calendarDays, istDay, mean1, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
 import { ROLE_LABEL } from "../utils/roles";
@@ -51,12 +53,19 @@ export const FREE_LABEL: Record<string, string> = {
 };
 export const NORMAL = "Normal";
 
+/** A line made again is fitted by itself, even when its store was installed before. */
+const lineFitted = (i: RegisterOrder["items"][number], s: { installed_at: Date | null }) => !!(i.installed_at || (!i.redo_state && s.installed_at));
+
+/** The kind of work one line is, for the reports. */
+const lineKind = (i: RegisterOrder["items"][number]) =>
+  redoUnbilled(i) ? `${REDO_LABEL[i.redo_kind!]}, ${i.redo_state === "PENDING" ? "waiting for approval" : "rejected"}` : isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : i.is_transport ? "Transportation" : NORMAL;
+
 /** The kinds of work in an order: billed, free for one reason or another, or both. */
 export function casesOf(o: Pick<RegisterOrder, "items" | "remarks" | "merged_into_id" | "is_lump_sum">): string[] {
   const free = new Set(o.items.filter(isConfirmedLoss).map((i) => FREE_LABEL[i.remarks!]!));
   // An order closed with a remark of its own. A merged order carries one the system wrote.
   if (o.remarks && LOSS_REMARKS.has(o.remarks) && !o.merged_into_id) free.add(FREE_LABEL[o.remarks]!);
-  const billed = !o.items.length || o.items.some((i) => !isConfirmedLoss(i));
+  const billed = !o.items.length || o.items.some((i) => !isConfirmedLoss(i) && !redoUnbilled(i));
   return [...(o.is_lump_sum ? ["Lump sum"] : billed ? [NORMAL] : []), ...free];
 }
 
@@ -98,8 +107,9 @@ export function baseRow(o: RegisterOrder, short: (n: string) => string) {
     stores: o.stores.map((s) => (s.location && s.location !== s.store_name ? `${s.store_name} (${s.location})` : s.store_name)).join(", "),
     store_count: o.stores.length,
     media: [...new Set(o.items.map((i) => i.media))].join(", "),
-    lines: o.items.length,
-    sft: add(o.items, (i) => Number(i.total_sft)),
+    lines: countedLines(o.items).length,
+    // What the client ordered: work made again is not counted twice.
+    sft: add(storeLines(o.items), (i) => Number(i.total_sft)),
     cases: casesOf(o),
     value: m.value,
     billed: m.billed,
@@ -206,7 +216,7 @@ export async function orderRegister(r: ReportRange, f: RegisterFilters, forExcel
       table("Line items", t, note, [["Order No", 14], ["Order date", 13], ["Client", 30, true], ["Store", 30, true], ["Location", 18, true], ["Line item", 30, true], ["Width (in)", 10], ["Height (in)", 10], ["Qty", 8], ["SFT", 11], ["Charged by", 11], ["Rate", 13], ["Billable amount", 17], ["Kind of work", 18], ["Printed", 9], ["Installed", 10]],
         orders.flatMap((o) => o.items.map((i): Cell[] => {
           const s = storeOf.get(i.order_store_id)!;
-          return [o.order_no, day(istDay(o.date)), o.client_name, s.store_name, s.location, i.media, Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.total_sft), i.per_piece ? "Piece" : "Sq ft", inr(Number(i.rate)), inr(itemBillable(i)), isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL, i.production_completed ? "Yes" : "No", i.installed_at || s.installed_at ? "Yes" : "No"];
+          return [o.order_no, day(istDay(o.date)), o.client_name, s.store_name, s.location, i.media, Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.total_sft), i.per_piece ? "Piece" : "Sq ft", inr(Number(i.rate)), inr(itemBillable(i)), lineKind(i), i.is_transport ? "" : i.production_completed ? "Yes" : "No", i.is_transport ? "" : lineFitted(i, s) ? "Yes" : "No"];
         })), [8, 9, 12]),
       table("By CSM", t, note, [["CSM", 26, true], ["Orders", 10], ["Order value", 18]], by_csm.map((c) => [c.name, c.orders, inr(c.amount)]), [1, 2]),
       table("By month", t, note, [["Month", 14], ["Orders", 10], ["Order value", 18]], by_month.map((m) => [m.label, m.orders, inr(m.value)]), [1, 2]),
@@ -223,8 +233,8 @@ export async function orderLines(id: number) {
       const s = o.stores.find((x) => x.id === i.order_store_id)!;
       return {
         id: i.id, store: s.store_name, location: s.location, media: i.media, width: Number(i.width_inches), height: Number(i.height_inches), qty: Number(i.qty), sft: Number(i.total_sft), per_piece: i.per_piece,
-        rate: Number(i.rate), amount: itemBillable(i), kind: isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : NORMAL,
-        state: i.installed_at || s.installed_at ? "Installed" : i.production_completed ? "Printed" : i.started_at ? "Printing" : "Waiting",
+        rate: Number(i.rate), amount: itemBillable(i), kind: lineKind(i),
+        state: i.is_transport ? "Not printed" : !isPrintable(i) ? (i.redo_state === "PENDING" ? "Waiting for approval" : "Wasted") : lineFitted(i, s) ? "Installed" : i.production_completed ? "Printed" : i.started_at ? "Printing" : "Waiting",
       };
     }),
     bills: o.invoices.map((b) => ({ id: b.id, no: b.invoice_no, date: b.billing_date ? istDay(b.billing_date) : null, amount: Number(b.bill_amount), tax: Number(b.tax_amount), received: Number(b.amount_received ?? 0) })),
@@ -248,7 +258,7 @@ export async function unbilledWork(f: RegisterFilters): Promise<Register> {
     if (o.invoices.length && b.left_to_bill < EPSILON) return [];
     const ready = Math.min(b.left_to_bill, installedLeftToBill(o));
     const storeOf = new Map(o.stores.map((s) => [s.id, s]));
-    const at = o.items.flatMap((i) => {
+    const at = countedLines(o.items).flatMap((i) => {
       const w = lineWaits(i, storeOf.get(i.order_store_id)!, o.created_at);
       return w && (w.stage !== "Billing" || ready >= EPSILON) ? [{ ...w, amount: itemBillable(i) }] : [];
     });
@@ -425,7 +435,7 @@ export async function attendanceRegister(month: string): Promise<Register> {
     sheets: [
       summary(t, note, [["Field staff", totals.people], ["Attendance", totals.rate == null ? "" : `${totals.rate}%`], ["Days worked", totals.days], ["Half days", totals.half], ["Days absent", totals.absent], ["Days on leave", totals.leave], ["Duty hours", { min: totals.minutes }], ["Approved overtime hours", { min: totals.overtime_minutes }]]),
       { ...table("Totals per person", t, note, [["Name", 28, true], ["Code", 10], ["Role", 12], ["Full days", 10], ["Half days", 10], ["Days worked", 10], ["Absent", 10], ["On leave", 10], ["Attendance", 11], ["Duty hours", 12], ["Overtime hours", 12]],
-        rows.map((x) => [x.name, x.emp_code ?? "", x.role, x.full_days, x.half_days, x.days, x.absent, x.leave, x.rate == null ? "" : `${x.rate}%`, { min: x.minutes }, { min: x.overtime_minutes }]), [3, 4, 5, 6, 7]) },
+        rows.map((x) => [x.name, x.emp_code, x.role, x.full_days, x.half_days, x.days, x.absent, x.leave, x.rate == null ? "" : `${x.rate}%`, { min: x.minutes }, { min: x.overtime_minutes }]), [3, 4, 5, 6, 7]) },
       { ...table("Day by day", t, note, [["Name", 28, true], ["Role", 11], ...dates.map((d): [string, number] => [String(Number(d.slice(8))), 5])], rows.map((x) => [x.name, x.role, ...x.marks.map((m): Cell => (m.status ? { text: MARK[m.status], fill: DAY_STATUS_FILL[m.status] } : ""))])), total: undefined },
       table("Each date", t, note, [["Date", 13], ["Present", 10], ["Half day", 10], ["Absent", 10], ["On leave", 10], ["Overtime only", 12], ["Holiday", 22, true]], daily.map((d) => [day(d.day), d.present, d.half, d.absent, d.leave, d.overtime, d.off ?? ""]), [1, 2, 3, 4, 5]),
     ],

@@ -17,6 +17,9 @@ export interface FieldStaff {
   primary_field?: boolean;
   phone: string | null;
   email: string | null;
+  /** The code shown for the person: the username without its leading SBD. */
+  code?: string;
+  /** The older typed-in code, edited on the Field Staff page. */
   emp_code: string | null;
   photo_url?: string | null;
   is_active: boolean;
@@ -181,6 +184,8 @@ export interface JobStore {
   installed?: boolean;
   /** Direct install: no printing, so it is ready at once (2026-12-13). */
   no_printing?: boolean;
+  /** From the order picker: lines made again still to be fitted on a store already installed. */
+  again?: number;
 }
 
 /** The stores of an order a team can go to now: printed and not installed yet. */

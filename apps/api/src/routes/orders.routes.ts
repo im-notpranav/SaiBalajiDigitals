@@ -12,6 +12,7 @@ import {
   addStore,
   startOrder,
   deleteStore,
+  removeTransport,
   deleteOrder,
   createInvoice,
   recordInvoicePayment,
@@ -21,6 +22,7 @@ import {
   exportOrders,
   forceCloseOrder,
   reopenClosedOrder,
+  farLocations,
   flagOrderItem,
   setItemLossRemark,
   requestItemAdjustment,
@@ -116,6 +118,8 @@ router.patch("/:orderId/items/po", authorize("CSM", "ADMIN"), updateLinePos);
 router.delete("/:orderId/stores/:storeId", authorize("CSM", "ADMIN"), deleteStore);
 // Deleting is for untouched orders only (checked in the controller), and only by the super
 // admin; anything else is closed instead (GAP-F01).
+router.post("/out-of-base-city", authorize("CSM", "ADMIN"), farLocations);
+router.delete("/:id/transport", authorize("CSM", "ADMIN"), removeTransport);
 router.delete("/:id", authorize("ADMIN"), requireSuperAdmin, deleteOrder);
 // The CSM sends an installation back with a reason until the store is on a bill (2026-12-20).
 router.post("/:orderId/stores/:storeId/reject-install", authorize("CSM", "ADMIN"), rejectInstall);
@@ -135,7 +139,7 @@ router.get("/:id/follow-ups", authorize("ADMIN","ACCOUNTS","CSM"), getFollowUps)
 router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceDetails);
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
 router.put("/:id/close", authorize("ADMIN"), closeOrder);
-router.put("/:id/force-close", authorize("ADMIN"), forceCloseOrder);
+router.put("/:id/force-close", authorize("ADMIN"), requireSuperAdmin, forceCloseOrder);
 router.post("/:id/reopen", authorize("ADMIN"), reopenClosedOrder);
 // Accounts asks to close a billed order short; the admin decides under /api/billing (D14 b).
 router.post("/:id/close-requests", authorize("ACCOUNTS", "ADMIN"), requestCloseShort);

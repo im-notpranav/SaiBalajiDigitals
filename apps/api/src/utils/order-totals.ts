@@ -14,6 +14,8 @@
  * OrderAdjustment and count only when Approved.
  */
 
+import { redoUnbilled } from "./redo";
+
 /** Remarks that take the whole line off the bill. */
 export const LOSS_REMARKS = new Set(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other"]);
 /** Remarks that change what the line is billed at, without writing it off. */
@@ -22,7 +24,7 @@ export const ADJUSTMENT_REMARKS = new Set(["Revised", "ExtraAmount", "LessAmount
 export const isLossRemark = (remarks: string | null | undefined): boolean => !!remarks && LOSS_REMARKS.has(remarks);
 
 export const isConfirmedLoss = (item: any): boolean =>
-  isLossRemark(item?.remarks) && item?.remarks_confirmed === true;
+  isLossRemark(item?.remarks) && item?.remarks_confirmed === true && !redoUnbilled(item);
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -31,7 +33,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * + for Extra, - for Less, new minus old for Revised. 0 for everything else.
  */
 export function itemAdjustment(item: any): number {
-  if (!item?.remarks_confirmed) return 0;
+  if (!item?.remarks_confirmed || redoUnbilled(item)) return 0;
   const adj = Number(item.adjustment_amount) || 0;
   if (item.remarks === "ExtraAmount") return adj;
   if (item.remarks === "LessAmount") return -adj;
@@ -43,7 +45,8 @@ export function itemAdjustment(item: any): number {
 
 /** What one line contributes to the bill. */
 export function itemBillable(item: any): number {
-  if (isConfirmedLoss(item)) return 0;
+  // A reprint or warranty line not approved is on no bill (owner, 2026-12-29).
+  if (isConfirmedLoss(item) || redoUnbilled(item ?? {})) return 0;
   const amt = Number(item?.amount) || 0;
   // Revised is already reflected in `amount`.
   if (item?.remarks === "Revised") return amt;

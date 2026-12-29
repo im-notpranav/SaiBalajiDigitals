@@ -191,7 +191,7 @@ export const fetchOrderLines = (id: number) => apiFetch<OrderLines>(`/reports/re
 
 export interface OrderProfit {
   row: ProfitRow;
-  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; cost: { rate: number; per_piece: boolean; cost: number } | null; own: boolean; usual: { rate: number; per_piece: boolean } | null }[];
+  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; /** `standard_used`: no production cost is typed, so the minimum rate stands in. */ cost: { rate: number; per_piece: boolean; cost: number; standard_used?: boolean } | null; own: boolean; usual: { rate: number; per_piece: boolean; standard_used?: boolean } | null }[];
   payments: { id: number; to: string; what: string; purpose: string; amount: number; paid: boolean; on: string }[];
 }
 /** The expenses box on an order. `cost` and `profit` come to the Super Admin only. */
@@ -222,6 +222,10 @@ export interface CostItem {
   is_active: boolean;
   per_piece: boolean;
   rate_varies: boolean;
+  /** Paid through payment requests, so it needs no cost. */
+  is_transport?: boolean;
+  /** The minimum rate that stands in while no cost is typed. */
+  instead?: number | null;
   /** How many order lines use it. */
   lines: number;
   now: CostRate | null;

@@ -16,6 +16,9 @@ import {
   type BillRequestView,
 } from "@/api/accounts";
 import { fetchToBill, type ToBillRow } from "@/api/billing";
+import { noPapers, OrderPapers, PickPapers, RequestPapers, sendPapers } from "@/components/billing/BillPapers";
+import { BillTaxField, useBillTax } from "@/components/billing/BillTax";
+import { OrderDetailsButton } from "@/components/billing/OrderDetailsSheet";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { AgingBadge, ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
@@ -48,7 +51,7 @@ const STATUS: Record<BillRequest["status"], { label: string; cls: string }> = {
   CANCELLED: { label: "Not billed", cls: "border-muted bg-muted text-muted-foreground" },
 };
 const refresh = (qc: QueryClient) => {
-  for (const key of ["bill-requests", "billing-to-bill", "billing-bills", "accountant-dashboard", "orders", "order", "order-payments", "payment-orders"])
+  for (const key of ["bill-requests", "order-papers", "billing-to-bill", "billing-bills", "accountant-dashboard", "orders", "order", "order-payments", "payment-orders"])
     qc.invalidateQueries({ queryKey: [key] });
 };
 
@@ -86,18 +89,23 @@ export function useRemindCsms(onDone?: () => void) {
 export function RequestBillDialog({ order, amount, onClose }: { order: { id: number; order_no: string }; amount: number; onClose: () => void }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
+  const [papers, setPapers] = useState(noPapers);
   const ask = useMutation({
-    mutationFn: () => requestBill(order.id, note.trim() || null),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const { id } = await requestBill(order.id, note.trim() || null);
+      return sendPapers(id, papers);
+    },
+    onSuccess: (failed) => {
       toast.success(`Bill requested for ${order.order_no}`, { description: "Accounts has been told." });
+      if (failed.length) toast.error("Some papers were not attached. Add them on the order", { description: failed.join(" "), duration: 15_000 });
       refresh(qc);
       onClose();
     },
     onError: (err) => toast.error("Not requested", { description: friendlyError(err) }),
   });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open onOpenChange={(o) => !o && !ask.isPending && onClose()}>
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Request the bill of {order.order_no}</DialogTitle>
           <DialogDescription>Accounts makes the bill for what is installed so far: {formatCurrency(amount)}. When more is installed, you can ask again.</DialogDescription>
@@ -106,8 +114,9 @@ export function RequestBillDialog({ order, amount, onClose }: { order: { id: num
           Note for Accounts <span className="font-normal text-muted-foreground">(Optional)</span>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} />
         </label>
+        <PickPapers value={papers} onChange={setPapers} busy={ask.isPending} />
         <DialogFooter className="gap-2 sm:space-x-0">
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" disabled={ask.isPending} onClick={onClose}>Cancel</Button>
           <Button disabled={ask.isPending} onClick={() => ask.mutate()}>
             {ask.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />} Request Bill
           </Button>
@@ -178,6 +187,7 @@ export function OrderBills({ order }: { order: OrderBillState }) {
           );
         })}
       </ul>
+      <OrderPapers orderId={order.id} />
     </section>
   );
 }
@@ -193,7 +203,7 @@ export function OrderBillAsk({ order }: { order: OrderBillState }) {
         <div>
           <div className="font-semibold">Bill requested</div>
           <div className="text-xs text-muted-foreground">
-            {open.asker ? `${open.asker.name}, ` : ""}{day(open.created_at)}. Accounts makes it, and it shows here once done.
+            {open.asker ? `${open.asker.name}, ` : ""}{day(open.created_at)}. Accounts makes it, and it shows here once done. Papers can be added under Bills until then.
           </div>
         </div>
       </section>
@@ -485,12 +495,19 @@ export function BillRequestDialog({ request: r, as, onClose }: { request: BillRe
             </div>
           ))}
         </dl>
+        {accounts && isOpen(r) && <OrderDetailsButton orderId={r.order_id} />}
         {r.asked_note && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm">{r.asked_by ?? "Note"}: {r.asked_note}</p>}
         {r.status === "CANCELLED" && r.return_reason && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">Accounts sent it back: {r.return_reason}</p>}
         {r.file_name && (
           <Button variant="outline" size="sm" className="justify-self-start" onClick={() => openBillFile(r.id).catch(failed)}>
             <FileText aria-hidden /> <span className="as-typed max-w-72 truncate">{r.file_name}</span>
           </Button>
+        )}
+        {(r.papers.length > 0 || (isOpen(r) && !accounts)) && (
+          <section aria-label="Papers for Accounts">
+            <h3 className="mb-1.5 text-xs font-semibold">Papers for Accounts</h3>
+            <RequestPapers requestId={r.id} papers={r.papers} canEdit={isOpen(r) && !accounts} />
+          </section>
         )}
         {isOpen(r) && accounts && reason === null && <BillForm r={r} onDone={(no) => done(`Bill ${no} made for ${r.order_no}`)} onError={failed} onSendBack={() => setReason("")} />}
         {isOpen(r) && accounts && reason !== null && (
@@ -517,7 +534,8 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
   // A request from before 2026-12-24 may carry what its CSM had already filled in.
   const [no, setNo] = useState(r.invoice_no ?? "");
   const [amount, setAmount] = useState(String(Math.min(r.bill_amount ?? r.can_bill_now, r.can_bill_now)));
-  const [tax, setTax] = useState(r.tax_amount == null ? "" : String(r.tax_amount));
+  const gst = useBillTax(amount, r.tax_amount);
+  const { tax } = gst;
   const [on, setOn] = useState(r.billing_date ? format(new Date(r.billing_date), "yyyy-MM-dd") : today);
   const free = r.stores.filter((s) => s.installed_at && s.invoice_id == null);
   const [stores, setStores] = useState<number[]>(r.store_ids.length ? r.store_ids.filter((id) => free.some((s) => s.id === id)) : free.map((s) => s.id));
@@ -542,7 +560,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
         <label className="space-y-1 text-xs font-medium">Invoice number<Input value={no} onChange={(e) => setNo(e.target.value)} maxLength={50} required autoFocus /></label>
         <label className="space-y-1 text-xs font-medium">Bill date<Input type="date" max={today} value={on} onChange={(e) => setOn(e.target.value)} required /></label>
         <label className="space-y-1 text-xs font-medium">Amount before tax (₹)<Input type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={over} /></label>
-        <label className="space-y-1 text-xs font-medium">Tax amount (₹)<Input type="number" step="0.01" min="0" value={tax} onChange={(e) => setTax(e.target.value)} placeholder="0" /></label>
+        <BillTaxField tax={gst} className="space-y-1 text-xs font-medium" />
       </div>
       <div className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-sm">
         <span className="text-muted-foreground">Total to receive</span>

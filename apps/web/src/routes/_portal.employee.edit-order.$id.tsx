@@ -53,6 +53,7 @@ function essentialChanges(order: any, payload: CreateOrderInput, includeLines: b
     }
   }
   if (stores.length) out.stores = stores;
+  if (stores.length && payload.transport) out.transport = payload.transport;
   if (items.length) out.items = items;
   if (includeLines) {
     const removed = [...prevItems.keys()].filter((itemId) => !kept.has(itemId));
@@ -63,7 +64,11 @@ function essentialChanges(order: any, payload: CreateOrderInput, includeLines: b
 
 /** New lines on saved stores, and whole new stores: these save straight away. */
 function freshLines(payload: CreateOrderInput) {
-  const plain = (it: any) => ({ media: it.media, po_number: it.po_number, width_inches: it.width_inches, height_inches: it.height_inches, qty: it.qty, rate: it.rate });
+  const plain = (it: any) => ({
+    media: it.media, po_number: it.po_number, width_inches: it.width_inches, height_inches: it.height_inches, qty: it.qty, rate: it.rate,
+    // A recce line item is proposed as a Recce order by itself.
+    ...(it.remarks === "Recce" && { remarks: it.remarks, remarks_other_text: it.remarks_other_text }),
+  });
   const onSaved = (payload.stores ?? []).flatMap((s) => (s.id ? s.items.filter((it) => !it.id).map((it) => ({ ...plain(it), store_id: s.id! })) : []));
   const newStores = (payload.stores ?? [])
     .filter((s) => !s.id)
@@ -74,6 +79,7 @@ function freshLines(payload: CreateOrderInput) {
     count: onSaved.length + newStores.reduce((n, s) => n + s.items.length, 0),
     /** Line items whose typed rate should also go on the client's rate card. */
     rate_card_updates: payload.rate_card_updates ?? [],
+    transport: payload.transport ?? null,
   };
 }
 type Fresh = ReturnType<typeof freshLines>;
@@ -158,7 +164,7 @@ function EditOrderEmployee() {
     if (linePos.length > 0) await updateLinePos(orderId, linePos);
     const added: any[] = [...fresh.onSaved];
     for (const s of fresh.newStores) {
-      const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number, no_printing: s.no_printing });
+      const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number, no_printing: s.no_printing, transport: fresh.transport });
       added.push(...s.items.map((it) => ({ ...it, store_id: created.id })));
     }
     if (added.length > 0) {
@@ -188,7 +194,7 @@ function EditOrderEmployee() {
       .filter((s) => s.id && prevStores.get(s.id) && (s.po_number || "") !== (prevStores.get(s.id)!.po_number || ""))
       .map((s) => ({ id: s.id!, po: s.po_number || null }));
     const linePos = changedLinePos(order, payload);
-    const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0, rate_card_updates: [] } : freshLines(payload);
+    const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0, rate_card_updates: [], transport: null } : freshLines(payload);
     const ask = essentialChanges(order, payload, !lineItemsLocked);
     if (Object.keys(ask).length > 0) {
       setReason("");
@@ -265,7 +271,7 @@ function EditOrderEmployee() {
         if (s.store_name !== prev.store_name) patch.store_name = s.store_name;
         if (s.location !== prev.location) patch.location = s.location;
         if ((s.po_number || "") !== (prev.po_number || "")) patch.po_number = s.po_number || null;
-        if (Object.keys(patch).length > 0) await updateStore(orderId, s.id, patch);
+        if (Object.keys(patch).length > 0) await updateStore(orderId, s.id, { ...patch, transport: payload.transport });
       }
 
       const linePos = changedLinePos(order, payload);
@@ -277,7 +283,7 @@ function EditOrderEmployee() {
         if (s.id) { storeIdFor.set(idx, s.id); continue; }
         if (lineItemsLocked) continue; // a new store means new items
         const created = await addStore(orderId, {
-          store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing,
+          store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing, transport: payload.transport,
         });
         storeIdFor.set(idx, created.id);
       }

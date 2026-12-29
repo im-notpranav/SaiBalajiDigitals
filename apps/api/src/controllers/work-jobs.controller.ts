@@ -1,3 +1,5 @@
+import { withEmpCode } from "../utils/emp-code";
+import { isRedoToFit, redoSelect, STORE_LINE } from "../utils/redo";
 import { clientsByShortName } from "../utils/client-short-names";
 import { Request, Response } from "express";
 import type { Prisma, WorkJobStatus } from "@prisma/client";
@@ -548,7 +550,7 @@ export const routeSuggestions = async (req: Request, res: Response) => {
             store_name: true,
             location: true,
             no_printing: true,
-            items: { select: { production_completed: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true }, take: 1 } } },
+            items: { select: { ...redoSelect, production_completed: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true }, take: 1 } } },
           },
           orderBy: { s_no: "asc" },
         },
@@ -803,7 +805,7 @@ export const orderOptions = async (req: Request, res: Response) => {
             location: true,
             installed_at: true,
             no_printing: true,
-            items: { select: { production_completed: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true }, take: 1 } } },
+            items: { select: { ...redoSelect, production_completed: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true }, take: 1 } } },
           },
           orderBy: { s_no: "asc" },
         },
@@ -837,11 +839,16 @@ export const orderOptions = async (req: Request, res: Response) => {
       orders: orders.map(({ is_lump_sum, stores, ...o }) => {
         // A team can go only to printed stores (owner, 2026-12-12); lump-sum orders have no lines,
         // and a direct-install store needs no printing (2026-12-13).
-        const shown = stores.map(({ items, installed_at, ...s }) => ({
-          ...s,
-          installed: !!installed_at,
-          ready: is_lump_sum || isProduced(items, s.no_printing),
-        }));
+        const shown = stores.map(({ items, installed_at, ...s }) => {
+          // Work made again on an installed store still needs a team, even once its order is closed.
+          const again = installed_at ? items.filter(isRedoToFit) : [];
+          return {
+            ...s,
+            installed: !!installed_at && !again.length,
+            again: again.length,
+            ready: is_lump_sum || (again.length ? again.every((i) => i.production_completed) : isProduced(items, s.no_printing)),
+          };
+        });
         const open = shown.filter((s) => !s.installed);
         return {
           ...o,
@@ -858,7 +865,7 @@ export const orderOptions = async (req: Request, res: Response) => {
   }
 };
 
-const staffSelect = { id: true, name: true, role: true, extra_roles: true, phone: true, emp_code: true } as const;
+const staffSelect = { id: true, name: true, role: true, extra_roles: true, phone: true, username: true } as const;
 
 /** Active CSMs, for the job form's dropdown. */
 export const csmOptions = async (_req: Request, res: Response) => {
@@ -881,7 +888,7 @@ export const overview = async (req: Request, res: Response) => {
     const to = dayQuery.safeParse(req.query.to).success && String(req.query.to) >= from ? String(req.query.to) : from;
     const area = String(req.query.area ?? "").trim().toLowerCase();
     const [staff, jobs, leave] = await Promise.all([
-      prisma.user.findMany({ where: { ...withAnyRole(FIELD_ROLES), is_active: true, deleted_at: null }, select: { id: true, name: true, role: true, extra_roles: true, emp_code: true }, orderBy: { name: "asc" } }),
+      prisma.user.findMany({ where: { ...withAnyRole(FIELD_ROLES), is_active: true, deleted_at: null }, select: { id: true, name: true, role: true, extra_roles: true, username: true }, orderBy: { name: "asc" } }),
       prisma.workJob.findMany({
         where: { status: { not: "CANCELLED" }, start_date: { lte: parseDay(to) }, end_date: { gte: parseDay(from) } },
         select: { locality: true, area: { select: { name: true } }, members: { select: { user_id: true } } },
@@ -892,7 +899,7 @@ export const overview = async (req: Request, res: Response) => {
       }),
     ]);
     const unavailable = new Set([...leave.map((l) => l.user_id), ...jobs.flatMap((j) => j.members.map((m) => m.user_id))]);
-    const free = (role: string) => staff.map(fieldPerson).filter((s) => s.role === role && !unavailable.has(s.id));
+    const free = (role: string) => staff.map(fieldPerson).map(withEmpCode).filter((s) => s.role === role && !unavailable.has(s.id));
     const shown = area ? jobs.filter((j) => j.area?.name.toLowerCase() === area) : jobs;
     return res.status(200).json({
       from,
@@ -941,8 +948,9 @@ async function jobDetailsFor(viewer: Exclude<Viewer, { role: "field" }>, id: num
           store_name: true,
           location: true,
           items: {
+            where: { OR: [STORE_LINE, { redo_state: "APPROVED" }] },
             orderBy: { s_no: "asc" },
-            select: { id: true, s_no: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true },
+            select: { id: true, s_no: true, redo_kind: true, media: true, width_inches: true, height_inches: true, qty: true, total_sft: true },
           },
         },
       })
@@ -998,7 +1006,7 @@ async function boardFor(viewer: Exclude<Viewer, { role: "field" }>, rawDate: unk
       jobsByUser.set(m.user_id, list);
     }
   }
-  const people = staff.map(fieldPerson).map((s) => ({ ...s, jobs: jobsByUser.get(s.id) ?? [], leave: leaveByUser.get(s.id) ?? null }));
+  const people = staff.map(fieldPerson).map(withEmpCode).map((s) => ({ ...s, jobs: jobsByUser.get(s.id) ?? [], leave: leaveByUser.get(s.id) ?? null }));
   const free = (role: string) => people.filter((p) => p.role === role && p.jobs.length === 0 && !p.leave);
   return {
     date,
@@ -1096,7 +1104,7 @@ async function gridFor(viewer: Viewer, query: Request["query"]) {
   }
 
   const roleOrder = { PASTER: 0, HELPER: 1, DRIVER: 2 } as Record<string, number>;
-  const rows = staff.map(fieldPerson)
+  const rows = staff.map(fieldPerson).map(withEmpCode)
     .sort((a, b) => roleOrder[a.role] - roleOrder[b.role] || a.name.localeCompare(b.name))
     .map((s) => ({
       ...s,

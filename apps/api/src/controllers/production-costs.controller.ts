@@ -22,7 +22,7 @@ const bad = (res: Response, message: string) => res.status(400).json({ message }
 
 async function items() {
   const [media, used] = await Promise.all([
-    prisma.media.findMany({ select: { id: true, name: true, is_active: true, per_piece: true, rate_varies: true, productionRates: { orderBy: { effective_from: "desc" } } }, orderBy: { name: "asc" } }),
+    prisma.media.findMany({ select: { id: true, name: true, is_active: true, per_piece: true, rate_varies: true, standard_rate: true, is_transport: true, productionRates: { orderBy: { effective_from: "desc" } } }, orderBy: { name: "asc" } }),
     prisma.orderItem.groupBy({ by: ["media"], _count: { _all: true } }),
   ]);
   const lines = new Map<string, number>();
@@ -31,7 +31,9 @@ async function items() {
   return media
     .map((m) => {
       const history = m.productionRates.map((r) => ({ id: r.id, rate: Number(r.rate), per_piece: r.per_piece, from: dayOf(r.effective_from), note: r.note }));
-      return { id: m.id, name: m.name, is_active: m.is_active, per_piece: m.per_piece, rate_varies: m.rate_varies, lines: lines.get(nameKey(m.name)) ?? 0, now: history.find((h) => h.from <= today) ?? history[history.length - 1] ?? null, history };
+      // What stands in while no cost is typed (services/profit.ts): the standard rate, unless it is 1.
+      const standard = m.standard_rate == null || m.rate_varies || Number(m.standard_rate) === 1 ? null : Number(m.standard_rate);
+      return { id: m.id, name: m.name, is_active: m.is_active, per_piece: m.per_piece, rate_varies: m.rate_varies, is_transport: m.is_transport, instead: history.length || m.is_transport ? null : standard, lines: lines.get(nameKey(m.name)) ?? 0, now: history.find((h) => h.from <= today) ?? history[history.length - 1] ?? null, history };
     })
     .filter((m) => m.is_active || m.lines > 0 || m.history.length > 0);
 }

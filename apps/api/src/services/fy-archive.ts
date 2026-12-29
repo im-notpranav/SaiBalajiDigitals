@@ -1,3 +1,5 @@
+import { REDO_LABEL } from "../utils/order-redo";
+import { redoUnbilled } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
 import { shortNames } from "../utils/client-short-names";
 import { payeeName } from "../utils/payment-payees";
@@ -330,6 +332,8 @@ export async function buildFyWorkbook(fy: Fy) {
           adjustment_amount: true,
           original_amount: true,
           production_completed: true,
+          redo_kind: true,
+          redo_state: true,
           orderStore: { select: { s_no: true, store_name: true, location: true } },
         },
         orderBy: [{ orderStore: { s_no: "asc" } }, { s_no: "asc" }],
@@ -478,7 +482,7 @@ export async function buildFyWorkbook(fy: Fy) {
         SFT: num(i.total_sft),
         Rate: num(i.rate),
         Amount: num(i.amount),
-        Remark: i.remarks ? `${i.remarks}${i.remarks_confirmed ? "" : " (proposed)"}` : "",
+        Remark: redoUnbilled(i) ? `${REDO_LABEL[i.redo_kind!]} (${i.redo_state === "PENDING" ? "waiting" : "rejected"})` : i.remarks ? `${i.remarks}${i.remarks_confirmed ? "" : " (proposed)"}` : "",
         Reason: i.remarks_other_text ?? "",
         "Billed Amount": itemBillable(i),
         Printed: i.production_completed ? "Yes" : "No",

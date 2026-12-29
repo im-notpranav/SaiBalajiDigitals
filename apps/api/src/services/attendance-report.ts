@@ -66,7 +66,7 @@ function personWorkbook(month: string, p: FieldMonth) {
   return workbook([
     {
       name: "Attendance",
-      title: `${p.name}${p.emp_code ? ` (${p.emp_code})` : ""} - ${ROLE_LABEL[p.role] ?? p.role} - Attendance ${month}`,
+      title: `${p.name} (${p.emp_code}) - ${ROLE_LABEL[p.role] ?? p.role} - Attendance ${month}`,
       note: `Present ${t.full_days}   Half days ${t.half_days}   Absent ${t.absent}   On leave ${t.leave}   Days off ${t.day_off}   Overtime days ${t.overtime_days}   Days worked ${t.days}`,
       head: ["Date", "Day", "Status", "Login", "Logout", "Duty hours", "Overtime in", "Overtime out", "Overtime hours", "Holiday"],
       widths: [13, 8, 13, 13, 16, 12, 22, 22, 15, 20],

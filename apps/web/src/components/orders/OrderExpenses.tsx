@@ -143,6 +143,7 @@ function LineCosts({ lines, onEdit }: { lines: Line[]; onEdit: (l: Line) => void
               <p className="text-xs tabular-nums text-muted-foreground">
                 {l.cost ? `${l.cost.per_piece ? plural(l.qty, "piece") : `${num(l.sft)} sft`} at ₹${num(l.cost.rate)}` : "Cost not typed yet"}
                 {l.own && ", typed for this order"}
+                {l.cost?.standard_used && ". Standard rate used"}
               </p>
             </div>
             <span className="shrink-0 font-semibold tabular-nums">{l.cost ? inr(l.cost.cost) : "—"}</span>
@@ -176,7 +177,7 @@ function LineCostDialog({ line, onClose }: { line: Line; onClose: () => void }) 
         <DialogHeader>
           <DialogTitle>Production cost of {line.media}</DialogTitle>
           <DialogDescription>
-            For this line of this order only. {line.usual ? `The usual cost is ₹${num(line.usual.rate)} per ${unit(line.usual.per_piece)}.` : "This line item has no usual cost yet."}
+            For this line of this order only. {line.usual ? `The usual cost is ₹${num(line.usual.rate)} per ${unit(line.usual.per_piece)}${line.usual.standard_used ? ", its standard rate" : ""}.` : "This line item has no usual cost yet."}
           </DialogDescription>
         </DialogHeader>
         <form

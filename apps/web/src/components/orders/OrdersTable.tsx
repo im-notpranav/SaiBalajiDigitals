@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { OrderStageBadge } from "@/components/orders/StatusBadge";
+import { WarrantyOpenTag } from "@/components/orders/RedoTag";
 import { STAGE_ORDER, STAGE_STYLES, orderStage } from "@/lib/order-stage";
 import { inr } from "@/lib/format";
 import type { Order } from "@sb-oms/shared-types";
@@ -200,7 +201,10 @@ export function OrdersTable({
                     {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     <div className="truncate font-medium"><ClientName name={o.client_name} /></div>
                   </div>
-                  <OrderStageBadge order={o} />
+                  <div className="grid shrink-0 justify-items-end gap-1">
+                    <OrderStageBadge order={o} />
+                    <WarrantyOpenTag order={o} />
+                  </div>
                 </div>
                 <div className="text-sm text-muted-foreground">
                   {isWaitingForCsm(o) ? (
@@ -324,7 +328,12 @@ export function OrdersTable({
                     {showAmount && (
                       <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">{inr(o.total_amount ?? 0)}</TableCell>
                     )}
-                    <TableCell><OrderStageBadge order={o} /></TableCell>
+                    <TableCell>
+                      <div className="grid justify-items-start gap-1">
+                        <OrderStageBadge order={o} />
+                        <WarrantyOpenTag order={o} />
+                      </div>
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{created(o)}</TableCell>
                     {action ? (
                       <TableCell className="text-right">{action(o)}</TableCell>

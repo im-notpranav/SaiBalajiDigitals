@@ -40,20 +40,24 @@ export function OrderViewToggle({ value, onChange }: { value: OrderView; onChang
 }
 
 /** The whole order in one table, so nobody has to open store after store (owner, 2026-12-23). */
-export function SimpleOrder({
+export function SimpleOrder<T extends Pick<OrderItem, "s_no" | "media" | "width_inches" | "height_inches"> & { po_number?: string | null }>({
   items,
   storeOf,
   toggle,
   table,
+  asGiven = false,
 }: {
-  items: OrderItem[];
-  storeOf: (item: OrderItem) => OrderStore | undefined;
+  items: T[];
+  storeOf: (item: T) => (Pick<OrderStore, "s_no" | "store_name" | "location"> & { po_number?: string | null }) | undefined;
   toggle: ReactNode;
-  table: (rows: OrderItem[]) => ReactNode;
+  table: (rows: T[]) => ReactNode;
+  /** Lines of many orders, already sorted and searched by the page (an operator's queue). */
+  asGiven?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const found = useMemo(() => {
+    if (asGiven) return items;
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const sorted = [...items].sort((a, b) => (storeOf(a)?.s_no ?? 0) - (storeOf(b)?.s_no ?? 0) || (a.s_no ?? 0) - (b.s_no ?? 0));
     if (!terms.length) return sorted;
@@ -64,21 +68,23 @@ export function SimpleOrder({
     });
     // storeOf reads the same order as items, so it changes only with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, query]);
+  }, [items, query, asGiven]);
   const shown = found.slice(0, limit);
 
   return (
     <div className="border-t">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
-        <TableSearch
-          value={query}
-          onChange={(v) => {
-            setQuery(v);
-            setLimit(PAGE);
-          }}
-          placeholder="Search store, area, PO or item"
-          className="max-w-xs"
-        />
+        {!asGiven && (
+          <TableSearch
+            value={query}
+            onChange={(v) => {
+              setQuery(v);
+              setLimit(PAGE);
+            }}
+            placeholder="Search store, area, PO or item"
+            className="max-w-xs"
+          />
+        )}
         {toggle}
         <span className="text-xs tabular-nums text-muted-foreground sm:ml-auto">
           {found.length} {found.length === 1 ? "line" : "lines"}

@@ -5,6 +5,7 @@
  */
 
 import { isGiven, type GivenLine } from "./given-lines";
+import { storeLines } from "./redo";
 
 export const TRACKER_STAGES = ["WAITING", "IN_PRODUCTION", "READY", "OUT_FOR_INSTALL", "AWAITING_CSM"] as const;
 export type TrackerStage = (typeof TRACKER_STAGES)[number];
@@ -48,12 +49,14 @@ const names = (ns: string[]) => [...new Set(ns)].join(", ");
  * for a team from the day the order came in.
  */
 export function storeStage(
-  items: StageItem[],
+  all: StageItem[],
   jobs: StageJob[],
   csmName: string | null,
   orderDate: Date | null,
   noPrinting = false,
 ): StoreStage {
+  // Warranty work, a reprint not approved and transportation do not move the store.
+  const items = storeLines(all);
   const assigned = items.filter((i) => i.assignments.length > 0);
   if (assigned.length === 0 && !noPrinting) return { stage: "WAITING", since: orderDate, holder: "Production Executive", on_hold: false };
 
@@ -96,7 +99,7 @@ export function storeStage(
 export function isProduced(items: (GivenLine & { production_completed: boolean })[], noPrinting = false): boolean {
   // A direct-install store has nothing to print (2026-12-13).
   if (noPrinting) return true;
-  const assigned = items.filter(isGiven);
+  const assigned = storeLines(items).filter((i) => isGiven(i) || (!!i.redo_state && !i.installed_at));
   return assigned.length > 0 && assigned.every((i) => i.production_completed);
 }
 

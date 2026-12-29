@@ -112,7 +112,8 @@ describe("payments on the order", () => {
   it("writes off only what was not received when the admin closes an order with an advance", async () => {
     const { order } = await makeOrder(csm);
     await pay(order.id, 250);
-    await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Other", remarks_other_text: "Stopped" });
+    const boss = await makeUser("ADMIN", { is_super_admin: true });
+    await as(boss).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Other", remarks_other_text: "Stopped" });
     expect(Number((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).write_off_amount)).toBe(750);
     expect((await pay(order.id, 10)).status).toBe(400);
   });

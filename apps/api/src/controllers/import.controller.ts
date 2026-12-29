@@ -16,6 +16,7 @@ import { notifyNewMachineWork } from "../services/machine-notices";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
+import { clearTransportMachine, outOfBaseCity, settleTransport, transportName } from "../utils/order-transport";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
 import { sharedCashProblem } from "../utils/cash-customer";
@@ -62,7 +63,9 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
-    const parsed = parseOrderTemplate(buf, await loadAllMasterNames(prisma), req.user!.role !== "ADMIN", await perPieceNames());
+    const masters = await loadAllMasterNames(prisma);
+    const isFar = await outOfBaseCity(prisma, [...masters.LOCATION.values()]);
+    const parsed = parseOrderTemplate(buf, masters, req.user!.role !== "ADMIN", await perPieceNames(), { isFar, name: await transportName() });
     const { errors, rejected, fileError } = parsed;
     if (fileError) return res.status(400).json({ message: fileError });
     const { blocked, blocksAll } = blockedClients(errors);
@@ -147,6 +150,14 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     const whyLow = parsed.data.orders.map((o, i) => lowRateReasonBody(lowRates[i]!, o.stores.flatMap((s) => s.items), parsed.data.low_rate_reason)).filter((x) => x !== null);
     if (whyLow.length) return res.status(400).json({ ...whyLow[0], low_rate_lines: whyLow.flatMap((w) => w.low_rate_lines).slice(0, 50) });
 
+    // An order with a store Out of Base City carries one transportation line (owner, 2026-12-29).
+    const only = parsed.data.orders.length === 1;
+    for (const o of parsed.data.orders) {
+      const problem = await settleTransport(prisma, o.stores, o.transport ?? (only ? parsed.data.transport : null));
+      // With several orders one answer would not fit them all, so the sheet is corrected instead.
+      if (problem) return res.status(400).json(only ? problem : { message: `${o.client_name}: ${problem.message}` });
+    }
+
     // Each order's CSM must own the client, back it up, or the client must be open to all (D8).
     for (const o of parsed.data.orders) {
       const ownerId = isAdmin ? o.csm_user_id! : user.id;
@@ -203,7 +214,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
         await tx.orderItem.createMany({
           data: order.stores.flatMap((row, n) =>
             o.stores[n]!.items.map((it, k) => {
-              const per_piece = byPiece(it.media);
+              const trip = !!(it as { is_transport?: boolean }).is_transport;
+              const per_piece = trip || byPiece(it.media);
               return {
                 order_id: order.id,
                 order_store_id: row.id,
@@ -215,7 +227,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
                 rate: it.rate,
                 per_piece,
                 ...lineMoney({ width: it.width_inches, height: it.height_inches, qty: it.qty, rate: it.rate, per_piece }),
-                ...lowRates[i]!(it.media, it.rate),
+                ...(trip ? { is_transport: true, transport_km: it.qty } : lowRates[i]!(it.media, it.rate)),
                 // A remark from the sheet (D20): the admin's stands; a CSM's waits for the admin.
                 ...(it.remarks
                   ? {
@@ -232,6 +244,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
             }),
           ),
         });
+        await clearTransportMachine(tx, order.id);
         // The audit trigger only sees updates and deletes, and created_by may name someone else.
         await tx.auditLog.create({
           data: {

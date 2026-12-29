@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 
 /**
  * The app's one query cache. Going back to a page seen moments ago shows it at once and asks the
@@ -6,6 +6,13 @@ import { QueryClient } from "@tanstack/react-query";
  * still refreshes it straight away, through invalidateQueries.
  */
 export const queryClient = new QueryClient({
+  // Any save may settle a task or an approval, so the counts in the menu are asked for again at once.
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-waiting"] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-tasks"] });
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,

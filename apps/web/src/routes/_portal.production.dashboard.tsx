@@ -4,13 +4,13 @@ import {
   AssignedAt,
   NO_FILTERS,
   WorkFilterBar,
-  ageMatches,
-  isMineDone,
+  anyFilter,
   lateEdge,
+  lineMatches,
+  mineLeft,
   orderAssignedAt,
-  orderMatches,
   useMyOrders,
-  whoMatches,
+  useMyQueue,
 } from "@/components/production/my-work";
 import { useAuth } from "@/lib/auth-store";
 import { CsmTag } from "@/components/orders/CsmTag";
@@ -18,7 +18,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, CheckCircle2, Factory, Flag, Ruler, Workflow } from "lucide-react";
 import { format } from "date-fns";
 import { useState } from "react";
-import { MachineQueuePanel } from "@/components/production/MachineQueuePanel";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { KpiCard } from "@/components/kpi/KpiCard";
@@ -39,30 +38,26 @@ export const Route = createFileRoute("/_portal/production/dashboard")({
   component: ProductionDashboard,
 });
 
-/** This person's own work: the API returns only the orders and items assigned to them. */
+/** This person's own work: the lines on their machines or given to them, and those they finished. */
 function ProductionDashboard() {
   const { data, isLoading, error, refetch } = useMyOrders();
   const { user } = useAuth();
   const short = useShortClient();
   const [filters, setFilters] = useState(NO_FILTERS);
   const orders: Order[] = data ?? [];
-  const items = orders.flatMap((o) => o.items ?? []);
-  const toDo = items.filter((i) => !isMineDone(i));
+  const queue = useMyQueue();
+  const toDo = queue.data?.lines ?? [];
   const flagged = toDo.filter((i) => i.is_flagged).length;
-  const done = items.length - toDo.length;
-  const sftToDo = toDo.reduce((sum, i) => sum + (Number(i.total_sft) || 0), 0);
+  const done = orders.reduce((n, o) => n + (o.items?.length ?? 0) - mineLeft(o), 0);
+  // A line on two of their machines is in the queue twice, but its size counts once.
+  const sftToDo = [...new Map(toDo.map((l) => [l.id, Number(l.total_sft) || 0])).values()].reduce((sum, n) => sum + n, 0);
 
-  const leftOn = (o: Order) => (o.items ?? []).filter((i) => !isMineDone(i)).length;
+  /** The orders with a line that passes the filters; without any filter, the finished ones too. */
+  const matching = new Set(toDo.filter((l) => lineMatches(filters, l, short)).map((l) => l.order.id));
   // Unfinished orders first; the order finished long ago has nothing to say.
   const sorted = orders
-    .filter(
-      (o) =>
-        orderMatches(o, filters.q, short) &&
-        ageMatches(filters.age, o.date) &&
-        whoMatches(filters, o) &&
-        (filters.media === "all" || (o.items ?? []).some((i) => i.media === filters.media)),
-    )
-    .sort((a, b) => Number(leftOn(b) > 0) - Number(leftOn(a) > 0));
+    .filter((o) => !anyFilter(filters) || matching.has(o.id))
+    .sort((a, b) => Number(mineLeft(b) > 0) - Number(mineLeft(a) > 0));
 
   const attention: AttentionItem[] =
     flagged > 0
@@ -83,7 +78,7 @@ function ProductionDashboard() {
     <>
       <PageHeader
         title="My Production"
-        description="The work assigned to you and how far along it is."
+        description="The work on your machines or given to you, and how far along it is."
         crumbs={[{ label: "Dashboard" }]}
         actions={
           <Button asChild size="lg" className="rounded-xl shadow-soft">
@@ -94,8 +89,7 @@ function ProductionDashboard() {
         }
       />
 
-      <WorkFilterBar value={filters} onChange={setFilters} orders={orders} />
-      <MachineQueuePanel filters={filters} />
+      {toDo.length > 0 && <WorkFilterBar value={filters} onChange={setFilters} lines={toDo} label="Search my orders" />}
 
       <DashboardGuide>
         <p>
@@ -105,15 +99,15 @@ function ProductionDashboard() {
           <strong>SFT</strong> means square feet, the size of the print work.
         </p>
         <p>
-          <strong>Order cards:</strong> click one to see the order's sizes and details. An item is complete once
-          everyone assigned to it has finished their part.
+          <strong>Order cards:</strong> click one to see the order's sizes and details. A line on several machines
+          is complete once each machine's part is finished.
         </p>
       </DashboardGuide>
 
-      {isLoading ? (
+      {isLoading || queue.isLoading ? (
         <LoadingState label="Loading your work…" />
-      ) : error && !data ? (
-        <ErrorState title="Couldn't load your work" error={error} onRetry={() => refetch()} />
+      ) : (error && !data) || !queue.data ? (
+        <ErrorState title="Couldn't load your work" error={error ?? queue.error} onRetry={() => { void refetch(); void queue.refetch(); }} />
       ) : (
         <>
           <AttentionList items={attention} className="mb-6" />
@@ -124,7 +118,7 @@ function ProductionDashboard() {
               value={toDo.length}
               icon={Factory}
               accent="info"
-              hint="Assigned to you, not finished"
+              hint="On your machines or given to you"
               cta="Open the list"
               to="/production/queue"
             />
@@ -167,17 +161,17 @@ function ProductionDashboard() {
             {sorted.length === 0 ? (
               <EmptyState
                 icon={CheckCircle2}
-                title={orders.length ? "No order matches" : "Nothing is assigned to you right now"}
-                description={orders.length ? "Try another search, or clear the filters." : "Orders show here once items are assigned to you."}
+                title={orders.length ? "No order matches" : "Nothing to do right now"}
+                description={orders.length ? "Try another search, or clear the filters." : "Orders show here once a line is on your machine or given to you."}
               />
             ) : (
               <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {sorted.map((o) => {
                   const total = o.items?.length ?? 0;
-                  const left = leftOn(o);
+                  const left = mineLeft(o);
                   const finished = total - left;
                   const percent = total === 0 ? 0 : Math.round((finished / total) * 100);
-                  const held = (o.items ?? []).some((i) => i.is_flagged && !isMineDone(i));
+                  const held = (o.items ?? []).some((i) => i.is_flagged && i.my_todo);
                   return (
                     <li key={o.id}>
                       <Link

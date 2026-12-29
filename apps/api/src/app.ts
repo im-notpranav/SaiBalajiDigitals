@@ -49,6 +49,8 @@ app.use(cookieParser());
 app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
 // A fuel refill carries its four photos with it (owner, 2026-12-28).
 app.post("/api/fuel", authenticate, express.json({ limit: "12mb" }));
+// A client payment entered by the CSM carries its photo with it (owner, 2026-12-29).
+app.use("/api/billing/claims", authenticate, express.json({ limit: "8mb" }));
 // A sheet being corrected is kept cell by cell, up to 5,000 rows.
 app.use("/api/upload-fixes", authenticate, express.json({ limit: "8mb" }));
 app.use(express.json({ limit: "1mb" }));
@@ -129,7 +131,10 @@ import draftsRoutes from "./routes/drafts.routes";
 import uploadFixesRoutes from "./routes/upload-fixes.routes";
 import fuelRoutes from "./routes/fuel.routes";
 import fuelCardsRoutes from "./routes/fuel-cards.routes";
-import searchRoutes from "./routes/search.routes";
+import navRoutes from "./routes/nav.routes";
+import myRequestsRoutes from "./routes/my-requests.routes";
+import approvalsHistoryRoutes from "./routes/approvals-history.routes";
+import pendingTasksRoutes from "./routes/pending-tasks.routes";
 import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
 app.use("/api/auth", authRoutes);
@@ -179,7 +184,10 @@ app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/client-access", clientAccessRoutes);
 app.use("/api/fuel", fuelRoutes);
 app.use("/api/fuel-cards", fuelCardsRoutes);
-app.use("/api/search", searchRoutes);
+app.use("/api/nav", navRoutes);
+app.use("/api/my-requests", myRequestsRoutes);
+app.use("/api/approvals-history", approvalsHistoryRoutes);
+app.use("/api/pending-tasks", pendingTasksRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/tracking", trackingRoutes);
 app.use("/api/drafts", draftsRoutes);

@@ -9,7 +9,7 @@ import { ClientName } from "@/components/common/ClientName";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { OrdersFilterBar, OrdersPager, useOrdersFilters } from "@/components/orders/OrdersListFilters";
-import { AgeBadge, isMineDone, lateEdge, mineLeft, orderAssignedAt } from "@/components/production/my-work";
+import { AgeBadge, lateEdge, mineLeft, orderAssignedAt } from "@/components/production/my-work";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useRowLink } from "@/hooks/useRowLink";
 import { useAuth } from "@/lib/auth-store";
@@ -17,8 +17,8 @@ import { storeLabel, storeSubLabel } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 import type { OrdersSearch } from "@/components/orders/orders-search";
 
-/** Pending while the order is in production and a line of this operator's is unfinished. */
-const isPending = (o: Order) => o.status === "Active" && mineLeft(o) > 0;
+/** Pending while a line of this operator's is left to make, a warranty job on a closed order included. */
+const isPending = (o: Order) => mineLeft(o) > 0;
 
 /** An operator's orders: those with a line left for them, or on the Completed page those with a finished one. */
 export function OperatorOrders({ search, completed = false }: { search: OrdersSearch; completed?: boolean }) {
@@ -54,7 +54,7 @@ export function OperatorOrders({ search, completed = false }: { search: OrdersSe
   );
   const progress = (o: Order) => {
     const lines = o.items ?? [];
-    const held = isPending(o) && lines.some((i) => i.is_flagged && !isMineDone(i));
+    const held = isPending(o) && lines.some((i) => i.is_flagged && i.my_todo);
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5">
         {isPending(o) ? (
@@ -74,7 +74,7 @@ export function OperatorOrders({ search, completed = false }: { search: OrdersSe
       </span>
     );
   };
-  const made = (o: Order) => `${(o.items ?? []).filter(isMineDone).length} of ${o.items?.length ?? 0}`;
+  const made = (o: Order) => `${(o.items?.length ?? 0) - mineLeft(o)} of ${o.items?.length ?? 0}`;
 
   return (
     <>

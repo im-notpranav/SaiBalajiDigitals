@@ -9,7 +9,7 @@ import { ViewTabs } from "@/components/common/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth-store";
-import { downloadMasterExport, downloadMasterTemplate } from "@/api/masterLibrary";
+import { downloadMasterExport, downloadMasterTemplate, type MissingRate } from "@/api/masterLibrary";
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
 import { HolidaysTab } from "@/components/master-library/HolidaysTab";
@@ -55,11 +55,13 @@ const TAB_LABELS: Record<LibraryTab, string> = {
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
   head: () => ({ meta: [{ title: "Master Library — SBD BMS" }] }),
-  validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab; client?: string; view?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { tab?: LibraryTab; client?: string; view?: string; missing?: MissingRate } => ({
     tab: isLibraryTab(search.tab) ? search.tab : undefined,
     // Read by the Rate cards tab: whose card to open, and which list.
     client: typeof search.client === "string" ? search.client : undefined,
     view: typeof search.view === "string" ? search.view : undefined,
+    // Line items without a minimum rate or a production cost, ready to fill in (Super Admin).
+    missing: search.missing === "standard" || search.missing === "production" ? search.missing : undefined,
   }),
   component: MasterLibraryPage,
 });
@@ -85,7 +87,9 @@ function Library() {
   const superAdmin = !!useAuth().user?.is_super_admin;
   const qc = useQueryClient();
   const navigate = Route.useNavigate();
-  const asked = Route.useSearch().tab ?? "clients";
+  const search = Route.useSearch();
+  // The list of missing rates is on the line items tab, whatever the link says.
+  const asked = search.tab ?? (search.missing ? "media" : "clients");
   // Bulk import is the super admin's alone.
   const tab: LibraryTab = asked === "import" && !superAdmin ? "machines" : asked;
   const section = sectionOf(tab);
@@ -179,7 +183,7 @@ function Library() {
             ))}
         </TabsList>
         <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
-        <TabsContent value="media"><MasterListTab kind="MEDIA" /></TabsContent>
+        <TabsContent value="media"><MasterListTab kind="MEDIA" missing={search.missing} onMissing={(missing) => navigate({ search: { tab: "media", missing } })} /></TabsContent>
         <PageTab value="rate-cards"><RateCardPage mode="admin" /></PageTab>
         <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
         <TabsContent value="requests"><RequestsTab /></TabsContent>

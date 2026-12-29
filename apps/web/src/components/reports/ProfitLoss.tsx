@@ -79,7 +79,7 @@ function OrderDetails({ id }: { id: number }) {
                 {l.kind !== "Normal" && <Tag tone="orange">{l.kind}</Tag>}
               </div>
               <p className="text-sm tabular-nums text-muted-foreground">
-                {l.cost ? `${l.cost.per_piece ? plural(l.qty, "piece") : `${num(l.sft)} sft`} at a cost of ₹${num(l.cost.rate)}` : "Its production cost is not typed yet"}
+                {l.cost ? `${l.cost.per_piece ? plural(l.qty, "piece") : `${num(l.sft)} sft`} at a cost of ₹${num(l.cost.rate)}${l.cost.standard_used ? ". Standard rate used" : ""}` : "Its production cost is not typed yet"}
               </p>
               <p className="mt-1 text-sm tabular-nums">
                 Income {rs(l.income)}

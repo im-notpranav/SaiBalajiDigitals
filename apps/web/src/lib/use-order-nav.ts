@@ -187,6 +187,8 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "CSM") return `/employee/bill-requests${focus(b)}`;
     if (role === "ACCOUNTS") return `/accountant/billing?view=${a === "done" ? "done" : "open"}${focus(b, "&")}`;
   }
+  // A client payment a CSM entered, for Accounts to check (2026-12-29).
+  if (kind === "payment-claims" && role === "ACCOUNTS") return `/accountant/payments?view=claims${focus(a, "&")}`;
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {
     if (role === "CSM") return `/employee/client-access${focus(a)}`;

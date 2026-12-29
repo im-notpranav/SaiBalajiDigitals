@@ -6,9 +6,10 @@ import type { Response } from "express";
  * taken out in one place: every JSON reply to anyone else, set up in `authenticate`.
  *
  * `standard` is the name the rate card and approval replies give it. It stays, empty, beside
- * `has_standard`, because their pages tell "none set" from "not for you".
+ * `has_standard`, because their pages tell "none set" from "not for you". A production rate is hidden
+ * the same way, and an import's audit line ("Standard ₹60") loses its figure.
  */
-const GONE = new Set(["standard_rate", "low_rate_standard"]);
+const GONE = new Set(["standard_rate", "low_rate_standard", "production_rate"]);
 
 export function hideMinimumRate(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -29,7 +30,10 @@ export function hideMinimumRate(value: unknown): unknown {
   for (const key of Object.keys(from)) {
     if (GONE.has(key)) delete (out ??= { ...from })[key];
     else if (key === "standard" && from[key] != null) (out ??= { ...from })[key] = null;
-    else {
+    else if (key === "change" && typeof from[key] === "string") {
+      const v = (from[key] as string).replace(/Standard ₹[\d,.]*\d/g, "Standard rate");
+      if (v !== from[key]) (out ??= { ...from })[key] = v;
+    } else {
       const v = hideMinimumRate(from[key]);
       if (v !== from[key]) (out ??= { ...from })[key] = v;
     }

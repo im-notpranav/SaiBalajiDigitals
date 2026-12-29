@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Ban, CheckCircle2, Loader2, Scale, X } from "lucide-react";
+import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,9 +27,21 @@ import { friendlyError } from "@/lib/friendly-error";
  *  - Accounts asks to close it short; the admin approves or rejects;
  *  - the admin sets a new order value;
  *  - the admin force-closes it (on the admin order page), writing off what is not received.
- * Shown to Accounts and the admin only.
+ * Shown to Accounts and the admin only. Above it, the client payments the CSM enters for Accounts
+ * to approve (owner, 2026-12-29), which the order's CSM sees too.
  */
 export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: string }) {
+  const office = userRole === "ADMIN" || userRole === "ACCOUNTS" || userRole === "OPERATIONS_HEAD";
+  if (!order.billing || !(office || userRole === "CSM")) return null;
+  return (
+    <>
+      <OrderPaymentClaims orderId={order.id} orderNo={order.order_no} />
+      {office && <BillingFiguresPanel order={order} userRole={userRole} />}
+    </>
+  );
+}
+
+function BillingFiguresPanel({ order, userRole }: { order: any; userRole?: string }) {
   const queryClient = useQueryClient();
   const viewer = useAuth().user;
   const billing: BillingFigures | undefined = order.billing;
@@ -37,7 +50,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
   const [settingValue, setSettingValue] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
 
-  if (!billing || !(userRole === "ADMIN" || userRole === "ACCOUNTS" || userRole === "OPERATIONS_HEAD")) return null;
+  if (!billing) return null;
   const isAdmin = userRole === "ADMIN";
   const closed = order.status === "Completed" || order.status === "PaymentReceived";
   const waiting = requests.find((r) => r.status === "Requested");

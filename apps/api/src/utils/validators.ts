@@ -33,6 +33,15 @@ const baseOrderItemSchema = z.object({
   adjustment_amount: z.coerce.number().positive().optional().nullable(),
   /** The line's own PO. Kept only for clients whose orders take one (Client.line_po). */
   po_number: z.string().trim().max(50).optional().nullable(),
+  /** The order's transportation line: its kilometres stand in qty (utils/order-transport.ts). */
+  is_transport: z.boolean().optional(),
+  transport_km: z.coerce.number().positive("Enter the kilometres.").max(1_000_000).optional().nullable(),
+});
+
+/** Kilometres and rate typed when a store Out of Base City is added to, or moved on, a saved order. */
+export const transportAskSchema = z.object({
+  km: z.coerce.number().positive("Enter the kilometres.").max(1_000_000),
+  rate: z.coerce.number().positive("Enter the transportation rate.").max(1_000_000),
 });
 
 type ItemRemarkInput = { remarks?: string | null; remarks_other_text?: string | null; adjustment_amount?: number | null };
@@ -109,6 +118,8 @@ export const createOrderSchema = z.object({
   rate_card_updates: z.array(z.string().trim().max(200)).max(200).optional(),
   /** Why a rate is below the minimum; asked for only then (2026-12-28). */
   low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional(),
+  /** Kilometres and rate for an order Out of Base City whose lines carry no transportation. */
+  transport: transportAskSchema.optional().nullable(),
 })
   .refine(remarksTextRefine, { message: "A reason is required for this remark type.", path: ["remarks_other_text"] })
   .refine(uniqueStores, uniqueStoresConfig);
@@ -174,6 +185,7 @@ export const updateStoreSchema = z.object({
   store_name: z.string().min(1).max(100).optional(),
   location: z.string().min(1).max(100).optional(),
   po_number: z.string().max(50).optional().nullable(),
+  transport: transportAskSchema.optional().nullable(),
 });
 
 /** POs of saved lines, all together. Null or blank clears one. */
@@ -186,6 +198,7 @@ export const addStoreSchema = z.object({
   location: z.string().min(1).max(100),
   po_number: z.string().max(50).optional().nullable(),
   no_printing: z.boolean().optional(),
+  transport: transportAskSchema.optional().nullable(),
 });
 
 /** Mark a store direct install (no printing) or take the mark off (2026-12-13). */
@@ -231,7 +244,8 @@ const closeShape = z.object({
   remarks_other_text: z.string().trim().min(3, "Write a remark for closing this order.").max(500),
 });
 export const closeOrderSchema = closeShape;
-export const forceCloseOrderSchema = closeShape;
+/** Super Admin only. The order number is typed out, so the wrong order is never closed. */
+export const forceCloseOrderSchema = closeShape.extend({ confirm_order_no: z.string({ required_error: "Type the order number to confirm." }).trim().min(1, "Type the order number to confirm.").max(50) });
 export const reopenOrderSchema = z.object({ reason: z.string().trim().min(3, "Write why you are reopening this order.").max(500) });
 
 /**
@@ -243,6 +257,8 @@ export const itemLossRemarkSchema = z.object({
   remarks_other_text: z.string().max(500).optional().nullable(),
   adjustment_amount: z.coerce.number().positive().optional().nullable(),
   decision_note: z.string().max(500).optional().nullable(),
+  /** With Reprint: printed before its approval, first in every queue. */
+  urgent: z.boolean().optional(),
 }).superRefine(refineItemRemark);
 
 /**
@@ -253,6 +269,8 @@ export const itemLossRemarkSchema = z.object({
 export const itemAdjustmentRequestSchema = z.object({
   type: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other", "ExtraAmount", "LessAmount"]),
   amount: z.coerce.number().positive().optional().nullable(),
+  /** With Reprint: printed before its approval, first in every queue. */
+  urgent: z.boolean().optional(),
   reason: z.string().trim().min(3, "Write the reason, so the admin can decide without calling you.").max(500),
 });
 
@@ -309,6 +327,8 @@ export const designPathSchema = z.object({
 export const completeItemSchema = z.object({
   confirmation_reason: z.string().trim().min(1).max(500).optional(),
   production_completed: z.boolean(),
+  /** An operator on a line with several machines: the one they finished. */
+  machine_id: z.number().int().positive().optional(),
 });
 
 /** Production Manager: mark whole orders, or chosen items on them, as produced. */
@@ -615,11 +635,13 @@ export const bulkOrderSchema = z
             )
             .min(1)
             .max(50),
+          /** The sheet's kilometres and rate, for an order Out of Base City (owner, 2026-12-29). */
+          transport: transportAskSchema.optional().nullable(),
         })
         .refine(uniqueStores, uniqueStoresConfig);
 
 /** The orders on the upload review screen, one per client. */
-export const bulkOrdersSchema = z.object({ orders: z.array(bulkOrderSchema).min(1).max(200), low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional() });
+export const bulkOrdersSchema = z.object({ orders: z.array(bulkOrderSchema).min(1).max(200), low_rate_reason: z.string().trim().min(3, "Write the reason for the low rate.").max(500).optional(), /** For one order whose sheet had none. */ transport: transportAskSchema.optional().nullable() });
 
 /** What a CSM may change on a job they own: its work details, and which of their orders it is on. */
 export const csmJobSchema = z.object({

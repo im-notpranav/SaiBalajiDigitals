@@ -153,7 +153,7 @@ describe("several default machines on a line item", () => {
     const ask = (name: string, details: object) => as(csm).post("/api/master-library/requests").send({ kind: "MEDIA", name, details });
     const several = (await ask("Dec25 Asked Two", { machine_ids: [cnc.id, uv.id] })).body.request;
     const single = (await ask("Dec25 Asked One", { machine_id: epson.id })).body.request;
-    expect((await as(admin).post(`/api/master-library/requests/${several.id}/approve`).send({})).body.entry.default_machine_ids).toEqual([cnc.id, uv.id]);
-    expect((await as(admin).post(`/api/master-library/requests/${single.id}/approve`).send({})).body.entry.default_machine_ids).toEqual([epson.id]);
+    expect((await as(admin).post(`/api/master-library/requests/${several.id}/approve`).send({ standard_rate: 1 })).body.entry.default_machine_ids).toEqual([cnc.id, uv.id]);
+    expect((await as(admin).post(`/api/master-library/requests/${single.id}/approve`).send({ standard_rate: 1 })).body.entry.default_machine_ids).toEqual([epson.id]);
   });
 });

@@ -91,7 +91,7 @@ export function OvertimeRegister() {
       Role: (e) => FIELD_ROLE_LABELS[e.user.role],
       Status: (e) => OT_STATUS_LABELS[e.status],
     },
-    { more: (e) => e.remarks ?? "", placeholder: "Search person or work" },
+    { more: (e) => `${e.user.emp_code} ${e.remarks ?? ""}`, placeholder: "Search person, code or work" },
   );
   const pendingIds = t.rows.filter(mayDecide).map((e) => e.id);
   // Only what is on the screen counts as ticked: a row the search hides is never approved unseen.
@@ -207,7 +207,7 @@ export function OvertimeRegister() {
                   <TableCell className="whitespace-nowrap">{dayName(e.work_date)}</TableCell>
                   <TableCell>
                     <div className="font-medium">{e.user.name}</div>
-                    <div className="text-xs text-muted-foreground">{FIELD_ROLE_LABELS[e.user.role]}</div>
+                    <div className="text-xs text-muted-foreground">{FIELD_ROLE_LABELS[e.user.role]} · {e.user.emp_code}</div>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-sm tabular-nums">
                     {e.login ? `${format(new Date(e.login.in_at), "h:mm a")} – ${e.login.out_at ? format(new Date(e.login.out_at), "h:mm a") : "no logout"}` : `${e.start_time} – ${e.end_time}`}

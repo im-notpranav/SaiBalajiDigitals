@@ -1,9 +1,8 @@
-import type { RecordHit } from "@/api/search";
 import type { UserRole } from "@/lib/auth-store";
-import { orderPage } from "@/lib/use-order-nav";
 
 /**
- * What the menu's search box finds inside pages (owner, 2026-12-27): tabs, cards and "add" forms.
+ * What the menu's search box finds inside pages (owner, 2026-12-27): tabs, cards and "add" forms,
+ * never orders or other records (owner, 2026-12-29).
  * An entry shows only to someone whose menu has its `page`, so a new page needs its own lines here
  * and nothing about roles, unless some of the people with that page cannot use the entry.
  */
@@ -99,7 +98,15 @@ const FEATURES: Feature[] = [
     ["Orders to close short", "?tab=close_short", "closing"],
     ["Lump-sum orders to approve", "?tab=lump_sums"],
     ["Payments to approve", "?tab=payments", "expense"],
+    ["Low rates to approve", "?tab=low_rates", "below allowed price"],
+    ["Chat groups to approve", "?tab=chat_groups"],
+    ["Client payments to approve", "?tab=client_payments", "csm entered money received claim"],
+    ["Leave to approve", "?tab=leave", "holiday absent field staff"],
+    ["My Requests", "?view=requests", "sent asked status"],
   ]).map((f) => ({ ...f, roles: ["ADMIN" as const] })),
+  ...on("/admin/approvals", [["Approval history", "?view=history", "who approved rejected decided old"]]),
+  ...on("/my-approvals", [["My Requests", "?view=requests", "sent asked status approved rejected"]]),
+  ...on("/profile", [["Customise Menu", "?menu=1", "favourite star order arrange move reset"]]),
   ...on("/admin/reports", [
     ["Order Register", "?report=orders", "all orders report status completed free of cost warranty", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
     ["Unbilled Work", "?report=unbilled", "pending not billed ready to bill report", { roles: ["ADMIN", "OPERATIONS_HEAD"] }],
@@ -183,7 +190,7 @@ const FEATURES: Feature[] = [
 export interface NavMatch {
   key: string;
   label: string;
-  /** Said under the label: the page it is in, or what kind of record it is. */
+  /** Said under the label: the page it is in. */
   under: string;
   href: string;
 }
@@ -208,34 +215,4 @@ export function matchFeatures(q: string, pages: ReadonlyMap<string, string>, rol
     .sort((a, b) => a.r - b.r)
     .slice(0, 10)
     .map(({ f }) => ({ key: `${f.page} ${f.label}`, label: f.label, under: pages.get(f.page)!, href: f.go.startsWith("/") ? f.go : f.page + f.go }));
-}
-
-const KIND: Record<RecordHit["kind"], string> = {
-  order: "Order",
-  client: "Client",
-  user: "User",
-  field_staff: "Field staff",
-  vehicle: "Vehicle",
-  fuel_card: "Credit card",
-};
-
-/** Where a found record opens for this role, or null when it has no page for it. */
-function recordHref(role: UserRole, hit: RecordHit): string | null {
-  if (hit.kind === "order") return orderPage(role, String(hit.id));
-  const find = `find=${encodeURIComponent(hit.title)}`;
-  const library = (tab: string) => `/admin/master-library?tab=${tab}&${find}`;
-  if (role === "ADMIN") return library({ client: "clients", user: "users", field_staff: "field-staff", vehicle: "vehicles", fuel_card: "cards" }[hit.kind]);
-  if (hit.kind === "client" && role === "CSM") return `/employee/clients?${find}`;
-  if (hit.kind === "field_staff") return `/admin/field-staff?${find}`;
-  if (hit.kind === "vehicle") return `/admin/masters?tab=vehicles&${find}`;
-  if (hit.kind === "fuel_card") return `/cost-control/cards?${find}`;
-  return null;
-}
-
-export function recordMatches(role: UserRole, hits: RecordHit[], shortClient: (name: string) => string): NavMatch[] {
-  return hits.flatMap((h) => {
-    const href = recordHref(role, h);
-    const detail = h.kind === "order" ? shortClient(h.detail) : h.detail;
-    return href ? [{ key: `${h.kind} ${h.id}`, label: h.title, under: [KIND[h.kind], detail].filter(Boolean).join(" · "), href }] : [];
-  });
 }

@@ -176,7 +176,6 @@ export function UsersPage() {
         phone: (data.phone ?? "").trim(),
         email: (data.email ?? "").trim(),
         whatsapp_opt_out: !!data.whatsapp_opt_out,
-        emp_code: data.emp_code?.trim() || null,
         ...(codeChanged ? { csm_code: code, replace_csm_code: data.original_csm_code || null } : {}),
         ...(codeRemoved ? { csm_code: null, replace_csm_code: data.original_csm_code } : {}),
       });
@@ -399,17 +398,6 @@ export function UsersPage() {
                 <Input id="eu-name" value={editUser.name} onChange={(e) => setEditUser({ ...editUser, name: e.target.value })} />
               </div>
               <UsernameField id="eu-username" value={editUser.username} onChange={(v) => setEditUser({ ...editUser, username: v })} />
-              <div className="grid gap-2">
-                <Label htmlFor="eu-emp-code">Employee code <span className="font-normal text-muted-foreground">(optional)</span></Label>
-                <Input
-                  id="eu-emp-code"
-                  value={editUser.emp_code ?? ""}
-                  onChange={(e) => setEditUser({ ...editUser, emp_code: e.target.value })}
-                  placeholder="e.g. 300"
-                  autoComplete="off"
-                  maxLength={20}
-                />
-              </div>
               <div className="grid gap-2">
                 <Label>Role</Label>
                 <Select

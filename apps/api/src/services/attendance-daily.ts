@@ -40,7 +40,7 @@ export const clock = (iso: string | null, day: string) => {
   return at.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) > day ? `${time} (+1)` : time;
 };
 /** Codes such as 106 are numbers in the sheet; "007" or "A12" stay as written. */
-export const code = (c: string | null): Cell => (c && /^[1-9]\d{0,8}$/.test(c) ? Number(c) : (c ?? ""));
+export const code = (c: string): Cell => (/^[1-9]\d{0,8}$/.test(c) ? Number(c) : c);
 /** Overtime in, out and hours. Two on one day share the cells. */
 export const overtimeCells = (d: Pick<FieldDay, "day" | "overtime" | "overtime_minutes">): Cell[] => [
   d.overtime.map((o) => clock(o.in_at, d.day)).join(" / "),

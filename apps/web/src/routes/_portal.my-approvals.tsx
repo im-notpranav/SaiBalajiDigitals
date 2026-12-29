@@ -5,6 +5,8 @@ import { format, formatDistanceToNowStrict } from "date-fns";
 import { Check, FileText, Inbox, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { ClientName } from "@/components/common/ClientName";
+import { ViewTabs } from "@/components/common/ViewTabs";
+import { MyRequests } from "@/components/approvals/RequestLog";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { FilterPill } from "@/components/master-library/shared";
@@ -16,7 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, type ApprovalRow, type PaymentData } from "@/api/approvals";
+import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, useMyApprovals, type ApprovalRow, type PaymentData } from "@/api/approvals";
 import type { NameRequest } from "@/api/masterLibrary";
 import type { LowRateOrder, WaitingCard } from "@/api/rateCards";
 import { LowRateReview } from "@/components/rates/LowRates";
@@ -27,8 +29,9 @@ import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/my-approvals")({
-  head: () => ({ meta: [{ title: "My Approvals — SBD BMS" }] }),
-  validateSearch: (s: Record<string, unknown>): { kind?: string; open?: string } => ({
+  head: () => ({ meta: [{ title: "Approvals — SBD BMS" }] }),
+  validateSearch: (s: Record<string, unknown>): { view?: "requests"; kind?: string; open?: string } => ({
+    view: s.view === "requests" ? "requests" : undefined,
     kind: typeof s.kind === "string" ? s.kind : undefined,
     open: typeof s.open === "string" ? s.open : undefined,
   }),
@@ -46,10 +49,51 @@ const cardDecider: CardDecider = {
 };
 
 /**
+ * For every employee (owner, 2026-12-29): the requests they may approve, and those they sent
+ * themself. Only the second shows for someone who approves nothing.
+ */
+function MyApprovalsPage() {
+  const { user } = useAuth();
+  const navigate = Route.useNavigate();
+  const { view } = Route.useSearch();
+  // The Admin's own approvals are on their own page.
+  const { data, isLoading } = useMyApprovals(user?.role);
+  const approver = !!data?.kinds.length;
+  const mine = !approver || view === "requests";
+
+  return (
+    <>
+      <PageHeader
+        title="Approvals"
+        description={mine ? "Everything you asked for, with its answer." : "Requests waiting for you. The person who asked is told your answer."}
+        crumbs={[{ label: "Approvals" }]}
+      />
+      {isLoading ? (
+        <LoadingState />
+      ) : (
+        <>
+          {approver && (
+            <ViewTabs
+              label="Approvals"
+              className="mb-3"
+              views={[{ key: "approve", label: "To Approve" }, { key: "requests", label: "My Requests" }]}
+              value={mine ? "requests" : "approve"}
+              counts={{ approve: data?.total }}
+              onChange={(v) => navigate({ search: v === "requests" ? { view: v } : {}, replace: true })}
+            />
+          )}
+          {mine ? <MyRequests /> : <ToApprove />}
+        </>
+      )}
+    </>
+  );
+}
+
+/**
  * Requests this person may approve (owner, 2026-12-27): the Operations Head, and anyone given a
  * kind in Master Library > Permission. A notification opens its own request here.
  */
-function MyApprovalsPage() {
+function ToApprove() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const navigate = Route.useNavigate();
@@ -67,11 +111,8 @@ function MyApprovalsPage() {
     show(null);
   };
 
-  const head = <PageHeader title="My Approvals" description="Requests waiting for you. The person who asked is told your answer." crumbs={[{ label: "My Approvals" }]} />;
-  if (isPending) return <>{head}<LoadingState /></>;
-  if (error) return <>{head}<ErrorState error={error} onRetry={() => refetch()} /></>;
-  if (!data.kinds.length)
-    return <>{head}<EmptyState icon={Inbox} title="No approvals given to you" description="The Admin chooses who may approve requests, in Master Library under Permission." /></>;
+  if (isPending) return <LoadingState />;
+  if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
 
   const count = (k: string) => data.requests.filter((r) => r.kind === k).length;
   const rows = kind ? data.requests.filter((r) => r.kind === kind) : data.requests;
@@ -91,7 +132,6 @@ function MyApprovalsPage() {
 
   return (
     <>
-      {head}
       <div className="surface-panel mb-3 flex flex-wrap items-center gap-1.5 p-3">
         <FilterPill active={!kind} onClick={() => navigate({ search: {}, replace: true })} count={data.requests.length}>All</FilterPill>
         {data.kinds.filter((k) => k.key === kind || count(k.key) > 0).map((k) => (

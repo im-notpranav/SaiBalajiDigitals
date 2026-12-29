@@ -5,7 +5,7 @@ import { prisma } from "../utils/prisma";
 import { lineMoney, perPieceNames } from "../utils/line-money";
 import { checkMasterNames } from "../utils/lookups";
 import { csmMayOpen } from "../utils/client-owner";
-import { bulkOrderSchema, createOrderSchema } from "../utils/validators";
+import { bulkOrderSchema, createOrderSchema, transportAskSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { addDraft, createFromDraft, refreshDrafts, withName, type DraftPayload, type Gap } from "../services/upload-drafts";
 
@@ -27,7 +27,10 @@ type Row = Prisma.UploadDraftGetPayload<{ include: typeof include }>;
 
 const out = ({ payload, original, missing, creating_at, owner_role, ...d }: Row, byPiece: (name: string) => boolean, full = false) => {
   const p = payload as unknown as DraftPayload;
-  const stores = p.source === "rates" ? [] : (p.order.stores as { store_name?: string; location: string; items: any[] }[]);
+  const stores = p.source === "rates" ? [] : [...(p.order.stores as { store_name?: string; location: string; items: any[] }[])];
+  // The sheet's transportation stands beside its lines until the order is made.
+  const trip = p.source === "rates" ? null : (p.order.transport as { km: number; rate: number } | null | undefined);
+  if (trip && stores[0]) stores[0] = { ...stores[0], items: [...stores[0].items, { media: "Transportation", width_inches: 0, height_inches: 0, qty: trip.km, rate: trip.rate, is_transport: true }] };
   const items = stores.flatMap((s) => s.items);
   return {
     ...d,
@@ -38,7 +41,7 @@ const out = ({ payload, original, missing, creating_at, owner_role, ...d }: Row,
         : {
             stores: stores.length,
             items: items.length,
-            amount: Math.round(items.reduce((n, i) => n + lineMoney({ width: Number(i.width_inches) || 0, height: Number(i.height_inches) || 0, qty: Number(i.qty), rate: Number(i.rate), per_piece: byPiece(String(i.media ?? "")) }).amount, 0) * 100) / 100,
+            amount: Math.round(items.reduce((n, i) => n + lineMoney({ width: Number(i.width_inches) || 0, height: Number(i.height_inches) || 0, qty: Number(i.qty), rate: Number(i.rate), per_piece: !!i.is_transport || byPiece(String(i.media ?? "")) }).amount, 0) * 100) / 100,
           },
     ...(full && { stores, rates: p.source === "rates" ? p.rows : undefined }),
   };
@@ -161,7 +164,10 @@ export const createDraftNow = async (req: Request, res: Response) => {
   try {
     const d = await openDraft(req);
     const reason = typeof req.body?.low_rate_reason === "string" ? req.body.low_rate_reason.trim().slice(0, 500) : "";
-    const made = await createFromDraft(d.id, reason || undefined);
+    // Its location was approved as Out of Base City only later, so the sheet had no transportation.
+    const transport = req.body?.transport ? transportAskSchema.safeParse(req.body.transport) : null;
+    if (transport && !transport.success) throw new HttpError(400, "Enter the kilometres and the transportation rate.");
+    const made = await createFromDraft(d.id, reason || undefined, transport?.data);
     if (made.status >= 300) return res.status(made.status).json(made.body);
     return res.status(201).json({ draft: out(await openDraft(req), await perPieceNames()) });
   } catch (err) {

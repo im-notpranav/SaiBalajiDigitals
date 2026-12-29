@@ -2,6 +2,7 @@ import { shortNames } from "../utils/client-short-names";
 import { isGiven } from "../utils/given-lines";
 import { billingFigures, billTotal, EPSILON, installedLeftToBill } from "../utils/order-billing";
 import { OPEN_STATUSES } from "../utils/order-status";
+import { countedLines } from "../utils/redo";
 import { prisma } from "../utils/prisma";
 import { ageBucket, bucketLabels, calendarDays, istDay, round2 } from "../utils/report-range";
 import type { Built } from "./reports-extra";
@@ -35,6 +36,7 @@ interface PendingLine {
   production_completed: boolean;
   production_completed_at: Date | null;
   installed_at: Date | null;
+  is_transport?: boolean;
   assignments: { assigned_at: Date }[];
 }
 interface PendingStore {
@@ -46,6 +48,8 @@ interface PendingStore {
 /** Where one line waits and since when; null once it is billed with its store. */
 export function lineWaits(line: PendingLine, store: PendingStore, ordered: Date): { stage: PendingStage; since: Date } | null {
   const installed = line.installed_at ?? store.installed_at;
+  // Transportation is not made or fitted: it waits only for its bill.
+  if (line.is_transport && !installed) return null;
   // A line fitted after its store's bill was made is not on that bill.
   if (installed) return store.invoice && installed <= store.invoice.created_at ? null : { stage: "Billing", since: installed };
   if (line.production_completed) return { stage: "Installation", since: line.production_completed_at ?? ordered };
@@ -78,7 +82,7 @@ export async function pendingOrdersReport(f: Filters): Promise<Built> {
     const groups = new Map<PendingStage, { lines: typeof o.items; since: Date }>();
     // Bills need not name their stores, so the amounts decide whether installed work is still unbilled.
     const billDue = installedLeftToBill(o) >= EPSILON;
-    for (const line of o.items) {
+    for (const line of countedLines(o.items)) {
       const at = lineWaits(line, storeOf.get(line.order_store_id)!, o.created_at);
       if (!at || (at.stage === "Billing" && !billDue)) continue;
       const g = groups.get(at.stage);
@@ -92,7 +96,7 @@ export async function pendingOrdersReport(f: Filters): Promise<Built> {
       client_short: short(o.client_name),
       csm: o.creator_name,
       po_number: o.po_number ?? "",
-      order_lines: o.items.length,
+      order_lines: countedLines(o.items).length,
       order_value: money.value,
       billed: money.billed,
       left_to_bill: money.left_to_bill,

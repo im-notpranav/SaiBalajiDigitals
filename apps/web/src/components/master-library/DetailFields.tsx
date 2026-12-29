@@ -44,6 +44,8 @@ export interface Details {
   hsn_code: string;
   /** Line items, Super Admin only: the minimum rate as text, and whether the rate varies by job. */
   standard_rate: string;
+  /** Line items, Super Admin only, on approving a new one: what it costs to make, as text. */
+  production_rate: string;
   rate_varies: boolean;
   /** Line items, admin only: payment requests on an order with it have no order value limit. */
   payment_no_limit: boolean;
@@ -52,7 +54,7 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", production_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -78,6 +80,7 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     machine_ids: Array.isArray(machines) ? machines.filter((x): x is number => typeof x === "number") : [],
     hsn_code: s("hsn_code"),
     standard_rate: typeof src?.standard_rate === "number" ? String(src.standard_rate) : "",
+    production_rate: "",
     rate_varies: src?.rate_varies === true,
     payment_no_limit: src?.payment_no_limit === true,
     per_piece: src?.per_piece === true,
@@ -117,7 +120,9 @@ export const mediaProblem = (d: Details): string | null =>
     ? "An HSN code has 8 digits, or 6 for a service."
     : !d.rate_varies && d.standard_rate.trim() && !(Number(d.standard_rate) > 0)
       ? "The minimum rate must be more than zero."
-      : null;
+      : d.production_rate.trim() && !/^\d+(\.\d+)?$/.test(d.production_rate.trim())
+        ? "Type the production cost as a number."
+        : null;
 
 /** Credit days must be a whole number from 0 to 365; blank keeps what is saved. */
 export const creditDaysBad = (d: Details) => {
@@ -136,6 +141,12 @@ export const gstinBad = (d: Details) => {
 const phoneBad = (d: Details) => {
   const n = d.contact_number.replace(/\D/g, "").length;
   return d.contact_number.trim() !== "" && (n < 10 || n > 12);
+};
+
+/** A CSM's cash customer needs an Indian mobile number: ten digits, with or without 0 or +91 (owner, 2026-12-29). */
+export const mobileBad = (d: Details) => {
+  const t = d.contact_number.trim();
+  return t !== "" && !(/^\+?[\d\s().-]+$/.test(t) && /^(?:0|91)?[6-9]\d{9}$/.test(t.replace(/\D/g, "")));
 };
 
 /** What a new client still lacks, by label (empty when it can be saved). */
@@ -174,6 +185,7 @@ export function DetailFields({
   idPrefix,
   owners = false,
   rates = false,
+  newItem = false,
   required = false,
 }: {
   kind: MasterKind;
@@ -184,6 +196,8 @@ export function DetailFields({
   owners?: boolean;
   /** The admin's dialogs: a line item's minimum rate (Super Admin only), and whether it varies by job. */
   rates?: boolean;
+  /** A line item being approved: the Super Admin must give its minimum rate, and may give its cost. */
+  newItem?: boolean;
   /** A new client: short name, address, GSTIN, contact person, phone and email are required.
    *  A new location: the state is. */
   required?: boolean;
@@ -404,7 +418,7 @@ export function DetailFields({
             </Select>
             <p className="text-xs text-muted-foreground">New order lines use this. Lines already saved keep their amounts.</p>
             {isSuper && <>
-            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Minimum rate (₹ per {value.per_piece ? "piece" : "sft"}) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Label htmlFor={`${idPrefix}-std`} className="mt-2">Minimum rate (₹ per {value.per_piece ? "piece" : "sft"}) {newItem && !value.rate_varies ? req : opt}</Label>
             <Input
               id={`${idPrefix}-std`}
               value={value.rate_varies ? "" : value.standard_rate}
@@ -413,7 +427,12 @@ export function DetailFields({
               disabled={value.rate_varies}
               placeholder={value.rate_varies ? "Not used" : "e.g. 12.50"}
             />
-            <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits. Only you see this figure.</p>
+            <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits. Only you see this figure.{newItem && " Type 1 when it has no fixed rate."}</p>
+            {newItem && <>
+            <Label htmlFor={`${idPrefix}-cost`} className="mt-2">Production cost (₹ per {value.per_piece ? "piece" : "sft"}) {opt}</Label>
+            <Input id={`${idPrefix}-cost`} value={value.production_rate} onChange={(e) => set("production_rate", e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" />
+            <p className="text-xs text-muted-foreground">What it costs you to make. Left empty, the minimum rate is used as its cost.</p>
+            </>}
             </>}
             <label className="mt-1 flex items-center gap-2 text-sm">
               <Checkbox checked={value.rate_varies} onCheckedChange={(v) => set("rate_varies", v === true)} />

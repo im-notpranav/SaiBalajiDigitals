@@ -115,6 +115,18 @@ export interface OrderItem {
   /** Operator's view of an order: a line they are on, and one that is on their machines. */
   mine?: boolean;
   on_my_machine?: boolean;
+  /** This operator can complete it now, and on which of their machines (null: given to them with none). */
+  my_todo?: boolean;
+  my_todo_machines?: (number | null)[];
+  /** A line made again: the line it redoes, why, and whether the admin has approved it (2026-12-29). */
+  redo_of_id?: number | null;
+  redo_kind?: "REPRINT" | "URGENT_REPRINT" | "WARRANTY" | null;
+  redo_state?: "PENDING" | "APPROVED" | "REJECTED" | null;
+  redo_reason?: string | null;
+  redo_at?: string | null;
+  /** The order's one transportation line: kilometres x rate, never printed or installed. */
+  is_transport?: boolean;
+  transport_km?: number | null;
 }
 
 /** One physical store within an order, with its own items, PO, installation and invoice. */
@@ -293,6 +305,9 @@ export interface CreateOrderItemInput {
   remarks_other_text?: string | null;
   /** Extra / Less Amount figure. */
   adjustment_amount?: number | null;
+  /** The transportation line of a saved order; its kilometres stand in qty too. */
+  is_transport?: boolean;
+  transport_km?: number | null;
 }
 
 export interface CreateOrderStoreInput {
@@ -307,6 +322,8 @@ export interface CreateOrderStoreInput {
 }
 
 export interface CreateOrderInput {
+  /** Up and down kilometres and their rate, when a store is Out of Base City (2026-12-29). */
+  transport?: { km: number; rate: number } | null;
   client_name: string;
   /** The lead this order comes from: it is converted when the order is made (2026-12-27). */
   lead_id?: number | null;

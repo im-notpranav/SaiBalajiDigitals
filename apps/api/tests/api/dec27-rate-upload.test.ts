@@ -134,6 +134,9 @@ describe("the upload", () => {
   });
 
   it("a CSM's second upload keeps the first one's other rates waiting; approving keeps the card", async () => {
+    // Only a rate below the standard waits (owner, 2026-12-29).
+    const standard = (standard_rate: number | null) => prisma.media.updateMany({ where: { name: { in: [busy, common] } }, data: { standard_rate } });
+    await standard(100);
     const c = await client();
     await add(c, quiet, 30);
     await upload(csm, [[c, busy, "", 10, ""], [c, common, "", 20, ""]]);
@@ -142,5 +145,6 @@ describe("the upload", () => {
     expect(card.rates.map((r: any) => [r.media, r.rate])).toEqual([[busy, 12], [common, 20]]);
     expect((await as(admin).post(`/api/rate-cards/clients/${card.client.id}/approve`).send({})).status).toBe(200);
     expect(await look(c)).toEqual({ [busy]: 12, [common]: 20, [quiet]: 30 });
+    await standard(null);
   });
 });

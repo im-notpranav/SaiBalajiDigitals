@@ -4,6 +4,7 @@ import { recomputeOrderStatus } from "../utils/order-derive";
 import { lockFinance } from "../utils/finance-guard";
 import { lineMoney } from "../utils/line-money";
 import { cardRatesFor } from "../utils/rate-card";
+import { atLeast } from "../utils/rate-card-compare";
 import { deciderSays } from "../utils/approval-kinds";
 import { notifyApprovers } from "./approval-alerts";
 import { notifyUser } from "./notifications.service";
@@ -173,7 +174,7 @@ export async function settleHeldByCard(clientId: number, admin: Actor): Promise<
   if (!client) return;
   const orders = await waitingLowRates({ order: { client_name: { equals: client.name, mode: "insensitive" } } });
   for (const o of orders) {
-    const allowed = new Set(o.lines.filter((l) => l.card != null && l.rate >= l.card - 0.004).map((l) => l.id));
+    const allowed = new Set(o.lines.filter((l) => l.card != null && atLeast(l.rate, l.card)).map((l) => l.id));
     if (allowed.size) await settleLowRates(o.order.id, admin, (l) => (allowed.has(l.id) ? l.rate : null));
   }
 }

@@ -60,8 +60,11 @@ describe("links to the exact item", () => {
     const client = uniq("Linked Rate Client ");
     await addMasters({ clients: [client] });
     await prisma.client.update({ where: { name: client }, data: { csm_user_id: me.id } });
+    // Only a rate below the standard waits (owner, 2026-12-29).
+    const media = uniq("Linked Rate Item ");
+    await prisma.media.create({ data: { name: media, standard_rate: 50 } });
     expect(
-      (await as(me).post("/api/rate-cards").send({ client_name: client, media: "Flex", rate: 30 }))
+      (await as(me).post("/api/rate-cards").send({ client_name: client, media, rate: 30 }))
         .status,
     ).toBe(201);
     const sent = await prisma.notification.findFirst({

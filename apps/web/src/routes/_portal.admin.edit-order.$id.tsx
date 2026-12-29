@@ -71,10 +71,10 @@ function EditOrderAdmin() {
           if (s.store_name !== prev.store_name) patch.store_name = s.store_name;
           if (s.location !== prev.location) patch.location = s.location;
           if ((s.po_number || "") !== (prev.po_number || "")) patch.po_number = s.po_number || null;
-          if (Object.keys(patch).length > 0) await updateStore(orderId, prev.id, patch);
+          if (Object.keys(patch).length > 0) await updateStore(orderId, prev.id, { ...patch, transport: payload.transport });
           continue;
         }
-        const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing });
+        const created = await addStore(orderId, { store_name: s.store_name, location: s.location, po_number: s.po_number || null, no_printing: s.no_printing, transport: payload.transport });
         storeIdFor.set(idx, created.id);
       }
 

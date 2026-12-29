@@ -31,6 +31,7 @@ import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMi
 import { FilterPill } from "./shared";
 import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth-store";
 import { LibrarySearch } from "./LibrarySearch";
 import { StoredNames } from "./StoredNames";
 import { CompareClient, sameClients } from "./CompareClient";
@@ -115,6 +116,7 @@ export function RequestsTab() {
                 </div>
                 {r.note && <p className="mt-1 text-sm text-muted-foreground">"{r.note}"</p>}
                 {detailLine(r.details) && <p className="mt-1 text-xs text-muted-foreground">{detailLine(r.details)}</p>}
+                {r.status === "PENDING" && !!r.customers?.length && <p className="mt-1 text-sm">Adding it also adds the cash customer{r.customers.length === 1 ? "" : "s"} {r.customers.join(", ")}.</p>}
                 {r.status === "REJECTED" && r.reject_reason && <p className="mt-1 text-sm">Reason: {r.reject_reason}</p>}
                 <p className="mt-1 text-xs text-muted-foreground">
                   {r.requester?.name ?? "Someone"} · {formatWhen(r.created_at)}
@@ -199,6 +201,8 @@ export function ApproveDialog({
 }) {
   const qc = useQueryClient();
   const replace = useReplaceRequest();
+  // The minimum rate and the production cost are the Super Admin's alone.
+  const isSuper = !!useAuth().user?.is_super_admin && !decider;
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [locality, setLocality] = useState<Locality | "">("");
@@ -238,6 +242,7 @@ export function ApproveDialog({
         name: clean,
         ...detailsBody(kind, details),
         ...(kind === "MEDIA" && (decider?.rates ?? true) ? mediaRates(details) : {}),
+        ...(kind === "MEDIA" && isSuper && details.production_rate.trim() ? { production_rate: Number(details.production_rate) } : {}),
         ...(kind === "CLIENT" ? { code: code.trim() || null } : {}),
         ...(kind === "LOCATION"
           ? { locality: locality || undefined, district: district.trim() || null }
@@ -251,6 +256,11 @@ export function ApproveDialog({
       const res = await approveNameRequest(shown!.id, { ...data });
       replace(res.request);
       qc.invalidateQueries({ queryKey: masterKeys.entries(res.request.kind) });
+      if (res.customers?.length) {
+        qc.invalidateQueries({ queryKey: masterKeys.entries("CLIENT") });
+        qc.invalidateQueries({ queryKey: masterKeys.requests });
+      }
+      if (res.request.kind === "MEDIA") qc.invalidateQueries({ queryKey: ["production-costs"] });
       return { existed: res.existed, name: res.entry.name };
     },
     onSuccess: (res, match) => {
@@ -265,8 +275,10 @@ export function ApproveDialog({
   const codeBad = !/^[A-Za-z0-9_-]{0,30}$/.test(code.trim());
   /** A new location needs every detail; a name already in the list keeps its own. */
   const locationGaps = kind === "LOCATION" && !existing ? locationMissing(locality, district, details) : [];
+  const rateMissing = kind === "MEDIA" && isSuper && !existing && !details.rate_varies && !(Number(details.standard_rate) > 0);
   const canAdd =
     !!clean &&
+    !rateMissing &&
     !codeBad &&
     !emailBad(details) &&
     (kind !== "MEDIA" || !!existing || !mediaProblem(details)) &&
@@ -361,7 +373,9 @@ export function ApproveDialog({
               </div>
             </div>
           )}
-          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" rates={decider?.rates ?? true} required={kind !== "MEDIA"} />}
+          {!existing && <DetailFields kind={kind} value={details} onChange={setDetails} idPrefix="rq" rates={decider?.rates ?? true} newItem={isSuper} required={kind !== "MEDIA"} />}
+          {rateMissing && <p className="text-xs text-muted-foreground">Still needed: minimum rate.</p>}
+          {!!shown?.customers?.length && <p className="text-sm">The cash customer{shown.customers.length === 1 ? "" : "s"} {shown.customers.join(", ")} will be added with it.</p>}
           {locationGaps.length > 0 && <p className="text-xs text-muted-foreground">Still needed: {locationGaps.join(", ")}.</p>}
           {!existing && kind === "CLIENT" && clientMissing(details).length > 0 && (
             <p className="text-xs text-muted-foreground">Still needed: {clientMissing(details).join(", ")}.</p>
@@ -415,7 +429,7 @@ export function RejectDialog({ request, onClose, decider }: { request: NameReque
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Reject "{shown?.name}"</DialogTitle>
-          <DialogDescription>Say why, so {shown?.requester?.name ?? "the person"} knows what to use instead.</DialogDescription>
+          <DialogDescription>Say why, so {shown?.requester?.name ?? "the person"} knows what to use instead.{!!shown?.customers?.length && ` The cash customer${shown.customers.length === 1 ? "" : "s"} waiting for it (${shown.customers.join(", ")}) will be rejected too.`}</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"

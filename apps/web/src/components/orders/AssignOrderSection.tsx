@@ -46,7 +46,7 @@ const ITEM_VIEWS: { key: ItemView; label: string }[] = [
 
 /**
  * One order on the Assign Work page. Work goes to machines, never to a named operator (owner,
- * 2026-12-22): every operator on the machine sees the line and the first to start it takes it.
+ * 2026-12-22): every operator on the machine sees the line, and it belongs to whoever completes it.
  * Pick a machine per item, or tick items (shift-click ticks a range) and pick for them all. An item
  * may be on several machines at once; it is finished when each of them is (2026-12-23).
  */

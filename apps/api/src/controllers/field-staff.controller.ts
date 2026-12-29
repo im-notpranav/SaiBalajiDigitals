@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
 import { prisma } from "../utils/prisma";
+import { empCode } from "../utils/emp-code";
 import { createFieldStaffSchema, updateFieldStaffSchema, resetPasswordSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { FIELD_ROLES, isFieldRole, withAnyRole, fieldPerson } from "../utils/roles";
@@ -65,7 +66,8 @@ export const listFieldStaff = async (req: Request, res: Response) => {
       select: { ...staffSelect, extra_roles: true },
       orderBy: [{ is_active: "desc" }, { name: "asc" }],
     });
-    const rows = staff.map(fieldPerson);
+    // `code` is what is shown for the person; emp_code stays as the typed-in field of the form.
+    const rows = staff.map((u) => ({ ...fieldPerson(u), code: empCode(u.username) }));
     return res.status(200).json({
       staff: req.user?.view_only ? rows.map(({ id, name, role, field_roles }) => ({ id, name, role, field_roles })) : rows,
     });

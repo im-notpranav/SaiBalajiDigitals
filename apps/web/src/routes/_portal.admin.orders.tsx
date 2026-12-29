@@ -1,10 +1,11 @@
 import { cn } from "@/lib/utils";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { ShieldAlert, Edit, Lock, Download, Plus } from "lucide-react";
+import { AlertOctagon, ShieldAlert, Edit, Lock, Download, Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrdersFilterBar, OrdersPager, useOrdersFilters } from "@/components/orders/OrdersListFilters";
 import { parseOrdersSearch } from "@/components/orders/orders-search";
+import { ForceCloseDialog } from "@/components/orders/ForceCloseDialog";
 import { OrdersTable } from "@/components/orders/OrdersTable";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,9 @@ function AdminOrders() {
 
   const [starting, setStarting] = useState(false);
   const [closingOrder, setClosingOrder] = useState<Order | null>(null);
+  /** Force close writes money off: the Super Admin's alone (owner, 2026-12-29). */
+  const canForce = user?.role === "ADMIN" && !!user.is_super_admin;
+  const [forcing, setForcing] = useState<Order | null>(null);
   const [closeRemark, setCloseRemark] = useState<CloseRemark>(EMPTY_CLOSE_REMARK);
   const canSubmitClose = closeRemarkReady(closeRemark);
 
@@ -65,7 +69,7 @@ function AdminOrders() {
         remarks: closeRemark.remarks,
         remarks_other_text: closeRemark.text.trim(),
       });
-      toast.success(`Order ${closingOrder.order_no} closed (Admin Override)`);
+      toast.success(`Order ${closingOrder.order_no} closed`);
       queryClient.invalidateQueries({ queryKey: ["orders"] });
     } catch (e: any) {
       toast.error(`Failed to close ${closingOrder.order_no}`, { description: friendlyError(e) });
@@ -98,7 +102,7 @@ function AdminOrders() {
       {!readOnly && (
         <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-warning-foreground">
           <ShieldAlert className="mr-2 inline h-4 w-4" />
-          <span className="font-semibold">Admin Override:</span> edits and force-closures here bypass role-restricted flows and are recorded in
+          <span className="font-semibold">Admin Override:</span> edits and closures here bypass role-restricted flows and are recorded in
           the audit log with a distinct action type.
         </div>
       )}
@@ -133,9 +137,16 @@ function AdminOrders() {
                 <Link to="/admin/edit-order/$id" params={{ id: String(o.id) }} title="Edit" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "md:max-2xl:px-2")}>
                   <Edit className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Edit</span>
                 </Link>
-                <Button size="sm" variant="destructive" title="Close" className="md:max-2xl:px-2" onClick={() => setClosingOrder(o as Order)}>
-                  <Lock className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Close</span>
-                </Button>
+                {o.status === "Pending" && (
+                  <Button size="sm" variant="outline" title="Close" className="md:max-2xl:px-2" onClick={() => setClosingOrder(o as Order)}>
+                    <Lock className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Close</span>
+                  </Button>
+                )}
+                {canForce && o.status !== "PaymentReceived" && (
+                  <Button size="sm" variant="destructive" title="Force close" className="md:max-2xl:px-2" onClick={() => setForcing(o as Order)}>
+                    <AlertOctagon className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Force close</span>
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -145,13 +156,14 @@ function AdminOrders() {
 
       <StartOrderDialog open={starting} onClose={() => setStarting(false)} />
 
-      {/* Admin Force Close Modal */}
+      <ForceCloseDialog order={forcing} onClose={() => setForcing(null)} />
+
       <AlertDialog open={!!closingOrder} onOpenChange={(open) => !open && setClosingOrder(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Force Close {closingOrder?.order_no}?</AlertDialogTitle>
+            <AlertDialogTitle>Close {closingOrder?.order_no}?</AlertDialogTitle>
             <AlertDialogDescription>
-              As an Administrator, you are bypassing standard workflows to terminate this order. This action is terminal and will be audited.
+              The order is closed and leaves the open lists. The remark is kept in its history.
             </AlertDialogDescription>
           </AlertDialogHeader>
           
@@ -162,7 +174,7 @@ function AdminOrders() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={handleClose} disabled={!canSubmitClose} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              Confirm Force Close
+              Close order
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

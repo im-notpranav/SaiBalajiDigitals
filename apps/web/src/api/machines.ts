@@ -10,7 +10,7 @@ export interface Machine {
   media_count?: number;
 }
 
-/** One order line as the machine queue and the board show it. */
+/** One order line as the operator's queue and the board show it. */
 export interface MachineLine {
   id: number;
   s_no: number;
@@ -26,12 +26,25 @@ export interface MachineLine {
   returned_reason: string | null;
   returned_at: string | null;
   is_flagged: boolean;
+  flag_reason: string | null;
+  /** On a line made again: why. */
+  redo_reason: string | null;
   production_completed: boolean;
   orderStore: { s_no: number; store_name: string; location: string } | null;
   order: { id: number; order_no: string; client_name: string; date: string; created_by: number | null; creator_name: string; design_path: string | null };
   assignments: { user_id: number; completed: boolean; assigned_at: string; user: { id: number; name: string } }[];
   /** Every machine when the line is on more than one; empty for one machine. */
   parts: OrderItemPart[];
+}
+
+/** A line of the operator's list. One on several of their machines comes once for each. */
+export interface MyLine extends MachineLine {
+  machine: { id: number; name: string } | null;
+  /** Its age runs from here: the order's date, or when a line made again was asked for. */
+  since: string;
+  given_at: string | null;
+  urgent: boolean;
+  warranty: boolean;
 }
 
 export interface MachineSetup {
@@ -57,16 +70,11 @@ export const setMediaMachines = (mediaId: number, machine_ids: number[]) =>
 export const setOperatorMachines = (userId: number, machine_ids: number[]) =>
   apiFetch(`/machines/operators/${userId}`, { method: "PUT", data: { machine_ids } });
 
-export const fetchMyMachineQueue = () => apiFetch<{ machines: Machine[]; lines: MachineLine[] }>("/production/machine-queue");
-/** `machine_id` says which machine's part, on a line that is on several. */
-export const startLine = (id: number, machine_id?: number) =>
-  apiFetch<{ ok: true; taken: boolean }>(`/production/lines/${id}/start`, { method: "POST", data: { machine_id } });
-/** Takes many waiting lines at once, 200 at most; `failed` lists those someone else got first. */
-export const startLines = (lines: { id: number; machine_id: number | null }[]) =>
-  apiFetch<{ taken: number; failed: { id: number; machine_id: number | null; message: string }[] }>("/production/lines/start-many", { method: "POST", data: { lines } });
-/** Marks this operator's own work complete on many lines at once, 200 at most. */
-export const completeMyLines = (item_ids: number[]) =>
-  apiFetch<{ completed: number; skipped: number }>("/production/lines/complete-many", { method: "POST", data: { item_ids } });
+/** Everything this operator can complete now, on their machines or given to them: urgent first, then the oldest. */
+export const fetchMyQueue = () => apiFetch<{ machines: Machine[]; lines: MyLine[] }>("/production/my-queue");
+/** Marks many of this operator's lines complete at once, 200 at most. */
+export const completeMyLines = (lines: { id: number; machine_id: number | null }[]) =>
+  apiFetch<{ completed: number; skipped: number }>("/production/lines/complete-many", { method: "POST", data: { lines } });
 export const rejectLine = (id: number, reason: string, machine_id?: number) =>
   apiFetch<{ ok: true }>(`/production/lines/${id}/reject`, { method: "POST", data: { reason, machine_id } });
 export const fetchMachineBoard = () => apiFetch<MachineBoardData>("/production/board");

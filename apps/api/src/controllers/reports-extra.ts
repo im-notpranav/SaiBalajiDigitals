@@ -1,3 +1,4 @@
+import { redoSelect, storeLines } from "../utils/redo";
 import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
 import { computeTotals, LOSS_REMARKS } from "../utils/order-totals";
@@ -436,7 +437,7 @@ export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Buil
       creator_name: true,
       created_at: true,
       status: true,
-      items: { select: { production_completed: true, production_completed_at: true } },
+      items: { select: { ...redoSelect, production_completed: true, production_completed_at: true } },
       stores: { select: { installed_at: true } },
       invoices: { select: { billing_date: true, payment_received_at: true } },
     },
@@ -445,7 +446,8 @@ export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Buil
   });
   const now = new Date();
   const rows = orders.map((o) => {
-    const prodDone = o.items.length > 0 && o.items.every((i) => i.production_completed) ? latest(o.items.map((i) => i.production_completed_at)) : null;
+    const lines = storeLines(o.items);
+    const prodDone = lines.length > 0 && lines.every((i) => i.production_completed) ? latest(lines.map((i) => i.production_completed_at)) : null;
     const installDone = o.stores.length > 0 && o.stores.every((s) => s.installed_at) ? latest(o.stores.map((s) => s.installed_at)) : null;
     const billed = o.invoices.length > 0 && o.invoices.every((i) => i.billing_date) ? latest(o.invoices.map((i) => i.billing_date)) : null;
     const paid = o.invoices.length > 0 && o.invoices.every((i) => i.payment_received_at) ? latest(o.invoices.map((i) => i.payment_received_at)) : null;

@@ -44,6 +44,7 @@ const sheetOrder = (o: BulkOrder & { csm_user_id?: number }) => ({
   client_name: o.client_name,
   date: o.date,
   csm_user_id: o.csm_user_id,
+  ...(o.transport && { transport: o.transport }),
   stores: o.stores.map((s) => ({
     store_name: s.store_name,
     location: s.location,

@@ -136,8 +136,8 @@ describe("Extra / Less Amount belong to the whole order", () => {
     expect(less.status).toBe(400);
     const reprint = await as(csm).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type: "Reprint", reason: "Colour was off" });
     expect(reprint.status).toBe(200);
-    expect(reprint.body.remarks).toBe("Reprint");
-    expect(reprint.body.remarks_confirmed).toBe(false);
+    // A reprint is a line of its own since 2026-12-29, waiting for approval; the old line keeps no remark yet.
+    expect(reprint.body).toMatchObject({ redo_of_id: item.id, redo_kind: "REPRINT", redo_state: "PENDING", remarks: null });
   });
 
   it("takes a whole-order Less Amount that lowers the order, not the line", async () => {

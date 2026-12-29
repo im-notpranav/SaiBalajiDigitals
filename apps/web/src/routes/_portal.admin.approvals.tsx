@@ -6,6 +6,10 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { ClientName } from "@/components/common/ClientName";
+import { ViewTabs } from "@/components/common/ViewTabs";
+import { LeaveBackup } from "@/components/approvals/LeaveBackup";
+import { PaymentClaimsTable } from "@/components/billing/PaymentClaims";
+import { ApprovalHistory, MyRequests } from "@/components/approvals/RequestLog";
 import { ChangeQueue } from "@/components/change-requests/ChangeQueue";
 import { BlockExceptions } from "@/components/order-blocks/BlockExceptions";
 import { RequestsTab } from "@/components/master-library/RequestsTab";
@@ -33,6 +37,8 @@ const KEYS = [
   "lump_sums",
   "payments",
   "chat_groups",
+  "client_payments",
+  "leave",
 ] as const;
 type Key = (typeof KEYS)[number];
 
@@ -42,7 +48,14 @@ const GROUPS: { title: string; keys: Key[] }[] = [
   { title: "Rates and names", keys: ["low_rates", "rate_cards", "names", "locations"] },
   { title: "Money", keys: ["close_short", "lump_sums", "payments"] },
   { title: "Chat", keys: ["chat_groups"] },
+  { title: "Backup", keys: ["client_payments", "leave"] },
 ];
+
+/**
+ * Somebody else's to decide, with the Admin as backup (owner, 2026-12-29): always in the strip, and
+ * never counted as waiting for the Admin.
+ */
+const BACKUP: Partial<Record<Key, string>> = { client_payments: "Client Payments", leave: "Leave" };
 
 const HELP: Record<Key, string> = {
   change_requests:
@@ -59,7 +72,17 @@ const HELP: Record<Key, string> = {
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
   chat_groups: "Staff asking for a chat group. You see who is in it, not its messages.",
+  client_payments: "Payments CSMs say their clients made. Accounts checks them; you can when they are away. They are not counted as waiting for you.",
+  leave: "Field staff leave. The Production Manager decides it; you can when they are away. It is not counted as waiting for you.",
 };
+
+/** "To Approve" is the page without a view. */
+const VIEWS = [
+  { key: "approve", label: "To Approve" },
+  { key: "history", label: "History" },
+  { key: "requests", label: "My Requests" },
+] as const;
+type View = (typeof VIEWS)[number]["key"];
 
 interface Waiting {
   waiting: { key: string; label: string; count: number; to: string }[];
@@ -67,7 +90,8 @@ interface Waiting {
 
 export const Route = createFileRoute("/_portal/admin/approvals")({
   head: () => ({ meta: [{ title: "Approvals — SBD BMS" }] }),
-  validateSearch: (s: Record<string, unknown>): { tab?: Key; client?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { view?: View; tab?: Key; client?: string } => ({
+    view: s.view === "history" || s.view === "requests" ? s.view : undefined,
     tab: KEYS.includes(s.tab as Key) ? (s.tab as Key) : undefined,
     client: typeof s.client === "string" ? s.client : undefined,
   }),
@@ -79,14 +103,18 @@ export const Route = createFileRoute("/_portal/admin/approvals")({
  * counts in a strip on top, the chosen kind's own screen below at full width.
  */
 function OversightInbox() {
-  const [section,setSection]=useState("waiting");
+  const navigate = Route.useNavigate();
+  const history = Route.useSearch().view === "history";
+  const [picked,setPicked]=useState("waiting");
+  const section = history ? "history" : picked;
   const [page,setPage]=useState(1);
   type Entry={kind:string;id:number;reference:string;status:string;opened:string|null;decided:string|null;detail:string;actor:string|null};
-  const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,
+  const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,enabled:!history,
     queryFn:()=>apiFetch<{rows:Entry[];more:boolean}>(`/dashboard/oversight?section=${section}&page=${page}`)});
   return <div className="space-y-4">
-    <PageHeader title="Approval oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} actions={<Button asChild><Link to="/my-approvals">Open My Approvals</Link></Button>} />
-    <div className="flex flex-wrap gap-2">{["waiting","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);setSection(k);}} className="capitalize">{k}</Button>)}</div>
+    <PageHeader title="Approval Oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} actions={<Button asChild><Link to="/my-approvals">Open Approvals</Link></Button>} />
+    <div className="flex flex-wrap gap-2">{["waiting","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);if(k!=="history")setPicked(k);navigate({search:k==="history"?{view:"history"}:{},replace:true});}} className="capitalize">{k}</Button>)}</div>
+    {history ? <ApprovalHistory /> : <>
     {q.isLoading && <LoadingState/>}
     {q.isError && <p role="alert">Unable to open the review. <button onClick={()=>q.refetch()}>Retry</button></p>}
     {!q.data?.rows.length && q.isSuccess && <p>No records in this view.</p>}
@@ -98,6 +126,7 @@ function OversightInbox() {
         {section==="waiting" && r.opened && " · Waiting "+Math.max(0,Math.floor((Date.now()-Date.parse(r.opened))/3600000))+" h"}</p>
     </article>)}
     <div className="flex items-center gap-3"><Button disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>Page {page}<Button disabled={!q.data?.more} onClick={()=>setPage(page+1)}>Next</Button></div>
+    </>}
   </div>;
 }
 
@@ -137,7 +166,7 @@ function ApprovalsPage() {
   const pick = (k: Key) => navigate({ search: { tab: k }, replace: true });
   // Only the kinds with something waiting (and the one open) show; the rest fold into one chip,
   // so the strip stays one row on a laptop.
-  const visible = (k: Key) => showAll || k === tab || count(k) > 0;
+  const visible = (k: Key) => showAll || k === tab || k in BACKUP || count(k) > 0;
   const shownGroups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter(visible) })).filter((g) => g.keys.length);
   const hiddenCount = KEYS.filter((k) => !visible(k)).length;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["admin-waiting"] });
@@ -154,7 +183,19 @@ function ApprovalsPage() {
         crumbs={[{ label: "Approvals" }]}
         actions={<LibrarySearch />}
       />
-      {isLoading ? (
+      <ViewTabs
+        label="Approvals"
+        className="mb-4"
+        views={[...VIEWS]}
+        value={search.view ?? "approve"}
+        counts={{ approve: total }}
+        onChange={(v) => navigate({ search: v === "approve" ? {} : { view: v }, replace: true })}
+      />
+      {search.view === "history" ? (
+        <ApprovalHistory />
+      ) : search.view === "requests" ? (
+        <MyRequests />
+      ) : isLoading ? (
         <LoadingState />
       ) : (
         <div className="space-y-4">
@@ -190,8 +231,8 @@ function ApprovalsPage() {
                               : "bg-card text-muted-foreground hover:bg-muted/60",
                         )}
                       >
-                        <span className="whitespace-nowrap">{by.get(k)?.label ?? k}</span>
-                        <span
+                        <span className="whitespace-nowrap">{BACKUP[k] ?? by.get(k)?.label ?? k}</span>
+                        {!(k in BACKUP) && <span
                           className={cn(
                             "min-w-6 rounded-full px-1.5 text-center text-[11px] font-bold tabular-nums",
                             on
@@ -202,7 +243,7 @@ function ApprovalsPage() {
                           )}
                         >
                           {n}
-                        </span>
+                        </span>}
                       </button>
                     );
                   })}
@@ -231,6 +272,8 @@ function ApprovalsPage() {
 
           <div className="min-w-0 space-y-3">
             <p className="text-sm text-muted-foreground">{HELP[tab]}</p>
+            {tab === "leave" && <LeaveBackup />}
+            {tab === "client_payments" && <PaymentClaimsTable />}
             {tab === "change_requests" && <ChangeQueue />}
             {tab === "order_blocks" && <BlockExceptions decided={false} />}
             {tab === "client_access" && <AdminClientAccess />}

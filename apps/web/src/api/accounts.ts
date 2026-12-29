@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiDownload, apiFetch } from "./client";
 import type { BillingFigures, CashContact } from "./billing";
 
 /**
@@ -87,6 +87,7 @@ export interface BillRequest {
   store_ids: number[];
   file_name: string | null;
   file_size: number | null;
+  papers: BillPaper[];
   invoice: { id: number; invoice_no: string } | null;
   lines_installed: number;
   line_count: number;
@@ -128,15 +129,63 @@ export const makeBill = (id: number, data: { invoice_no: string; bill_amount: nu
 export const cancelBillRequest = (id: number, reason?: string) => apiFetch(`/billing/requests/${id}/cancel`, { method: "POST", data: { reason } });
 
 /** The bill, opened in a new tab. The tab is opened first, so a pop-up blocker lets it through. */
-export async function openBillFile(id: number) {
+export const openBillFile = (id: number) => openInTab(`/billing/requests/${id}/file`);
+
+async function openInTab(url: string) {
   const tab = window.open("", "_blank");
   try {
-    const blob = await apiFetch<Blob>(`/billing/requests/${id}/file`, { responseType: "blob" });
-    const url = URL.createObjectURL(blob);
-    if (tab) tab.location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const file = URL.createObjectURL(await apiFetch<Blob>(url, { responseType: "blob" }));
+    if (tab) tab.location.href = file;
+    setTimeout(() => URL.revokeObjectURL(file), 60_000);
   } catch (err) {
     tab?.close();
     throw err;
   }
 }
+
+/* ------------------------------------------------------------- papers on a bill request (owner, 2026-12-29) */
+
+export type PaperKind = "PO" | "WORK_DETAILS" | "ANNEXURE" | "OTHER";
+export const PAPER_KINDS: { key: PaperKind; label: string }[] = [
+  { key: "PO", label: "PO" },
+  { key: "WORK_DETAILS", label: "Work Details" },
+  { key: "ANNEXURE", label: "Annexure" },
+  { key: "OTHER", label: "Others" },
+];
+export const PAPER_MAX = 10 * 1024 * 1024;
+export const PAPERS_PER_BOX = 10;
+export const PAPER_ACCEPT = ".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,image/jpeg,image/png,image/webp,image/heic,application/pdf";
+
+export interface BillPaper {
+  id: number;
+  kind: PaperKind;
+  file_name: string;
+  mime: string;
+  size_bytes: number;
+  created_at: string;
+}
+export interface OrderPaperGroup {
+  /** The bill request the papers came with. */
+  id: number;
+  created_at: string;
+  invoice_no: string | null;
+  open: boolean;
+  can_edit: boolean;
+  papers: BillPaper[];
+}
+
+export const fetchOrderPapers = (orderId: number) => apiFetch<{ requests: OrderPaperGroup[] }>(`/billing/orders/${orderId}/papers`).then((r) => r.requests);
+export const addPaper = (requestId: number, kind: PaperKind, file: File) =>
+  apiFetch<BillPaper>(`/billing/requests/${requestId}/papers`, {
+    method: "POST",
+    params: { kind, name: file.name },
+    data: file,
+    headers: { "Content-Type": "application/octet-stream" },
+  });
+export const removePaper = (requestId: number, id: number) => apiFetch(`/billing/requests/${requestId}/papers/${id}`, { method: "DELETE" });
+
+/** Photos and PDF open in a new tab; Word, Excel and PowerPoint files are downloaded. */
+export const openPaper = (requestId: number, p: BillPaper) => {
+  const url = `/billing/requests/${requestId}/papers/${p.id}`;
+  return p.mime.startsWith("image/") || p.mime === "application/pdf" ? openInTab(url) : apiDownload(url);
+};

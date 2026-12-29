@@ -87,6 +87,16 @@ export function newClientProblem(d: {
   return null;
 }
 
+/**
+ * An Indian mobile as its ten digits, or null: "+91 98480 12345", "098480 12345" and "9848012345" are one
+ * number (owner, 2026-12-29).
+ */
+export function indianMobile(raw: unknown): string | null {
+  const typed = String(raw ?? "").trim();
+  if (!/^\+?[\d\s().-]+$/.test(typed)) return null;
+  return /^(?:0|91)?([6-9]\d{9})$/.exec(typed.replace(/\D/g, ""))?.[1] ?? null;
+}
+
 /** An HSN code of eight digits for goods, or an SAC code of six for services; or blank (owner, 2026-12-28). */
 export const HSN_PATTERN = /^(\d{6}|\d{8})$/;
 export const HSN_MESSAGE = "An HSN code has 8 digits, or 6 for a service (SAC).";
@@ -201,7 +211,9 @@ export const approveRequestSchema = z.object({
   machine_ids: machineIds.optional(),
   machine_id: z.number().int().positive().nullable().optional(),
   hsn_code: hsn.optional(),
+  /** The Super Admin's alone: a new line item needs the first and may have the second (2026-12-29). */
   standard_rate: standardRate.optional(),
+  production_rate: z.number().min(0, "The production cost cannot be below zero.").max(9_999_999).transform((n) => Math.round(n * 100) / 100).nullable().optional(),
   rate_varies: z.boolean().optional(),
   payment_no_limit: z.boolean().optional(),
   /** Charged by the piece, not by the square foot (2026-12-28). */

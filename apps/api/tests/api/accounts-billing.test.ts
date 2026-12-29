@@ -95,11 +95,11 @@ describe("close short (D14)", () => {
     const { order } = await readyOrder();
     const a = await bill(order.id, 1000);
     await pay(order.id, a.body.id, 800);
-    const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Other", remarks_other_text: "Client paid less" });
+    const res = await as(superAdmin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Other", remarks_other_text: "Client paid less" });
     expect(res.status).toBe(200);
     const now = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
     expect(now.status).toBe("Completed");
-    expect(now.closed_by).toBe(admin.id);
+    expect(now.closed_by).toBe(superAdmin.id);
     expect(Number(now.write_off_amount)).toBe(200);
   });
 

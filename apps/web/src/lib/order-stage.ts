@@ -1,4 +1,5 @@
 import type { Order, OrderItem, RemarkType } from "@sb-oms/shared-types";
+import { storeLines } from "./redo";
 
 /**
  * The six stages every order passes through, and the one colour each stage has across the app:
@@ -63,7 +64,7 @@ export const STAGE_STYLES: Record<StageKey, StageStyle> = {
   },
 };
 
-type StageItem = Pick<OrderItem, "assignments" | "production_completed" | "machine_id" | "returned_at" | "installed_at"> & { order_store_id?: number };
+type StageItem = Pick<OrderItem, "assignments" | "production_completed" | "machine_id" | "returned_at" | "installed_at" | "id" | "redo_of_id" | "redo_kind" | "redo_state" | "is_transport"> & { order_store_id?: number };
 type StageStore = { id?: number; no_printing?: boolean; installed_at?: string | null };
 
 /**
@@ -72,7 +73,7 @@ type StageStore = { id?: number; no_printing?: boolean; installed_at?: string | 
  */
 export function givenLines<L extends StageItem>(order: { items?: L[]; stores?: StageStore[] }): L[] {
   const direct = new Set((order.stores ?? []).filter((s) => s.no_printing).map((s) => s.id));
-  return (order.items ?? []).filter(
+  return storeLines(order.items ?? []).filter(
     (i) => (i.assignments?.length ?? 0) > 0 || (!!i.machine_id && !i.returned_at && !i.installed_at && !direct.has(i.order_store_id)),
   );
 }

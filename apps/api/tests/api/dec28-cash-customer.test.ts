@@ -17,11 +17,10 @@ beforeAll(async () => {
   admin = await makeUser("ADMIN", { is_super_admin: true });
   csm = await makeUser("CSM");
   accounts = await makeUser("ACCOUNTS");
-  await addMasters({ clients: ["Cash Customer"], media: ["Flex"], locations: ["Hyderabad"] });
+  await addMasters({ clients: ["Cash Customer"], media: ["Flex"], locations: ["Hyderabad", "Kukatpally", "Miyapur"] });
 });
 
 const ask = (name: string, details: object) => as(csm).post("/api/master-library/requests").send({ kind: "CLIENT", name, details: { is_cash: true, ...details } });
-const approve = (id: number, body: object = {}) => as(admin).post(`/api/master-library/requests/${id}/approve`).send(body);
 
 async function cashOrder(over: object = {}) {
   const client = await prisma.client.create({ data: { name: uniq("Walkin "), is_cash: true, address: "Kukatpally", contact_number: phone(), ...over } });
@@ -33,14 +32,13 @@ const inBills = async (orderId: number, view = "collect") =>
   (await as(accounts).get(`/api/billing/bills?view=${view}`)).body.bills.filter((b: { order_id: number }) => b.order_id === orderId);
 
 describe("creating a cash customer", () => {
-  it("needs only the name, area and phone, and belongs to the CSM who asked once approved", async () => {
+  it("needs only the name, area and phone, and belongs at once to the CSM who made it", async () => {
     expect((await ask(uniq("Ravi "), { address: "Kukatpally" })).body.message).toMatch(/phone number/);
     expect((await ask(uniq("Ravi "), { contact_number: phone() })).body.message).toMatch(/area/);
     const res = await ask(uniq("Ravi "), { address: "Kukatpally", contact_number: phone() });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const ok = await approve(res.body.request.id);
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body.entry).toMatchObject({ is_cash: true, address: "Kukatpally", csm_user_id: csm.id });
+    // No approval since 2026-12-29: the area is in the list.
+    expect(await prisma.client.findUniqueOrThrow({ where: { id: res.body.client.id } })).toMatchObject({ is_cash: true, address: "Kukatpally", csm_user_id: csm.id });
   });
 
   it("still needs every detail for any other client", async () => {
@@ -60,8 +58,7 @@ describe("creating a cash customer", () => {
 
     const other = await ask(name, { address: "Miyapur", contact_number: phone() });
     expect(other.status, JSON.stringify(other.body)).toBe(201);
-    expect(other.body.request.name).toBe(`${listed} - Miyapur`);
-    expect((await approve(other.body.request.id)).body.entry.name).toBe(`${listed} - Miyapur`);
+    expect(other.body.client.name).toBe(`${listed} - Miyapur`);
 
     const third = await ask(name, { address: "Miyapur", contact_number: phone() });
     expect(third.status).toBe(409);

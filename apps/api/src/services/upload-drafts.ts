@@ -155,7 +155,7 @@ const CLAIM_MS = 5 * 60_000;
  * Creates the draft's order or rate card as its owner. Refusals (the client is on hold, it is
  * another CSM's) stay on the draft as its problem, for the CSM to press Create again later.
  */
-export async function createFromDraft(id: number, lowRateReason?: string): Promise<{ status: number; body: any }> {
+export async function createFromDraft(id: number, lowRateReason?: string, transport?: { km: number; rate: number }): Promise<{ status: number; body: any }> {
   const claimed = await prisma.uploadDraft.updateMany({
     where: { id, status: "READY", OR: [{ creating_at: null }, { creating_at: { lt: new Date(Date.now() - CLAIM_MS) } }] },
     data: { creating_at: new Date() },
@@ -171,8 +171,8 @@ export async function createFromDraft(id: number, lowRateReason?: string): Promi
       const role = draft.owner_role;
       const roles = rolesOf(owner);
       const user = { id: owner.id, username: owner.username, name: owner.name, role: roles.includes(role as never) ? role : owner.role, main_role: owner.role, roles, is_super_admin: owner.is_super_admin } as Request["user"];
-      if (p.source === "sheet") result = await send(createBulkOrders, user, { orders: [p.order], low_rate_reason: lowRateReason });
-      else if (p.source === "form") result = await send(createOrder, user, lowRateReason ? { ...p.order, low_rate_reason: lowRateReason } : p.order);
+      if (p.source === "sheet") result = await send(createBulkOrders, user, { orders: [p.order], low_rate_reason: lowRateReason, transport });
+      else if (p.source === "form") result = await send(createOrder, user, { ...p.order, ...(lowRateReason && { low_rate_reason: lowRateReason }), ...(transport && { transport }) });
       else {
         const book = xlsx.utils.book_new();
         xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet(p.rows as any[][]), "Rates");

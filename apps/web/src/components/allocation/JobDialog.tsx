@@ -937,9 +937,11 @@ function DirectInstallButton({ orderId, store, onDone }: { orderId: number; stor
 }
 
 /** "Printing" or "Installed" beside a store name, so the PM sees why a store cannot be ticked. */
-export function StoreTag({ store }: { store: { ready?: boolean; installed?: boolean; no_printing?: boolean } }) {
+export function StoreTag({ store }: { store: { ready?: boolean; installed?: boolean; no_printing?: boolean; again?: number } }) {
   if (store.installed)
     return <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Installed</span>;
+  if (store.again && store.ready !== false)
+    return <span className="ml-1.5 rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-700 dark:text-violet-300">Reprint or warranty work</span>;
   if (store.no_printing)
     return (
       <span className="ml-1.5 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">

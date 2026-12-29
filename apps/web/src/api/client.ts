@@ -2,6 +2,7 @@ import axios from "axios";
 import { MAYBE_SAVED_TEXT, friendlyError } from "@/lib/friendly-error";
 import { fyHeader } from "@/lib/fy";
 import { askLowRateReason } from "@/lib/low-rate-ask";
+import { askTransport } from "@/lib/transport-ask";
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
@@ -45,6 +46,18 @@ apiClient.interceptors.response.use(
         return apiClient.request({ ...config, data: { ...body, low_rate_reason: reason } });
       }
       low.message = "Not saved. Change the low rate, or save again and write the reason.";
+    }
+
+    // An order with a store Out of Base City needs its transportation: the same, once.
+    if (error?.response?.status === 400 && low?.needs_transport) {
+      const { config } = error;
+      const body = typeof config.data === "string" && config.data ? JSON.parse(config.data) : (config.data ?? {});
+      if (!body.transport && !body.payload?.transport) {
+        const transport = await askTransport();
+        // A change request keeps it with the changes the admin approves.
+        if (transport) return apiClient.request({ ...config, data: body.payload ? { ...body, payload: { ...body.payload, transport } } : { ...body, transport } });
+        low.message = "Not saved. A store is Out of Base City, so the order needs its transportation.";
+      }
     }
 
     // Every screen that shows err.message now shows plain words, never

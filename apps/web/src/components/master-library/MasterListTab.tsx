@@ -23,17 +23,20 @@ import { cn } from "@/lib/utils";
 import { inr } from "@/lib/format";
 import {
   KIND_LABELS,
-  deleteMediaEntry,
+  deleteMasterEntry,
   fetchMasterEntries,
   linkClientCsms,
   masterKeys,
   updateMasterEntry,
   type MasterEntry,
   type MasterKind,
+  type MissingRate,
 } from "@/api/masterLibrary";
 import { fetchCosts, type CostItem } from "@/api/registers";
 import { EntryDialog } from "./EntryDialog";
 import { ReassignDialog } from "./ReassignDialog";
+import { MediaUsageDialog } from "./MediaUsage";
+import { MissingRates } from "./MissingRates";
 import { usageText } from "./names";
 import { ArchivedBadge, FilterPill, LocalityBadge, ReviewBadge, SearchBox, SkeletonRows } from "./shared";
 import { useAuth } from "@/lib/auth-store";
@@ -78,6 +81,9 @@ function LibrarySelect({ label, value, onChange, options }: { label: string; val
   );
 }
 
+/** A line item that should have a rate: not one that varies by job, nor transportation (as utils/master-rates.ts). */
+const wantsRate = (e: MasterEntry) => e.is_active && !e.rate_varies && !e.is_transport;
+
 /** The day an entry was added, as YYYY-MM-DD in India, to compare with the date boxes. */
 const addedDay = (e: MasterEntry) =>
   e.created_at ? new Date(new Date(e.created_at).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : "";
@@ -87,7 +93,12 @@ const addedTime = (e: MasterEntry) => (e.created_at ? new Date(e.created_at).get
  * One list of the Master Library. The whole list is loaded once and filtered on screen, so
  * search and the Active / Archived switch answer at once.
  */
-export function MasterListTab({ kind }: { kind: MasterKind }) {
+export function MasterListTab({ kind, missing, onMissing }: {
+  kind: MasterKind;
+  /** Line items: only those without this rate, each with a box to type it (Super Admin). */
+  missing?: MissingRate;
+  onMissing?: (which: MissingRate | undefined) => void;
+}) {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"all" | "active" | "archived">("active");
@@ -112,6 +123,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   };
   const [editing, setEditing] = useState<MasterEntry | null>(null);
   const [adding, setAdding] = useState(false);
+  /** The line item whose orders are shown, for an admin who cannot edit it. */
+  const [looking, setLooking] = useState<MasterEntry | null>(null);
   const { data, isPending, error, refetch } = useQuery(entriesQuery(kind));
   // Only the super admin changes the lists; other admins look and approve requests.
   const canEdit = !!useAuth().user?.is_super_admin;
@@ -149,6 +162,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
       noShort: all.filter((e) => e.is_active && !e.short_name?.trim()).length,
       missing: all.filter((e) => e.is_active && (e.details_missing?.length ?? 0) > 0).length,
       needsCsm: all.filter((e) => e.is_active && e.needs_csm).length,
+      noStandard: all.filter((e) => wantsRate(e) && e.standard_rate == null).length,
     }),
     [all],
   );
@@ -243,11 +257,12 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const [deleting, setDeleting] = useState<MasterEntry | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const remove = useMutation({
-    mutationFn: (e: MasterEntry) => deleteMediaEntry(e.id),
-    onSuccess: (_res, e) => {
+    mutationFn: (e: MasterEntry) => deleteMasterEntry(kind === "CLIENT" ? "CLIENT" : "MEDIA", e.id),
+    onSuccess: (res, e) => {
       qc.setQueryData<{ entries: MasterEntry[] }>(masterKeys.entries(kind), (old) => (old ? { entries: old.entries.filter((x) => x.id !== e.id) } : old));
       qc.invalidateQueries({ queryKey: masterKeys.all });
-      toast.success(`Deleted "${e.name}"`);
+      if (kind === "CLIENT") for (const k of ["client-short-names", "rate-card-clients", "rate-cards"]) void qc.invalidateQueries({ queryKey: [k] });
+      toast.success(`Deleted "${e.name}"`, { description: res.rate_cards ? `Its ${res.rate_cards} rate card entr${res.rate_cards === 1 ? "y" : "ies"} went with it.` : undefined });
       setDeleting(null);
     },
     onError: (err) => setRefusal(errorText(err, "Could not delete it")),
@@ -257,6 +272,8 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
   const isClient = kind === "CLIENT";
   const isMedia = kind === "MEDIA";
   const cols = seesCost ? 7 : 6;
+
+  if (isMedia && missing && canEdit) return <MissingRates key={missing} which={missing} onClose={() => onMissing?.(undefined)} />;
 
   return (
     <>
@@ -343,6 +360,12 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
             <FilterPill tone="warning" active={needsCsmOnly} onClick={() => setNeedsCsmOnly((v) => !v)} count={data ? counts.needsCsm : undefined}>Needs a CSM</FilterPill>
           </div>
         )}
+        {seesCost && onMissing && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+            <FilterPill tone="warning" active={false} onClick={() => onMissing("standard")} count={data ? counts.noStandard : undefined}>No minimum rate</FilterPill>
+            <FilterPill tone="warning" active={false} onClick={() => onMissing("production")} count={data && costData ? all.filter((e) => wantsRate(e) && !costs.get(e.id)?.now).length : undefined}>No production cost</FilterPill>
+          </div>
+        )}
         {moreFilters && (
           <Button variant="ghost" size="sm" className="ml-auto" onClick={clearFilters}>
             Clear filters
@@ -389,7 +412,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
               />
             ) : (
               rows.slice(0, limit).map((e) => (
-                <TableRow key={e.id} {...(canEdit ? rowOpen(() => setEditing(e)) : { className: cn(!e.is_active && "text-muted-foreground") })}>
+                <TableRow key={e.id} {...(canEdit ? rowOpen(() => setEditing(e)) : isMedia ? rowOpen(() => setLooking(e)) : { className: cn(!e.is_active && "text-muted-foreground") })}>
                   <TableCell className="py-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium text-foreground">{e.name}</span>
@@ -490,7 +513,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
                         <ArrowRightLeft className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Correct</span>
                       </Button>
                     )}
-                    {isMedia && (
+                    {(isClient || (isMedia && !e.is_transport)) && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -527,7 +550,10 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
           <AlertDialogHeader>
             <AlertDialogTitle>{refusal ? "Not deleted" : `Delete "${deleting?.name}"?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {refusal ?? "It is removed from Master Library for good. This cannot be undone. A line item used on an order, quotation, rate card or Recce cannot be deleted."}
+              {refusal ??
+                (isClient
+                  ? "The client and its rate cards are removed for good. This cannot be undone. A client with an order, bill, quotation, Recce, lead, request or login cannot be deleted."
+                  : "It is removed from Master Library for good. This cannot be undone. A line item used on an order, quotation, rate card or Recce cannot be deleted.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -546,6 +572,7 @@ export function MasterListTab({ kind }: { kind: MasterKind }) {
         </AlertDialogContent>
       </AlertDialog>
 
+      <MediaUsageDialog entry={looking} onClose={() => setLooking(null)} />
       <ReassignDialog entry={reassigning} entries={all} onClose={() => setReassigning(null)} />
 
       {costing && (

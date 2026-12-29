@@ -8,7 +8,8 @@ let operator: Awaited<ReturnType<typeof makeUser>>;
 let paster: Awaited<ReturnType<typeof makeUser>>;
 
 beforeAll(async () => {
-  admin = await makeUser("ADMIN");
+  // Force close is the Super Admin's alone, with the order number typed (2026-12-29).
+  admin = await makeUser("ADMIN", { is_super_admin: true });
   csm = await makeUser("CSM");
   om = await makeUser("OPERATION_MANAGER");
   operator = await makeUser("PRODUCTION");
@@ -18,21 +19,21 @@ beforeAll(async () => {
 describe("closing an order needs a written remark", () => {
   it("refuses a close with no remark text", async () => {
     const { order } = await makeOrder(csm);
-    const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Other" });
+    const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Other" });
     expect(res.status).toBe(400);
   });
 
   it("refuses Extra / Less / Revised as a closing remark", async () => {
     const { order } = await makeOrder(csm);
     for (const remarks of ["ExtraAmount", "LessAmount", "Revised"]) {
-      const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks, remarks_other_text: "client asked" });
+      const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks, remarks_other_text: "client asked" });
       expect(res.status).toBe(400);
     }
   });
 
   it("force closes with a type and a remark", async () => {
     const { order } = await makeOrder(csm);
-    const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Sample", remarks_other_text: "Sample job, no bill" });
+    const res = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Sample", remarks_other_text: "Sample job, no bill" });
     expect(res.status).toBe(200);
     const saved = await prisma.order.findUnique({ where: { id: order.id } });
     expect(saved?.status).toBe("Completed");
@@ -95,15 +96,15 @@ describe("order remark and CSM directory", () => {
 describe("closing an order twice (GAP-E01)", () => {
   it("refuses to force close an order that is already closed or paid", async () => {
     const { order } = await makeOrder(csm);
-    const close = { remarks: "Sample", remarks_other_text: "First close" };
+    const close = { confirm_order_no: order.order_no, remarks: "Sample", remarks_other_text: "First close" };
     expect((await as(admin).put(`/api/orders/${order.id}/force-close`).send(close)).status).toBe(200);
-    const again = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ remarks: "Other", remarks_other_text: "Second close" });
+    const again = await as(admin).put(`/api/orders/${order.id}/force-close`).send({ confirm_order_no: order.order_no, remarks: "Other", remarks_other_text: "Second close" });
     expect(again.status).toBe(400);
     expect((await prisma.order.findUnique({ where: { id: order.id } }))?.remarks_other_text).toBe("First close");
 
     const { order: paid } = await makeOrder(csm);
     await prisma.order.update({ where: { id: paid.id }, data: { status: "PaymentReceived" } });
-    expect((await as(admin).put(`/api/orders/${paid.id}/force-close`).send(close)).status).toBe(400);
+    expect((await as(admin).put(`/api/orders/${paid.id}/force-close`).send({ ...close, confirm_order_no: paid.order_no })).status).toBe(400);
     expect((await prisma.order.findUnique({ where: { id: paid.id } }))?.status).toBe("PaymentReceived");
   });
 

@@ -68,6 +68,8 @@ export interface MasterEntry {
   default_machine_ids?: number[];
   /** Media only: charged by the piece, not by the square foot. */
   per_piece?: boolean;
+  /** Media only: the transportation line of orders out of the base city. */
+  is_transport?: boolean;
   /** Media only: eight digits, six for a service, or none. */
   hsn_code?: string | null;
   /** Media only: a client's rate below it needs the admin's approval. */
@@ -115,6 +117,8 @@ export interface MasterEntryInput {
   default_machine_ids?: number[];
   hsn_code?: string | null;
   standard_rate?: number | null;
+  /** Only on approving a new line item, and only from the Super Admin. */
+  production_rate?: number | null;
   rate_varies?: boolean;
   payment_no_limit?: boolean;
   per_piece?: boolean;
@@ -139,6 +143,10 @@ export interface NameRequest {
   final_name: string | null;
   /** The client already in the list that this request is about: the admin compares the two. */
   same_as_id?: number | null;
+  /** A cash customer that is added by itself once this area request is approved. */
+  waits_for_id?: number | null;
+  /** On an area request: the cash customers that wait for it. */
+  customers?: string[];
   /** What the asker filled in beside the name: contact, machine, locality, state. */
   details?: Record<string, unknown> | null;
   created_at: string;
@@ -182,8 +190,24 @@ export const createMasterEntry = (kind: MasterKind, data: MasterEntryInput) =>
 export const updateMasterEntry = (kind: MasterKind, id: number, data: MasterEntryInput) =>
   apiFetch<{ entry: MasterEntry; moved: number }>(`${BASE}/${KIND_PATH[kind]}/${id}`, { method: "PATCH", data });
 
-/** Deletes a line item for good. Refused (409) while anything uses it. */
-export const deleteMediaEntry = (id: number) => apiFetch<{ deleted: string }>(`${BASE}/${KIND_PATH.MEDIA}/${id}`, { method: "DELETE" });
+/** Deletes a line item or a client for good; a client's rate cards go too. Refused (409) while anything uses it. */
+export const deleteMasterEntry = (kind: "MEDIA" | "CLIENT", id: number) =>
+  apiFetch<{ deleted: string; rate_cards?: number }>(`${BASE}/${KIND_PATH[kind]}/${id}`, { method: "DELETE" });
+
+export type MissingRate = "standard" | "production";
+/** Active line items without a minimum rate, or without a production cost. The Super Admin's alone. */
+export const fetchMissingRates = (missing: MissingRate) => apiFetch<{ entries: MasterEntry[] }>(`${BASE}/media`, { params: { missing } });
+
+export interface MediaUsage {
+  name: string;
+  lines: number;
+  orders: number;
+  page: number;
+  pages: number;
+  rows: { order_id: number; order_no: string; client: string; date: string; status: string; lines: number; qty: number }[];
+}
+/** The orders with a line item, newest first, a page at a time. */
+export const fetchMediaUsage = (id: number, page: number) => apiFetch<MediaUsage>(`${BASE}/media/${id}/usage`, { params: { page } });
 
 /** Every order with this line item takes the right one; amounts stay, and the wrong one is archived. */
 export const reassignMediaEntry = (id: number, to_id: number) =>
@@ -236,7 +260,7 @@ export const fetchNameRequests = (status?: RequestStatus) =>
 export const approveNameRequest = (
   id: number,
   data: { name?: string; code?: string | null; locality?: Locality; district?: string | null } & Record<string, unknown>,
-) => apiFetch<{ request: NameRequest; entry: Omit<MasterEntry, "usage" | "uses">; existed: boolean }>(`${BASE}/requests/${id}/approve`, { method: "POST", data });
+) => apiFetch<{ request: NameRequest; entry: Omit<MasterEntry, "usage" | "uses">; existed: boolean; customers?: { name: string; added: string | null }[] }>(`${BASE}/requests/${id}/approve`, { method: "POST", data });
 
 export const rejectNameRequest = (id: number, reason: string) =>
   apiFetch<{ request: NameRequest }>(`${BASE}/requests/${id}/reject`, { method: "POST", data: { reason } });
@@ -245,6 +269,8 @@ export const rejectNameRequest = (id: number, reason: string) =>
 export const masterKeys = {
   all: ["master-library"] as const,
   entries: (kind: MasterKind) => ["master-library", "entries", kind] as const,
+  usage: (id: number) => ["master-library", "usage", id] as const,
+  missing: (which: MissingRate) => ["master-library", "missing", which] as const,
   duplicates: ["master-library", "duplicates"] as const,
   requests: ["master-library", "requests"] as const,
 };

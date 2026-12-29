@@ -1,10 +1,11 @@
+import { CameraPhoto } from "./CameraPhoto";
 import { kindOf, DAY_KINDS } from "./day-kinds";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Clock, Download, Loader2, LogIn, LogOut, MapPin } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Download, Loader2, LogIn, LogOut, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import {
   attendanceAddress,
@@ -326,13 +327,12 @@ function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () =
 /* ------------------------------------------------------------------ the field person */
 
 /**
- * Photo first (it opens the camera), the place found meanwhile, then one press to send both.
+ * Photo first (the camera opens with the dialog), the place found meanwhile, then one press to send both.
  * Overtime also asks what the work is.
  */
 function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; onClose: () => void; onStartNeeded: () => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
-  const input = useRef<HTMLInputElement>(null);
   const [place, setPlace] = useState<Fix | null>(null);
   const [address, setAddress] = useState<string | null>(null);
   /** The address being looked up, so that the photo waits for it when Log in is tapped early. */
@@ -416,28 +416,7 @@ function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "o
           <DialogTitle>{word}</DialogTitle>
           <DialogDescription>{overtime ? "Take a photo and write the work." : "Take a photo."} Your place and the time are saved with it.{way === "in" && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
         </DialogHeader>
-        <input
-          ref={input}
-          type="file"
-          accept="image/*"
-          capture="user"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (f) setFile(f);
-          }}
-        />
-        {preview ? (
-          <button type="button" onClick={() => input.current?.click()} className="relative block w-full overflow-hidden rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <img src={preview} alt="Your photo" className="h-64 w-full bg-muted/40 object-contain" />
-            <span className="absolute bottom-2 right-2 rounded-full bg-card px-3 py-1 text-xs font-medium shadow">Take again</span>
-          </button>
-        ) : (
-          <Button type="button" variant="outline" className="h-40 w-full flex-col gap-2 rounded-xl border-dashed text-base" onClick={() => input.current?.click()}>
-            <Camera className="h-8 w-8 text-primary" aria-hidden /> Take photo
-          </Button>
-        )}
+        {way && <CameraPhoto preview={preview} onPhoto={setFile} />}
         {overtime && (
           <div className="grid gap-1.5">
             <Label htmlFor="ot-work">{way === "in" ? "What work will you do?" : "What work did you do?"}</Label>

@@ -5,6 +5,7 @@ import { BellRing } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchPaymentOrders, type PayFilter } from "@/api/accounts";
 import { Button } from "@/components/ui/button";
+import { claimsQuery, PaymentClaimsTable } from "@/components/billing/PaymentClaims";
 import { useRemindCsms } from "@/components/billing/BillRequests";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
@@ -25,9 +26,12 @@ const VIEWS: { key: PayFilter; label: string }[] = [
   { key: "advance", label: "Advance held" },
   { key: "paid", label: "Paid in full" },
 ];
+/** The orders by payment state, and the payments CSMs entered (owner, 2026-12-29). */
+const TABS: { key: PayFilter | "claims"; label: string }[] = [...VIEWS, { key: "claims", label: "Entered by CSMs" }];
 
 export const Route = createFileRoute("/_portal/accountant/payments")({
-  validateSearch: (s: Record<string, unknown>): { state?: PayFilter; q?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { state?: PayFilter; q?: string; view?: "claims" } => ({
+    ...(s.view === "claims" ? { view: "claims" as const } : {}),
     ...(VIEWS.some((v) => v.key === s.state) ? { state: s.state as PayFilter } : {}),
     ...(typeof s.q === "string" && s.q ? { q: s.q } : typeof s.q === "number" ? { q: String(s.q) } : {}),
   }),
@@ -53,18 +57,20 @@ const BILL = {
  * installed order whose bill its CSM has not asked for says so, and the CSM can be reminded.
  */
 function PaymentUpdate() {
-  const { state = "all", q = "" } = Route.useSearch();
+  const { state = "all", q = "", view } = Route.useSearch();
+  const showClaims = view === "claims";
   const navigate = Route.useNavigate();
   const [text, setText] = useState(q);
   const term = useDebounce(text.trim(), 300);
   useEffect(() => {
-    if (term !== q) navigate({ search: { state, q: term || undefined }, replace: true });
+    if (term !== q) navigate({ search: { state, q: term || undefined, view }, replace: true });
   }, [term]); // eslint-disable-line react-hooks/exhaustive-deps
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["payment-orders", q, state],
     queryFn: () => fetchPaymentOrders(q, state),
     placeholderData: keepPreviousData,
   });
+  const claims = useQuery(claimsQuery("waiting"));
   const t = useTableTools(data?.orders, {
     Order: (r) => r.order_no,
     Date: { date: (r) => r.date },
@@ -88,14 +94,22 @@ function PaymentUpdate() {
         crumbs={[{ label: "Accountant" }, { label: "Payment Update" }]}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <TableSearch value={text} onChange={setText} placeholder="Order number, client, store, CSM or bill number" className="max-w-md" />
-        <ViewTabs label="Payment state" views={VIEWS} value={state} counts={data?.counts} onChange={(key) => navigate({ search: { q: q || undefined, state: key }, replace: true })} />
+        {!showClaims && <TableSearch value={text} onChange={setText} placeholder="Order number, client, store, CSM or bill number" className="max-w-md" />}
+        <ViewTabs
+          label="Payment state"
+          views={TABS}
+          value={showClaims ? "claims" : state}
+          counts={{ ...data?.counts, claims: claims.data?.waiting }}
+          onChange={(key) => navigate({ search: { q: q || undefined, ...(key === "claims" ? { state, view: key } : { state: key }) }, replace: true })}
+        />
         <Button size="sm" className="sm:ml-auto" disabled={remind.isPending || unasked === 0} onClick={() => remind.mutate(undefined)}>
           <BellRing aria-hidden /> Remind all CSMs to request bills
         </Button>
-        {t.clearFilters}
+        {!showClaims && t.clearFilters}
       </div>
-      {isLoading ? (
+      {showClaims ? (
+        <PaymentClaimsTable />
+      ) : isLoading ? (
         <LoadingState label="Loading orders…" />
       ) : !data ? (
         <ErrorState title="Couldn't load orders" error={error} onRetry={() => refetch()} />

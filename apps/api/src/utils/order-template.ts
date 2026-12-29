@@ -4,6 +4,8 @@ import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { lineMoney } from "./line-money";
+import { redoUnbilled } from "./redo";
+import { REDO_LABEL } from "./order-redo";
 import { itemAdjustment, itemBillable } from "./order-totals";
 import { emptyLookup, missingFrom, spellerOf, type MasterLookup, type MasterName, type RejectedRow } from "./lookups";
 
@@ -64,7 +66,15 @@ const COLUMNS: Record<string, string[]> = {
 const OPTIONAL_COLUMNS: Record<string, string[]> = {
   remark: ["remark", "remarks", "line remark"],
   reason: ["reason", "remark reason"],
+  km: ["transport km", "transportation km", "up and down km", "kilometres"],
+  km_rate: ["transport rate", "transportation rate", "rate per km"],
 };
+
+/** Transportation, for orders with a store Out of Base City (owner, 2026-12-29): two more columns, once per client. */
+const TRANSPORT_HEADER = ["Transport Km", "Transport Rate"];
+const TRANSPORT_MISSING = "This store is Out of Base City. Enter the up and down kilometres (Transport Km) and the rate per km (Transport Rate) once for this client.";
+/** A line item whose name is a recce makes the line a Recce order by itself (owner, 2026-12-29). */
+export const isRecceItem = (media: string) => /\brec(c|k)[eiy]\b/i.test(media);
 
 
 export interface TemplateItem {
@@ -95,6 +105,8 @@ export interface TemplateOrder {
   has_other_dates: boolean;
   first_row: number;
   stores: TemplateStore[];
+  /** The client's kilometres and rate, when its rows give them. */
+  transport?: { km: number; rate: number };
 }
 export interface TemplateError {
   row: number;
@@ -153,6 +165,8 @@ export function parseOrderTemplate(
   reasons = false,
   /** Whether a line item is charged by the piece, so its size may be left empty. */
   byPiece: (name: string) => boolean = () => false,
+  /** Which locations are Out of Base City, and what the transportation line item is called. */
+  trips: { isFar: (location: string) => boolean; name: string } = { isFar: () => false, name: "Transportation" },
 ): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string; header_row?: number; cols?: Record<string, number> } {
   let rows: unknown[][];
   let firstRowNumber = 1;
@@ -201,6 +215,10 @@ export function parseOrderTemplate(
   const maxDate = todayPlusOne();
   /** Clients with a name not in the Master Library: their whole order waits (owner, 2026-12-22). */
   const gaps = new Map<string, MasterName[]>();
+  /** Each client's transportation, and its first row Out of Base City. */
+  const transport = new Map<string, { km: number; rate: number }>();
+  const far = new Map<string, number>();
+  const wrongTrip = new Set<string>();
 
   const data = rows.slice(headerIndex + 1);
   // Formula rows the sheet has prepared but nobody has filled in are not data.
@@ -235,7 +253,25 @@ export function parseOrderTemplate(
     if (!location) return fail(`Missing Location for ${storeName}.`, "location");
     lastLocation.set(nameKey, location);
 
+    const place = spell("LOCATION", location);
+    if (trips.isFar(place) && !far.has(clientKey)) far.set(clientKey, rowNo);
+    /** One transportation per client: a second one must say the same. */
+    const trip = (km: number, kmRate: number, kmCol: string, rateCol: string) => {
+      const was = transport.get(clientKey);
+      const bad = !(km > 0) || !(kmRate > 0);
+      if (!(km > 0)) fail("The transportation kilometres must be a number above 0.", kmCol);
+      if (!(kmRate > 0)) fail("The transportation rate must be a number above 0.", rateCol);
+      if (!bad && was && (was.km !== km || was.rate !== kmRate)) fail(`${client} already has its transportation. An order has one transportation line for all its stores.`, kmCol);
+      else if (!bad) transport.set(clientKey, { km, rate: kmRate });
+      if (bad) wrongTrip.add(clientKey);
+      return !bad;
+    };
+    const typed = (k: string) => at[k]! >= 0 && text(k) !== "";
+    if ((typed("km") || typed("km_rate")) && !trip(number(typed("km") ? r[at.km!] : ""), number(typed("km_rate") ? r[at.km_rate!] : ""), "km", "km_rate")) return;
+
     const media = text("media");
+    // A row for the transportation itself, as an export writes it: Qty holds the kilometres.
+    if (media && media.toLowerCase() === trips.name.trim().toLowerCase()) return void trip(number(r[at.qty!]), number(r[at.rate!]), "qty", "rate");
     const [w, h, q, rate] = [number(r[at.width!]), number(r[at.height!]), number(r[at.qty!]), number(r[at.rate!])] as [number, number, number, number];
     // Every wrong cell of the row is named at once, so it is corrected in one go.
     const before = errors.length;
@@ -265,6 +301,7 @@ export function parseOrderTemplate(
         return fail(`Remark "${rawRemark}" is not one we know. Use ${UPLOAD_REMARK_LABELS.join(", ")}, or leave it empty.`, "remark");
       }
     }
+    if (!remark && isRecceItem(spelled)) remark = { remarks: "Recce", remarks_other_text: (at.reason! >= 0 && text("reason").slice(0, 500)) || "Recce line item" };
 
     if (masters) {
       const unknown = missingFrom(masters, [
@@ -277,8 +314,6 @@ export function parseOrderTemplate(
         gaps.set(clientKey, [...(gaps.get(clientKey) ?? []), ...unknown]);
       }
     }
-    // Matched case-insensitively, so the keys above still hold for the masters' spelling.
-    const place = spell("LOCATION", location);
 
     let order = clients.get(clientKey);
     if (!order) {
@@ -301,6 +336,11 @@ export function parseOrderTemplate(
   });
 
   const all = [...clients.entries()];
+  for (const [key, o] of all) {
+    const own = transport.get(key);
+    if (own) o.transport = own;
+    else if (far.has(key) && !wrongTrip.has(key)) errors.push({ row: far.get(key)!, client: o.client_name, message: TRANSPORT_MISSING, ...(at.km! >= 0 ? { col: at.km } : {}) });
+  }
   for (const [, o] of all) {
     if (o.stores.length > MAX_STORES) {
       errors.push({ row: o.first_row, client: o.client_name, message: `${o.client_name} has ${o.stores.length} stores. An order can hold at most ${MAX_STORES}.` });
@@ -326,7 +366,7 @@ export interface TemplateLists {
   per_piece?: string[];
 }
 
-const TEMPLATE_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason"];
+const TEMPLATE_HEADER = [...ORDER_TEMPLATE_HEADER, "Remark", "Reason", ...TRANSPORT_HEADER];
 
 const xmlText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -383,7 +423,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     const units = pieces.length ? `IF(COUNTIF(Lists!$E$2:$E$${pieces.length + 1},G${r})>0,J${r},K${r})` : `K${r}`;
     sheet[`M${r}`] = { t: "str", v: "", f: `IF(B${r}="","",${units}*L${r})` };
   }
-  sheet["!ref"] = `A1:O${BLANK_TEMPLATE_ROWS + 1}`;
+  sheet["!ref"] = `A1:Q${BLANK_TEMPLATE_ROWS + 1}`;
   sheet["!cols"] = TEMPLATE_HEADER.map((h) => ({ wch: Math.max(10, h.length + 3) }));
 
   const guide = xlsx.utils.aoa_to_sheet([
@@ -397,6 +437,7 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
     ["Client Name, Location and Media have drop-down lists: start typing and Excel suggests the names in the Master Library."],
     ["A name not in the list shows a warning, and you may keep it. The upload then keeps that client's whole order as a draft until the admin approves the name."],
     ["Remark is optional: Reprint, Sample, Under Warranty, Free of Cost, Recce order or Other. Write the Reason beside it: a CSM's remark goes to the admin, who decides from the reason."],
+    ["When a store is Out of Base City, enter Transport Km (up and down, for all such stores) and Transport Rate (per km) on one row of that client. Amount = km x rate, one transportation line per order."],
     ["Rows with the same Store Name and Location are one store."],
     [`Limits: ${MAX_ROWS} rows per file, ${MAX_STORES} stores per order.`],
     ["You will see every order on a review screen before anything is saved."],
@@ -454,6 +495,8 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
           remarks_confirmed: true,
           adjustment_amount: true,
           original_amount: true,
+          redo_kind: true,
+          redo_state: true,
           orderStore: { select: { store_name: true, location: true } },
         },
         orderBy: [{ orderStore: { s_no: "asc" } }, { s_no: "asc" }],
@@ -480,8 +523,11 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
       "Total SFT": Number(item.total_sft),
       "Rate": Number(item.rate),
       "Amount": Number(item.amount),
+      // A line made again says so while it waits, and when it was turned down: it bills nothing.
       // A CSM's unconfirmed proposal is marked, and is billed at the plain amount.
-      "Remark": item.remarks
+      "Remark": redoUnbilled(item)
+        ? `${REDO_LABEL[item.redo_kind!]} (${item.redo_state === "PENDING" ? "waiting for approval" : "rejected, wasted"})`
+        : item.remarks
         ? `${EXPORT_REMARK_LABELS[item.remarks] ?? item.remarks}${item.remarks_confirmed ? "" : " (proposed)"}`
         : "",
       "Reason": item.remarks_other_text ?? "",
