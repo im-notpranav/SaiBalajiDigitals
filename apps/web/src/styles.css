@@ -256,14 +256,14 @@
   }
 }
 
-/* Your own messages (owner, 2026-12-28): a soft blue box, so the words and the read ticks stand
+/* Your own messages (owner, 2026-12-28): a white box, so the words and the read ticks stand
    out rather than the box. Read is bright blue; sent and delivered are grey. */
 @utility chat-own {
   --chat-tick: oklch(0.52 0.025 260);
   --chat-read: oklch(0.54 0.23 260);
   --muted-foreground: oklch(0.42 0.04 260);
-  border: 1px solid oklch(0.8 0.08 250);
-  background: oklch(0.915 0.05 248);
+  border: 1px solid oklch(0.92 0.01 260);
+  background: oklch(1 0 0);
   color: oklch(0.2 0.04 260);
   .dark & {
     --chat-tick: oklch(0.8 0.015 255);
