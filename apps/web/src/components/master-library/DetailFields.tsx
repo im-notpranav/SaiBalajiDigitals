@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -419,18 +420,17 @@ export function DetailFields({
             <p className="text-xs text-muted-foreground">New order lines use this. Lines already saved keep their amounts.</p>
             {isSuper && <>
             <Label htmlFor={`${idPrefix}-std`} className="mt-2">Minimum rate (₹ per {value.per_piece ? "piece" : "sft"}) {newItem && !value.rate_varies ? req : opt}</Label>
-            <Input
+            <SumInput
               id={`${idPrefix}-std`}
               value={value.rate_varies ? "" : value.standard_rate}
-              onChange={(e) => set("standard_rate", e.target.value.replace(/[^\d.]/g, ""))}
-              inputMode="decimal"
+              onValue={(v) => set("standard_rate", v)}
               disabled={value.rate_varies}
-              placeholder={value.rate_varies ? "Not used" : "e.g. 12.50"}
+              placeholder={value.rate_varies ? "Not used" : "e.g. 12.50 or 10*1.25"}
             />
             <p className="text-xs text-muted-foreground">A lower rate typed by a CSM waits for approval. The order is still made; only its bill waits. Only you see this figure.{newItem && " Type 1 when it has no fixed rate."}</p>
             {newItem && <>
             <Label htmlFor={`${idPrefix}-cost`} className="mt-2">Production cost (₹ per {value.per_piece ? "piece" : "sft"}) {opt}</Label>
-            <Input id={`${idPrefix}-cost`} value={value.production_rate} onChange={(e) => set("production_rate", e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" />
+            <SumInput id={`${idPrefix}-cost`} value={value.production_rate} onValue={(v) => set("production_rate", v)} />
             <p className="text-xs text-muted-foreground">What it costs you to make. Left empty, the minimum rate is used as its cost.</p>
             </>}
             </>}

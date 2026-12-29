@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -508,11 +509,10 @@ function RateDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="rate-value">Rate (₹ per sft) *</Label>
-              <Input
+              <SumInput
                 id="rate-value"
-                inputMode="decimal"
                 value={value}
-                onChange={(e) => setValue(e.target.value.replace(/[^\d.]/g, ""))}
+                onValue={setValue}
               />
               {std?.standard != null && (
                 <p className={cn("text-xs", below ? "text-orange-600 dark:text-orange-400" : "text-muted-foreground")}>

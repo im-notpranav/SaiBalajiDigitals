@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -113,12 +114,11 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
                 <TableCell className="hidden text-right tabular-nums sm:table-cell">{l.card != null ? inr(l.card) : <span className="text-muted-foreground">None</span>}</TableCell>
                 <TableCell className="text-right font-semibold tabular-nums text-orange-600 dark:text-orange-400">{inr(l.rate)}</TableCell>
                 <TableCell className="text-right">
-                  <Input
-                    inputMode="decimal"
+                  <SumInput
                     aria-label={`Your rate for ${l.media}, line ${l.s_no}`}
                     aria-invalid={rate == null}
                     value={typed(l)}
-                    onChange={(e) => setRates((r) => ({ ...r, [l.id]: e.target.value.replace(/[^\d.]/g, "") }))}
+                    onValue={(v) => setRates((r) => ({ ...r, [l.id]: v }))}
                     className="ml-auto h-9 w-24 text-right tabular-nums"
                   />
                 </TableCell>

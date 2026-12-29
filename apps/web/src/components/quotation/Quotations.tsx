@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { askConfirm } from "@/lib/title-case";
 import { useLineRules } from "@/api/rateCards";
 import { Size } from "@/components/common/Size";
@@ -891,12 +892,16 @@ function MakeOrderDialog({
                   <span className="text-[11px] text-muted-foreground">
                     {f === "w" ? "W in" : f === "h" ? "H in" : f === "qty" ? "Qty" : "Rate"}
                   </span>
-                  <Input
-                    inputMode="decimal"
-                    className="px-2 tabular-nums"
-                    value={r[f]}
-                    onChange={(e) => set(r.key, { [f]: e.target.value.replace(/[^\d.]/g, "") })}
-                  />
+                  {f === "rate" ? (
+                    <SumInput className="px-2 tabular-nums" aria-label="Rate" value={r.rate} onValue={(rate) => set(r.key, { rate })} />
+                  ) : (
+                    <Input
+                      inputMode="decimal"
+                      className="px-2 tabular-nums"
+                      value={r[f]}
+                      onChange={(e) => set(r.key, { [f]: e.target.value.replace(/[^\d.]/g, "") })}
+                    />
+                  )}
                 </div>
               ))}
               <div className="col-span-4 flex items-center justify-between gap-2 md:col-span-1 md:flex-col md:items-end md:pb-1">

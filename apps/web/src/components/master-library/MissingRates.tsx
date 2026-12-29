@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
@@ -5,9 +6,8 @@ import { toast } from "sonner";
 import { fetchMissingRates, masterKeys, updateMasterEntry, type MasterEntry, type MissingRate } from "@/api/masterLibrary";
 import { setCost } from "@/api/registers";
 import { EmptyState, ErrorState } from "@/components/layout/PageStates";
-import { digits, isRate, today, unit, useCostRefresh } from "@/components/reports/CostDialog";
+import { isRate, today, unit, useCostRefresh } from "@/components/reports/CostDialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { friendlyError } from "@/lib/friendly-error";
 import { SearchBox } from "./shared";
@@ -104,12 +104,11 @@ function RateRow({ entry, which, label, onSaved }: { entry: MasterEntry; which: 
           <p className="text-xs text-muted-foreground">{usageText("MEDIA", entry)}</p>
         </div>
         <span className="text-xs text-muted-foreground">₹ per {unit(!!entry.per_piece)}</span>
-        <Input
+        <SumInput
           data-id={entry.id}
           aria-label={`${label} of ${entry.name}, in rupees per ${unit(!!entry.per_piece)}`}
-          inputMode="decimal"
           value={rate}
-          onChange={(e) => setRate(digits(e.target.value))}
+          onValue={setRate}
           className="h-9 w-28 text-right tabular-nums"
         />
         <Button type="submit" size="sm" disabled={!ok || save.isPending}>

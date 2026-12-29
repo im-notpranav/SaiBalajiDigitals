@@ -1,9 +1,9 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchFarLocations } from "@/api/orders";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { inr } from "@/lib/format";
 import { useTransportAsk } from "@/lib/transport-ask";
@@ -18,10 +18,6 @@ export interface TransportText {
 }
 export const EMPTY_TRANSPORT: TransportText = { km: "", rate: "" };
 
-const tidy = (v: string) => {
-  const [whole = "", ...rest] = v.replace(/[^\d.]/g, "").split(".");
-  return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
-};
 /** The figures, or null while either one is missing. */
 export const transportOf = (t: TransportText) => {
   const km = Number(t.km);
@@ -52,11 +48,11 @@ export function TransportFields({ value, onChange, disabled, autoFocus }: { valu
     <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
       <div>
         <Label htmlFor={`${id}-km`} className="text-xs font-medium text-muted-foreground">Up and down km *</Label>
-        <Input id={`${id}-km`} className="mt-1 h-9 tabular-nums" inputMode="decimal" autoComplete="off" autoFocus={autoFocus} disabled={disabled} value={value.km} onChange={(e) => onChange({ ...value, km: tidy(e.target.value) })} />
+        <SumInput id={`${id}-km`} className="mt-1 h-9 tabular-nums" autoFocus={autoFocus} disabled={disabled} value={value.km} onValue={(km) => onChange({ ...value, km })} />
       </div>
       <div>
         <Label htmlFor={`${id}-rate`} className="text-xs font-medium text-muted-foreground">Rate per km (₹) *</Label>
-        <Input id={`${id}-rate`} className="mt-1 h-9 tabular-nums" inputMode="decimal" autoComplete="off" disabled={disabled} value={value.rate} onChange={(e) => onChange({ ...value, rate: tidy(e.target.value) })} />
+        <SumInput id={`${id}-rate`} className="mt-1 h-9 tabular-nums" disabled={disabled} value={value.rate} onValue={(rate) => onChange({ ...value, rate })} />
       </div>
       <p className="col-span-2 text-right text-sm font-semibold tabular-nums sm:col-span-1 sm:pb-2">{inr(transportAmount(value))}</p>
     </div>

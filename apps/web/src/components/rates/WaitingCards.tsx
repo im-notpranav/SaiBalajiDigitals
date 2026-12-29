@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { askConfirm } from "@/lib/title-case";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
@@ -317,12 +318,9 @@ export function CardReview({
               </span>
               <div className={cn("justify-self-end", !on && "opacity-50")}>
                 {isAdmin ? (
-                  <Input
+                  <SumInput
                     value={shown}
-                    onChange={(e) =>
-                      setEdits((s) => ({ ...s, [r.id]: e.target.value.replace(/[^\d.]/g, "") }))
-                    }
-                    inputMode="decimal"
+                    onValue={(v) => setEdits((s) => ({ ...s, [r.id]: v }))}
                     disabled={!on}
                     className={cn(
                       "h-10 w-28 text-right tabular-nums md:h-8",

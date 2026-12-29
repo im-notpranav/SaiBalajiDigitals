@@ -1,13 +1,13 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { fetchOrderExpenses, removeLineCost, setLineCost, type OrderExpenses, type OrderProfit } from "@/api/registers";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
-import { digits, failed, isRate, unit, useCostRefresh } from "@/components/reports/CostDialog";
+import { failed, isRate, unit, useCostRefresh } from "@/components/reports/CostDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr } from "@/lib/format";
@@ -189,7 +189,7 @@ function LineCostDialog({ line, onClose }: { line: Line; onClose: () => void }) 
         >
           <div className="grid gap-1.5">
             <Label htmlFor="line-cost">Cost (₹ per {unit(piece)})</Label>
-            <Input id="line-cost" inputMode="decimal" value={rate} onChange={(e) => setRate(digits(e.target.value))} autoFocus />
+            <SumInput id="line-cost" value={rate} onValue={setRate} autoFocus />
           </div>
           <fieldset className="flex flex-wrap gap-4 text-sm">
             <legend className="mb-1.5 text-sm font-medium">Counted by</legend>

@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useMemo, useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { Trash2, Plus, Send, Upload, FileSpreadsheet } from "lucide-react";
@@ -1031,15 +1032,13 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           onChange={(e) => update(store.id, line.id, { qty: Number(e.target.value) })}
                           disabled={isReadOnlyItem}
                         />
-                        <LineInput
-                          className="px-1.5 @2xl:px-3"
+                        <SumInput
+                          className="h-9 px-1.5 tabular-nums @2xl:px-3"
                           aria-label="Rate in rupees"
-                          title={isPiece(line) ? "Rate in rupees per piece" : "Rate in rupees per sft"}
-                          inputMode="decimal"
+                          title={`Rate in rupees per ${isPiece(line) ? "piece" : "sft"}. You can type a sum, such as 12*1.18`}
                           placeholder={isPiece(line) ? "₹ / piece" : "Rate ₹"}
                           value={line.rate}
-                          onChange={(e) => update(store.id, line.id, { rate: sanitizeDecimal(e.target.value) })}
-                          onBlur={() => update(store.id, line.id, { rate: normalizeDecimal(line.rate) })}
+                          onValue={(rate) => update(store.id, line.id, { rate })}
                           disabled={isReadOnlyItem}
                         />
                       </div>

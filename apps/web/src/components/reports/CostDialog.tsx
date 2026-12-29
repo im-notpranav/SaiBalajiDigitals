@@ -1,3 +1,4 @@
+import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
@@ -56,7 +57,7 @@ export function CostDialog({ item, onClose }: { item: CostItem; onClose: () => v
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="cost-rate">Cost (₹ per {unit(item.per_piece)})</Label>
-              <Input id="cost-rate" inputMode="decimal" value={rate} onChange={(e) => setRate(digits(e.target.value))} autoFocus />
+              <SumInput id="cost-rate" value={rate} onValue={setRate} autoFocus />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="cost-from">From</Label>
