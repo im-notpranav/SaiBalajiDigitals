@@ -48,6 +48,7 @@ import {
   removeUserPhoto,
   type UserRow,
 } from "@/api/users";
+import { branchesQuery, worksInBranch } from "@/api/branches";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
 import { rowOpen } from "@/hooks/useRowLink";
@@ -64,6 +65,7 @@ const blankUser = {
   role: "HELPER" as any,
   extra_roles: [] as string[],
   csm_code: "",
+  branch_id: undefined as number | undefined,
 };
 
 /**
@@ -91,11 +93,31 @@ function ExtraRolesPicker({ main, value, onChange }: { main: string; value: stri
   );
 }
 
+/** Where someone in a branch role works. Only open branches are offered, and the one they are in now. */
+function BranchField({ value, onChange }: { value?: number; onChange: (id: number) => void }) {
+  const { data } = useQuery(branchesQuery);
+  const branches = data?.branches ?? [];
+  const chosen = value ?? branches.find((b) => b.is_default)?.id;
+  return (
+    <div className="grid gap-2">
+      <Label>Branch</Label>
+      <Select value={chosen ? String(chosen) : ""} onValueChange={(v) => v && onChange(Number(v))}>
+        <SelectTrigger aria-label="Branch"><SelectValue placeholder="Pick a branch" /></SelectTrigger>
+        <SelectContent>
+          {branches.filter((b) => b.is_active || b.id === value).map((b) => (
+            <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 /** True when the main role or an extra one is CSM, so the CSM code box shows. */
 const isCsmUser = (u: { role: string; extra_roles?: string[] }) => u.role === "CSM" || !!u.extra_roles?.includes("CSM");
 
 /** The edit form: the row, plus the CSM code box and the code it started with. */
-type EditDraft = UserRow & { csm_code: string; original_csm_code: string };
+type EditDraft = UserRow & { csm_code: string; original_csm_code: string; branch_id?: number };
 
 export function UsersPage() {
   const [q, setQ] = useState("");
@@ -146,6 +168,7 @@ export function UsersPage() {
         phone: newUser.phone.trim(),
         email: newUser.email.trim(),
         csm_code: isCsm ? newUser.csm_code.trim().toUpperCase() : null,
+        branch_id: worksInBranch(newUser.role) ? newUser.branch_id : undefined,
       });
       // The account exists first; the picture follows, so a failed upload never loses the account.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadUserPhoto(user.id, p), () => removeUserPhoto(user.id));
@@ -176,6 +199,7 @@ export function UsersPage() {
         phone: (data.phone ?? "").trim(),
         email: (data.email ?? "").trim(),
         whatsapp_opt_out: !!data.whatsapp_opt_out,
+        branch_id: worksInBranch(data.role) ? data.branch_id : undefined,
         ...(codeChanged ? { csm_code: code, replace_csm_code: data.original_csm_code || null } : {}),
         ...(codeRemoved ? { csm_code: null, replace_csm_code: data.original_csm_code } : {}),
       });
@@ -266,7 +290,7 @@ export function UsersPage() {
   });
   const openEdit = (u: UserRow) => {
     const first = u.csmCodes?.[0]?.code ?? "";
-    setEditUser({ ...u, csm_code: first, original_csm_code: first });
+    setEditUser({ ...u, csm_code: first, original_csm_code: first, branch_id: u.branch?.id });
     setEditPhoto(KEEP_PHOTO);
     setIsEditDialogOpen(true);
   };
@@ -322,6 +346,9 @@ export function UsersPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                {worksInBranch(newUser.role) && (
+                  <BranchField value={newUser.branch_id} onChange={(branch_id) => setNewUser({ ...newUser, branch_id })} />
+                )}
                 <ExtraRolesPicker
                   main={newUser.role}
                   value={newUser.extra_roles ?? []}
@@ -414,6 +441,9 @@ export function UsersPage() {
                   </SelectContent>
                 </Select>
               </div>
+                {worksInBranch(editUser.role) && (
+                  <BranchField value={editUser.branch_id} onChange={(branch_id) => setEditUser({ ...editUser, branch_id })} />
+                )}
                 <ExtraRolesPicker
                   main={editUser.role}
                   value={editUser.extra_roles ?? []}

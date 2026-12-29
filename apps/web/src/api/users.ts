@@ -10,6 +10,8 @@ export const photoSrc = (url?: string | null) =>
 export type UserRow = AppUser & {
   csmCodes?: Array<{ id: number; code: string; is_active: boolean }>;
   emp_code?: string | null;
+  /** The branch they work in; none for head office. */
+  branch?: { id: number; name: string } | null;
   /** More roles the person holds besides the main one (D16). */
   extra_roles?: string[];
   can_manage_client_logins?: boolean;
@@ -40,6 +42,8 @@ export async function createUser(data: {
   email: string;
   /** Required when the role is CSM; separate from the employee code. */
   csm_code?: string | null;
+  /** Left out, a branch role starts in the default branch. */
+  branch_id?: number;
 }) {
   const res = await apiFetch<AuthUser>("/users", {
     method: "POST",
@@ -112,6 +116,8 @@ export async function updateUser(
     replace_csm_code?: string | null;
     /** Company employee code; null clears it, left out keeps it. */
     emp_code?: string | null;
+    /** Left out keeps their branch; a head office role never has one. */
+    branch_id?: number;
   },
 ) {
   const res = await apiFetch<AuthUser>(`/users/${id}`, {

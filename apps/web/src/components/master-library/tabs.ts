@@ -5,7 +5,7 @@ export const LIBRARY_SECTIONS = [
   { key: "names", label: "Names", tabs: ["clients", "cash-customers", "media", "rate-cards", "locations", "requests", "duplicates", "permission"] },
   { key: "people", label: "Users & logins", tabs: ["users", "client-logins", "field-staff", "csm-codes"] },
   { key: "vehicles", label: "Vehicles & cards", tabs: ["vehicles", "cards"] },
-  { key: "setup", label: "Machines, banks, holidays & import", tabs: ["machines", "banks", "holidays", "import"] },
+  { key: "setup", label: "Machines, banks, holidays & import", tabs: ["machines", "banks", "holidays", "branches", "import"] },
 ] as const;
 
 export type LibraryTab = (typeof LIBRARY_SECTIONS)[number]["tabs"][number];

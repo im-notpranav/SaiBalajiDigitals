@@ -13,6 +13,7 @@ import { OPEN_STATUSES } from "../utils/order-status";
 
 import { createUserSchema, updateMeSchema, updateUserSchema, resetPasswordSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { branchProblem } from "../utils/branches";
 import { holdsRole, sessionUserOf, withAnyRole, withRole } from "../utils/roles";
 
 class HttpError extends Error {
@@ -39,6 +40,7 @@ export const getUsers = async (req: Request, res: Response) => {
       select: {
         id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
         is_super_admin: true, can_manage_client_logins: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,
+        branch: { select: { id: true, name: true } },
         // Only live codes: a removed code that jobs still carry stays linked but switched off.
         csmCodes: { where: { is_active: true }, select: { id: true, code: true, is_active: true }, orderBy: { code: "asc" } },
       },
@@ -141,7 +143,7 @@ export const createUser = async (req: Request, res: Response) => {
     if (!parseResult.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
-    const { name, username, password, role, phone, email, csm_code } = parseResult.data;
+    const { name, username, password, role, phone, email, csm_code, branch_id } = parseResult.data;
     const extra_roles = [...new Set(parseResult.data.extra_roles ?? [])].filter((r) => r !== role);
 
     const clash = await prisma.user.findFirst({
@@ -150,6 +152,8 @@ export const createUser = async (req: Request, res: Response) => {
     if (clash) {
       return res.status(400).json({ message: "Username already exists" });
     }
+    const wrongBranch = await branchProblem(role, branch_id);
+    if (wrongBranch) return res.status(400).json({ message: wrongBranch });
 
     const hashedPassword = await bcrypt.hash(password, PASSWORD_HASH_ROUNDS);
 
@@ -164,8 +168,9 @@ export const createUser = async (req: Request, res: Response) => {
           extra_roles: extra_roles as any,
           phone,
           email,
+          branch_id,
         },
-        select: { id: true, name: true, username: true, role: true, extra_roles: true, phone: true, email: true },
+        select: { id: true, name: true, username: true, role: true, extra_roles: true, phone: true, email: true, branch_id: true },
       });
       if (holdsRole(created, "CSM") && csm_code) await linkCsmCode(tx, created.id, csm_code);
       return created;
@@ -515,11 +520,11 @@ export const updateUser = async (req: Request, res: Response) => {
     if (!parsed.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     }
-    const { name, username, role, phone, email, whatsapp_opt_out, csm_code, replace_csm_code, emp_code } = parsed.data;
+    const { name, username, role, phone, email, whatsapp_opt_out, csm_code, replace_csm_code, emp_code, branch_id } = parsed.data;
     const extra_roles = parsed.data.extra_roles === undefined ? undefined : [...new Set(parsed.data.extra_roles)].filter((r) => r !== role);
 
     // Only super admin can change usernames
-    const targetUser = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, extra_roles: true, deleted_at: true } });
+    const targetUser = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, extra_roles: true, deleted_at: true, branch_id: true } });
     if (!targetUser || targetUser.deleted_at || targetUser.role === "CLIENT") {
       return res.status(404).json({ message: "User not found" });
     }
@@ -542,6 +547,9 @@ export const updateUser = async (req: Request, res: Response) => {
       }
     }
 
+    const wrongBranch = await branchProblem(role, branch_id, targetUser.branch_id);
+    if (wrongBranch) return res.status(400).json({ message: wrongBranch });
+
     const updatedUser = await withAudit(req.user!.id, async (tx) => {
       const saved = await tx.user.update({
         where: { id },
@@ -556,8 +564,9 @@ export const updateUser = async (req: Request, res: Response) => {
           ...(whatsapp_opt_out !== undefined ? { whatsapp_opt_out } : {}),
           // Sent as null to clear it; left out to keep it.
           ...(emp_code !== undefined ? { emp_code: emp_code || null } : {}),
+          branch_id,
         },
-        select: { id: true, name: true, username: true, role: true, extra_roles: true, is_active: true, phone: true, email: true, whatsapp_opt_out: true, emp_code: true },
+        select: { id: true, name: true, username: true, role: true, extra_roles: true, is_active: true, phone: true, email: true, whatsapp_opt_out: true, emp_code: true, branch_id: true },
       });
       // Optional on edit: CSMs made before codes were asked for still save without one.
       if (holdsRole(saved, "CSM") && csm_code) {

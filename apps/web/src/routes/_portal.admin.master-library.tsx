@@ -13,6 +13,7 @@ import { downloadMasterExport, downloadMasterTemplate, type MissingRate } from "
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
 import { RequestsTab, requestsQuery } from "@/components/master-library/RequestsTab";
 import { CashCustomersTab } from "@/components/master-library/CashCustomersTab";
+import { BranchesTab } from "@/components/master-library/BranchesTab";
 import { HolidaysTab } from "@/components/master-library/HolidaysTab";
 import { PermissionTab } from "@/components/master-library/PermissionTab";
 import { DuplicatesTab } from "@/components/master-library/DuplicatesTab";
@@ -52,6 +53,7 @@ const TAB_LABELS: Record<LibraryTab, string> = {
   machines: "Machines",
   banks: "Banks",
   holidays: "Holiday List",
+  branches: "Branches",
   import: "Bulk import",
 };
 
@@ -203,6 +205,7 @@ function Library() {
         </TabsContent>
         <TabsContent value="banks"><BanksPanel admin /></TabsContent>
         <TabsContent value="holidays"><HolidaysTab /></TabsContent>
+        <TabsContent value="branches"><BranchesTab canEdit={superAdmin} /></TabsContent>
         <PageTab value="import"><ImportPage /></PageTab>
       </Tabs>
 

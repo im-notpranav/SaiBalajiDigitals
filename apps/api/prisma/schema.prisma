@@ -115,6 +115,29 @@ enum RemarkType {
   Other
 }
 
+/// A branch of the company (owner, 2026-12-29). It does everything on its orders up to installation;
+/// head office does the billing. See docs/planning/BRANCHES_PLAN.md.
+model Branch {
+  id         Int       @id @default(autoincrement())
+  name       String    @unique
+  /// Short tag beside its orders: HYD, VJA, BLR.
+  code       String    @unique
+  address    String?
+  phone      String?
+  /// People can be put in it. Vijayawada and Bangalore open once the branches are fully apart.
+  is_active  Boolean   @default(false)
+  /// Where a record goes when nothing says otherwise; exactly one branch.
+  is_default Boolean   @default(false)
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  users      User[]
+  orders     Order[]
+  workJobs   WorkJob[]
+  recces     Recce[]
+  machines   Machine[]
+  vehicles   Vehicle[]
+}
+
 model User {
   can_manage_client_logins Boolean @default(false)
   id                   Int                   @id @default(autoincrement())
@@ -148,6 +171,9 @@ model User {
   emp_code             String?               @unique
   /// The person asked not to get WhatsApp messages (in-app notifications still arrive).
   whatsapp_opt_out     Boolean               @default(false)
+  /// The branch it belongs to (owner, 2026-12-29). Empty means head office, which sees every branch.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   orderPayments        OrderPayment[]        @relation("OrderPaymentRecorder")
   billsAsked           BillRequest[]         @relation("BillRequestAsker")
   billsToSend          BillRequest[]         @relation("BillRequestCsm")
@@ -272,6 +298,7 @@ model User {
   navUses                  NavUse[]
 
   @@index([client_id])
+  @@index([branch_id])
 }
 
 /// Which requests a person may approve (owner, 2026-12-27), set in Master Library > Permission.
@@ -380,6 +407,9 @@ model Order {
   cash_reviewed_by Int?
   id                  Int               @id @default(autoincrement())
   order_no            String            @unique
+  /// The branch it belongs to (owner, 2026-12-29). Left out, the database takes its maker's, else the default branch. Empty on general expense numbers.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   client_name         String
   date                DateTime          @default(now())
   /// Job-level PO covering the whole order. Per-store POs live on OrderStore.
@@ -460,6 +490,7 @@ model Order {
   @@index([status])
   @@index([created_by])
   @@index([created_at])
+  @@index([branch_id])
 }
 
 /// Who the order is for when its client is the shared "Cash Customer" (owner, 2026-12-29). Apart from
@@ -1106,6 +1137,9 @@ model Machine {
   id         Int         @id @default(autoincrement())
   name       String      @unique
   is_active  Boolean     @default(true)
+  /// The branch it belongs to (owner, 2026-12-29). Left out, the database gives the default branch.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   sort_order Int         @default(0)
   /// Work given to others (2026-12-25): a line on it is marked installed at once and production never sees it.
   no_production Boolean  @default(false)
@@ -1272,6 +1306,9 @@ model Vehicle {
   driver_name     String?
   notes           String?
   is_active       Boolean   @default(true)
+  /// The branch it belongs to (owner, 2026-12-29). Left out, the database gives the default branch.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   workJobs        WorkJob[]
   fuelFills       FuelFill[]
   fuelCards       VehicleFuelCard[]
@@ -1365,6 +1402,9 @@ model WorkJob {
   /// Set on a custom job (2026-12-27): the store or place it is for. Such a job has no order
   /// and needs no CSM.
   custom_name          String?
+  /// The branch it belongs to (owner, 2026-12-29). Left out, the database takes its order's, else its CSM's or its maker's.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   customRequest        CustomJobRequest?
   /// The CSM this job is for. They see it on their job screen and can add work details.
   csm_user_id          Int?
@@ -1438,6 +1478,7 @@ model WorkJob {
   @@index([start_date, end_date])
   @@index([status])
   @@index([route_plan_id])
+  @@index([branch_id])
 }
 
 /// A Route Plan (role review D19, 2026-12-11): one team visits several orders on one day, in
@@ -2471,6 +2512,9 @@ model Recce {
   /// Given at submit, so abandoned drafts use no numbers.
   recce_no      String?     @unique
   status        RecceStatus @default(DRAFT)
+  /// The branch it belongs to (owner, 2026-12-29). Left out, the database takes its maker's.
+  branch_id Int?
+  branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   created_by    Int
   creator       User        @relation("RecceCreator", fields: [created_by], references: [id], onDelete: Restrict)
   /// The CSM or Admin who gave it to the paster from an uploaded sheet; empty when the paster started it.
@@ -2528,6 +2572,7 @@ model Recce {
   @@index([lead_id])
   @@index([order_id])
   @@index([submitted_at])
+  @@index([branch_id])
 }
 
 /// One thing to make for the store: a board, a sticker, a panel.

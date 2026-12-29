@@ -508,6 +508,19 @@ export const csmCodeSchema = z.object({
 });
 
 /** A new CSM must come with their CSM code; other roles leave it out. */
+/** Null for head office; left out keeps the branch they have, or gives the default one. */
+const branchId = z.number().int().positive().nullable().optional();
+
+/** A branch's own details. Its short code stays, and it is not opened or closed here. */
+export const branchSchema = z
+  .object({
+    name: z.string().trim().min(2, "Enter the branch name").max(60),
+    address: z.string().trim().max(300).transform((v) => v || null).nullable(),
+    phone: z.string().trim().max(40).transform((v) => v || null).nullable(),
+  })
+  .partial()
+  .strict();
+
 export const createUserSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -519,6 +532,7 @@ export const createUserSchema = z
     phone: indianMobile,
     email: userEmail,
     csm_code: csmCodeValue.optional().nullable(),
+    branch_id: branchId,
   })
   .superRefine((v, ctx) => {
     if ((v.role === "CSM" || v.extra_roles?.includes("CSM")) && !v.csm_code) {
@@ -544,6 +558,7 @@ export const updateUserSchema = z.object({
   replace_csm_code: z.string().trim().max(20).transform((v) => v.toUpperCase()).optional().nullable(),
   /** Company employee code; null clears it, left out keeps it. */
   emp_code: empCode.optional().nullable(),
+  branch_id: branchId,
 });
 
 /** Admin-initiated password reset for another account. */

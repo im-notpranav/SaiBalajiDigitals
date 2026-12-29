@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import * as xlsx from "xlsx";
 import type { RowProblem } from "../utils/upload-problems";
 import { prisma } from "../utils/prisma";
+import { branchProblemOf } from "../utils/branches";
 import { ROLE_LABEL } from "../utils/roles";
 import { indianMobile } from "../utils/validators";
 import { linkCsmCode } from "./users.controller";
@@ -12,12 +13,13 @@ import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
 
 /**
  * The staff sheet (OMS User Template): Emp Code, Employee Name, User Name, Role Name, Role
- * Code (Optional), Mobile Number, Email ID, Password, and Machine for operators. The super
+ * Code (Optional), Mobile Number, Email ID, Password, Machine for operators, and Branch for people
+ * who work in one (left empty, they stay where they are, or start in the default branch). The super
  * admin uploads it to add people or update them. An existing username keeps its password unless
  * the Password cell is filled. The download never carries passwords.
  */
 
-const HEADERS = ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine", "Additional roles (reference only)", "Status (reference only)"];
+const HEADERS = ["Emp Code", "Employee Name", "User Name", "Role Name", "Role Code (Optional)", "Mobile Number", "Email ID", "Password", "Machine", "Additional roles (reference only)", "Status (reference only)", "Branch"];
 
 /** Role names as people write them, spelling slips included. */
 const ROLE_WORDS: Record<string, string> = {
@@ -64,6 +66,7 @@ const COLS: Record<string, string[]> = {
   email: ["email id", "email", "mail id"],
   password: ["password"],
   machine: ["machine", "default machine"],
+  branch: ["branch", "branch name"],
 };
 
 const cellText = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ");
@@ -78,7 +81,7 @@ interface RowResult {
 
 /** GET /api/users/template — headings and one example row (skipped on upload). */
 export const userTemplate = async (_req: Request, res: Response) => {
-  const rows = [HEADERS, ["Example: 101", "Ravi Kumar", "RAVI101", "Operator", "", "9876543210", "ravi@example.com", "Change@123", "CNC"]];
+  const rows = [HEADERS, ["Example: 101", "Ravi Kumar", "RAVI101", "Operator", "", "9876543210", "ravi@example.com", "Change@123", "CNC", "", "", "Hyderabad"]];
   return sendBook(res, rows, "User_Template.xlsx");
 };
 
@@ -96,6 +99,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
         phone: true,
         email: true,
         machines: { select: { machine: { select: { name: true } } } },
+        branch: { select: { name: true } },
         csmCodes: { where: { is_active: true }, select: { code: true } },
       },
     });
@@ -109,7 +113,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
       u.email ?? "",
       "",
       u.machines.map((m) => m.machine.name).join(", "),
-      u.extra_roles.map(r => ROLE_LABEL[r] ?? r).join(", "), u.is_active ? "Active" : "Inactive",
+      u.extra_roles.map(r => ROLE_LABEL[r] ?? r).join(", "), u.is_active ? "Active" : "Inactive", u.branch?.name ?? "",
     ]);
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     return sendBook(res, [HEADERS, ...body], `Users_${day}.xlsx`);
@@ -122,7 +126,7 @@ export const exportUsers = async (_req: Request, res: Response) => {
 function sendBook(res: Response, rows: unknown[][], filename: string) {
   const wb = xlsx.utils.book_new();
   const ws = xlsx.utils.aoa_to_sheet(rows);
-  ws["!cols"] = [10, 26, 16, 24, 14, 14, 30, 14, 14].map((wch) => ({ wch }));
+  ws["!cols"] = [10, 26, 16, 24, 14, 14, 30, 14, 14, 24, 14, 14].map((wch) => ({ wch }));
   xlsx.utils.book_append_sheet(wb, ws, "OMS User Template");
   res.setHeader("Content-Disposition", `attachment; filename=${filename}`);
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -152,16 +156,18 @@ export const importUsers = async (req: Request, res: Response) => {
     const data = rows.slice(headerAt + 1);
     if (data.filter((r) => r.some((c) => cellText(c))).length > 2000) return res.status(400).json({ message: "Up to 2,000 people at a time." });
 
-    const [existing, machines] = await Promise.all([
+    const [existing, machines, branches] = await Promise.all([
       prisma.user.findMany({
         where: { deleted_at: null },
-        select: { id: true, username: true, name: true, role: true, phone: true, email: true, emp_code: true, machines: { select: { machine_id: true } }, is_super_admin: true },
+        select: { id: true, username: true, name: true, role: true, phone: true, email: true, emp_code: true, machines: { select: { machine_id: true } }, is_super_admin: true, branch_id: true },
       }),
       prisma.machine.findMany({ select: { id: true, name: true } }),
+      prisma.branch.findMany({ select: { id: true, name: true, code: true, is_active: true } }),
     ]);
     const byUsername = new Map(existing.map((u) => [u.username.toUpperCase(), u]));
     const byEmp = new Map(existing.filter((u) => u.emp_code).map((u) => [u.emp_code!.toUpperCase(), u]));
     const machineBy = new Map(machines.map((m) => [m.name.toLowerCase(), m]));
+    const branchBy = new Map(branches.flatMap((b) => [[b.name.toLowerCase(), b] as const, [b.code.toLowerCase(), b] as const]));
     const seen = new Set<string>();
 
     type Plan = { row: number; userId?: number; data: Record<string, unknown>; password?: string; csmCode?: string; machineIds?: number[] };
@@ -245,6 +251,17 @@ export const importUsers = async (req: Request, res: Response) => {
       if (password && password.length < 8) return err("Password must be at least 8 characters.", "password");
       const roleCode = get("role_code").toUpperCase();
       const finalRole = (update.role as string | undefined) ?? current?.role;
+      const branchText = get("branch");
+      if (branchText) {
+        const branch = branchBy.get(branchText.toLowerCase());
+        if (!branch) return err(`Branch "${branchText}" is not in the branch list.`, "branch");
+        const problem = finalRole ? branchProblemOf(finalRole, branch, current?.branch_id) : null;
+        if (problem) return err(problem, "branch");
+        if (branch.id !== current?.branch_id) {
+          update.branch_id = branch.id;
+          if (current) notes.push(`branch ${branch.name}`);
+        }
+      }
       if (roleCode && !/^[A-Z0-9]{1,20}$/.test(roleCode)) return err("Role Code can only have letters and numbers.", "role_code");
 
       if (!current) {
