@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -253,7 +254,7 @@ function InstallDialog({ id, onClose }: { id: number; onClose: () => void }) {
             <DialogHeader>
               <DialogTitle className="font-mono">{r.recce_no}</DialogTitle>
               <DialogDescription>
-                {r.store_name}, {r.area_name} · {r.client_label} · Recce by {r.creator.name}
+                {r.store_name}, <NameText>{r.area_name}</NameText> · {r.client_label} · Recce by {r.creator.name}
               </DialogDescription>
             </DialogHeader>
             <InstallSection recce={r} />

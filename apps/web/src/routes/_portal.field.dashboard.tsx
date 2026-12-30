@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { fetchRecces } from "@/api/recces";
@@ -355,7 +356,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
                 target="_blank"
                 rel="noreferrer"
               >
-                {job.area.name}
+                <NameText>{job.area.name}</NameText>
               </a>
             ) : (
               (jobPlace(job) ?? "Location to be confirmed")
@@ -376,7 +377,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
                 <span className="min-w-0 flex-1">
                   {s.store_name}
                   {s.location ? (
-                    <span className="text-xs text-muted-foreground"> · {s.location}</span>
+                    <span className="text-xs text-muted-foreground"> · <NameText>{s.location}</NameText></span>
                   ) : null}
                   {s.address && !isLink(s.address) && (
                     <span className="block break-words text-xs text-muted-foreground">

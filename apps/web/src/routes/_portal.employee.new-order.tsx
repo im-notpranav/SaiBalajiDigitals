@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { uploadSubmitted } from "@/components/uploads/useSheetFix";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -103,7 +104,7 @@ function NewOrder() {
             <Link to="/employee/leads/$id" params={{ id: String(leadId) }} className="font-semibold text-primary underline-offset-2 hover:underline">
               {lead.data.lead_no}
             </Link>
-            : <span className="font-semibold">{lead.data.company_name}</span>, {lead.data.contact_name}, {lead.data.mobile}, {lead.data.area_name}
+            : <span className="font-semibold">{lead.data.company_name}</span>, {lead.data.contact_name}, {lead.data.mobile}, <NameText>{lead.data.area_name}</NameText>
           </p>
           <p className="mt-1 whitespace-pre-line text-muted-foreground">{lead.data.requirements}</p>
           <p className="mt-1 text-xs text-muted-foreground">If the company is not in the Client list yet, type its name there and ask for it. Submitting the order converts the lead.</p>
@@ -116,7 +117,7 @@ function NewOrder() {
             <Link to="/employee/client-requests/$id" params={{ id: String(requestId) }} className="font-semibold text-primary underline-offset-2 hover:underline">
               {request.data.ticket_no}
             </Link>
-            : <span className="font-semibold">{request.data.client.name}</span>, {request.data.kind_label}
+            : <span className="font-semibold"><NameText>{request.data.client.name}</NameText></span>, {request.data.kind_label}
             {request.data.store_name && `, ${request.data.store_name}`}
           </p>
           <p className="mt-1 whitespace-pre-line text-muted-foreground">{request.data.description}</p>

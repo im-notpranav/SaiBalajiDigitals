@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { Size } from "@/components/common/Size";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -154,7 +155,7 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
             <div key={st.id}>
               <p className="text-sm font-medium">
                 {st.s_no}. {st.store_name}{" "}
-                <span className="font-normal text-muted-foreground">· {st.location}</span>
+                <span className="font-normal text-muted-foreground">· <NameText>{st.location}</NameText></span>
                 {st.installed_at && (
                   <span className="ml-2 text-xs text-emerald-700">
                     Installed {day(st.installed_at)}
@@ -165,7 +166,7 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
                 {st.items.map((i) => (
                   <li key={i.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate">{i.media}</p>
+                      <p className="truncate"><NameText>{i.media}</NameText></p>
                       <p className="text-xs text-muted-foreground">
                         <Size w={i.width_in} h={i.height_in} unit="in" /> × {num(i.qty)} ={" "}
                         {num(i.total_sft)} sft{i.po_number ? ` · PO ${i.po_number}` : ""}

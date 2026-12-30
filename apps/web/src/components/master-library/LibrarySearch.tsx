@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen } from "lucide-react";
@@ -111,7 +112,7 @@ function Results() {
                 {rows.slice(0, MAX).map((e) => (
                   <li key={e.id} className="px-3 py-2">
                     <div className="flex items-start gap-2">
-                      <span className="min-w-0 flex-1 break-words text-sm font-medium">{e.name}</span>
+                      <span className="min-w-0 flex-1 break-words text-sm font-medium"><NameText>{e.name}</NameText></span>
                       {e.on_hold && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/15 dark:text-orange-400">On hold</Badge>}
                       {!e.is_active && <Badge variant="secondary">Archived</Badge>}
                     </div>

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -124,7 +125,7 @@ function GeneralExpenses() {
                   <tr key={r.id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b last:border-0 hover:bg-muted/40`}>
                     <td className="px-4 py-2.5">
                       <button type="button" className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        <span className="block font-medium">{r.order.client_name}</span>
+                        <span className="block font-medium"><NameText>{r.order.client_name}</NameText></span>
                         <span className="font-mono text-xs text-primary">{r.order.order_no}</span>
                       </button>
                     </td>

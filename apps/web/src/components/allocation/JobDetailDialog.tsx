@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { Size } from "@/components/common/Size";
 import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
@@ -160,7 +161,7 @@ export function JobDetailDialog({
                       <span className="min-w-0 break-words font-medium">
                         {s.s_no}. {s.store_name}
                         {s.location && (
-                          <span className="font-normal text-muted-foreground"> · {s.location}</span>
+                          <span className="font-normal text-muted-foreground"> · <NameText>{s.location}</NameText></span>
                         )}
                       </span>
                       {covered.has(s.id) && (
@@ -185,7 +186,7 @@ export function JobDetailDialog({
                         <tbody>
                           {s.items.map((i) => (
                             <tr key={i.id} className="border-t">
-                              <td className="px-3 py-1.5">{i.media}</td>
+                              <td className="px-3 py-1.5"><NameText>{i.media}</NameText></td>
                               <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
                                 <Size w={i.width_inches} h={i.height_inches} />
                               </td>

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
@@ -75,7 +76,7 @@ function OrderDetails({ id }: { id: number }) {
           {data.lines.map((l) => (
             <li key={l.id} className="rounded-lg border bg-card px-3 py-2">
               <div className="flex justify-between gap-3">
-                <span className="font-semibold">{l.media}</span>
+                <span className="font-semibold"><NameText>{l.media}</NameText></span>
                 {l.kind !== "Normal" && <Tag tone="orange">{l.kind}</Tag>}
               </div>
               <p className="text-sm tabular-nums text-muted-foreground">

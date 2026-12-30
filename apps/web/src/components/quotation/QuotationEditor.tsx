@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { askConfirm } from "@/lib/title-case";
 import { useLineRules } from "@/api/rateCards";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -843,7 +844,7 @@ export function QuotationEditor({
                     <span className="block truncate text-sm font-medium">
                       {s.store_name.trim() || "New store"}
                       {s.area_name && (
-                        <span className="font-normal text-muted-foreground"> · {s.area_name}</span>
+                        <span className="font-normal text-muted-foreground"> · <NameText>{s.area_name}</NameText></span>
                       )}
                     </span>
                     <span className="block text-xs text-muted-foreground">
@@ -909,7 +910,7 @@ export function QuotationEditor({
                       />
                       {!!s.area_name.trim() && !s.areaOk && (
                         <p className="text-xs text-destructive">
-                          &ldquo;{s.area_name}&rdquo; is not in Locations. Pick it from the list, or
+                          &ldquo;<NameText>{s.area_name}</NameText>&rdquo; is not in Locations. Pick it from the list, or
                           request it.
                         </p>
                       )}
@@ -1275,7 +1276,7 @@ function PasteDialog({
                   <tr key={l.row} className="border-t">
                     <td className="px-2 py-1">{l.store_name}</td>
                     <td className={cn("px-2 py-1", !known(l.area_name) && "text-destructive")}>
-                      {l.area_name}
+                      <NameText>{l.area_name}</NameText>
                     </td>
                     <td className="px-2 py-1">{l.description}</td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">

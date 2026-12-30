@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { ChevronDown, PackageCheck } from "lucide-react";
@@ -168,7 +169,7 @@ export function StoreCards({
                   <span className="rounded-md bg-primary/10 px-2 py-1 font-mono text-xs font-semibold text-primary">S{String(s.s_no).padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 basis-40">
                     <span className="block truncate font-semibold">{s.store_name}</span>
-                    <span className="block truncate text-sm text-muted-foreground">{s.location}</span>
+                    <span className="block truncate text-sm text-muted-foreground"><NameText>{s.location}</NameText></span>
                   </span>
                   <span className="text-xs tabular-nums text-muted-foreground">
                     {lines} {lines === 1 ? "line" : "lines"}, {madeOf(s)} of {lines} made

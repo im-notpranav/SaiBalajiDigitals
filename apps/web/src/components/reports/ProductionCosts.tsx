@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Copy, Download, Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
@@ -174,7 +175,7 @@ function CheckRows({ check, onCheck, onClose }: { check: CostCheck; onCheck: (c:
         <ul className="grid max-h-72 gap-x-6 overflow-y-auto text-[15px] sm:grid-cols-2">
           {check.good.map((g) => (
             <li key={g.row} className="flex justify-between gap-3 border-b py-1.5">
-              <span className="min-w-0 truncate" title={g.media}>{g.media}</span>
+              <span className="min-w-0 truncate" title={g.media}><NameText>{g.media}</NameText></span>
               <span className="shrink-0 tabular-nums"><b>₹{num(g.rate)}</b> per {unit(g.per_piece)}, from {day(g.from)}</span>
             </li>
           ))}

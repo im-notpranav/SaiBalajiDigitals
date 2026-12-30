@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -202,7 +203,7 @@ export function LeadsPage({ base, home = false }: { base: LeadBase; home?: boole
                       </div>
                       <p className="truncate text-sm font-medium">{r.company_name}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {r.contact_name} · {r.area_name} · {r.source}
+                        {r.contact_name} · <NameText>{r.area_name}</NameText> · {r.source}
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {format(new Date(r.created_at), "dd MMM, h:mm a")} · CSM: {r.csm?.name ?? "not assigned"}
@@ -247,7 +248,7 @@ export function LeadsPage({ base, home = false }: { base: LeadBase; home?: boole
                               {r.contact_name}
                               <span className="block text-xs tabular-nums text-muted-foreground">{r.mobile}</span>
                             </td>
-                            <td className="px-3 py-2">{r.area_name}</td>
+                            <td className="px-3 py-2"><NameText>{r.area_name}</NameText></td>
                             <td className="whitespace-nowrap px-3 py-2">{r.source}</td>
                             <td className="px-3 py-2">{r.csm?.name ?? <span className="text-muted-foreground">Not assigned</span>}</td>
                             <td className="space-y-1 px-3 py-2">

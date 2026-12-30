@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { format } from "date-fns";
 import { Pencil, Trash2 } from "lucide-react";
@@ -137,7 +138,7 @@ export function ClientRail({
                 onClick={() => onPick(c.name)}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{short(c.name)}</span>
+                  <span className="block truncate font-medium"><NameText>{short(c.name)}</NameText></span>
                   {sub && (
                     <span className="block truncate text-xs text-muted-foreground">{sub}</span>
                   )}
@@ -379,7 +380,7 @@ export function RateTable({
                   </TableCell>
                 )}
                 <TableCell className={cn("pl-4", oneClient ? "font-medium" : "sm:pl-2")}>
-                  {r.media.name}
+                  <NameText>{r.media.name}</NameText>
                   {/* A phone has room for two columns: the client and the date go under the name. */}
                   <div className="text-xs font-normal tabular-nums text-muted-foreground sm:hidden">
                     {!oneClient && (

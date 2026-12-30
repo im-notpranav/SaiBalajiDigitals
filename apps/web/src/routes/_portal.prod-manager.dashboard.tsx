@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { NoMatch, TableSearch } from "@/components/common/TableTools";
 import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
@@ -314,7 +315,7 @@ function ProdManagerDashboard() {
                             </td>
                             <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
                             <td className="px-4 py-2.5 text-xs">
-                              {item.media}
+                              <NameText>{item.media}</NameText>
                               {item.is_flagged && (
                                 <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
                                   <Flag className="h-3 w-3" aria-hidden /> On hold

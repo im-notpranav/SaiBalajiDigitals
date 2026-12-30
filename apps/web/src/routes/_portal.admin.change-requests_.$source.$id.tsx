@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useLineRules } from "@/api/rateCards";
 import { useShortClient } from "@/components/common/ClientName";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -286,7 +287,7 @@ function ComparePage() {
               <CsmTag id={row.order.created_by} name={row.order.creator_name} compact />
               {model.clientAfter && (
                 <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">
-                  Client {short(row.order.client_name)} <ArrowRight className="h-3 w-3" aria-hidden /> {short(model.clientAfter)}
+                  Client <NameText>{short(row.order.client_name)}</NameText> <ArrowRight className="h-3 w-3" aria-hidden /> <NameText>{short(model.clientAfter)}</NameText>
                 </span>
               )}
             </div>

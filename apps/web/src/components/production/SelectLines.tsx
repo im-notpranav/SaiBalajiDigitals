@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { Size } from "@/components/common/Size";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, Download, Loader2, Printer } from "lucide-react";
@@ -175,7 +176,7 @@ export function SelectLines() {
                 <Checkbox checked={stateOf(lines)} disabled={busy} onCheckedChange={(v) => pick(lines, v === true)} aria-label={`Select all of ${o.order_no}`} />
                 <span className="min-w-0 flex-1">
                   <span className="font-mono text-sm font-semibold">{o.order_no}</span>
-                  <span className="ml-2 text-sm text-muted-foreground">{short(o.client_name)}</span>
+                  <span className="ml-2 text-sm text-muted-foreground"><NameText>{short(o.client_name)}</NameText></span>
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">{lines.length} lines</span>
                 <AgeBadge date={since} />
@@ -202,7 +203,7 @@ export function SelectLines() {
                       >
                         <span className="min-w-0 flex-1">
                           <span className="font-medium">{s?.store_name || "Store"}</span>
-                          {s?.location && <span className="text-muted-foreground"> · {s.location}</span>}
+                          {s?.location && <span className="text-muted-foreground"> · <NameText>{s.location}</NameText></span>}
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">{rows.length} lines</span>
                         <ChevronDown className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
@@ -216,7 +217,7 @@ export function SelectLines() {
                               <Checkbox checked={selected.has(lineKey(l))} disabled={busy} onCheckedChange={(v) => pick([l], v === true)} />
                               <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{l.s_no}</span>
                               <span className="min-w-0 flex-1">
-                                <span className="font-medium">{l.media}</span>
+                                <span className="font-medium"><NameText>{l.media}</NameText></span>
                                 <span className="block text-xs tabular-nums text-muted-foreground">
                                   <Size w={l.width_inches} h={l.height_inches} unit="in" /> · Qty {Number(l.qty)} · {Number(l.total_sft).toFixed(2)} sft{l.machine && ` · ${l.machine.name}`}
                                 </span>

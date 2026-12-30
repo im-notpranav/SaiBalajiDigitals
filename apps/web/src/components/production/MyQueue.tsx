@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -139,14 +140,14 @@ export function MyQueue({ held, onHeld }: { held: boolean; onHeld: (held: boolea
                   <div className="min-w-0">
                     {orderLink(l)} <CsmTag id={l.order.created_by} name={l.order.creator_name} compact />
                     <div className="truncate text-xs text-muted-foreground"><ClientName name={l.order.client_name} /></div>
-                    {l.orderStore && <div className="truncate text-xs text-muted-foreground">{storeNo(l.orderStore)} {l.orderStore.store_name}, {l.orderStore.location}</div>}
+                    {l.orderStore && <div className="truncate text-xs text-muted-foreground">{storeNo(l.orderStore)} {l.orderStore.store_name}, <NameText>{l.orderStore.location}</NameText></div>}
                   </div>
                   <AgeBadge date={l.since} />
                 </div>
               )}
               <div>
                 <span className="text-muted-foreground">{l.s_no}. </span>
-                <span className="font-medium">{l.media}</span>
+                <span className="font-medium"><NameText>{l.media}</NameText></span>
                 <div className="text-xs tabular-nums text-muted-foreground">
                   {size(l)} · Qty {Number(l.qty)} · {Number(l.total_sft).toFixed(2)} sft{l.machine && ` · ${l.machine.name}`}
                 </div>
@@ -191,14 +192,14 @@ export function MyQueue({ held, onHeld }: { held: boolean; onHeld: (held: boolea
                       {l.orderStore && (
                         <>
                           <span className="font-mono font-semibold text-primary">{storeNo(l.orderStore)}</span> {l.orderStore.store_name}
-                          <div className="text-muted-foreground">{l.orderStore.location}</div>
+                          <div className="text-muted-foreground"><NameText>{l.orderStore.location}</NameText></div>
                         </>
                       )}
                     </TableCell>
                   )}
                   <TableCell className="text-center text-muted-foreground">{l.s_no}</TableCell>
                   <TableCell>
-                    <span className="font-medium">{l.media}</span>
+                    <span className="font-medium"><NameText>{l.media}</NameText></span>
                     <LineTags line={l} />
                     <MachineParts parts={l.parts} className="mt-1" />
                     {whole && <DesignPath path={l.order.design_path} className="mt-1" />}
@@ -286,7 +287,7 @@ export function MyQueue({ held, onHeld }: { held: boolean; onHeld: (held: boolea
                       {s && (
                         <h3 className="bg-blue-500/5 px-3 py-2 text-sm sm:px-4">
                           <span className="font-mono text-xs font-semibold text-primary">{storeNo(s)}</span> <span className="font-medium">{s.store_name}</span>
-                          <span className="text-muted-foreground"> · {s.location}</span>
+                          <span className="text-muted-foreground"> · <NameText>{s.location}</NameText></span>
                         </h3>
                       )}
                       <div className="px-1 sm:px-2">{table(list, false)}</div>

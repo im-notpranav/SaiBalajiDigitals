@@ -2,6 +2,7 @@ import { writeBook } from "./title-book";
 import * as xlsx from "xlsx";
 import { MAX_MACHINES_PER_LINE } from "./line-machines";
 import { HSN_PATTERN } from "./validators-master";
+import { stateOf, stateOfGstin } from "./states";
 import {
   CODE_PATTERN,
   LOCALITY_SHEET_LABELS,
@@ -29,7 +30,7 @@ export type Locality = "LOCAL" | "NON_LOCAL";
 export const SHEET_NAMES: Record<MasterKind, string> = { CLIENT: "Clients", MEDIA: "Media", LOCATION: "Locations" };
 
 export const SHEET_HEADERS: Record<MasterKind, string[]> = {
-  CLIENT: ["Name", "Code", "Short Name", "Address", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
+  CLIENT: ["Name", "Code", "Short Name", "Address", "State", "GSTIN", "Contact Person", "Contact Number", "Email", "CSM Name", "Active"],
   MEDIA: ["Name", "Default Machine", "HSN Code", "Standard Rate", "Rate Varies", "Unit", "Active"],
   LOCATION: ["Name", "Base City / Out of Base City", "District", "State", "Active"],
 };
@@ -49,6 +50,7 @@ export const EXTRAS: Record<MasterKind, { field: string; label: string; aliases:
   CLIENT: [
     { field: "short_name", label: "Short name", aliases: ["short name"], max: 100 },
     { field: "address", label: "Address", aliases: ["address", "billing address", "client address"], max: 500 },
+    { field: "state", label: "State", aliases: ["state", "state name"], max: 60 },
     { field: "gstin", label: "GSTIN", aliases: ["gstin", "gst", "gst no", "gst no.", "gst number", "gstin no"], max: 20 },
     { field: "contact_person", label: "Contact person", aliases: ["contact person", "contact name"], max: 100 },
     { field: "contact_number", label: "Contact number", aliases: ["contact number", "contact no", "contact no.", "mobile", "mobile number", "phone"], max: 30 },
@@ -395,6 +397,9 @@ export function planSheet(
         continue;
       }
       Object.assign(add.data, extras.data);
+      // No state in the row: the GSTIN gives it, as on the client form.
+      const own = kind === "CLIENT" && !add.data.state ? stateOfGstin(add.data.gstin) : null;
+      if (own) add.data.state = own;
       notes.push(...extras.notes);
       if (!active) notes.push("Archived");
       add.detail = notes.join(" · ");
@@ -516,10 +521,16 @@ function extrasOf(kind: MasterKind, r: SheetRow, ctx: { machines?: Map<string, {
       notes.push(piece ? "Per piece" : "Per sq ft");
       continue;
     }
+    if (field === "state") {
+      const state = stateOf(value);
+      if (!state && kind === "CLIENT") return { data, notes, machines, error: `State "${value}" is not a state of India. Write it in full, like Telangana.` };
+      data.state = state ?? value;
+      notes.push(data.state);
+      continue;
+    }
     // GSTINs are kept in capitals with no spaces, as the client form saves them.
     (data as Record<string, string>)[field] = field === "gstin" ? value.replace(/\s+/g, "").toUpperCase() : value;
     if (kind === "CLIENT" && field === "csm_name") notes.push(`CSM ${value}`);
-    if (kind === "LOCATION" && field === "state") notes.push(value);
   }
   // A rate that varies by job has no standard: the sheet's figure is a placeholder (owner's sheet, 2026-12-28).
   if (data.rate_varies && data.standard_rate != null) {
@@ -540,6 +551,7 @@ export interface WorkbookData {
     is_active: boolean;
     short_name?: string | null;
     address?: string | null;
+    state?: string | null;
     gstin?: string | null;
     contact_person?: string | null;
     contact_number?: string | null;
@@ -559,12 +571,13 @@ const yes = (b: boolean) => (b ? "Yes" : "No");
 export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   const template = !data;
   const clients = template
-    ? [["Example: Big C", "SBDC999", "Big C", "1-2-3, Ameerpet, Hyderabad 500016", "36ABCDE1234F1Z5", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
+    ? [["Example: Big C", "SBDC999", "Big C", "1-2-3, Ameerpet, Hyderabad 500016", "Telangana", "36ABCDE1234F1Z5", "Ravi", "9800000000", "accounts@bigc.example", "Sunil", "Yes"]]
     : data.clients.map((c) => [
         c.name,
         c.code ?? "",
         c.short_name ?? "",
         c.address ?? "",
+        c.state ?? "",
         c.gstin ?? "",
         c.contact_person ?? "",
         c.contact_number ?? "",
@@ -585,7 +598,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ws["!cols"] = widths.map((wch) => ({ wch }));
     xlsx.utils.book_append_sheet(wb, ws, SHEET_NAMES[kind]);
   };
-  add("CLIENT", clients, [40, 10, 18, 40, 18, 20, 16, 30, 16, 8]);
+  add("CLIENT", clients, [40, 10, 18, 40, 20, 18, 20, 16, 30, 16, 8]);
   add("MEDIA", media, [40, 18, 12, 14, 12, 8, 8]);
   add("LOCATION", locations, [36, 22, 22, 16, 8]);
 
@@ -596,6 +609,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["A new name is added. A name already in the list (capitals do not matter) gets its other columns updated."],
     ["A blank cell leaves that value as it is. Nothing is ever deleted. Blank rows are skipped."],
     ["Code: letters, numbers, - and _ only. A new client with no code gets the next SBDC number."],
+    ["State (clients): the full name, like Telangana. Left blank on a new client, it is taken from the GSTIN."],
     ["Default Machine (line items): CNC, Epson, Solvent, UV Machine, Outward or Order Sheet. For more than one, put a comma between them: CNC, UV Machine."],
     ["HSN Code (line items): 8 digits for goods, 6 digits for a service (SAC), or blank."],
     ["Unit (line items): Sq ft or Piece. By the piece, an amount is Qty x Rate and no size is needed."],

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -637,7 +638,7 @@ export function JobDialog({
                         )}
                         {s.location && (
                           <span className="block truncate text-xs text-muted-foreground">
-                            {s.location}
+                            <NameText>{s.location}</NameText>
                           </span>
                         )}
                       </span>
@@ -1106,7 +1107,7 @@ export function AreaNamePicker({
             className="min-w-0 flex-1 justify-between rounded-xl font-normal"
           >
             {value ? (
-              <span className="truncate">{value}</span>
+              <span className="truncate"><NameText>{value}</NameText></span>
             ) : (
               <span className="text-muted-foreground">{placeholder}</span>
             )}

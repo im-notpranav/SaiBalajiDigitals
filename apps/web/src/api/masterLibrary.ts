@@ -103,7 +103,7 @@ export interface MasterEntry {
   /** Clients only: new orders are stopped right now (open order or unpaid bill too old). */
   on_hold?: boolean;
   created_at?: string;
-  /** Locations only. */
+  /** Clients and locations. */
   state?: string | null;
   locality?: Locality;
   /** Whose Base City it is. The code is set for a branch other than the main one. */

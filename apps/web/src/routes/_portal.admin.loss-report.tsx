@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { Size } from "@/components/common/Size";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
@@ -124,7 +125,7 @@ function LossReportPage() {
                         <div className="text-xs text-muted-foreground font-normal mt-0.5"><ClientName name={item.order?.client_name} /></div>
                       </TableCell>
                       <TableCell>
-                        {item.media}
+                        <NameText>{item.media}</NameText>
                         <div className="text-xs text-muted-foreground mt-0.5"><Size w={item.width_inches} h={item.height_inches} /> • {item.qty} qty</div>
                       </TableCell>
                       <TableCell>

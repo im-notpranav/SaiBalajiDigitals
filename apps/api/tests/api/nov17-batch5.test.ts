@@ -69,7 +69,7 @@ describe("master library: company sheets", () => {
     // A new client needs every detail (2026-12-14); the GSTIN must be a real-looking one.
     const short = await as(superAdmin).post("/api/master-library/clients").send({ name, contact_person: "Asha" });
     expect(short.status).toBe(400);
-    expect(short.body.message).toMatch(/short name, address, GSTIN/);
+    expect(short.body.message).toMatch(/short name, address, state, GSTIN/);
     const badGst = await as(superAdmin).post("/api/master-library/clients").send({ name, ...CLIENT_DETAILS, gstin: "12345" });
     expect(badGst.status).toBe(400);
     const res = await as(superAdmin).post("/api/master-library/clients").send({ name, ...CLIENT_DETAILS, contact_person: "Asha", gstin: "36abcde1234f1z5" });
