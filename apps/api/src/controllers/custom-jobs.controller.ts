@@ -1,3 +1,4 @@
+import { localityOf } from "../utils/base-city";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
@@ -14,13 +15,14 @@ import { announceNewJob, HttpError, listedArea, parseId, saveNewJob, sendError, 
  * makes the job with the person on its team; nothing can be started before it.
  */
 const include = {
-  user: { select: { id: true, name: true, role: true, extra_roles: true, phone: true } },
-  area: { select: { id: true, name: true, locality: true } },
+  user: { select: { id: true, name: true, role: true, extra_roles: true, phone: true, branch_id: true } },
+  area: { select: { id: true, name: true, base_branch_id: true } },
   decider: { select: { id: true, name: true } },
 } satisfies Prisma.CustomJobRequestInclude;
 
-const out = ({ user, work_date, ...r }: Prisma.CustomJobRequestGetPayload<{ include: typeof include }>) => ({
+const out = ({ user, work_date, area, ...r }: Prisma.CustomJobRequestGetPayload<{ include: typeof include }>) => ({
   ...r,
+  area: { id: area.id, name: area.name, locality: localityOf(area, user.branch_id) },
   work_date: dayKey(work_date),
   user: fieldPerson(user),
 });
@@ -98,7 +100,7 @@ export const approveCustomJob = async (req: Request, res: Response) => {
       const body = edited ?? {
         custom_name: r.name,
         area_name: r.area.name,
-        locality: r.area.locality,
+        locality: localityOf(r.area, r.user.branch_id),
         start_date: dayKey(r.work_date),
         work_details: r.work_details,
         member_ids: [r.user_id],

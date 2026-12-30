@@ -500,8 +500,16 @@ export const fetchDailyBoard = (date?: string) =>
   apiFetch<DailyBoard>(`/work-jobs/board${qs({ date })}`);
 export const fetchWeeklyGrid = (from?: string, days = 7) =>
   apiFetch<WeeklyGrid>(`/work-jobs/grid${qs({ from, days: String(days) })}`);
+/** A CSM to pick. `branch_code` is set for one outside the main branch. */
+export interface CsmOption {
+  id: number;
+  name: string;
+  branch_id: number;
+  branch_code: string | null;
+}
+export const csmLabel = (c: { name: string; branch_code?: string | null }) => (c.branch_code ? `${c.name} (${c.branch_code})` : c.name);
 export const fetchCsmOptions = () =>
-  apiFetch<{ csms: { id: number; name: string }[] }>("/work-jobs/csm-options");
+  apiFetch<{ csms: CsmOption[] }>("/work-jobs/csm-options");
 export const fetchJobDetails = (id: number) => apiFetch<JobDetails>(`/work-jobs/${id}/details`);
 /** A CSM's own jobs: the ones they are the CSM for. */
 export const fetchCsmJobs = () => apiFetch<{ jobs: WorkJob[] }>("/csm-jobs");

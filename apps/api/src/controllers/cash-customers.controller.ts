@@ -1,3 +1,4 @@
+import { clientCsms, csmShown } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { SHARED_CASH_NAME } from "../utils/cash-customer";
 import { prisma } from "../utils/prisma";
@@ -32,7 +33,7 @@ export const listCashCustomers = async (_req: Request, res: Response) => {
       }),
       prisma.client.findMany({
         where: { is_cash: true, NOT: { name: { equals: SHARED_CASH_NAME, mode: "insensitive" } } },
-        select: { id: true, name: true, contact_number: true, address: true, is_active: true, csmUser: { select: { name: true } } },
+        select: { id: true, name: true, contact_number: true, address: true, is_active: true, ...clientCsms },
       }),
     ]);
     // By name, as every cash check does: the oldest orders carry no client id.
@@ -66,7 +67,7 @@ export const listCashCustomers = async (_req: Request, res: Response) => {
       return {
         key: `client-${c.id}`, name: c.name, phone: c.contact_number, area: c.address, orders: orders.length,
         last_order: last ? { id: last.id, order_no: last.order_no, date: last.date } : null,
-        csms: c.csmUser ? [c.csmUser.name] : [...new Set(orders.map((o) => o.creator_name))],
+        csms: csmShown(c) ? [csmShown(c)!.name] : [...new Set(orders.map((o) => o.creator_name))],
         client_id: c.id, is_active: c.is_active,
       };
     });

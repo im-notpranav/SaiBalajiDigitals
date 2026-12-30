@@ -126,7 +126,7 @@ describe("the Branches page", () => {
     for (const u of [csm, head]) expect((await as(u).get("/api/branches")).status).toBe(403);
   });
 
-  it("lets the super admin correct details, and never open a branch", async () => {
+  it("lets the super admin correct details, and not whether it is open", async () => {
     expect((await as(admin).patch(`/api/branches/${vja}`).send({ phone: "1" })).status).toBe(403);
     const res = await as(superAdmin).patch(`/api/branches/${vja}`).send({ phone: " 0866 123456 " });
     expect(res.status).toBe(200);

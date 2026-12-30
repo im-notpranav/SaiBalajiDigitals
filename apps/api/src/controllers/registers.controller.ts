@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
 import { attendanceRegister, closedRegister, isMonth, orderLines, orderRegister, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
+import { withBranchSheets } from "../utils/branch-tags";
 import { fyRangeQuery } from "../utils/fy";
 import { parseRange, RangeError400, todayIst } from "../utils/report-range";
 
@@ -44,7 +45,7 @@ const send = (pick: (req: Request) => string, excel: boolean) => async (req: Req
     if (!excel) return res.json({ period: made.period, ...made.data });
     res.setHeader("Content-Disposition", `attachment; filename="${TITLE[name as Name]} ${made.period}.xlsx"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    return res.send(await workbook(made.sheets));
+    return res.send(await workbook(req.user!.branch_id === null ? await withBranchSheets(made.sheets) : made.sheets));
   } catch (err) {
     if (err instanceof RangeError400) return res.status(400).json({ message: err.message });
     console.error("Register error:", err);

@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { narrow } from "./branch-scope";
 
 const globalForPrisma = global as unknown as { prisma: PrismaClient };
 
@@ -17,6 +18,8 @@ function create() {
         params.args = { ...params.args, where: where ? { AND: [where, { is_general: false }] } : { is_general: false } };
       }
     }
+    // Branch staff reach only their own branch (utils/branch-scope.ts).
+    params.args = narrow(params.model, params.action, params.args);
     return next(params);
   });
   return client;

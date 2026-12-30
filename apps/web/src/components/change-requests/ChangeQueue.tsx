@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -191,7 +192,7 @@ export function ChangeQueue() {
                       params={{ source: r.source, id: String(r.id) }}
                       className="font-mono font-semibold text-primary underline-offset-2 hover:underline"
                     >
-                      {r.order.order_no}
+                      {r.order.order_no}<BranchTag of={r.order} />
                     </Link>
                     <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
                     <span className="text-sm text-muted-foreground">

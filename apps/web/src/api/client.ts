@@ -1,5 +1,6 @@
 import axios from "axios";
 import { MAYBE_SAVED_TEXT, friendlyError } from "@/lib/friendly-error";
+import { branchHeader } from "@/lib/branch";
 import { fyHeader } from "@/lib/fy";
 import { askLowRateReason } from "@/lib/low-rate-ask";
 import { askTransport } from "@/lib/transport-ask";
@@ -13,6 +14,9 @@ export const apiClient = axios.create({
 apiClient.interceptors.request.use((config) => {
   const fy = fyHeader();
   if (fy) config.headers.set("X-FY", fy);
+  // And the branch head office picked (owner, 2026-12-29).
+  const branch = branchHeader();
+  if (branch) config.headers.set("X-Branch", branch);
   // A reply lost on a bad signal must not leave a screen or a button spinning for good.
   if (!config.timeout) {
     const reading = (config.method ?? "get").toLowerCase() === "get";

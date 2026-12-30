@@ -7,6 +7,7 @@
  * a money approval. The Production Executive, operators, designers and field staff may not. Cost
  * Control decides a payment's second stage, so it may not also decide the first.
  */
+import { peopleOf } from "./branch-scope";
 import type { Prisma, Role } from "@prisma/client";
 import { prisma } from "./prisma";
 import { rolesOf } from "./roles";
@@ -49,9 +50,13 @@ export const isHeadKind = (k: ApprovalKind) => !!DEFS.get(k)!.head;
 /** Roles that see no money anywhere and may not be given a money approval. */
 const NO_MONEY: string[] = ["PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER", "TELECALLER"];
 
-/** Why a role may not hold a kind, or null when it may. */
-export function blockedReason(role: string, kind: ApprovalKind): string | null {
+/** One list and one set of rates for every branch, so head office decides these (owner, 2026-12-29). */
+const HEAD_OFFICE_ONLY: ApprovalKind[] = ["LINE_ITEM", "NEW_CLIENT", "RATE_CARD"];
+
+/** Why a role may not hold a kind, or null when it may. An Operations Head with a branch is a Branch Head. */
+export function blockedReason(role: string, kind: ApprovalKind, branch: number | null = null): string | null {
   const def = DEFS.get(kind)!;
+  if (role === "OPERATIONS_HEAD" && branch !== null && HEAD_OFFICE_ONLY.includes(kind)) return "Head office decides this for every branch.";
   if (role === "CLIENT") return "Client logins approve nothing.";
   if (def.money && NO_MONEY.includes(role)) return "This role does not see money.";
   if (def.payment && role === "COST_CONTROL_MANAGER") return "Cost Control decides the next stage of the same payment.";
@@ -68,39 +73,40 @@ export const approverSeesMoney = (role: string) => !NO_MONEY.includes(role);
 const defaultFor = (role: string, kind: ApprovalKind) => role === "OPERATIONS_HEAD" && isHeadKind(kind);
 
 /** What one role of a person allows, given what the super admin saved for them. */
-const allowedAs = (role: string, kind: ApprovalKind, saved: Map<string, boolean>) =>
-  !blockedReason(role, kind) && (saved.get(kind) ?? defaultFor(role, kind));
+const allowedAs = (role: string, kind: ApprovalKind, saved: Map<string, boolean>, branch: number | null = null) =>
+  !blockedReason(role, kind, branch) && (saved.get(kind) ?? defaultFor(role, kind));
 
 /** The kinds a signed-in person may approve in the role they act in now. */
-export async function kindsOf(user: { id: number; role: string }, db: Db = prisma): Promise<ApprovalKind[]> {
+export async function kindsOf(user: { id: number; role: string; branch_id?: number | null }, db: Db = prisma): Promise<ApprovalKind[]> {
   if (user.role === "CLIENT") return [];
   const saved = new Map((await db.approvalPermission.findMany({ where: { user_id: user.id } })).map((r) => [r.kind, r.allowed]));
-  return APPROVAL_KINDS.map((k) => k.key).filter((k) => allowedAs(user.role, k, saved));
+  return APPROVAL_KINDS.map((k) => k.key).filter((k) => allowedAs(user.role, k, saved, user.branch_id));
 }
 
 /** One person's row in the Permission menu: each kind, whether it is on, and why it cannot be. */
-export function permissionRow(u: { role: string; extra_roles?: readonly string[] | null }, saved: Map<string, boolean>) {
+export function permissionRow(u: { role: string; extra_roles?: readonly string[] | null; branch_id?: number | null }, saved: Map<string, boolean>) {
   const roles = rolesOf(u);
   return Object.fromEntries(
     APPROVAL_KINDS.map(({ key }) => {
-      const reasons = roles.map((r) => blockedReason(r, key));
+      const reasons = roles.map((r) => blockedReason(r, key, u.branch_id));
       const blocked = reasons.every(Boolean) ? reasons[0]! : null;
-      return [key, { allowed: roles.some((r) => allowedAs(r, key, saved)), by_default: roles.some((r) => defaultFor(r, key)), blocked }];
+      return [key, { allowed: roles.some((r) => allowedAs(r, key, saved, u.branch_id)), by_default: roles.some((r) => defaultFor(r, key)), blocked }];
     }),
   ) as Record<ApprovalKind, { allowed: boolean; by_default: boolean; blocked: string | null }>;
 }
 
 /** Everyone active who holds any of these kinds. An Admin is among them only when also the Operations Head. */
-export async function approversOf(kinds: ApprovalKind[], except: number[] = [], db: Db = prisma) {
+export async function approversOf(kinds: ApprovalKind[], except: number[] = [], db: Db = prisma, branch: number | null = null) {
   if (!kinds.length) return [];
   const people = await db.user.findMany({
     where: {
+      ...peopleOf(branch),
       is_active: true,
       deleted_at: null,
       id: { notIn: except },
       OR: [{ role: "OPERATIONS_HEAD" }, { extra_roles: { has: "OPERATIONS_HEAD" as Role } }, { approvalPermissions: { some: { kind: { in: kinds }, allowed: true } } }],
     },
-    select: { id: true, name: true, role: true, extra_roles: true, approvalPermissions: { select: { kind: true, allowed: true } } },
+    select: { id: true, name: true, role: true, extra_roles: true, branch_id: true, approvalPermissions: { select: { kind: true, allowed: true } } },
   });
   return people.filter((p) => {
     const row = permissionRow(p, new Map(p.approvalPermissions.map((r) => [r.kind, r.allowed])));

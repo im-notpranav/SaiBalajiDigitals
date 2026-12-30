@@ -101,6 +101,8 @@ export interface SheetRow {
   /** Undefined when the cell is blank: leave the value as it is. */
   code?: string;
   locality?: Locality;
+  /** The code in "Base City (VJA)". */
+  base?: string;
   district?: string;
   active?: boolean;
   /** EXTRAS columns that were filled, by field. */
@@ -198,7 +200,10 @@ export function parseMasterSheet(kind: MasterKind, rows: unknown[][], firstRowNu
       entry.code = code;
     }
     if (at.locality !== -1 && cell(at.locality)) {
-      const locality = parseLocality(cell(at.locality));
+      // "Base City (VJA)" is another branch's; plain Base City is the default one's.
+      const other = /^(base city|bc)\s*\(([a-z]{2,5})\)$/i.exec(cell(at.locality));
+      if (other && other[2]!.toLowerCase() !== "bc") entry.base = other[2]!.toUpperCase();
+      const locality = entry.base ? "LOCAL" : parseLocality(cell(at.locality));
       if (!locality) return fail("Write Base City or Out of Base City.", at.locality);
       entry.locality = locality;
     }
@@ -280,6 +285,8 @@ export interface ExistingEntry {
   is_active: boolean;
   code?: string | null;
   locality?: Locality;
+  base_branch_id?: number | null;
+  base_code?: string | null;
   district?: string | null;
   needs_confirmation?: boolean;
   short_name?: string | null;
@@ -307,7 +314,7 @@ export type ExtraData = Partial<Record<"short_name" | "address" | "gstin" | "con
 export interface PlannedAdd {
   row: number;
   name: string;
-  data: { name: string; code?: string | null; is_active: boolean; locality?: Locality; district?: string | null; needs_confirmation?: boolean } & ExtraData;
+  data: { name: string; code?: string | null; is_active: boolean; locality?: Locality; base_branch_id?: number | null; district?: string | null; needs_confirmation?: boolean } & ExtraData;
   detail: string;
 }
 
@@ -315,7 +322,7 @@ export interface PlannedUpdate {
   row: number;
   id: number;
   name: string;
-  data: { code?: string; is_active?: boolean; locality?: Locality; district?: string; needs_confirmation?: boolean } & ExtraData;
+  data: { code?: string; is_active?: boolean; locality?: Locality; base_branch_id?: number | null; district?: string; needs_confirmation?: boolean } & ExtraData;
   detail: string;
 }
 
@@ -333,9 +340,13 @@ export function planSheet(
   kind: MasterKind,
   sheet: ParsedSheet,
   existing: ExistingEntry[],
-  ctx: { machines?: Map<string, { id: number; name: string }> } = {},
+  ctx: { machines?: Map<string, { id: number; name: string }>; branches?: { id: number; code: string; is_default: boolean }[] } = {},
 ): SheetPlan {
   const plan: SheetPlan = { adds: [], updates: [], unchanged: 0, errors: [...sheet.errors] };
+  /** Whose Base City a row says: a branch's id, undefined where the row or the caller does not say. */
+  const baseOf = (r: SheetRow) =>
+    r.locality === "NON_LOCAL" ? null : r.locality ? ctx.branches?.find((b) => (r.base ? b.code === r.base : b.is_default))?.id : undefined;
+  const place = (locality: Locality, code?: string | null) => (locality === "LOCAL" && code ? `${LOC.LOCAL} (${code})` : LOC[locality]);
   const byLower = new Map<string, ExistingEntry>();
   const byKey = new Map<string, ExistingEntry>();
   const byCode = new Map<string, ExistingEntry>();
@@ -348,6 +359,10 @@ export function planSheet(
   for (const r of sheet.rows) {
     const fail = (message: string) => plan.errors.push({ row: r.row, message });
     const current = byLower.get(lowerKey(r.name));
+    if (r.base && ctx.branches && !ctx.branches.some((b) => b.code === r.base)) {
+      fail(`There is no branch with the code ${r.base}.`);
+      continue;
+    }
 
     if (!current) {
       const similar = byKey.get(nameKey(r.name));
@@ -370,7 +385,8 @@ export function planSheet(
         add.data.locality = r.locality ?? "LOCAL";
         add.data.district = r.district || null;
         add.data.needs_confirmation = !r.locality;
-        notes.push(r.locality ? LOC[r.locality] : "Needs review: Base City or Out of Base City not given");
+        if (r.locality) add.data.base_branch_id = baseOf(r);
+        notes.push(r.locality ? place(r.locality, r.base) : "Needs review: Base City or Out of Base City not given");
         if (r.district) notes.push(r.district);
       }
       const extras = extrasOf(kind, r, ctx);
@@ -398,13 +414,16 @@ export function planSheet(
       notes.push(`Code ${current.code || "—"} → ${r.code}`);
     }
     if (kind === "LOCATION") {
-      if (r.locality && (r.locality !== current.locality || current.needs_confirmation)) {
+      const base = baseOf(r);
+      const moved = base !== undefined && current.base_branch_id !== undefined && base !== current.base_branch_id;
+      if (r.locality && (r.locality !== current.locality || moved || current.needs_confirmation)) {
         data.locality = r.locality;
+        if (base !== undefined) data.base_branch_id = base;
         data.needs_confirmation = false;
         notes.push(
           current.needs_confirmation || !current.locality
-            ? `${LOC[r.locality]} (confirmed)`
-            : `${LOC[current.locality]} → ${LOC[r.locality]}`,
+            ? `${place(r.locality, r.base)} (confirmed)`
+            : `${place(current.locality, current.base_code)} → ${place(r.locality, r.base)}`,
         );
       }
       if (r.district && r.district !== (current.district ?? "")) {
@@ -528,7 +547,7 @@ export interface WorkbookData {
     csm_name?: string | null;
   }[];
   media: { name: string; is_active: boolean; machine?: string | null; hsn_code?: string | null; standard_rate?: number | null; rate_varies?: boolean; per_piece?: boolean }[];
-  locations: { name: string; locality: Locality; district: string | null; state?: string | null; needs_confirmation: boolean; is_active: boolean }[];
+  locations: { name: string; locality: Locality; base_code?: string | null; district: string | null; state?: string | null; needs_confirmation: boolean; is_active: boolean }[];
 }
 
 const yes = (b: boolean) => (b ? "Yes" : "No");
@@ -558,7 +577,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
   // export does not confirm the placeholder by accident.
   const locations = template
     ? [["Example: Ameerpet", "Base City", "Hyderabad", "Telangana", "Yes"]]
-    : data.locations.map((l) => [l.name, l.needs_confirmation ? "" : LOC[l.locality], l.district ?? "", l.state ?? "", yes(l.is_active)]);
+    : data.locations.map((l) => [l.name, l.needs_confirmation ? "" : l.locality === "LOCAL" && l.base_code ? `${LOC.LOCAL} (${l.base_code})` : LOC[l.locality], l.district ?? "", l.state ?? "", yes(l.is_active)]);
 
   const wb = xlsx.utils.book_new();
   const add = (kind: MasterKind, rows: unknown[][], widths: number[]) => {
@@ -583,7 +602,7 @@ export function buildMasterWorkbook(data?: WorkbookData): Buffer {
     ["Standard Rate (line items): a client's rate below it needs the Admin's approval; one at or above it goes live by itself."],
     ["Rate Varies (line items): Yes for one charged job by job, such as transportation. It is never kept on a rate card."],
     ["The company's own sheets (OMS Clients Data, OMS Line Items, Locations) are read as they are."],
-    ["Base City / Out of Base City: write Base City or Out of Base City. Left blank on a new location, it is marked for review."],
+    ["Base City / Out of Base City: write Base City or Out of Base City. Base City is for Hyderabad; for another branch add its code: Base City (VJA). Left blank on a new location, it is marked for review."],
     ["Active: Yes or No. No archives the name: it stays on old orders but leaves the pick-lists."],
     ["Rows starting with \"Example:\" are skipped."],
     ["You will see what changes on a preview screen before anything is saved."],

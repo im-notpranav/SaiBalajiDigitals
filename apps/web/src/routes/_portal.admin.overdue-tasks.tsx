@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -5,7 +6,7 @@ import { format } from "date-fns";
 import { AlarmClock, BellRing, CheckCircle2, Cog, Loader2, PackageCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { todayIST } from "@/api/allocation";
-import { fetchMachines } from "@/api/machines";
+import { fetchMachines, machinesOfBranch } from "@/api/machines";
 import { markStoresInstalled, setItemsMachines } from "@/api/orders";
 import { fetchOverdueTasks, remindOverdueTask, type OverdueTask } from "@/api/overdueTasks";
 import { JobDialog } from "@/components/allocation/JobDialog";
@@ -116,7 +117,7 @@ function OverdueTasksPage() {
     );
   };
   const orderNo = (o: OverdueTask) => (
-    <Link to="/admin/orders/$id" params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">{o.order_no}</Link>
+    <Link to="/admin/orders/$id" params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">{o.order_no}<BranchTag of={o} /></Link>
   );
   const stageCell = (o: OverdueTask) => (
     <>
@@ -248,7 +249,7 @@ function MachineDialog({ order, onClose, onDone }: DialogProps) {
           <DialogDescription>The ticked lines go to that machine&apos;s operators.</DialogDescription>
         </DialogHeader>
         <Ticks rows={order.lines_no_machine} value={lines} onChange={setLines} />
-        <MachinePicker machines={(list.data?.machines ?? []).filter((m) => m.is_active)} value={machines} onPick={setMachines} disabled={list.isLoading} label="Machine" />
+        <MachinePicker machines={machinesOfBranch(list.data?.machines ?? [], order.branch_id).filter((m) => m.is_active)} value={machines} onPick={setMachines} disabled={list.isLoading} label="Machine" />
         <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={!lines.length || !machines.length || save.isPending} onClick={() => save.mutate()}>

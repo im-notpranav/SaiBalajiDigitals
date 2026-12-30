@@ -24,7 +24,10 @@ async function main() {
   const existingAreas = await prisma.area.findMany({ select: { name: true } });
   const haveArea = new Set(existingAreas.map((a) => a.name.toLowerCase()));
   const newAreas = seed.areas.filter((a) => !haveArea.has(a.name.toLowerCase()));
-  if (newAreas.length) await prisma.area.createMany({ data: newAreas });
+  // Base City here means the default branch's.
+  const home = await prisma.branch.findFirstOrThrow({ where: { is_default: true }, select: { id: true } });
+  if (newAreas.length)
+    await prisma.area.createMany({ data: newAreas.map(({ locality, ...a }) => ({ ...a, base_branch_id: locality === "LOCAL" ? home.id : null })) });
 
   const existingCodes = await prisma.csmCode.findMany({ select: { code: true } });
   const haveCode = new Set(existingCodes.map((c) => c.code.toUpperCase()));

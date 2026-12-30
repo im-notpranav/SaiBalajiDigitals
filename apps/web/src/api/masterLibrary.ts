@@ -10,6 +10,9 @@ export type MasterKind = "CLIENT" | "MEDIA" | "LOCATION";
 export type Locality = "LOCAL" | "NON_LOCAL";
 export type RequestStatus = "PENDING" | "APPROVED" | "REJECTED";
 
+export const localityText = (e: { locality?: Locality; base_code?: string | null }) =>
+  e.locality ? `${LOCALITY_LABELS[e.locality]}${e.locality === "LOCAL" && e.base_code ? ` (${e.base_code})` : ""}` : "";
+
 /** Path segment of each kind's list. */
 export const KIND_PATH: Record<MasterKind, "clients" | "media" | "locations"> = {
   CLIENT: "clients",
@@ -27,6 +30,18 @@ export const LOCALITY_LABELS: Record<Locality, string> = {
   LOCAL: "Base City",
   NON_LOCAL: "Out of Base City",
 };
+
+/** Who looks after a client in one branch. */
+export interface BranchCsm {
+  branch_id: number;
+  branch_name: string;
+  csm_user_id: number | null;
+  backup_csm_user_id: number | null;
+  backup_finance: boolean;
+  backup_conversion: boolean;
+  csm: { id: number; name: string } | null;
+  backup: { id: number; name: string } | null;
+}
 
 export interface MasterEntry {
   id: number;
@@ -59,6 +74,9 @@ export interface MasterEntry {
   backup_csm_user_id?: number | null;
   backup_finance?: boolean;
   backup_conversion?: boolean;
+  /** Its CSMs in every branch, as a list shows them: "Ravi, Sita (VJA)". */
+  csm_shown?: string | null;
+  branch_csms?: BranchCsm[];
   csmUser?: { id: number; name: string } | null;
   backupCsm?: { id: number; name: string } | null;
   block_orders?: boolean;
@@ -88,6 +106,9 @@ export interface MasterEntry {
   /** Locations only. */
   state?: string | null;
   locality?: Locality;
+  /** Whose Base City it is. The code is set for a branch other than the main one. */
+  base_branch_id?: number | null;
+  base_code?: string | null;
   district?: string | null;
   needs_confirmation?: boolean;
   /** Records carrying this name: orders (clients), items (media), stores + jobs (locations). */
@@ -99,6 +120,8 @@ export interface MasterEntryInput {
   name?: string;
   code?: string | null;
   locality?: Locality;
+  base_branch_id?: number | null;
+  branch_csms?: Omit<BranchCsm, "branch_name" | "csm" | "backup">[];
   district?: string | null;
   is_active?: boolean;
   short_name?: string | null;
@@ -295,5 +318,5 @@ export const masterKeys = {
 };
 
 /** Confirms many flagged locations at once (Approvals inbox, 2026-12-20). */
-export const confirmLocations = (data: { ids: number[]; locality: Locality; district?: string | null; state?: string | null }) =>
+export const confirmLocations = (data: { ids: number[]; locality: Locality; base_branch_id?: number | null; district?: string | null; state?: string | null }) =>
   apiFetch<{ confirmed: number }>(`${BASE}/locations/confirm`, { method: "POST", data });

@@ -1,3 +1,4 @@
+import { ownedBy } from "../utils/client-owner";
 import type { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
@@ -52,7 +53,7 @@ export const searchClients = async (req: Request, res: Response) => {
 export const myClients = async (req: Request, res: Response) => {
   try {
     const clients = await prisma.client.findMany({
-      where: { csm_user_id: req.user!.id, is_cash: false },
+      where: { ...ownedBy(req.user!.id), is_cash: false },
       select: { id: true, code: true, name: true, short_name: true, contact_person: true, contact_number: true, is_active: true },
       orderBy: { name: "asc" },
     });
@@ -100,7 +101,7 @@ export const setClientArchived = async (req: Request, res: Response) => {
       // An order being saved for this client holds a key lock on its row, so this waits for that
       // order and then counts it. An order that comes later waits here, then makes it active again.
       await tx.$queryRaw`SELECT id FROM "Client" WHERE id = ${id} FOR UPDATE`;
-      const client = await tx.client.findFirst({ where: { id, csm_user_id: user.id }, select: { name: true, is_active: true } });
+      const client = await tx.client.findFirst({ where: { id, ...ownedBy(user.id) }, select: { name: true, is_active: true } });
       if (!client) return { status: 404, message: "That is not one of your clients." };
       if (client.is_active !== archived) return { status: 200 };
       if (archived) {

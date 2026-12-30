@@ -28,7 +28,7 @@ beforeAll(async () => {
   ]);
   await onlyActiveCcm(ccm);
   await addMasters({ media: ["Flex"], locations: ["Hyderabad"] });
-  others = await prisma.machine.upsert({ where: { name: "Others" }, update: { no_production: true }, create: { name: "Others", no_production: true } });
+  others = await prisma.machine.upsert({ where: { branch_id_name: { branch_id: 1, name: "Others" } }, update: { no_production: true }, create: { name: "Others", no_production: true } });
 });
 
 describe("day sheets", () => {

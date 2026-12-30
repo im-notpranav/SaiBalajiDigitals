@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData, csmsIn } from "./helpers";
 
 /** Rates, costs, the rate card pick-list, cash customers and deleting a client (owner, 2026-12-29, part B). */
 
@@ -11,7 +11,7 @@ const AREA = uniq("Kukatpally ");
 const phone = () => `9${String(randomInt(1e9)).padStart(9, "0")}`;
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const media = (name: string, data: object = {}) => prisma.media.create({ data: { name, ...data } });
-const client = (over: object = {}) => prisma.client.create({ data: { name: uniq("Client "), csm_user_id: csm.id, ...over } });
+const client = (over: object = {}) => prisma.client.create({ data: clientData({ name: uniq("Client "), csm_user_id: csm.id, ...over }) });
 
 /** An order written straight to the database, with one line per name or line given. */
 async function order(client_name: string, lines: (string | Record<string, unknown>)[], over: object = {}) {
@@ -213,7 +213,8 @@ describe("the pick-list of a rate card", () => {
 });
 
 describe("a cash customer asked for before every CSM shared one", () => {
-  const find = (name: string) => prisma.client.findMany({ where: { name } });
+  const find = async (name: string) =>
+    Promise.all((await prisma.client.findMany({ where: { name } })).map(async (c) => ({ ...c, ...(await csmsIn({ id: c.id })) })));
   /** As they were saved then: the customer waits for its new area. */
   async function waiting(u: U, name: string, area: string, contact_number: string) {
     const place = (await prisma.masterNameRequest.findFirst({ where: { name: area } })) ?? (await prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: area, requested_by: u.id } }));

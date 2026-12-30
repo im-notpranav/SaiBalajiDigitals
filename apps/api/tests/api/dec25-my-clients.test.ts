@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /** My Clients: a CSM archives and restores, and an order number brings an archived client back (owner, 2026-12-25). */
 
@@ -14,7 +14,7 @@ beforeAll(async () => {
 });
 
 const makeClient = async (over: { csm_user_id?: number | null; is_active?: boolean } = {}) =>
-  prisma.client.create({ data: { name: uniq("My client "), csm_user_id: csm.id, ...over } });
+  prisma.client.create({ data: clientData({ name: uniq("My client "), csm_user_id: csm.id, ...over }) });
 const archive = (u: User, id: number, archived = true) => as(u).put(`/api/clients/${id}/archived`).send({ archived });
 const order = (u: User, client_name: string) =>
   as(u).post("/api/orders").send({

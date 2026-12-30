@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 import { sendLateTicketAlerts } from "../../src/services/client-ticket-alerts";
 
 const JPEG = readFileSync(path.join(__dirname, "fixtures/recce-land.jpg"));
@@ -20,7 +20,7 @@ let boss: U, admin: U, head: U, csm: U, backup: U, otherCsm: U, paster: U;
 let client: { id: number; name: string }, login: U, otherLogin: U;
 
 async function company(over: object = {}) {
-  const made = await prisma.client.create({ data: { name: uniq("Request Co "), ...over } });
+  const made = await prisma.client.create({ data: clientData({ name: uniq("Request Co "), ...over }) });
   const user = await makeUser("CLIENT");
   await prisma.user.update({ where: { id: user.id }, data: { client_id: made.id } });
   return { client: made, login: user };
@@ -279,7 +279,7 @@ describe("work made from a request", () => {
   it("refuses another client, another CSM's request and a complaint", async () => {
     const t = await send();
     await accept(t.id);
-    const other = await prisma.client.create({ data: { name: uniq("Else "), csm_user_id: csm.id } });
+    const other = await prisma.client.create({ data: clientData({ name: uniq("Else "), csm_user_id: csm.id }) });
     expect((await as(csm).post("/api/orders").send(orderBody(t.id, other.name))).status).toBe(400);
     expect((await as(csm).post("/api/quotations").send(quoteBody(t.id, other.id))).status).toBe(400);
     expect((await as(otherCsm).post(`${OFFICE}/${t.id}/recce`).send({ paster_id: paster.id, store_name: "A", area_name: AREA })).status).toBe(404);

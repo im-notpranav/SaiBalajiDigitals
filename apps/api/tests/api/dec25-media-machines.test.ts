@@ -28,9 +28,9 @@ beforeAll(async () => {
   ]);
   await prisma.user.update({ where: { id: admin.id }, data: { is_super_admin: true } });
   await prisma.user.update({ where: { id: plainAdmin.id }, data: { is_super_admin: false } });
-  cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
-  uv = await prisma.machine.findUniqueOrThrow({ where: { name: "UV Machine" } });
-  epson = await prisma.machine.findUniqueOrThrow({ where: { name: "Epson" } });
+  cnc = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } });
+  uv = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "UV Machine" } });
+  epson = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "Epson" } });
   media = await prisma.media.create({ data: { name: "Dec25 ACP Letters" } });
   await prisma.operatorMachine.createMany({ data: [{ user_id: opA.id, machine_id: cnc.id }, { user_id: opB.id, machine_id: uv.id }] });
 });

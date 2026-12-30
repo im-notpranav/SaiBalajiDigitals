@@ -161,12 +161,13 @@ export const importUsers = async (req: Request, res: Response) => {
         where: { deleted_at: null },
         select: { id: true, username: true, name: true, role: true, phone: true, email: true, emp_code: true, machines: { select: { machine_id: true } }, is_super_admin: true, branch_id: true },
       }),
-      prisma.machine.findMany({ select: { id: true, name: true } }),
-      prisma.branch.findMany({ select: { id: true, name: true, code: true, is_active: true } }),
+      prisma.machine.findMany({ select: { id: true, name: true, branch_id: true } }),
+      prisma.branch.findMany({ select: { id: true, name: true, code: true, is_active: true, is_default: true } }),
     ]);
     const byUsername = new Map(existing.map((u) => [u.username.toUpperCase(), u]));
     const byEmp = new Map(existing.filter((u) => u.emp_code).map((u) => [u.emp_code!.toUpperCase(), u]));
-    const machineBy = new Map(machines.map((m) => [m.name.toLowerCase(), m]));
+    /** Two branches may each have an "Epson": the operator's own branch says which. */
+    const machineBy = new Map(machines.map((m) => [`${m.branch_id}|${m.name.toLowerCase()}`, m]));
     const branchBy = new Map(branches.flatMap((b) => [[b.name.toLowerCase(), b] as const, [b.code.toLowerCase(), b] as const]));
     const seen = new Set<string>();
 
@@ -236,9 +237,10 @@ export const importUsers = async (req: Request, res: Response) => {
       if (machineText) {
         // Several machines are written with commas: "Epson, UV Machine".
         const ids = new Set<number>();
+        const home = branchBy.get(get("branch").toLowerCase())?.id ?? current?.branch_id ?? branches.find((b) => b.is_default)?.id;
         for (const word of machineText.split(",").map((w) => w.trim()).filter(Boolean)) {
-          const m = machineBy.get(word.toLowerCase());
-          if (!m) return err(`Machine "${word}" is not in the machine list.`, "machine");
+          const m = machineBy.get(`${home}|${word.toLowerCase()}`);
+          if (!m) return err(`Machine "${word}" is not in the machine list of their branch.`, "machine");
           ids.add(m.id);
         }
         const now = new Set(current?.machines.map((m) => m.machine_id) ?? []);

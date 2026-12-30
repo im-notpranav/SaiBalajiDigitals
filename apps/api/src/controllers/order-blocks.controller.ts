@@ -1,3 +1,4 @@
+import { clientCsms, csmShown } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -166,13 +167,13 @@ const SETTINGS_SELECT = {
   hold_release_orders: true,
   hold_release_until: true,
   hold_release_note: true,
-  csmUser: { select: { id: true, name: true } },
+  ...clientCsms,
 } as const;
 
 /** Swap the raw release columns for the release in force, if any. */
-function withRelease<T extends { hold_release_orders: number | null; hold_release_until: Date | null; hold_release_note: string | null }>(c: T) {
-  const { hold_release_orders: _o, hold_release_until: _u, hold_release_note: _n, ...rest } = c;
-  return { ...rest, release: activeRelease(c) };
+function withRelease<T extends { branchCsms: Parameters<typeof csmShown>[0]["branchCsms"]; hold_release_orders: number | null; hold_release_until: Date | null; hold_release_note: string | null }>(c: T) {
+  const { hold_release_orders: _o, hold_release_until: _u, hold_release_note: _n, branchCsms, ...rest } = c;
+  return { ...rest, csmUser: csmShown({ branchCsms }), release: activeRelease(c) };
 }
 
 const settingsSchema = z.object({
@@ -248,16 +249,15 @@ export const setHoldRelease = async (req: Request, res: Response) => {
           hold_release_by: req.user!.id,
           hold_release_at: new Date(),
         },
-        select: { ...SETTINGS_SELECT, csm_user_id: true, backup_csm_user_id: true },
+        select: SETTINGS_SELECT,
       });
     });
     const what = [orders ? `${orders} new order${orders === 1 ? "" : "s"}` : "new orders", until ? `until ${until}` : null].filter(Boolean).join(" ");
-    for (const csmId of [client.csm_user_id, client.backup_csm_user_id]) {
+    for (const csmId of new Set(client.branchCsms.flatMap((r) => [r.csm_user_id, r.backup_csm_user_id]))) {
       if (csmId)
         await notifyUser(csmId, `Hold released for ${client.name}`, `The admin allowed ${what}.${note ? ` Note: ${note}` : ""}`, "success", null, "/employee/new-order").catch(() => {});
     }
-    const { csm_user_id: _c, backup_csm_user_id: _b, ...rest } = client;
-    return res.json({ client: withRelease(rest) });
+    return res.json({ client: withRelease(client) });
   } catch (err: any) {
     if (err?.code === "P2025") return res.status(404).json({ message: "Client not found" });
     console.error("setHoldRelease", err);

@@ -4,6 +4,9 @@ import jwt from "jsonwebtoken";
 import { prisma } from "../utils/prisma";
 import { JWT_SECRET } from "../utils/config";
 import { rolesOf } from "../utils/roles";
+import { inBranch } from "../utils/branch-scope";
+import { scopeFor } from "../utils/branches";
+import { tagBranchesIn } from "../utils/branch-tags";
 
 export interface AuthUser {
   id: number;
@@ -16,6 +19,8 @@ export interface AuthUser {
   /** Every role the person holds, main role first. */
   roles: string[];
   is_super_admin: boolean;
+  /** The branch this request is held to, or null for head office, which sees all of them. */
+  branch_id: number | null;
   /** Set for the Operations Head: `role` reads as "ADMIN" so every list and page opens as the
    *  Admin's, but nothing may be changed. See opsHeadGate below. */
   view_only?: boolean;
@@ -48,7 +53,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     // Re-validate against the database: ensure user is still active and role hasn't changed
     const dbUser = await prisma.user.findUnique({
         where: { id: payload.id },
-        select: { id: true, username: true, name: true, role: true, extra_roles: true, is_active: true, is_super_admin: true, password_changed_at: true },
+        select: { id: true, username: true, name: true, role: true, extra_roles: true, is_active: true, is_super_admin: true, password_changed_at: true, branch_id: true },
       });
 
     if (!dbUser || !dbUser.is_active) {
@@ -66,13 +71,17 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     // person's roles they switched to (D16); a role since taken away falls back to the main one.
     const roles = rolesOf(dbUser);
     const role = payload.active_role && roles.includes(payload.active_role) ? payload.active_role : dbUser.role;
-    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: role === "ADMIN" && dbUser.is_super_admin };
+    req.user = { id: dbUser.id, username: dbUser.username, name: dbUser.name, role, main_role: dbUser.role, roles, is_super_admin: role === "ADMIN" && dbUser.is_super_admin, branch_id: await scopeFor(role, dbUser.branch_id) };
     if (!req.user.is_super_admin) hideMinimumRateIn(res);
-    if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, next);
+    // Everything after this point reads and changes this branch only.
+    const pick = await pickedBranch(req);
+    if (req.method === "GET" && req.user.branch_id === null && role !== "CLIENT") tagBranchesIn(res);
+    const go = () => inBranch(req.user!.branch_id ?? pick, next, pick !== null);
+    if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, go);
     if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
       return res.status(403).json({ message: "This page is not part of the client dashboard." });
     }
-    next();
+    go();
   } catch (err) {
     return res.status(401).json({ message: "Session expired. Please log in again." });
   }
@@ -121,6 +130,25 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/approvals\/[a-z_]+\/\d+\/(approve|reject)$/],
 ];
 
+/**
+ * The branch head office picked in the top bar (owner, 2026-12-29), sent as `X-Branch`, or null.
+ * It narrows what is listed, counted and exported. It never holds back a change, or one record
+ * opened by its number: a link to another branch's order still opens. Shared lists and pages that
+ * save what they load are left whole, or a branch's CSM could be saved as Hyderabad's.
+ */
+const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests)(\/|$)/;
+const LISTS_BY_POST = /^\/api\/orders\/export\/email$/;
+async function pickedBranch(req: Request): Promise<number | null> {
+  const id = Number(req.headers["x-branch"]);
+  if (!Number.isInteger(id) || id < 1 || req.user!.branch_id !== null || req.user!.role === "CLIENT") return null;
+  const path = req.originalUrl.split("?")[0]!;
+  if (req.method === "GET" ? /\/\d+(\/|$)/.test(path) || NOT_PICKED.test(path) : !LISTS_BY_POST.test(path)) return null;
+  return (await prisma.branch.findUnique({ where: { id }, select: { id: true } }))?.id ?? null;
+}
+
+/** Pages about the whole company, closed to a Branch Head: the banks and their balances, and the audit log. */
+const WHOLE_COMPANY = /^\/api\/(banks|admin\/audit-log)(\/|$)/i;
+
 /** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
 const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|pending-tasks|nav|chat)(\/|$)/;
 
@@ -131,6 +159,7 @@ function opsHeadGate(req: Request, res: Response, next: NextFunction) {
   const read = req.method === "GET" || req.method === "HEAD";
   // Setup and other people's photos are closed to them; their own photo is not.
   if (read && path !== `/api/users/${req.user!.id}/photo` && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|fuel-cards|branches|machines\/setup|client-portal|admin\/(payment-settings|approval-alerts|delay-limits|order-sequence)|recces\/settings|quotations\/settings|leads\/settings|client-requests\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
+  if (req.user!.branch_id !== null && WHOLE_COMPANY.test(path)) return res.status(403).json({ message: "This page is about the whole company. Head office sees it." });
   if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
     return res.status(403).json({ message: OPS_HEAD_DENIED });
   }

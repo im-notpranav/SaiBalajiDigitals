@@ -3,7 +3,9 @@ import { apiFetch } from "./client";
 
 export interface Machine {
   id: number;
+  /** For head office, another branch's machine carries its code: "Epson (VJA)". */
   name: string;
+  branch_id: number | null;
   is_active: boolean;
   sort_order: number;
   operator_count?: number;
@@ -31,7 +33,7 @@ export interface MachineLine {
   redo_reason: string | null;
   production_completed: boolean;
   orderStore: { s_no: number; store_name: string; location: string } | null;
-  order: { id: number; order_no: string; client_name: string; date: string; created_by: number | null; creator_name: string; design_path: string | null };
+  order: { id: number; order_no: string; branch_id?: number | null; client_name: string; date: string; created_by: number | null; creator_name: string; design_path: string | null };
   assignments: { user_id: number; completed: boolean; assigned_at: string; user: { id: number; name: string } }[];
   /** Every machine when the line is on more than one; empty for one machine. */
   parts: OrderItemPart[];
@@ -50,7 +52,7 @@ export interface MyLine extends MachineLine {
 export interface MachineSetup {
   machines: Machine[];
   media: { id: number; name: string; is_active: boolean; default_machine_ids: number[] }[];
-  operators: { id: number; name: string; username: string; is_active: boolean; machine_ids: number[] }[];
+  operators: { id: number; name: string; username: string; is_active: boolean; branch_id: number | null; machine_ids: number[] }[];
 }
 
 export interface MachineBoardData {
@@ -62,7 +64,10 @@ export interface MachineBoardData {
 
 export const fetchMachines = () => apiFetch<{ machines: Machine[] }>("/machines");
 export const fetchMachineSetup = () => apiFetch<MachineSetup>("/machines/setup");
-export const createMachine = (name: string) => apiFetch<{ machine: Machine }>("/machines", { method: "POST", data: { name } });
+export const createMachine = (data: { name: string; branch_id?: number }) => apiFetch<{ machine: Machine }>("/machines", { method: "POST", data });
+/** The machines work of a branch may go to. An order without one takes any. */
+export const machinesOfBranch = (machines: Machine[], branch: number | null | undefined) =>
+  branch == null ? machines : machines.filter((m) => m.branch_id === branch);
 export const updateMachine = (id: number, data: { name?: string; is_active?: boolean; sort_order?: number }) =>
   apiFetch<{ machine: Machine }>(`/machines/${id}`, { method: "PATCH", data });
 export const setMediaMachines = (mediaId: number, machine_ids: number[]) =>

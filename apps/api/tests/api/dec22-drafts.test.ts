@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /** Drafts (change list 2026-12-22): an upload that waits for a name is kept and finishes by itself. */
 
@@ -97,7 +97,7 @@ describe("order drafts", () => {
   it("a refusal on creating stays on the draft", async () => {
     const theirs = uniq("Their Client ");
     const d = (await save({ orders: [{ ...sheetOrder(store(place)), client_name: theirs }] })).body.drafts[0];
-    await prisma.client.create({ data: { name: theirs, csm_user_id: other.id } });
+    await prisma.client.create({ data: clientData({ name: theirs, csm_user_id: other.id }) });
     await ask("LOCATION", uniq("Any "));
     await as(owner).post("/api/master-library/locations").send({ name: uniq("Any2 "), locality: "LOCAL", district: "W", state: "T" });
     const after = await draftOf(d.id);
@@ -127,7 +127,7 @@ describe("the sheets", () => {
 
   it("a rate card with a new line item waits whole, and the other client's is saved", async () => {
     const [a, b, item] = [uniq("Rate A "), uniq("Rate B "), uniq("New Item ")];
-    await prisma.client.createMany({ data: [a, b].map((name) => ({ name, csm_user_id: csm.id })) });
+    for (const name of [a, b]) await prisma.client.create({ data: clientData({ name, csm_user_id: csm.id }) });
     const wb = xlsx.utils.book_new();
     xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([["Client", "Line item", "Rate"], [a, media, 30], [a, item, 45], [b, media, 35]]), "Rates");
     const file = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });

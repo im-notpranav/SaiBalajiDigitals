@@ -1,3 +1,4 @@
+import { localityOf } from "../utils/base-city";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { dayQuery } from "../utils/validators";
@@ -23,10 +24,11 @@ export const zoneBoard = async (req: Request, res: Response) => {
         start_date: true,
         end_date: true,
         locality: true,
+        branch_id: true,
         work_details: true,
         custom_name: true,
         sub_vendor_name: true,
-        area: { select: { id: true, name: true, district: true, locality: true } },
+        area: { select: { id: true, name: true, district: true, base_branch_id: true } },
         order: { select: { order_no: true, client_name: true } },
         csmUser: { select: { name: true } },
         csmCode: { select: { user: { select: { name: true } } } },
@@ -41,7 +43,7 @@ export const zoneBoard = async (req: Request, res: Response) => {
         start_date: dayKey(j.start_date),
         end_date: dayKey(j.end_date),
         // Older jobs may carry an area but no Base City / Out of Base City of their own: the area's own says where.
-        locality: j.locality ?? j.area?.locality ?? null,
+        locality: j.locality ?? (j.area ? localityOf(j.area, j.branch_id) : null),
         work_details: j.work_details,
         custom_name: j.custom_name,
         area: j.area ? { id: j.area.id, name: j.area.name, district: j.area.district } : null,

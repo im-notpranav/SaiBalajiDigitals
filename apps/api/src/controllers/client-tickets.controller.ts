@@ -8,6 +8,7 @@
  * its Recce, quotation or order from it. Only the Admin declines one; a CSM asks them to. A
  * complaint is the Super Admin's alone, and their first answer counts as taking it up.
  */
+import { clientCsms } from "../utils/client-owner";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { ClientTicket, Prisma } from "@prisma/client";
@@ -156,7 +157,7 @@ const listWhere = (f: z.infer<typeof listQuery>): Prisma.ClientTicketWhereInput 
   };
 };
 const ROW = {
-  client: { select: { id: true, name: true, short_name: true, csmUser: { select: { name: true, is_active: true } } } },
+  client: { select: { id: true, name: true, short_name: true, ...clientCsms } },
   csm: { select: { name: true, is_active: true } },
   aboutOrder: { select: { id: true, order_no: true } },
 } satisfies Prisma.ClientTicketInclude;
@@ -436,7 +437,7 @@ export async function listTickets(req: Request, res: Response) {
       tickets: rows.map((t) => ({
         ...rowView(t),
         client: { id: t.client.id, name: t.client.name },
-        csm: [t.client.csmUser, t.csm].find((u) => u?.is_active)?.name ?? null,
+        csm: [...t.client.branchCsms.map((r) => r.csmUser), t.csm].find((u) => u?.is_active)?.name ?? null,
         late: isLate(t, limits),
         decline_asked: !!t.decline_asked_at,
       })),
@@ -608,7 +609,7 @@ export const assignTicket = step(
   z.object({ csm_user_id: z.number({ required_error: "Pick a CSM." }).int().positive() }),
   async (tx, t, b, me) => {
     requestOnly(t);
-    if ((await csmsOf({ client_id: t.client_id, csm_user_id: null }, tx)).length) throw new TicketRefused(409, "This client has its own CSM. Change them in Master Library.");
+    if ((await csmsOf({ ...t, csm_user_id: null }, tx)).length) throw new TicketRefused(409, "This client has its own CSM. Change them in Master Library.");
     const csm = await tx.user.findUnique({ where: { id: b.csm_user_id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
     if (!csm?.is_active || !holdsRole(csm, "CSM")) throw new TicketRefused(400, "Pick an active CSM.");
     await addTicketEvent(tx, t.id, `Given to ${csm.name}`, me.id, false);

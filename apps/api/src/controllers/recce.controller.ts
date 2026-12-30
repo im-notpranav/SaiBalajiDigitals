@@ -3,6 +3,7 @@
  * the PDF and PPT (services/recce/job.ts). The Admin and the client's CSM see them, link them
  * to orders and export several at once. Rules in utils/recce.ts.
  */
+import { clientCsms, csmIn } from "../utils/client-owner";
 import { clientsByShortName } from "../utils/client-short-names";
 import type { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
@@ -76,7 +77,7 @@ export function installOf(i: Prisma.RecceInstallGetPayload<{ include: typeof INS
 const DETAIL = {
   creator: { select: { id: true, name: true, phone: true } },
   assigner: { select: { id: true, name: true, phone: true } },
-  client: { select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true, phone: true } } } },
+  client: { select: { id: true, name: true, short_name: true, ...clientCsms } },
   lead: { select: { id: true, lead_no: true, csm: { select: { id: true, name: true } } } },
   order: { select: { id: true, order_no: true } },
   works: { orderBy: { seq: "asc" as const }, include: { installer: { select: { name: true } } } },
@@ -154,6 +155,7 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     };
   });
   const mine = r.created_by === viewer.id;
+  const owner = csmIn(r.client, r.branch_id)?.csmUser;
   return {
     id: r.id,
     recce_no: r.recce_no,
@@ -162,7 +164,7 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     client_name: r.client_name,
     /** Short name, or the whole name when it has none: what lists show (owner, 2026-12-14). */
     client_label: clientLabel(r.client_name, r.client?.short_name),
-    client_csm: r.client?.csmUser ? { id: r.client.csmUser.id, name: r.client.csmUser.name } : r.client_id ? null : (r.lead?.csm ?? null),
+    client_csm: owner ? { id: owner.id, name: owner.name } : r.client_id ? null : (r.lead?.csm ?? null),
     /** Given out on a lead: its company stands in for the client until the lead's order. */
     lead: r.lead ? { id: r.lead.id, lead_no: r.lead.lead_no } : null,
     store_name: r.store_name,

@@ -1,6 +1,6 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, addMasters, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, addMasters, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /**
  * 2026-12-25: clients are numbered SBDC; the client portal shows billing and payments and asks for
@@ -19,7 +19,7 @@ beforeAll(async () => {
 
 /** A client with its own login, owned by the CSM. */
 async function company(over: { is_active?: boolean; is_cash?: boolean } = {}) {
-  const client = await prisma.client.create({ data: { name: uniq("Portal Co "), csm_user_id: csm.id, ...over } });
+  const client = await prisma.client.create({ data: clientData({ name: uniq("Portal Co "), csm_user_id: csm.id, ...over }) });
   const login = await makeUser("CLIENT");
   await prisma.user.update({ where: { id: login.id }, data: { client_id: client.id } });
   return { client, login };

@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, ErrorState, errorText } from "@/components/layout/PageStates";
@@ -27,6 +26,7 @@ import {
 } from "@/api/masterLibrary";
 import { entriesQuery } from "./MasterListTab";
 import { cashNameOf, clashOf, cleanName, lowerKey } from "./names";
+import { LocalitySelect } from "./LocalitySelect";
 import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, mediaRates, type Details } from "./DetailFields";
 import { FilterPill, NoBillBadge } from "./shared";
 import { rowOpen } from "@/hooks/useRowLink";
@@ -207,6 +207,7 @@ export function ApproveDialog({
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [locality, setLocality] = useState<Locality | "">("");
+  const [baseBranch, setBaseBranch] = useState<number | null>(null);
   const [district, setDistrict] = useState("");
   const [details, setDetails] = useState<Details>(EMPTY_DETAILS);
   const [openedFor, setOpenedFor] = useState<NameRequest | null>(null);
@@ -219,6 +220,7 @@ export function ApproveDialog({
     setCode("");
     const asked = request.details ?? {};
     setLocality(asked.locality === "LOCAL" || asked.locality === "NON_LOCAL" ? asked.locality : "");
+    setBaseBranch(null);
     setDistrict(typeof asked.district === "string" ? asked.district : "");
     setDetails(detailsOf(asked));
   } else if (!request && openedFor) {
@@ -246,7 +248,7 @@ export function ApproveDialog({
         ...(kind === "MEDIA" && isSuper && details.production_rate.trim() ? { production_rate: Number(details.production_rate) } : {}),
         ...(kind === "CLIENT" ? { code: code.trim() || null } : {}),
         ...(kind === "LOCATION"
-          ? { locality: locality || undefined, district: district.trim() || null }
+          ? { locality: locality || undefined, ...(baseBranch ? { base_branch_id: baseBranch } : {}), district: district.trim() || null }
           : {}),
       };
       if (decider) {
@@ -360,13 +362,7 @@ export function ApproveDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>Base City / Out of Base City <span className="text-destructive">*</span></Label>
-                <Select value={locality} onValueChange={(v) => setLocality(v as Locality)}>
-                  <SelectTrigger aria-label="Base City or Out of Base City"><SelectValue placeholder="Pick one" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="LOCAL">Base City</SelectItem>
-                    <SelectItem value="NON_LOCAL">Out of Base City</SelectItem>
-                  </SelectContent>
-                </Select>
+                <LocalitySelect value={{ locality, base_branch_id: baseBranch }} onChange={(p) => { setLocality(p.locality); setBaseBranch(p.base_branch_id); }} />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="rq-district">District <span className="text-destructive">*</span></Label>

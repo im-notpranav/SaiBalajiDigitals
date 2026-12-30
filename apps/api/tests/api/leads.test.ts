@@ -3,7 +3,7 @@
  * path to an order through a Recce or a quotation, lost and reopened, turnaround times and alerts.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData } from "./helpers";
 import { sendFollowUpReminders, sendLateLeadAlerts } from "../../src/services/lead-alerts";
 import { istToday } from "../../src/utils/leads";
 
@@ -81,7 +81,7 @@ describe("adding a lead", () => {
   it("warns of a mobile number a lead or client already has, and still saves", async () => {
     const m = mobile();
     const lead = await add({ mobile: m, csm_user_id: csm.id });
-    const client = await prisma.client.create({ data: { name: uniq("Phone Client "), contact_number: `0${m}`, csm_user_id: csm2.id } });
+    const client = await prisma.client.create({ data: clientData({ name: uniq("Phone Client "), contact_number: `0${m}`, csm_user_id: csm2.id }) });
     const r = await as(caller2).get(`/api/leads/check-mobile?mobile=${m}`);
     expect(r.body.matches).toEqual([
       expect.objectContaining({ kind: "client", company_name: client.name, csm: csm2.name }),
@@ -219,7 +219,7 @@ describe("Recce and quotation on a lead", () => {
     expect((await as(head).get(`/api/leads/${lead.id}`)).body.quotations[0].grand_total).toBe(118);
 
     await as(csm).put(`/api/quotations/${q.body.id}/status`).send({ status: "APPROVED" });
-    const client = await prisma.client.create({ data: { name: uniq("New Client "), csm_user_id: csm.id } });
+    const client = await prisma.client.create({ data: clientData({ name: uniq("New Client "), csm_user_id: csm.id }) });
     const order = await as(csm).post("/api/orders").send(orderBody(client.name, lead.id));
     expect(order.status, JSON.stringify(order.body)).toBe(201);
     const item_ids = (await as(csm).get(`/api/quotations/${q.body.id}`)).body.items.map((i: any) => i.id);

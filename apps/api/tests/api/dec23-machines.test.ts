@@ -22,9 +22,9 @@ const give = (orderId: number, itemId: number, machine_ids: number[], release?: 
 
 beforeAll(async () => {
   [csm, pm, opA, opB, opOther] = await Promise.all([makeUser("CSM"), makeUser("PRODUCTION_MANAGER"), makeUser("PRODUCTION"), makeUser("PRODUCTION"), makeUser("PRODUCTION")]);
-  cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
-  uv = await prisma.machine.findUniqueOrThrow({ where: { name: "UV Machine" } });
-  epson = await prisma.machine.findUniqueOrThrow({ where: { name: "Epson" } });
+  cnc = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } });
+  uv = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "UV Machine" } });
+  epson = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "Epson" } });
   await prisma.operatorMachine.createMany({
     data: [
       { user_id: opA.id, machine_id: cnc.id },

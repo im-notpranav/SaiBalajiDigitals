@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deriveYY } from "../../src/utils/order-sequence";
-import { addMasters, as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, uniq } from "./helpers";
+import { addMasters, as, makeBank, makeOrder, makeUser, onlyActiveCcm, prisma, uniq, setCsm } from "./helpers";
 
 /** General expenses, sub vendors, bulk lines, a CSM's clients and the Completed lists (owner, 2026-12-25). */
 
@@ -92,7 +92,7 @@ describe("a sub vendor's job", () => {
   const day = "2036-02-03";
   let area_name: string;
   beforeAll(async () => {
-    area_name = (await prisma.area.create({ data: { name: uniq("Vendor area "), locality: "LOCAL" } })).name;
+    area_name = (await prisma.area.create({ data: { name: uniq("Vendor area "), base_branch_id: 1 } })).name;
   });
   const job = (order_id: number, over = {}) => as(om).post("/api/work-jobs").send({ order_id, start_date: day, end_date: day, csm_user_id: csm.id, member_ids: [], store_ids: [], locality: "LOCAL", area_name, ...over });
 
@@ -145,7 +145,7 @@ describe("a CSM's own clients", () => {
   it("archives and restores them, but not with open orders, and not another CSM's", async () => {
     const name = uniq("Archive client ");
     await addMasters({ clients: [name] });
-    const client = await prisma.client.update({ where: { name }, data: { csm_user_id: csm.id } });
+    const client = await setCsm({ name }, { csm_user_id: csm.id });
     const put = (u: User, archived: boolean) => as(u).put(`/api/clients/${client.id}/archived`).send({ archived });
     expect((await put(await makeUser("CSM"), true)).status).toBe(404);
 

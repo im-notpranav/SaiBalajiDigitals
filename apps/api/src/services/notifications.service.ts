@@ -1,4 +1,5 @@
 import { KIND_LABELS, LOCALITY_SHEET_LABELS, type MasterKind } from "../utils/master-names";
+import { peopleOf } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 import { kindOfName } from "../utils/approval-kinds";
 import { notifyApprovers } from "./approval-alerts";
@@ -24,13 +25,20 @@ export const notifyUser = async (userId: number, title: string, body: string, ki
   });
 };
 
+/** The branch an order belongs to; null without an order. */
+export const branchOfOrder = async (orderId?: number | null, db: Pick<typeof prisma, "order"> = prisma) =>
+  orderId ? ((await db.order.findUnique({ where: { id: orderId }, select: { branch_id: true } }))?.branch_id ?? null) : null;
+
 /**
  * Everyone active who holds `role`, as their main role or an extra one (D16). The Operations Head
  * oversees what the Admin oversees, so every Admin alert reaches them too (change list 2026-12-12 C5).
+ * Only the branch it is about is told, with head office: the order's branch, or `branch` when there
+ * is no order. Inside a branch person's request it keeps to their branch by itself.
  */
-export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "OPERATION_MANAGER" | "COST_CONTROL_MANAGER", title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null) => {
+export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "OPERATION_MANAGER" | "COST_CONTROL_MANAGER", title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null, branch?: number | null) => {
   const who = role === "ADMIN" ? withAnyRole(["ADMIN", "OPERATIONS_HEAD"]) : withRole(role);
-  const users = await prisma.user.findMany({ where: { ...who, is_active: true }, select: { id: true } });
+  const of = branch ?? (await branchOfOrder(orderId));
+  const users = await prisma.user.findMany({ where: { ...who, ...peopleOf(of), is_active: true }, select: { id: true } });
 
   if (users.length === 0) return;
 

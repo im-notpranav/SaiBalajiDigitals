@@ -12,6 +12,7 @@
  * card too: such a row has a decided_at but no decider. A line item with no standard rate never
  * waits either (owner, 2026-12-29). A line item whose rate varies by job (transportation) is never on a card.
  */
+import { clientCsms, csmShown } from "./client-owner";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { notifyUser } from "../services/notifications.service";
@@ -189,7 +190,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
           id: true,
           name: true,
           short_name: true,
-          csmUser: { select: { id: true, name: true } },
+          ...clientCsms,
         },
       },
       media: { select: { name: true, standard_rate: true } },
@@ -217,7 +218,7 @@ export async function waitingCards(where: Prisma.ClientWhereInput): Promise<Wait
           id: r.client.id,
           name: r.client.name,
           short_name: r.client.short_name,
-          csm: r.client.csmUser,
+          csm: csmShown(r.client),
         },
         replaces_live: hasLive.has(r.client_id),
         is_upload: false,

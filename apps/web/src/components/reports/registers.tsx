@@ -64,7 +64,7 @@ function OrderDetails({ id }: { id: number }) {
   );
 }
 
-const orderColumn = <T extends OrderRow>(sub: string, of: (r: T) => string): RegisterColumn<T> => ({ heads: ["Order No", sub], width: 15, tone: "key", cell: (r) => <OrderNo id={r.order_id} no={r.order_no} sub={of(r)} /> });
+const orderColumn = <T extends OrderRow>(sub: string, of: (r: T) => string): RegisterColumn<T> => ({ heads: ["Order No", sub], width: 15, tone: "key", cell: (r) => <OrderNo of={r} id={r.order_id} no={r.order_no} sub={of(r)} /> });
 const whoColumn = <T extends { client: string; csm: string }>(): RegisterColumn<T> => ({ heads: ["Client", "CSM"], width: 16, cell: (r) => <Who client={r.client} csm={r.csm} /> });
 
 // ---------------------------------------------------------------------------------------
@@ -277,7 +277,7 @@ export function ReceivablesView({ data }: { data: Receivables }) {
             "To collect": { number: (r) => r.to_receive, unit: "₹" },
           }}
           columns={[
-            { heads: ["Order No", "Bill No"], width: 15, tone: "key", cell: (r) => <OrderNo id={r.order_id} no={r.order_no} sub={`Bill ${r.invoice_no}`} /> },
+            { heads: ["Order No", "Bill No"], width: 15, tone: "key", cell: (r) => <OrderNo of={r} id={r.order_id} no={r.order_no} sub={`Bill ${r.invoice_no}`} /> },
             { heads: ["Client", "CSM"], width: 19, cell: (r) => <><Who client={r.client} csm={r.csm} />{r.contact && <Sub>{r.contact}</Sub>}</> },
             { heads: ["Bill date", "Due on"], width: 13, cell: (r) => <><span className="whitespace-nowrap">{day(r.invoice_date)}</span><Sub>due {day(r.due_on)}</Sub></> },
             { heads: ["State", "Days since bill"], width: 14, cell: (r) => <><Tag tone={r.state === "Overdue" ? "strong" : r.state === "Due in 7 days" ? "orange" : "blue"}>{r.overdue_days > 0 ? `${days(r.overdue_days)} overdue` : r.state}</Tag><Sub>{days(r.days)} since bill</Sub></> },

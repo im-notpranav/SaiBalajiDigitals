@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /** A CSM asks for money during production, and operators hear only about their machines (owner, 2026-12-26). */
 
@@ -16,11 +16,11 @@ beforeAll(async () => {
   [csm, paster, pm, opA, opB, idle] = await Promise.all([
     makeUser("CSM"), makeUser("PASTER"), makeUser("PRODUCTION_MANAGER"), makeUser("PRODUCTION"), makeUser("PRODUCTION"), makeUser("PRODUCTION"),
   ]);
-  cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
-  uv = await prisma.machine.findUniqueOrThrow({ where: { name: "UV Machine" } });
+  cnc = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } });
+  uv = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "UV Machine" } });
   await prisma.operatorMachine.createMany({ data: [{ user_id: opA.id, machine_id: cnc.id }, { user_id: opB.id, machine_id: uv.id }] });
   await addMasters({ media: [media], locations: ["Hyderabad"] });
-  await prisma.client.create({ data: { name: client, ...CLIENT_DETAILS, csm_user_id: csm.id } as any });
+  await prisma.client.create({ data: clientData({ name: client, ...CLIENT_DETAILS, csm_user_id: csm.id }) as any });
   await prisma.media.update({ where: { name: media }, data: { default_machine_id: cnc.id } });
 });
 

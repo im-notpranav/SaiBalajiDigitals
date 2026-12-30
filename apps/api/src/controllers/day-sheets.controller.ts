@@ -1,3 +1,4 @@
+import { localityOf } from "../utils/base-city";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -321,6 +322,7 @@ export const getPendingByCsm = async (req: Request, res: Response) => {
           date: true,
           status: true,
           created_by: true,
+          branch_id: true,
           creator_name: true,
           stores: { select: { id: true, location: true, no_printing: true, installed_at: true } },
           items: { include: { assignments: { select: { id: true } } } },
@@ -329,17 +331,20 @@ export const getPendingByCsm = async (req: Request, res: Response) => {
         orderBy: { date: "asc" },
         take: 5000,
       }),
-      prisma.area.findMany({ select: { name: true, locality: true } }),
+      prisma.area.findMany({ select: { name: true, base_branch_id: true } }),
     ]);
-    const localityOf = new Map(areas.map((a) => [a.name.toLowerCase(), a.locality]));
+    const areaOf = new Map(areas.map((a) => [a.name.toLowerCase(), a]));
     const now = Date.now();
     type Row = { id: number; order_no: string; client_name: string; date: string; status: string; stage: string; days: number; tone: string; value?: number; locations: string };
     const groups = new Map<string, { csm_id: number | null; csm: string; local: Row[]; non_local: Row[] }>();
     for (const o of orders) {
       const days = Math.max(0, Math.floor((now - o.date.getTime()) / DAY_MS));
       const locs = [...new Set(o.stores.map((s) => s.location))];
-      // An order with any store outside Hyderabad counts as Non-local.
-      const nonLocal = locs.some((l) => localityOf.get(l.toLowerCase()) === "NON_LOCAL");
+      // An order with any store Out of Base City for its branch counts as Non-local.
+      const nonLocal = locs.some((l) => {
+        const area = areaOf.get(l.toLowerCase());
+        return !!area && localityOf(area, o.branch_id) === "NON_LOCAL";
+      });
       const key = String(o.created_by ?? o.creator_name);
       const g = groups.get(key) ?? { csm_id: o.created_by, csm: o.creator_name, local: [], non_local: [] };
       (nonLocal ? g.non_local : g.local).push({

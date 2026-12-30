@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /** Change list 2026-12-20 C: CSM 2 borrows CSM 1's client for one order, with CSM 1's approval. */
 
@@ -26,7 +26,7 @@ const orderBody = (client: string) => ({
 
 async function ownedClient() {
   const name = uniq("Lent Client ");
-  const c = await prisma.client.create({ data: { name, csm_user_id: owner.id } });
+  const c = await prisma.client.create({ data: clientData({ name, csm_user_id: owner.id }) });
   return c;
 }
 
@@ -88,7 +88,7 @@ describe("borrowing a client for one order", () => {
 it("tells the Admin to answer, and the Operations Head only to watch, when the client's CSM is inactive", async () => {
   const head = await makeUser("OPERATIONS_HEAD");
   const away = await makeUser("CSM", { is_active: false });
-  const client = await prisma.client.create({ data: { name: uniq("Away Client "), csm_user_id: away.id } });
+  const client = await prisma.client.create({ data: clientData({ name: uniq("Away Client "), csm_user_id: away.id }) });
   expect((await as(borrower).post("/api/client-access").send({ client_id: client.id })).status).toBe(201);
   const told = async (id: number) => (await prisma.notification.findMany({ where: { user_id: id, title: { contains: client.name } } })).map((n) => n.body).join();
   expect(await told(admin.id)).toContain("Approve or reject it");

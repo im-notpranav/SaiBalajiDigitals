@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { FieldTabBar, PreloadNavPages, Sidebar, isFieldRole } from "@/components/layout/Sidebar";
 import { cn } from "@/lib/utils";
 import { TopHeader } from "@/components/layout/TopHeader";
+import { OneBranchBanner } from "@/components/layout/BranchPicker";
 import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
@@ -107,7 +108,7 @@ function PortalLayout() {
     // The Operations Head sees every admin page except set-up, where only the users list is theirs (C6).
     if (seg === "admin" && user.role === "OPERATIONS_HEAD") {
       const page = location.pathname.split("/")[2] ?? "";
-      if (!page || OPS_HEAD_BLOCKED.has(page)) navigate({ to: roleHome[user.role], replace: true });
+      if (!page || OPS_HEAD_BLOCKED.has(page) || (page === "audit" && user.branch)) navigate({ to: roleHome[user.role], replace: true });
     }
   }, [user, isLoading, location.pathname, location.href, navigate]);
 
@@ -171,6 +172,7 @@ function PortalLayout() {
           >
             {!full && <PushBanner placement="app" />}
             {!field && !chat && <OldFyBanner />}
+            {!field && !chat && <OneBranchBanner />}
             <FocusTarget />
             <Outlet />
           </div>

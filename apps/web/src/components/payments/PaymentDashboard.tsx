@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ClientName } from "@/components/common/ClientName";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -106,7 +107,7 @@ function OverdueRow({ item, onOpen }: { item: OverdueRequest; onOpen: (id: numbe
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={cn("font-mono", overdueText(true))}>{item.order.order_no}</span>
+          <span className={cn("font-mono", overdueText(true))}>{item.order.order_no}<BranchTag of={item.order} /></span>
           <TimerChips timers={item.timers} />
         </div>
         <div className="truncate text-xs text-muted-foreground">

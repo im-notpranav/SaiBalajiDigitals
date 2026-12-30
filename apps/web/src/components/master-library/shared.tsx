@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { LOCALITY_LABELS, type Locality } from "@/api/masterLibrary";
+import { localityText, type Locality } from "@/api/masterLibrary";
 
 /** Rows of grey bars the height of real rows, so the table does not jump when the data lands. */
 export function SkeletonRows({ cols, rows = 6 }: { cols: number; rows?: number }) {
@@ -96,11 +96,11 @@ export function ReviewBadge() {
   );
 }
 
-export function LocalityBadge({ locality, review }: { locality?: Locality; review?: boolean }) {
+export function LocalityBadge({ locality, review, code }: { locality?: Locality; review?: boolean; code?: string | null }) {
   if (!locality || review) return <span className="text-muted-foreground">—</span>;
   return (
     <Badge variant="outline" className={cn("font-medium", locality === "NON_LOCAL" && "border-orange-500/40 text-orange-600")}>
-      {LOCALITY_LABELS[locality]}
+      {localityText({ locality, base_code: code })}
     </Badge>
   );
 }

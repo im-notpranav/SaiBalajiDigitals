@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeUser, prisma, uniq } from "./helpers";
+import { as, makeUser, prisma, uniq, clientData } from "./helpers";
 import { loadReportData } from "../../src/services/recce/report-data";
 import { purgeRecceMedia } from "../../src/services/recce/job";
 
@@ -23,9 +23,9 @@ beforeAll(async () => {
   [admin, csm, otherCsm, head, paster, helper, stranger, driver] = await Promise.all(
     (["ADMIN", "CSM", "CSM", "OPERATIONS_HEAD", "PASTER", "HELPER", "PASTER", "DRIVER"] as const).map((r) => makeUser(r)),
   );
-  clientId = (await prisma.client.create({ data: { name: uniq("Install Client "), csm_user_id: csm.id } })).id;
+  clientId = (await prisma.client.create({ data: clientData({ name: uniq("Install Client "), csm_user_id: csm.id }) })).id;
   mediaId = (await prisma.media.create({ data: { name: uniq("Install Board ") } })).id;
-  await prisma.area.upsert({ where: { name: "Hanumakonda" }, update: { is_active: true }, create: { name: "Hanumakonda", locality: "NON_LOCAL" } });
+  await prisma.area.upsert({ where: { name: "Hanumakonda" }, update: { is_active: true }, create: { name: "Hanumakonda", base_branch_id: null } });
 });
 
 const jpeg = (u: U, url: string, data: Buffer) => as(u).put(url).set("Content-Type", "image/jpeg").send(data);

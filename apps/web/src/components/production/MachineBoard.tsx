@@ -7,7 +7,7 @@ import { AlertTriangle, CheckCircle2, Cog, Hourglass, Layers, PlayCircle, Unplug
 import { toast } from "sonner";
 import { MachineParts, MachinePicker, machineIdsOf } from "@/components/production/MachinePicker";
 import { CsmTag } from "@/components/orders/CsmTag";
-import { ageDays, ageTone, changeLineMachines, fetchMachineBoard, lineSize, type Machine, type MachineLine } from "@/api/machines";
+import { ageDays, ageTone, changeLineMachines, fetchMachineBoard, lineSize, machinesOfBranch, type Machine, type MachineLine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
@@ -72,7 +72,7 @@ export function MachineBoard() {
 
   const machineSelect = (l: MachineLine) => (
     <MachinePicker
-      machines={data.machines}
+      machines={machinesOfBranch(data.machines, l.order.branch_id)}
       value={machineIdsOf(l)}
       onPick={(machine_ids) => move.mutate({ id: l.id, machine_ids })}
       disabled={move.isPending}

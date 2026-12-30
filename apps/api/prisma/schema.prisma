@@ -136,6 +136,10 @@ model Branch {
   recces     Recce[]
   machines   Machine[]
   vehicles   Vehicle[]
+  clientCsms ClientBranchCsm[]
+  overheads  OverheadCost[]
+  /// The places its field team reaches without travelling.
+  baseAreas  Area[]
 }
 
 model User {
@@ -207,8 +211,8 @@ model User {
   machines                OperatorMachine[]
   rateCardsCreated     RateCard[]            @relation("RateCardCreator")
   rateCardsDecided     RateCard[]            @relation("RateCardDecider")
-  clientsOwned         Client[]              @relation("ClientCsm")
-  clientsBackedUp      Client[]              @relation("ClientBackupCsm")
+  clientsOwned         ClientBranchCsm[]              @relation("ClientCsm")
+  clientsBackedUp      ClientBranchCsm[]              @relation("ClientBackupCsm")
   closeRequestsMade    CloseRequest[]        @relation("CloseRequester")
   closeRequestsDecided CloseRequest[]        @relation("CloseDecider")
   ordersClosed         Order[]               @relation("OrderCloser")
@@ -992,8 +996,8 @@ model EmailRecipient {
 model Client {
   linkedOrders Order[]
   tickets ClientTicket[]
-  backup_finance Boolean @default(false)
-  backup_conversion Boolean @default(false)
+  /// Its CSM in each branch.
+  branchCsms ClientBranchCsm[]
   id                  Int         @id @default(autoincrement())
   name                String      @unique
   /// Tracking code, not used anywhere else. Optional until the business hands them out.
@@ -1025,13 +1029,6 @@ model Client {
   pending_block_days  Int         @default(90)
   /// An invoice unpaid this many days after its billing date blocks new orders.
   payment_block_days  Int         @default(120)
-  /// The CSM who owns the client: only they, the backup CSM and admins open its orders.
-  /// Empty means any CSM may (house clients such as "Sai Balaji Digitals"). Set 2026-12-11.
-  csm_user_id         Int?
-  csmUser             User?       @relation("ClientCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
-  /// Optional second CSM who may also open orders for the client.
-  backup_csm_user_id  Int?
-  backupCsm           User?       @relation("ClientBackupCsm", fields: [backup_csm_user_id], references: [id], onDelete: SetNull)
   /// Admin release of the hold: new orders allowed while on hold, for this many orders and/or
   /// until this date. Both empty means no release. Each order opened under it takes one.
   hold_release_orders Int?
@@ -1051,7 +1048,27 @@ model Client {
   is_house            Boolean     @default(false)
   recces              Recce[]
   quotations          Quotation[]
+}
 
+/// Who looks after a client in one branch (owner, 2026-12-29): only they, their backup and admins open
+/// its orders there. No row, or no CSM in it, means any CSM of that branch may (house clients such as
+/// "Sai Balaji Digitals").
+model ClientBranchCsm {
+  id                 Int     @id @default(autoincrement())
+  client_id          Int
+  client             Client  @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  branch_id          Int
+  branch             Branch  @relation(fields: [branch_id], references: [id], onDelete: Cascade)
+  csm_user_id        Int?
+  csmUser            User?   @relation("ClientCsm", fields: [csm_user_id], references: [id], onDelete: SetNull)
+  /// Optional second CSM who may also open orders for the client.
+  backup_csm_user_id Int?
+  backupCsm          User?   @relation("ClientBackupCsm", fields: [backup_csm_user_id], references: [id], onDelete: SetNull)
+  /// The backup sees the client's money, and converts its quotations.
+  backup_finance     Boolean @default(false)
+  backup_conversion  Boolean @default(false)
+
+  @@unique([client_id, branch_id])
   @@index([csm_user_id])
   @@index([backup_csm_user_id])
 }
@@ -1125,6 +1142,9 @@ model OverheadCost {
   label      String
   amount     Decimal  @db.Decimal(12, 2)
   note       String?
+  /// Null: a cost of head office, shown apart and never split over the branches.
+  branch_id  Int?
+  branch     Branch?  @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   created_by Int?
   created_at DateTime @default(now())
 
@@ -1135,7 +1155,7 @@ model OverheadCost {
 /// works one machine; a line queues for every operator on its machine and the first to start takes it.
 model Machine {
   id         Int         @id @default(autoincrement())
-  name       String      @unique
+  name       String
   is_active  Boolean     @default(true)
   /// The branch it belongs to (owner, 2026-12-29). Left out, the database gives the default branch.
   branch_id Int?
@@ -1152,6 +1172,9 @@ model Machine {
   lines      OrderItem[] @relation("LineMachine")
   parts      OrderItemMachine[]
   mediaItems MediaMachine[]
+
+  /// Two branches may each have an "Epson".
+  @@unique([branch_id, name])
 }
 
 /// The default machines of a line item made on several. A new order line of it gets a part
@@ -1284,7 +1307,9 @@ model CsmCode {
 model Area {
   id                 Int          @id @default(autoincrement())
   name               String       @unique
-  locality           AreaLocality
+  /// The branch it is Base City for; none means it is Out of Base City for every branch.
+  base_branch_id     Int?
+  baseBranch         Branch?      @relation(fields: [base_branch_id], references: [id], onDelete: Restrict)
   district           String?
   state              String?
   /// Imported areas whose locality the business has not confirmed yet.

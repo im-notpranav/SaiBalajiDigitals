@@ -16,6 +16,7 @@ import { notifyNewMachineWork } from "../services/machine-notices";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fileRateCards } from "../utils/rate-card";
+import { csmBranch } from "../utils/branches";
 import { clearTransportMachine, outOfBaseCity, settleTransport, transportName } from "../utils/order-transport";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
@@ -64,7 +65,7 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "No file received. Upload the .xlsx file as the request body." });
     }
     const masters = await loadAllMasterNames(prisma);
-    const isFar = await outOfBaseCity(prisma, [...masters.LOCATION.values()]);
+    const isFar = await outOfBaseCity(prisma, [...masters.LOCATION.values()], req.user!.branch_id);
     const parsed = parseOrderTemplate(buf, masters, req.user!.role !== "ADMIN", await perPieceNames(), { isFar, name: await transportName() });
     const { errors, rejected, fileError } = parsed;
     if (fileError) return res.status(400).json({ message: fileError });
@@ -82,12 +83,14 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
         expected_order_no: numbers[i] ?? null,
         client_csm: owned![i]?.csm ?? null,
         client_backup_csm: owned![i]?.backup ?? null,
+        client_csms: owned![i]?.branches ?? [],
         owner_problem: user.role === "ADMIN" ? null : ownerProblem(owned![i] ?? null, user.id),
       })),
       held: held.map((o, i) => ({
         ...o,
         client_csm: heldBy![i]?.csm ?? null,
         client_backup_csm: heldBy![i]?.backup ?? null,
+        client_csms: heldBy![i]?.branches ?? [],
         owner_problem: user.role === "ADMIN" ? null : ownerProblem(heldBy![i] ?? null, user.id),
       })),
       errors: errors.slice(0, 200),
@@ -153,7 +156,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     // An order with a store Out of Base City carries one transportation line (owner, 2026-12-29).
     const only = parsed.data.orders.length === 1;
     for (const o of parsed.data.orders) {
-      const problem = await settleTransport(prisma, o.stores, o.transport ?? (only ? parsed.data.transport : null));
+      const problem = await settleTransport(prisma, o.stores, o.transport ?? (only ? parsed.data.transport : null), await csmBranch(prisma, isAdmin ? o.csm_user_id! : user.id));
       // With several orders one answer would not fit them all, so the sheet is corrected instead.
       if (problem) return res.status(400).json(only ? problem : { message: `${o.client_name}: ${problem.message}` });
     }

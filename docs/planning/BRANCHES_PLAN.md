@@ -1,6 +1,7 @@
 # Branches: Hyderabad, Vijayawada and Bangalore
 
-Plan written 2026-12-29. Phase 1 is built on the branch `feat/branches`; it is not live yet.
+Plan written 2026-12-29. Phases 1 to 5 are built on the branch `feat/branches`; they are not live yet.
+Phase 6, opening Vijayawada, is data to enter and needs no more code.
 
 ## The rule everything follows
 
@@ -118,6 +119,51 @@ Alerts have the same risk: `notifyRole` and `notifyApprovers` write to everyone 
 They need the order's branch, and send to that branch's staff plus head office. Accounts and Cost
 Control alerts do not change.
 
+### How phase 2 does it
+
+- `utils/branch-scope.ts` holds the rule for every table. `authenticate` runs each request inside the
+  person's branch, and `utils/prisma.ts` adds the rule to every query made there. Head office and timers
+  have no branch, so nothing is narrowed for them.
+- The rule goes by the role a person is acting in. Someone who is both CSM and Accountant sees one
+  branch as CSM and every branch as Accountant.
+- Three things count every branch on purpose, through `acrossBranches`: a client's hold, the shared
+  60 second list of overdue bills, and the next free order number.
+- A held client's notice names the old order or bill even when it is another branch's, with that
+  branch's name and no link. It is the one place branch staff see another branch's order number.
+- Hand-written SQL and Prisma's `upsert` do not pass through the rule. New SQL needs `currentBranch()`.
+  An `upsert` needs an ordinary read of the same record first.
+- An alert with an order follows the order's branch. One without needs the branch passed to it.
+- Chat is not narrowed: its groups go by who is in them.
+- `tests/api/branch-leaks.test.ts` reads the list of routes from the app, so a new route is tested by
+  itself. A new table with branch data must be added to the rule and to that test.
+
+### How phase 3 does it
+
+- `20270131000000_branch_machines` makes a machine's name unique within its branch and rewrites both
+  triggers to look at the order's branch. A line item with no machine there gets none.
+- Which branch a default machine is for comes from the machine itself, so `MediaMachine` has no branch
+  column. `Media.default_machine_id` stays the main one of its own branch.
+
+### How phase 4 does it
+
+- `20270201000000_client_branch_csm` moves the CSM and backup from `Client` to `ClientBranchCsm`, and
+  turns `Area.locality` into `Area.base_branch_id`. Existing clients and Base City areas become
+  Hyderabad's. It removes the old columns, so back up the database first.
+- Someone moved to another branch is taken off the clients of the branch they left, by a trigger.
+
+### How phase 5 does it
+
+- `20270202000000_overhead_branch` lets a monthly cost be put on a branch.
+- The picker sends the branch in an `X-Branch` header. `authenticate` listens to it only for head
+  office people, and only for lists and files. One record opened by its number, every change, the
+  banks, Master Library, chat and a person's own pages always answer for the whole company.
+- The API adds a `branch` beside every `order_no` it sends head office (`utils/branch-tags.ts`), so a
+  new page only has to show it: `<BranchTag of={row} />`. Branch staff are never sent it.
+- A Branch Head is an Operations Head with a branch. The banks and the audit log are closed to them,
+  and new clients, line items and rate cards do not reach their approvals.
+- While one branch is open there is no picker, tag, Branch column or "By branch" view.
+- `tests/api/branch-head-office.test.ts` takes one order of each branch from order to payment.
+
 ## What people will see
 
 - **Head office**: a branch picker in the top bar beside the financial year (All, Hyderabad,
@@ -126,7 +172,8 @@ Control alerts do not change.
   Branch column in Excel files.
 - **Branch staff**: the app as it is today, with the branch name under the logo and no picker.
 - **Super Admin**: a Branches page in Master Library, and a Branch box on the user form and staff Excel.
-- **Admin making an order**: picks the branch first; the client's CSM for that branch follows.
+- **Admin making an order**: picks the CSM, as now, and the order takes the CSM's branch. Only CSMs make
+  orders in their own name, so there is no separate branch box.
 - **Reports**: every register by branch. Profit & Loss by branch stays with the Super Admin. Monthly
   costs may be put on a branch or left as head office costs, which are shown apart and not split.
 
@@ -144,8 +191,8 @@ Each phase can go live alone, and Hyderabad works as before after each one.
 | 6. Opening | Vijayawada first, Bangalore once Vijayawada runs smoothly | Each branch's staff, machines and defaults are entered |
 
 No second-branch staff are added before phase 5 is live, and the app refuses to put anyone in a branch
-that is not open. Opening one is not offered on the Branches page until then. Phases 1 to 4 put the parts in place; until
-they are all there, a new branch's work would mix with Hyderabad's.
+that is not open. The super admin opens a branch on the Branches page, which then lists what it still
+needs. A branch with staff or open orders cannot be closed again, and Hyderabad never can.
 
 Before opening a branch, it needs: its Branch Head, Production Manager, Production Executive, at least
 one CSM and operator, its machines, a default machine for each line item it makes, its Base City

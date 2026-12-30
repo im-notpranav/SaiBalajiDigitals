@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { entriesQuery } from "@/components/master-library/MasterListTab";
 import { StoredNames } from "@/components/master-library/StoredNames";
+import { useOpenBranches } from "@/api/branches";
 import { LOCALITY_LABELS, confirmLocations, masterKeys, type Locality } from "@/api/masterLibrary";
 import { friendlyError } from "@/lib/friendly-error";
 import { useTableTools } from "@/components/common/TableTools";
@@ -23,6 +24,15 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
   const [q, setQ] = useState("");
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [locality, setLocality] = useState<Locality>("LOCAL");
+  const branches = useOpenBranches();
+  const several = branches.length > 1;
+  const [base, setBase] = useState<number | null>(null);
+  const baseBranch = several ? (branches.find((b) => b.id === base) ?? branches.find((b) => b.is_default) ?? branches[0]!) : null;
+  /** What a tick means: Base City of a branch, or Out of Base City. */
+  const choices = several
+    ? [...branches.map((b) => ({ key: `b${b.id}`, l: "LOCAL" as const, id: b.id, label: `Base City of ${b.name}` })), { key: "out", l: "NON_LOCAL" as const, id: null, label: LOCALITY_LABELS.NON_LOCAL }]
+    : (["LOCAL", "NON_LOCAL"] as const).map((l) => ({ key: l as string, l, id: null as number | null, label: LOCALITY_LABELS[l] }));
+  const chosen = locality === "LOCAL" && baseBranch ? `Base City of ${baseBranch.name}` : LOCALITY_LABELS[locality];
   const [district, setDistrict] = useState("");
   const [state, setState] = useState("");
 
@@ -62,12 +72,13 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
       confirmLocations({
         ids: [...ticked],
         locality,
+        ...(locality === "LOCAL" && baseBranch ? { base_branch_id: baseBranch.id } : {}),
         district: district.trim() || null,
         state: state.trim() || null,
       }),
     onSuccess: (r) => {
       toast.success(
-        `${r.confirmed} location${r.confirmed === 1 ? "" : "s"} confirmed as ${LOCALITY_LABELS[locality]}`,
+        `${r.confirmed} location${r.confirmed === 1 ? "" : "s"} confirmed as ${chosen}`,
       );
       setTicked(new Set());
       void qc.invalidateQueries({ queryKey: masterKeys.all });
@@ -167,23 +178,26 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
       </div>
       <footer className="flex flex-wrap items-center gap-2 border-t bg-card px-4 py-3 shadow-[0_-4px_12px_-6px_rgb(0_0_0/0.15)]">
         <div
-          className="inline-flex rounded-lg bg-muted p-1 text-sm"
+          className="inline-flex flex-wrap rounded-lg bg-muted p-1 text-sm"
           role="radiogroup"
           aria-label="Type"
         >
-          {(["LOCAL", "NON_LOCAL"] as const).map((l) => (
+          {choices.map((c) => (
             <button
-              key={l}
+              key={c.key}
               type="button"
               role="radio"
-              aria-checked={locality === l}
-              onClick={() => setLocality(l)}
+              aria-checked={chosen === c.label}
+              onClick={() => {
+                setLocality(c.l);
+                setBase(c.id);
+              }}
               className={cn(
                 "rounded-md px-3 py-1 font-medium",
-                locality === l ? "bg-background shadow-sm" : "text-muted-foreground",
+                chosen === c.label ? "bg-background shadow-sm" : "text-muted-foreground",
               )}
             >
-              {LOCALITY_LABELS[l]}
+              {c.label}
             </button>
           ))}
         </div>
@@ -220,7 +234,7 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
           ) : (
             <Check className="mr-1 h-4 w-4" />
           )}
-          Confirm {ticked.size || ""} as {LOCALITY_LABELS[locality]}
+          Confirm {ticked.size || ""} as {chosen}
         </Button>
       </footer>
     </section>

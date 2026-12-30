@@ -48,12 +48,16 @@ import {
   removeUserPhoto,
   type UserRow,
 } from "@/api/users";
-import { branchesQuery, worksInBranch } from "@/api/branches";
+import { branchesQuery, useOpenBranches, worksInBranch } from "@/api/branches";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
 import { rowOpen } from "@/hooks/useRowLink";
 import { ROLES, roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
+
+const isHead = (u: { role: string }) => u.role === "OPERATIONS_HEAD";
+/** Null for an Operations Head of every branch; left out for the other head office roles. */
+const branchToSave = (u: { role: string; branch_id?: number | null }) => (worksInBranch(u.role) ? (u.branch_id ?? undefined) : isHead(u) ? (u.branch_id ?? null) : undefined);
 
 const blankUser = {
   name: "",
@@ -65,7 +69,7 @@ const blankUser = {
   role: "HELPER" as any,
   extra_roles: [] as string[],
   csm_code: "",
-  branch_id: undefined as number | undefined,
+  branch_id: undefined as number | null | undefined,
 };
 
 /**
@@ -93,19 +97,23 @@ function ExtraRolesPicker({ main, value, onChange }: { main: string; value: stri
   );
 }
 
-/** Where someone in a branch role works. Only open branches are offered, and the one they are in now. */
-function BranchField({ value, onChange }: { value?: number; onChange: (id: number) => void }) {
+/**
+ * Where someone in a branch role works. Only open branches are offered, and the one they are in now.
+ * An Operations Head sees every branch, or is the Branch Head of one.
+ */
+function BranchField({ value, onChange, head }: { value?: number | null; onChange: (id: number | null) => void; head: boolean }) {
   const { data } = useQuery(branchesQuery);
   const branches = data?.branches ?? [];
-  const chosen = value ?? branches.find((b) => b.is_default)?.id;
+  const chosen = value ?? (head ? "all" : branches.find((b) => b.is_default)?.id);
   return (
     <div className="grid gap-2">
       <Label>Branch</Label>
-      <Select value={chosen ? String(chosen) : ""} onValueChange={(v) => v && onChange(Number(v))}>
+      <Select value={chosen ? String(chosen) : ""} onValueChange={(v) => v && onChange(v === "all" ? null : Number(v))}>
         <SelectTrigger aria-label="Branch"><SelectValue placeholder="Pick a branch" /></SelectTrigger>
         <SelectContent>
+          {head && <SelectItem value="all">All branches (Operations Head)</SelectItem>}
           {branches.filter((b) => b.is_active || b.id === value).map((b) => (
-            <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+            <SelectItem key={b.id} value={String(b.id)}>{b.name}{head && " (Branch Head)"}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -117,7 +125,7 @@ function BranchField({ value, onChange }: { value?: number; onChange: (id: numbe
 const isCsmUser = (u: { role: string; extra_roles?: string[] }) => u.role === "CSM" || !!u.extra_roles?.includes("CSM");
 
 /** The edit form: the row, plus the CSM code box and the code it started with. */
-type EditDraft = UserRow & { csm_code: string; original_csm_code: string; branch_id?: number };
+type EditDraft = UserRow & { csm_code: string; original_csm_code: string; branch_id?: number | null };
 
 export function UsersPage() {
   const [q, setQ] = useState("");
@@ -168,7 +176,7 @@ export function UsersPage() {
         phone: newUser.phone.trim(),
         email: newUser.email.trim(),
         csm_code: isCsm ? newUser.csm_code.trim().toUpperCase() : null,
-        branch_id: worksInBranch(newUser.role) ? newUser.branch_id : undefined,
+        branch_id: branchToSave(newUser),
       });
       // The account exists first; the picture follows, so a failed upload never loses the account.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadUserPhoto(user.id, p), () => removeUserPhoto(user.id));
@@ -199,7 +207,7 @@ export function UsersPage() {
         phone: (data.phone ?? "").trim(),
         email: (data.email ?? "").trim(),
         whatsapp_opt_out: !!data.whatsapp_opt_out,
-        branch_id: worksInBranch(data.role) ? data.branch_id : undefined,
+        branch_id: branchToSave(data),
         ...(codeChanged ? { csm_code: code, replace_csm_code: data.original_csm_code || null } : {}),
         ...(codeRemoved ? { csm_code: null, replace_csm_code: data.original_csm_code } : {}),
       });
@@ -255,6 +263,7 @@ export function UsersPage() {
     onError: (err: any) => toast.error(apiErrorMessage(err, "Could not delete this user")),
   });
 
+  const severalOpen = useOpenBranches().length > 1;
   const users = usersData?.users || [];
   if (currentUser?.role === "OPERATIONS_HEAD") return <>
     <PageHeader title="Staff roles" description="Names and assigned roles" />
@@ -346,8 +355,8 @@ export function UsersPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                {worksInBranch(newUser.role) && (
-                  <BranchField value={newUser.branch_id} onChange={(branch_id) => setNewUser({ ...newUser, branch_id })} />
+                {(worksInBranch(newUser.role) || (isHead(newUser) && severalOpen)) && (
+                  <BranchField head={isHead(newUser)} value={newUser.branch_id} onChange={(branch_id) => setNewUser({ ...newUser, branch_id })} />
                 )}
                 <ExtraRolesPicker
                   main={newUser.role}
@@ -441,8 +450,8 @@ export function UsersPage() {
                   </SelectContent>
                 </Select>
               </div>
-                {worksInBranch(editUser.role) && (
-                  <BranchField value={editUser.branch_id} onChange={(branch_id) => setEditUser({ ...editUser, branch_id })} />
+                {(worksInBranch(editUser.role) || (isHead(editUser) && (severalOpen || !!editUser.branch_id))) && (
+                  <BranchField head={isHead(editUser)} value={editUser.branch_id} onChange={(branch_id) => setEditUser({ ...editUser, branch_id })} />
                 )}
                 <ExtraRolesPicker
                   main={editUser.role}
@@ -630,7 +639,8 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Badge variant="outline">{roleLabel(u.role)}</Badge>
+                      <Badge variant="outline">{isHead(u) && u.branch ? "Branch Head" : roleLabel(u.role)}</Badge>
+                      {u.branch && severalOpen && <span className="text-xs text-muted-foreground">{u.branch.name}</span>}
                       {(u.extra_roles ?? []).map((r) => (
                         <Badge key={r} variant="outline" className="border-dashed text-muted-foreground" title="Also works as">+ {roleLabel(r)}</Badge>
                       ))}

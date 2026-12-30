@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { LinkRow } from "@/components/orders/LinkRow";
@@ -315,7 +316,7 @@ function AccountantDashboard() {
   );
 }
 
-function OrderCell({ id, orderNo, csmId, csmName }: { id: number; orderNo: string; csmId?: number | null; csmName?: string }) {
+function OrderCell({ id, orderNo, csmId, csmName, of }: { id: number; orderNo: string; of: object; csmId?: number | null; csmName?: string }) {
   return (
     <td className="whitespace-nowrap px-4 py-2.5">
       <Link
@@ -323,7 +324,7 @@ function OrderCell({ id, orderNo, csmId, csmName }: { id: number; orderNo: strin
         params={{ id: String(id) }}
         className="-my-1 inline-block py-1.5 font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {orderNo}
+        {orderNo}<BranchTag of={of} />
       </Link>
       {(csmId != null || csmName) && <CsmTag id={csmId} name={csmName} compact className="block" />}
     </td>
@@ -397,7 +398,7 @@ function ReadyTable({ items }: { items: AcctReadyItem[] }) {
           )}
           {t.rows.map((item) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(item.id) }} key={item.id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
-              <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
+              <OrderCell of={item} id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
               <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{item.store_name}</td>
               <td className={NUM}>{formatCurrency(item.total_amount)}</td>
@@ -439,7 +440,7 @@ function ShortTable({ items }: { items: AcctShortItem[] }) {
           )}
           {t.rows.map((item) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(item.id) }} key={item.id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
-              <OrderCell id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
+              <OrderCell of={item} id={item.id} orderNo={item.order_no} csmId={item.csm_id} csmName={item.csm_name} />
               <td className="px-4 py-2.5 text-xs"><ClientName name={item.client_name} /></td>
               <td className={NUM}>{formatCurrency(item.total_amount)}</td>
               <td className={NUM}>{formatCurrency(item.billed)}</td>
@@ -481,7 +482,7 @@ function OverdueTable({ items }: { items: OverdueBill[] }) {
           )}
           {t.rows.map((b) => (
             <LinkRow to="/accountant/billing/$id" params={{ id: String(b.order_id) }} key={b.invoice_id} className="border-b transition-colors last:border-0 hover:bg-red-500/5">
-              <OrderCell id={b.order_id} orderNo={b.order_no} csmName={b.csm_name} />
+              <OrderCell of={b} id={b.order_id} orderNo={b.order_no} csmName={b.csm_name} />
               <td className="px-4 py-2.5 text-xs"><ClientName name={b.client_name} /></td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{b.invoice_no}</td>
               <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">
@@ -524,7 +525,7 @@ function TodayTable({ items }: { items: AcctCollection[] }) {
           )}
           {t.rows.map((p) => (
             <LinkRow to="/accountant/payments/$id" params={{ id: String(p.order_id) }} key={p.payment_id} className="border-b transition-colors last:border-0 hover:bg-muted/20">
-              <OrderCell id={p.order_id} orderNo={p.order_no} />
+              <OrderCell of={p} id={p.order_id} orderNo={p.order_no} />
               <td className="px-4 py-2.5 text-xs"><ClientName name={p.client_name} /></td>
               <td className="px-4 py-2.5 text-xs text-muted-foreground">{p.method ?? "—"}</td>
               <td className={cn(NUM, "text-emerald-700 dark:text-emerald-400")}>{formatCurrency(p.amount)}</td>

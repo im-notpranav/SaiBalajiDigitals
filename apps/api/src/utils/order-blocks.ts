@@ -1,3 +1,4 @@
+import { acrossBranches, currentBranch } from "./branch-scope";
 import { prisma } from "./prisma";
 
 /**
@@ -21,6 +22,8 @@ export interface BlockReason {
   since: string;
   days: number;
   limit: number;
+  /** The other branch it is of, when the reader cannot open it. */
+  branch?: string;
 }
 
 export interface BlockState {
@@ -61,10 +64,21 @@ export function activeRelease(
   return { orders_left: orders, until: until?.toISOString() ?? null, note: c.hold_release_note };
 }
 
-/** What blocks this client now, at most 20 reasons of each kind. */
-export async function blockReasons(
-  clientName: string,
-): Promise<{ reasons: BlockReason[]; settings: BlockState["settings"]; release: HoldRelease | null; clientId: number | null }> {
+type Blocks = { reasons: BlockReason[]; settings: BlockState["settings"]; release: HoldRelease | null; clientId: number | null };
+
+/**
+ * What blocks this client now, at most 20 reasons of each kind. An old order or unpaid bill in any
+ * branch holds the client in all of them (owner, 2026-12-29).
+ */
+export const blockReasons = (clientName: string): Promise<Blocks> => {
+  const reader = currentBranch();
+  return acrossBranches(() => readBlocks(clientName, reader));
+};
+
+async function readBlocks(clientName: string, reader: number | null): Promise<Blocks> {
+  /** Named only for an order the reader cannot open. */
+  const elsewhere = (o: { branch_id: number | null; branch: { name: string } | null }) =>
+    reader !== null && o.branch && o.branch_id !== reader ? { branch: o.branch.name } : {};
   const found = await prisma.client.findFirst({
     where: { name: { equals: clientName, mode: "insensitive" } },
     select: {
@@ -94,12 +108,12 @@ export async function blockReasons(
         merged_into_id: null,
         date: { lt: cutoff },
       },
-      select: { id: true, order_no: true, date: true },
+      select: { id: true, order_no: true, date: true, branch_id: true, branch: { select: { name: true } } },
       orderBy: { date: "asc" },
       take: 20,
     });
     for (const o of open)
-      reasons.push({ kind: "PENDING_ORDER", order_id: o.id, order_no: o.order_no, since: o.date.toISOString(), days: ageDays(o.date, now), limit: client.pending_block_days });
+      reasons.push({ kind: "PENDING_ORDER", order_id: o.id, order_no: o.order_no, since: o.date.toISOString(), days: ageDays(o.date, now), limit: client.pending_block_days, ...elsewhere(o) });
   }
   if (client.payment_block_days > 0) {
     const cutoff = new Date(now - client.payment_block_days * DAY_MS);
@@ -109,7 +123,7 @@ export async function blockReasons(
         payment_received_at: null,
         order: { client_name: { equals: clientName, mode: "insensitive" }, status: { not: "Completed" } },
       },
-      select: { invoice_no: true, billing_date: true, order: { select: { id: true, order_no: true } } },
+      select: { invoice_no: true, billing_date: true, order: { select: { id: true, order_no: true, branch_id: true, branch: { select: { name: true } } } } },
       orderBy: { billing_date: "asc" },
       take: 20,
     });
@@ -122,6 +136,7 @@ export async function blockReasons(
         since: i.billing_date!.toISOString(),
         days: ageDays(i.billing_date!, now),
         limit: client.payment_block_days,
+        ...elsewhere(i.order),
       });
   }
   return { reasons, settings: client, release, clientId };
@@ -228,7 +243,9 @@ export async function spendHoldPass(pass: HoldPass, orderId: number) {
  * "On hold" filter. Same rule as blockReasons: blocking switched on, no admin release in force,
  * and an open order or an unpaid bill older than the client's limit.
  */
-export async function clientsOnHold(now = Date.now()): Promise<Set<number>> {
+export const clientsOnHold = (now = Date.now()): Promise<Set<number>> => acrossBranches(() => readHeld(now));
+
+async function readHeld(now: number): Promise<Set<number>> {
   const [clients, open, unpaid] = await Promise.all([
     prisma.client.findMany({
       where: { block_orders: true },

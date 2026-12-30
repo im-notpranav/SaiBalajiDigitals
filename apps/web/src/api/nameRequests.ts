@@ -145,4 +145,4 @@ export interface CheckedBulkPreview extends BulkPreview {
 
 /** The client's CSM and backup CSM; nulls for a client open to every CSM. `cash_area`: a cash customer's area. */
 export const fetchClientOwners = (name: string) =>
-  apiFetch<{ name: string; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null; cash_area: string | null }>(`/clients/owners?name=${encodeURIComponent(name)}`);
+  apiFetch<{ name: string; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null; cash_area: string | null; branches?: { branch_id: number; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null }[] }>(`/clients/owners?name=${encodeURIComponent(name)}`);

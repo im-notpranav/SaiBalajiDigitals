@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { apiErrorMessage, fetchCsmOptions } from "@/api/allocation";
+import { apiErrorMessage, csmLabel, fetchCsmOptions } from "@/api/allocation";
 import {
   createBulkOrders,
   downloadOrderTemplate,
@@ -206,9 +206,12 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   const ownerIssue = (o: (typeof orders)[number]) => {
     if (o.owner_problem) return o.owner_problem;
     const picked = csmFor[o.client_name];
-    if (!pickCsm || !picked || !o.client_csm) return null;
-    if (picked === o.client_csm.id || picked === o.client_backup_csm?.id) return null;
-    return `${short(o.client_name)} is ${o.client_csm.name}'s client${o.client_backup_csm ? ` (backup ${o.client_backup_csm.name})` : ""}. Pick them.`;
+    if (!pickCsm || !picked) return null;
+    // The client's CSM in the branch of the one picked.
+    const branch = csmData?.csms.find((c) => c.id === picked)?.branch_id;
+    const own = o.client_csms?.find((r) => r.branch_id === branch);
+    if (!own?.csm || picked === own.csm.id || picked === own.backup?.id) return null;
+    return `${short(o.client_name)} is ${own.csm.name}'s client${own.backup ? ` (backup ${own.backup.name})` : ""}. Pick them.`;
   };
   // A client that is not theirs holds back only its own order, as a wrong row does.
   const ready = orders.filter((o) => !ownerIssue(o));
@@ -456,7 +459,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                         </SelectTrigger>
                         <SelectContent>
                           {(csmData?.csms ?? []).map((c) => (
-                            <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                            <SelectItem key={c.id} value={String(c.id)}>{csmLabel(c)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>

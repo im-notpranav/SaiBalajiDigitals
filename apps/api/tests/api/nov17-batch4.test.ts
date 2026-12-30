@@ -20,8 +20,8 @@ beforeAll(async () => {
   opA = await makeUser("PRODUCTION");
   opB = await makeUser("PRODUCTION");
   opOther = await makeUser("PRODUCTION");
-  cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
-  uv = await prisma.machine.findUniqueOrThrow({ where: { name: "UV Machine" } });
+  cnc = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } });
+  uv = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "UV Machine" } });
   media = uniq("Cut Media ");
   await addMasters({ media: [media] });
   await prisma.media.update({ where: { name: media }, data: { default_machine_id: cnc.id } });

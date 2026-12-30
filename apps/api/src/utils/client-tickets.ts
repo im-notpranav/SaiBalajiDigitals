@@ -3,6 +3,7 @@
  * service, new signage, branding) go to the client's CSM and backup CSM; complaints are seen on our
  * side by the Super Admin alone. Every read and step must go through ticketScope.
  */
+import { backedBy, ownedBy } from "./client-owner";
 import type { ClientTicket, ClientTicketKind, ClientTicketStatus, ComplaintType, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { SETTINGS } from "./app-settings";
@@ -47,7 +48,7 @@ export function ticketScope(u: TicketViewer): Prisma.ClientTicketWhereInput {
   if (u.role === "CSM")
     return {
       kind: { not: "COMPLAINT" },
-      OR: [{ csm_user_id: u.id }, { client: { csm_user_id: u.id } }, { client: { backup_csm_user_id: u.id } }],
+      OR: [{ csm_user_id: u.id }, { client: ownedBy(u.id) }, { client: backedBy(u.id) }],
     };
   return { id: -1 };
 }
@@ -93,15 +94,20 @@ export const adminIds = async (db: Db = prisma) => ids(await db.user.findMany({ 
 export const superAdminIds = async (db: Db = prisma) =>
   ids(await db.user.findMany({ where: { ...withRole("ADMIN"), ...ACTIVE, is_super_admin: true }, select: { id: true } }));
 
-/** The active CSMs of a request: the client's own, its backup, and the one the Admin gave it to. */
-export async function csmsOf(t: { client_id: number; csm_user_id: number | null }, db: Db = prisma): Promise<{ id: number; name: string }[]> {
-  const c = await db.client.findUnique({ where: { id: t.client_id }, select: { csm_user_id: true, backup_csm_user_id: true } });
-  const who = [c?.csm_user_id, c?.backup_csm_user_id, t.csm_user_id].filter((x): x is number => !!x);
+/**
+ * The active CSMs of a request: the client's own, its backup, and the one the Admin gave it to. One
+ * about an order goes to the client's CSM in that order's branch; any other to its CSM in each.
+ */
+export async function csmsOf(t: Pick<ClientTicket, "client_id" | "csm_user_id" | "about_order_id">, db: Db = prisma): Promise<{ id: number; name: string }[]> {
+  const rows = await db.clientBranchCsm.findMany({ where: { client_id: t.client_id }, orderBy: { branch_id: "asc" } });
+  const about = t.about_order_id ? (await db.order.findUnique({ where: { id: t.about_order_id }, select: { branch_id: true } }))?.branch_id : null;
+  const theirs = about ? rows.filter((r) => r.branch_id === about) : rows;
+  const who = [...theirs.flatMap((r) => [r.csm_user_id, r.backup_csm_user_id]), t.csm_user_id].filter((x): x is number => !!x);
   return who.length ? db.user.findMany({ where: { id: { in: who }, ...ACTIVE }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
 }
 
 /** Whoever works on it: the Super Admin, or the CSMs, or the Admins while the client has no CSM. */
-export async function handlersOf(t: Pick<ClientTicket, "kind" | "client_id" | "csm_user_id">, db: Db = prisma): Promise<number[]> {
+export async function handlersOf(t: Pick<ClientTicket, "kind" | "client_id" | "csm_user_id" | "about_order_id">, db: Db = prisma): Promise<number[]> {
   if (t.kind === "COMPLAINT") return superAdminIds(db);
   const csms = ids(await csmsOf(t, db));
   return csms.length ? csms : adminIds(db);
@@ -111,7 +117,7 @@ export const ticketLink = (t: { id: number; kind: ClientTicketKind }) => `${t.ki
 
 /** No active CSM on the client or on the request: it waits for the Admin to give it to one. */
 export const NO_CSM: Prisma.ClientTicketWhereInput = {
-  NOT: [{ client: { csmUser: { is_active: true } } }, { client: { backupCsm: { is_active: true } } }, { csm: { is_active: true } }],
+  NOT: [{ client: { branchCsms: { some: { OR: [{ csmUser: { is_active: true } }, { backupCsm: { is_active: true } }] } } } }, { csm: { is_active: true } }],
 };
 
 /* ------------------------------------------------------------------ time limits */

@@ -51,6 +51,7 @@ export const listOverdueTasks = async (_req: Request, res: Response) => {
         return {
           id: o.id,
           order_no: o.order_no,
+          branch_id: o.branch_id,
           client_name: o.client_name,
           csm: o.creator_name,
           date: o.date,

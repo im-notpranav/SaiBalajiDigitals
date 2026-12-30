@@ -1,3 +1,4 @@
+import { acrossBranches } from "./branch-scope";
 import { prisma } from "./prisma";
 
 /**
@@ -112,10 +113,13 @@ export async function firstFreeNumber(
   // One query for every number already taken above `last` this year, then a scan in memory.
   // Numbers are fixed-width (ORD + 2 + 4 digits), so comparing the strings orders them.
   // The minter calls this under the sequence row lock, so it must stay a single round trip.
-  const taken = await db.order.findMany({
-    where: { order_no: { gt: formatOrderNo(yearCode, last), lte: formatOrderNo(yearCode, MAX_ORDER_NUMBER) } },
-    select: { order_no: true },
-  });
+  // Every branch shares the one series, so a number another branch holds is taken too.
+  const taken = await acrossBranches(() =>
+    db.order.findMany({
+      where: { order_no: { gt: formatOrderNo(yearCode, last), lte: formatOrderNo(yearCode, MAX_ORDER_NUMBER) } },
+      select: { order_no: true },
+    }),
+  );
   const used = new Set(taken.map((o) => o.order_no));
   let n = last + 1;
   while (n <= MAX_ORDER_NUMBER && used.has(formatOrderNo(yearCode, n))) n += 1;

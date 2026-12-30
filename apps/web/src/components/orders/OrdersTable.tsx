@@ -1,5 +1,6 @@
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { ClearColumnFilters, useColumnFilters } from "@/components/common/ColumnFilter";
+import { BranchTag } from "@/components/orders/BranchTag";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { useMemo, type ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -197,7 +198,7 @@ export function OrdersTable({
                 <div className="flex items-start justify-between gap-2">
                   {selection && <div className="w-5 shrink-0 pt-0.5">{tickBox(o)}</div>}
                   <div className="min-w-0 flex-1">
-                    <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></div>
+                    <div className="font-mono text-sm font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><BranchTag of={o} /><FyTag orderNo={o.order_no} /></div>
                     {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     <div className="truncate font-medium"><ClientName name={o.client_name} person={o.cash_name} /></div>
                   </div>
@@ -308,6 +309,7 @@ export function OrdersTable({
                     {selection && <TableCell>{tickBox(o)}</TableCell>}
                     <TableCell className="whitespace-nowrap">
                       <span className="block font-mono text-xs font-semibold text-primary">{o.order_no}<NotesDot count={o.notes_count} /><FyTag orderNo={o.order_no} /></span>
+                      <BranchTag of={o} className="ml-0 mr-1.5" />
                       {!showCreator && <CsmTag id={o.created_by} name={o.creator_name} compact />}
                     </TableCell>
                     <TableCell className="font-medium"><ClientName name={o.client_name} person={o.cash_name} /></TableCell>

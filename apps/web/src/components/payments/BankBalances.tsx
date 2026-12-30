@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth-store";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { History, Loader2, Plus, RefreshCw } from "lucide-react";
@@ -85,7 +86,9 @@ export function BalancesPanel({ banks, canEdit, action }: { banks: Bank[]; canEd
 
 /** The same panel where the page has not loaded the banks itself. Silent until there are some. */
 export function LiveBalances({ canEdit, action }: { canEdit: boolean; action?: ReactNode }) {
-  const { data } = useQuery({ ...banksQuery, refetchInterval: 60_000 });
+  // The banks are head office's: a Branch Head is refused them.
+  const { user } = useAuth();
+  const { data } = useQuery({ ...banksQuery, refetchInterval: 60_000, enabled: !user?.branch });
   return data ? <BalancesPanel banks={data} canEdit={canEdit} action={action} /> : null;
 }
 

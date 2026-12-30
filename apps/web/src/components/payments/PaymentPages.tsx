@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { ClientName } from "@/components/common/ClientName";
@@ -160,7 +161,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className={cn("font-mono font-semibold", overdueText(r.overdue))}>
-                    {r.order.order_no}
+                    {r.order.order_no}<BranchTag of={r.order} />
                   </span>
                   <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
                   <PaymentStatusBadge status={r.status} />
@@ -424,7 +425,7 @@ export function PaymentReviewQueue({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className={cn("font-mono font-semibold", overdueText(r.overdue))}>
-                      {r.order.order_no}
+                      {r.order.order_no}<BranchTag of={r.order} />
                     </span>
                     <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
                     <PaymentStatusBadge status={r.status} />
@@ -509,7 +510,7 @@ export function PaymentReviewQueue({
                         overdueText(r.overdue),
                       )}
                     >
-                      {r.order.order_no}
+                      {r.order.order_no}<BranchTag of={r.order} />
                     </div>
                     <CsmTag id={r.order.created_by} name={r.order.creator_name} compact className="block" />
                     <div

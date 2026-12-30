@@ -19,7 +19,7 @@ beforeAll(async () => {
   paster = await makeUser("PASTER");
   pm = await makeUser("OPERATION_MANAGER");
   csm = await makeUser("CSM");
-  area = await prisma.area.create({ data: { name: uniq("Ready area "), locality: "LOCAL" } });
+  area = await prisma.area.create({ data: { name: uniq("Ready area "), base_branch_id: 1 } });
 });
 
 const book = (over: Record<string, unknown>) =>

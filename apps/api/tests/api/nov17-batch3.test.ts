@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let csm: Awaited<ReturnType<typeof makeUser>>;
@@ -29,7 +29,7 @@ afterEach(() => setStandard(null));
 async function freshClient(owned = true) {
   const name = uniq("Rate Client ");
   await addMasters({ clients: [name] });
-  if (owned) await prisma.client.update({ where: { name }, data: { csm_user_id: csm.id } });
+  if (owned) await setCsm({ name }, { csm_user_id: csm.id });
   return name;
 }
 
@@ -375,7 +375,7 @@ describe("rate cards", () => {
   it("a CSM reads another CSM's rates only for an order they may price (2026-12-27)", async () => {
     const owner = await makeUser("CSM");
     const theirs = await freshClient(false);
-    const { id } = await prisma.client.update({ where: { name: theirs }, data: { csm_user_id: owner.id } });
+    const { id } = await setCsm({ name: theirs }, { csm_user_id: owner.id });
     await as(admin).post("/api/rate-cards").send({ client_name: theirs, media: "Flex", rate: 9 });
     const look = async (who: typeof csm, extra = "") =>
       (await as(who).get(`/api/rate-cards/lookup?client=${encodeURIComponent(theirs)}${extra}`)).body.rates.length;
@@ -384,7 +384,7 @@ describe("rate cards", () => {
     expect(await look(csm)).toBe(0);
 
     // The backup CSM sees the card; the list counts its rates.
-    await prisma.client.update({ where: { id }, data: { backup_csm_user_id: csm.id } });
+    await setCsm({ id }, { backup_csm_user_id: csm.id });
     expect(await look(csm)).toBe(1);
     const row = (await as(csm).get("/api/rate-cards/clients")).body.clients.find((c: any) => c.id === id);
     expect(row).toMatchObject({ rates: 1, waiting: 0 });
@@ -392,7 +392,7 @@ describe("rate cards", () => {
     // Moved away: only the order they raised still prices from it, and only for them.
     const order = await as(csm).post("/api/orders").send(orderBody(theirs, 9));
     expect(order.status).toBe(201);
-    await prisma.client.update({ where: { id }, data: { backup_csm_user_id: null } });
+    await setCsm({ id }, { backup_csm_user_id: null });
     expect(await look(csm)).toBe(0);
     expect(await look(csm, `&order_id=${order.body.id}`)).toBe(1);
     expect(await look(await makeUser("CSM"), `&order_id=${order.body.id}`)).toBe(0);

@@ -31,6 +31,7 @@ export interface BulkOrder {
   /** The client's CSM and backup from Master Library; null: open to every CSM. */
   client_csm?: { id: number; name: string } | null;
   client_backup_csm?: { id: number; name: string } | null;
+  client_csms?: { branch_id: number; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null }[];
   /** For a CSM: why this client is not theirs to order for, or null. */
   owner_problem?: string | null;
   /** The sheet's transportation, for an order with a store Out of Base City. */

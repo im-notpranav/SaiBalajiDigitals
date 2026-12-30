@@ -1,3 +1,4 @@
+import { localityOf } from "../utils/base-city";
 import { PRINTABLE } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
 import { expenseLabel } from "../utils/expense-labels";
@@ -6,6 +7,7 @@ import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
 import { payeeName } from "../utils/payment-payees";
 import { shortNames } from "../utils/client-short-names";
+import { withBranchRows } from "../utils/branch-tags";
 import { prisma } from "../utils/prisma";
 import { empCode } from "../utils/emp-code";
 import { fyRangeQuery } from "../utils/fy";
@@ -917,7 +919,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
       where: overlap,
       include: {
         members: { select: { user_id: true, start_date: true, end_date: true } },
-        area: { select: { name: true, locality: true, district: true } },
+        area: { select: { name: true, base_branch_id: true, district: true } },
         vehicle: { select: { reg_no: true, type: true } },
         csmCode: { select: { code: true } },
         csm2Code: { select: { code: true } },
@@ -982,7 +984,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
   };
   for (const j of live) {
     const d = days(j);
-    const loc = j.locality ?? j.area?.locality ?? "UNSET";
+    const loc = j.locality ?? (j.area ? localityOf(j.area, j.branch_id) : null) ?? "UNSET";
     add(locality, loc, () => ({ locality: loc, jobs: 0, days: 0 }), d);
     const areaName = j.area?.name ?? "(no area)";
     add(areas, areaName, () => ({ area: areaName, locality: loc, district: j.area?.district ?? "", jobs: 0, days: 0 }), d);
@@ -1049,7 +1051,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
     if (j.members.length === 0) attention.push({ ...jobRef(j), issue: "Nobody on it", note: "" });
     if (j.status === "ASSIGNED" && j.start_date.getTime() < today.getTime())
       attention.push({ ...jobRef(j), issue: "Not started", note: `Was due ${istDay(j.start_date)}` });
-    if ((j.locality ?? j.area?.locality) == null) attention.push({ ...jobRef(j), issue: "Local or not unset", note: "" });
+    if ((j.locality ?? (j.area ? localityOf(j.area, j.branch_id) : null)) == null) attention.push({ ...jobRef(j), issue: "Local or not unset", note: "" });
   }
 
   const leaveByStatus = new Map<string, { status: string; records: number; days: number }>();
@@ -1438,7 +1440,7 @@ async function mastersReport(r: ReportRange): Promise<Built> {
   const areaRows = areas.map((a) => ({
     id: a.id,
     name: a.name,
-    locality: a.locality,
+    locality: localityOf(a),
     district: a.district,
     active: a.is_active,
     needs_confirmation: a.needs_confirmation,
@@ -1774,6 +1776,9 @@ export const getReport = async (req: Request, res: Response) => {
 /** Excel's own limit, and the characters it refuses in a sheet name. */
 const sheetName = (s: string) => s.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
 
+/** Head office's files say which branch each order is of. */
+const inBranchRows = (req: Request, rows: Record<string, unknown>[]) => (req.user!.branch_id === null ? withBranchRows(rows) : rows);
+
 export const exportReport = async (req: Request, res: Response) => {
   try {
     const built = await run(req, res);
@@ -1787,7 +1792,7 @@ export const exportReport = async (req: Request, res: Response) => {
       );
     for (const s of built.sheets) {
       const plain = serializeDecimals(s.rows) as Record<string, unknown>[];
-      const rows = req.params.tab === "masters" ? plain : plain.map(named);
+      const rows = req.params.tab === "masters" ? plain : await inBranchRows(req, plain.map(named));
       const sheet = rows.length ? xlsx.utils.json_to_sheet(rows) : xlsx.utils.aoa_to_sheet([["Nothing in this range."]]);
       if (rows.length) {
         sheet["!cols"] = Object.keys(rows[0]!).map((k) => ({

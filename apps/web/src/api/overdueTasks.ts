@@ -4,6 +4,7 @@ import { apiFetch } from "./client";
 /** An open order past the overdue limit, and what the Production Manager needs to move it on. */
 export interface OverdueTask {
   id: number;
+  branch_id: number | null;
   order_no: string;
   client_name: string;
   csm: string;

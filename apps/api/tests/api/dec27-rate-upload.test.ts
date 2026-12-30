@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 /**
  * Change list 2026-12-27, rate card upload: a client is picked first, its template lists every line
@@ -23,7 +23,7 @@ beforeAll(async () => {
 async function client(mine = true) {
   const name = uniq("Upload Client ");
   await addMasters({ clients: [name] });
-  if (mine) await prisma.client.update({ where: { name }, data: { csm_user_id: csm.id } });
+  if (mine) await setCsm({ name }, { csm_user_id: csm.id });
   return name;
 }
 const day = (offset: number) => new Date(Date.now() + 330 * 60_000 + offset * 86_400_000).toISOString().slice(0, 10);

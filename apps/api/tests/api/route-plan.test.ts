@@ -23,7 +23,7 @@ let day: string;
 beforeAll(async () => {
   om = await makeUser("OPERATION_MANAGER");
   csm = await makeUser("CSM");
-  area = await prisma.area.create({ data: { name: uniq("Route area "), locality: "LOCAL" } });
+  area = await prisma.area.create({ data: { name: uniq("Route area "), base_branch_id: 1 } });
 });
 
 beforeEach(async () => {
@@ -148,9 +148,9 @@ describe("cancelling a stop", () => {
 describe("nearby open orders", () => {
   it("lists orders in the same area before the same district, and leaves out the first order", async () => {
     const district = uniq("District ");
-    const home = await prisma.area.create({ data: { name: uniq("Home "), locality: "NON_LOCAL", district } });
-    const near = await prisma.area.create({ data: { name: uniq("Near "), locality: "NON_LOCAL", district } });
-    const far = await prisma.area.create({ data: { name: uniq("Far "), locality: "NON_LOCAL", district: uniq("Other district ") } });
+    const home = await prisma.area.create({ data: { name: uniq("Home "), base_branch_id: null, district } });
+    const near = await prisma.area.create({ data: { name: uniq("Near "), base_branch_id: null, district } });
+    const far = await prisma.area.create({ data: { name: uniq("Far "), base_branch_id: null, district: uniq("Other district ") } });
 
     const first = await orderAt(home.name);
     // Created before the same-area order, so a list in creation order would put it first.

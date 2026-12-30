@@ -1,3 +1,4 @@
+import { clientCsms, csmShown } from "../utils/client-owner";
 import { writeBook } from "../utils/title-book";
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
@@ -183,7 +184,7 @@ export const listRateCardClients = async (req: Request, res: Response) => {
         name: true,
         code: true,
         is_house: true,
-        csmUser: { select: { id: true, name: true } },
+        ...clientCsms,
       },
       orderBy: { name: "asc" },
     });
@@ -205,7 +206,7 @@ export const listRateCardClients = async (req: Request, res: Response) => {
         name: c.name,
         code: c.code,
         is_house: c.is_house,
-        csm: c.csmUser,
+        csm: csmShown(c),
         rates: liveOf.get(c.id) ?? 0,
         waiting: waitingOf.get(c.id) ?? 0,
       })),

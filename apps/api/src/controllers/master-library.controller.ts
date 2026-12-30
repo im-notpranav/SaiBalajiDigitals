@@ -9,8 +9,10 @@ import { retireVaryingRates } from "../utils/rate-card-approval";
 import { holdsRole, withRole } from "../utils/roles";
 import { clientsOnHold } from "../utils/order-blocks";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
-import { matchCsm } from "../utils/client-owner";
-import { machinesAsked, machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
+import { baseColumn, withLocality, type Locality } from "../utils/base-city";
+import { csmBranch, defaultBranchId } from "../utils/branches";
+import { clientCsms, matchCsm, openIn, withCsms } from "../utils/client-owner";
+import { machineBranch, machineLabel, machinesAsked, machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
 import { purgedYearList } from "../services/fy-archive";
@@ -60,7 +62,6 @@ import {
  */
 
 type Db = Prisma.TransactionClient;
-type Locality = "LOCAL" | "NON_LOCAL";
 
 class HttpError extends Error {
   constructor(public status: number, message: string, public extra?: Record<string, unknown>) {
@@ -146,12 +147,7 @@ const CLIENT_SELECT = {
   no_bill: true,
   line_po: true,
   csm_name: true,
-  csm_user_id: true,
-  backup_csm_user_id: true,
-  backup_finance: true,
-  backup_conversion: true,
-  csmUser: { select: { id: true, name: true } },
-  backupCsm: { select: { id: true, name: true } },
+  ...clientCsms,
   block_orders: true,
   pending_block_days: true,
   payment_block_days: true,
@@ -159,7 +155,7 @@ const CLIENT_SELECT = {
   created_at: true,
 } as const;
 const MEDIA_SELECT = { id: true, name: true, is_active: true, updated_at: true, created_at: true, ...mediaMachinesSelect, hsn_code: true, standard_rate: true, rate_varies: true, payment_no_limit: true, per_piece: true, is_transport: true } as const;
-const AREA_SELECT = { id: true, name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
+const AREA_SELECT = { id: true, name: true, base_branch_id: true, baseBranch: { select: { name: true, code: true, is_default: true } }, district: true, state: true, needs_confirmation: true, is_active: true, updated_at: true, created_at: true } as const;
 
 /** Client codes run SBDC001, SBDC002, ...: the next free ones after the highest in use. */
 async function nextClientCodes(db: Db, count: number, taken: Iterable<string> = []): Promise<string[]> {
@@ -184,20 +180,56 @@ const CLIENT_EXTRA = ["short_name", "address", "gstin", "contact_person", "conta
 const clientExtras = (d: Record<string, unknown>) =>
   Object.fromEntries(CLIENT_EXTRA.filter((k) => d[k] !== undefined).map((k) => [k, (d[k] as string | null) ?? null]));
 
+type CsmFields = { csm_user_id?: number | null; backup_csm_user_id?: number | null; backup_finance?: boolean; backup_conversion?: boolean };
+type BranchCsm = CsmFields & { branch_id: number };
+
 /**
- * The client's CSM and backup CSM from an entry body (D8). A picked CSM wins and its name is
+ * Saves who looks after a client: the plain fields for `csm_branch` (the default branch when none is
+ * named), and each branch named in branch_csms (owner, 2026-12-29).
+ */
+async function saveCsms(tx: Db, clientId: number, d: CsmFields & { csm_name?: string | null; branch_csms?: BranchCsm[]; csm_branch?: number }) {
+  const main = d.csm_branch ?? (await defaultBranchId(tx));
+  const rows: (BranchCsm & { csm_name?: string | null })[] = [{ ...d, branch_id: main }, ...(d.branch_csms ?? []).filter((r) => r.branch_id !== main)];
+  for (const r of rows) {
+    const key = { client_id_branch_id: { client_id: clientId, branch_id: r.branch_id } };
+    const current = await tx.clientBranchCsm.findUnique({ where: key });
+    const owners = await resolveCsmIds(tx, r, r.branch_id, current ?? undefined);
+    if (owners.csm_name !== undefined && r.branch_id === main) await tx.client.update({ where: { id: clientId }, data: { csm_name: owners.csm_name } });
+    const backup = owners.backup_csm_user_id;
+    const ticks = {
+      backup_finance: backup === null ? false : (r.backup_finance ?? (backup !== undefined ? false : undefined)),
+      backup_conversion: backup === null ? false : (r.backup_conversion ?? (backup !== undefined ? false : undefined)),
+    };
+    const data = { csm_user_id: owners.csm_user_id, backup_csm_user_id: backup, ...ticks };
+    if (Object.values(data).every((v) => v === undefined)) continue;
+    if (current) await tx.clientBranchCsm.update({ where: key, data });
+    else if (data.csm_user_id || data.backup_csm_user_id) await tx.clientBranchCsm.create({ data: { ...data, client_id: clientId, branch_id: r.branch_id } });
+  }
+}
+
+/** The client as it is now, once its CSMs are saved. */
+const readClient = async (tx: Db, id: number) => withCsms(await tx.client.findUniqueOrThrow({ where: { id }, select: CLIENT_SELECT }));
+
+type AreaRow = Prisma.AreaGetPayload<{ select: typeof AREA_SELECT }>;
+/** A location with its branch's name, for head office to see whose Base City it is. */
+const areaEntry = ({ baseBranch, ...a }: AreaRow) => ({ ...withLocality(a), base_branch: baseBranch?.name ?? null, base_code: baseBranch && !baseBranch.is_default ? baseBranch.code : null });
+
+/**
+ * The client's CSM and backup CSM in one branch from an entry body (D8). A picked CSM wins and its name is
  * written to csm_name; a typed csm_name alone (the client sheet) is matched to a CSM user.
  * Fields left out stay as they are.
  */
 async function resolveCsmIds(
   db: Db,
   d: { csm_user_id?: number | null; backup_csm_user_id?: number | null; csm_name?: string | null },
+  branch: number,
   current?: { csm_user_id: number | null; backup_csm_user_id: number | null },
 ) {
   const out: { csm_user_id?: number | null; backup_csm_user_id?: number | null; csm_name?: string | null } = {};
   const activeCsm = async (id: number, what: string) => {
     const u = await db.user.findUnique({ where: { id }, select: { id: true, name: true, role: true, extra_roles: true, is_active: true } });
     if (!u || !holdsRole(u, "CSM") || !u.is_active) throw new HttpError(400, `Pick an active CSM as the ${what}.`);
+    if ((await csmBranch(db, id)) !== branch) throw new HttpError(400, `${u.name} works in another branch, so they cannot be the ${what} here.`);
     return u;
   };
   if (d.csm_user_id !== undefined) {
@@ -208,7 +240,7 @@ async function resolveCsmIds(
       out.csm_name = u.name;
     }
   } else if (d.csm_name !== undefined) {
-    const csms = await db.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true, username: true } });
+    const csms = await csmsOfBranch(db, branch);
     out.csm_user_id = matchCsm(d.csm_name, csms) ?? null;
   }
   if (d.backup_csm_user_id !== undefined) {
@@ -221,14 +253,25 @@ async function resolveCsmIds(
   return out;
 }
 
+/** The active CSMs of a branch; those with none of their own count in the default one. */
+const csmsOfBranch = async (db: Db, branch: number) => {
+  const main = branch === (await defaultBranchId(db));
+  return db.user.findMany({
+    where: { ...withRole("CSM"), is_active: true, AND: [main ? { OR: [{ branch_id: branch }, { branch_id: null }] } : { branch_id: branch }] },
+    select: { id: true, name: true, username: true },
+  });
+};
+
 /**
  * Link clients' CSM names (from the client sheet) to CSM users. "Sai Balaji Digitals", "Others"
- * and blanks leave the client open to every CSM; names matching no one are listed back.
+ * and blanks leave the client open to every CSM; names matching no one are listed back. The sheet has
+ * one CSM column, for the default branch; the others are set in the client's own form.
  */
 async function linkCsmNames(db: Db, where: Prisma.ClientWhereInput) {
+  const branch = await defaultBranchId(db);
   const [clients, csms] = await Promise.all([
-    db.client.findMany({ where: { ...where, csm_name: { not: null } }, select: { id: true, csm_name: true, csm_user_id: true } }),
-    db.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true, username: true } }),
+    db.client.findMany({ where: { ...where, csm_name: { not: null } }, select: { id: true, csm_name: true, branchCsms: { where: { branch_id: branch }, select: { csm_user_id: true } } } }),
+    csmsOfBranch(db, branch),
   ]);
   let linked = 0;
   let open = 0;
@@ -242,7 +285,10 @@ async function linkCsmNames(db: Db, where: Prisma.ClientWhereInput) {
     }
     if (m === null) open++;
     else linked++;
-    if (c.csm_user_id !== m) await db.client.update({ where: { id: c.id }, data: { csm_user_id: m } });
+    if ((c.branchCsms[0]?.csm_user_id ?? null) !== m) {
+      const key = { client_id: c.id, branch_id: branch };
+      await db.clientBranchCsm.upsert({ where: { client_id_branch_id: key }, create: { ...key, csm_user_id: m }, update: { csm_user_id: m } });
+    }
   }
   return { linked, open, unmatched: [...unmatched].map(([name, count]) => ({ name, clients: count })).sort((a, b) => b.clients - a.clients) };
 }
@@ -250,7 +296,7 @@ async function linkCsmNames(db: Db, where: Prisma.ClientWhereInput) {
 /** POST /api/master-library/clients/link-csms — link every client still without a CSM by its CSM name. */
 export const linkClientCsms = async (req: Request, res: Response) => {
   try {
-    const result = await withAudit(req.user!.id, (tx) => linkCsmNames(tx, { csm_user_id: null }));
+    const result = await withAudit(req.user!.id, (tx) => linkCsmNames(tx, openIn(null)));
     return res.status(200).json(result);
   } catch (err) {
     return fail(res, err);
@@ -271,15 +317,12 @@ interface Entry extends ExistingEntry {
 async function loadEntries(db: Db, kind: MasterKind, ids?: number[]): Promise<Entry[]> {
   const where = ids ? { id: { in: ids } } : {};
   if (kind === "CLIENT") {
-    return db.client.findMany({ where, select: CLIENT_SELECT });
+    return (await db.client.findMany({ where, select: CLIENT_SELECT })).map(withCsms);
   }
   if (kind === "MEDIA") {
     return (await db.media.findMany({ where, select: MEDIA_SELECT })).map(withDefaultMachines);
   }
-  return db.area.findMany({
-    where,
-    select: AREA_SELECT,
-  });
+  return (await db.area.findMany({ where, select: AREA_SELECT })).map(areaEntry);
 }
 
 /** Where each kind's name is written on orders. Fixed identifiers, never user input. */
@@ -318,6 +361,7 @@ function snapshot(e: Entry): Prisma.InputJsonObject {
   const out: Record<string, string | boolean | null> = { name: e.name, is_active: e.is_active };
   if (e.code !== undefined) out.code = e.code;
   if (e.locality !== undefined) out.locality = e.locality;
+  if ("base_branch" in e) out.base_branch = e.base_branch as string | null;
   if (e.district !== undefined) out.district = e.district;
   if (e.needs_confirmation !== undefined) out.needs_confirmation = e.needs_confirmation;
   if ("no_bill" in e) {
@@ -341,14 +385,14 @@ const CLIENT_NEEDS = ["short_name", "address", "gstin", "contact_person", "conta
 
 function present(e: Entry, uses: Uses) {
   if ("csm_user_id" in e) {
-    const c = e as unknown as Record<string, unknown> & { csm_user_id: number | null; is_house: boolean };
+    const c = e as unknown as Record<string, unknown> & { branch_csms: { csm_user_id: number | null }[]; is_house: boolean };
     return {
       ...e,
       usage: total(uses),
       uses,
       details_missing: (c.is_cash ? (["address", "contact_number"] as const) : CLIENT_NEEDS).filter((k) => !(c.no_bill && k === "gstin") && !String(c[k] ?? "").trim()),
       // No CSM and not a Sai Balaji Digitals company: the admin should assign one.
-      needs_csm: !c.csm_user_id && !c.is_house,
+      needs_csm: !c.branch_csms.some((r) => r.csm_user_id) && !c.is_house,
     };
   }
   if ("standard_rate" in e) {
@@ -454,6 +498,8 @@ type EntryInput = {
   name?: string;
   code?: string | null;
   locality?: Locality;
+  /** Whose Base City it is; left out, the default branch's. */
+  base_branch_id?: number | null;
   district?: string | null;
   state?: string | null;
   is_active?: boolean;
@@ -470,6 +516,9 @@ type EntryInput = {
   credit_days?: number;
   csm_user_id?: number | null;
   backup_csm_user_id?: number | null;
+  branch_csms?: BranchCsm[];
+  /** The branch the plain CSM fields are for. */
+  csm_branch?: number;
   is_house?: boolean;
   is_cash?: boolean;
   no_bill?: boolean;
@@ -508,34 +557,32 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
   if (kind === "CLIENT") {
     // A cash customer gets no SBDC number (owner, 2026-12-29).
     const code = d.is_cash ? null : d.code || (await nextClientCodes(tx, 1))[0]!;
-    const owners = await resolveCsmIds(tx, d);
-    return tx.client.create({
+    const { id } = await tx.client.create({
       data: {
         name: d.name,
         code,
         is_active,
         ...clientExtras(d),
         ...(d.no_bill ? { gstin: null } : {}),
-        ...owners,
         ...(d.credit_days !== undefined ? { credit_days: d.credit_days } : {}),
         ...(d.is_house !== undefined ? { is_house: d.is_house } : {}),
-        backup_finance: !!owners.backup_csm_user_id && !!d.backup_finance,
-        backup_conversion: !!owners.backup_csm_user_id && !!d.backup_conversion,
         ...(d.is_cash !== undefined ? { is_cash: d.is_cash } : {}),
         no_bill: !d.is_cash && !!d.no_bill,
         ...(d.line_po !== undefined ? { line_po: d.line_po } : {}),
       },
-      select: CLIENT_SELECT,
+      select: { id: true },
     });
+    await saveCsms(tx, id, d);
+    return readClient(tx, id);
   }
   if (kind === "MEDIA") {
     const { id } = await tx.media.create({ data: { name: d.name, is_active, ...mediaColumns(d) }, select: { id: true } });
     return mediaWithMachines(tx, id, d);
   }
-  return tx.area.create({
+  const made = await tx.area.create({
     data: {
       name: d.name,
-      locality: d.locality ?? "LOCAL",
+      ...(await baseColumn(tx, { locality: d.locality ?? "LOCAL", base_branch_id: d.base_branch_id })),
       district: d.district ?? null,
       state: d.state ?? null,
       // No locality given (a request approved without one): keep the placeholder flagged.
@@ -544,6 +591,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
     },
     select: AREA_SELECT,
   });
+  return areaEntry(made);
 }
 
 /** Every walk-in is an order on the one shared client (owner, 2026-12-29). */
@@ -635,15 +683,13 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
           if (problem) throw new HttpError(400, problem);
         }
         if (d.code !== undefined && d.code !== current.code) await assertCodeFree(tx, d.code, id);
-        const owners = await resolveCsmIds(tx, d, current as unknown as { csm_user_id: number | null; backup_csm_user_id: number | null });
-        updated = await tx.client.update({
+        await tx.client.update({
           where: { id },
           data: {
             name: d.name,
             code: d.code,
             is_active: d.is_active,
             ...clientExtras(d),
-            ...owners,
             block_orders: d.block_orders,
             pending_block_days: d.pending_block_days,
             payment_block_days: d.payment_block_days,
@@ -652,21 +698,20 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
             is_cash: d.is_cash,
             no_bill: noBill,
             line_po: d.line_po,
-            backup_finance: d.backup_csm_user_id === null ? false : d.backup_finance ?? (d.backup_csm_user_id !== undefined ? false : undefined),
-            backup_conversion: d.backup_csm_user_id === null ? false : d.backup_conversion ?? (d.backup_csm_user_id !== undefined ? false : undefined),
           },
-          select: CLIENT_SELECT,
         });
+        await saveCsms(tx, id, d);
+        updated = await readClient(tx, id);
       } else if (kind === "MEDIA") {
         await tx.media.update({ where: { id }, data: { name: d.name, is_active: d.is_active, ...mediaColumns(d) } });
         updated = await mediaWithMachines(tx, id, d, current.default_machine_id);
         if (d.rate_varies) await retireVaryingRates(tx, [id], user.id);
       } else {
-        updated = await tx.area.update({
+        const saved = await tx.area.update({
           where: { id },
           data: {
             name: d.name,
-            locality: d.locality,
+            ...(await baseColumn(tx, d, current as unknown as { base_branch_id: number | null })),
             district: d.district,
             state: d.state,
             is_active: d.is_active,
@@ -674,6 +719,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
           },
           select: AREA_SELECT,
         });
+        updated = areaEntry(saved);
       }
 
       const moved = renamed ? await rewriteNames(tx, kind, [lowerKey(current.name)], updated.name) : 0;
@@ -961,6 +1007,13 @@ export const mergeEntries = async (req: Request, res: Response) => {
         await tx.user.updateMany(theirs);
         await tx.clientAccessRequest.updateMany(theirs);
         await tx.clientTicket.updateMany(theirs);
+        // A branch where only a merged spelling has a CSM keeps that CSM.
+        const has = new Set((await tx.clientBranchCsm.findMany({ where: { client_id: keep.id } })).map((r) => r.branch_id));
+        for (const r of await tx.clientBranchCsm.findMany({ where: { client_id: { in: mergeIds } }, orderBy: { id: "asc" } })) {
+          if (has.has(r.branch_id)) continue;
+          has.add(r.branch_id);
+          await tx.clientBranchCsm.update({ where: { id: r.id }, data: { client_id: keep.id } });
+        }
         await tx.client.deleteMany({ where: { id: { in: mergeIds } } });
         // A code on a merged spelling is not lost when the kept one has none.
         const code = keep.code || (keep as unknown as { is_cash: boolean }).is_cash ? null : gone.find((g) => g.code)?.code;
@@ -975,8 +1028,8 @@ export const mergeEntries = async (req: Request, res: Response) => {
         // Keeping a spelling still marked for review: take a reviewed one's locality.
         const reviewed = gone.find((g) => !g.needs_confirmation);
         const district = keep.district || gone.find((g) => g.district)?.district || null;
-        const data: Prisma.AreaUpdateInput = {};
-        if (keep.needs_confirmation && reviewed) Object.assign(data, { locality: reviewed.locality, needs_confirmation: false });
+        const data: Prisma.AreaUncheckedUpdateInput = {};
+        if (keep.needs_confirmation && reviewed) Object.assign(data, { base_branch_id: (reviewed as unknown as AreaRow).base_branch_id, needs_confirmation: false });
         if (district !== (keep.district ?? null)) data.district = district;
         if (Object.keys(data).length) await tx.area.update({ where: { id: keep.id }, data });
       }
@@ -1026,13 +1079,13 @@ export const masterExport = async (req: Request, res: Response) => {
         where: { is_cash: false },
         select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
-      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, per_piece: true, defaultMachine: { select: { name: true } }, machines: { select: { machine: { select: { name: true } } }, orderBy: { machine_id: "asc" } } } }),
-      prisma.area.findMany({ select: { name: true, locality: true, district: true, state: true, needs_confirmation: true, is_active: true } }),
+      prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, per_piece: true, defaultMachine: { select: { name: true, ...machineBranch } }, machines: { select: { machine: { select: { name: true, ...machineBranch } } }, orderBy: { machine_id: "asc" } } } }),
+      prisma.area.findMany({ select: AREA_SELECT }),
     ]);
     const buffer = buildMasterWorkbook({
       clients: clients.sort(byName),
-      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine?.name, ...m.machines.map((x) => x.machine.name)])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null || !req.user!.is_super_admin ? null : Number(m.standard_rate), rate_varies: m.rate_varies, per_piece: m.per_piece })).sort(byName),
-      locations: locations.sort(byName),
+      media: media.map((m) => ({ name: m.name, is_active: m.is_active, machine: [...new Set([m.defaultMachine && machineLabel(m.defaultMachine), ...m.machines.map((x) => machineLabel(x.machine))])].filter(Boolean).join(", ") || null, hsn_code: m.hsn_code, standard_rate: m.standard_rate == null || !req.user!.is_super_admin ? null : Number(m.standard_rate), rate_varies: m.rate_varies, per_piece: m.per_piece })).sort(byName),
+      locations: locations.map(areaEntry).sort(byName),
     });
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     res.setHeader("Content-Disposition", `attachment; filename=Master_Library_${day}.xlsx`);
@@ -1055,10 +1108,12 @@ async function planImport(db: Db, file: Buffer) {
   const { sheets, fileError } = parseMasterWorkbook(file);
   if (fileError) throw new HttpError(400, fileError);
   const plans: Partial<Record<MasterKind, SheetPlan>> = {};
-  const machines = new Map((await db.machine.findMany({ select: { id: true, name: true } })).map((m) => [m.name.toLowerCase(), m]));
+  // Another branch's machine is written with its code, "Epson (VJA)", as the download writes it.
+  const machines = new Map((await db.machine.findMany({ select: { id: true, name: true, ...machineBranch } })).map((m) => [machineLabel(m).toLowerCase(), { id: m.id, name: machineLabel(m) }]));
+  const branches = await db.branch.findMany({ select: { id: true, code: true, is_default: true } });
   for (const kind of MASTER_KINDS) {
     const sheet = sheets[kind];
-    if (sheet.found && !sheet.problem) plans[kind] = planSheet(kind, sheet, await loadEntries(db, kind), { machines });
+    if (sheet.found && !sheet.problem) plans[kind] = planSheet(kind, sheet, await loadEntries(db, kind), { machines, branches });
   }
   return { sheets, plans };
 }
@@ -1137,10 +1192,11 @@ export const applyMasterImport = async (req: Request, res: Response) => {
           for (const a of several) await setMediaMachines(tx, idOfName.get(a.name)!, a.default_machine_ids!);
         }
         else {
+          const main = await defaultBranchId(tx);
           await tx.area.createMany({
             data: adds.map((a) => ({
               name: a.name,
-              locality: a.locality ?? "LOCAL",
+              base_branch_id: a.locality === "NON_LOCAL" ? null : (a.base_branch_id ?? main),
               district: a.district ?? null,
               state: a.state ?? null,
               needs_confirmation: a.needs_confirmation ?? true,
@@ -1155,7 +1211,10 @@ export const applyMasterImport = async (req: Request, res: Response) => {
             await tx.media.update({ where: { id: u.id }, data: { is_active: u.data.is_active, ...mediaColumns(u.data) } });
             if (u.data.default_machine_ids) await setMediaMachines(tx, u.id, u.data.default_machine_ids);
           }
-          else await tx.area.update({ where: { id: u.id }, data: u.data });
+          else {
+            const { locality, base_branch_id, ...rest } = u.data;
+            await tx.area.update({ where: { id: u.id }, data: { ...rest, ...(await baseColumn(tx, { locality, base_branch_id })) } });
+          }
         }
         if (kind === "MEDIA") await retireVaryingRates(tx, p.updates.filter((u) => u.data.rate_varies).map((u) => u.id), user.id);
         // Client sheet: link each client's CSM name to a CSM user (D8).
@@ -1200,7 +1259,7 @@ function cashName(listed: { name: string }[], name: string, d: { address?: strin
 const detailsOf = (r: { details: Prisma.JsonValue }) => (r.details ?? {}) as { address?: string; contact_number?: string; is_cash?: boolean };
 
 async function newCashCustomer(tx: Db, user: { id: number; username: string }, c: { name: string; area: string; phone: string; csm_id?: number }, more: Prisma.InputJsonObject = {}) {
-  const entry = await createEntry(tx, "CLIENT", { name: c.name, is_cash: true, address: c.area, contact_number: c.phone, ...(c.csm_id ? { csm_user_id: c.csm_id } : {}) });
+  const entry = await createEntry(tx, "CLIENT", { name: c.name, is_cash: true, address: c.area, contact_number: c.phone, ...(c.csm_id ? { csm_user_id: c.csm_id, csm_branch: await csmBranch(tx, c.csm_id) } : {}) });
   await audit(tx, user, "CLIENT", entry.id, "INSERT", null, { ...snapshot(entry), via: "cash customer", ...more });
   return entry;
 }
@@ -1412,6 +1471,9 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           no_bill: pick("no_bill") === true,
           ...(asker ? { csm_user_id: asker } : {}),
           locality: pick("locality") as Locality | undefined,
+          // What a branch's CSM asks for is about that branch: its Base City, and its CSM for the client.
+          base_branch_id: d.base_branch_id ?? (request.requested_by ? await csmBranch(tx, request.requested_by) : undefined),
+          csm_branch: request.requested_by ? await csmBranch(tx, request.requested_by) : undefined,
           district: pick("district") as string | null | undefined,
           state: pick("state") as string | null | undefined,
           // Requests sent before a line item could have several machines carry one id.
@@ -1482,7 +1544,7 @@ async function takeDetails(
   tx: Db,
   user: { id: number; username: string },
   client: Entry,
-  request: { id: number; name: string; details: Prisma.JsonValue },
+  request: { id: number; name: string; details: Prisma.JsonValue; requested_by: number | null },
   d: z.infer<typeof approveRequestSchema>,
 ): Promise<Entry> {
   const take = new Set(d.take ?? []);
@@ -1497,11 +1559,12 @@ async function takeDetails(
     if (v == null || v === "") continue;
     data[k] = v;
   }
-  if (typeof data.csm_name === "string") Object.assign(data, await resolveCsmIds(tx, { csm_name: data.csm_name }));
+  if (typeof data.csm_name === "string") await saveCsms(tx, client.id, { csm_name: data.csm_name, csm_branch: request.requested_by ? await csmBranch(tx, request.requested_by) : undefined });
   const name = take.has("name") ? properName(d.name ?? request.name) : client.name;
   const renamed = name !== client.name;
   if (renamed) assertNameFree(await loadEntries(tx, "CLIENT"), name, client.id);
-  const updated = await tx.client.update({ where: { id: client.id }, data: { ...data, name, is_active: true }, select: CLIENT_SELECT });
+  await tx.client.update({ where: { id: client.id }, data: { ...data, name, is_active: true } });
+  const updated = await readClient(tx, client.id);
   const moved = renamed ? await rewriteNames(tx, "CLIENT", [lowerKey(client.name)], name) : 0;
   await audit(tx, user, "CLIENT", client.id, renamed ? "RENAME" : "UPDATE", snapshot(client), {
     ...snapshot(updated),
@@ -1515,16 +1578,12 @@ async function takeDetails(
 
 async function restore(tx: Db, kind: MasterKind, id: number): Promise<Entry> {
   if (kind === "CLIENT") {
-    return tx.client.update({ where: { id }, data: { is_active: true }, select: CLIENT_SELECT });
+    return withCsms(await tx.client.update({ where: { id }, data: { is_active: true }, select: CLIENT_SELECT }));
   }
   if (kind === "MEDIA") {
     return withDefaultMachines(await tx.media.update({ where: { id }, data: { is_active: true }, select: MEDIA_SELECT }));
   }
-  return tx.area.update({
-    where: { id },
-    data: { is_active: true },
-    select: AREA_SELECT,
-  });
+  return areaEntry(await tx.area.update({ where: { id }, data: { is_active: true }, select: AREA_SELECT }));
 }
 
 /** POST /api/master-library/requests/:id/reject {reason} */
@@ -1566,6 +1625,7 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
 const confirmLocationsSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1).max(500),
   locality: z.enum(["LOCAL", "NON_LOCAL"]),
+  base_branch_id: z.number().int().positive().nullable().optional(),
   district: z.string().trim().max(80).optional().nullable(),
   state: z.string().trim().max(80).optional().nullable(),
 });
@@ -1579,7 +1639,7 @@ const confirmLocationsSchema = z.object({
 export const confirmLocations = async (req: Request, res: Response) => {
   const parsed = confirmLocationsSchema.safeParse(req.body ?? {});
   if (!parsed.success) return badInput(res, parsed.error);
-  const { ids, locality, district, state } = parsed.data;
+  const { ids, locality, base_branch_id, district, state } = parsed.data;
   try {
     const user = req.user!;
     const done = await prisma.$transaction(async (tx) => {
@@ -1588,9 +1648,9 @@ export const confirmLocations = async (req: Request, res: Response) => {
       const bare = rows.find((a) => !(district || a.district) || !(state || a.state));
       if (bare) throw new HttpError(400, `Enter the district and state for ${bare.name}.`);
       for (const a of rows) {
-        const data = { locality, needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
+        const data = { ...(await baseColumn(tx, { locality, base_branch_id }, a)), needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
         await tx.area.update({ where: { id: a.id }, data });
-        await audit(tx, user, "LOCATION", a.id, "UPDATE", { locality: a.locality, district: a.district, state: a.state, needs_confirmation: true }, data);
+        await audit(tx, user, "LOCATION", a.id, "UPDATE", { base_branch_id: a.base_branch_id, district: a.district, state: a.state, needs_confirmation: true }, data);
       }
       return rows.length;
     });

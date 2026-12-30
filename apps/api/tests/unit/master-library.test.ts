@@ -222,6 +222,17 @@ describe("planSheet", () => {
     expect(plan.errors[1]!.message).toBe('Code SP is already used by "Spar".');
   });
 
+  it("reads another branch's Base City by its code, and refuses a code that is no branch's", () => {
+    const branches = [{ id: 1, code: "HYD", is_default: true }, { id: 2, code: "VJA", is_default: false }];
+    const rows = [["Name", "Base City / Out of Base City"], ["Ameerpet", "Base City"], ["Benz Circle", "Base City (VJA)"], ["Nowhere", "Base City (XYZ)"], ["Warangal", "Out of Base City"]];
+    const sheet = { ...parseMasterSheet("LOCATION", rows.slice()), errors: [] } as never;
+    const areas: ExistingEntry[] = [{ id: 9, name: "Ameerpet", locality: "LOCAL", base_branch_id: 2, base_code: "VJA", district: null, needs_confirmation: false, is_active: true }];
+    const plan = planSheet("LOCATION", sheet, areas, { branches });
+    expect(plan.adds.map((a) => [a.name, a.data.base_branch_id])).toEqual([["Benz Circle", 2], ["Warangal", null]]);
+    expect(plan.updates).toMatchObject([{ id: 9, data: { locality: "LOCAL", base_branch_id: 1 }, detail: "Base City (VJA) → Base City" }]);
+    expect(plan.errors.map((e) => e.message)).toEqual(["There is no branch with the code XYZ."]);
+  });
+
   it("marks a new location without a locality for review, and confirms one when it is given", () => {
     const areas: ExistingEntry[] = [{ id: 9, name: "Kompally", locality: "LOCAL", district: null, needs_confirmation: true, is_active: true }];
     const sheet = parseMasterSheet("LOCATION", [

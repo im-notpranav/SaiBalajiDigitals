@@ -30,10 +30,33 @@ export async function addMasters(names: { clients?: string[]; media?: string[]; 
   await prisma.client.createMany({ data: (names.clients ?? []).map((name) => ({ name })), skipDuplicates: true });
   await prisma.media.createMany({ data: (names.media ?? []).map((name) => ({ name })), skipDuplicates: true });
   await prisma.area.createMany({
-    data: (names.locations ?? []).map((name) => ({ name, locality: "LOCAL" as const })),
+    data: (names.locations ?? []).map((name) => ({ name, base_branch_id: 1 })),
     skipDuplicates: true,
   });
 }
+
+type Csms = { csm_user_id?: number | null; backup_csm_user_id?: number | null; backup_finance?: boolean; backup_conversion?: boolean };
+const split = ({ csm_user_id, backup_csm_user_id, backup_finance, backup_conversion, ...rest }: any) => ({
+  rest,
+  csms: Object.fromEntries(Object.entries({ csm_user_id, backup_csm_user_id, backup_finance, backup_conversion }).filter(([, v]) => v !== undefined)) as Csms,
+});
+/** A client's columns with its CSM and backup in a branch (Hyderabad), ready for prisma.client.create. */
+export const clientData = (d: Record<string, unknown>, branch_id = 1): any => {
+  const { rest, csms } = split(d);
+  return { ...rest, ...(csms.csm_user_id || csms.backup_csm_user_id ? { branchCsms: { create: { branch_id, ...csms } } } : {}) };
+};
+/** Sets who looks after a client in a branch (Hyderabad), and returns the client. */
+export async function setCsm(where: { id: number } | { name: string }, d: Csms, branch_id = 1) {
+  const client = await prisma.client.findUniqueOrThrow({ where });
+  const key = { client_id: client.id, branch_id };
+  await prisma.clientBranchCsm.upsert({ where: { client_id_branch_id: key }, create: { ...key, ...d }, update: d });
+  return client;
+}
+/** Who looks after a client in a branch (Hyderabad). */
+export const csmsIn = async (where: { id: number } | { name: string }, branch_id = 1) => {
+  const r = await prisma.clientBranchCsm.findFirst({ where: { client: where, branch_id } });
+  return { csm_user_id: r?.csm_user_id ?? null, backup_csm_user_id: r?.backup_csm_user_id ?? null };
+};
 
 type U = { id: number; username: string; name: string; role: Role | string };
 

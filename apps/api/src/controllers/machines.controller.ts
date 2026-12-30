@@ -22,7 +22,7 @@ import { PRINTABLE, isPrintable, isUrgent } from "../utils/redo";
 import { machineIdsOf } from "../services/operator-work";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { announceInstalled } from "./orders.controller";
-import { machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
+import { machineBranch, machineLabel, machinesExist, machinesInBranch, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 
 /**
  * Machines and the operators' queue. Each line item has default machines, one or several; a
@@ -39,7 +39,11 @@ const machineSchema = z.object({
   name: z.string().trim().min(1, "Give the machine a name.").max(60),
   is_active: z.boolean().optional(),
   sort_order: z.number().int().min(0).max(999).optional(),
+  /** Work on it is given to others, so production never sees its lines. */
+  no_production: z.boolean().optional(),
 });
+/** A machine is put in its branch when it is added, and stays there. */
+const newMachineSchema = machineSchema.extend({ branch_id: z.number().int().positive().optional() });
 const machineIdSchema = z.object({ machine_id: z.number().int().positive().nullable() });
 /** An operator's machines, any number. A single machine_id is what older pages send. */
 const operatorMachinesSchema = z.union([
@@ -76,12 +80,13 @@ export const listMachines = async (_req: Request, res: Response) => {
   try {
     const machines = await prisma.machine.findMany({
       orderBy: [{ sort_order: "asc" }, { name: "asc" }],
-      include: { _count: { select: { workedBy: { where: { user: { is_active: true, deleted_at: null, ...withRole("PRODUCTION") } } }, media: true } } },
+      include: { ...machineBranch, _count: { select: { workedBy: { where: { user: { is_active: true, deleted_at: null, ...withRole("PRODUCTION") } } }, media: true } } },
     });
     return res.json({
       machines: machines.map((m) => ({
         id: m.id,
-        name: m.name,
+        name: machineLabel(m),
+        branch_id: m.branch_id,
         is_active: m.is_active,
         sort_order: m.sort_order,
         no_production: m.no_production,
@@ -94,16 +99,18 @@ export const listMachines = async (_req: Request, res: Response) => {
   }
 };
 
-/** POST /api/machines — super admin. */
+/** POST /api/machines — super admin. In a branch not open yet too, so it can be made ready first. */
 export const createMachine = async (req: Request, res: Response) => {
   try {
-    const parsed = machineSchema.safeParse(req.body);
+    const parsed = newMachineSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
-    const clash = await prisma.machine.findFirst({ where: { name: { equals: parsed.data.name, mode: "insensitive" } } });
-    if (clash) return res.status(409).json({ message: `${clash.name} is already a machine.` });
+    const branch = await prisma.branch.findFirst({ where: parsed.data.branch_id ? { id: parsed.data.branch_id } : { is_default: true } });
+    if (!branch) return res.status(400).json({ message: "Pick a branch." });
+    const clash = await prisma.machine.findFirst({ where: { branch_id: branch.id, name: { equals: parsed.data.name, mode: "insensitive" } } });
+    if (clash) return res.status(409).json({ message: `${clash.name} is already a machine in ${branch.name}.` });
     const max = await prisma.machine.aggregate({ _max: { sort_order: true } });
     const machine = await prisma.machine.create({
-      data: { name: parsed.data.name, sort_order: parsed.data.sort_order ?? (max._max.sort_order ?? 0) + 1 },
+      data: { name: parsed.data.name, sort_order: parsed.data.sort_order ?? (max._max.sort_order ?? 0) + 1, no_production: parsed.data.no_production, branch_id: branch.id },
     });
     return res.status(201).json({ machine });
   } catch (err) {
@@ -117,9 +124,10 @@ export const updateMachine = async (req: Request, res: Response) => {
     const id = Number(req.params.id);
     const parsed = machineSchema.partial().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input" });
-    if (!(await prisma.machine.findUnique({ where: { id } }))) return res.status(404).json({ message: "Machine not found." });
+    const current = await prisma.machine.findUnique({ where: { id } });
+    if (!current) return res.status(404).json({ message: "Machine not found." });
     if (parsed.data.name) {
-      const clash = await prisma.machine.findFirst({ where: { id: { not: id }, name: { equals: parsed.data.name, mode: "insensitive" } } });
+      const clash = await prisma.machine.findFirst({ where: { id: { not: id }, branch_id: current.branch_id, name: { equals: parsed.data.name, mode: "insensitive" } } });
       if (clash) return res.status(409).json({ message: `${clash.name} is already a machine.` });
     }
     const machine = await prisma.machine.update({ where: { id }, data: parsed.data });
@@ -133,15 +141,18 @@ export const updateMachine = async (req: Request, res: Response) => {
 export const machineSetup = async (_req: Request, res: Response) => {
   try {
     const [machines, media, operators] = await Promise.all([
-      prisma.machine.findMany({ orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
+      prisma.machine.findMany({ orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: machineBranch }),
       prisma.media.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, is_active: true, ...mediaMachinesSelect } }),
       prisma.user.findMany({
         where: { ...withRole("PRODUCTION"), deleted_at: null },
         orderBy: { name: "asc" },
-        select: { id: true, name: true, username: true, is_active: true, machines: { select: { machine_id: true } } },
+        select: { id: true, name: true, username: true, is_active: true, branch_id: true, machines: { select: { machine_id: true } } },
       }),
     ]);
-    return res.json({ machines, media: media.map(withDefaultMachines), operators: operators.map(withMachineIds) });
+    // A branch's own page counts a line item made only elsewhere as having no machine.
+    const known = new Set(machines.map((m) => m.id));
+    const items = media.map(withDefaultMachines).map((m) => ({ ...m, default_machine_ids: m.default_machine_ids.filter((x) => known.has(x)) }));
+    return res.json({ machines: machines.map((m) => ({ ...m, name: machineLabel(m) })), media: items, operators: operators.map(withMachineIds) });
   } catch (err) {
     return fail(res, err, "machineSetup");
   }
@@ -175,9 +186,11 @@ export const setOperatorMachine = async (req: Request, res: Response) => {
     const ids = [...new Set(parsed.data.machine_ids)];
     const op = await prisma.user.findUnique({ where: { id } });
     if (!op || !holdsRole(op, "PRODUCTION")) return res.status(404).json({ message: "Operator not found." });
-    if ((await prisma.machine.count({ where: { id: { in: ids } } })) !== ids.length) {
-      return res.status(400).json({ message: "Machine not found." });
-    }
+    if (!(await machinesExist(prisma, ids))) return res.status(400).json({ message: "Machine not found." });
+    const had = await prisma.operatorMachine.findMany({ where: { user_id: id }, select: { machine_id: true } });
+    const added = ids.filter((x) => !had.some((h) => h.machine_id === x));
+    if (await prisma.machine.count({ where: { id: { in: added }, branch_id: { not: op.branch_id } } }))
+      return res.status(400).json({ message: "Pick machines of the operator's own branch." });
     await prisma.$transaction([
       prisma.operatorMachine.deleteMany({ where: { user_id: id } }),
       prisma.operatorMachine.createMany({ data: ids.map((machine_id) => ({ user_id: id, machine_id })) }),
@@ -214,7 +227,7 @@ const lineSelect = {
   production_completed: true,
   installed_at: true,
   orderStore: { select: { s_no: true, store_name: true, location: true, no_printing: true } },
-  order: { select: { id: true, order_no: true, status: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
+  order: { select: { id: true, order_no: true, branch_id: true, status: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
   assignments: { select: { user_id: true, completed: true, assigned_at: true, user: { select: { id: true, name: true } } } },
   /** Every machine when the line needs more than one; empty for one machine. */
   parts: { select: partSelect, orderBy: { machine_id: "asc" } },
@@ -467,11 +480,11 @@ export const changeLineMachine = async (req: Request, res: Response) => {
     const parsed = lineMachinesSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Pick a machine." });
     const machineIds = [...new Set(parsed.data.machine_ids)];
-    const line = await prisma.orderItem.findUnique({ where: { id }, include: { ...lineMachinesInclude, order: { select: { id: true, order_no: true, client_name: true, status: true } } } });
+    const line = await prisma.orderItem.findUnique({ where: { id }, include: { ...lineMachinesInclude, order: { select: { id: true, order_no: true, client_name: true, status: true, branch_id: true } } } });
     if (!line) return res.status(404).json({ message: "Line not found." });
     if (line.production_completed || line.installed_at) return res.status(400).json({ message: "This line is already made." });
-    if ((await prisma.machine.count({ where: { id: { in: machineIds }, is_active: true } })) !== machineIds.length) {
-      return res.status(400).json({ message: "Pick an active machine." });
+    if (!(await machinesInBranch(prisma, machineIds, line.order.branch_id))) {
+      return res.status(400).json({ message: "Pick an active machine of the order's branch." });
     }
     const user = req.user!;
     const waitingBefore = await waitingLines(line.order_id);
@@ -499,7 +512,7 @@ export const changeLineMachine = async (req: Request, res: Response) => {
 export const machineBoard = async (_req: Request, res: Response) => {
   try {
     const [machines, operators, lines] = await Promise.all([
-      prisma.machine.findMany({ where: { is_active: true, no_production: false }, orderBy: [{ sort_order: "asc" }, { name: "asc" }] }),
+      prisma.machine.findMany({ where: { is_active: true, no_production: false }, orderBy: [{ sort_order: "asc" }, { name: "asc" }], include: machineBranch }),
       prisma.user.findMany({
         where: { ...withRole("PRODUCTION"), is_active: true, deleted_at: null },
         orderBy: { name: "asc" },
@@ -515,7 +528,7 @@ export const machineBoard = async (_req: Request, res: Response) => {
     const completedToday = await prisma.orderItem.count({
       where: { production_completed: true, production_completed_at: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
     });
-    return res.json({ machines, operators: operators.map(withMachineIds), lines: serializeDecimals(lines.sort(urgentThenOldest)), completed_today: completedToday });
+    return res.json({ machines: machines.map((m) => ({ ...m, name: machineLabel(m) })), operators: operators.map(withMachineIds), lines: serializeDecimals(lines.sort(urgentThenOldest)), completed_today: completedToday });
   } catch (err) {
     return fail(res, err, "machineBoard");
   }

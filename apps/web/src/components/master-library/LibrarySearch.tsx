@@ -5,7 +5,7 @@ import { TableSearch } from "@/components/common/TableTools";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { LOCALITY_LABELS, type MasterEntry, type MasterKind } from "@/api/masterLibrary";
+import { localityText, type MasterEntry, type MasterKind } from "@/api/masterLibrary";
 import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { entriesQuery } from "./MasterListTab";
@@ -23,10 +23,10 @@ const MAX = 50;
 function facts(kind: MasterKind, e: MasterEntry): string {
   const parts =
     kind === "CLIENT"
-      ? [e.code, e.short_name, e.csmUser ? `CSM ${e.csmUser.name}` : e.is_house ? "House client" : "No CSM", e.gstin]
+      ? [e.code, e.short_name, e.csm_shown ? `CSM ${e.csm_shown}` : e.is_house ? "House client" : "No CSM", e.gstin]
       : kind === "MEDIA"
         ? [e.rate_varies ? "Rate varies by job" : e.standard_rate != null && `Minimum rate ${inr(e.standard_rate)}`, e.hsn_code && `HSN ${e.hsn_code}`]
-        : [e.locality && LOCALITY_LABELS[e.locality], e.district, e.state];
+        : [localityText(e), e.district, e.state];
   return [...parts, usageText(kind, e)].filter(Boolean).join(" · ");
 }
 

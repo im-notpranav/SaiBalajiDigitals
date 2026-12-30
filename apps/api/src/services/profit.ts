@@ -5,6 +5,7 @@ import { OPEN_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable } from "../utils/order-totals";
 import { redoUnbilled, isPrintable } from "../utils/redo";
 import { payeeName } from "../utils/payment-payees";
+import { currentBranch } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 import { istDay, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
 import { add, baseRow, closedOrders, day, FREE_LABEL, inr, NORMAL, noteOf, orderWhere, REGISTER_INCLUDE, summary, table, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
@@ -24,6 +25,9 @@ import type { Cell } from "./styled-xlsx";
  *
  * The company's profit also takes off the general expenses, the vehicles' fuel and the monthly costs.
  */
+
+/** Where a cost goes that is of no branch: shown apart, and never split over the branches (owner, 2026-12-29). */
+const HEAD_OFFICE = "Head office";
 
 const nameKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 const DAY_MS = 86_400_000;
@@ -139,7 +143,7 @@ function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRa
   const expenses = round2(production + paid);
   const profit = missing.length ? null : round2(income - expenses);
   return {
-    row: { ...b, income, write_off, production, payments: paid, expected, expenses, profit, margin: profit == null || income <= 0 ? null : pct(profit, income), missing },
+    row: { ...b, branch_name: o.branch?.name ?? HEAD_OFFICE, income, write_off, production, payments: paid, expected, expenses, profit, margin: profit == null || income <= 0 ? null : pct(profit, income), missing },
     lines,
   };
 }
@@ -173,21 +177,21 @@ async function companyCosts(r: ReportRange) {
   const [general, fuel, fixed] = await Promise.all([
     prisma.paymentRequest.findMany({
       where: { order: { is_general: true }, status: { in: [...PAID] }, paid_at: { gte: r.start, lt: r.end } },
-      include: { order: { select: { order_no: true, client_name: true } }, requester: { select: { name: true } }, payee: { select: { name: true } } },
+      include: { order: { select: { order_no: true, client_name: true } }, requester: { select: { name: true, branch: { select: { name: true } } } }, payee: { select: { name: true } } },
     }),
-    prisma.fuelFill.findMany({ where: { filled_on: { gte: r.dateFrom, lte: r.dateTo } }, select: { filled_on: true, amount: true, litres: true, vehicle: { select: { reg_no: true } } } }),
-    prisma.overheadCost.findMany({ where: { month: { gte: monthStart, lte: r.dateTo } } }),
+    prisma.fuelFill.findMany({ where: { filled_on: { gte: r.dateFrom, lte: r.dateTo } }, select: { filled_on: true, amount: true, litres: true, vehicle: { select: { reg_no: true, branch: { select: { name: true } } } } } }),
+    prisma.overheadCost.findMany({ where: { month: { gte: monthStart, lte: r.dateTo } }, include: { branch: { select: { name: true } } } }),
   ]);
   return [
-    ...general.map((p) => ({ kind: "General expenses", on: istDay(p.paid_at!), what: `${p.order.client_name} (${p.order.order_no})`, detail: [payeeName(p), p.purpose].filter(Boolean).join(": "), amount: spent(p) })),
-    ...fuel.map((x) => ({ kind: "Vehicle fuel", on: x.filled_on.toISOString().slice(0, 10), what: x.vehicle.reg_no, detail: `${Number(x.litres)} litres`, amount: Number(x.amount) })),
+    ...general.map((p) => ({ branch: p.requester?.branch?.name ?? HEAD_OFFICE, kind: "General expenses", on: istDay(p.paid_at!), what: `${p.order.client_name} (${p.order.order_no})`, detail: [payeeName(p), p.purpose].filter(Boolean).join(": "), amount: spent(p) })),
+    ...fuel.map((x) => ({ branch: x.vehicle.branch?.name ?? HEAD_OFFICE, kind: "Vehicle fuel", on: x.filled_on.toISOString().slice(0, 10), what: x.vehicle.reg_no, detail: `${Number(x.litres)} litres`, amount: Number(x.amount) })),
     ...fixed.map((x) => {
       // A month only partly inside the dates counts by its days.
       const days = new Date(Date.UTC(x.month.getUTCFullYear(), x.month.getUTCMonth() + 1, 0)).getUTCDate();
       const first = Math.max(x.month.getTime(), r.dateFrom.getTime());
       const last = Math.min(x.month.getTime() + (days - 1) * DAY_MS, r.dateTo.getTime());
       const inside = Math.round((last - first) / DAY_MS) + 1;
-      return { kind: "Monthly costs", on: x.month.toISOString().slice(0, 10), what: x.label, detail: inside < days ? `${inside} of ${days} days` : (x.note ?? ""), amount: round2((Number(x.amount) * inside) / days) };
+      return { branch: x.branch?.name ?? HEAD_OFFICE, kind: "Monthly costs", on: x.month.toISOString().slice(0, 10), what: x.label, detail: inside < days ? `${inside} of ${days} days` : (x.note ?? ""), amount: round2((Number(x.amount) * inside) / days) };
     }),
   ].sort((a, b) => b.on.localeCompare(a.on));
 }
@@ -230,6 +234,20 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
   };
   const by_client = gather((x) => x.client).map((c) => ({ ...c, short: short(c.name) }));
   const by_csm = gather((x) => x.csm);
+  // Each branch's orders with the costs of that branch. Head office's own costs are a row of their own.
+  const branches = await prisma.branch.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { id: "asc" } });
+  const by_branch =
+    branches.length < 2 || currentBranch() !== null
+      ? []
+      : [...new Set([...branches.map((b) => b.name), ...known.map((d) => d.row.branch_name), ...(whole ? costs.map((c) => c.branch) : []), ...(whole ? [HEAD_OFFICE] : [])])]
+          .sort((a, b) => Number(a === HEAD_OFFICE) - Number(b === HEAD_OFFICE))
+          .map((name) => {
+            const xs = known.filter((d) => d.row.branch_name === name).map((d) => d.row);
+            const own = whole ? add(costs.filter((c) => c.branch === name), (c) => c.amount) : 0;
+            const income = add(xs, (x) => x.income);
+            const expenses = round2(add(xs, (x) => x.expenses) + own);
+            return { name, orders: xs.length, income, expenses, profit: round2(income - expenses) };
+          });
   const lines = known.flatMap((d) => d.lines);
   const by_media = [...new Set(lines.map((l) => l.media))]
     .map((media) => {
@@ -261,7 +279,7 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
     return table(name, title, sub, cols, list.map(cells), sums, 1, list.filter((x) => x.profit != null).map(cells));
   };
   return {
-    data: { totals, whole, company, company_rows: whole ? costs : [], by_month, by_client, by_csm, by_media, free, missing, rows, running: { totals: totalsOf(running), rows: running } },
+    data: { totals, whole, company, company_rows: whole ? costs : [], by_month, by_branch, by_client, by_csm, by_media, free, missing, rows, running: { totals: totalsOf(running), rows: running } },
     sheets: [
       summary(title, note, [
         ["Income from closed orders, before tax", inr(totals.income)], ["Cost to make", inr(totals.production)], ["Payments on those orders", inr(totals.payments)], ["Profit from orders", inr(totals.order_profit)],
@@ -275,7 +293,8 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
         done.flatMap((d) => d.lines.map((l): Cell[] => [d.row.order_no, d.row.client, l.media, l.kind, l.qty, l.sft, l.cost ? inr(l.cost.rate) : "Missing", l.cost ? (l.cost.per_piece ? "Piece" : "Sq ft") : "", l.cost ? inr(l.cost.cost) : "", inr(l.income), l.cost?.standard_used ? "Standard rate used" : ""])), [4, 5, 8, 9]),
       table("Order payments", title, note, [["Order No", 14], ["Client", 30, true], ["Paid to", 24, true], ["Expense", 20, true], ["Purpose", 40, true], ["Date", 13], ["Amount", 16], ["State", 14]],
         rows.flatMap((x) => (payments.get(x.order_id) ?? []).map((p): Cell[] => [x.order_no, x.client, p.to, p.what, p.purpose, day(p.on), inr(p.amount), p.paid ? "Paid" : "Expected"])), [6]),
-      ...(whole ? [table("Company costs", title, note, [["Kind", 20], ["Date", 13], ["What", 34, true], ["Detail", 40, true], ["Amount", 17]], costs.map((c) => [c.kind, day(c.on), c.what, c.detail, inr(c.amount)]), [4])] : []),
+      ...(whole ? [table("Company costs", title, note, [["Kind", 20], ["Date", 13], ["What", 34, true], ["Detail", 40, true], ["Amount", 17], ...(by_branch.length ? [["Branch", 16] as [string, number]] : [])], costs.map((c) => [c.kind, day(c.on), c.what, c.detail, inr(c.amount), ...(by_branch.length ? [c.branch] : [])]), [4])] : []),
+      ...(by_branch.length ? [table("By branch", title, `${note}    Costs of no branch are under Head office and are not split.`, [["Branch", 24, true], ["Orders", 9], ["Income", 17], ["Expenses", 17], ["Profit or loss", 17]], by_branch.map((b) => [b.name, b.orders, inr(b.income), inr(b.expenses), inr(b.profit)]), [1, 2, 3, 4])] : []),
       table("By line item", title, note, [["Line item", 32, true], ["Lines", 9], ["SFT", 12], ["Qty", 10], ["Income", 17], ["Cost to make", 17], ["Profit or loss", 17]], by_media.map((m) => [m.media, m.lines, m.sft, m.qty, inr(m.income), inr(m.cost), inr(m.profit)]), [1, 2, 3, 4, 5, 6]),
       table("By client", title, note, [["Client", 34, true], ["Orders", 9], ["Income", 17], ["Expenses", 17], ["Profit or loss", 17]], by_client.map((c) => [c.name, c.orders, inr(c.income), inr(c.expenses), inr(c.profit)]), [1, 2, 3, 4]),
       table("Free work", title, note, [["Reason", 24, true], ["Lines", 9], ["Cost to make", 17]], free.map((x) => [x.kind, x.lines, inr(x.cost)]), [1, 2]),

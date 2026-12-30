@@ -21,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiErrorMessage, fetchCsmOptions } from "@/api/allocation";
+import { apiErrorMessage, csmLabel, fetchCsmOptions } from "@/api/allocation";
 import { fetchNextOrderNumber, startOrder } from "@/api/orders";
 import { fetchClientOwners } from "@/api/nameRequests";
 import { checkOrderNo, currentYearCode } from "@/lib/order-number";
@@ -68,13 +68,19 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
     retry: false,
     staleTime: 60_000,
   });
-  const ownerIds = owners?.csm ? [owners.csm.id, ...(owners.backup ? [owners.backup.id] : [])] : null;
-  const csmChoices = ownerIds ? csms.filter((c) => ownerIds.includes(c.id)) : csms;
+  // Each branch has its own: where a branch has none, any CSM of that branch may take the order.
+  const csmChoices = useMemo(
+    () =>
+      csms.filter((c) => {
+        const own = owners?.branches?.find((b) => b.branch_id === c.branch_id);
+        return !own?.csm || own.csm.id === c.id || own.backup?.id === c.id;
+      }),
+    [csms, owners],
+  );
   useEffect(() => {
     if (!owners?.csm) return;
-    const ids = [owners.csm.id, owners.backup?.id];
-    setCsmId((cur) => (cur && ids.includes(cur) ? cur : owners.csm!.id));
-  }, [owners]);
+    setCsmId((cur) => (cur && csmChoices.some((c) => c.id === cur) ? cur : owners.csm!.id));
+  }, [owners, csmChoices]);
 
   const suggested = series?.next ?? undefined;
   // The server's year code, so a computer with the wrong date can't move the year.
@@ -184,8 +190,8 @@ export function StartOrderDialog({ open, onClose }: { open: boolean; onClose: ()
               <SelectContent>
                 {csmChoices.map((c) => (
                   <SelectItem key={c.id} value={String(c.id)}>
-                    {c.name}
-                    {owners?.backup?.id === c.id ? " (backup)" : ""}
+                    {csmLabel(c)}
+                    {owners?.branches?.some((b) => b.backup?.id === c.id) ? " (backup)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>

@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -103,7 +104,7 @@ function OverduePage() {
                   {t.rows.map((o) => (
                     <TableRow key={o.id} {...rowLink({ to: "/admin/orders/$id", params: { id: String(o.id) } })}>
                       <TableCell className="font-medium">
-                        {o.order_no}
+                        {o.order_no}<BranchTag of={o} />
                         <div className="text-xs text-muted-foreground font-normal mt-0.5"><ClientName name={o.client_name} /></div>
                       </TableCell>
                       <TableCell>

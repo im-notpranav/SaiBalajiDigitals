@@ -40,7 +40,7 @@ describe("leave decided by two managers at once", () => {
 describe("a job completed and cancelled at once", () => {
   it("ends up one or the other, never both", async () => {
     const { order } = await makeOrder(csm);
-    const area = await prisma.area.create({ data: { name: uniq("Area "), locality: "LOCAL" } });
+    const area = await prisma.area.create({ data: { name: uniq("Area "), base_branch_id: 1 } });
     const day = new Date(Date.UTC(2031, 1, 1));
     const job = await prisma.workJob.create({
       data: { order_id: order.id, start_date: day, end_date: day, work_details: "Flex fixing", area_id: area.id, locality: "LOCAL", status: "STARTED" },

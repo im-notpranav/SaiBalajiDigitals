@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
@@ -38,12 +39,13 @@ export function Rs({ v, strong, tone }: { v: number; strong?: boolean; tone?: "g
 /** The second line of a cell. */
 export const Sub = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cn("mt-0.5 text-[13px] text-muted-foreground", className)}>{children}</div>;
 
-export function OrderNo({ id, no, sub }: { id: number; no: string; sub?: ReactNode }) {
+export function OrderNo({ id, no, sub, of }: { id: number; no: string; sub?: ReactNode; of?: object }) {
   return (
     <>
       <Link to="/admin/orders/$id" params={{ id: String(id) }} className="whitespace-nowrap font-bold text-[#1557c4] underline-offset-4 hover:underline dark:text-[#7db1ff]">
         {no}
       </Link>
+      <BranchTag of={of} />
       {sub && <Sub>{sub}</Sub>}
     </>
   );

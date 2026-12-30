@@ -154,7 +154,9 @@ async function load(tx: Prisma.TransactionClient) {
       orderBy: { id: "asc" },
       select: {
         id: true, code: true, name: true, short_name: true, contact_person: true, contact_number: true, email: true,
-        cc_emails: true, address: true, gstin: true, csm_user_id: true, backup_csm_user_id: true, is_house: true, is_active: true,
+        cc_emails: true, address: true, gstin: true, is_house: true, is_active: true,
+        // The sheet is head office's: its CSM column is the default branch's.
+        branchCsms: { where: { branch: { is_default: true } }, select: { csm_user_id: true, backup_csm_user_id: true } },
         _count: { select: { rateCards: true, recces: true, quotations: true, logins: true } },
       },
     }),
@@ -162,7 +164,10 @@ async function load(tx: Prisma.TransactionClient) {
     tx.order.groupBy({ by: ["client_name"], _count: { _all: true } }),
     tx.order.groupBy({ by: ["client_name"], where: { status: { not: "Completed" } }, _count: { _all: true } }),
   ]);
-  return { clients, users, orderNames, openNames };
+  return {
+    clients: clients.map(({ branchCsms, ...c }) => ({ ...c, csm_user_id: branchCsms[0]?.csm_user_id ?? null, backup_csm_user_id: branchCsms[0]?.backup_csm_user_id ?? null })),
+    users, orderNames, openNames,
+  };
 }
 type Loaded = Awaited<ReturnType<typeof load>>;
 type DbClient = Loaded["clients"][number];
@@ -423,6 +428,15 @@ const snapshot = (t: Target | DbClient) => ({
   backup_csm_user_id: t.backup_csm_user_id, is_house: t.is_house, is_active: t.is_active,
 });
 
+/** Saves a client's CSM and backup in the default branch. */
+async function saveCsm(tx: Prisma.TransactionClient, client_id: number, t: Target) {
+  const { id: branch_id } = await tx.branch.findFirstOrThrow({ where: { is_default: true }, select: { id: true } });
+  const data = { csm_user_id: t.csm_user_id, backup_csm_user_id: t.backup_csm_user_id };
+  await tx.clientBranchCsm.upsert({ where: { client_id_branch_id: { client_id, branch_id } }, create: { client_id, branch_id, ...data }, update: data });
+}
+/** A client's own columns: its CSMs are kept by branch. */
+const columns = ({ csm_user_id: _c, backup_csm_user_id: _b, ...rest }: ReturnType<typeof snapshot>) => rest;
+
 /** Writes the plan. Runs inside the caller's transaction; any failure undoes all of it. */
 async function write(tx: Prisma.TransactionClient, p: ReturnType<typeof plan>, admin: { id: number; username: string }) {
   const changed = [...p.updates, ...p.keptAside, ...p.archived].filter((u) => u.changes.length > 0);
@@ -436,13 +450,15 @@ async function write(tx: Prisma.TransactionClient, p: ReturnType<typeof plan>, a
     if (u.db.name !== u.target.name) await tx.client.update({ where: { id: u.db.id }, data: { name: `__import_tmp_${u.db.id}` } });
   }
   for (const u of changed) {
-    await tx.client.update({ where: { id: u.db.id }, data: snapshot(u.target) });
+    await tx.client.update({ where: { id: u.db.id }, data: columns(snapshot(u.target)) });
+    await saveCsm(tx, u.db.id, u.target);
     await tx.auditLog.create({
       data: { table_name: "Client", record_id: u.db.id, action: "IMPORT_UPDATE", changed_by: admin.id, user_name: admin.username, old_data: snapshot(u.db), new_data: snapshot(u.target) },
     });
   }
   for (const c of p.creates) {
-    const made = await tx.client.create({ data: snapshot(c.target) });
+    const made = await tx.client.create({ data: columns(snapshot(c.target)) });
+    await saveCsm(tx, made.id, c.target);
     await tx.auditLog.create({
       data: { table_name: "Client", record_id: made.id, action: "IMPORT_CREATE", changed_by: admin.id, user_name: admin.username, new_data: snapshot(c.target) },
     });

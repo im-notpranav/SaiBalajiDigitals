@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -153,7 +154,7 @@ function ToApprove() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline">{r.label}</Badge>
-                    <span className="font-semibold">{r.title}</span>
+                    <span className="font-semibold">{r.title}</span><BranchTag of={r.order} />
                     {r.client && r.client !== r.title && <span className="text-sm text-muted-foreground"><ClientName name={r.client} /></span>}
                     {r.amount != null && <span className="font-semibold tabular-nums text-primary">{inr(r.amount)}</span>}
                   </div>

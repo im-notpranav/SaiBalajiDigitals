@@ -1,9 +1,11 @@
 import type { Prisma } from "@prisma/client";
+import { currentBranch } from "./branch-scope";
 
 /**
  * The default machines of a line item (owner, 2026-12-25: any number). One machine is kept in
  * Media.default_machine_id alone; several also have a MediaMachine row each, with
- * default_machine_id as the main one. A database trigger puts new order lines on all of them.
+ * default_machine_id as the main one. A database trigger puts new order lines on all of them that
+ * are in the order's branch: the list holds every branch's machines together (2026-12-29).
  */
 
 export const mediaMachinesSelect = {
@@ -44,6 +46,15 @@ export function machinesAsked(
 
 export const machinesExist = async (db: Prisma.TransactionClient, ids: number[]) =>
   (await db.machine.count({ where: { id: { in: ids } } })) === new Set(ids).size;
+
+/** A machine as head office reads it: another branch's says so, since two may share a name. */
+export const machineLabel = (m: { name: string; branch?: { code: string; is_default: boolean } | null }) =>
+  m.branch && !m.branch.is_default && currentBranch() === null ? `${m.name} (${m.branch.code})` : m.name;
+export const machineBranch = { branch: { select: { code: true, name: true, is_default: true } } } as const;
+
+/** Whether these machines are all in use in one branch. No line and no operator goes to another's. */
+export const machinesInBranch = async (db: Prisma.TransactionClient, ids: number[], branch: number | null) =>
+  (await db.machine.count({ where: { id: { in: ids }, is_active: true, ...(branch === null ? {} : { branch_id: branch }) } })) === new Set(ids).size;
 
 /** Put a line item on exactly these machines. The main one stays when it is still among them. */
 export async function setMediaMachines(tx: Prisma.TransactionClient, mediaId: number, ids: number[]): Promise<void> {

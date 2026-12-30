@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
 import { Link } from "@tanstack/react-router";
@@ -99,7 +100,7 @@ export function OverdueBillsPage({
                               params={{ id: String(b.order_id) }}
                               className="font-mono text-xs font-medium text-primary hover:underline"
                             >
-                              {b.order_no}
+                              {b.order_no}<BranchTag of={b} />
                             </Link>
                             <span className="block text-[11px] text-muted-foreground">{b.csm_name}</span>
                           </td>

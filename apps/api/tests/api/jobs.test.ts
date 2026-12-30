@@ -35,7 +35,7 @@ beforeEach(async () => {
 /** New jobs must name Base City / Out of Base City and an area (2026-12-11); most tests do not care which. */
 let homeArea: { name: string };
 beforeAll(async () => {
-  homeArea = await prisma.area.create({ data: { name: uniq("Home area "), locality: "LOCAL" } });
+  homeArea = await prisma.area.create({ data: { name: uniq("Home area "), base_branch_id: 1 } });
 });
 
 const body = (over: Record<string, unknown> = {}) => ({
@@ -49,7 +49,7 @@ const body = (over: Record<string, unknown> = {}) => ({
 const assign = (over: Record<string, unknown> = {}) => as(om).post("/api/work-jobs").send(body(over));
 /** Area names come from the Master Library; jobs can only pick them. */
 const makeArea = (locality: "LOCAL" | "NON_LOCAL", over: { is_active?: boolean } = {}) =>
-  prisma.area.create({ data: { name: uniq("Area "), locality, ...over } });
+  prisma.area.create({ data: { name: uniq("Area "), base_branch_id: locality === "LOCAL" ? 1 : null, ...over } });
 
 describe("assigning a job", () => {
   it("records oversight remarks without a job status change", async () => {

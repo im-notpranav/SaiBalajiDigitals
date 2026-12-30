@@ -460,9 +460,12 @@ const sharedPages = (role: UserRole) => (role === "CLIENT" ? [] : role === "ADMI
 
 /** The menu this person gets, in its usual order. */
 function useUsualItems(role: UserRole) {
-  const isSuper = !!useAuth().user?.is_super_admin;
+  const { user } = useAuth();
+  const isSuper = !!user?.is_super_admin;
+  // The audit log is about the whole company, so a Branch Head has no page for it.
+  const branchHead = role === "OPERATIONS_HEAD" && !!user?.branch;
   return useMemo(() => {
-    const [home, ...rest] = NAV[role].filter((i) => i.to !== COMPLAINTS || isSuper);
+    const [home, ...rest] = NAV[role].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== "/admin/audit" || !branchHead));
     if (role === "CLIENT") return [home!, ...rest];
     const bell = rest.findIndex((i) => i.to.endsWith("/notifications"));
     // Near the top for the Operations Head, whose work it is; above Notifications for anyone else,
@@ -470,7 +473,7 @@ function useUsualItems(role: UserRole) {
     const top = role === "OPERATIONS_HEAD" ? [PENDING_TASKS, MY_APPROVALS] : [PENDING_TASKS];
     const low = role === "OPERATIONS_HEAD" || role === "ADMIN" ? [] : [MY_APPROVALS];
     return [home!, ...top, ...rest.slice(0, bell), ...sharedPages(role), ...low, ...rest.slice(bell)];
-  }, [role, isSuper]);
+  }, [role, isSuper, branchHead]);
 }
 
 /** The same in the order the person chose, with their favourites and the pages they use most. */
@@ -779,10 +782,12 @@ function SidebarBody({
         className="block shrink-0 border-b p-5 transition-colors hover:bg-sidebar-accent"
       >
         <BrandLockup logoSize={44} />
+        {/* Branch staff see which branch they are in (owner, 2026-12-29); head office has the picker. */}
+        {user?.branch && <span className="mt-2 inline-block rounded-full bg-blue-500/15 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300">{user.branch.name} branch</span>}
       </Link>
       <AllocationSwitch role={role} layoutGroup={layoutGroup} onNavigate={onNavigate} />
       <div className="flex shrink-0 items-center justify-between gap-2 pl-5 pr-3 pt-3 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-        {roleLabels[role]}
+        {role === "OPERATIONS_HEAD" && user?.branch ? "Branch Head" : roleLabels[role]}
         <button
           type="button"
           onClick={() => setCustomising(true)}

@@ -3,6 +3,7 @@
  * client is archived by itself. A new order makes it active again (utils/client-orders.ts), and its
  * CSM still finds it in the list. Never while an order is open or a bill unpaid.
  */
+import { clientCsms } from "../utils/client-owner";
 import { openWorkOf } from "../controllers/clients.controller";
 import { SHARED_CASH_NAME } from "../utils/cash-customer";
 import { prisma } from "../utils/prisma";
@@ -36,7 +37,7 @@ export async function archiveIdleCashCustomers(now = new Date()): Promise<string
     const archived = await prisma.$transaction(async (tx) => {
       // As when a CSM archives by hand: an order being saved for this client is waited for, then counted.
       await tx.$queryRaw`SELECT id FROM "Client" WHERE id = ${id} FOR UPDATE`;
-      const client = await tx.client.findFirst({ where: { id, ...idle }, select: { name: true, csm_user_id: true } });
+      const client = await tx.client.findFirst({ where: { id, ...idle }, select: { name: true, ...clientCsms } });
       if (!client) return null;
       const recent = await tx.order.count({
         where: {
@@ -61,7 +62,7 @@ export async function archiveIdleCashCustomers(now = new Date()): Promise<string
       });
       return client;
     });
-    if (archived) done.push({ name: archived.name, csm: archived.csm_user_id });
+    if (archived) done.push({ name: archived.name, csm: archived.branchCsms.find((r) => r.csm_user_id)?.csm_user_id ?? null });
   }
   if (!done.length) return [];
 

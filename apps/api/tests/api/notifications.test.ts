@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 /** Notifications (owner, 2026-12-20): unread first, read when seen, read kept 30 days, exact links. */
 
@@ -59,7 +59,7 @@ describe("links to the exact item", () => {
     const admin = await makeUser("ADMIN");
     const client = uniq("Linked Rate Client ");
     await addMasters({ clients: [client] });
-    await prisma.client.update({ where: { name: client }, data: { csm_user_id: me.id } });
+    await setCsm({ name: client }, { csm_user_id: me.id });
     // Only a rate below the standard waits (owner, 2026-12-29).
     const media = uniq("Linked Rate Item ");
     await prisma.media.create({ data: { name: media, standard_rate: 50 } });

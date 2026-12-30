@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
@@ -332,7 +333,7 @@ export function NotRequestedTable({ as, csm, onClearCsm, onOpen }: { as: "csm" |
                     </td>
                   )}
                   <td className="whitespace-nowrap px-4 py-2.5">
-                    <button type="button" onClick={() => onOpen(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}</button>
+                    <button type="button" onClick={() => onOpen(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}<BranchTag of={r} /></button>
                     {(accounts || r.csm_id !== user?.id) && <div className="text-[11px] text-muted-foreground">{r.csm_name}</div>}
                     {r.client_asked_at && <div className="text-xs font-medium text-blue-700 dark:text-blue-400">Client asked {day(r.client_asked_at)}</div>}
                     {r.cash_review && <div className="text-xs font-medium text-orange-700 dark:text-orange-400">Reconcile cash</div>}
@@ -425,7 +426,7 @@ export function BillRequestTable({ view, as }: { view: BillRequestView; as: "csm
               {t.rows.map((r) => (
                 <tr key={r.id} data-focus={r.order_id} {...rowOpen(() => setOpenId(r.id))} className={`${ROW_CLASS} border-b transition-colors last:border-0 hover:bg-blue-500/5`}>
                   <td className="whitespace-nowrap px-4 py-2.5">
-                    <button type="button" onClick={() => setOpenId(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}</button>
+                    <button type="button" onClick={() => setOpenId(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order_no}<BranchTag of={r} /></button>
                     {(accounts || r.csm_id !== user?.id) && <div className="text-[11px] text-muted-foreground">{r.csm_name}</div>}
                   </td>
                   <td className="px-4 py-2.5 text-xs"><ClientName name={r.client_name} /></td>

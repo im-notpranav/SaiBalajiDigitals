@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, sharedCash, uniq } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, sharedCash, uniq, csmsIn } from "./helpers";
 
 /** Bill and No Bill clients, and the one Cash Customer every CSM shares (owner, 2026-12-29). */
 
@@ -96,7 +96,8 @@ describe("the shared Cash Customer", () => {
     await cashOrder(csm);
     await cashOrder(csm2);
     expect(await prisma.client.count({ where: { name: { startsWith: "Ravi " } } })).toBe(0);
-    expect(await prisma.client.findUniqueOrThrow({ where: { name: "Cash Customer" } })).toMatchObject({ code: null, csm_user_id: null });
+    expect(await prisma.client.findUniqueOrThrow({ where: { name: "Cash Customer" } })).toMatchObject({ code: null });
+    expect((await csmsIn({ name: "Cash Customer" })).csm_user_id).toBeNull();
   });
 
   it("the order carries the customer's own name for everyone, and the phone for office staff alone", async () => {

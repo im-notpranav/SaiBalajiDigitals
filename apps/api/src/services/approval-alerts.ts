@@ -8,6 +8,8 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { peopleOf } from "../utils/branch-scope";
+import { branchOfOrder } from "./notifications.service";
 import { withAnyRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { approversOf, isHeadKind, type ApprovalKind } from "../utils/approval-kinds";
@@ -34,13 +36,14 @@ export const approverLink = (item?: string) => (item ? `approvals/${item}` : "ap
 /** Sends the alert and returns who got it, so the caller can send WhatsApp to the same people. */
 export async function notifyApprovers(a: ApprovalAlert, db: Db = prisma) {
   const parties = (a.parties ?? []).filter((x): x is number => typeof x === "number");
-  const approvers = (await approversOf(a.kinds, parties, db)).map((u) => u.id);
+  const branch = await branchOfOrder(a.orderId, db);
+  const approvers = (await approversOf(a.kinds, parties, db, branch)).map((u) => u.id);
   const mainOnly = a.kinds.every(isHeadKind);
   const toAdmins = !mainOnly || approvers.length === 0 || (await getSetting("admin_approval_alerts"));
   const admins = toAdmins
     ? (
         await db.user.findMany({
-          where: { ...withAnyRole(mainOnly ? ["ADMIN"] : ["ADMIN", "OPERATIONS_HEAD"]), is_active: true, id: { notIn: approvers } },
+          where: { ...withAnyRole(mainOnly ? ["ADMIN"] : ["ADMIN", "OPERATIONS_HEAD"]), ...peopleOf(branch), is_active: true, id: { notIn: approvers } },
           select: { id: true },
         })
       ).map((u) => u.id)

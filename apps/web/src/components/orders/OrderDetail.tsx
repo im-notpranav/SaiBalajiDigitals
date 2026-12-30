@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName, useTakesLinePo } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
@@ -728,7 +729,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm lg:grid-cols-4 [&>div]:min-w-0 [&>div]:break-words">
           <div>
             <div className="text-xs text-muted-foreground uppercase">Order No</div>
-            <div className="font-semibold">{order.order_no}</div>
+            <div className="font-semibold">{order.order_no}<BranchTag of={order} /></div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground uppercase">Client</div>

@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { TableStateRow, errorText } from "@/components/layout/PageStates";
 import { cn } from "@/lib/utils";
 import { inr } from "@/lib/format";
-import {
+import { localityText,
   KIND_LABELS,
   deleteMasterEntry,
   fetchMasterEntries,
@@ -158,7 +158,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
       active: all.filter((e) => e.is_active).length,
       archived: all.filter((e) => !e.is_active).length,
       review: all.filter((e) => e.is_active && e.needs_confirmation).length,
-      unlinked: all.filter((e) => e.is_active && !e.csm_user_id && isNamedCsm(e.csm_name)).length,
+      unlinked: all.filter((e) => e.is_active && !e.csm_shown && isNamedCsm(e.csm_name)).length,
       onHold: all.filter((e) => e.is_active && e.on_hold).length,
       noContact: all.filter((e) => e.is_active && !e.contact_person && !e.contact_number && !e.email).length,
       noCode: all.filter((e) => e.is_active && !e.code).length,
@@ -172,7 +172,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
   // The CSMs and machines that appear in this list, for the drop-downs.
   const csmChoices = useMemo(() => {
     const seen = new Map<number, string>();
-    for (const e of all) for (const c of [e.csmUser, e.backupCsm]) if (c) seen.set(c.id, c.name);
+    for (const e of all) for (const c of (e.branch_csms ?? []).flatMap((r) => [r.csm, r.backup])) if (c) seen.set(c.id, c.name);
     return [...seen].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ value: String(id), label: name }));
   }, [all]);
   const machineChoices = useMemo(() => [...machineName].map(([id, name]) => ({ value: String(id), label: name })), [machineName]);
@@ -182,9 +182,9 @@ export function MasterListTab({ kind, missing, onMissing }: {
         (e) =>
           (show === "all" || e.is_active === (show === "active")) &&
           (!reviewOnly || e.needs_confirmation) &&
-          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csmUser?.name ?? ""} ${e.backupCsm?.name ?? ""}`.toLowerCase().includes(search)) &&
+          (!search || `${e.name} ${e.code ?? ""} ${e.district ?? ""} ${e.short_name ?? ""} ${e.contact_person ?? ""} ${e.state ?? ""} ${e.csm_shown ?? ""} ${(e.branch_csms ?? []).map((r) => r.backup?.name ?? "").join(" ")}`.toLowerCase().includes(search)) &&
           // The client's CSM: owner or backup; "open" means no owner at all.
-          (csmFilter === "all" || (csmFilter === "open" ? !e.csm_user_id : e.csm_user_id === Number(csmFilter) || e.backup_csm_user_id === Number(csmFilter))) &&
+          (csmFilter === "all" || (csmFilter === "open" ? !e.csm_shown : !!e.branch_csms?.some((r) => r.csm_user_id === Number(csmFilter) || r.backup_csm_user_id === Number(csmFilter)))) &&
           (billFilter === "all" || !!e.no_bill === (billFilter === "no")) &&
           (!onHoldOnly || !!e.on_hold) &&
           (!noContactOnly || (!e.contact_person && !e.contact_number && !e.email)) &&
@@ -204,13 +204,13 @@ export function MasterListTab({ kind, missing, onMissing }: {
   const t = useTableTools(listed, {
     Name: (e) => e.name,
     Code: (e) => e.code ?? "",
-    CSM: (e) => e.csmUser?.name ?? (e.is_house ? "Any CSM (house)" : "Needs a CSM"),
+    CSM: (e) => e.csm_shown ?? (e.is_house ? "Any CSM (house)" : "Needs a CSM"),
     Contact: (e) => e.contact_person ?? "",
     "Default machines": (e) => machinesOf(e),
     "HSN code": (e) => e.hsn_code ?? "",
     "Minimum rate": { number: (e) => (e.rate_varies || e.standard_rate == null ? null : Number(e.standard_rate)), unit: "₹" },
     "Production cost": { number: (e) => costs.get(e.id)?.now?.rate ?? null, unit: "₹" },
-    "Base City / Out of Base City": (e) => (e.needs_confirmation ? "Needs review" : e.locality === "LOCAL" ? "Base City" : "Out of Base City"),
+    "Base City / Out of Base City": (e) => (e.needs_confirmation ? "Needs review" : localityText(e)),
     District: (e) => e.district ?? "",
     State: (e) => e.state ?? "",
     "Used on": { number: (e) => e.usage },
@@ -439,7 +439,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
                     </div>
                     {/* On a phone the other columns fold under the name. */}
                     <div className="mt-0.5 text-xs text-muted-foreground sm:hidden">
-                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? (e.locality === "LOCAL" ? "Base City" : "Out of Base City") : null, usageText(kind, e)]
+                      {[isClient ? e.code : null, isLocation && !e.needs_confirmation && e.locality ? localityText(e) : null, usageText(kind, e)]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>
@@ -451,10 +451,10 @@ export function MasterListTab({ kind, missing, onMissing }: {
                   )}
                   {isClient && (
                     <TableCell className="hidden text-xs md:table-cell">
-                      {e.csmUser ? (
+                      {e.csm_shown ? (
                         <>
-                          <div>{e.csmUser.name}</div>
-                          {e.backupCsm && <div className="text-muted-foreground">Backup: {e.backupCsm.name}</div>}
+                          <div>{e.csm_shown}</div>
+                          {e.branch_csms?.some((r) => r.backup) && <div className="text-muted-foreground">Backup: {e.branch_csms.flatMap((r) => (r.backup ? [r.backup.name] : [])).join(", ")}</div>}
                         </>
                       ) : isNamedCsm(e.csm_name) ? (
                         <span className="text-warning" title="This name from the client sheet matches no active CSM, so any CSM can open orders.">{e.csm_name}?</span>
@@ -502,7 +502,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
                     </TableCell>
                   )}
                   {isLocation && (
-                    <TableCell className="hidden sm:table-cell"><LocalityBadge locality={e.locality} review={e.needs_confirmation} /></TableCell>
+                    <TableCell className="hidden sm:table-cell"><LocalityBadge locality={e.locality} code={e.base_code} review={e.needs_confirmation} /></TableCell>
                   )}
                   {isLocation && <TableCell className="hidden md:table-cell">{e.district || <span className="text-muted-foreground">—</span>}</TableCell>}
                   {isLocation && <TableCell className="hidden md:table-cell">{e.state || <span className="text-muted-foreground">—</span>}</TableCell>}

@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AuthUser } from "../middlewares/auth.middleware";
+import { currentBranch, peopleOf } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 import { invokeHandler } from "../utils/invoke-handler";
 import { serializeDecimals } from "../utils/serialize";
@@ -78,6 +79,14 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     return { ...rest, label: approvalLabel(r.kind), mine: [r.requester?.id, ...(parties ?? [])].includes(user.id) };
   };
   const none = Promise.resolve([] as never[]);
+  // These two hang on no order, so a Branch Head's are told by who asked.
+  const branch = currentBranch();
+  const askedHere = branch === null ? {} : { requester: peopleOf(branch) };
+  const keepHere = async <T extends { requested_by: number | null }>(xs: T[]) => {
+    if (branch === null || !xs.length) return xs;
+    const here = new Set((await prisma.user.findMany({ where: { id: { in: xs.flatMap((x) => x.requested_by ?? []) } }, select: { id: true } })).map((u) => u.id));
+    return xs.filter((x) => x.requested_by && here.has(x.requested_by));
+  };
 
   const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps, lowRates] = await Promise.all([
     has("ORDER_CHANGE", "COMBINE_ORDERS", "REOPEN_ORDER", "OTHER_REQUEST")
@@ -88,7 +97,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
       ? prisma.orderItem.findMany({ where: WAITING_REMARK, include: lineRemarkInclude, take: 500 }).then(withAskers)
       : none,
     has("AREA_NAME", "LINE_ITEM", "NEW_CLIENT")
-      ? prisma.masterNameRequest.findMany({ where: { status: "PENDING", waits_for_id: null }, include: { requester: person, decider: person }, take: 300 })
+      ? prisma.masterNameRequest.findMany({ where: { status: "PENDING", waits_for_id: null, ...askedHere }, include: { requester: person, decider: person }, take: 300 })
       : none,
     has("RATE_CARD") ? waitingCards({}) : none,
     has("PAYMENT_NO_DETAILS", "PAYMENT_OVER_LIMIT")
@@ -98,7 +107,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
           take: 300,
         })
       : none,
-    has("CLIENT_HOLD") ? prisma.orderBlockException.findMany({ where: { status: "PENDING" }, take: 300 }) : none,
+    has("CLIENT_HOLD") ? prisma.orderBlockException.findMany({ where: { status: "PENDING" }, take: 300 }).then(keepHere) : none,
     has("CLIENT_ACCESS")
       ? prisma.clientAccessRequest.findMany({ where: { status: "PENDING" }, include: { client: { select: { name: true } }, requester: person, owner: person }, take: 300 })
       : none,
@@ -258,6 +267,9 @@ interface Waiting {
   remark?: { type: string; reason: string | null; amount: number | null };
 }
 
+/** Whether a request that hangs on no order is this branch's to decide: true for head office. */
+const askedInBranch = async (userId: number | null | undefined) => currentBranch() === null || (userId != null && (await prisma.user.count({ where: { id: userId } })) > 0);
+
 /** The request as it stands now, or null when there is none. The kind comes from the row, never from the caller. */
 async function load(source: Source, id: number): Promise<Waiting | null> {
   switch (source) {
@@ -279,6 +291,7 @@ async function load(source: Source, id: number): Promise<Waiting | null> {
     }
     case "name": {
       const r = await prisma.masterNameRequest.findUnique({ where: { id } });
+      if (!(await askedInBranch(r?.requested_by))) return null;
       return r && { kind: kindOfName(r.kind), waiting: r.status === "PENDING", parties: [r.requested_by] };
     }
     case "rate_card": {
@@ -292,6 +305,7 @@ async function load(source: Source, id: number): Promise<Waiting | null> {
     }
     case "order_block": {
       const r = await prisma.orderBlockException.findUnique({ where: { id } });
+      if (!(await askedInBranch(r?.requested_by))) return null;
       return r && { kind: "CLIENT_HOLD", waiting: r.status === "PENDING", parties: [r.requested_by] };
     }
     case "client_access": {
@@ -418,15 +432,15 @@ export const listPermissions = async (_req: Request, res: Response) => {
   try {
     const people = await prisma.user.findMany({
       where: { is_active: true, deleted_at: null, role: { notIn: ["ADMIN", "CLIENT"] } },
-      select: { id: true, name: true, role: true, extra_roles: true, approvalPermissions: { select: { kind: true, allowed: true } } },
+      select: { id: true, name: true, role: true, extra_roles: true, branch_id: true, approvalPermissions: { select: { kind: true, allowed: true } } },
       orderBy: { name: "asc" },
     });
     return res.json({
       kinds: APPROVAL_KINDS.map((k) => ({ key: k.key, label: k.label, hint: k.hint, head: "head" in k, money: "money" in k })),
-      people: people.map(({ approvalPermissions, extra_roles, ...p }) => ({
+      people: people.map(({ approvalPermissions, extra_roles, branch_id, ...p }) => ({
         ...p,
         roles: [p.role, ...extra_roles.filter((r) => r !== p.role)],
-        kinds: permissionRow({ role: p.role, extra_roles }, new Map(approvalPermissions.map((r) => [r.kind, r.allowed]))),
+        kinds: permissionRow({ role: p.role, extra_roles, branch_id }, new Map(approvalPermissions.map((r) => [r.kind, r.allowed]))),
       })),
     });
   } catch (err) {
@@ -445,7 +459,7 @@ export const setPermissions = async (req: Request, res: Response) => {
     const kinds = [...new Set(parsed.data.kinds)] as ApprovalKind[];
     const admin = req.user!;
     const kindsNow = await prisma.$transaction(async (tx) => {
-      const p = await tx.user.findFirst({ where: { id: user_id, is_active: true, deleted_at: null }, select: { name: true, role: true, extra_roles: true } });
+      const p = await tx.user.findFirst({ where: { id: user_id, is_active: true, deleted_at: null }, select: { name: true, role: true, extra_roles: true, branch_id: true } });
       if (!p || p.role === "CLIENT") throw new HttpError(404, "That person was not found.");
       if (p.role === "ADMIN") throw new HttpError(400, "Admins can already decide every request.");
       const before = new Map((await tx.approvalPermission.findMany({ where: { user_id } })).map((r) => [r.kind, r.allowed]));

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import app from "../../src/app";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData, setCsm } from "./helpers";
 import { KEEP_DAYS, purgeRecceMedia, recceQueueIdle } from "../../src/services/recce/job";
 import { monthReport, previousIstMonth, sendMonthlyRecces } from "../../src/services/recce/monthly";
 import * as email from "../../src/services/email.service";
@@ -39,10 +39,10 @@ beforeAll(async () => {
     makeUser("CSM"),
     makeUser("OPERATIONS_HEAD"),
   ]);
-  const client = await prisma.client.create({ data: { name: uniq("Oppo Mobiles "), short_name: "OPPO", csm_user_id: csm.id } });
+  const client = await prisma.client.create({ data: clientData({ name: uniq("Oppo Mobiles "), short_name: "OPPO", csm_user_id: csm.id }) });
   clientId = client.id;
   mediaId = (await prisma.media.create({ data: { name: uniq("Glow Sign Board ") } })).id;
-  await prisma.area.upsert({ where: { name: "Hanumakonda" }, update: { is_active: true }, create: { name: "Hanumakonda", locality: "NON_LOCAL" } });
+  await prisma.area.upsert({ where: { name: "Hanumakonda" }, update: { is_active: true }, create: { name: "Hanumakonda", base_branch_id: null } });
 });
 
 const binary = (res: NodeJS.ReadableStream, cb: (err: Error | null, body: Buffer) => void) => {
@@ -268,7 +268,7 @@ describe("office: who sees, link, export, settings", () => {
     // asking again does not file a second request
     await as(csm).put(`/api/recces/${nid}/order`).send({ order_no: order.order_no });
     expect(await prisma.masterNameRequest.count({ where: { kind: "LOCATION", name: area } })).toBe(1);
-    await prisma.area.create({ data: { name: area, locality: "NON_LOCAL" } });
+    await prisma.area.create({ data: { name: area, base_branch_id: null } });
     expect((await as(csm).put(`/api/recces/${nid}/order`).send({ order_no: order.order_no })).status).toBe(200);
   });
 
@@ -390,13 +390,13 @@ describe("office: who sees, link, export, settings", () => {
     // The client's own CSM still wins.
     expect((await loadReportData(id)).csm?.name).not.toBe(me.name);
     // A client with no CSM of its own (CSM "Sai Balaji Digitals") gets the picked Admin.
-    await prisma.client.update({ where: { id: clientId }, data: { csm_user_id: null } });
+    await setCsm({ id: clientId }, { csm_user_id: null });
     try {
       expect((await loadReportData(id)).csm?.name).toBe(me.name);
       await as(admin).put("/api/recces/settings").send({ house_admin_id: 0 });
       expect((await loadReportData(id)).csm).toBeNull();
     } finally {
-      await prisma.client.update({ where: { id: clientId }, data: { csm_user_id: csm.id } });
+      await setCsm({ id: clientId }, { csm_user_id: csm.id });
       await as(admin).put("/api/recces/settings").send({ house_admin_id: 0 });
     }
   });

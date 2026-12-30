@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
 import { ORDER_TEMPLATE_HEADER } from "../../src/utils/order-template";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 /**
  * "Fix this" (2026-12-25): every upload takes its valid rows, says which cells of the others are
@@ -18,7 +18,7 @@ beforeAll(async () => {
   await prisma.orderSequence.upsert({ where: { id: 1 }, update: {}, create: { id: 1, year_code: "26", last_number: 12 } });
   [clean, dirty, media, place] = [uniq("Clean Client "), uniq("Dirty Client "), uniq("Fix Media "), uniq("Fix Place ")];
   await addMasters({ clients: [clean, dirty], media: [media], locations: [place] });
-  await prisma.client.updateMany({ where: { name: { in: [clean, dirty] } }, data: { csm_user_id: csm.id } });
+  for (const name of [clean, dirty]) await setCsm({ name }, { csm_user_id: csm.id });
 });
 
 const book = (rows: unknown[][], name = "Sheet1") => {

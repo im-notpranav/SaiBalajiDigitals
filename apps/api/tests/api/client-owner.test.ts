@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { CLIENT_DETAILS, addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { CLIENT_DETAILS, addMasters, as, makeUser, prisma, uniq, clientData, csmsIn } from "./helpers";
 
 /** Role review 2026-12-11, phase 2: each client's CSM and backup (D7/D8), and the admin's hold release (D12). */
 
@@ -29,7 +29,7 @@ const orderBody = (client: string) => ({
 
 async function ownedClient(withBackup = true) {
   const name = uniq("Owned Client ");
-  await prisma.client.create({ data: { name, csm_user_id: owner.id, backup_csm_user_id: withBackup ? backup.id : null } });
+  await prisma.client.create({ data: clientData({ name, csm_user_id: owner.id, backup_csm_user_id: withBackup ? backup.id : null }) });
   return name;
 }
 
@@ -102,14 +102,14 @@ describe("master library: picking a client's CSM", () => {
     const name = uniq("Picked Client ");
     const res = await as(superAdmin).post("/api/master-library/clients").send({ name, csm_user_id: owner.id, backup_csm_user_id: backup.id, ...CLIENT_DETAILS });
     expect(res.status).toBe(201);
-    const row = await prisma.client.findUniqueOrThrow({ where: { name } });
+    const row = { ...(await prisma.client.findUniqueOrThrow({ where: { name } })), ...(await csmsIn({ name })) };
     expect(row).toMatchObject({ csm_user_id: owner.id, backup_csm_user_id: backup.id, csm_name: owner.name });
 
     expect((await as(superAdmin).patch(`/api/master-library/clients/${row.id}`).send({ backup_csm_user_id: owner.id })).status).toBe(400);
     expect((await as(superAdmin).patch(`/api/master-library/clients/${row.id}`).send({ csm_user_id: admin.id })).status).toBe(400);
     const cleared = await as(superAdmin).patch(`/api/master-library/clients/${row.id}`).send({ csm_user_id: null, backup_csm_user_id: null });
     expect(cleared.status).toBe(200);
-    expect(await prisma.client.findUniqueOrThrow({ where: { name } })).toMatchObject({ csm_user_id: null, backup_csm_user_id: null });
+    expect(await csmsIn({ name })).toMatchObject({ csm_user_id: null, backup_csm_user_id: null });
   });
 
   it("the client sheet's CSM names link to CSM users; house names stay open; unknown names are listed", async () => {
@@ -132,14 +132,14 @@ describe("master library: picking a client's CSM", () => {
     const res = await as(superAdmin).post("/api/master-library/import").set("Content-Type", "application/octet-stream").send(file);
     expect(res.status).toBe(200);
     expect(res.body.csm_link.unmatched).toEqual([{ name: stranger, clients: 1 }]);
-    expect((await prisma.client.findUniqueOrThrow({ where: { name: a } })).csm_user_id).toBe(owner.id);
-    expect((await prisma.client.findUniqueOrThrow({ where: { name: b } })).csm_user_id).toBeNull();
-    expect((await prisma.client.findUniqueOrThrow({ where: { name: c } })).csm_user_id).toBeNull();
+    expect((await csmsIn({ name: a })).csm_user_id).toBe(owner.id);
+    expect((await csmsIn({ name: b })).csm_user_id).toBeNull();
+    expect((await csmsIn({ name: c })).csm_user_id).toBeNull();
 
     // Once a CSM of that name exists, the link button picks it up.
     const late = await prisma.user.create({ data: { name: stranger, username: uniq("LATE").toUpperCase(), password: "not-used", role: "CSM" } });
     expect((await as(superAdmin).post("/api/master-library/clients/link-csms")).status).toBe(200);
-    expect((await prisma.client.findUniqueOrThrow({ where: { name: c } })).csm_user_id).toBe(late.id);
+    expect((await csmsIn({ name: c })).csm_user_id).toBe(late.id);
   });
 });
 
@@ -206,7 +206,7 @@ describe("client names everywhere (2026-12-20)", () => {
   it("the client pick-list finds a client by its short name and gives the full name", async () => {
     const full = uniq("Cheil India Pvt Ltd ");
     const short = uniq("Samsung ");
-    await prisma.client.create({ data: { name: full, short_name: short, csm_user_id: owner.id } });
+    await prisma.client.create({ data: clientData({ name: full, short_name: short, csm_user_id: owner.id }) });
     const res = await as(owner).get(`/api/clients?q=${encodeURIComponent(short)}`);
     expect(res.status).toBe(200);
     expect(res.body.clients).toEqual([full]);

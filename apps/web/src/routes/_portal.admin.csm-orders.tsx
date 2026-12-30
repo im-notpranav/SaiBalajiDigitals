@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useMemo } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -155,7 +156,7 @@ function CsmOrdersPage() {
                     const { className, ...row } = link({ to: "/admin/orders/$id", params: { id: String(o.id) } });
                     return (
                       <tr key={o.id} {...row} className={cn("border-b last:border-0 hover:bg-muted/20", className)}>
-                        <td className={TD}><Link to="/admin/orders/$id" params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">{o.order_no}</Link></td>
+                        <td className={TD}><Link to="/admin/orders/$id" params={{ id: String(o.id) }} className="font-mono text-xs font-semibold text-primary hover:underline">{o.order_no}<BranchTag of={o} /></Link></td>
                         <td className={TD}><ClientName name={o.client_name} /></td>
                         <td className={TD}>{o.csm}</td>
                         <td className={cn(TD, "whitespace-nowrap")}>{format(new Date(o.date), "dd MMM yyyy")}</td>

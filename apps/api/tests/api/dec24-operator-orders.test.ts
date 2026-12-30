@@ -19,7 +19,7 @@ const ids = (res: any) => res.body.data.map((o: any) => o.id);
 
 beforeAll(async () => {
   [csm, op, other, onMachine] = await Promise.all([makeUser("CSM"), makeUser("PRODUCTION"), makeUser("PRODUCTION"), makeUser("PRODUCTION")]);
-  machineId = (await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } })).id;
+  machineId = (await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } })).id;
   await prisma.operatorMachine.create({ data: { user_id: onMachine.id, machine_id: machineId } });
 });
 

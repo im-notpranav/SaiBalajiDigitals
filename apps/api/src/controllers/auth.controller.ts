@@ -6,6 +6,7 @@ import { issueAuthCookie, clearAuthCookie } from "../utils/auth-cookie";
 
 import { loginSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { branchView } from "../utils/branches";
 import { rolesOf, sessionUserOf } from "../utils/roles";
 
 /**
@@ -58,7 +59,7 @@ export const login = async (req: Request, res: Response) => {
 
     // Sign-in always starts in the main role; the switcher moves to the others (D16).
     return res.status(200).json({
-      user: sessionUserOf({
+      user: { ...sessionUserOf({
         id: user.id,
         name: user.name,
         username: user.username,
@@ -69,7 +70,7 @@ export const login = async (req: Request, res: Response) => {
         whatsapp_opt_out: user.whatsapp_opt_out,
         photo_url: user.photo_url,
         is_super_admin: user.is_super_admin,
-      }),
+      }), ...(await branchView(user.role, user.branch_id)) },
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -97,10 +98,12 @@ export const getMe = async (req: Request, res: Response) => {
         whatsapp_opt_out: true,
         photo_url: true,
         is_super_admin: true,
+        branch_id: true,
       }
     });
     if (!user) return res.status(404).json({ message: "User not found" });
-    return res.status(200).json({ user: sessionUserOf(user, req.user!.role) });
+    const { branch_id, ...me } = user;
+    return res.status(200).json({ user: { ...sessionUserOf(me, req.user!.role), ...(await branchView(req.user!.role, branch_id)) } });
   } catch (error) {
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -116,7 +119,7 @@ export const switchRole = async (req: Request, res: Response) => {
     const wanted = typeof req.body?.role === "string" ? req.body.role : "";
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
-      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true, password_changed_at: true },
+      select: { id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true, is_super_admin: true, password_changed_at: true, branch_id: true },
     });
     if (!user) return res.status(404).json({ message: "User not found" });
     if (!rolesOf(user).includes(wanted)) return res.status(403).json({ message: "You do not hold that role." });
@@ -131,7 +134,7 @@ export const switchRole = async (req: Request, res: Response) => {
       });
     }
     issueAuthCookie(res, { ...user, active_role: wanted === user.role ? null : wanted });
-    return res.status(200).json({ user: sessionUserOf((({password_changed_at, ...safe}) => safe)(user), wanted) });
+    return res.status(200).json({ user: { ...sessionUserOf((({password_changed_at, branch_id, ...safe}) => safe)(user), wanted), ...(await branchView(wanted, user.branch_id)) } });
   } catch (error) {
     console.error("Switch role error:", error);
     return res.status(500).json({ message: "Internal server error" });

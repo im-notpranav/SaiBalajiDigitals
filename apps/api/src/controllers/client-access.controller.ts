@@ -1,3 +1,4 @@
+import { backedBy, clientCsms, csmIn, csmShown, openIn, ownedBy } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
@@ -42,17 +43,13 @@ export const listBorrowableClients = async (req: Request, res: Response) => {
     const clients = await prisma.client.findMany({
       where: {
         is_active: true,
-        // Someone else's: a null backup must not drop the client (NULL <> me is not true in SQL).
-        AND: [
-          { csm_user_id: { not: null } },
-          { csm_user_id: { not: me } },
-          { OR: [{ backup_csm_user_id: null }, { backup_csm_user_id: { not: me } }] },
-        ],
+        // Someone else's in this branch.
+        NOT: { OR: [openIn(), ownedBy(me), backedBy(me)] },
       },
-      select: { id: true, name: true, short_name: true, csmUser: { select: { id: true, name: true } } },
+      select: { id: true, name: true, short_name: true, ...clientCsms },
       orderBy: { name: "asc" },
     });
-    return res.json(clients.map((c) => ({ id: c.id, name: c.name, short_name: c.short_name, owner: c.csmUser })));
+    return res.json(clients.map((c) => ({ id: c.id, name: c.name, short_name: c.short_name, owner: csmShown(c) })));
   } catch (err) {
     console.error("listBorrowableClients", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -97,10 +94,11 @@ export const askClientAccess = async (req: Request, res: Response) => {
     const user = req.user!;
     const client = await prisma.client.findUnique({
       where: { id: parsed.data.client_id },
-      select: { id: true, name: true, is_active: true, csm_user_id: true, backup_csm_user_id: true, csmUser: { select: { id: true, name: true, is_active: true } } },
+      select: { id: true, name: true, is_active: true, ...clientCsms },
     });
     if (!client || !client.is_active) return res.status(404).json({ message: "That client is not in the Master Library." });
-    if (!client.csm_user_id || client.csm_user_id === user.id || client.backup_csm_user_id === user.id) {
+    const owner = csmIn(client);
+    if (!owner?.csm_user_id || owner.csm_user_id === user.id || owner.backup_csm_user_id === user.id) {
       return res.status(400).json({ message: `You can already open orders for ${client.name}.` });
     }
     const open = await prisma.clientAccessRequest.findFirst({
@@ -110,19 +108,19 @@ export const askClientAccess = async (req: Request, res: Response) => {
     if (open) {
       return res.status(409).json({
         message: open.status === "PENDING"
-          ? `You already asked for ${client.name}. Wait for ${client.csmUser?.name ?? "its CSM"} to answer.`
+          ? `You already asked for ${client.name}. Wait for ${owner.csmUser?.name ?? "its CSM"} to answer.`
           : `You already have one order allowed on ${client.name}. Open it from New Order.`,
       });
     }
     const row = await prisma.clientAccessRequest.create({
-      data: { client_id: client.id, requester_id: user.id, owner_id: client.csm_user_id, reason: parsed.data.reason || null },
+      data: { client_id: client.id, requester_id: user.id, owner_id: owner.csm_user_id, reason: parsed.data.reason || null },
       select: SELECT,
     });
     const why = parsed.data.reason ? ` Reason: ${parsed.data.reason}` : "";
-    await notifyUser(client.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
+    await notifyUser(owner.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
     // An admin may answer in the CSM's place, as when the CSM is on leave. The Operations Head
     // is told too (2026-12-12), to watch only.
-    if (!client.csmUser?.is_active) {
+    if (!owner.csmUser?.is_active) {
       const admins = await prisma.user.findMany({ where: { ...withAnyRole(["ADMIN", "OPERATIONS_HEAD"]), is_active: true }, select: { id: true, role: true, extra_roles: true } });
       const approvers = await approversOf(["CLIENT_ACCESS"], [user.id]);
       for (const a of approvers) {

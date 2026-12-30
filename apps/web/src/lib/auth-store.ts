@@ -3,6 +3,7 @@ import { authApi } from "../api/auth";
 import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
 import { forgetPickedFy } from "./fy";
+import { forgetPickedBranch } from "./branch";
 
 export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER" | "TELECALLER";
 
@@ -38,6 +39,16 @@ export interface AuthUser {
   whatsapp_opt_out?: boolean;
   photo_url?: string | null;
   is_super_admin?: boolean;
+  /** The branch this person is held to in this role; sent once a second branch is open. */
+  branch?: BranchRef;
+  /** For head office: the open branches, to look at one at a time. Sent only when there are several. */
+  branches?: BranchRef[];
+}
+
+export interface BranchRef {
+  id: number;
+  name: string;
+  code: string;
 }
 
 const AUTH_KEY = ["auth", "me"];
@@ -57,6 +68,7 @@ const login = async (username: string, password: string): Promise<AuthUser> => {
   const user: AuthUser = await authApi.login(username, password);
   // Everyone starts in the current financial year (B1).
   forgetPickedFy();
+  forgetPickedBranch();
   await setSignedInUser(user);
   return user;
 };
@@ -66,12 +78,14 @@ const logout = async () => {
   await forgetPushOnSignOut();
   await authApi.logout();
   forgetPickedFy();
+  forgetPickedBranch();
   await setSignedInUser(null);
 };
 
 /** Moves the session to another of the person's roles. Everything cached goes, as on a new sign-in. */
 const switchRole = async (role: UserRole): Promise<AuthUser> => {
   const user: AuthUser = await authApi.switchRole(role);
+  forgetPickedBranch();
   await setSignedInUser(user);
   return user;
 };

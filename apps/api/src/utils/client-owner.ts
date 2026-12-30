@@ -1,10 +1,13 @@
 import type { Prisma } from "@prisma/client";
+import { currentBranch } from "./branch-scope";
+import { csmBranch } from "./branches";
 import { prisma } from "./prisma";
 
 /**
  * Who may open orders for a client (2026-12-11, D7/D8): the client's CSM, its backup CSM, and
- * admins. A client with no CSM set (house clients such as "Sai Balaji Digitals", or a blank
- * CSM in the client sheet) is open to every CSM.
+ * admins. Each branch has its own CSM for a client (owner, 2026-12-29). A client with no CSM in a
+ * branch (house clients such as "Sai Balaji Digitals", or a blank CSM in the client sheet) is open
+ * to every CSM of that branch.
  */
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -15,6 +18,68 @@ export async function uniqueClientId(db: Db, name: string): Promise<number | nul
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
+/** The clients this person is the CSM of. A CSM works in one branch, so it is always that branch's. */
+export const ownedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { csm_user_id: userId } } });
+export const backedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { backup_csm_user_id: userId } } });
+/** The clients with no CSM in a branch; none given means the default branch. */
+export const openIn = (branch: number | null = currentBranch()): Prisma.ClientWhereInput => ({
+  branchCsms: { none: { csm_user_id: { not: null }, ...(branch === null ? { branch: { is_default: true } } : { branch_id: branch }) } },
+});
+
+const person = { select: { id: true, name: true, phone: true, is_active: true } } as const;
+/** To select on a client whose CSMs are read with csmIn, csmShown or withCsms. */
+export const clientCsms = {
+  branchCsms: {
+    select: {
+      branch_id: true, csm_user_id: true, backup_csm_user_id: true, backup_finance: true, backup_conversion: true,
+      csmUser: person, backupCsm: person, branch: { select: { name: true, code: true, is_default: true } },
+    },
+    orderBy: { branch_id: "asc" },
+  },
+} satisfies Prisma.ClientSelect;
+type CsmRow = Prisma.ClientGetPayload<{ select: typeof clientCsms }>["branchCsms"][number];
+type WithCsms = { branchCsms: CsmRow[] };
+
+/** Who looks after the client in a branch: the reader's when none is given, for head office the default one. */
+export const csmIn = (c: WithCsms | null | undefined, branch: number | null = currentBranch()): CsmRow | undefined =>
+  c?.branchCsms.find((r) => (branch === null ? r.branch.is_default : r.branch_id === branch));
+
+const idName = (u: { id: number; name: string } | null | undefined) => (u ? { id: u.id, name: u.name } : null);
+
+/**
+ * The client's CSM as a list shows it. Head office reads every branch's, those of another than the
+ * default with its code: "Ravi, Sita (VJA)".
+ */
+export function csmShown(c: WithCsms): { id: number; name: string } | null {
+  const rows = c.branchCsms.filter((r) => r.csmUser).sort((a, b) => Number(b.branch.is_default) - Number(a.branch.is_default));
+  if (!rows.length) return null;
+  const tag = currentBranch() === null;
+  return { id: rows[0]!.csmUser!.id, name: rows.map((r) => (tag && !r.branch.is_default ? `${r.csmUser!.name} (${r.branch.code})` : r.csmUser!.name)).join(", ") };
+}
+
+/**
+ * A client for the Master Library: the plain CSM fields are the reader's branch (the default one for
+ * head office), and branch_csms holds every branch's.
+ */
+export function withCsms<C extends WithCsms>({ branchCsms, ...c }: C) {
+  const main = csmIn({ branchCsms });
+  return {
+    ...c,
+    csm_user_id: main?.csm_user_id ?? null,
+    backup_csm_user_id: main?.backup_csm_user_id ?? null,
+    backup_finance: main?.backup_finance ?? false,
+    backup_conversion: main?.backup_conversion ?? false,
+    csmUser: idName(main?.csmUser),
+    backupCsm: idName(main?.backupCsm),
+    csm_shown: csmShown({ branchCsms })?.name ?? null,
+    branch_csms: branchCsms.map((r) => ({
+      branch_id: r.branch_id, branch_name: r.branch.name,
+      csm_user_id: r.csm_user_id, backup_csm_user_id: r.backup_csm_user_id, backup_finance: r.backup_finance, backup_conversion: r.backup_conversion,
+      csm: idName(r.csmUser), backup: idName(r.backupCsm),
+    })),
+  };
+}
+
 /**
  * Whether this CSM looks after the client for this kind of work: its own CSM always (2026-12-11),
  * even once the client is archived, and its backup only when the admin has ticked it for them.
@@ -23,34 +88,38 @@ export async function delegated(db: Db, clientId: number | null, userId: number,
   return !!clientId && !!await db.client.findFirst({
     where: {
       id: clientId,
-      OR: [{ csm_user_id: userId }, { is_active: true, backup_csm_user_id: userId, [action]: true }],
+      OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: userId, [action]: true } } }],
     },
     select: { id: true },
   });
 }
 
 /** False for a backup CSM the admin has not ticked for conversion, even on an order they raised. */
-export const mayConvertFor = (
-  client: { csm_user_id: number | null; backup_csm_user_id: number | null; backup_conversion: boolean },
-  userId: number,
-) => client.csm_user_id === userId || client.backup_csm_user_id !== userId || client.backup_conversion;
+export const mayConvertFor = (client: WithCsms, userId: number) => {
+  const r = csmIn(client);
+  return !r || r.csm_user_id === userId || r.backup_csm_user_id !== userId || r.backup_conversion;
+};
 
 export interface ClientOwners {
   name: string;
   csm: { id: number; name: string } | null;
   backup: { id: number; name: string } | null;
+  /** The same for each branch the reader sees, for head office to pick a CSM of any of them. */
+  branches?: { branch_id: number; csm: { id: number; name: string } | null; backup: { id: number; name: string } | null }[];
 }
 
-export async function ownersOf(db: Db, clientName: string): Promise<ClientOwners | null> {
+/** Who owns the client in a branch: the reader's when none is given. */
+export async function ownersOf(db: Db, clientName: string, branch: number | null = currentBranch()): Promise<ClientOwners | null> {
   const c = await db.client.findFirst({
     where: { name: { equals: clientName, mode: "insensitive" } },
-    select: {
-      name: true,
-      csmUser: { select: { id: true, name: true } },
-      backupCsm: { select: { id: true, name: true } },
-    },
+    select: { name: true, ...clientCsms },
   });
-  return c ? { name: c.name, csm: c.csmUser, backup: c.backupCsm } : null;
+  if (!c) return null;
+  const r = csmIn(c, branch);
+  return {
+    name: c.name, csm: idName(r?.csmUser), backup: idName(r?.backupCsm),
+    branches: c.branchCsms.map((b) => ({ branch_id: b.branch_id, csm: idName(b.csmUser), backup: idName(b.backupCsm) })),
+  };
 }
 
 /** Null when this CSM may open orders for the client, else the reason, in words. */
@@ -65,7 +134,7 @@ export function ownerProblem(owners: ClientOwners | null, csmUserId: number, who
 
 /** Null when this CSM may open orders for the client, else the reason. */
 export async function csmMayOpen(db: Db, clientName: string, csmUserId: number, who: "you" | string = "you") {
-  return ownerProblem(await ownersOf(db, clientName), csmUserId, who);
+  return ownerProblem(await ownersOf(db, clientName, await csmBranch(db, csmUserId)), csmUserId, who);
 }
 
 /**
@@ -105,12 +174,12 @@ export async function useBorrowedAccess(tx: Prisma.TransactionClient, accessId: 
   if (count !== 1) throw new BorrowConflict("This client's one-order access was just used. Ask its CSM again.");
 }
 
-/** The where-clause for clients a CSM may open orders for, borrowed ones included. */
+/** The where-clause for clients the CSM asking may open orders for, borrowed ones included. */
 export const clientsOpenTo = (csmUserId: number, borrowed = false): Prisma.ClientWhereInput => ({
   OR: [
-    { csm_user_id: null },
-    { csm_user_id: csmUserId },
-    { backup_csm_user_id: csmUserId },
+    openIn(),
+    ownedBy(csmUserId),
+    backedBy(csmUserId),
     ...(borrowed ? [{ accessRequests: { some: { requester_id: csmUserId, status: "APPROVED" as const } } }] : []),
   ],
 });
@@ -122,7 +191,7 @@ export const clientsOpenTo = (csmUserId: number, borrowed = false): Prisma.Clien
 export const clientsShownTo = (csmUserId: number, borrowed = false): Prisma.ClientWhereInput => ({
   OR: [
     { is_active: true, ...clientsOpenTo(csmUserId, borrowed) },
-    { is_active: false, OR: [{ csm_user_id: csmUserId }, { backup_csm_user_id: csmUserId }] },
+    { is_active: false, OR: [ownedBy(csmUserId), backedBy(csmUserId)] },
   ],
 });
 

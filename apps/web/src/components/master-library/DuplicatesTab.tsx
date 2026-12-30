@@ -10,7 +10,7 @@ import { EmptyState, ErrorState, errorText } from "@/components/layout/PageState
 import { cn } from "@/lib/utils";
 import {
   KIND_LABELS,
-  LOCALITY_LABELS,
+  localityText,
   fetchDuplicates,
   markNotSame,
   masterKeys,
@@ -29,7 +29,7 @@ const suggestedKeep = (members: MasterEntry[]) =>
 const memberDetail = (kind: MasterKind, m: MasterEntry) =>
   [
     kind === "CLIENT" && m.code ? m.code : null,
-    kind === "LOCATION" && m.locality && !m.needs_confirmation ? LOCALITY_LABELS[m.locality] : null,
+    kind === "LOCATION" && m.locality && !m.needs_confirmation ? localityText(m) : null,
     usageText(kind, m),
   ]
     .filter(Boolean)

@@ -149,7 +149,7 @@ ALTER TABLE "OrderAdjustment" ADD CONSTRAINT "OrderAdjustment_amount_check" CHEC
 -- The six machines.
 INSERT INTO "Machine" ("name", "sort_order") VALUES
   ('CNC', 1), ('Epson', 2), ('Solvent', 3), ('UV Machine', 4), ('Outward', 5), ('Order Sheet', 6)
-ON CONFLICT ("name") DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- A new line, or a line whose line item changes, takes the line item's default machine unless
 -- one was given. Every path that writes lines (forms, bulk upload, approved requests) gets it.
@@ -345,6 +345,8 @@ CREATE TRIGGER work_job_branch BEFORE INSERT OR UPDATE OF order_id ON "WorkJob" 
 CREATE TRIGGER recce_branch BEFORE INSERT ON "Recce" FOR EACH ROW EXECUTE FUNCTION record_branch();
 CREATE TRIGGER machine_branch BEFORE INSERT ON "Machine" FOR EACH ROW EXECUTE FUNCTION record_branch();
 CREATE TRIGGER vehicle_branch BEFORE INSERT ON "Vehicle" FOR EACH ROW EXECUTE FUNCTION record_branch();
+-- The starter machines above came before the branches: the migration makes what exists Hyderabad's.
+UPDATE "Machine" SET branch_id = 1 WHERE branch_id IS NULL;
 
 CREATE TRIGGER trg_branch_audit AFTER UPDATE OR DELETE ON "Branch" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 
@@ -360,3 +362,85 @@ CREATE TRIGGER trg_user_audit_update AFTER UPDATE ON "User" FOR EACH ROW
     OR OLD.branch_id IS DISTINCT FROM NEW.branch_id
   )
   EXECUTE FUNCTION fn_audit_user_row();
+
+-- 20270131000000_branch_machines
+-- A new line, or a line whose line item changes, takes the default machine that its order's branch
+-- has for the line item, unless one was given. With several there it is the main one, or the first in
+-- use when the main one is switched off. A branch with no machine for it leaves the line without one,
+-- waiting for the Production Executive: work never goes to another branch (owner, 2026-12-29).
+-- Correcting or merging a name (app.renaming_names) is not a change of line item.
+CREATE OR REPLACE FUNCTION order_item_default_machine() RETURNS trigger AS $$
+DECLARE
+  of_branch INTEGER;
+BEGIN
+  IF (TG_OP = 'INSERT' AND NEW.machine_id IS NULL)
+     OR (TG_OP = 'UPDATE' AND NEW.media IS DISTINCT FROM OLD.media AND NEW.machine_id IS NOT DISTINCT FROM OLD.machine_id
+         AND COALESCE(current_setting('app.renaming_names', true), '') <> 'on') THEN
+    of_branch := COALESCE((SELECT branch_id FROM "Order" WHERE id = NEW.order_id), (SELECT id FROM "Branch" WHERE is_default));
+    NEW.machine_id := (
+      SELECT k.id
+        FROM "Media" m
+        JOIN "Machine" k ON k.branch_id = of_branch
+         AND (k.id = m.default_machine_id
+              OR EXISTS (SELECT 1 FROM "MediaMachine" mm WHERE mm.media_id = m.id AND mm.machine_id = k.id))
+       WHERE lower(m.name) = lower(NEW.media)
+       ORDER BY k.is_active DESC, (k.id = m.default_machine_id) DESC NULLS LAST, k.id
+       LIMIT 1);
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.machine_assigned_at := CASE WHEN NEW.machine_id IS NULL THEN NULL ELSE COALESCE(NEW.machine_assigned_at, now() AT TIME ZONE 'UTC') END;
+  ELSIF NEW.machine_id IS DISTINCT FROM OLD.machine_id THEN
+    NEW.machine_assigned_at := CASE WHEN NEW.machine_id IS NULL THEN NULL ELSE now() AT TIME ZONE 'UTC' END;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- The parts of a line whose item has several default machines: those of the order's branch only.
+CREATE OR REPLACE FUNCTION order_item_media_parts() RETURNS trigger AS $$
+DECLARE
+  ids INTEGER[];
+BEGIN
+  IF TG_OP = 'UPDATE' AND (NEW.media IS NOT DISTINCT FROM OLD.media
+     OR COALESCE(current_setting('app.renaming_names', true), '') = 'on') THEN
+    RETURN NULL;
+  END IF;
+  IF NEW.machine_id IS NULL OR NEW.production_completed OR NEW.started_at IS NOT NULL OR NEW.installed_at IS NOT NULL
+     OR EXISTS (SELECT 1 FROM "OrderItemAssignment" a WHERE a.order_item_id = NEW.id)
+     OR EXISTS (SELECT 1 FROM "OrderItemMachine" p WHERE p.order_item_id = NEW.id AND (p.started_at IS NOT NULL OR p.completed_at IS NOT NULL)) THEN
+    RETURN NULL;
+  END IF;
+  DELETE FROM "OrderItemMachine" WHERE order_item_id = NEW.id;
+  -- A line sent back waits for the Production Executive to pick its machines.
+  IF NEW.returned_at IS NOT NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT array_agg(mm.machine_id) INTO ids
+    FROM "Media" m
+    JOIN "MediaMachine" mm ON mm.media_id = m.id
+    JOIN "Machine" k ON k.id = mm.machine_id AND k.is_active
+   WHERE lower(m.name) = lower(NEW.media)
+     AND k.branch_id = COALESCE((SELECT branch_id FROM "Order" WHERE id = NEW.order_id), (SELECT id FROM "Branch" WHERE is_default));
+  IF cardinality(ids) > 1 AND NEW.machine_id = ANY (ids) THEN
+    INSERT INTO "OrderItemMachine" ("order_item_id", "machine_id", "assigned_at")
+    SELECT NEW.id, x, now() AT TIME ZONE 'UTC' FROM unnest(ids) AS x;
+  END IF;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+-- 20270201000000_client_branch_csm
+-- A person moved to another branch no longer looks after clients in the one they left: those clients
+-- are open to that branch's CSMs until the admin gives them to one (docs/planning/BRANCHES_PLAN.md).
+CREATE OR REPLACE FUNCTION user_leaves_clients() RETURNS trigger AS $$
+BEGIN
+  UPDATE "ClientBranchCsm" SET csm_user_id = NULL WHERE csm_user_id = NEW.id AND branch_id <> NEW.branch_id;
+  UPDATE "ClientBranchCsm" SET backup_csm_user_id = NULL, backup_finance = false, backup_conversion = false
+   WHERE backup_csm_user_id = NEW.id AND branch_id <> NEW.branch_id;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER user_leaves_clients AFTER UPDATE OF branch_id ON "User" FOR EACH ROW
+  WHEN (NEW.branch_id IS NOT NULL AND NEW.branch_id IS DISTINCT FROM OLD.branch_id)
+  EXECUTE FUNCTION user_leaves_clients();
+CREATE TRIGGER trg_client_branch_csm_audit AFTER UPDATE OR DELETE ON "ClientBranchCsm" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();

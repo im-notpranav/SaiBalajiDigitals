@@ -221,6 +221,9 @@ export interface Order {
   merged_into_no?: string | null;
   created_by?: number;
   creator_name?: string;
+  /** The branch it is of: sent to head office once a second branch is open. */
+  branch?: { name: string; code: string } | null;
+  branch_id?: number | null;
   items: OrderItem[];
   /** Present on list and detail reads. One entry for a single-store order. */
   stores?: OrderStore[];

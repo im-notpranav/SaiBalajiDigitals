@@ -13,6 +13,8 @@ export interface BlockReason {
   since: string;
   days: number;
   limit: number;
+  /** The other branch it is of, when the reader cannot open it. */
+  branch?: string;
 }
 
 export interface BlockState {

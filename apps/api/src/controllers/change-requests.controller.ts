@@ -197,7 +197,7 @@ async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
   const moved = (p.stores ?? []).some((s) => s.location && s.location !== order.stores.find((x) => x.id === s.id)?.location) || !!p.new_stores?.length;
   if (!order.is_lump_sum && !order.is_general && (dropsIt || (moved && !line && !p.transport))) {
     const locations = [...order.stores.map((x) => p.stores?.find((s) => s.id === x.id)?.location ?? x.location), ...(p.new_stores ?? []).map((s) => s.location)];
-    if (await wantsTransport(prisma, locations)) {
+    if (await wantsTransport(prisma, locations, order.branch_id)) {
       if (dropsIt) throw new HttpError(409, "A store is Out of Base City, so the transportation line stays.");
       const { message, ...rest } = transportNeededBody();
       const named = (await transportMedia()).name.trim().toLowerCase();

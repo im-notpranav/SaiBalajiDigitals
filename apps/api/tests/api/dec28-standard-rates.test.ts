@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
 import { ORDER_TEMPLATE_HEADER, parseOrderTemplate } from "../../src/utils/order-template";
 import { LINES_HEADER, readLines } from "../../src/services/quotation/excel";
-import { addMasters, as, CLIENT_DETAILS, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /**
  * Owner, 2026-12-28: a rate below the standard still makes the order and holds only its bill; line
@@ -38,7 +38,7 @@ beforeAll(async () => {
   await prisma.media.update({ where: { name: flex }, data: { standard_rate: 60 } });
   await prisma.media.update({ where: { name: adaptor }, data: { standard_rate: 1250, per_piece: true } });
   await prisma.media.update({ where: { name: open }, data: { standard_rate: 1 } });
-  client = await prisma.client.create({ data: { name: uniq("Rates "), csm_user_id: csm.id } });
+  client = await prisma.client.create({ data: clientData({ name: uniq("Rates "), csm_user_id: csm.id }) });
 });
 
 describe("a rate below the standard", () => {
@@ -85,7 +85,7 @@ describe("a rate below the standard", () => {
   });
 
   it("a client's approved rate stands, and approving the card frees the lines it allows", async () => {
-    const theirs = await prisma.client.create({ data: { name: uniq("Carded "), csm_user_id: csm.id } });
+    const theirs = await prisma.client.create({ data: clientData({ name: uniq("Carded "), csm_user_id: csm.id }) });
     const first = await send(csm, [line(flex, 50)], theirs.name);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     const held = () => prisma.orderItem.count({ where: { low_rate_state: "PENDING", order: { client_name: theirs.name } } });

@@ -12,13 +12,23 @@ import { fetchCsmOptions } from "@/api/allocation";
 import { useAuth } from "@/lib/auth-store";
 import { isNamedCsm } from "@/lib/client-owner";
 import { LocationCombobox } from "@/components/orders/AutocompleteComboboxes";
-import type { MasterKind } from "@/api/masterLibrary";
+import { useOpenBranches } from "@/api/branches";
+import type { BranchCsm, MasterKind } from "@/api/masterLibrary";
 
 /**
  * The details beside a name, as the company sheets carry them: a client's short name and
  * contact, a line item's default machines, a location's state. Shared by the admin's add/edit
  * dialog, the approve dialog and the CSM's request dialog.
  */
+
+/** Who looks after a client in a branch other than the main one, ids as text, "" for none. */
+export interface BranchOwners {
+  csm: string;
+  backup: string;
+  finance: boolean;
+  conversion: boolean;
+}
+const NO_OWNERS: BranchOwners = { csm: "", backup: "", finance: false, conversion: false };
 
 export interface Details {
   short_name: string;
@@ -34,6 +44,8 @@ export interface Details {
   backup_csm_user_id: string;
   backup_finance: boolean;
   backup_conversion: boolean;
+  /** Clients, admin dialog only: the same for each other branch, by its id. */
+  branch_csms: Record<number, BranchOwners>;
   /** Clients, admin dialog only: days after the billing date a bill falls due (D15), as text. */
   credit_days: string;
   /** Clients, admin dialog only: a Sai Balaji Digitals company (the admin keeps its rate card). */
@@ -58,7 +70,7 @@ export interface Details {
   state: string;
 }
 
-export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, no_bill: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", production_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
+export const EMPTY_DETAILS: Details = { short_name: "", address: "", gstin: "", is_house: false, is_cash: false, no_bill: false, line_po: false, contact_person: "", contact_number: "", email: "", csm_name: "", csm_user_id: "", backup_csm_user_id: "", backup_finance: false, backup_conversion: false, branch_csms: {}, credit_days: "30", machine_ids: [], hsn_code: "", standard_rate: "", production_rate: "", rate_varies: false, payment_no_limit: false, per_piece: false, state: "" };
 
 /** Details from a saved entry or a request's details, blanks where nothing is known. */
 export function detailsOf(src: Record<string, unknown> | null | undefined): Details {
@@ -81,6 +93,9 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     csm_name: s("csm_name"),
     csm_user_id: typeof src?.csm_user_id === "number" ? String(src.csm_user_id) : "",
     backup_csm_user_id: typeof src?.backup_csm_user_id === "number" ? String(src.backup_csm_user_id) : "",
+    branch_csms: Object.fromEntries(
+      ((src?.branch_csms ?? []) as BranchCsm[]).map((r) => [r.branch_id, { csm: String(r.csm_user_id ?? ""), backup: String(r.backup_csm_user_id ?? ""), finance: r.backup_finance, conversion: r.backup_conversion }]),
+    ),
     credit_days: typeof src?.credit_days === "number" ? String(src.credit_days) : "30",
     machine_ids: Array.isArray(machines) ? machines.filter((x): x is number => typeof x === "number") : [],
     hsn_code: s("hsn_code"),
@@ -107,7 +122,7 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), ...gst, is_house: d.is_house, is_cash: d.is_cash, no_bill: d.no_bill, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), ...gst, is_house: d.is_house, is_cash: d.is_cash, no_bill: d.no_bill, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), branch_csms: Object.entries(d.branch_csms).map(([b, o]) => ({ branch_id: Number(b), csm_user_id: id(o.csm), backup_csm_user_id: o.csm ? id(o.backup) : null, backup_finance: o.finance, backup_conversion: o.conversion })), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
     return { is_cash: d.is_cash, no_bill: d.no_bill, short_name: v(d.short_name), address: v(d.address), ...gst, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
@@ -178,6 +193,35 @@ export const clientDetailsOk = (d: Details, required: boolean) =>
 const opt = <span className="font-normal text-muted-foreground">(optional)</span>;
 const req = <span className="text-destructive">*</span>;
 
+/** The CSM and backup of a client in one other branch. */
+function BranchOwnerFields({ branch, csms, value, onChange }: { branch: string; csms: { id: number; name: string }[]; value: BranchOwners; onChange: (o: BranchOwners) => void }) {
+  const pick = (label: string, none: string, current: string, options: { id: number; name: string }[], set: (v: string) => void, disabled = false) => (
+    <div className="grid gap-2">
+      <Label>{label} {opt}</Label>
+      <Select value={current || "NONE"} onValueChange={(v) => set(v === "NONE" ? "" : v)} disabled={disabled}>
+        <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="NONE">{none}</SelectItem>
+          {options.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  return (
+    <fieldset className="grid gap-4 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 sm:col-span-2 sm:grid-cols-2">
+      <legend className="px-1 text-sm font-semibold text-blue-600 dark:text-blue-400">{branch}</legend>
+      {pick(`CSM in ${branch}`, `Any ${branch} CSM`, value.csm, csms, (v) => onChange(v ? { ...value, csm: v, ...(v === value.backup ? { backup: "", finance: false, conversion: false } : {}) } : NO_OWNERS))}
+      {pick(`Backup in ${branch}`, "No backup", value.backup, csms.filter((c) => String(c.id) !== value.csm), (v) => onChange({ ...value, backup: v, finance: false, conversion: false }), !value.csm)}
+      {value.backup && (
+        <div className="grid gap-2 text-sm sm:col-span-2">
+          <label className="flex gap-2"><Checkbox checked={value.finance} onCheckedChange={(v) => onChange({ ...value, finance: v === true })} />Backup may view order financials</label>
+          <label className="flex gap-2"><Checkbox checked={value.conversion} onCheckedChange={(v) => onChange({ ...value, conversion: v === true })} />Backup may convert quotations</label>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
 export function DetailFields({
   kind,
   value,
@@ -210,7 +254,13 @@ export function DetailFields({
   const set = <K extends keyof Details>(k: K, v: Details[K]) => onChange({ ...value, [k]: v });
   const { data: machines } = useQuery({ queryKey: ["machines"], queryFn: fetchMachines, enabled: kind === "MEDIA", staleTime: 60_000 });
   const { data: csmData } = useQuery({ queryKey: ["work-jobs", "csm-options"], queryFn: fetchCsmOptions, enabled: kind === "CLIENT" && owners, staleTime: 60_000 });
-  const csms = [...(csmData?.csms ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  const allCsms = [...(csmData?.csms ?? [])].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  // Each branch has its own CSM for a client: the main branch in the boxes everyone knows, the others below.
+  const branches = useOpenBranches();
+  const mainBranch = branches.find((b) => b.is_default);
+  const otherBranches = branches.filter((b) => !b.is_default);
+  const csms = allCsms.filter((c) => !mainBranch || c.branch_id === mainBranch.id);
+  const inMain = otherBranches.length > 0 && mainBranch ? ` in ${mainBranch.name}` : "";
 
   const phoneField = (
     <div className="grid gap-2">
@@ -223,7 +273,7 @@ export function DetailFields({
   );
   const csmField = (
     <div className="grid gap-2">
-      <Label>CSM {opt}</Label>
+      <Label>CSM{inMain} {opt}</Label>
       <Select
         value={value.csm_user_id || "OPEN"}
         onValueChange={(v) =>
@@ -336,7 +386,7 @@ export function DetailFields({
         )}
         {owners && (
           <div className="grid gap-2 sm:col-span-2">
-            <Label>Backup CSM {opt}</Label>
+            <Label>Backup CSM{inMain} {opt}</Label>
             {value.backup_csm_user_id && <>
               <label className="flex gap-2"><Checkbox checked={value.backup_finance} onCheckedChange={v=>set("backup_finance",v===true)} />Allow viewing order financials</label>
               <label className="flex gap-2"><Checkbox checked={value.backup_conversion} onCheckedChange={v=>set("backup_conversion",v===true)} />Allow quotation conversion</label>
@@ -355,6 +405,15 @@ export function DetailFields({
             </p>
           </div>
         )}
+        {owners && otherBranches.map((b) => (
+          <BranchOwnerFields
+            key={b.id}
+            branch={b.name}
+            csms={allCsms.filter((c) => c.branch_id === b.id)}
+            value={value.branch_csms[b.id] ?? NO_OWNERS}
+            onChange={(o) => set("branch_csms", { ...value.branch_csms, [b.id]: o })}
+          />
+        ))}
         {owners && (
           <div className="flex items-start gap-2 sm:col-span-2">
             <Checkbox id={`${idPrefix}-house`} checked={value.is_house} onCheckedChange={(c) => set("is_house", c === true)} className="mt-0.5" />

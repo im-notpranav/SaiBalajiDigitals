@@ -100,7 +100,7 @@ describe("an admin starting an order", () => {
     expect((await as(otherCsm).put(`/api/orders/${order.id}`).send({ items: [item] })).status).toBe(403);
 
     const [makers, others] = await Promise.all([makeUser("PRODUCTION"), makeUser("PRODUCTION")]);
-    const cnc = await prisma.machine.findUniqueOrThrow({ where: { name: "CNC" } });
+    const cnc = await prisma.machine.findFirstOrThrow({ where: { branch_id: 1, name: "CNC" } });
     await prisma.media.update({ where: { name: "Vinyl" }, data: { default_machine_id: cnc.id } });
     await prisma.operatorMachine.create({ data: { user_id: makers.id, machine_id: cnc.id } });
     expect(await prisma.notification.count({ where: { user_id: makers.id, order_id: order.id } })).toBe(0);

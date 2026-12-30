@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useOpenBranches } from "@/api/branches";
 import { CostDialog, digits, failed, isRate, today, unit, useCostRefresh as useRefresh } from "./CostDialog";
 import { Panel } from "./parts";
 import { RegisterTable } from "./RegisterTable";
@@ -183,6 +185,7 @@ function CheckRows({ check, onCheck, onClose }: { check: CostCheck; onCheck: (c:
 }
 
 function MonthlyCosts() {
+  const severalOpen = useOpenBranches().length > 1;
   const refresh = useRefresh();
   const { data, error, refetch } = useQuery({ queryKey: ["overheads"], queryFn: fetchOverheads, gcTime: 0 });
   const [picked, setPicked] = useState<string | null>(null);
@@ -240,6 +243,7 @@ function MonthlyCosts() {
             <li key={r.id} className="flex items-center gap-2 py-2">
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{r.label}</p>
+                {severalOpen && <Sub>{r.branch ?? "Head office"}</Sub>}
                 {r.note && <Sub>{r.note}</Sub>}
               </div>
               <Rs v={r.amount} strong />
@@ -260,9 +264,11 @@ function OverheadDialog({ month, cost, onClose }: { month: string; cost: Overhea
   const [label, setLabel] = useState(cost?.label ?? "");
   const [amount, setAmount] = useState(cost ? String(cost.amount) : "");
   const [note, setNote] = useState(cost?.note ?? "");
+  const branches = useOpenBranches();
+  const [branch, setBranch] = useState(cost?.branch_id ?? null);
   const ready = label.trim().length >= 2 && isRate(amount) && Number(amount) > 0;
   const save = useMutation({
-    mutationFn: () => saveOverhead(cost?.id ?? null, { month, label: label.trim(), amount: Number(amount), note: note.trim() || null }),
+    mutationFn: () => saveOverhead(cost?.id ?? null, { month, label: label.trim(), amount: Number(amount), note: note.trim() || null, branch_id: branch }),
     onSuccess: async () => {
       await refresh();
       onClose();
@@ -286,6 +292,18 @@ function OverheadDialog({ month, cost, onClose }: { month: string; cost: Overhea
           <div className="grid gap-1.5"><Label htmlFor="oh-label">What is it?</Label><Input id="oh-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Rent" autoFocus /></div>
           <div className="grid gap-1.5"><Label htmlFor="oh-amount">Amount (₹)</Label><Input id="oh-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(digits(e.target.value))} /></div>
           <div className="grid gap-1.5"><Label htmlFor="oh-note">Note (optional)</Label><Input id="oh-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></div>
+          {branches.length > 1 && (
+            <div className="grid gap-1.5">
+              <Label>Whose cost is it?</Label>
+              <Select value={branch ? String(branch) : "none"} onValueChange={(v) => v && setBranch(v === "none" ? null : Number(v))}>
+                <SelectTrigger aria-label="Whose cost is it?"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Head office</SelectItem>
+                  {branches.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!ready || save.isPending}>Save</Button>

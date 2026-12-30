@@ -143,7 +143,7 @@ function ProfitTable({ rows, running }: { rows: ProfitRow[]; running?: boolean }
         Result: (r) => (r.profit == null ? "Cost missing" : r.profit < 0 ? "Loss" : "Profit"),
       }}
       columns={[
-        { heads: ["Order No", running ? "Order date" : "Closed on"], width: 15, tone: "key", cell: (r) => <OrderNo id={r.order_id} no={r.order_no} sub={day(running ? r.order_date : r.closed_on)} />, total: (rows) => { const out = rows.filter((r) => r.profit == null).length; return <>Total of {rows.length - out}{out > 0 && <Sub className="font-normal">{out} without a cost left out</Sub>}</>; } },
+        { heads: ["Order No", running ? "Order date" : "Closed on"], width: 15, tone: "key", cell: (r) => <OrderNo of={r} id={r.order_id} no={r.order_no} sub={day(running ? r.order_date : r.closed_on)} />, total: (rows) => { const out = rows.filter((r) => r.profit == null).length; return <>Total of {rows.length - out}{out > 0 && <Sub className="font-normal">{out} without a cost left out</Sub>}</>; } },
         { heads: ["Client", "CSM"], width: 18, cell: (r) => <><Who client={r.client} csm={r.csm} /><Cases cases={r.cases} /></> },
         { heads: ["Income"], width: 13, align: "right", tone: "key", cell: (r) => <><Rs v={r.income} strong />{r.write_off > 0 && <Sub>{rs(r.write_off)} written off</Sub>}</>, total: pricedSum((r) => r.income) },
         { heads: ["Cost to make"], width: 13, align: "right", cell: (r) => <Rs v={r.production} />, total: pricedSum((r) => r.production) },
@@ -175,12 +175,14 @@ function GroupTable({ name, rows }: { name: string; rows: { name: string; orders
   );
 }
 
-type View = "orders" | "running" | "months" | "clients" | "csms" | "items" | "company";
+type View = "orders" | "running" | "months" | "branches" | "clients" | "csms" | "items" | "company";
 
 export function ProfitLossView({ data, onCosts }: { data: ProfitAndLoss; onCosts: () => void }) {
   const [view, setView] = useState<View>("orders");
   const [only, setOnly] = useState<"Profit" | "Loss" | "Cost missing" | null>(null);
   const t = data.totals;
+  // One branch picked at the top leaves nothing to compare.
+  if (view === "branches" && !data.by_branch.length) setView("orders");
   const rows = data.rows.filter((r) => !only || (only === "Cost missing" ? r.profit == null : r.profit != null && r.profit < 0 === (only === "Loss")));
   const pick = (p: NonNullable<typeof only>) => ({ on: only === p, onClick: () => (setView("orders"), setOnly(only === p ? null : p)) });
   return (
@@ -253,6 +255,7 @@ export function ProfitLossView({ data, onCosts }: { data: ProfitAndLoss; onCosts
             { key: "orders", label: "Closed orders" },
             { key: "running", label: "Running" },
             { key: "months", label: "By month" },
+            ...(data.by_branch.length ? [{ key: "branches" as const, label: "By branch" }] : []),
             { key: "clients", label: "By client" },
             { key: "csms", label: "By CSM" },
             { key: "items", label: "By line item" },
@@ -262,6 +265,12 @@ export function ProfitLossView({ data, onCosts }: { data: ProfitAndLoss; onCosts
         {view === "orders" && <ProfitTable rows={rows} />}
         {view === "running" && <ProfitTable rows={data.running.rows} running />}
         {view === "months" && <GroupTable name="Month" rows={data.by_month.map((m) => ({ name: m.label, orders: m.orders, income: m.income, expenses: m.expenses, profit: m.net }))} />}
+        {view === "branches" && (
+          <>
+            {data.whole && <p className="mb-3 text-sm text-muted-foreground">Each branch with its own costs. Costs of no branch are under Head office and are not split.</p>}
+            <GroupTable name="Branch" rows={data.by_branch} />
+          </>
+        )}
         {view === "clients" && <GroupTable name="Client" rows={data.by_client} />}
         {view === "csms" && <GroupTable name="CSM" rows={data.by_csm} />}
         {view === "items" && <GroupTable name="Line item" rows={data.by_media.map((m) => ({ name: m.media, orders: m.lines, income: m.income, expenses: m.cost, profit: m.profit }))} />}

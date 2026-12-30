@@ -1,3 +1,6 @@
+import { currentBranch } from "../utils/branch-scope";
+import { defaultBranchId } from "../utils/branches";
+import { localityOf } from "../utils/base-city";
 import { withEmpCode } from "../utils/emp-code";
 import { isRedoToFit, redoSelect, STORE_LINE } from "../utils/redo";
 import { clientsByShortName } from "../utils/client-short-names";
@@ -49,7 +52,7 @@ export class HttpError extends Error {
 
 export const jobInclude = {
   order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, creator_name: true, _count: { select: { notes: true } } } },
-  area: { select: { id: true, name: true, locality: true } },
+  area: { select: { id: true, name: true, base_branch_id: true } },
   csmUser:{ select: { id: true, name: true } },
   csmCode: { select: { id: true, code: true, kind: true, label: true, user: { select: { id: true, name: true } } } },
   csm2Code: { select: { id: true, code: true, kind: true, label: true, user: { select: { id: true, name: true } } } },
@@ -85,7 +88,7 @@ export function serializeJob(job: JobRow) {
     route_seq: job.route_seq,
     label: gridLabel(job),
     order: job.order ? (({ _count, ...o }) => ({ ...o, notes_count: _count.notes }))(job.order) : null,
-    area: job.area,
+    area: job.area && { id: job.area.id, name: job.area.name, locality: localityOf(job.area, job.branch_id) },
     csm: job.csmUser,
     csm_code: job.csmCode,
     csm2_code: job.csm2Code,
@@ -190,7 +193,7 @@ async function resolveJobInput(
   }
 
   const order = input.order_id
-    ? await tx.order.findUnique({ where: { id: input.order_id }, select: { id: true, order_no: true, client_name: true, created_by: true } })
+    ? await tx.order.findUnique({ where: { id: input.order_id }, select: { id: true, order_no: true, client_name: true, created_by: true, branch_id: true } })
     : null;
   if (input.order_id && !order) throw new HttpError(400, "That order does not exist.");
 
@@ -209,7 +212,7 @@ async function resolveJobInput(
     : order
       ? await areaFromStores(tx, order.id, input.store_ids)
       : null;
-  if (area && !input.locality) input.locality = area.locality;
+  if (area && !input.locality) input.locality = localityOf(area, order?.branch_id ?? currentBranch());
   // New jobs must say where they are; an older job is only asked when someone edits it to add one.
   if (!current) {
     if (!input.locality) throw new HttpError(400, "Choose Base City or Out of Base City for this job.");
@@ -522,7 +525,7 @@ export const routeSuggestions = async (req: Request, res: Response) => {
       .filter((x) => Number.isInteger(x));
     const first = await prisma.orderStore.findMany({ where: { order_id: orderId }, select: { location: true } });
     const firstNames = [...new Set(first.map((s) => s.location.trim().toLowerCase()).filter(Boolean))];
-    const areas = await prisma.area.findMany({ where: { is_active: true }, select: { id: true, name: true, district: true, locality: true } });
+    const areas = await prisma.area.findMany({ where: { is_active: true }, select: { id: true, name: true, district: true } });
     const byName = new Map(areas.map((a) => [a.name.trim().toLowerCase(), a]));
     const home = firstNames.map((n) => byName.get(n)).filter((a): a is (typeof areas)[number] => !!a);
     if (home.length === 0) return res.json({ area: null, district: null, orders: [] });
@@ -752,7 +755,7 @@ export const setJobStatus = async (req: Request, res: Response) => {
       await queueWhatsAppAfter("JOB_CANCELLED", job.members.map((m) => m.user_id), [...jobVars(job), reason], jobRef(job));
     }
     if (byCsm) {
-      await notifyRole("OPERATION_MANAGER", `Job${onOrder(job)} ${status.toLowerCase()} by the sub vendor`, `${jobSummary(job)} — ${job.sub_vendor_name}, marked by ${req.user!.name}`, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {});
+      await notifyRole("OPERATION_MANAGER", `Job${onOrder(job)} ${status.toLowerCase()} by the sub vendor`, `${jobSummary(job)} — ${job.sub_vendor_name}, marked by ${req.user!.name}`, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job), job.branch_id).catch(() => {});
     }
     const csm = csmUserOf(job);
     if (csm && csm !== req.user!.id && (status === "COMPLETED" || status === "HOLD" || status === "CANCELLED" || (status === "STARTED" && from === "ASSIGNED"))) {
@@ -796,6 +799,7 @@ export const orderOptions = async (req: Request, res: Response) => {
         status: true,
         created_by: true,
         creator_name: true,
+        branch_id: true,
         is_lump_sum: true,
         stores: {
           select: {
@@ -824,14 +828,14 @@ export const orderOptions = async (req: Request, res: Response) => {
     const areas = names.length
       ? await prisma.area.findMany({
           where: { is_active: true, OR: names.map((n) => ({ name: { equals: n, mode: "insensitive" as const } })) },
-          select: { name: true, locality: true, district: true },
+          select: { name: true, base_branch_id: true, district: true },
         })
       : [];
     const areaByName = new Map(areas.map((a) => [a.name.trim().toLowerCase(), a]));
-    const areaOf = (stores: { location: string }[]) => {
+    const areaOf = (stores: { location: string }[], branch: number | null) => {
       for (const s of stores) {
         const found = areaByName.get(s.location.trim().toLowerCase());
-        if (found) return found;
+        if (found) return { name: found.name, district: found.district, locality: localityOf(found, branch) };
       }
       return null;
     };
@@ -856,7 +860,7 @@ export const orderOptions = async (req: Request, res: Response) => {
           /** Every store still to install is printed, so a job may cover the whole order. */
           ready: open.every((s) => s.ready),
           csm_code: o.created_by ? (codeFor.get(o.created_by) ?? null) : null,
-          area: areaOf(stores),
+          area: areaOf(stores, o.branch_id),
         };
       }),
     });
@@ -870,7 +874,10 @@ const staffSelect = { id: true, name: true, role: true, extra_roles: true, phone
 /** Active CSMs, for the job form's dropdown. */
 export const csmOptions = async (_req: Request, res: Response) => {
   try {
-    const csms = await prisma.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+    const main = await defaultBranchId();
+    const rows = await prisma.user.findMany({ where: { ...withRole("CSM"), is_active: true }, select: { id: true, name: true, branch_id: true, branch: { select: { code: true, is_default: true } } }, orderBy: { name: "asc" } });
+    // Head office picks from every branch, so another branch's CSM carries its code.
+    const csms = rows.map(({ branch, ...u }) => ({ ...u, branch_id: u.branch_id ?? main, branch_code: branch && !branch.is_default ? branch.code : null }));
     return res.status(200).json({ csms });
   } catch (err) {
     return sendError(res, err);
@@ -1283,7 +1290,7 @@ export const myJobStatus = async (req: Request, res: Response) => {
       const word = status === "HOLD" ? "put on hold" : status === "CANCELLED" ? "asked to cancel" : "rejected";
       const title = `Job${onOrder(asked)} ${word} by ${who}`;
       const body = `${jobSummary(asked)}. Reason: ${note}. The Production Manager decides what happens next.`;
-      await notifyRole("OPERATION_MANAGER", title, body, "warning", asked.order?.id ?? null, jobLink(asked)).catch(() => {});
+      await notifyRole("OPERATION_MANAGER", title, body, "warning", asked.order?.id ?? null, jobLink(asked), asked.branch_id).catch(() => {});
       const tell = [...new Set([csmUserOf(asked), asked.created_by].filter((u): u is number => !!u && u !== me))];
       await Promise.all(tell.map((u) => notifyUser(u, title, body, "warning", asked.order?.id ?? null, jobLink(asked)).catch(() => {})));
       return res.status(200).json(serializeJob(asked));
@@ -1501,7 +1508,7 @@ export const sendBackJob = async (req: Request, res: Response) => {
     const title = `Sent back to the job${onOrder(job)}`;
     const body = `${jobSummary(job)}. Go back on ${day}. Reason: ${parsed.data.reason}`;
     await notifyPeople(job.members.map((m) => m.user_id), title, body, "warning", jobLink(job));
-    await notifyRole("OPERATION_MANAGER", `${user.name} sent the team back${onOrder(job)}`, body, "warning", job.order?.id ?? null, jobLink(job)).catch(() => {});
+    await notifyRole("OPERATION_MANAGER", `${user.name} sent the team back${onOrder(job)}`, body, "warning", job.order?.id ?? null, jobLink(job), job.branch_id).catch(() => {});
     return res.status(200).json(serializeJob(job));
   } catch (err) {
     return sendError(res, err);

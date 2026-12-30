@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useAuth } from "@/lib/auth-store";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useState } from "react";
@@ -152,7 +153,7 @@ export function PaymentRequestSheet({
           <>
             <DialogHeader>
               <DialogTitle className="flex flex-wrap items-center gap-2">
-                <span className={cn("break-all font-mono", overdueText(r.overdue))}>{r.order.order_no}</span>
+                <span className={cn("break-all font-mono", overdueText(r.overdue))}>{r.order.order_no}<BranchTag of={r.order} /></span>
                 <PaymentStatusBadge status={r.status} />
               </DialogTitle>
               <DialogDescription>

@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { fetchOrders } from "@/api/orders";
-import { fetchMachines } from "@/api/machines";
+import { fetchMachines, machinesOfBranch } from "@/api/machines";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { CheckCheck, CheckCircle2, Search, X } from "lucide-react";
@@ -202,7 +202,7 @@ function ProdManagerAssignPage() {
             <AssignOrderSection
               key={order.id}
               order={order}
-              machines={machines}
+              machines={machinesOfBranch(machines, order.branch_id)}
               active={activeOrder === order.id}
               onActivate={() => setActiveOrder(order.id)}
               picked={picked.has(order.id)}

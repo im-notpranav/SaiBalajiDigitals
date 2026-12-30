@@ -7,10 +7,11 @@ export const MAX_SESSION_HOURS = 20;
 
 /** Tells the person and the Production Manager that an overtime was closed with 1 hour. */
 export async function tellMissedOvertime(userId: number, name: string, day: Date) {
+  const branch = (await prisma.user.findUnique({ where: { id: userId }, select: { branch_id: true } }))?.branch_id;
   const on = day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
   await Promise.all([
     notifyUser(userId, "Overtime logout missed", `You did not log out of your overtime on ${on}, so 1 hour is counted. Tell the Production Manager if that is wrong.`, "warning", null, "overtime"),
-    notifyRole("OPERATION_MANAGER", "Overtime waiting for approval", `${name} did not log out of overtime on ${on}. 1 hour is counted; you can correct it before you approve.`, "warning", null, "overtime"),
+    notifyRole("OPERATION_MANAGER", "Overtime waiting for approval", `${name} did not log out of overtime on ${on}. 1 hour is counted; you can correct it before you approve.`, "warning", null, "overtime", branch),
   ]).catch((err) => console.error("[attendance] notify:", err));
 }
 

@@ -1,3 +1,4 @@
+import { baseColumn, localityOf, withLocality } from "../utils/base-city";
 import { properName } from "../utils/master-names";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
@@ -54,7 +55,7 @@ async function assertAreaNameFree(tx: any, name: string, exceptId?: number) {
 export const listAreas = async (req: Request, res: Response) => {
   try {
     const areas = await prisma.area.findMany({ where: activeFilter(req), orderBy: { name: "asc" } });
-    return res.status(200).json({ areas });
+    return res.status(200).json({ areas: areas.map((a) => withLocality(a)) });
   } catch (err) {
     return handleError(res, err, "");
   }
@@ -70,10 +71,10 @@ export const searchLocations = async (req: Request, res: Response) => {
     const locations = await prisma.area.findMany({
       where: { is_active: true, ...(q ? { name: { contains: q, mode: "insensitive" as const } } : {}) },
       orderBy: { name: "asc" },
-      select: { name: true, locality: true },
+      select: { name: true, base_branch_id: true },
       take: 50,
     });
-    return res.status(200).json({ locations });
+    return res.status(200).json({ locations: locations.map((l) => ({ name: l.name, locality: localityOf(l) })) });
   } catch (err) {
     return handleError(res, err, "");
   }
@@ -85,7 +86,8 @@ export const createArea = async (req: Request, res: Response) => {
   try {
     const area = await withAudit(req.user!.id, async (tx) => {
       await assertAreaNameFree(tx, parsed.data.name);
-      return tx.area.create({ data: { ...parsed.data, name: properName(parsed.data.name) } });
+      const { locality, ...rest } = parsed.data;
+      return withLocality(await tx.area.create({ data: { ...rest, name: properName(rest.name), ...(await baseColumn(tx, { locality })) } }));
     });
     return res.status(201).json(area);
   } catch (err) {
@@ -101,13 +103,13 @@ export const updateArea = async (req: Request, res: Response) => {
   try {
     const area = await withAudit(req.user!.id, async (tx) => {
       if (parsed.data.name) await assertAreaNameFree(tx, parsed.data.name, id);
-      const data = { ...parsed.data };
+      const { locality, ...data } = parsed.data;
+      const current = await tx.area.findUnique({ where: { id }, select: { name: true, base_branch_id: true } });
       // Only a changed name is respelt; saving anything else leaves it as it is.
       if (data.name) {
-        const current = await tx.area.findUnique({ where: { id }, select: { name: true } });
         if (current && data.name !== current.name) data.name = properName(data.name);
       }
-      return tx.area.update({ where: { id }, data });
+      return withLocality(await tx.area.update({ where: { id }, data: { ...data, ...(await baseColumn(tx, { locality }, current)) } }));
     });
     return res.status(200).json(area);
   } catch (err) {

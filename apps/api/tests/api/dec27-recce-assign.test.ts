@@ -1,6 +1,6 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /**
  * 2026-12-27: Recces given out with a date and the media to measure, corrected, reassigned or
@@ -19,8 +19,8 @@ const day = (n: number) => new Date(Date.now() + 330 * 60_000 + n * 86_400_000).
 
 beforeAll(async () => {
   [admin, csm, paster, helper] = await Promise.all([makeUser("ADMIN"), makeUser("CSM"), makeUser("PASTER"), makeUser("HELPER")]);
-  client = await prisma.client.create({ data: { name: uniq("Recce Client "), csm_user_id: csm.id } });
-  await prisma.area.upsert({ where: { name: "Warangal" }, update: { is_active: true }, create: { name: "Warangal", locality: "NON_LOCAL" } });
+  client = await prisma.client.create({ data: clientData({ name: uniq("Recce Client "), csm_user_id: csm.id }) });
+  await prisma.area.upsert({ where: { name: "Warangal" }, update: { is_active: true }, create: { name: "Warangal", base_branch_id: null } });
   await prisma.media.upsert({ where: { name: MEDIA }, update: { is_active: true }, create: { name: MEDIA } });
 });
 

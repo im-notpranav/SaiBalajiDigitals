@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { createFileRoute } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -104,7 +105,7 @@ function CompletedJobs() {
                   <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold">
                     {j.order ? (
                       <Link to="/admin/orders/$id" params={{ id: String(j.order.id) }} className="text-primary hover:underline">
-                        {j.order.order_no}
+                        {j.order.order_no}<BranchTag of={j.order} />
                       </Link>
                     ) : (
                       "No order"

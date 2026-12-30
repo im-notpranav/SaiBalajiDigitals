@@ -18,7 +18,7 @@ beforeAll(async () => {
 describe("GET /api/work-jobs/order-options: area (A3)", () => {
   it("gives the listed area a store location names, case and spaces ignored", async () => {
     const name = uniq("Kothrud ");
-    await prisma.area.create({ data: { name, locality: "NON_LOCAL", district: "Pune" } });
+    await prisma.area.create({ data: { name, base_branch_id: null, district: "Pune" } });
     const { order, store } = await makeOrder(csm);
     await prisma.orderStore.update({ where: { id: store.id }, data: { location: `  ${name.toUpperCase()} ` } });
 
@@ -30,7 +30,7 @@ describe("GET /api/work-jobs/order-options: area (A3)", () => {
 
   it("gives null when no active area matches", async () => {
     const name = uniq("Closed area ");
-    await prisma.area.create({ data: { name, locality: "LOCAL", is_active: false } });
+    await prisma.area.create({ data: { name, base_branch_id: 1, is_active: false } });
     const { order, store } = await makeOrder(csm);
     await prisma.orderStore.update({ where: { id: store.id }, data: { location: name } });
 

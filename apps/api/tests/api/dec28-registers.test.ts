@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 /** The registers under Reports, Profit & Loss, and the minimum rate only the Super Admin sees (owner, 2026-12-28). */
 
@@ -194,7 +194,7 @@ describe("the minimum rate", () => {
     // Whole numbers only: a phone number in another request may hold the same digits.
     const SECRET = /(?<!\d)76543(?!\d)/;
     await prisma.media.create({ data: { name, standard_rate: 76543.21 } });
-    await prisma.client.update({ where: { name: client }, data: { csm_user_id: csm.id } });
+    await setCsm({ name: client }, { csm_user_id: csm.id });
     const body = { client_name: client, date: today(), stores: [{ store_name: "S", location: "Hyderabad", items: [{ media: name, width_inches: 12, height_inches: 12, qty: 1, rate: 10 }] }] };
     const asked = await as(csm).post("/api/orders").send(body);
     expect(asked.status).toBe(400);

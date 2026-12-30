@@ -7,6 +7,8 @@ import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable, LOSS_REMARKS, ratesWaiting } from "../utils/order-totals";
 import { countedLines, isPrintable, redoUnbilled, storeLines } from "../utils/redo";
 import { REDO_LABEL } from "../utils/order-redo";
+import { currentBranch } from "../utils/branch-scope";
+import { manyBranches } from "../utils/branch-tags";
 import { prisma } from "../utils/prisma";
 import { ageBucket, bucketLabels, calendarDays, istDay, mean1, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
 import { ROLE_LABEL } from "../utils/roles";
@@ -36,6 +38,7 @@ export const REGISTER_INCLUDE = {
   invoices: true,
   payments: { select: { amount: true, paid_on: true } },
   billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { status: true } },
+  branch: { select: { name: true } },
 } satisfies Prisma.OrderInclude;
 export type RegisterOrder = Prisma.OrderGetPayload<{ include: typeof REGISTER_INCLUDE }>;
 
@@ -127,7 +130,9 @@ export const slash = (d: string) => d.split("-").reverse().join("-");
 /** "01-04-2026 to 28-12-2026, CSM Ravi, client Samsung". */
 export async function noteOf(f: RegisterFilters, r?: ReportRange): Promise<string> {
   const csm = f.csm ? await prisma.user.findUnique({ where: { id: f.csm }, select: { name: true } }) : null;
-  return [r ? `${slash(r.from)} to ${slash(r.to)}` : `As on ${slash(istDay(new Date()))}`, csm && `CSM: ${csm.name}`, f.client && `Client: ${f.client}`].filter(Boolean).join("    ");
+  const at = currentBranch();
+  const branch = at !== null && (await manyBranches()) ? await prisma.branch.findUnique({ where: { id: at }, select: { name: true } }) : null;
+  return [r ? `${slash(r.from)} to ${slash(r.to)}` : `As on ${slash(istDay(new Date()))}`, branch && `Branch: ${branch.name}`, csm && `CSM: ${csm.name}`, f.client && `Client: ${f.client}`].filter(Boolean).join("    ");
 }
 export const summary = (title: string, note: string, rows: [string, Cell][]): Sheet => ({ name: "Summary", title, note, head: ["Figure", "Value"], widths: [44, 24], left: [0], rows, empty: "", report: true });
 /** A detail sheet. The total row adds up the columns named in `sum`. */

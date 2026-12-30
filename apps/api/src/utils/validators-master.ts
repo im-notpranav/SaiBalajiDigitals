@@ -110,11 +110,22 @@ const standardRate = z.number().positive("The standard rate must be more than ze
 export const masterKindSchema = z.enum(["CLIENT", "MEDIA", "LOCATION"]);
 export const localitySchema = z.enum(["LOCAL", "NON_LOCAL"]);
 
+/** Who looks after a client in one branch (owner, 2026-12-29). Null clears it. */
+const branchCsm = z.object({
+  branch_id: z.number().int().positive(),
+  csm_user_id: z.number().int().positive().nullable(),
+  backup_csm_user_id: z.number().int().positive().nullable(),
+  backup_finance: z.boolean().optional(),
+  backup_conversion: z.boolean().optional(),
+});
+
 export const clientEntrySchema = z.object({
   name: name(200),
   code: code.optional(),
   is_active: z.boolean().optional(),
   ...clientDetails,
+  /** Its CSM in branches other than the default one, which has the plain fields below. */
+  branch_csms: z.array(branchCsm).max(20).optional(),
   /** The CSM who owns the client, and an optional backup (D8). Null clears it. */
   csm_user_id: z.number().int().positive().nullable().optional(),
   backup_csm_user_id: z.number().int().positive().nullable().optional(),
@@ -158,6 +169,8 @@ export const mediaEntrySchema = z.object({
 export const locationEntrySchema = z.object({
   name: name(100),
   locality: localitySchema,
+  /** Whose Base City it is (2026-12-29). */
+  base_branch_id: z.number().int().positive().nullable().optional(),
   district: district.optional(),
   state: opt(60),
   is_active: z.boolean().optional(),
@@ -208,6 +221,7 @@ export const approveRequestSchema = z.object({
   name: name(200).optional(),
   code: code.optional(),
   locality: localitySchema.optional(),
+  base_branch_id: z.number().int().positive().nullable().optional(),
   district: district.optional(),
   state: opt(60),
   ...clientDetails,

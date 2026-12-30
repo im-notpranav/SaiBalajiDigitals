@@ -4,7 +4,7 @@ import request from "supertest";
 import * as xlsx from "xlsx";
 import app from "../../src/app";
 import { notifyRole } from "../../src/services/notifications.service";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, clientData } from "./helpers";
 
 /**
  * Role review phase 6 (2026-12-11): combined roles with a switcher (D16), the template's
@@ -115,14 +115,13 @@ describe("order template pick-lists and remarks (D20)", () => {
   it("a CSM's template lists their own, backed-up and open clients only", async () => {
     const other = await makeUser("CSM");
     const [mine, backed, open, theirs] = [uniq("Mine "), uniq("Backed "), uniq("Open "), uniq("Theirs ")];
-    await prisma.client.createMany({
-      data: [
+    for (const d of [
         { name: mine, csm_user_id: csm.id },
         { name: backed, csm_user_id: other.id, backup_csm_user_id: csm.id },
         { name: open },
         { name: theirs, csm_user_id: other.id },
-      ],
-    });
+      ])
+      await prisma.client.create({ data: clientData(d) });
     const res = await as(csm).get("/api/orders/template").buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on("data", (c: Buffer) => chunks.push(c));

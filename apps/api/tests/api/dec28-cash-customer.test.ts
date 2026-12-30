@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { archiveIdleCashCustomers } from "../../src/services/cash-archive";
-import { addMasters, as, makeOrder, makeUser, prisma, sharedCash, uniq } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, prisma, sharedCash, uniq, clientData } from "./helpers";
 
 /**
  * Cash customers saved as clients of their own (owner, 2026-12-28; the shared one is in
@@ -25,7 +25,7 @@ beforeAll(async () => {
 const ask = (name: string, details: object) => as(csm).post("/api/master-library/requests").send({ kind: "CLIENT", name, details: { is_cash: true, ...details } });
 
 async function cashOrder(over: object = {}) {
-  const client = await prisma.client.create({ data: { name: uniq("Walkin "), is_cash: true, address: "Kukatpally", contact_number: phone(), ...over } });
+  const client = await prisma.client.create({ data: clientData({ name: uniq("Walkin "), is_cash: true, address: "Kukatpally", contact_number: phone(), ...over }) });
   const made = await makeOrder(csm);
   await prisma.order.update({ where: { id: made.order.id }, data: { client_name: client.name, client_id: client.id } });
   return { client, ...made };
@@ -116,7 +116,7 @@ describe("three months without an order", () => {
   const active = async (id: number) => (await prisma.client.findUniqueOrThrow({ where: { id } })).is_active;
 
   it("archives an idle cash customer, and no other", async () => {
-    const make = (over: object = {}) => prisma.client.create({ data: { name: uniq("Idle "), is_cash: true, contact_number: phone(), ...over } });
+    const make = (over: object = {}) => prisma.client.create({ data: clientData({ name: uniq("Idle "), is_cash: true, contact_number: phone(), ...over }) });
     const idle = await make({ csm_user_id: csm.id });
     const normal = await make({ is_cash: false });
     const fresh = await make();

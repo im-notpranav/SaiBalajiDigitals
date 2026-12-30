@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -143,7 +144,7 @@ function Receivables() {
                             params={{ id: String(b.order_id) }}
                             className="font-mono text-xs font-medium text-primary hover:underline"
                           >
-                            {b.order_no}
+                            {b.order_no}<BranchTag of={b} />
                           </Link>
                           <CsmTag id={b.csm_id} name={b.csm_name} className="block" />
                         </td>

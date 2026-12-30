@@ -55,7 +55,7 @@ export function cashNameOf(entries: MasterEntry[], name: string, area: string, p
 export function entryMatches(e: MasterEntry, query: string): boolean {
   const terms = lowerKey(query).split(" ").filter(Boolean);
   if (!terms.length) return true;
-  const text = [e.name, e.code, e.short_name, e.gstin, e.contact_person, e.csmUser?.name, e.backupCsm?.name, e.hsn_code, e.district, e.state]
+  const text = [e.name, e.code, e.short_name, e.gstin, e.contact_person, e.csm_shown, ...(e.branch_csms ?? []).map((r) => r.backup?.name), e.hsn_code, e.district, e.state]
     .filter(Boolean).join(" ").toLowerCase();
   return terms.every((t) => text.includes(t)) || nameKey(e.name).includes(nameKey(query));
 }

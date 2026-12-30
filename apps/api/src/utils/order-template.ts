@@ -474,13 +474,14 @@ export function buildOrderTemplate(lists?: TemplateLists): Buffer {
 }
 
 /** An export of the matching orders, in the template's columns and nothing else. */
-export async function buildOrdersExport(where: Prisma.OrderWhereInput, operational = false, year?: number, filters: Record<string, unknown> = {}) {
+export async function buildOrdersExport(where: Prisma.OrderWhereInput, operational = false, year?: number, filters: Record<string, unknown> = {}, tagged = false) {
   const orders = await prisma.order.findMany({
     where,
     select: {
       order_no: true,
       client_name: true,
       date: true,
+      branch: { select: { name: true } },
       items: {
         select: {
           media: true,
@@ -509,7 +510,7 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
   const short = await shortNames();
   let serial = 0;
   const rows = orders.flatMap((order) =>
-    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Client Name": short(order.client_name), "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
+    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Branch": order.branch?.name, "Client Name": short(order.client_name), "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
       "S.No": ++serial,
       "Date": order.date.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
       "Client Name": short(order.client_name),
@@ -533,10 +534,13 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
       "Reason": item.remarks_other_text ?? "",
       "Adjustment": itemAdjustment(item) || "",
       "Billed Amount": itemBillable(item),
+      "Branch": order.branch?.name,
     })),
   );
 
   const header = operational ? ORDER_EXPORT_HEADER.slice(0,11) : [...ORDER_EXPORT_HEADER];
+  // Last, so the columns an upload reads stay where they were.
+  if (tagged) header.push("Branch");
   const ws = xlsx.utils.aoa_to_sheet([header, ...rows.map(row => header.map(key => (row as Record<string,unknown>)[key] ?? ""))]);
   ws["!cols"] = header.map((h) => ({ wch: Math.max(10, h.length + 3) }));
   const wb = xlsx.utils.book_new();

@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName } from "@/components/common/ClientName";
 import { useState } from "react";
@@ -122,7 +123,7 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
               params={{ id: String(r.order.id) }}
               className="font-mono text-sm font-semibold text-primary hover:underline"
             >
-              {r.order.order_no}
+              {r.order.order_no}<BranchTag of={r.order} />
             </Link>
           )}
         </div>

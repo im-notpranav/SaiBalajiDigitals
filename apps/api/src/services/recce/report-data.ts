@@ -1,6 +1,7 @@
 /**
  * Everything one recce report shows, gathered once for the PDF and the PPT makers.
  */
+import { clientCsms, csmIn } from "../../utils/client-owner";
 import path from "node:path";
 import { prisma } from "../../utils/prisma";
 import { getSetting } from "../../utils/app-settings";
@@ -110,7 +111,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     where: { id: recceId },
     include: {
       creator: { select: { name: true, phone: true } },
-      client: { select: { short_name: true, csmUser: { select: { name: true, phone: true } } } },
+      client: { select: { short_name: true, ...clientCsms } },
       lead: { select: { csm: { select: { name: true, phone: true } } } },
       works: { orderBy: { seq: "asc" } },
       shots: true,
@@ -149,7 +150,7 @@ export async function loadReportData(recceId: number): Promise<ReportData> {
     });
   }
   const { date_long, time } = istParts(r.submitted_at ?? new Date());
-  const csm = r.client?.csmUser ?? (r.client_id ? null : r.lead?.csm) ?? (await houseAdmin());
+  const csm = csmIn(r.client, r.branch_id)?.csmUser ?? (r.client_id ? null : r.lead?.csm) ?? (await houseAdmin());
   return {
     baseName: reportBaseName(r, r.client?.short_name),
     recce_no: r.recce_no ?? "DRAFT",

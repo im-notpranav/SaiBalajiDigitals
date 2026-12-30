@@ -1,6 +1,6 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData, setCsm } from "./helpers";
 import { totals } from "../../src/utils/quotation";
 import { lineMoney } from "../../src/utils/line-money";
 
@@ -23,12 +23,12 @@ beforeAll(async () => {
   await prisma.user.update({ where: { id: csm.id }, data: { phone: "9123456780" } });
   clientName = uniq("Samsung India Electronics ");
   const client = await prisma.client.create({
-    data: { name: clientName, short_name: "SAMSUNG", csm_user_id: csm.id, address: "Plot 1, Hitech City\nHyderabad 500081", gstin: "36ABCDE1234F1Z5", contact_person: "Ravi" },
+    data: clientData({ name: clientName, short_name: "SAMSUNG", csm_user_id: csm.id, address: "Plot 1, Hitech City\nHyderabad 500081", gstin: "36ABCDE1234F1Z5", contact_person: "Ravi" }),
   });
   clientId = client.id;
   // Line areas must be among the Locations (owner, 2026-12-15).
   for (const [name, locality] of [["Warangal", "NON_LOCAL"], ["Amberpet", "LOCAL"]] as const)
-    await prisma.area.upsert({ where: { name }, update: { is_active: true }, create: { name, locality } });
+    await prisma.area.upsert({ where: { name }, update: { is_active: true }, create: { name, base_branch_id: locality === "LOCAL" ? 1 : null } });
 });
 
 const line = (over: Record<string, unknown> = {}) => ({
@@ -148,7 +148,7 @@ describe("quotations", () => {
 
   it("converts for the client's CSM and a ticked backup, never an unticked one", async () => {
     const backup = await makeUser("CSM");
-    const c = await prisma.client.create({ data: { name: uniq("Backed "), csm_user_id: csm.id, backup_csm_user_id: backup.id } });
+    const c = await prisma.client.create({ data: clientData({ name: uniq("Backed "), csm_user_id: csm.id, backup_csm_user_id: backup.id }) });
     const q = (await as(csm).post("/api/quotations").send(body({ client_id: c.id }))).body;
     await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "SENT" });
     await as(csm).put(`/api/quotations/${q.id}/status`).send({ status: "APPROVED" });
@@ -161,7 +161,7 @@ describe("quotations", () => {
     expect((await convert(backup, 0)).status).toBe(403);
     expect(await canConvert(csm)).toBe(true);
     expect((await convert(csm, 0)).status).toBe(200);
-    await prisma.client.update({ where: { id: c.id }, data: { backup_conversion: true } });
+    await setCsm({ id: c.id }, { backup_conversion: true });
     expect(await canConvert(backup)).toBe(true);
     expect((await convert(backup, 1)).status).toBe(200);
   });
@@ -185,7 +185,7 @@ describe("quotations", () => {
     expect(res.body.client_id).toBe(clientId);
     expect(res.body.lines.map((l: { measurement_no: string }) => l.measurement_no)).toEqual([`${recce.recce_no}-01`, `${recce.recce_no}-02`]);
     expect(res.body.lines[0]).toMatchObject({ store_name: "Hello Mobiles", area_name: "Amberpet", description: "Flex", width_in: 60, height_in: 36, qty: 2 });
-    const other = await prisma.client.create({ data: { name: uniq("Vivo "), csm_user_id: csm.id } });
+    const other = await prisma.client.create({ data: clientData({ name: uniq("Vivo "), csm_user_id: csm.id }) });
     const r2 = await prisma.recce.create({ data: { recce_no: uniq("RCE"), status: "SUBMITTED", created_by: admin.id, client_id: other.id, submitted_at: new Date() } });
     expect((await as(csm).get(`/api/quotations/recce-lines?ids=${recce.id},${r2.id}`)).status).toBe(400);
   });

@@ -86,7 +86,7 @@ describe("GET /api/dashboard/admin-waiting (D4)", () => {
     }
     await prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: uniq("Asked place "), requested_by: csm.id } });
     const areas = await Promise.all(
-      ["X", "Y"].map((n) => prisma.area.create({ data: { name: uniq(`Unconfirmed ${n} `), locality: "LOCAL", needs_confirmation: true } })),
+      ["X", "Y"].map((n) => prisma.area.create({ data: { name: uniq(`Unconfirmed ${n} `), base_branch_id: 1, needs_confirmation: true } })),
     );
 
     const after = await waiting();
@@ -103,7 +103,7 @@ describe("GET /api/dashboard/admin-waiting (D4)", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.confirmed).toBe(2);
     const done = await prisma.area.findMany({ where: { id: { in: ids } } });
-    expect(done.every((a) => !a.needs_confirmation && a.locality === "NON_LOCAL" && a.district === "Warangal")).toBe(true);
+    expect(done.every((a) => !a.needs_confirmation && a.base_branch_id === null && a.district === "Warangal")).toBe(true);
     expect((await waiting()).locations).toBe(before.locations);
     // Only the admin confirms.
     expect((await as(csm).post("/api/master-library/locations/confirm").send({ ids: [ids[0]], locality: "LOCAL" })).status).toBe(403);

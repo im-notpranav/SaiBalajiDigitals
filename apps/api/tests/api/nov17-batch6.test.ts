@@ -21,7 +21,7 @@ beforeAll(async () => {
   otherOperator = await makeUser("PRODUCTION");
   pm = await makeUser("PRODUCTION_MANAGER");
   await addMasters({ media: ["Flex"], locations: ["Hyderabad"] });
-  await prisma.area.upsert({ where: { name: "Vizag Far" }, update: { locality: "NON_LOCAL" }, create: { name: "Vizag Far", locality: "NON_LOCAL" } });
+  await prisma.area.upsert({ where: { name: "Vizag Far" }, update: { base_branch_id: null }, create: { name: "Vizag Far", base_branch_id: null } });
 });
 
 async function order(client: string, by: { id: number; name: string }, opts: { days?: number; location?: string } = {}) {

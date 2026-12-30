@@ -174,6 +174,8 @@ export interface ProfitAndLoss extends Period {
   company: { kind: string; amount: number }[];
   company_rows: { kind: string; on: string; what: string; detail: string; amount: number }[];
   by_month: { label: string; orders: number; income: number; expenses: number; net: number }[];
+  /** With the costs of each branch, and head office's own apart. Empty while one branch is open or picked. */
+  by_branch: ProfitGroup[];
   by_client: ProfitGroup[];
   by_csm: ProfitGroup[];
   by_media: { media: string; lines: number; sft: number; qty: number; income: number; cost: number; profit: number }[];
@@ -258,6 +260,9 @@ export interface Overhead {
   label: string;
   amount: number;
   note: string | null;
+  /** Null: a cost of head office. */
+  branch_id: number | null;
+  branch: string | null;
 }
 export interface OverheadMonth {
   month: string;
@@ -267,6 +272,6 @@ export interface OverheadMonth {
   salary_paid: number;
 }
 export const fetchOverheads = () => apiFetch<{ months: OverheadMonth[] }>(`${COSTS}/overheads`);
-export const saveOverhead = (id: number | null, data: { month: string; label: string; amount: number; note: string | null }) => apiFetch(`${COSTS}/overheads${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", data });
+export const saveOverhead = (id: number | null, data: { month: string; label: string; amount: number; note: string | null; branch_id?: number | null }) => apiFetch(`${COSTS}/overheads${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", data });
 export const removeOverhead = (id: number) => apiFetch(`${COSTS}/overheads/${id}`, { method: "DELETE" });
 export const copyOverheads = (month: string) => apiFetch<{ copied: number }>(`${COSTS}/overheads/copy`, { method: "POST", data: { month } });

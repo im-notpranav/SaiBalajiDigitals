@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/lib/auth-store";
 import { apiFetch } from "./client";
 
 /** A branch of the company (owner, 2026-12-29). */
@@ -14,12 +16,24 @@ export interface Branch {
   staff: number;
   machines: number;
   vehicles: number;
+  /** What an open branch still has to be given before it can take work. */
+  needs?: string[];
 }
 
 export const branchesQuery = {
   queryKey: ["branches"],
   queryFn: () => apiFetch<{ branches: Branch[] }>("/branches"),
 };
+
+/** The branches in use, for a head office form to offer; nobody but the admin may read them. */
+export function useOpenBranches(): Branch[] {
+  const isAdmin = useAuth().user?.role === "ADMIN";
+  const { data } = useQuery({ ...branchesQuery, enabled: isAdmin, staleTime: 60_000 });
+  return (data?.branches ?? []).filter((b) => b.is_active);
+}
+
+/** Opens a branch, or closes one with no staff and no open orders. The super admin's alone. */
+export const setBranchOpen = (id: number, open: boolean) => apiFetch<{ branch: Branch }>(`/branches/${id}/${open ? "open" : "close"}`, { method: "POST" });
 
 export const saveBranch = (id: number, data: { name: string; address: string; phone: string }) =>
   apiFetch<{ branch: Branch }>(`/branches/${id}`, { method: "PATCH", data });

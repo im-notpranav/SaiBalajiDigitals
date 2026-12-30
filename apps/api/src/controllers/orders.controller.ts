@@ -39,6 +39,8 @@ import { approveRedo, askRedo, REDO_DECIDED, REDO_LABEL, redoKindOf, RedoRefused
 import { asTransport, clearTransportMachine, keepTransport, moveTransportOff, outOfBaseCity, settleTransport, transportMedia, transportName, TRANSPORT_ONCE, transportNeededBody, TransportNeeded, wantsTransport } from "../utils/order-transport";
 import { OPEN_WORK, isOpenWork } from "../utils/operator-lines";
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { tagsBranch } from "../utils/branches";
+import { machinesInBranch } from "../utils/media-machines";
 import { notifyNewMachineWork, waitingLines } from "../services/machine-notices";
 import { queueWhatsApp, queueWhatsAppAfter, queueWhatsAppRole } from "../services/whatsapp/outbox";
 import { approverLink, notifyApprovers } from "../services/approval-alerts";
@@ -292,6 +294,7 @@ export const getOrders = async (req: Request, res: Response) => {
     // to the Assign Work page, which asks for them.
     const fullItems = user.role === "PRODUCTION" || user.role === "PRODUCTION_MANAGER" || user.role === "DESIGNER" || req.query.items === "full";
 
+    const tagged = await tagsBranch(user);
     const findPage = (pageWhere: any, pageSkip: number, pageTake: number) =>
       prisma.order.findMany({
         where: pageWhere,
@@ -315,6 +318,7 @@ export const getOrders = async (req: Request, res: Response) => {
           stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
           cashCustomer: { select: { name: true } },
+          ...(tagged ? { branch: { select: { name: true, code: true } } } : {}),
           _count: { select: { stores: true, notes: true } },
         },
       });
@@ -478,6 +482,7 @@ export const getOrder = async (req: Request, res: Response) => {
         designSetter: { select: { id: true, name: true } },
         billRequests: { select: { id: true, status: true, created_at: true, asked_note: true, return_reason: true, decided_at: true, asker: { select: { name: true } } }, orderBy: { id: "desc" }, take: 1 },
         cashCustomer: { select: { name: true } },
+        ...((await tagsBranch(req.user!)) ? { branch: { select: { name: true, code: true } } } : {}),
         _count: { select: { notes: true } },
       },
     });
@@ -1024,7 +1029,7 @@ export const updateOrder = async (req: Request, res: Response) => {
       if (typed.length + (has ? 1 : 0) > 1) return res.status(400).json({ message: TRANSPORT_ONCE });
       for (const it of typed) {
         asTransport(it, media.name);
-        const isFar = await outOfBaseCity(prisma, existingOrder.stores.map((s) => s.location));
+        const isFar = await outOfBaseCity(prisma, existingOrder.stores.map((s) => s.location), existingOrder.branch_id);
         it.store_id = existingOrder.stores.find((s) => isFar(s.location))?.id ?? it.store_id;
       }
       for (const it of items as any[]) {
@@ -1818,7 +1823,7 @@ export const removeTransport = async (req: Request, res: Response) => {
     const user = req.user!;
     const order = await prisma.order.findUnique({
       where: { id },
-      select: { status: true, created_by: true, stores: { select: { location: true, invoice_id: true, items: { where: { is_transport: true }, select: { id: true, s_no: true, qty: true, amount: true } } } }, _count: { select: { invoices: true } } },
+      select: { status: true, created_by: true, branch_id: true, stores: { select: { location: true, invoice_id: true, items: { where: { is_transport: true }, select: { id: true, s_no: true, qty: true, amount: true } } } }, _count: { select: { invoices: true } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
     if (user.role !== "ADMIN" && order.created_by !== user.id) return res.status(403).json({ message: "Only the order's CSM can remove its transportation." });
@@ -1827,7 +1832,7 @@ export const removeTransport = async (req: Request, res: Response) => {
     const line = order.stores.flatMap((s) => s.items)[0];
     if (!line) return res.status(404).json({ message: "This order has no transportation line." });
     if (order._count.invoices > 0) return res.status(409).json({ message: "This order has a bill, so its transportation stays." });
-    if (await wantsTransport(prisma, order.stores.map((s) => s.location))) {
+    if (await wantsTransport(prisma, order.stores.map((s) => s.location), order.branch_id)) {
       return res.status(409).json({ message: "A store of this order is Out of Base City, so transportation is needed." });
     }
     await prisma.$transaction(async (tx) => {
@@ -2130,7 +2135,7 @@ export const farLocations = async (req: Request, res: Response) => {
   try {
     const typed: unknown = req.body?.locations;
     const locations = Array.isArray(typed) ? typed.filter((l): l is string => typeof l === "string" && l.length <= 100).slice(0, 250) : [];
-    const isFar = await outOfBaseCity(prisma, locations);
+    const isFar = await outOfBaseCity(prisma, locations, req.user!.branch_id);
     return res.json({ locations: locations.filter(isFar), transport: await transportName() });
   } catch (err) {
     console.error("farLocations", err);
@@ -2588,7 +2593,7 @@ export const closeOrder = async (req: Request, res: Response) => {
 export const exportOrders = async (req: Request, res: Response) => {
   try {
     const where = await filteredOrders(req,req.query);
-    const { buffer } = await buildOrdersExport(where, hidesMoney(req.user!.role), req.fy?.start_year, req.query);
+    const { buffer } = await buildOrdersExport(where, hidesMoney(req.user!.role), req.fy?.start_year, req.query, await tagsBranch(req.user!));
 
     res.setHeader("Content-Disposition", `attachment; filename=orders_${new Date().toISOString().split("T")[0]}.xlsx`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -3040,11 +3045,7 @@ export const setItemsMachine = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    const machines = await prisma.machine.findMany({
-      where: { id: { in: machineIds }, is_active: true },
-      select: { id: true },
-    });
-    if (machines.length !== machineIds.length) return res.status(400).json({ message: "Pick an active machine." });
+    if (!(await machinesInBranch(prisma, machineIds, order.branch_id))) return res.status(400).json({ message: "Pick an active machine of the order's branch." });
 
     const items = await prisma.orderItem.findMany({
       where: { id: { in: itemIds }, order_id: orderId },
@@ -3248,8 +3249,11 @@ export const completeProduction = async (req: Request, res: Response) => {
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const user = req.user!;
     const worker = parsed.data.unassigned_worker_id;
-    if (worker && !(await prisma.user.findFirst({ where: {id:worker, is_active:true, deleted_at:null, ...withRole("PRODUCTION")} })))
+    const operator = worker ? await prisma.user.findFirst({ where: {id:worker, is_active:true, deleted_at:null, ...withRole("PRODUCTION")} }) : null;
+    if (worker && !operator)
       return res.status(400).json({message:"Choose an active operator for unassigned items."});
+    if (operator && (await prisma.order.count({ where: { id: { in: parsed.data.orders.map((o) => o.order_id) }, branch_id: { not: operator.branch_id } } })))
+      return res.status(400).json({ message: "Choose an operator of the orders' own branch." });
     const confirmation = {confirmed_by:user.id, confirmation_reason:parsed.data.confirmation_reason};
     const named = parsed.data.orders.flatMap((o) => o.item_ids ?? []);
     const barred = named.length ? await prisma.orderItem.findFirst({ where: { id: { in: named }, production_completed: false, NOT: PRINTABLE }, select: { s_no: true, media: true, is_transport: true, redo_state: true } }) : null;
@@ -3964,7 +3968,7 @@ export const emailExport = async (req: Request, res: Response) => {
     }
 
     const where = await filteredOrders(req,req.body);
-    const { buffer, orderCount, itemCount } = await buildOrdersExport(where, hidesMoney(user.role), req.fy?.start_year, req.body);
+    const { buffer, orderCount, itemCount } = await buildOrdersExport(where, hidesMoney(user.role), req.fy?.start_year, req.body, await tagsBranch(user));
 
     const filename = `orders_${new Date().toISOString().split("T")[0]}.xlsx`;
     const emailSubject = subject || `Orders Export — ${new Date().toLocaleDateString("en-IN")}`;

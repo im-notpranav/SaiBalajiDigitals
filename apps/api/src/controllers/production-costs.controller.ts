@@ -222,7 +222,7 @@ export const saveCosts = async (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------------------
 
 const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Pick the month.");
-const overheadSchema = z.object({ month: MONTH, label: z.string().trim().min(2, "Write what the cost is.").max(120), amount: z.number().positive("The amount must be more than zero.").max(9_999_999_999), note: z.string().trim().max(300).optional().nullable() });
+const overheadSchema = z.object({ month: MONTH, label: z.string().trim().min(2, "Write what the cost is.").max(120), amount: z.number().positive("The amount must be more than zero.").max(9_999_999_999), note: z.string().trim().max(300).optional().nullable(), /** Null for a head office cost. Left out, it stays as it was. */ branch_id: z.number().int().positive().nullable().optional() });
 
 /** The financial year's months, each with its costs and the salaries already paid through payment requests. */
 export const listOverheads = async (req: Request, res: Response) => {
@@ -230,11 +230,11 @@ export const listOverheads = async (req: Request, res: Response) => {
     const from = req.fy ? `${req.fy.start_year}-04-01` : fyStartOf(todayIst());
     const r = parseRange({ from, to: `${Number(from.slice(0, 4)) + 1}-03-31` });
     const [rows, salaries] = await Promise.all([
-      prisma.overheadCost.findMany({ where: { month: { gte: r.dateFrom, lte: r.dateTo } }, orderBy: [{ amount: "desc" }, { id: "asc" }] }),
+      prisma.overheadCost.findMany({ where: { month: { gte: r.dateFrom, lte: r.dateTo } }, orderBy: [{ amount: "desc" }, { id: "asc" }], include: { branch: { select: { name: true } } } }),
       prisma.paymentRequest.findMany({ where: { status: { in: ["PAID", "CLOSED"] }, category: { in: ["SALARY_ADVANCE", "SALARY_AMOUNT"] }, paid_at: { gte: r.start, lt: r.end } }, select: { paid_at: true, paid_amount: true, amount: true } }),
     ]);
     const months = monthsOf(r).map((month) => {
-      const own = rows.filter((x) => dayOf(x.month).startsWith(month)).map((x) => ({ id: x.id, label: x.label, amount: Number(x.amount), note: x.note }));
+      const own = rows.filter((x) => dayOf(x.month).startsWith(month)).map((x) => ({ id: x.id, label: x.label, amount: Number(x.amount), note: x.note, branch_id: x.branch_id, branch: x.branch?.name ?? null }));
       const paid = salaries.filter((s) => new Date(s.paid_at!.getTime() + 330 * 60_000).toISOString().startsWith(month));
       return { month, total: round2(own.reduce((s, x) => s + x.amount, 0)), rows: own, salary_paid: round2(paid.reduce((s, x) => s + Number(x.paid_amount ?? x.amount), 0)) };
     });
@@ -249,8 +249,9 @@ export const saveOverhead = async (req: Request, res: Response) => {
   try {
     const parsed = overheadSchema.safeParse(req.body);
     if (!parsed.success) return bad(res, parsed.error.issues[0]?.message ?? "Type the cost.");
-    const { month, label, amount, note } = parsed.data;
-    const data = { month: dateOf(`${month}-01`), label, amount: round2(amount), note: note || null };
+    const { month, label, amount, note, branch_id } = parsed.data;
+    if (branch_id && !(await prisma.branch.count({ where: { id: branch_id } }))) return bad(res, "That branch is not in the list. Reload and try again.");
+    const data = { month: dateOf(`${month}-01`), label, amount: round2(amount), note: note || null, branch_id };
     if (!req.params.id) await prisma.overheadCost.create({ data: { ...data, created_by: req.user!.id } });
     else if (!(await prisma.overheadCost.updateMany({ where: { id: Number(req.params.id) || 0 }, data })).count) return res.status(404).json({ message: "It was removed." });
     return res.json({ ok: true });
@@ -276,10 +277,12 @@ export const copyOverheads = async (req: Request, res: Response) => {
     const to = dateOf(`${parsed.data}-01`);
     const from = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 1, 1));
     const [before, now] = await Promise.all([prisma.overheadCost.findMany({ where: { month: from } }), prisma.overheadCost.findMany({ where: { month: to } })]);
-    const have = new Set(now.map((x) => nameKey(x.label)));
-    const add = before.filter((x) => !have.has(nameKey(x.label)));
+    // Two branches may each have a "Rent".
+    const key = (x: { label: string; branch_id: number | null }) => `${x.branch_id ?? ""}|${nameKey(x.label)}`;
+    const have = new Set(now.map(key));
+    const add = before.filter((x) => !have.has(key(x)));
     if (!add.length) return bad(res, before.length ? "Every cost of the month before is here already." : "The month before has no costs to copy.");
-    await prisma.overheadCost.createMany({ data: add.map((x) => ({ month: to, label: x.label, amount: x.amount, note: x.note, created_by: req.user!.id })) });
+    await prisma.overheadCost.createMany({ data: add.map((x) => ({ month: to, label: x.label, amount: x.amount, note: x.note, branch_id: x.branch_id, created_by: req.user!.id })) });
     return res.json({ copied: add.length });
   } catch (err) {
     return fail(res, err, "copyOverheads");

@@ -4,6 +4,7 @@ import { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma, type PaymentAttachmentKind, type PaymentRequestStatus, type Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { peopleOf } from "../utils/branch-scope";
 import { approversOf, isHeadKind, kindOfPayment, type ApprovalKind } from "../utils/approval-kinds";
 import { approverLink } from "../services/approval-alerts";
 import { ROLE_LABEL, withRole } from "../utils/roles";
@@ -340,13 +341,23 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
   CANCEL: "warning",
 };
 
+/**
+ * The branch a payment request is of: its order's, or the asker's on a general expense number. Head
+ * office moves it along, so the branch's own people are picked by this and not by who is acting.
+ */
+async function branchOfPayment(tx: Prisma.TransactionClient, id: number) {
+  const r = await tx.paymentRequest.findUnique({ where: { id }, select: { order: { select: { branch_id: true } }, requester: { select: { branch_id: true } } } });
+  return r?.order.branch_id ?? r?.requester?.branch_id ?? null;
+}
+
 async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefined, parties: number[], orderNo: string,
   title: string, body: string, kind: string, id: number, event: WaEvent, params: unknown[], general = false, approval?: ApprovalKind) {
   if (!role) return;
   const link = `pr/${id}`;
+  const branch = await branchOfPayment(tx, id);
   // The first check of a payment goes to whoever may approve it (owner, 2026-12-27).
   if (approval && role === "ADMIN") {
-    const approvers = (await approversOf([approval], parties, tx)).map((u) => u.id);
+    const approvers = (await approversOf([approval], parties, tx, branch)).map((u) => u.id);
     if (approvers.length) {
       const own = approverLink(`payment/${id}`);
       await tx.notification.createMany({ data: approvers.map((user_id) => ({ user_id, title, body, kind, link: own })) });
@@ -361,7 +372,7 @@ async function notifyReviewers(tx: Prisma.TransactionClient, role: Role | undefi
   }
   // A general expense waits on the Admin or the Production Manager, whoever is first.
   const who = general && role === "ADMIN" ? { OR: [withRole("ADMIN"), withRole("OPERATION_MANAGER")] } : withRole(role);
-  const users = await tx.user.findMany({ where: { ...who, is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
+  const users = await tx.user.findMany({ where: { ...who, ...peopleOf(branch), is_active: true, deleted_at: null, id: { notIn: parties } }, select: { id: true } });
   if (!users.length) {
     const admins = await tx.user.findMany({where:{...withRole("ADMIN"),is_active:true,deleted_at:null},select:{id:true}});
     if (admins.length) await tx.notification.createMany({data: admins.map(({id:user_id})=>({
@@ -1087,7 +1098,7 @@ async function activeBank(tx: Prisma.TransactionClient, id: number) {
 
 /** Tells the Operations Head that an Admin acted while there is no Cost Control Manager. */
 async function noteFallback(tx: Prisma.TransactionClient, actor: Actor, what: string, orderNo: string, note: string, id: number) {
-  const heads = await tx.user.findMany({ where: { ...withRole("OPERATIONS_HEAD"), is_active: true, deleted_at: null }, select: { id: true } });
+  const heads = await tx.user.findMany({ where: { ...withRole("OPERATIONS_HEAD"), ...peopleOf(await branchOfPayment(tx, id)), is_active: true, deleted_at: null }, select: { id: true } });
   if (heads.length)
     await tx.notification.createMany({
       data: heads.map(({ id: user_id }) => ({ user_id, title: "Cost Control fallback", body: `${actor.name} acted for Cost Control on the payment request of ${orderNo}. Step: ${what.toLowerCase().replace(/_/g, " ")}. Note: ${note}`, kind: "warning", link: `pr/${id}` })),

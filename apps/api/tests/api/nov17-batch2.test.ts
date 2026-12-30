@@ -183,7 +183,7 @@ describe("field jobs: asks and send-back", () => {
   const makeJob = async () => {
     const paster = await makeUser("PASTER");
     const { order } = await makeOrder(csm, { produced: true });
-    const area = await prisma.area.create({ data: { name: `Job area ${order.id}`, locality: "LOCAL" } });
+    const area = await prisma.area.create({ data: { name: `Job area ${order.id}`, base_branch_id: 1 } });
     const res = await as(om).post("/api/work-jobs").send({ start_date: nextDay(), csm_user_id: csm.id, member_ids: [paster.id], order_id: order.id, area_name: area.name });
     expect(res.status).toBe(201);
     return { job: res.body, paster };

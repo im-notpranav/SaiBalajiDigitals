@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { localityOf } from "./base-city";
+import { currentBranch } from "./branch-scope";
 import { nameKey } from "./lookups";
 import { lineMoney } from "./line-money";
 
@@ -48,15 +50,15 @@ export async function transportMedia(db: Db = prisma): Promise<{ id: number; nam
 /** What the transportation line is called, without making it. */
 export const transportName = async (db: Db = prisma) => (await db.media.findFirst({ where: { is_transport: true }, select: { name: true } }))?.name ?? "Transportation";
 
-/** Which of these locations are Out of Base City, as a test on a location. */
-export async function outOfBaseCity(db: Db, locations: string[]): Promise<(location: string) => boolean> {
+/** Which of these locations are Out of Base City for a branch, as a test on a location. */
+export async function outOfBaseCity(db: Db, locations: string[], branch: number | null): Promise<(location: string) => boolean> {
   const names = [...new Set(locations.map((l) => l.trim()).filter(Boolean))];
   if (!names.length) return () => false;
   const areas = await db.area.findMany({
-    where: { locality: "NON_LOCAL", OR: names.map((name) => ({ name: { equals: name, mode: "insensitive" as const } })) },
-    select: { name: true },
+    where: { OR: names.map((name) => ({ name: { equals: name, mode: "insensitive" as const } })) },
+    select: { name: true, base_branch_id: true },
   });
-  const far = new Set(areas.map((a) => nameKey(a.name)));
+  const far = new Set(areas.filter((a) => localityOf(a, branch) === "NON_LOCAL").map((a) => nameKey(a.name)));
   return (location) => far.has(nameKey(location));
 }
 
@@ -101,12 +103,12 @@ export function asTransport(line: FormLine, media: string): void {
  * Checks a new order's transportation and puts its line on the first store Out of Base City, in
  * place. Returns why the order cannot be saved, or null.
  */
-export async function settleTransport(db: Db, stores: FormStore[], ask?: TransportAsk | null): Promise<{ message: string; needs_transport?: boolean } | null> {
+export async function settleTransport(db: Db, stores: FormStore[], ask?: TransportAsk | null, branch: number | null = currentBranch()): Promise<{ message: string; needs_transport?: boolean } | null> {
   const known = await db.media.findFirst({ where: { is_transport: true }, select: { name: true } });
   const isLine = (i: FormLine) => !!i.is_transport || (!!known && nameKey(i.media) === nameKey(known.name));
   const lines = stores.flatMap((s) => s.items.filter(isLine));
   if (lines.length > 1) return { message: TRANSPORT_ONCE };
-  const isFar = await outOfBaseCity(db, stores.map((s) => s.location));
+  const isFar = await outOfBaseCity(db, stores.map((s) => s.location), branch);
   const first = stores.find((s) => isFar(s.location));
   let line = lines[0];
   // Asked for beside the lines: the upload's own columns, or the question the server's refusal opens.
@@ -147,11 +149,12 @@ export async function keepTransport(tx: Prisma.TransactionClient, orderId: numbe
       is_general: true,
       stores: { select: { id: true, location: true }, orderBy: { s_no: "asc" } },
       items: { select: { id: true, order_store_id: true, media: true, is_transport: true }, orderBy: { id: "asc" } },
+      branch_id: true,
       _count: { select: { invoices: true } },
     },
   });
   if (order.is_lump_sum || order.is_general) return;
-  const isFar = await outOfBaseCity(tx, order.stores.map((s) => s.location));
+  const isFar = await outOfBaseCity(tx, order.stores.map((s) => s.location), order.branch_id);
   const first = order.stores.find((s) => isFar(s.location));
   if (!first) return;
   const media = await transportMedia(tx);
@@ -179,7 +182,8 @@ export async function moveTransportOff(tx: Prisma.TransactionClient, orderId: nu
   const line = await tx.orderItem.findFirst({ where: { order_store_id: storeId, is_transport: true }, select: { id: true } });
   if (!line) return;
   const others = await tx.orderStore.findMany({ where: { order_id: orderId, id: { not: storeId } }, select: { id: true, location: true }, orderBy: { s_no: "asc" } });
-  const isFar = await outOfBaseCity(tx, others.map((s) => s.location));
+  const { branch_id } = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { branch_id: true } });
+  const isFar = await outOfBaseCity(tx, others.map((s) => s.location), branch_id);
   const next = others.find((s) => isFar(s.location));
   if (!next) return;
   const last = await tx.orderItem.aggregate({ where: { order_store_id: next.id }, _max: { s_no: true } });
@@ -191,8 +195,8 @@ export const clearTransportMachine = (tx: Prisma.TransactionClient, orderId: num
   tx.orderItem.updateMany({ where: { order_id: orderId, is_transport: true, machine_id: { not: null } }, data: { machine_id: null } });
 
 /** Whether these stores want a transportation line. */
-export const wantsTransport = async (db: Db, locations: string[]) => {
-  const isFar = await outOfBaseCity(db, locations);
+export const wantsTransport = async (db: Db, locations: string[], branch: number | null) => {
+  const isFar = await outOfBaseCity(db, locations, branch);
   return locations.some(isFar);
 };
 

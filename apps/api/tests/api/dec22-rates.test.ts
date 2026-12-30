@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as xlsx from "xlsx";
-import { addMasters, as, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, makeUser, prisma, uniq, setCsm } from "./helpers";
 
 /**
  * Change list 2026-12-22, rate cards: only a rate below the line item's standard waits for the
@@ -22,7 +22,7 @@ beforeAll(async () => {
 async function client() {
   const name = uniq("Std Client ");
   await addMasters({ clients: [name] });
-  await prisma.client.update({ where: { name }, data: { csm_user_id: csm.id } });
+  await setCsm({ name }, { csm_user_id: csm.id });
   return name;
 }
 const add = (client_name: string, media: string, rate: number, who = csm) => as(who).post("/api/rate-cards").send({ client_name, media, rate });

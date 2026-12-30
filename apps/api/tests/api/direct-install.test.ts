@@ -25,7 +25,7 @@ beforeAll(async () => {
   otherCsm = await makeUser("CSM");
   executive = await makeUser("PRODUCTION_MANAGER");
   operator = await makeUser("PRODUCTION");
-  area = await prisma.area.create({ data: { name: uniq("Direct area "), locality: "LOCAL" } });
+  area = await prisma.area.create({ data: { name: uniq("Direct area "), base_branch_id: 1 } });
 });
 
 const book = (over: Record<string, unknown>) =>

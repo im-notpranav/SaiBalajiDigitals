@@ -4,6 +4,7 @@
  * and one Excel file with a row per
  * measurement in the order template's layout. The old app only had the Excel.
  */
+import { clientCsms, csmIn } from "../../utils/client-owner";
 import { writeBook } from "../../utils/title-book";
 import * as xlsx from "xlsx";
 import { prisma } from "../../utils/prisma";
@@ -84,7 +85,7 @@ export async function recceWorkbook(ids: number[]): Promise<Buffer> {
     where: { id: { in: ids } },
     include: {
       creator: { select: { name: true, phone: true } },
-      client: { select: { csmUser: { select: { name: true } } } },
+      client: { select: clientCsms },
       order: { select: { order_no: true } },
       works: { orderBy: { seq: "asc" } },
     },
@@ -118,7 +119,7 @@ export async function recceWorkbook(ids: number[]): Promise<Buffer> {
       "Store manager": r.manager_name ?? "",
       "Manager phone": r.manager_phone ?? "",
       "Recce by": r.creator.name,
-      "Client CSM": r.client?.csmUser?.name ?? "",
+      "Client CSM": csmIn(r.client, r.branch_id)?.csmUser?.name ?? "",
       Notes: r.notes ?? "",
     })),
   );

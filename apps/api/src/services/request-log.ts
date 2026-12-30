@@ -1,3 +1,4 @@
+import { currentBranch } from "../utils/branch-scope";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { APPROVAL_KINDS } from "../utils/approval-kinds";
@@ -227,6 +228,7 @@ const CLIENT_REF = new Set(["rate_card", "client_access", "order_block", "lump_s
 /** One page of the list, the newest first, and whether another follows. */
 export async function requestLog(f: LogFilter): Promise<{ rows: LogRow[]; more: boolean }> {
   const mine = f.view === "history" ? undefined : f.view.mine;
+  const branch = currentBranch();
   const when = mine ? sql`e.asked` : sql`e.decided`;
   const q = f.q?.trim().toLowerCase();
   // Pages show clients by their short names, so those are searched as well.
@@ -238,6 +240,8 @@ export async function requestLog(f: LogFilter): Promise<{ rows: LogRow[]; more: 
     mine
       ? sql`e.asker = ${mine}`
       : sql`e.status IN ('APPROVED', 'REJECTED', 'RETURNED') AND e.decided IS NOT NULL AND e.decider IS NOT NULL`,
+    // A person's own requests stay theirs; the history keeps to the reader's branch.
+    ...(!mine && branch !== null ? [sql`(o.branch_id = ${branch} OR (o.branch_id IS NULL AND a.branch_id = ${branch}))`] : []),
     sql`NOT (e.asker IS NOT NULL AND e.decider IS NOT NULL AND e.asker = e.decider AND e.decided IS NOT NULL AND abs(extract(epoch FROM e.decided - e.asked)) < 2)`,
     ...(f.kinds?.length ? [sql`e.kind IN (${join(f.kinds)})`] : []),
     ...(f.status ? [sql`e.status = ${f.status}`] : []),

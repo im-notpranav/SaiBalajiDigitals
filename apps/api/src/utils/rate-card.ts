@@ -1,3 +1,4 @@
+import { backedBy, ownedBy } from "./client-owner";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { recomputeOrderStatus } from "./order-derive";
@@ -70,7 +71,7 @@ interface Actor {
 export function rateCardClientWhere(user: { id: number; role: string }): Prisma.ClientWhereInput {
   if (user.role === "ADMIN") return { is_active: true };
   // Their archived clients too: a new order makes them active again (owner, 2026-12-25).
-  return { OR: [{ csm_user_id: user.id }, { backup_csm_user_id: user.id }] };
+  return { OR: [ownedBy(user.id), backedBy(user.id)] };
 }
 
 /**

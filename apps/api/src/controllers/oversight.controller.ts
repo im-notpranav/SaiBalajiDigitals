@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import { currentBranch } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 
 // Orders and payment requests go by the order's number, never a database id.
@@ -7,6 +8,8 @@ export const oversight: RequestHandler = async (req,res,next) => {
   try {
     const section = req.query.section === "exceptions" ? "exceptions" : req.query.section === "history" ? "history" : "waiting";
     const page = Math.max(1, Math.min(100000, Math.trunc(Number(req.query.page)) || 1));
+    // A branch sees what is about its own orders; the rest is about shared names and clients.
+    const branch = currentBranch();
     const rows = await prisma.$queryRaw<Record<string,unknown>[]>`
       WITH entries(kind, id, reference, status, opened, decided, by_id, detail, exception, order_id) AS (
         SELECT 'Client access', r.id, c.name, r.status::text, r.created_at, r.decided_at, r.decided_by, concat_ws(' — ',r.reason,r.decision_note), false, NULL::int
@@ -26,7 +29,7 @@ export const oversight: RequestHandler = async (req,res,next) => {
       )
       SELECT e.kind,e.id,coalesce('Order '||o.order_no,e.reference) AS reference,e.status,e.opened,e.decided,e.detail,u.name AS actor
       FROM entries e LEFT JOIN "User" u ON u.id=e.by_id LEFT JOIN "Order" o ON o.id=e.order_id
-      WHERE CASE WHEN ${section}='exceptions' THEN e.exception IS TRUE
+      WHERE (${branch}::int IS NULL OR o.branch_id = ${branch}::int) AND CASE WHEN ${section}='exceptions' THEN e.exception IS TRUE
         WHEN ${section}='waiting' THEN lower(e.status) IN ('pending','requested','admin_review','ccm_review','payment_pending') AND e.decided IS NULL
         ELSE e.decided IS NOT NULL OR lower(e.status) NOT IN ('pending','requested','admin_review','ccm_review','payment_pending') END
       ORDER BY CASE WHEN ${section}='waiting' THEN e.opened END ASC, coalesce(e.decided,e.opened) DESC,e.kind,e.id DESC

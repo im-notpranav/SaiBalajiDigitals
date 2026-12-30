@@ -1,3 +1,4 @@
+import { BranchTag } from "@/components/orders/BranchTag";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -401,7 +402,7 @@ export function PaymentClaimsTable() {
                 {t.rows.map((r) => (
                   <tr key={r.id} data-focus={r.id} {...rowOpen(() => setOpenId(r.id))} className={cn(ROW_CLASS, "border-b transition-colors last:border-0 hover:bg-blue-500/5")}>
                     <td className="whitespace-nowrap px-4 py-2.5">
-                      <button type="button" onClick={() => setOpenId(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order.order_no}</button>
+                      <button type="button" onClick={() => setOpenId(r.id)} className="font-mono text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.order.order_no}<BranchTag of={r.order} /></button>
                       <div className="text-[11px] text-muted-foreground">{r.submitter?.name ?? r.order.csm_name}</div>
                     </td>
                     <td className="px-4 py-2.5 text-xs"><ClientName name={r.order.client_name} /></td>

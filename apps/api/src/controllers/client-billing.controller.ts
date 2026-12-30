@@ -1,3 +1,4 @@
+import { clientCsms, csmIn } from "../utils/client-owner";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { notifyRole, notifyUser } from "../services/notifications.service";
@@ -144,11 +145,12 @@ export async function myPayments(req: Request, res: Response) {
 const askBody = z.object({ note: z.string().trim().max(500, "Keep the note under 500 letters.").optional().nullable() });
 
 /** The CSM who should hear the client: the order's, else the client's own, else its backup. */
-async function csmFor(order: { created_by: number | null; client_id: number | null }) {
+async function csmFor(order: { created_by: number | null; client_id: number | null; branch_id: number | null }) {
   const client = order.client_id
-    ? await prisma.client.findUnique({ where: { id: order.client_id }, select: { csm_user_id: true, backup_csm_user_id: true } })
+    ? await prisma.client.findUnique({ where: { id: order.client_id }, select: clientCsms })
     : null;
-  const ids = [order.created_by, client?.csm_user_id, client?.backup_csm_user_id].filter((x): x is number => !!x);
+  const own = csmIn(client, order.branch_id);
+  const ids = [order.created_by, own?.csm_user_id, own?.backup_csm_user_id].filter((x): x is number => !!x);
   const active = new Set((await prisma.user.findMany({ where: { id: { in: ids }, is_active: true, deleted_at: null }, select: { id: true } })).map((u) => u.id));
   return ids.find((id) => active.has(id)) ?? null;
 }
@@ -161,7 +163,7 @@ export async function askForBill(req: Request, res: Response) {
   if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Invalid note.");
   try {
     const client = await clientOf(req);
-    const order = client && (await prisma.order.findFirst({ where: { id, client_id: client.id, merged_into_id: null }, select: { id: true, order_no: true, created_by: true, client_id: true, client_bill_asked_at: true } }));
+    const order = client && (await prisma.order.findFirst({ where: { id, client_id: client.id, merged_into_id: null }, select: { id: true, order_no: true, created_by: true, client_id: true, branch_id: true, client_bill_asked_at: true } }));
     if (!client || !order) return fail(res, 404, "Order not found.");
     const [row] = await ordersInBilling(client, id);
     if (!row) return fail(res, 409, "Nothing on this order is waiting for a bill. You can ask once work is installed.");

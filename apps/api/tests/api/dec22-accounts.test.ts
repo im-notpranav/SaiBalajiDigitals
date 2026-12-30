@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData, setCsm } from "./helpers";
 
 /**
  * Change list 2026-12-22, Accounts: payments sit on the order apart from its bills, an advance
@@ -205,10 +205,10 @@ describe("bill requests", () => {
 
   it("shows a client's bills to its finance backup, who may ask too, and to no other backup", async () => {
     const { order } = await makeOrder(csm, { installed: true });
-    const client = await prisma.client.create({ data: { name: uniq("Client "), csm_user_id: csm.id, backup_csm_user_id: other.id } });
+    const client = await prisma.client.create({ data: clientData({ name: uniq("Client "), csm_user_id: csm.id, backup_csm_user_id: other.id }) });
     await prisma.order.update({ where: { id: order.id }, data: { client_id: client.id } });
     expect((await ask(other, order.id)).status).toBe(403);
-    await prisma.client.update({ where: { id: client.id }, data: { backup_finance: true } });
+    await setCsm({ id: client.id }, { backup_finance: true });
     expect((await as(other).get("/api/billing/to-bill")).body.orders.some((o: any) => o.id === order.id)).toBe(true);
     expect((await ask(other, order.id)).status).toBe(201);
     expect((await as(other).get("/api/billing/requests")).body.requests.some((x: any) => x.order_id === order.id)).toBe(true);

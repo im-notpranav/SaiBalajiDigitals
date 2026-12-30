@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { errorText } from "@/components/layout/PageStates";
 import {
   KIND_LABELS,
@@ -19,16 +18,18 @@ import {
   type MasterKind,
 } from "@/api/masterLibrary";
 import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
+import { LocalitySelect } from "./LocalitySelect";
 import { MediaUsage } from "./MediaUsage";
 import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
-type Form = { name: string; code: string; locality: Locality | ""; district: string; details: Details };
+type Form = { name: string; code: string; locality: Locality | ""; base_branch_id: number | null; district: string; details: Details };
 
 const formOf = (e: MasterEntry | null): Form => ({
   name: e?.name ?? "",
   code: e?.code ?? "",
   // A location still waiting for review has only a placeholder locality: make the admin pick.
   locality: e?.locality && !e.needs_confirmation ? e.locality : "",
+  base_branch_id: e?.base_branch_id ?? null,
   district: e?.district ?? "",
   details: detailsOf(e as unknown as Record<string, unknown> | null),
 });
@@ -75,6 +76,7 @@ export function EntryDialog({
       if (kind === "CLIENT") body.code = form.code.trim() || null;
       if (kind === "LOCATION") {
         body.locality = form.locality as Locality;
+        if (form.locality === "LOCAL" && form.base_branch_id) body.base_branch_id = form.base_branch_id;
         body.district = form.district.trim() || null;
       }
       return entry ? updateMasterEntry(kind, entry.id, body) : createMasterEntry(kind, body);
@@ -165,13 +167,7 @@ export function EntryDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>Base City / Out of Base City <span className="text-destructive">*</span></Label>
-                <Select value={form.locality} onValueChange={(v) => set("locality", v as Locality)}>
-                  <SelectTrigger aria-label="Base City or Out of Base City"><SelectValue placeholder="Pick one" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="LOCAL">Base City</SelectItem>
-                    <SelectItem value="NON_LOCAL">Out of Base City</SelectItem>
-                  </SelectContent>
-                </Select>
+                <LocalitySelect value={form} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />
                 {entry?.needs_confirmation && <p className="text-xs text-muted-foreground">Saving marks it reviewed.</p>}
               </div>
               <div className="grid gap-2">

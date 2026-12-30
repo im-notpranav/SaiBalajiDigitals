@@ -1,4 +1,4 @@
-import { delegated, mayConvertFor } from "../utils/client-owner";
+import { clientCsms, delegated, mayConvertFor } from "../utils/client-owner";
 /**
  * Quotations / estimations (owner, 2026-12-14). A CSM quotes the clients they own or back up;
  * the Admin quotes any client; the Operations Head reads all (auth.middleware refuses changes).
@@ -52,7 +52,7 @@ const numberWithRev = (q: { quote_no: string; revision: number }) => (q.revision
 const DETAIL = {
   items: { orderBy: { s_no: "asc" } },
   creator: { select: { id: true, name: true, phone: true } },
-  client: { select: { id: true, name: true, short_name: true, csm_user_id: true, backup_csm_user_id: true, backup_conversion: true } },
+  client: { select: { id: true, name: true, short_name: true, ...clientCsms } },
   lead: { select: { id: true, lead_no: true, status: true, csm_user_id: true } },
   request: { select: { status: true } },
 } satisfies Prisma.QuotationInclude;

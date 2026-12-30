@@ -77,9 +77,13 @@ export function OrderBlockNotice({ client, enabled }: { client: string; enabled:
           <ul className="mt-1 space-y-0.5 text-muted-foreground">
             {data.reasons.slice(0, 5).map((r) => (
               <li key={`${r.kind}-${r.order_id}-${r.invoice_no ?? ""}`}>
-                <Link to="/employee/orders/$id" params={{ id: String(r.order_id) }} className="underline-offset-2 hover:underline">
-                  {blockReasonText(r)}
-                </Link>
+                {r.branch ? (
+                  <>{blockReasonText(r)} ({r.branch} branch)</>
+                ) : (
+                  <Link to="/employee/orders/$id" params={{ id: String(r.order_id) }} className="underline-offset-2 hover:underline">
+                    {blockReasonText(r)}
+                  </Link>
+                )}
               </li>
             ))}
             {data.reasons.length > 5 && <li>and {data.reasons.length - 5} more</li>}

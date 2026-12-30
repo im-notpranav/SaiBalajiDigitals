@@ -18,7 +18,7 @@ beforeAll(async () => {
   // makeOrder uses the client name "Test client".
   const client = await prisma.client.upsert({ where: { name: "Test client" }, update: {}, create: { name: "Test client" } });
   await prisma.user.update({ where: { id: clientLogin.id }, data: { client_id: client.id } });
-  await prisma.area.upsert({ where: { name: "Warangal" }, update: { is_active: true }, create: { name: "Warangal", locality: "NON_LOCAL" } });
+  await prisma.area.upsert({ where: { name: "Warangal" }, update: { is_active: true }, create: { name: "Warangal", base_branch_id: null } });
 });
 
 describe("client dashboard", () => {

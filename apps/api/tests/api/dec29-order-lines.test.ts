@@ -1,6 +1,6 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 import { ORDER_TEMPLATE_HEADER, buildOrderTemplate, parseOrderTemplate } from "../../src/utils/order-template";
 
 /** Part A of the change list of 2026-12-29: reprints, warranty work, transportation, recce lines and force close. */
@@ -19,8 +19,8 @@ beforeAll(async () => {
   operator = await makeUser("PRODUCTION");
   exec = await makeUser("PRODUCTION_MANAGER");
   await addMasters({ media: ["Flex", "Recce Visit"], locations: [near, "Hyderabad"] });
-  await prisma.area.create({ data: { name: far, locality: "NON_LOCAL" } });
-  await prisma.client.create({ data: { name: client, ...CLIENT_DETAILS, short_name: uniq("LC"), csm_user_id: csm.id } as never });
+  await prisma.area.create({ data: { name: far, base_branch_id: null } });
+  await prisma.client.create({ data: clientData({ name: client, ...CLIENT_DETAILS, short_name: uniq("LC"), csm_user_id: csm.id }) as never });
 });
 
 const value = async (id: number) => (await as(admin).get(`/api/orders/${id}`)).body;

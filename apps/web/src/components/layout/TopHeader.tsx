@@ -43,6 +43,7 @@ import { MobileNav } from "@/components/layout/Sidebar";
 import { BrandLockup, Logo } from "@/components/brand/Logo";
 import { useInstallApp } from "@/components/layout/InstallApp";
 import { PushMenuItem } from "@/components/notifications/PushAlerts";
+import { BranchPicker } from "@/components/layout/BranchPicker";
 import { FyPicker } from "@/components/layout/FyPicker";
 
 export function TopHeader() {
@@ -128,6 +129,8 @@ export function TopHeader() {
     }
   };
 
+  const picksBranch = (user?.branches?.length ?? 0) > 1;
+
   return (
     <header className="liquid-bar sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-card/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:gap-3 sm:px-6">
       {/* The top inset is 0 except where the page runs under a status bar (viewport-fit=cover). */}
@@ -160,6 +163,7 @@ export function TopHeader() {
       )}
       <div className="flex-1 md:hidden" />
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+        <BranchPicker />
         {/* Field staff work in today only, so they get no year picker (B6). */}
         {user && !FIELD_ROLES.includes(user.role) && user.role !== "CLIENT" && <FyPicker />}
 
@@ -167,7 +171,8 @@ export function TopHeader() {
           variant="ghost"
           size="icon"
           onClick={toggleTheme}
-          className="rounded-full"
+          // On a phone the branch picker needs the room, and the switch is in the account menu.
+          className={cn("rounded-full", picksBranch && "hidden sm:inline-flex")}
           aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
         >
           {dark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
@@ -319,7 +324,7 @@ export function TopHeader() {
               </Avatar>
               <div className="hidden text-left leading-tight sm:block">
                 <div className="text-xs font-semibold">{user?.name}</div>
-                <div className="text-[10px] text-muted-foreground">{roleLabel(user?.role)}</div>
+                <div className="text-[10px] text-muted-foreground">{user?.role === "OPERATIONS_HEAD" && user.branch ? "Branch Head" : roleLabel(user?.role)}</div>
               </div>
               <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
             </button>
@@ -346,6 +351,11 @@ export function TopHeader() {
             <DropdownMenuItem onClick={() => navigate({ to: "/profile" })}>
               <User className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
+            {picksBranch && (
+              <DropdownMenuItem onClick={toggleTheme} className="sm:hidden">
+                {dark ? <Sun className="mr-2 h-4 w-4" /> : <Moon className="mr-2 h-4 w-4" />} {dark ? "Light theme" : "Dark theme"}
+              </DropdownMenuItem>
+            )}
             {install.menuItem}
             <PushMenuItem />
             <DropdownMenuItem onSelect={() => setTimeout(openKeyboardHelp)} className="hidden lg:flex">

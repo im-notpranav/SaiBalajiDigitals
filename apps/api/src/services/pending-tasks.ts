@@ -1,6 +1,8 @@
+import { backedBy, ownedBy } from "../utils/client-owner";
 import { Prisma, type PaymentRequestStatus } from "@prisma/client";
 import type { AuthUser } from "../middlewares/auth.middleware";
 import { approvalQueue, myApprovals } from "../controllers/approvals.controller";
+import { acrossBranches } from "../utils/branch-scope";
 import { csmBillScope, overdueBills, toBillRows } from "../controllers/billing.controller";
 import { OPEN_TICKET, ticketScope } from "../utils/client-tickets";
 import { OTHERS_LINE } from "../utils/install";
@@ -156,12 +158,13 @@ const refused = (userId: number) => async (): Promise<Task[]> => {
   }));
 };
 
-/** The overdue bills are worked out over every open bill, so people asking close together share one reading. */
+/** The overdue bills are worked out over every open bill, so people asking close together share one reading.
+ * It holds every branch's bills, and each reader takes their own from it. */
 let overdueRead: { at: number; rows: ReturnType<typeof overdueBills> } | null = null;
 function sharedOverdue() {
   if (process.env.NODE_ENV === "test") return overdueBills();
   if (!overdueRead || Date.now() - overdueRead.at > 60_000) {
-    const rows = overdueBills();
+    const rows = acrossBranches(() => overdueBills());
     overdueRead = { at: Date.now(), rows };
     rows.catch(() => (overdueRead = null));
   }
@@ -176,7 +179,7 @@ function csm(user: AuthUser): Kind[] {
   const asks: Prisma.ClientAccessRequestWhereInput = { owner_id: user.id, status: "PENDING" };
   const recces: Prisma.RecceWhereInput = {
     status: "SUBMITTED", order_id: null, submitted_at: { gte: new Date(Date.now() - RECCE_DAYS * DAY_MS) },
-    OR: [{ lead: { csm_user_id: user.id } }, { client: { csm_user_id: user.id } }, { client: { backup_csm_user_id: user.id } }],
+    OR: [{ lead: { csm_user_id: user.id } }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }],
   };
   return [
     payments("payments_back", "Payment requests sent back to correct", "/employee/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),

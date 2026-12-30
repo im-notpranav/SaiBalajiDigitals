@@ -1,3 +1,4 @@
+import { ownedBy } from "../utils/client-owner";
 import { liveClientAsk } from "./client-billing.controller";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
@@ -432,7 +433,7 @@ export interface ToBillRow {
 /** The orders whose bills this CSM may ask for: their own, and those of clients they look after or back up. */
 export async function csmBillScope(userId: number): Promise<Prisma.OrderWhereInput> {
   const clients = await prisma.client.findMany({
-    where: { OR: [{ csm_user_id: userId }, { is_active: true, backup_csm_user_id: userId, backup_finance: true }] },
+    where: { OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: userId, backup_finance: true } } }] },
     select: { id: true },
   });
   return { OR: [{ created_by: userId }, { client_id: { in: clients.map((c) => c.id) } }] };

@@ -11,6 +11,7 @@
  *   assign and write in the chat (OPS_HEAD_WRITES in auth.middleware.ts).
  * - A Telecaller sees a quotation's number and status, never its amount.
  */
+import { currentBranch } from "../utils/branch-scope";
 import type { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -111,7 +112,9 @@ export async function checkMobile(req: Request, res: Response) {
         select: { lead_no: true, company_name: true, status: true, csm: { select: { name: true } } },
       }),
       prisma.$queryRaw<{ name: string; csm: string | null }[]>`
-        SELECT c.name, u.name AS csm FROM "Client" c LEFT JOIN "User" u ON u.id = c.csm_user_id
+        SELECT c.name, (SELECT string_agg(u.name, ', ' ORDER BY o.branch_id) FROM "ClientBranchCsm" o JOIN "User" u ON u.id = o.csm_user_id
+                         WHERE o.client_id = c.id AND (${currentBranch()}::int IS NULL OR o.branch_id = ${currentBranch()}::int)) AS csm
+        FROM "Client" c
         WHERE right(regexp_replace(coalesce(c.contact_number, ''), '[^0-9]', '', 'g'), 10) = ${mobile.data.slice(-10)}
         ORDER BY c.name LIMIT 5`,
     ]);

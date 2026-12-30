@@ -1,6 +1,6 @@
 import {beforeAll, expect, it} from "vitest";
 import * as xlsx from "xlsx";
-import {as, makeOrder, makeUser, prisma, uniq} from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData, setCsm } from "./helpers";
 import {availableActions,checkTransition} from "../../src/utils/payment-workflow";
 
 type U = Awaited<ReturnType<typeof makeUser>>;
@@ -39,18 +39,18 @@ it("keeps commercial values out of operational orders and dashboard",async()=>{
 
 it("limits backup finance independently from conversion rights",async()=>{
   const {order}=await makeOrder(owner);
-  const c=await prisma.client.create({data:{name:uniq("Backup"),csm_user_id:owner.id,backup_csm_user_id:other.id,backup_conversion:true}});
+  const c=await prisma.client.create({data:clientData({name:uniq("Backup"),csm_user_id:owner.id,backup_csm_user_id:other.id,backup_conversion:true})});
   await prisma.order.update({where:{id:order.id},data:{client_id:c.id,client_name:c.name}});
   const get=async()=> (await as(other).get("/api/orders/"+order.id)).body;
   expect((await get()).total_amount).toBeUndefined();
-  await prisma.client.update({where:{id:c.id},data:{backup_finance:true}});
+  await setCsm({id:c.id}, {backup_finance:true});
   expect((await get()).total_amount).toBeDefined();
 });
 
 it("prevents the same employee deciding their own short close or client access",async()=>{
   const {order}=await makeOrder(owner);
   const r=await prisma.closeRequest.create({data:{order_id:order.id,requested_by:admin.id,short_amount:100,reason:"Test"}});
-  const c=await prisma.client.create({data:{name:uniq("Loan"),csm_user_id:owner.id}});
+  const c=await prisma.client.create({data:clientData({name:uniq("Loan"),csm_user_id:owner.id})});
   const request=await prisma.clientAccessRequest.create({data:{requester_id:admin.id,owner_id:owner.id,client_id:c.id}});
   for (const action of ["approve","reject"]) {
     expect((await as(admin).post("/api/billing/close-requests/"+r.id+"/"+action).send({note:"Test"})).status).toBe(403);
@@ -101,7 +101,7 @@ it("keeps operational reports free of amounts",async()=>{
 
 it("shows a client's own CSM the money on an order another CSM raised, archived client included",async()=>{
   const {order}=await makeOrder(other);
-  const c=await prisma.client.create({data:{name:uniq("Moved"),csm_user_id:owner.id}});
+  const c=await prisma.client.create({data:clientData({name:uniq("Moved"),csm_user_id:owner.id})});
   await prisma.order.update({where:{id:order.id},data:{client_id:c.id,client_name:c.name}});
   const stranger=await makeUser("CSM");
   const total=async(u:U)=>(await as(u).get("/api/orders/"+order.id)).body.total_amount;

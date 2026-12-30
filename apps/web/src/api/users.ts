@@ -43,7 +43,7 @@ export async function createUser(data: {
   /** Required when the role is CSM; separate from the employee code. */
   csm_code?: string | null;
   /** Left out, a branch role starts in the default branch. */
-  branch_id?: number;
+  branch_id?: number | null;
 }) {
   const res = await apiFetch<AuthUser>("/users", {
     method: "POST",
@@ -117,7 +117,7 @@ export async function updateUser(
     /** Company employee code; null clears it, left out keeps it. */
     emp_code?: string | null;
     /** Left out keeps their branch; a head office role never has one. */
-    branch_id?: number;
+    branch_id?: number | null;
   },
 ) {
   const res = await apiFetch<AuthUser>(`/users/${id}`, {

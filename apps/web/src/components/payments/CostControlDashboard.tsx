@@ -1,3 +1,4 @@
+import { BranchTag, branchOf } from "@/components/orders/BranchTag";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -170,6 +171,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
         "Store Name": r.store_names.join(", "),
         "Work Details": expenseText(r),
         "Order Number": r.order.order_no,
+        ...(t.rows.some((x) => branchOf(x.order)) ? { Branch: branchOf(r.order)?.name ?? "" } : {}),
         Through: r.bank?.short_name ?? "",
         Amount: r.amount,
         "UPI Number": r.upi_id ?? "",
@@ -271,7 +273,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
                             className="whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
                           >
-                            {r.order.order_no}
+                            {r.order.order_no}<BranchTag of={r.order} />
                           </button>
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.order.creator_name ?? "–"}</td>

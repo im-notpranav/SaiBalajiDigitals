@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { as, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
 import { keysInUse } from "../../src/services/fy-archive-data";
 
 /** Owner's change list of 2026-12-29, Part C: papers on a bill request, and client payments entered by the CSM. */
@@ -23,7 +23,7 @@ const status = async (id: number) => (await prisma.order.findUniqueOrThrow({ whe
 /** An order of a client whose backup CSM may, or may not, handle money. */
 async function withBackup(owner: U, backup: U, finance: boolean, opts = {}) {
   const made = await makeOrder(owner, opts);
-  const client = await prisma.client.create({ data: { name: uniq("Backed "), csm_user_id: owner.id, backup_csm_user_id: backup.id, backup_finance: finance } });
+  const client = await prisma.client.create({ data: clientData({ name: uniq("Backed "), csm_user_id: owner.id, backup_csm_user_id: backup.id, backup_finance: finance }) });
   await prisma.order.update({ where: { id: made.order.id }, data: { client_id: client.id, client_name: client.name } });
   return made;
 }

@@ -7,16 +7,19 @@ import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { createMachine, fetchMachineSetup, setMediaMachines, setOperatorMachines, updateMachine } from "@/api/machines";
+import { createMachine, fetchMachineSetup, machinesOfBranch, setMediaMachines, setOperatorMachines, updateMachine } from "@/api/machines";
 import { MachineMultiSelect } from "./MachineMultiSelect";
 import { masterKeys } from "@/api/masterLibrary";
 import { friendlyError } from "@/lib/friendly-error";
+import { branchesQuery } from "@/api/branches";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /**
  * Machines: the six machines, which machines each line item is made on, and which machines each
  * operator works (any number of both). The super admin keeps the machines and line items; the Production Manager
  * (and the super admin) give operators their machines. For the admin it is a tab of Master Library
  * (owner, 2026-12-25), which has its own heading; the Production Executive has it as a page.
+ * The super admin sets one branch at a time (2026-12-29); a branch's own people see only theirs.
  */
 export function MachineSetupPage({
   canEditMasters,
@@ -30,6 +33,10 @@ export function MachineSetupPage({
   const qc = useQueryClient();
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["machine-setup"], queryFn: fetchMachineSetup });
   const [newName, setNewName] = useState("");
+  const { data: branchData } = useQuery({ ...branchesQuery, enabled: canEditMasters });
+  const branches = branchData?.branches ?? [];
+  const [picked, setPicked] = useState<number | null>(null);
+  const branch = canEditMasters ? (picked ?? branches.find((b) => b.is_default)?.id ?? null) : null;
   const [q, setQ] = useState("");
   // The other lists reload on their own; waiting for this one keeps the tick boxes off until they
   // show what was saved, so a quick second tick does not undo the first.
@@ -41,7 +48,7 @@ export function MachineSetupPage({
   };
   const onErr = (e: unknown) => toast.error("Not saved", { description: friendlyError(e) });
   const add = useMutation({
-    mutationFn: () => createMachine(newName.trim()),
+    mutationFn: () => createMachine({ name: newName.trim(), ...(branch ? { branch_id: branch } : {}) }),
     onSuccess: () => {
       setNewName("");
       toast.success("Machine added");
@@ -76,7 +83,11 @@ export function MachineSetupPage({
 
   if (isLoading) return <LoadingState />;
   if (error || !data) return <ErrorState error={error} onRetry={() => refetch()} />;
-  const unset = data.media.filter((m) => m.is_active && m.default_machine_ids.length === 0).length;
+  const machines = machinesOfBranch(data.machines, branch);
+  const operators = data.operators.filter((o) => branch == null || o.branch_id === branch);
+  const here = new Set(machines.map((m) => m.id));
+  const mine = (ids: number[]) => ids.filter((id) => here.has(id));
+  const unset = data.media.filter((m) => m.is_active && mine(m.default_machine_ids).length === 0).length;
 
   return (
     <>
@@ -87,13 +98,31 @@ export function MachineSetupPage({
           crumbs={[{ label: "Production" }, { label: "Machines" }]}
         />
       )}
+      {branches.length > 1 && branch != null && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">Branch</span>
+          <Select value={String(branch)} onValueChange={(v) => setPicked(Number(v))}>
+            <SelectTrigger className="h-9 w-48" aria-label="Branch">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {branches.map((b) => (
+                <SelectItem key={b.id} value={String(b.id)}>
+                  {b.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className="surface-panel space-y-3 p-3 sm:p-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Cog className="h-4 w-4 text-primary" aria-hidden /> Machines
           </h2>
           <ul className="divide-y rounded-lg border">
-            {data.machines.map((m) => {
+            {machines.length === 0 && <li className="p-3 text-sm text-muted-foreground">No machines yet.</li>}
+            {machines.map((m) => {
               const ops = data.operators.filter((o) => o.machine_ids.includes(m.id) && o.is_active).length;
               const items = data.media.filter((x) => x.default_machine_ids.includes(m.id)).length;
               return (
@@ -128,17 +157,17 @@ export function MachineSetupPage({
           )}
 
           <h2 className="pt-3 text-sm font-semibold">Operators</h2>
-          {data.operators.length === 0 ? (
+          {operators.length === 0 ? (
             <p className="text-sm text-muted-foreground">No operators yet.</p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {data.operators.map((o) => (
+              {operators.map((o) => (
                 <li key={o.id} className="flex items-center justify-between gap-3 p-2.5 text-sm">
                   <div className={o.is_active ? "" : "text-muted-foreground line-through"}>
                     {o.name} <span className="text-xs text-muted-foreground">@{o.username}</span>
                   </div>
                   <MachineMultiSelect
-                    machines={data.machines}
+                    machines={machinesOfBranch(data.machines, o.branch_id)}
                     value={o.machine_ids}
                     onChange={(machine_ids) => operatorMachine.mutate({ id: o.id, machine_ids })}
                     label={`Machines for ${o.name}`}
@@ -166,9 +195,10 @@ export function MachineSetupPage({
                   {m.name}
                 </span>
                 <MachineMultiSelect
-                  machines={data.machines}
-                  value={m.default_machine_ids}
-                  onChange={(machine_ids) => mediaMachine.mutate({ id: m.id, machine_ids })}
+                  machines={machines}
+                  value={mine(m.default_machine_ids)}
+                  // The other branches' machines for this line item stay as they are.
+                  onChange={(ids) => mediaMachine.mutate({ id: m.id, machine_ids: [...m.default_machine_ids.filter((id) => !here.has(id)), ...ids] })}
                   label={`Default machines for ${m.name}`}
                   disabled={!canEditMasters}
                   pending={mediaMachine.isPending}

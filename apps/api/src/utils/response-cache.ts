@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { currentBranch } from "./branch-scope";
 
 /**
  * A short-lived memory of GET replies, for the pages many people open at once (dashboards, the
@@ -26,7 +27,7 @@ function enabled(): boolean {
   return process.env.NODE_ENV !== "test";
 }
 
-/** Who may share a cached reply: one person only, or everyone with the same role. */
+/** Who may share a cached reply: one person only, or everyone with the same role and branch. */
 export type CacheScope = "user" | "role";
 
 /**
@@ -37,9 +38,10 @@ export function cacheResponse(ttlMs: number, scope: CacheScope) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== "GET" || !req.user || !enabled()) return next();
 
-    const who = scope === "user" ? `u:${req.user.id}:${req.user.role}:${Number(!!req.user.view_only)}` : `r:${req.user.role}:${Number(!!req.user.view_only)}:${req.user.is_super_admin ? 1 : 0}`;
+    const who = scope === "user" ? `u:${req.user.id}:${req.user.role}:${Number(!!req.user.view_only)}` : `r:${req.user.role}:${Number(!!req.user.view_only)}:${req.user.is_super_admin ? 1 : 0}:b${req.user.branch_id ?? ""}`;
     // The financial year changes most replies, and it travels in a header, not the URL.
-    const key = `${version}|${who}|fy:${req.fy?.start_year ?? ""}|${req.originalUrl}`;
+    // So does the branch head office picked.
+    const key = `${version}|${who}|fy:${req.fy?.start_year ?? ""}|at:${currentBranch() ?? ""}|${req.originalUrl}`;
     const now = Date.now();
     const hit = store.get(key);
     if (hit && hit.until > now) {
