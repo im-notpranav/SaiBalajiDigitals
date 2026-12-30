@@ -1,3 +1,4 @@
+import { isTheirs } from "../utils/csm-cover";
 import { randomUUID } from "node:crypto";
 import { Request, Response } from "express";
 import type { PaymentClaimStatus, Prisma } from "@prisma/client";
@@ -8,7 +9,7 @@ import { delegated } from "../utils/client-owner";
 import { shortNames } from "../utils/client-short-names";
 import { lockFinance } from "../utils/finance-guard";
 import { objectStore } from "../utils/object-store";
-import { billingFigures, billTotal } from "../utils/order-billing";
+import { billingFigures, billPayable, CREDIT_FIELDS } from "../utils/order-billing";
 import { cleanFileName, contentDisposition, detectFileType } from "../utils/payment-files";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { fail, HttpError, idOf, inr, money, paidOn, PAYMENT_METHODS, paymentProblem, read, round2, setActor, takePayment } from "./accounts.controller";
@@ -29,7 +30,7 @@ const moneySelect = {
   id: true, order_no: true, client_name: true, client_id: true, creator_name: true, created_by: true, status: true,
   items: true,
   adjustments: { where: { status: "Approved" as const } },
-  invoices: { select: { id: true, invoice_no: true, bill_amount: true, tax_amount: true, amount_received: true }, orderBy: [{ billing_date: "asc" as const }, { id: "asc" as const }] },
+  invoices: { select: { id: true, invoice_no: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true }, orderBy: [{ billing_date: "asc" as const }, { id: "asc" as const }] },
   payments: { select: { amount: true } },
 } satisfies Prisma.OrderSelect;
 
@@ -52,7 +53,7 @@ const claimOut = (c: ClaimRow, user: AuthUser) => ({
 
 /** The order's CSM, or the client's CSM or financial backup: the same people who may ask for its bill. */
 const answersFor = async (order: { created_by: number | null; client_id: number | null }, userId: number) =>
-  order.created_by === userId || (await delegated(prisma, order.client_id, userId, "backup_finance"));
+  isTheirs(order.created_by, userId) || (await delegated(prisma, order.client_id, userId, "backup_finance"));
 
 const claimBody = z
   .object({
@@ -293,7 +294,7 @@ export const listOrderClaims = async (req: Request, res: Response) => {
       can_add: user.role === "CSM" && open && f.short >= 0.005,
       received: f.received,
       short: f.short,
-      bills: order.invoices.map((i) => ({ id: i.id, invoice_no: i.invoice_no, due: round2(Math.max(0, billTotal(i) - Number(i.amount_received ?? 0))) })),
+      bills: order.invoices.map((i) => ({ id: i.id, invoice_no: i.invoice_no, due: round2(Math.max(0, billPayable(i) - Number(i.amount_received ?? 0))) })),
     });
   } catch (err) {
     return fail(res, err, "listOrderClaims");

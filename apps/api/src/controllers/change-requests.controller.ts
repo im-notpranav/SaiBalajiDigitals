@@ -1,3 +1,4 @@
+import { isTheirs } from "../utils/csm-cover";
 import { isSharedCash, SHARED_CASH_NAME } from "../utils/cash-customer";
 import { delegated } from "../utils/client-owner";
 import { Request, Response } from "express";
@@ -244,7 +245,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
     const order = await orderForRequest(orderId);
     if (!order) throw new HttpError(404, "Order not found");
     if (input.kind !== "REOPEN" && order.status === "Completed") throw new HttpError(409, "This order is closed. Ask for it to be reopened first.");
-    if (user.role === "CSM" && order.created_by !== user.id) throw new HttpError(403, "Only the order's CSM can request changes on it.");
+    if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) throw new HttpError(403, "Only the order's CSM can request changes on it.");
 
     let summary: string;
     let payload: LineEditPayload | null = null;

@@ -1,3 +1,4 @@
+import { CSM_STAFF } from "../utils/csm-requests";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { empCode } from "../utils/emp-code";
@@ -56,7 +57,8 @@ const midnight = (day: string) => new Date(`${day}T00:00:00+05:30`);
 export async function fieldDays(from: Date, to: Date, { userId, openToday = false }: { userId?: number | null; openToday?: boolean } = {}): Promise<FieldMonth[]> {
   const range = { gte: from, lt: to };
   const worked: Prisma.UserWhereInput[] = [
-    { attendance: { some: { kind: "DUTY", day: range } } },
+    // A CSM's logins are in services/csm-days.ts.
+    { attendance: { some: { kind: "DUTY", day: range } }, NOT: CSM_STAFF },
     { overtime: { some: { status: "APPROVED", work_date: range } } },
   ];
   const [people, holidays] = await Promise.all([

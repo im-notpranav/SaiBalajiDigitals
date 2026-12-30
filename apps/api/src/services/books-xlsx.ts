@@ -16,7 +16,7 @@ const money: Style = { ...line, align: "right", fmt: "money" };
 const count: Style = { ...line, align: "right", fmt: "int" };
 const total = (s: Style): Style => ({ ...s, bold: true, fill: LIGHT_ORANGE });
 const styleOf = (c: Pick<Col, "kind">, parts = false): Style =>
-  c.kind === "num" && parts ? { ...count, fmt: "num" } : c.kind === "money" ? { ...money, fill: PALE_ORANGE } : c.kind === "num" ? count : c.kind === "day" ? { ...line, align: "center", fmt: "day" } : c.kind === "age" ? { ...line, align: "center", fmt: "int", bold: true } : { ...line, wrap: true };
+  c.kind === "num" && parts ? { ...count, fmt: "num" } : c.kind === "pct" ? { ...line, align: "center", fmt: "pct", bold: true } : c.kind === "money" ? { ...money, fill: PALE_ORANGE } : c.kind === "num" ? count : c.kind === "day" ? { ...line, align: "center", fmt: "day" } : c.kind === "age" ? { ...line, align: "center", fmt: "int", bold: true } : { ...line, wrap: true };
 /** Whether a column has figures with decimals, such as square feet. */
 const inParts = (view: View, key: string) => view.rows.some((r) => typeof r[key] === "number" && !Number.isInteger(r[key]));
 
@@ -92,13 +92,13 @@ const countFor = (name: string, cell: string, by: string) => (WILD.test(name) ? 
 function groupSheet(name: string, title: string, note: string, g: Group, view: View, from: Placed, home: string, each: string): XSheet {
   const x = new XSheet(name);
   const key = view.cols.find((c) => c.key === g.key);
-  const sums = g.sums.map((s) => view.cols.find((c) => c.key === s)!);
+  const sums = g.cols ?? g.sums.map((s) => view.cols.find((c) => c.key === s)!);
   const look = sums.map((c) => styleOf(c, inParts(view, c.key)));
   const cols = 3 + sums.length;
   x.columns = [{ width: 8 }, { width: 36 }, { width: 12 }, ...sums.map(() => ({ width: 20 }))];
   x.across(1, 1, cols, { v: `${title} - ${g.title}`, s: S.title }, 30);
   x.across(2, 1, 2, { v: "← Back", s: { ...S.link, fill: PALE_BLUE }, link: place(home, "A1") }).across(2, 3, cols, { v: note, s: S.note }, 20);
-  ["S.No", g.head, each, ...sums.map((c) => c.head)].forEach((h, i) => x.set(3, i + 1, { v: h, s: S.head }));
+  ["S.No", g.head, g.each ?? each, ...sums.map((c) => c.head)].forEach((h, i) => x.set(3, i + 1, { v: h, s: S.head }));
   x.heights.set(3, 30);
   g.rows.forEach((r, k) => {
     const row = TOP + k;
@@ -128,7 +128,7 @@ function frontSheet(name: string, title: string, note: string, book: Book, links
     ["Figure", "Value", "Note"].forEach((h, i) => x.set(row, i + 1, { v: h, s: S.head }));
     for (const f of book.figures) {
       row++;
-      x.set(row, 1, { v: f.label, s: line }).set(row, 2, { v: f.value, s: { ...(f.kind === "money" ? money : { ...count, fmt: Number.isInteger(f.value) ? "int" : "num" }), bold: true } }).set(row, 3, { v: f.note ?? "", s: line });
+      x.set(row, 1, { v: f.label, s: line }).set(row, 2, { v: f.value, s: { ...(f.kind === "money" ? money : f.kind === "pct" ? { ...count, fmt: "pct" as const } : { ...count, fmt: Number.isInteger(f.value) ? "int" : "num" }), bold: true } }).set(row, 3, { v: f.note ?? "", s: line });
     }
     row += 2;
   }
@@ -486,7 +486,7 @@ function outstandingSheets(book: Book, note: string, naming: (n: string) => stri
 
 // ---------------------------------------------------------------------------------------
 
-const FILE_TITLE: Record<BookName, string> = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing" };
+const FILE_TITLE: Record<BookName, string> = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", targets: "CSM Targets", review: "CSM Monthly Review" };
 
 export async function bookFile(name: BookName, book: Book, note: string, others: { name: string; sheet: Sheet }[] = []): Promise<Buffer> {
   const naming = sheetNamer();
@@ -502,8 +502,8 @@ export async function bookFile(name: BookName, book: Book, note: string, others:
   const detailed = viewSheet(naming("Detailed View"), `${title} - Detailed View`, note, book.detailed, home);
   if (name === "orders" || name === "closed" || name === "loss") tieSimple(simple, detailed, book.simple.rows);
   const sheets: { sheet: XSheet; about: string }[] = [
-    { sheet: simple.sheet, about: name === "printing" ? "One row for each order printed on a day" : name === "expenses" ? "One row for each payment, with only the main columns" : "One row for each order" },
-    { sheet: detailed.sheet, about: "Every line and every column, with live totals that follow the filters" },
+    { sheet: simple.sheet, about: name === "targets" || name === "review" ? "One row for each CSM" : name === "printing" ? "One row for each order printed on a day" : name === "expenses" ? "One row for each payment, with only the main columns" : "One row for each order" },
+    { sheet: detailed.sheet, about: name === "targets" ? "Each CSM's target, billing and incentive, month by month" : name === "review" ? "The same figures for every client of each CSM" : "Every line and every column, with live totals that follow the filters" },
   ];
   if (name === "expenses") {
     const left = book.detailed.rows.filter((r) => r.audit !== "OK").map((r, i) => ({ ...r, sno: i + 1 }));
@@ -513,7 +513,7 @@ export async function bookFile(name: BookName, book: Book, note: string, others:
   // The two order groups count orders, so they stand on the simple view; the rest on the lines.
   for (const g of book.groups) {
     const onSimple = name === "orders" || name === "closed";
-    sheets.push({ sheet: groupSheet(naming(g.title), title, note, g, onSimple ? book.simple : book.detailed, onSimple ? simple : detailed, home, onSimple ? "Orders" : name === "expenses" ? "Payments" : "Lines"), about: `Totals ${g.title.replace(/^By /, "by ").toLowerCase()}` });
+    sheets.push({ sheet: groupSheet(naming(g.title), title, note, g, onSimple ? book.simple : book.detailed, onSimple ? simple : detailed, home, onSimple ? "Orders" : name === "expenses" ? "Payments" : name === "review" ? "Rows" : "Lines"), about: g.cols ? (g.title === "Top 10 Clients" ? "The clients billed most, with the same time a year before" : "What each CSM achieved in the quarter") : `Totals ${g.title.replace(/^By /, "by ").toLowerCase()}` });
   }
   for (const o of others) sheets.push({ sheet: fromPlain(o.sheet, naming(o.name)), about: o.sheet.title.replace(/^Sai Balaji Digitals - /, "") });
   const front = frontSheet(home, title, note, book, sheets.map((s) => ({ to: s.sheet.name, about: s.about })));

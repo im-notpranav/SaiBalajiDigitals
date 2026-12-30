@@ -139,8 +139,9 @@ describe("the branch picker", () => {
 
     const sheet = (await file(admin, `/api/reports/register/orders/export?from=${today()}&to=${today()}`))("Order Status");
     const headAt = sheet.findIndex((r) => r[0] === "Order No");
-    expect(sheet[headAt]!.slice(0, 3)).toEqual(["Order No", "Branch", "Order Date"]);
-    for (const t of teams) expect(sheet.find((r) => r[0] === orders.get(t.code)!.order_no)![1]).toBe(t.name);
+    const branchAt = sheet[headAt]!.length - 1;
+    expect(sheet[headAt]![branchAt]).toBe("Branch"); // Last, by the owner's choice of 2026-12-30.
+    for (const t of teams) expect(sheet.find((r) => r[0] === orders.get(t.code)!.order_no)![branchAt]).toBe(t.name);
 
     const list = (await file(accounts, `/api/orders/export?q=${orders.get("BLR")!.order_no}`))("Orders");
     expect(list[0]!.at(-1)).toBe("Branch");

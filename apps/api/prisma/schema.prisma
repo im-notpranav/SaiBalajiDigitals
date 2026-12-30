@@ -140,6 +140,10 @@ model Branch {
   overheads  OverheadCost[]
   /// The places its field team reaches without travelling.
   baseAreas  Area[]
+  /// Where the office is, for the CSMs' daily login (owner, 2026-12-30). Empty: nobody is flagged as away.
+  office_lat      Float?
+  office_lng      Float?
+  office_radius_m Int     @default(300)
 }
 
 model User {
@@ -301,6 +305,19 @@ model User {
   paymentClaimsDecided     ClientPaymentClaim[]  @relation("ClaimDecider")
   navPreferences           NavPreference[]
   navUses                  NavUse[]
+  creditNotesAsked         CreditNote[]          @relation("CreditNoteAsker")
+  creditNotesDecided       CreditNote[]          @relation("CreditNoteDecider")
+  creditNotesIssued        CreditNote[]          @relation("CreditNoteIssuer")
+  csmTargets               CsmTarget[]           @relation("CsmTargetOf")
+  csmTargetsSet            CsmTarget[]           @relation("CsmTargetSetter")
+  csmIncentives            CsmIncentive[]        @relation("CsmIncentiveOf")
+  csmIncentivesDecided     CsmIncentive[]        @relation("CsmIncentiveDecider")
+  csmPastMonths            CsmPastMonth[]
+  csmLeaves                CsmLeave[]            @relation("CsmLeavePerson")
+  csmLeavesCovered         CsmLeave[]            @relation("CsmLeaveCover")
+  csmLeavesDecided         CsmLeave[]            @relation("CsmLeaveDecider")
+  csmDayRequests           CsmDayRequest[]       @relation("CsmDayPerson")
+  csmDayRequestsDecided    CsmDayRequest[]       @relation("CsmDayDecider")
 
   @@index([client_id])
   @@index([branch_id])
@@ -819,6 +836,19 @@ model Invoice {
   paymentClaims        ClientPaymentClaim[]
 
   /// Scoped to the order, not global: historical invoice numbers are not globally unique.
+  /// Credit notes issued on this bill, before tax and their tax (owner, 2026-12-30). Kept in step
+  /// with CreditNote by utils/credit-notes.ts, so every balance can be read from the bill alone.
+  credit_amount        Decimal      @default(0) @db.Decimal(10, 2)
+  credit_tax           Decimal      @default(0) @db.Decimal(10, 2)
+  /// The part of credit_amount whose work is to be billed again.
+  rebill_amount        Decimal      @default(0) @db.Decimal(10, 2)
+  /// The day the client's signed second copy of the invoice came back.
+  second_copy_on       DateTime?    @db.Date
+  /// The client gives a goods receipt note for this bill, its number and the day it came.
+  grn_needed           Boolean      @default(false)
+  grn_no               String?
+  grn_received_on      DateTime?    @db.Date
+  creditNotes          CreditNote[]
   @@unique([order_id, invoice_no])
   @@index([order_id])
 }
@@ -2026,6 +2056,11 @@ model Attendance {
   track         TrackSession?
   created_at    DateTime          @default(now())
   updated_at    DateTime          @updatedAt
+  /// The approved client or site visit this login was for (owner, 2026-12-30).
+  visit_id      Int?              @unique
+  visit         CsmDayRequest?    @relation(fields: [visit_id], references: [id], onDelete: SetNull)
+  /// A CSM logged in or out away from the office with no approved visit.
+  away          Boolean           @default(false)
 
   @@index([user_id, day])
   @@index([day])
@@ -2399,6 +2434,11 @@ model DaySheetEntry {
   monthly     MonthlyJob? @relation(fields: [monthly_id], references: [id], onDelete: SetNull)
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
+  /// A second reminder after the first, such as 6 pm after 5:30 pm.
+  remind_again_at DateTime?
+  /// The CSM leave this call belongs to; removed with it when the leave is cancelled.
+  csm_leave_id Int?
+  csmLeave     CsmLeave? @relation(fields: [csm_leave_id], references: [id], onDelete: SetNull)
 
   @@index([user_id, day])
   @@index([remind_at])
@@ -3157,4 +3197,211 @@ model NavUse {
   last_at DateTime @default(now())
 
   @@id([user_id, role, path])
+}
+
+// ---------------------------------------------------------------------------
+// Credit notes, CSM targets and CSM leave (owner, 2026-12-30)
+// ---------------------------------------------------------------------------
+
+enum CreditNoteKind {
+  /// The bill was wrong: the work goes back to unbilled and is billed again.
+  REBILL
+  /// The client pays less: the value is given up for good.
+  REDUCE
+}
+
+enum CreditNoteStatus {
+  /// The CSM asked; an Admin decides.
+  REQUESTED
+  /// Approved; the Accountant issues it.
+  APPROVED
+  ISSUED
+  REJECTED
+  CANCELLED
+}
+
+/// A credit note on one bill. It counts against the CSM's target in the bill's own month.
+model CreditNote {
+  id            Int              @id @default(autoincrement())
+  invoice_id    Int
+  invoice       Invoice          @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  kind          CreditNoteKind
+  status        CreditNoteStatus @default(REQUESTED)
+  /// Before tax, and the tax on it.
+  amount        Decimal          @db.Decimal(10, 2)
+  tax_amount    Decimal          @default(0) @db.Decimal(10, 2)
+  reason        String
+  asked_by      Int?
+  asker         User?            @relation("CreditNoteAsker", fields: [asked_by], references: [id], onDelete: SetNull)
+  decided_by    Int?
+  decider       User?            @relation("CreditNoteDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  decision_note String?
+  /// The number and date on the credit note itself, typed by the Accountant.
+  note_no       String?
+  issued_on     DateTime?        @db.Date
+  issued_by     Int?
+  issuer        User?            @relation("CreditNoteIssuer", fields: [issued_by], references: [id], onDelete: SetNull)
+  issued_at     DateTime?
+  created_at    DateTime         @default(now())
+  updated_at    DateTime         @updatedAt
+
+  @@index([invoice_id])
+  @@index([status])
+}
+
+/// A CSM's monthly target from a month on, until a later row replaces it. The salary and the
+/// multiplier are for the Super Admin only, so this table is not copied into the audit log.
+model CsmTarget {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation("CsmTargetOf", fields: [user_id], references: [id], onDelete: Cascade)
+  /// The first day of the month it starts in.
+  from_month DateTime @db.Date
+  salary     Decimal  @db.Decimal(12, 2)
+  multiplier Decimal  @default(75) @db.Decimal(6, 2)
+  target     Decimal  @db.Decimal(14, 2)
+  set_by     Int?
+  setter     User?    @relation("CsmTargetSetter", fields: [set_by], references: [id], onDelete: SetNull)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, from_month])
+}
+
+/// The Admin's decision on a CSM's incentive for a month, with the figures as they stood then.
+model CsmIncentive {
+  id           Int           @id @default(autoincrement())
+  user_id      Int
+  user         User          @relation("CsmIncentiveOf", fields: [user_id], references: [id], onDelete: Cascade)
+  month        DateTime      @db.Date
+  eligible     Boolean
+  reason       String?
+  target       Decimal       @db.Decimal(14, 2)
+  achieved     Decimal       @db.Decimal(14, 2)
+  /// The slabs used, so a later change in Settings leaves this month alone.
+  slabs        Json
+  calculated   Decimal       @db.Decimal(12, 2)
+  /// What the Admin allowed, before anything recovered from it.
+  amount       Decimal       @db.Decimal(12, 2)
+  decided_by   Int?
+  decider      User?         @relation("CsmIncentiveDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at   DateTime      @default(now())
+  paid_on      DateTime?     @db.Date
+  /// Money to recover that the Admin let go, and why.
+  waived       Decimal       @default(0) @db.Decimal(12, 2)
+  waive_reason String?
+  recoveredIn  CsmRecovery[] @relation("RecoveredFrom")
+  recovers     CsmRecovery[] @relation("RecoveredIn")
+  created_at   DateTime      @default(now())
+  updated_at   DateTime      @updatedAt
+
+  @@unique([user_id, month])
+}
+
+/// Overpaid incentive of one month taken from the incentive of a later one.
+model CsmRecovery {
+  id      Int          @id @default(autoincrement())
+  from_id Int
+  from    CsmIncentive @relation("RecoveredFrom", fields: [from_id], references: [id], onDelete: Cascade)
+  in_id   Int
+  in      CsmIncentive @relation("RecoveredIn", fields: [in_id], references: [id], onDelete: Cascade)
+  amount  Decimal      @db.Decimal(12, 2)
+
+  @@unique([from_id, in_id])
+}
+
+/// Totals of the months before the app, from the owner's Excel file: one line per CSM and month.
+model CsmPastMonth {
+  id        Int      @id @default(autoincrement())
+  /// The name in the file; some have no login here.
+  name      String
+  user_id   Int?
+  user      User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  month     DateTime @db.Date
+  target    Decimal  @db.Decimal(14, 2)
+  billed    Decimal  @db.Decimal(14, 2)
+  incentive Decimal  @default(0) @db.Decimal(12, 2)
+  paid      Decimal? @db.Decimal(12, 2)
+  remarks   String?
+
+  @@unique([name, month])
+  @@index([month])
+}
+
+enum CsmLeaveStatus {
+  /// Waiting for the second CSM to accept.
+  WITH_COVER
+  /// The second CSM refused; the person picks someone else.
+  COVER_REFUSED
+  /// Waiting for the Admin.
+  WITH_ADMIN
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A CSM's leave. It starts only when the second CSM has accepted and the Admin has approved.
+model CsmLeave {
+  id             Int             @id @default(autoincrement())
+  user_id        Int
+  user           User            @relation("CsmLeavePerson", fields: [user_id], references: [id], onDelete: Cascade)
+  from_date      DateTime        @db.Date
+  to_date        DateTime        @db.Date
+  reason         String
+  urgent         Boolean         @default(false)
+  status         CsmLeaveStatus  @default(WITH_COVER)
+  cover_id       Int?
+  cover          User?           @relation("CsmLeaveCover", fields: [cover_id], references: [id], onDelete: SetNull)
+  /// When the cover accepted. Empty on an approved leave: the Admin chose the cover.
+  accepted_at    DateTime?
+  cover_note     String?
+  decided_by     Int?
+  decider        User?           @relation("CsmLeaveDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at     DateTime?
+  decision_note  String?
+  cancelled_at   DateTime?
+  sheetEntries   DaySheetEntry[]
+  created_at     DateTime        @default(now())
+  updated_at     DateTime        @updatedAt
+
+  @@index([user_id, from_date])
+  @@index([cover_id, from_date])
+  @@index([status])
+}
+
+enum CsmDayKind {
+  NO_UNIFORM
+  VISIT
+}
+
+enum CsmDayStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A CSM's request for one day: to come without uniform, or to visit a client or site.
+model CsmDayRequest {
+  id            Int          @id @default(autoincrement())
+  user_id       Int
+  user          User         @relation("CsmDayPerson", fields: [user_id], references: [id], onDelete: Cascade)
+  kind          CsmDayKind
+  day           DateTime     @db.Date
+  /// Why, or the purpose of the visit.
+  reason        String
+  client_name   String?
+  area          String?
+  status        CsmDayStatus @default(PENDING)
+  decided_by    Int?
+  decider       User?        @relation("CsmDayDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  decision_note String?
+  attendance    Attendance?
+  created_at    DateTime     @default(now())
+  updated_at    DateTime     @updatedAt
+
+  @@index([user_id, day])
+  @@index([status])
 }

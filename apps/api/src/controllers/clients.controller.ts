@@ -1,6 +1,7 @@
 import { ownedBy } from "../utils/client-owner";
 import type { Prisma } from "@prisma/client";
 import { Request, Response } from "express";
+import { notPaid } from "../utils/bill-unpaid";
 import { prisma } from "../utils/prisma";
 import { clientsShownTo, ownersOf } from "../utils/client-owner";
 import { notifyRole } from "../services/notifications.service";
@@ -60,7 +61,7 @@ export const myClients = async (req: Request, res: Response) => {
     const names = new Set(clients.map((c) => c.name.toLowerCase()));
     const [orders, bills] = await Promise.all([
       prisma.order.groupBy({ by: ["client_name"], where: { status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null }, _count: { _all: true } }),
-      prisma.invoice.findMany({ where: { payment_received_at: null, order: { status: { not: "Completed" } } }, select: { order: { select: { client_name: true } } } }),
+      prisma.invoice.findMany({ where: { ...notPaid(), order: { status: { not: "Completed" } } }, select: { order: { select: { client_name: true } } } }),
     ]);
     const openOrders = new Map<string, number>();
     const unpaid = new Map<string, number>();
@@ -83,7 +84,7 @@ export const myClients = async (req: Request, res: Response) => {
 export async function openWorkOf(tx: Prisma.TransactionClient, name: string) {
   const mine = { client_name: { equals: name, mode: "insensitive" as const } };
   const orders = await tx.order.count({ where: { ...mine, status: { notIn: ["Completed", "PaymentReceived"] }, merged_into_id: null } });
-  const bills = await tx.invoice.count({ where: { payment_received_at: null, order: { ...mine, status: { not: "Completed" } } } });
+  const bills = await tx.invoice.count({ where: { ...notPaid(), order: { ...mine, status: { not: "Completed" } } } });
   return { orders, bills };
 }
 

@@ -1,6 +1,6 @@
 import { shortNames } from "../utils/client-short-names";
 import { isGiven } from "../utils/given-lines";
-import { billingFigures, billTotal, EPSILON, installedLeftToBill } from "../utils/order-billing";
+import { billingFigures, billPayable, CREDIT_FIELDS, EPSILON, installedLeftToBill } from "../utils/order-billing";
 import { creditDaysOf } from "../utils/cash-bill";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { countedLines } from "../utils/redo";
@@ -68,7 +68,7 @@ export async function pendingOrdersReport(f: Filters): Promise<Built> {
         items: { include: { assignments: { select: { assigned_at: true } } } },
         stores: { orderBy: { s_no: "asc" }, include: { invoice: { select: { created_at: true } } } },
         adjustments: { where: { status: "Approved" } },
-        invoices: { select: { bill_amount: true, tax_amount: true } },
+        invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS } },
         billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true } },
       },
       orderBy: [{ created_at: "desc" }, { id: "desc" }],
@@ -181,7 +181,7 @@ export async function outstandingReport(f: Filters): Promise<Built> {
       const client = clientBy.get(o.client_name.trim().toLowerCase());
       const lastPaid = o.payments.reduce<Date | null>((a, p) => (!a || p.paid_on > a ? p.paid_on : a), null);
       return o.invoices.flatMap((i) => {
-        const total = billTotal(i);
+        const total = billPayable(i);
         const received = round2(Number(i.amount_received ?? 0));
         const due = round2(Math.max(0, total - received));
         if (due < EPSILON) return [];
@@ -204,8 +204,8 @@ export async function outstandingReport(f: Filters): Promise<Built> {
           order_value: money.value,
           invoice_no: i.invoice_no,
           invoice_date: istDay(billed),
-          bill_amount: round2(Number(i.bill_amount)),
-          tax_amount: round2(Number(i.tax_amount)),
+          bill_amount: round2(Number(i.bill_amount) - Number(i.credit_amount)),
+          tax_amount: round2(Number(i.tax_amount) - Number(i.credit_tax)),
           invoice_amount: total,
           advance_received: received,
           to_receive: due,

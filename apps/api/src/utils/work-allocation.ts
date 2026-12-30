@@ -2,6 +2,7 @@
  * Rules for field work jobs, kept in one place so the controllers, the board and the grid
  * all apply the same ones. Everything here is pure except findConflicts, which reads.
  */
+import { isTheirs } from "./csm-cover";
 import type { WorkJobStatus } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -76,7 +77,7 @@ export function isCsmsJob(
   },
   userId: number,
 ): boolean {
-  return job.csm_user_id === userId || job.csmCode?.user?.id === userId || job.csm2Code?.user?.id === userId;
+  return [job.csm_user_id, job.csmCode?.user?.id, job.csm2Code?.user?.id].some((id) => isTheirs(id, userId));
 }
 
 /** " on ORD260123", " at Big C Kurnool" for a custom job, or nothing for a job with no order yet. */

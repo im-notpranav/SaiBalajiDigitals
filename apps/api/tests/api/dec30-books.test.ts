@@ -180,12 +180,12 @@ describe("the formats and the branches", () => {
     expect((await file(head, "expenses")).SheetNames).toContain("Bank Balance");
   });
 
-  it("head office's files have a Branch column beside the order number, and a branch's own do not", async () => {
+  it("head office's Order Register has the Branch last (owner, 2026-12-30), and a branch's own do not", async () => {
     const heads = (wb: xlsx.WorkBook, sheet: string) => xlsx.utils.sheet_to_json<any[]>(wb.Sheets[sheet]!, { header: 1, defval: "" })[2]!;
     const book = await file(admin, "orders");
     for (const sheet of ["Simple View", "Detailed View"]) {
       const h = heads(book, sheet);
-      expect(h[h.findIndex((x: string) => /^Order N/.test(x)) + 1], sheet).toBe("Branch");
+      expect(h.filter(Boolean).at(-1), sheet).toBe("Branch");
     }
     expect(heads(await file(vjaHead, "orders"), "Detailed View")).not.toContain("Branch");
   });

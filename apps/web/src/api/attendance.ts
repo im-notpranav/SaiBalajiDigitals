@@ -60,12 +60,12 @@ export const fetchAttendance = (month: string) =>
     missed: AttendanceEntry[];
   }>("/attendance", { params: { month } });
 
-/** `work` is set for overtime: what is being done, or was done. */
-export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: number; lng: number; accuracy: number }, work?: string) =>
+/** `work` is set for overtime: what is being done, or was done. `visit` is the approved visit a CSM logs in for. */
+export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: number; lng: number; accuracy: number }, work?: string, visit?: number) =>
   apiFetch<{ entry: AttendanceEntry }>(`/attendance/${work ? "overtime/" : ""}${way}`, {
     method: "POST",
     data: photo,
-    headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place), ...(work && { "X-Work-Details": encodeURIComponent(work) }) },
+    headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place), ...(work && { "X-Work-Details": encodeURIComponent(work) }), ...(visit && { "X-Visit": String(visit) }) },
   });
 
 /** One date of one field person. */

@@ -444,3 +444,28 @@ CREATE TRIGGER user_leaves_clients AFTER UPDATE OF branch_id ON "User" FOR EACH 
   WHEN (NEW.branch_id IS NOT NULL AND NEW.branch_id IS DISTINCT FROM OLD.branch_id)
   EXECUTE FUNCTION user_leaves_clients();
 CREATE TRIGGER trg_client_branch_csm_audit AFTER UPDATE OR DELETE ON "ClientBranchCsm" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+
+-- 20270211000000_csm_targets_leave_credit_notes
+-- Rules the schema cannot express.
+ALTER TABLE "CreditNote" ADD CONSTRAINT "CreditNote_amount_check" CHECK ("amount" > 0 AND "tax_amount" >= 0);
+ALTER TABLE "CreditNote" ADD CONSTRAINT "CreditNote_issued_check" CHECK ("status" <> 'ISSUED' OR ("note_no" IS NOT NULL AND "issued_on" IS NOT NULL));
+CREATE UNIQUE INDEX "CreditNote_note_no_key" ON "CreditNote" (lower("note_no")) WHERE "status" = 'ISSUED';
+-- What is credited never passes the bill.
+ALTER TABLE "Invoice" ADD CONSTRAINT "Invoice_credit_check"
+    CHECK ("credit_amount" >= 0 AND "credit_amount" <= "bill_amount" AND "credit_tax" >= 0 AND "credit_tax" <= "tax_amount"
+           AND "rebill_amount" >= 0 AND "rebill_amount" <= "credit_amount");
+ALTER TABLE "CsmTarget" ADD CONSTRAINT "CsmTarget_figures_check" CHECK ("salary" >= 0 AND "multiplier" > 0 AND "target" > 0 AND EXTRACT(DAY FROM "from_month") = 1);
+ALTER TABLE "CsmIncentive" ADD CONSTRAINT "CsmIncentive_figures_check" CHECK ("amount" >= 0 AND "calculated" >= 0 AND "waived" >= 0 AND EXTRACT(DAY FROM "month") = 1);
+ALTER TABLE "CsmRecovery" ADD CONSTRAINT "CsmRecovery_amount_check" CHECK ("amount" > 0 AND "from_id" <> "in_id");
+ALTER TABLE "CsmPastMonth" ADD CONSTRAINT "CsmPastMonth_month_check" CHECK (EXTRACT(DAY FROM "month") = 1);
+ALTER TABLE "CsmLeave" ADD CONSTRAINT "CsmLeave_dates_check" CHECK ("to_date" >= "from_date");
+ALTER TABLE "CsmLeave" ADD CONSTRAINT "CsmLeave_cover_check" CHECK ("cover_id" IS NULL OR "cover_id" <> "user_id");
+-- One leave at a time for a person.
+ALTER TABLE "CsmLeave" ADD CONSTRAINT "CsmLeave_no_overlap"
+    EXCLUDE USING gist ("user_id" WITH =, daterange("from_date", "to_date", '[]') WITH &&) WHERE ("status" NOT IN ('REJECTED', 'CANCELLED'));
+CREATE UNIQUE INDEX "CsmDayRequest_one_no_uniform_key" ON "CsmDayRequest" ("user_id", "day") WHERE "kind" = 'NO_UNIFORM' AND "status" IN ('PENDING', 'APPROVED');
+
+CREATE TRIGGER trg_credit_note_audit AFTER UPDATE OR DELETE ON "CreditNote" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_csm_incentive_audit AFTER UPDATE OR DELETE ON "CsmIncentive" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_csm_leave_audit AFTER UPDATE OR DELETE ON "CsmLeave" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_csm_day_request_audit AFTER UPDATE OR DELETE ON "CsmDayRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();

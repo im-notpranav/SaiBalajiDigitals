@@ -10,6 +10,7 @@ import { ViewTabs } from "@/components/common/ViewTabs";
 import { MyRequests } from "@/components/approvals/RequestLog";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { CoverPicker } from "@/components/csm/Leaves";
 import { FilterPill } from "@/components/master-library/shared";
 import { ApproveDialog, RejectDialog, type NameDecider } from "@/components/master-library/RequestsTab";
 import { CardReview, type CardDecider } from "@/components/rates/WaitingCards";
@@ -19,7 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, useMyApprovals, type ApprovalRow, type PaymentData } from "@/api/approvals";
+import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, useMyApprovals, type ApprovalRow, type LeaveData, type PaymentData } from "@/api/approvals";
 import type { NameRequest } from "@/api/masterLibrary";
 import type { LowRateOrder, WaitingCard } from "@/api/rateCards";
 import { LowRateReview } from "@/components/rates/LowRates";
@@ -234,9 +235,12 @@ function DecideBox({
   const [amount, setAmount] = useState(row.amount != null ? String(row.amount) : "");
   // Only a whole-order amount can be approved at another figure.
   const editable = !rejecting && row.source === "adjustment";
+  const leave = row.source === "csm_leave" ? (row.data as LeaveData) : null;
+  const [cover, setCover] = useState<number | null>(null);
+  const pick = !rejecting && !!leave?.needs_cover;
   const files = row.source === "payment" ? (row.data as PaymentData).files : [];
   const decide = useMutation({
-    mutationFn: () => decideApproval(row.source, row.id, rejecting ? "reject" : "approve", { note: note.trim() || null, ...(editable ? { amount: Number(amount) } : {}) }),
+    mutationFn: () => decideApproval(row.source, row.id, rejecting ? "reject" : "approve", { note: note.trim() || null, ...(editable ? { amount: Number(amount) } : {}), ...(pick && cover ? { cover_id: cover } : {}) }),
     onSuccess: () => {
       toast.success(rejecting ? "Rejected" : "Approved", { description: `${row.requester?.name ?? "The person who asked"} has been told.` });
       onDone();
@@ -275,6 +279,7 @@ function DecideBox({
             e.preventDefault();
             if (rejecting && note.trim().length < 3) return void toast.error("Say why it is rejected.");
             if (editable && !(Number(amount) > 0)) return void toast.error("Enter the amount.");
+            if (pick && !cover) return void toast.error("Pick the CSM who covers the work.");
             decide.mutate();
           }}
         >
@@ -285,6 +290,7 @@ function DecideBox({
               {row.amount != null && Number(amount) !== row.amount && <p className="text-xs text-muted-foreground">Asked for {inr(row.amount)}.</p>}
             </div>
           )}
+          {pick && <CoverPicker from={leave!.from} to={leave!.to} userId={leave!.user_id} value={cover} onChange={setCover} />}
           <div className="space-y-1.5">
             <Label htmlFor="my-note">{rejecting ? "Why it is rejected *" : "Note (optional)"}</Label>
             <Textarea id="my-note" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} autoFocus={rejecting} />

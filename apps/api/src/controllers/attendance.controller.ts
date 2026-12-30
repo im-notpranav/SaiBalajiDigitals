@@ -1,3 +1,7 @@
+import { csmBranch } from "../utils/branches";
+import { CSM_STAFF, isCsmStaff } from "../utils/csm-requests";
+import { isAway } from "../utils/distance";
+import { csmDays, csmTotals } from "../services/csm-days";
 import { randomUUID } from "node:crypto";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
@@ -83,6 +87,20 @@ const placeOf = (req: Request) => {
   }
 };
 
+/** The approved visit this login is for, or none for a normal day (owner, 2026-12-30). */
+const visitOf = (req: Request) => {
+  const id = Number(req.headers["x-visit"]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+async function visitProblem(db: Prisma.TransactionClient | typeof prisma, id: number, userId: number, today: string): Promise<string | null> {
+  const v = await db.csmDayRequest.findFirst({ where: { id, user_id: userId, kind: "VISIT" }, include: { attendance: { select: { id: true } } } });
+  if (!v || v.status !== "APPROVED") return "This visit is not approved.";
+  if (v.day.toISOString().slice(0, 10) !== today) return "This visit is for another day.";
+  return v.attendance ? "You already logged in for this visit." : null;
+}
+/** The office a CSM logs in from. */
+const officeOf = async (userId: number) => prisma.branch.findUnique({ where: { id: await csmBranch(prisma, userId) }, select: { office_lat: true, office_lng: true, office_radius_m: true } });
+
 /** What is done on overtime, sent URL-encoded in a header because the body is the photo. */
 const detailsOf = (req: Request) => {
   let text = "";
@@ -111,6 +129,10 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
     if (!mime || mime === "application/pdf" || mime === "image/heic") throw new HttpError(415, "Take the photo again: only JPG, PNG and WEBP photos can be used.");
     await closeMissedLogouts();
     const now = new Date();
+    // A CSM logs in from anywhere, on any day; away from the office with no visit, the Admin sees it.
+    const csm = user.role === "CSM";
+    const visit = csm && kind === "IN" ? visitOf(req) : null;
+    const away = csm && !visit ? !!isAway(place, await officeOf(user.id)) : false;
 
     // Turned away before the photo is stored; checked again under the lock below.
     const waiting = await prisma.attendance.findFirst({ where: { user_id: user.id, status: "OPEN" }, select: { kind: true } });
@@ -121,7 +143,9 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
       if (!start.ok) throw new HttpError(409, start.why);
     } else if (kind === "IN") {
       if (waiting) throw alreadyIn(waiting);
-      const off = await dayOffName(prisma, todayIst(now));
+      const notNow = visit && (await visitProblem(prisma, visit, user.id, todayIst(now)));
+      if (notNow) throw new HttpError(409, notNow);
+      const off = csm ? null : await dayOffName(prisma, todayIst(now));
       if (off) throw new HttpError(409, `Today is a day off (${off}). Start overtime instead.`);
     }
 
@@ -148,6 +172,8 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
           if (start.close_first && (await closeMissedOvertime(tx, start.close_first))) closedFirst = start.close_first;
           day_off = !!start.day_off;
         } else if (open) throw alreadyIn(open);
+        const notNow = visit && (await visitProblem(tx, visit, user.id, todayIst(now)));
+        if (notNow) throw new HttpError(409, notNow);
         return tx.attendance.create({
           data: {
             user_id: user.id,
@@ -160,6 +186,8 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
             in_lng: place.lng,
             in_accuracy_m: place.accuracy ?? null,
             in_address: address,
+            visit_id: visit,
+            away,
             photos: { create: photo },
           },
           include,
@@ -176,6 +204,7 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
           out_accuracy_m: place.accuracy ?? null,
           out_address: address,
           out_details: details,
+          ...(away && !open.visit_id ? { away: true } : {}),
           minutes: Math.max(0, Math.round((now.getTime() - open.in_at.getTime()) / 60_000)),
           photos: { create: photo },
         },
@@ -209,6 +238,15 @@ export const myAttendance = async (req: Request, res: Response) => {
     await closeMissedLogouts();
     const { month, from, to } = monthOf(req.query.month);
     const now = new Date();
+    if (req.user!.role === "CSM") {
+      const today = new Date(`${todayIst(now)}T00:00:00Z`);
+      const [open, [mine], visits] = await Promise.all([
+        prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
+        csmDays(from, to, req.user!.id),
+        prisma.csmDayRequest.findMany({ where: { user_id: req.user!.id, kind: "VISIT", status: "APPROVED", day: today, attendance: null }, select: { id: true, client_name: true, area: true, reason: true }, orderBy: { id: "asc" } }),
+      ]);
+      return res.json({ month, today: todayIst(), open: open && out(open), days: mine?.days ?? [], totals: mine && csmTotals(mine), visits });
+    }
     const [open, rows, track, start, [me]] = await Promise.all([
       prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),
       prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
@@ -237,14 +275,14 @@ export const listAttendance = async (req: Request, res: Response) => {
     const { month, from, to } = monthOf(req.query.month);
     const [rows, people, missed] = await Promise.all([
       // Overtime is on its own page: Cost Control may see it only once approved.
-      prisma.attendance.findMany({ where: { kind: "DUTY", day: { gte: from, lt: to } }, include, orderBy: { in_at: "desc" } }),
+      prisma.attendance.findMany({ where: { kind: "DUTY", day: { gte: from, lt: to }, user: { NOT: CSM_STAFF } }, include, orderBy: { in_at: "desc" } }),
       prisma.user.findMany({
         where: { is_active: true, OR: [{ role: { in: [...FIELD_STAFF] } }, { extra_roles: { hasSome: [...FIELD_STAFF] } }] },
         select: { id: true, name: true, role: true },
         orderBy: { name: "asc" },
       }),
       // From any month, so an old one is never lost.
-      prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT" }, include, orderBy: { in_at: "asc" }, take: 200 }),
+      prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, include, orderBy: { in_at: "asc" }, take: 200 }),
     ]);
     return res.json({ month, today: todayIst(), entries: rows.map(out), people, missed: missed.map(out) });
   } catch (err) {
@@ -354,8 +392,10 @@ export const reviewAttendance = async (req: Request, res: Response) => {
     const { out_at, note } = b.data;
     const row = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
-      const e = await tx.attendance.findUnique({ where: { id } });
+      const e = await tx.attendance.findUnique({ where: { id }, include: { user: { select: { role: true, extra_roles: true } } } });
       if (!e || e.kind !== "DUTY") throw new HttpError(404, "Entry not found.");
+      // A CSM's days are for the Admin and Cost Control to correct (owner, 2026-12-30).
+      if (isCsmStaff(e.user) && user.role !== "ADMIN" && user.role !== "COST_CONTROL_MANAGER") throw new HttpError(403, "The Admin or Cost Control corrects a CSM's attendance.");
       if (e.user_id === user.id) throw new HttpError(403, "Someone else must review your own login.");
       if (e.status === "OPEN") throw new HttpError(409, "This person is still logged in.");
       if (e.status === "NO_LOGOUT" && !out_at) throw new HttpError(400, "Enter the logout time.");
@@ -408,7 +448,7 @@ export const attendancePhoto = async (req: Request, res: Response) => {
           ? { user_id: req.user!.id }
           : req.user!.role === "COST_CONTROL_MANAGER"
             ? { OR: [{ kind: "DUTY" }, { overtime: { status: "APPROVED" } }] }
-            : {},
+            : req.user!.role !== "ADMIN" ? { user: { NOT: CSM_STAFF } } : {},
       },
     });
     const data = photo?.data ? Buffer.from(photo.data) : photo?.storage_key ? await objectStore?.get(photo.storage_key) : null;

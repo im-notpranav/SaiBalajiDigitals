@@ -1,3 +1,4 @@
+import { csmFilter } from "../utils/csm-cover";
 import { currentBranch } from "../utils/branch-scope";
 import { defaultBranchId } from "../utils/branches";
 import { localityOf } from "../utils/base-city";
@@ -1343,12 +1344,12 @@ export const myJobStatus = async (req: Request, res: Response) => {
 
 /** A CSM's own jobs (Q10), as a database filter: the same rule as isCsmsJob. */
 export const csmJobsWhere = (userId: number): Prisma.WorkJobWhereInput => ({
-  OR: [{ csm_user_id: userId }, { csmCode: { user_id: userId } }, { csm2Code: { user_id: userId } }],
+  OR: [{ csm_user_id: csmFilter(userId) }, { csmCode: { user_id: csmFilter(userId) } }, { csm2Code: { user_id: csmFilter(userId) } }],
 });
 
 /** Sub vendor jobs this CSM may start and complete: their own, and any on an order they raised. */
 const vendorJobsOf = (userId: number): Prisma.WorkJobWhereInput => ({
-  AND: [{ sub_vendor_name: { not: null } }, { OR: [csmJobsWhere(userId), { order: { created_by: userId } }] }],
+  AND: [{ sub_vendor_name: { not: null } }, { OR: [csmJobsWhere(userId), { order: { created_by: csmFilter(userId) } }] }],
 });
 
 /** The Weekly Grid as a CSM sees it: every CSM's jobs, read-only, his own marked `mine`. */
@@ -1434,7 +1435,7 @@ export const updateCsmJob = async (req: Request, res: Response) => {
       const data: Prisma.WorkJobUncheckedUpdateInput = {};
       if (work_details !== undefined) data.work_details = work_details || null;
       if (order_id !== undefined && order_id !== current.order_id) {
-        const order = await tx.order.findFirst({ where: { id: order_id, created_by: me }, select: { id: true } });
+        const order = await tx.order.findFirst({ where: { id: order_id, created_by: csmFilter(me) }, select: { id: true } });
         if (!order) throw new HttpError(400, "Pick one of your own orders.");
         await assertOrderCanChange(tx, id, current.order_id, order.id);
         data.order_id = order.id;

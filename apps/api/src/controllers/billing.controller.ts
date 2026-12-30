@@ -1,3 +1,4 @@
+import { csmFilter } from "../utils/csm-cover";
 import { ownedBy } from "../utils/client-owner";
 import { liveClientAsk } from "./client-billing.controller";
 import { Request, Response } from "express";
@@ -5,7 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
-import { authorisedRoom, billingFigures, billTotal, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, billPayable, CREDIT_FIELDS, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed } from "../utils/order-status";
@@ -274,7 +275,7 @@ export interface OverdueBill {
   billing_date: string;
   due_date: string;
   credit_days: number;
-  /** Tax included: what the client owes on the bill. */
+  /** Tax included, less its credit notes: what the client owes on the bill. */
   bill_amount: number;
   amount_received: number;
   outstanding: number;
@@ -293,6 +294,7 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
       invoice_no: true,
       bill_amount: true,
       tax_amount: true,
+      ...CREDIT_FIELDS,
       amount_received: true,
       billing_date: true,
       order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
@@ -303,7 +305,7 @@ export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
   const today = istDay(now);
   const out: OverdueBill[] = [];
   for (const i of invoices) {
-    const bill = billTotal(i);
+    const bill = billPayable(i);
     const received = Number(i.amount_received ?? 0);
     const outstanding = Math.round((bill - received) * 100) / 100;
     if (outstanding < 0.005) continue;
@@ -433,10 +435,10 @@ export interface ToBillRow {
 /** The orders whose bills this CSM may ask for: their own, and those of clients they look after or back up. */
 export async function csmBillScope(userId: number): Promise<Prisma.OrderWhereInput> {
   const clients = await prisma.client.findMany({
-    where: { OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: userId, backup_finance: true } } }] },
+    where: { OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: csmFilter(userId), backup_finance: true } } }] },
     select: { id: true },
   });
-  return { OR: [{ created_by: userId }, { client_id: { in: clients.map((c) => c.id) } }] };
+  return { OR: [{ created_by: csmFilter(userId) }, { client_id: { in: clients.map((c) => c.id) } }] };
 }
 
 /**
@@ -457,7 +459,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       items: true,
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
-      invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true, created_at: true } },
+      invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, created_at: true } },
       creator: { select: { is_active: true } },
       billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
@@ -541,7 +543,7 @@ export interface BillRow {
   csm_id: number | null;
   csm_name: string;
   tax_amount: number;
-  /** Tax included: what the client owes on the bill. */
+  /** Tax included, less its credit notes: what the client owes on the bill. */
   bill_amount: number;
   amount_received: number;
   outstanding: number;
@@ -550,6 +552,11 @@ export interface BillRow {
   days_overdue: number;
   paid_at: string | null;
   state: BillState;
+  /** The signed second copy and the client's GRN (owner, 2026-12-30), as YYYY-MM-DD. */
+  second_copy_on: string | null;
+  grn_needed: boolean;
+  grn_no: string | null;
+  grn_received_on: string | null;
 }
 
 const BILL_VIEWS = ["collect", "overdue", "paid", "all"] as const;
@@ -572,10 +579,15 @@ export const getBills = async (req: Request, res: Response) => {
         is_cash: true,
         bill_amount: true,
         tax_amount: true,
+        ...CREDIT_FIELDS,
         amount_received: true,
         billing_date: true,
         created_at: true,
         payment_received_at: true,
+        second_copy_on: true,
+        grn_needed: true,
+        grn_no: true,
+        grn_received_on: true,
         order: { select: { id: true, order_no: true, client_name: true, created_by: true, creator_name: true, status: true, date: true } },
       },
       orderBy: { id: "desc" },
@@ -613,10 +625,14 @@ export const getBills = async (req: Request, res: Response) => {
         days_overdue: 0,
         paid_at: o.last_paid_on?.toISOString() ?? null,
         state,
+        second_copy_on: null,
+        grn_needed: false,
+        grn_no: null,
+        grn_received_on: null,
       });
     }
     for (const i of invoices) {
-      const bill = billTotal(i);
+      const bill = billPayable(i);
       const received = Number(i.amount_received ?? 0);
       const outstanding = Math.round(Math.max(0, bill - received) * 100) / 100;
       const closed = i.order.status === "Completed" && outstanding >= 0.005;
@@ -640,7 +656,7 @@ export const getBills = async (req: Request, res: Response) => {
         client_name: i.order.client_name,
         csm_id: i.order.created_by,
         csm_name: i.order.creator_name,
-        tax_amount: Number(i.tax_amount),
+        tax_amount: Math.round((Number(i.tax_amount) - Number(i.credit_tax)) * 100) / 100,
         bill_amount: bill,
         amount_received: received,
         outstanding: closed ? 0 : outstanding,
@@ -649,6 +665,10 @@ export const getBills = async (req: Request, res: Response) => {
         days_overdue: open ? Math.max(0, today - dueDay) : 0,
         paid_at: i.payment_received_at?.toISOString() ?? null,
         state,
+        second_copy_on: i.second_copy_on?.toISOString().slice(0, 10) ?? null,
+        grn_needed: i.grn_needed,
+        grn_no: i.grn_no,
+        grn_received_on: i.grn_received_on?.toISOString().slice(0, 10) ?? null,
       });
     }
     const isOpen = (b: BillRow) => b.state === "unpaid" || b.state === "part_paid";

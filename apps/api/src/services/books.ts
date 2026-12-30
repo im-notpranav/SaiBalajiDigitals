@@ -2,7 +2,7 @@ import { printingLines } from "../controllers/reports-extra";
 import { shortNames } from "../utils/client-short-names";
 import { expenseLabel } from "../utils/expense-labels";
 import { REDO_LABEL } from "../utils/order-redo";
-import { billingFigures, billTotal, EPSILON } from "../utils/order-billing";
+import { billingFigures, billPayable, EPSILON } from "../utils/order-billing";
 import { CLOSED_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable, LOSS_REMARKS } from "../utils/order-totals";
 import { payeeName } from "../utils/payment-payees";
@@ -10,6 +10,7 @@ import { prisma } from "../utils/prisma";
 import { redoUnbilled } from "../utils/redo";
 import { titleCase } from "../utils/title-case";
 import { istDay, round2, todayIst, type ReportRange } from "../utils/report-range";
+import { reviewBook, targetsBook } from "./csm-books";
 import { lineCosts } from "./profit";
 import { add, closedOn, closedOrders, closeKind, FREE_LABEL, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
 
@@ -22,13 +23,14 @@ import { add, closedOn, closedOrders, closeKind, FREE_LABEL, type Register, type
  * Improved on the files: a bill's amount stands once, on its first line, so the column can be added up;
  * free work counts as nothing; and the ageing of a closed order stops on the day it closed.
  */
-export const BOOKS = ["orders", "unbilled", "receivables", "closed", "loss", "expenses", "printing"] as const;
+export const BOOKS = ["orders", "unbilled", "receivables", "closed", "loss", "expenses", "printing", "targets", "review"] as const;
 export type BookName = (typeof BOOKS)[number];
 export const isBook = (name: string): name is BookName => (BOOKS as readonly string[]).includes(name);
 
 export type Value = string | number | null;
 export type Row = Record<string, Value>;
-export type Kind = "text" | "day" | "num" | "money" | "age";
+/** A "pct" is kept as Excel keeps it: 0.5 is 50%. */
+export type Kind = "text" | "day" | "num" | "money" | "age" | "pct";
 export interface Col {
   key: string;
   head: string;
@@ -55,11 +57,15 @@ export interface Group {
   key: string | null;
   sums: string[];
   rows: { name: string; lines: number; sums: number[] }[];
+  /** The columns of `sums`, where the detailed view has none like them. */
+  cols?: Col[];
+  /** What `lines` counts, when it is not the lines of the detailed view. */
+  each?: string;
 }
 export interface Figure {
   label: string;
   value: number;
-  kind: "money" | "num" | "age";
+  kind: "money" | "num" | "age" | "pct";
   note?: string;
 }
 export interface Book {
@@ -202,7 +208,7 @@ function linesOf(orders: RegisterOrder[], cash: Set<string>, pending = false): R
       const first = bills.filter((b) => !priced.has(b.id));
       first.forEach((b) => priced.add(b.id));
       r.bill_no = joined(bills.map((b) => b.invoice_no));
-      r.bill_amount = first.length ? add(first, billTotal) : null;
+      r.bill_amount = first.length ? add(first, billPayable) : null;
     });
     out.push(...mine);
   }
@@ -220,7 +226,7 @@ const SIMPLE_COLS: Col[] = [
 ];
 /** One fact a column; only a tag stands under the fact it belongs to, so that the dates keep to one line. */
 const UNDER: Record<string, string> = { tag: "kind", status: "audit" };
-const flat = (cols: Col[]): View["stack"] =>
+export const flat = (cols: Col[]): View["stack"] =>
   cols.filter((c) => !UNDER[c.key]).map((c) => ({
     keys: [c.key, ...cols.filter((x) => UNDER[x.key] === c.key).map((x) => x.key)],
     w: c.key === "sno" ? 9 : c.key === "client" ? (cols.length > 7 ? 17 : 26) : c.kind === "day" ? 13.5 : c.kind === "text" ? 14 : c.kind === "money" ? 13 : 11,
@@ -543,8 +549,10 @@ async function printingBook(r: ReportRange, f: RegisterFilters, viewer: { id: nu
 
 // ---------------------------------------------------------------------------------------
 
-/** `made` is the register the first four reports stand on. `sees` says who gets the production cost and the banks. */
-export function buildBook(name: BookName, made: Register | null, r: ReportRange | null, f: RegisterFilters, viewer: { id: number; role: string }, sees: { cost: boolean; banks: boolean }): Promise<Book> {
+/** `month` is for the monthly review alone. `made` is the register the first four reports stand on. `sees` says who gets the production cost and the banks. */
+export function buildBook(name: BookName, made: Register | null, r: ReportRange | null, f: RegisterFilters, viewer: { id: number; role: string }, sees: { cost: boolean; banks: boolean }, month = ""): Promise<Book> {
+  if (name === "targets") return targetsBook(r!, f);
+  if (name === "review") return reviewBook(month, f);
   if (name === "orders") return ordersBook(made!);
   if (name === "unbilled") return pendingBook(made!);
   if (name === "receivables") return outstandingBook(made!);

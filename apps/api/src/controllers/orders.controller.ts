@@ -1,3 +1,4 @@
+import { csmFilter, isTheirs } from "../utils/csm-cover";
 import { liveClientAsk } from "./client-billing.controller";
 import { clientsByShortName } from "../utils/client-short-names";
 import { billAskBlocker, isNotBilled } from "../utils/bill-followup";
@@ -70,8 +71,8 @@ import { tellLowRates } from "../services/low-rate";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
-import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, useBorrowedAccess } from "../utils/client-owner";
-import { authorisedRoom, billingFigures, billTotal, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
+import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, orderCsm, useBorrowedAccess } from "../utils/client-owner";
+import { authorisedRoom, billCounts, billingFigures, billPayable, billTotal, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -183,7 +184,7 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
 
     const where: any = {};
     if (user.role === "CSM") {
-      where.created_by = user.id;
+      where.created_by = csmFilter(user.id);
     }
 
     // "Active" = still in flight (incl. installed / billed-but-unpaid); "completed" =
@@ -591,7 +592,7 @@ export const getOrder = async (req: Request, res: Response) => {
     };
     // The Production Manager sees no money (D2).
     const actor = req.user!;
-    const assisting = actor.role === "CSM" && actor.id !== order.created_by &&
+    const assisting = actor.role === "CSM" && !isTheirs(order.created_by, actor.id) &&
       !(await delegated(prisma, order.client_id, actor.id, "backup_finance"));
     // The bill the CSM asks Accounts for (2026-12-24): the open request, or whether one may be made.
     const last = billRequests[0];
@@ -817,6 +818,8 @@ export const createOrder = async (req: Request, res: Response) => {
     const order_no = await generateOrderId();
     let wasArchived = false;
     let leadConverted = false;
+    // An order for a client of a CSM on leave stays that CSM's (owner, 2026-12-30).
+    const csm = user.role === "CSM" ? await orderCsm(prisma, clientName, user) : user;
 
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
@@ -826,8 +829,8 @@ export const createOrder = async (req: Request, res: Response) => {
           client_name: clientName,
           client_id: await uniqueClientId(tx, clientName),
           po_number,
-          created_by: user.id,
-          creator_name: user.name,
+          created_by: csm.id,
+          creator_name: csm.name,
           status: "Active",
           remarks,
           remarks_other_text,
@@ -980,7 +983,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     }
 
     // Line items stay creator-restricted. Header fields do not — see updateOrderDetails.
-    if (user.role === "CSM" && existingOrder.created_by !== user.id) {
+    if (user.role === "CSM" && !isTheirs(existingOrder.created_by, user.id)) {
       return res.status(403).json({ message: "Forbidden" });
     }
 
@@ -1387,7 +1390,7 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
     const order = await prisma.order.findUnique({ where: { id }, include: { cashCustomer: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    if (!isAdmin && order.created_by !== user.id && (cash_customer !== undefined || (client_name !== undefined && client_name !== order.client_name) || (order_remark !== undefined && order_remark !== order.order_remark) || remarks !== undefined || remarks_other_text !== undefined))
+    if (!isAdmin && !isTheirs(order.created_by, user.id) && (cash_customer !== undefined || (client_name !== undefined && client_name !== order.client_name) || (order_remark !== undefined && order_remark !== order.order_remark) || remarks !== undefined || remarks_other_text !== undefined))
       return res.status(403).json({message:"Only store, location and PO assistance is permitted."});
     // No creator check: any active CSM may correct a header field. If the CSM who raised
     // the order is on leave, the PO still has to get in.
@@ -1657,7 +1660,7 @@ export const setStorePrinting = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, created_by: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (user.role === "CSM" && order.created_by !== user.id) {
+    if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM can change this." });
     }
     if (order.status !== "Active") return res.status(400).json({ message: "Only an active order can change this." });
@@ -1724,7 +1727,7 @@ export const addStore = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Stores can only be added before billing starts." });
     }
     // A new store with its new lines needs no approval, but only the order's CSM adds one.
-    if (user.role === "CSM" && order.created_by !== user.id) {
+    if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM can add stores to it." });
     }
     if (order.stores.length >= 250) {
@@ -1826,7 +1829,7 @@ export const removeTransport = async (req: Request, res: Response) => {
       select: { status: true, created_by: true, branch_id: true, stores: { select: { location: true, invoice_id: true, items: { where: { is_transport: true }, select: { id: true, s_no: true, qty: true, amount: true } } } }, _count: { select: { invoices: true } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (user.role !== "ADMIN" && order.created_by !== user.id) return res.status(403).json({ message: "Only the order's CSM can remove its transportation." });
+    if (user.role !== "ADMIN" && !isTheirs(order.created_by, user.id)) return res.status(403).json({ message: "Only the order's CSM can remove its transportation." });
     if (order.status === "Completed") return res.status(400).json({ message: "This order is closed." });
     if (user.role !== "ADMIN" && !isCsmEditable(order.status)) return res.status(403).json({ message: "Transportation can only be removed before billing starts." });
     const line = order.stores.flatMap((s) => s.items)[0];
@@ -2102,8 +2105,9 @@ export async function raiseBill(
     });
     if (count !== covered.length) throw new InvoiceConflict("One of these stores was just put on another invoice. Reload and try again.");
     // Two bills raised at once must not pass the order's value together.
-    const now = await tx.invoice.aggregate({ where: { order_id: id }, _sum: { bill_amount: true } });
-    if (Number(now._sum.bill_amount ?? 0) > figures.value + 0.005) {
+    const now = await tx.invoice.aggregate({ where: { order_id: id }, _sum: { bill_amount: true, rebill_amount: true } });
+    // Work credited to be billed again is free for a new bill.
+    if (Number(now._sum.bill_amount ?? 0) - Number(now._sum.rebill_amount ?? 0) > figures.value + 0.005) {
       throw new InvoiceConflict("Another bill was just raised on this order. Reload and try again.");
     }
     checkCoverage(await currentFinance(tx, id), user.id);
@@ -2149,7 +2153,7 @@ const installsAny = (user: { role: string; extra_roles?: readonly string[] | nul
 
 /** Those who may install a line while it is still being made: the order's CSM and an admin (owner, 2026-12-25). */
 const installsUnmade = (user: { id: number; role: string; extra_roles?: readonly string[] | null }, order: { created_by: number | null }) =>
-  holdsRole(user, "ADMIN") || order.created_by === user.id;
+  holdsRole(user, "ADMIN") || isTheirs(order.created_by, user.id);
 
 /** Accounts hears about an order once, when the last of its stores goes in — not per store. */
 export const announceInstalled = async (order: { id: number; order_no: string; client_name: string }, user: { name: string }) => {
@@ -2194,7 +2198,7 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
     if (!store) return res.status(404).json({ message: "Store not found on this order" });
 
     // The order's CSM, the Production Manager or an admin (owner, 2026-12-20).
-    if (!installsAny(user) && order.created_by !== user.id) {
+    if (!installsAny(user) && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
     }
 
@@ -2252,7 +2256,7 @@ export const markStoresInstalled = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, order_no: true, client_name: true, created_by: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (!installsAny(user) && order.created_by !== user.id) {
+    if (!installsAny(user) && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
     }
 
@@ -2305,7 +2309,7 @@ export const undoAutoInstall = async (req: Request, res: Response) => {
     if (!order) return res.status(404).json({ message: "Order not found" });
     const store = order.stores[0];
     if (!store) return res.status(404).json({ message: "Store not found on this order" });
-    if (user.role === "CSM" && order.created_by !== user.id) {
+    if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's creator can undo an installation." });
     }
     if (!store.installed_auto || !store.installed_at) {
@@ -2347,7 +2351,7 @@ export const markLineInstalled = async (req: Request, res: Response) => {
       },
     });
     if (!item) return res.status(404).json({ message: "Line not found on this order" });
-    if (!installsAny(user) && item.order.created_by !== user.id) {
+    if (!installsAny(user) && !isTheirs(item.order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM or the Production Manager can mark it installed." });
     }
     if (item.is_transport) return res.status(400).json({ message: "Transportation is not installed." });
@@ -2401,7 +2405,7 @@ export const rejectInstall = async (req: Request, res: Response) => {
       },
     });
     if (!store) return res.status(404).json({ message: "Store not found on this order" });
-    if (!holdsRole(user, "ADMIN") && store.order.created_by !== user.id) {
+    if (!holdsRole(user, "ADMIN") && !isTheirs(store.order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM can send an installation back." });
     }
     const line = itemId ? store.items.find((i) => i.id === itemId) : null;
@@ -2470,7 +2474,7 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
       return res.status(400).json({ message: `Payment has already been recorded against invoice ${invoice.invoice_no}.` });
     }
 
-    const billed = billTotal(invoice);
+    const billed = billPayable(invoice);
     if (Number(amount_received) > billed) {
       return res.status(400).json({ message: "Amount received cannot exceed the billed amount." });
     }
@@ -2731,16 +2735,19 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
     // All bills together may not pass the order's billable value (D13).
     const room = roomToBill({ items: order.stores.flatMap((s) => s.items), adjustments: order.adjustments, invoices: order.invoices }, invoiceId);
     const effectiveAmount = bill_amount !== undefined ? Number(bill_amount) : Number(invoice.bill_amount ?? 0);
+    const amountChanged = Math.abs(effectiveAmount - Number(invoice.bill_amount)) > 0.004 || (tax_amount !== undefined && Math.abs(tax_amount - Number(invoice.tax_amount)) > 0.004);
+    if (amountChanged && (await prisma.creditNote.count({ where: { invoice_id: invoiceId, status: { in: ["REQUESTED", "APPROVED", "ISSUED"] } } })))
+      return res.status(409).json({ message: "This bill has a credit note, so its amount can no longer be changed." });
     const effectiveTotal = billTotal({ bill_amount: effectiveAmount, tax_amount: tax_amount ?? invoice.tax_amount });
     if (effectiveTotal < Number(invoice.amount_received ?? 0) - 0.005)
       return res.status(400).json({ message: "Account for excess collections with an approved correction, credit or refund before reducing this bill." });
     const installed = installedValue({ stores: order.stores, items: order.stores.flatMap(s => s.items), adjustments: order.adjustments });
-    const others = order.invoices.reduce((sum, i) => sum + (i.id === invoiceId ? 0 : Number(i.bill_amount)), 0);
+    const others = order.invoices.reduce((sum, i) => sum + (i.id === invoiceId ? 0 : billCounts(i)), 0);
     // A correction that does not raise the bill takes nothing more from the installed work.
     const raised = effectiveAmount > Number(invoice.bill_amount ?? 0);
     if (raised && others + effectiveAmount > installed + Number(order.advance_limit) + 0.005)
       return res.status(400).json({ message: "This edit exceeds installed work plus the approved advance." });
-    if (effectiveAmount > room + 0.005) {
+    if (amountChanged && effectiveAmount > room + 0.005) {
       return res.status(400).json({ message: `Bill amount cannot exceed the ₹${room.toFixed(2)} left to bill on this order besides its other bills.` });
     }
 
@@ -2852,7 +2859,7 @@ export const editInvoicePayment = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Ask an Admin to record the approved correction, refund or credit first." });
     if (reducing && (!reason || reason.length > 500))
       return res.status(400).json({ message: "Give a correction, refund or credit reference (up to 500 characters)." });
-    if (amount_received !== undefined && Number(amount_received) > billTotal(invoice)) {
+    if (amount_received !== undefined && Number(amount_received) > billPayable(invoice)) {
       return res.status(400).json({ message: "Amount received cannot exceed the billed amount." });
     }
 
@@ -2928,7 +2935,7 @@ export const getFollowUps = async (req: Request, res: Response) => {
     const orderId = parseInt(req.params.id as string, 10);
     if (req.user!.role === "CSM") {
       const o=await prisma.order.findUnique({where:{id:orderId},select:{created_by:true,client_id:true}});
-      if(!o || (o.created_by !== req.user!.id && !await delegated(prisma,o.client_id,req.user!.id,"backup_finance"))) return res.json([]);
+      if(!o || (!isTheirs(o.created_by, req.user!.id) && !await delegated(prisma,o.client_id,req.user!.id,"backup_finance"))) return res.json([]);
     }
     const followUps = await prisma.paymentFollowUp.findMany({
       where: { order_id: orderId },
@@ -2954,7 +2961,7 @@ export const createFollowUp = async (req: Request, res: Response) => {
     const order = await prisma.order.findUnique({ where: { id: orderId }, include: { invoices: true } });
     if (!order) return res.status(404).json({ message: "Order not found" });
 
-    if (user.role==="CSM" && order.created_by !== user.id && !await delegated(prisma,order.client_id,user.id,"backup_finance"))
+    if (user.role==="CSM" && !isTheirs(order.created_by, user.id) && !await delegated(prisma,order.client_id,user.id,"backup_finance"))
       return res.status(403).json({message:"Only the order owner, the client's CSM or an authorised financial backup may follow up."});
     if (!rollupOrder(order).billing_completed_at) {
       return res.status(400).json({ message: "Follow-ups can only be added after billing is completed." });
@@ -3449,7 +3456,7 @@ export const flagOrderItem = async (req: Request, res: Response) => {
 
     const order = await prisma.order.findUnique({ where: { id: orderId } });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (user.role === "CSM" && order.created_by !== user.id) {
+    if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Forbidden" });
     }
 
@@ -3715,7 +3722,7 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
       include: { redos: { where: { redo_state: "PENDING" }, select: { s_no: true } }, order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true, is_lump_sum: true } } },
     });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
-    if (item.order.created_by !== user.id) {
+    if (!isTheirs(item.order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM can ask for an amount change." });
     }
     // Reprint and warranty work are a new line, made at once and waiting for approval (2026-12-29).
@@ -3826,7 +3833,7 @@ export const createOrderAdjustment = async (req: Request, res: Response) => {
       include: { stores: { select: { id: true, s_no: true, store_name: true } } },
     });
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (!isAdmin && order.created_by !== user.id) {
+    if (!isAdmin && !isTheirs(order.created_by, user.id)) {
       return res.status(403).json({ message: "Only the order's CSM can ask for an amount change." });
     }
     if (order.status === "Completed") return res.status(400).json({ message: "This order is closed." });

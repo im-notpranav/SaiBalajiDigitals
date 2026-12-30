@@ -187,8 +187,17 @@ const entries = (asker?: number) => join([
   sql`SELECT 'order_block', id, 'CLIENT_HOLD', ${noInt}, client_name, requested_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, reason, ${noSum} FROM "OrderBlockException"`,
   sql`SELECT 'close_short', id, 'CLOSE_SHORT', order_id, ${none}, requested_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, reason, short_amount FROM "CloseRequest"`,
   sql`SELECT 'lump_sum', id, 'LUMP_SUM', order_id, client_name, requested_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, concat_ws(' · ', store_name, location, description), amount FROM "LumpSumRequest"`,
+  sql`SELECT 'credit_note', c.id, 'CREDIT_NOTE', i.order_id, ${none}, c.asked_by, c.decided_by, ${none}, CASE WHEN c.status = 'ISSUED' THEN 'APPROVED' ELSE ${state(sql`c.status`)} END, c.created_at, c.decided_at, c.decision_note,
+      concat_ws(' · ', 'Bill ' || i.invoice_no, CASE WHEN c.kind = 'REBILL' THEN 'To be billed again' ELSE 'Bill lowered' END, c.reason, 'No ' || c.note_no), c.amount
+    FROM "CreditNote" c JOIN "Invoice" i ON i.id = c.invoice_id`,
   asker ? paymentsAsked : paymentsAnswered,
   sql`SELECT 'payment_claim', id, 'PAYMENT_CLAIM', order_id, ${none}, submitted_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, remarks, amount FROM "ClientPaymentClaim"`,
+  sql`SELECT 'csm_day', id, CASE kind::text WHEN 'VISIT' THEN 'CSM_VISIT' ELSE 'NO_UNIFORM' END, ${noInt}, client_name, user_id, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note,
+      concat_ws(' · ', to_char(day, 'DD Mon YYYY'), area, reason), ${noSum} FROM "CsmDayRequest"`,
+  sql`SELECT 'csm_leave', l.id, 'CSM_LEAVE', ${noInt}, ${none}, l.user_id, l.decided_by, ${none},
+      CASE l.status::text WHEN 'APPROVED' THEN 'APPROVED' WHEN 'REJECTED' THEN 'REJECTED' WHEN 'CANCELLED' THEN 'CANCELLED' ELSE 'WAITING' END, l.created_at, l.decided_at, l.decision_note,
+      concat_ws(' · ', to_char(l.from_date, 'DD Mon YYYY') || CASE WHEN l.to_date > l.from_date THEN ' to ' || to_char(l.to_date, 'DD Mon YYYY') ELSE '' END, 'Cover: ' || c.name, l.reason), ${noSum}
+    FROM "CsmLeave" l LEFT JOIN "User" c ON c.id = l.cover_id`,
   // Only leave the person asked for; the office recording it for them asked nobody.
   sql`SELECT 'leave', id, 'LEAVE', ${noInt}, ${none}, user_id, decided_by, ${none}, CASE WHEN cancelled_at IS NOT NULL THEN 'CANCELLED' ELSE ${state(sql`status`)} END, created_at, decided_at, reject_reason,
       concat_ws(' · ', to_char(from_date, 'DD Mon YYYY') || CASE WHEN to_date > from_date THEN ' to ' || to_char(to_date, 'DD Mon YYYY') ELSE '' END, reason), ${noSum} FROM "LeaveRecord" WHERE created_by = user_id`,
@@ -212,6 +221,8 @@ const linkOf = (r: Raw): string | null => {
   if (r.order_id && !r.is_general) return `order/${r.order_id}`;
   switch (r.source) {
     case "rate_card": return `rates/card/${encodeURIComponent(r.ref ?? "")}`;
+    case "csm_leave": return `csm-leave/${r.id}`;
+    case "csm_day": return "my-days";
     case "leave": return `leave/${r.id}`;
     case "overtime": return `overtime/${r.id}`;
     case "custom_job": return `custom-jobs/${r.id}`;
@@ -223,7 +234,7 @@ const linkOf = (r: Raw): string | null => {
   }
 };
 
-const CLIENT_REF = new Set(["rate_card", "client_access", "order_block", "lump_sum"]);
+const CLIENT_REF = new Set(["rate_card", "client_access", "order_block", "lump_sum", "csm_day"]);
 
 /** One page of the list, the newest first, and whether another follows. */
 export async function requestLog(f: LogFilter): Promise<{ rows: LogRow[]; more: boolean }> {

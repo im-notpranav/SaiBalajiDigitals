@@ -161,6 +161,11 @@ export interface BillRow {
   days_overdue: number;
   paid_at: string | null;
   state: BillState;
+  /** The signed second copy and the client's GRN, as YYYY-MM-DD. */
+  second_copy_on: string | null;
+  grn_needed: boolean;
+  grn_no: string | null;
+  grn_received_on: string | null;
 }
 
 export interface BillsReport {

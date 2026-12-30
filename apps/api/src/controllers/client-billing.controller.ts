@@ -4,7 +4,7 @@ import { z } from "zod";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { billAskBlocker } from "../utils/bill-followup";
 import { shortNames } from "../utils/client-short-names";
-import { billTotal, EPSILON } from "../utils/order-billing";
+import { billPayable, CREDIT_FIELDS, EPSILON } from "../utils/order-billing";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { prisma } from "../utils/prisma";
 import { round2 } from "../utils/report-range";
@@ -87,13 +87,13 @@ export async function billsOf(clientId: number) {
   const bills = await prisma.invoice.findMany({
     where: { order: { client_id: clientId, merged_into_id: null } },
     select: {
-      id: true, invoice_no: true, bill_amount: true, tax_amount: true, amount_received: true, billing_date: true, created_at: true, payment_received_at: true,
+      id: true, invoice_no: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, billing_date: true, created_at: true, payment_received_at: true,
       order: { select: { id: true, order_no: true, po_number: true, status: true } },
     },
   });
   return bills
     .map((b) => {
-      const total = billTotal(b);
+      const total = billPayable(b);
       const paid = round2(Number(b.amount_received ?? 0));
       const due = b.order.status === "Completed" ? 0 : round2(Math.max(0, total - paid));
       return {

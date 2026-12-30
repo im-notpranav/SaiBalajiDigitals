@@ -60,8 +60,10 @@ export function destinationFor(role: UserRole, link: string): string {
     if ((a === "change" || a === "adjustment" || a === "line_remark") && id(b)) return `/admin/change-requests/${a}/${b}`;
     if (a === "name") return `/admin/master-library?tab=requests${focus(b, "&")}`;
     if (a === "payment" && id(b)) return `/admin/payments?open=${b}`;
-    const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums", low_rate: "low_rates" }[a ?? ""];
-    return tab ? `/admin/approvals?tab=${tab}` : "/admin/approvals";
+    const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums", low_rate: "low_rates", credit_note: "credit_notes", credit_notes: "credit_notes", csm_day: "other", csm_leave: "other", other: "other" }[a ?? ""];
+    // "day-12" and "leave-7" name one request among the other approvals.
+    const one = a === "csm_day" ? `day-${b}` : a === "csm_leave" ? `leave-${b}` : a === "other" || tab === "credit_notes" ? b : null;
+    return tab ? `/admin/approvals?tab=${tab}${one && /^(day-|leave-)?\d+$/.test(one) ? `&focus=${one}` : ""}` : "/admin/approvals";
   }
   // A CSM's request waiting for the admin: that request's compare page.
   if (
@@ -189,6 +191,23 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   // A client payment a CSM entered, for Accounts to check (2026-12-29).
   if (kind === "payment-claims" && role === "ACCOUNTS") return `/accountant/payments?view=claims${focus(a, "&")}`;
+  // Credit notes, targets, and a CSM's own days and leave (owner, 2026-12-30).
+  if (kind === "credit-notes") {
+    if (role === "ACCOUNTS") return `/accountant/credit-notes${focus(a)}`;
+    if (role === "ADMIN") return `/admin/approvals?tab=credit_notes${focus(a, "&")}`;
+  }
+  if (kind === "targets") {
+    const month = /^\d{4}-\d{2}$/.test(a ?? "") ? `?month=${a}` : "";
+    if (role === "CSM") return `/employee/targets${month}`;
+    if (isAdminView) return `/admin/targets${month}`;
+  }
+  if (kind === "my-days" && role === "CSM") return `/employee/attendance${id(a) ? `?focus=day-${a}` : ""}`;
+  if (kind === "csm-leave") {
+    if (role === "CSM") return `/employee/leave${focus(a)}`;
+    if (role === "ADMIN") return `/admin/approvals?tab=other${id(a) ? `&focus=leave-${a}` : ""}`;
+  }
+  if (kind === "csm-attendance" && isAdminView) return "/admin/csm-attendance";
+  if (kind === "csm-attendance" && role === "COST_CONTROL_MANAGER") return "/cost-control/csm-attendance";
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {
     if (role === "CSM") return `/employee/client-access${focus(a)}`;
@@ -274,6 +293,10 @@ export function notificationLinkLabel(
   if (kind === "job" || kind === "jobs" || kind === "custom-jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "leave") return "Open leave →";
+  if (kind === "credit-notes") return "Open credit notes →";
+  if (kind === "targets") return "Open targets →";
+  if (kind === "my-days" || kind === "csm-attendance") return "Open attendance →";
+  if (kind === "csm-leave") return "Open leave →";
   if (kind === "chat") return "Open chat →";
   if (kind === "chat-groups") return "Review request →";
   if (kind === "overtime") return "Open overtime →";

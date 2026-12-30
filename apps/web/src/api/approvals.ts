@@ -10,7 +10,8 @@ import type { UserRole } from "@/lib/auth-store";
  */
 export type ApprovalSource =
   | "change" | "adjustment" | "line_remark" | "name" | "rate_card"
-  | "payment" | "order_block" | "client_access" | "close_short" | "lump_sum" | "low_rate";
+  | "payment" | "order_block" | "client_access" | "close_short" | "lump_sum" | "low_rate"
+  | "credit_note" | "csm_day" | "csm_leave";
 
 export interface ApprovalRow {
   source: ApprovalSource;
@@ -34,6 +35,15 @@ export interface ApprovalRow {
 export interface PaymentData {
   category: string | null;
   files: { id: number; kind: string; name: string; mime: string; url: string }[];
+}
+
+/** A CSM's leave: who is away, and whether the approver has to say who covers the work. */
+export interface LeaveData {
+  user_id: number;
+  cover_id: number | null;
+  from: string;
+  to: string;
+  needs_cover: boolean;
 }
 
 export const approvalKeys = {
@@ -62,6 +72,7 @@ export type DecisionBody = MasterEntryInput & {
   amount?: number;
   leave_out?: number[];
   rates?: { id: number; rate: number }[];
+  cover_id?: number;
 };
 export const decideApproval = (source: ApprovalSource, id: number, action: "approve" | "reject", data: DecisionBody = {}) =>
   apiFetch<Decision>(`/approvals/${source}/${id}/${action}`, { method: "POST", data });

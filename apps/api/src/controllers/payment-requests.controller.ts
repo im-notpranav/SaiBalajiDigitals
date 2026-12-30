@@ -1,3 +1,4 @@
+import { csmFilter } from "../utils/csm-cover";
 import { redoSelect } from "../utils/redo";
 import { clientsByShortName } from "../utils/client-short-names";
 import { Request, Response } from "express";
@@ -285,7 +286,7 @@ const canSee = (r: { requested_by: number; payee_id: number | null; order: { is_
 
 /** Orders this requester may raise requests on: a CSM's own, or field staff's job orders. */
 function requesterOrderWhere(actor: Actor): Prisma.OrderWhereInput {
-  if (actor.role === "CSM") return { created_by: actor.id };
+  if (actor.role === "CSM") return { created_by: csmFilter(actor.id) };
   return { workJobs: { some: jobWhereFor(actor) } };
 }
 

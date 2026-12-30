@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, CalendarCheck2, ClipboardList, Coins, Download, FileCheck2, Gift, LayoutGrid, Loader2, Lock, Printer, ReceiptText, TrendingUp, WalletCards, type LucideIcon } from "lucide-react";
+import { Banknote, CalendarCheck2, ClipboardCheck, ClipboardList, Coins, Download, FileCheck2, Gift, LayoutGrid, Loader2, Lock, Printer, ReceiptText, Target, TrendingUp, WalletCards, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { downloadRegister, fetchRegister, type RegisterName, type RegisterQuery } from "@/api/registers";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -28,6 +28,8 @@ const INFO: Record<RegisterTab, { label: string; about: string; icon: LucideIcon
   loss: { label: "Loss Orders", about: "Orders closed in these dates with work nobody paid for: free of cost, reprint, warranty, sample and the rest.", icon: Gift, takes: "dates" },
   expenses: { label: "Expenses", about: "Money paid out on payment requests in these dates, what was spent of it, and what is audited.", icon: WalletCards, takes: "dates" },
   printing: { label: "Printing", about: "Every line printed in these dates, on which machine and by whom.", icon: Printer, takes: "dates" },
+  targets: { label: "CSM Targets", about: "Each CSM's billing against the target in these months, and the incentive. Bills before GST, less credit notes.", icon: Target, takes: "dates" },
+  review: { label: "CSM Monthly Review", about: "Billing, credit notes and wastage of the month. Money to collect, pending work, 2nd copies and GRNs are as of today.", icon: ClipboardCheck, takes: "month" },
   attendance: { label: "Attendance Register", about: "The field team, a month at a time.", icon: CalendarCheck2, takes: "month" },
   profit: { label: "Profit & Loss", about: "Orders closed in these dates. Only you can open this.", icon: TrendingUp, takes: "dates", superOnly: true },
   costs: { label: "Production costs", about: "", icon: Coins, takes: "none", superOnly: true },
@@ -41,10 +43,18 @@ const VIEWS: Partial<Record<RegisterTab, [RegisterView, string][]>> = {
   loss: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals"]],
   expenses: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals And Banks"]],
   printing: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals"]],
+  targets: [["simple", "Simple"], ["detailed", "Month By Month"], ["totals", "Quarters And Top 10"]],
+  review: [["simple", "Simple"], ["detailed", "By Client"], ["totals", "Top 10 And Outstanding"]],
 };
 /** Which rows of the owner's formats a view stands on; the overviews have figures of their own. */
 const ROWS: Record<RegisterView, RegisterQuery["view"]> = { simple: "simple", report: "simple", totals: "simple", detailed: "detailed", dashboard: "detailed", clients: "detailed", overdue: "detailed", customer: "detailed", overview: undefined };
 const thisMonth = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7);
+/** The review meeting is about the month that is over. */
+const lastMonth = () => {
+  const d = new Date(`${thisMonth()}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 7);
+};
 
 export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { search: ReportsSearch; onSearch: (next: ReportsSearch) => void; isSuper: boolean; seesAttendance: boolean }) {
   const tabs = (Object.keys(INFO) as RegisterTab[]).filter((k) => (isSuper || !INFO[k].superOnly) && (seesAttendance || k !== "attendance"));
@@ -54,11 +64,14 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
   const set = (next: Partial<ReportsSearch>) => onSearch({ ...search, ...next, tab: undefined });
   const views = VIEWS[tab];
   const view = views?.find(([v]) => v === search.view)?.[0] ?? views?.[0][0];
-  const people = info.takes === "dates" || info.takes === "now";
+  // These two are about CSMs: a client filter would have nothing to narrow.
+  const csmOnly = tab === "targets" || tab === "review";
+  const month = search.month ?? (tab === "review" ? lastMonth() : thisMonth());
+  const people = csmOnly || info.takes === "dates" || info.takes === "now";
   const query: RegisterQuery = {
     ...(info.takes === "dates" ? { from: search.from ?? fy.from, to: search.to ?? fy.lastDay } : {}),
-    ...(info.takes === "month" ? { month: search.month ?? thisMonth() } : {}),
-    ...(people ? { csm: search.csm, client: search.client } : {}),
+    ...(info.takes === "month" ? { month } : {}),
+    ...(people ? { csm: search.csm, client: csmOnly ? undefined : search.client } : {}),
     ...(view && ROWS[view] ? { view: ROWS[view] } : {}),
   };
   const name = tab as RegisterName;
@@ -126,11 +139,11 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
       {info.takes !== "none" && (
         <section className="surface-panel mb-4 p-3 sm:p-4">
           <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
-            {people && <ReportFilters search={search} onSearch={set} dates={info.takes === "dates"} csm client />}
+            {people && <ReportFilters search={search} onSearch={set} dates={info.takes === "dates"} csm client={!csmOnly} />}
             {info.takes === "month" && (
               <label className="col-span-2 grid gap-1.5 md:w-52">
                 <span className="text-xs font-semibold text-muted-foreground">Month</span>
-                <Input type="month" value={search.month ?? thisMonth()} max={thisMonth()} onChange={(e) => e.target.value && set({ month: e.target.value })} />
+                <Input type="month" value={month} max={thisMonth()} onChange={(e) => e.target.value && set({ month: e.target.value })} />
               </label>
             )}
             {(search.csm || search.client || search.from || search.to || search.month) && (

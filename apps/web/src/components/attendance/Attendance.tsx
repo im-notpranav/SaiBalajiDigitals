@@ -328,9 +328,10 @@ function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () =
 
 /**
  * Photo first (the camera opens with the dialog), the place found meanwhile, then one press to send both.
- * Overtime also asks what the work is.
+ * Overtime also asks what the work is. A CSM's phone is not followed after the login, so `untracked`
+ * leaves the location sharing out (owner, 2026-12-30).
  */
-function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; onClose: () => void; onStartNeeded: () => void }) {
+export function StampDialog({ way, overtime, visit, untracked, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; visit?: { id: number; name: string } | null; untracked?: boolean; onClose: () => void; onStartNeeded?: () => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [place, setPlace] = useState<Fix | null>(null);
@@ -343,7 +344,7 @@ function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "o
   const [preview, setPreview] = useState<string | null>(null);
   const [work, setWork] = useState("");
   const word = overtime ? (way === "in" ? "Start overtime" : "End overtime") : way === "in" ? "Log in" : "Log out";
-  const stampLabel = `${overtime ? "Overtime " : ""}${way === "in" ? "login" : "logout"}`.replace(/^l/, "L");
+  const stampLabel = `${overtime ? "Overtime " : visit ? "Visit " : ""}${way === "in" ? "login" : "logout"}`.replace(/^l/, "L");
 
   useEffect(() => {
     if (!way) return;
@@ -389,7 +390,7 @@ function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "o
         by: roleLabel(user?.role),
         label: stampLabel,
       });
-      return stampAttendance(way!, photo, place!, overtime ? work.trim() : undefined);
+      return stampAttendance(way!, photo, place!, overtime ? work.trim() : undefined, way === "in" ? visit?.id : undefined);
     },
     onSuccess: ({ entry }) => {
       qc.invalidateQueries({ queryKey: ["attendance"] });
@@ -402,8 +403,9 @@ function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "o
             : undefined,
       });
       onClose();
+      if (untracked) return;
       // The app may not open here (too long since the tap): the person is then asked to tap.
-      if (way === "in") void startTrackerAfterLogin().then((started) => !started && onStartNeeded());
+      if (way === "in") void startTrackerAfterLogin().then((started) => !started && onStartNeeded?.());
       else stopTrackerAfterLogout();
     },
     onError: (e) => toast.error(`Could not ${word.toLowerCase()}`, { description: friendlyError(e) }),
@@ -413,8 +415,8 @@ function StampDialog({ way, overtime, onClose, onStartNeeded }: { way: "in" | "o
     <Dialog open={!!way} onOpenChange={(o) => !o && !send.isPending && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{word}</DialogTitle>
-          <DialogDescription>{overtime ? "Take a photo and write the work." : "Take a photo."} Your place and the time are saved with it.{way === "in" && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
+          <DialogTitle>{word}{visit && `: ${visit.name}`}</DialogTitle>
+          <DialogDescription>{overtime ? "Take a photo and write the work." : "Take a photo."} Your place and the time are saved with it.{way === "in" && !untracked && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
         </DialogHeader>
         {way && <CameraPhoto preview={preview} onPhoto={setFile} />}
         {overtime && (

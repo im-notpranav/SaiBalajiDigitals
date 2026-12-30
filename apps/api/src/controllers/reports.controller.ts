@@ -20,7 +20,7 @@ import {
   orderAdjustmentValue,
 } from "../utils/order-totals";
 import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
-import { billTotal } from "../utils/order-billing";
+import { billPayable, CREDIT_FIELDS } from "../utils/order-billing";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
 import { outstandingReport, pendingOrdersReport } from "./reports-open";
@@ -86,6 +86,7 @@ const INVOICE_FIELDS = {
   invoice_no: true,
   bill_amount: true,
   tax_amount: true,
+  ...CREDIT_FIELDS,
   billing_date: true,
   billing_completed_at: true,
   amount_received: true,
@@ -400,7 +401,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
 
   type Inv = (typeof invoices)[number];
   const billedAt = (i: Inv) => i.billing_date ?? i.created_at;
-  const due = (i: Inv) => round2(billTotal(i) - num(i.amount_received));
+  const due = (i: Inv) => round2(billPayable(i) - num(i.amount_received));
 
   const billed = invoices.filter((i) => inRange(billedAt(i), r));
   const collected = invoices.filter((i) => i.amount_received != null && inRange(i.payment_received_at, r));
@@ -438,7 +439,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const byMonth = new Map(months.map((m) => [m, { month: m, label: monthLabel(m), billed: 0, received: 0 }]));
   for (const i of billed) {
     const row = byMonth.get(istMonth(billedAt(i)));
-    if (row) row.billed = round2(row.billed + billTotal(i));
+    if (row) row.billed = round2(row.billed + billPayable(i));
   }
   for (const p of received) {
     const row = byMonth.get(istMonth(p.paid_on));
@@ -461,7 +462,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const shortBilled = pendingOrders
     .map((o) => {
       // The tax on its bills is owed too (2026-12-25).
-      const expected = round2(computeTotals(o.items, o.adjustments).total_amount + sum(o.invoices, (i) => num(i.tax_amount)));
+      const expected = round2(computeTotals(o.items, o.adjustments).total_amount + sum(o.invoices, (i) => num(i.tax_amount) - num(i.credit_tax) - num(i.credit_amount) + num(i.rebill_amount)));
       const receivedSum = sum(o.invoices, (i) => num(i.amount_received));
       return {
         order_id: o.id,
@@ -469,7 +470,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
         client_name: o.client_name,
         creator_name: o.creator_name,
         expected,
-        billed: sum(o.invoices, billTotal),
+        billed: sum(o.invoices, billPayable),
         received: receivedSum,
         gap: round2(expected - receivedSum),
       };
@@ -486,7 +487,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const collectionDays = collected.map((i) => calendarDays(billedAt(i), i.payment_received_at!));
 
   const kpis = {
-    billed: sum(billed, billTotal),
+    billed: sum(billed, billPayable),
     invoices_raised: billed.length,
     received: sum(received, (p) => num(p.amount)),
     payments: received.filter((p) => num(p.amount) > 0).length,
@@ -512,7 +513,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
       invoice_no: i.invoice_no,
       billed_on: billedAt(i),
       days: calendarDays(billedAt(i)),
-      bill_amount: billTotal(i),
+      bill_amount: billPayable(i),
       received: num(i.amount_received),
       due: due(i),
       follow_ups: lastFollowUp.get(i.order_id)?.count ?? 0,
@@ -617,7 +618,7 @@ async function csmReport(r: ReportRange, f: Filters): Promise<Built> {
     prisma.order.findMany({ where: { ...clientOnly, status: { in: OPEN_STATUSES } }, include: ORDER_INCLUDE }),
     prisma.invoice.findMany({
       where: { order: { ...clientOnly, status: { not: "Completed" } } },
-      select: { bill_amount: true, tax_amount: true, amount_received: true, order: { select: { created_by: true } } },
+      select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, order: { select: { created_by: true } } },
     }),
     prisma.workJob.findMany({
       where: { start_date: { lte: r.dateTo }, end_date: { gte: r.dateFrom } },
@@ -673,7 +674,7 @@ async function csmReport(r: ReportRange, f: Filters): Promise<Built> {
       overdue_now: mineOpen.filter((o) => (currentStage(o)?.days_in_stage ?? 0) > OVERDUE_DAYS).length,
       outstanding: sum(
         invoices.filter((i) => i.order.created_by === u.id),
-        (i) => Math.max(0, billTotal(i) - num(i.amount_received)),
+        (i) => Math.max(0, billPayable(i) - num(i.amount_received)),
       ),
       jobs: myJobs.length,
       jobs_completed: myJobs.filter((j) => j.status === "COMPLETED").length,

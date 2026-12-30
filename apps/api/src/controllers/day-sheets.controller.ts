@@ -1,3 +1,4 @@
+import { isTheirs } from "../utils/csm-cover";
 import { localityOf } from "../utils/base-city";
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -259,7 +260,7 @@ export const setOrderWorkDetails = async (req: Request, res: Response) => {
   try {
     const order = await prisma.order.findUnique({ where: { id }, select: { created_by: true } });
     if (!order) return res.status(404).json({ message: "Order not found." });
-    if (me.role !== "ADMIN" && order.created_by !== me.id) return res.status(403).json({ message: "Only the order's CSM writes its work details." });
+    if (me.role !== "ADMIN" && !isTheirs(order.created_by, me.id)) return res.status(403).json({ message: "Only the order's CSM writes its work details." });
     const work_details = parsed.data.work_details || null;
     await prisma.order.update({ where: { id }, data: { work_details } });
     return res.json({ work_details });

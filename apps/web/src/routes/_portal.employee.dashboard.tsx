@@ -3,6 +3,7 @@ import { useState } from "react";
 import { CalendarIcon, Clock, Factory, Hash, IndianRupee, PlusCircle, Truck, Upload, Wallet } from "lucide-react";
 import { format } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
+import { CsmLoginCard } from "@/components/csm/MyDays";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -125,6 +126,7 @@ function EmployeeDashboard() {
           </>
         }
       />
+      <CsmLoginCard link />
 
       <DashboardGuide>
         <p>

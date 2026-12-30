@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { CREDIT_FIELDS } from "./order-billing";
 import { deriveStatus, recomputeOrderStatus } from "./order-derive";
 
 /** Why an order cannot be reopened, or null. Free and hand-closed orders can; paid and merged ones stay closed. */
@@ -6,7 +7,7 @@ const reopenInclude = {
   items: true,
   adjustments: { where: { status: "Approved" as const } },
   stores: { select: { installed_at: true, invoice_id: true } },
-  invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
+  invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true } },
 } satisfies Prisma.OrderInclude;
 type ReopenOrder = Prisma.OrderGetPayload<{ include: typeof reopenInclude }>;
 

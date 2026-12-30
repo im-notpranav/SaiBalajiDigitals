@@ -1,6 +1,7 @@
 import { BranchTag } from "@/components/orders/BranchTag";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -11,10 +12,13 @@ import { KpiCard } from "@/components/kpi/KpiCard";
 import { LinkRow } from "@/components/orders/LinkRow";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { AgingBadge, ScrollTable, formatCurrency, type AgingThresholds } from "@/components/dashboard/DashboardBits";
-import { buttonVariants } from "@/components/ui/button";
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { fetchBills, type BillRow, type BillView } from "@/api/billing";
+import { BillPapersDialog, PapersLine } from "@/components/billing/BillPaperMarks";
+import { TopClientsPanel } from "@/components/csm/TopClients";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
 const VIEWS: { key: BillView; label: string }[] = [
@@ -43,6 +47,10 @@ const STATE: Record<BillRow["state"], { label: string; cls: string }> = {
   closed: { label: "Closed short", cls: "border-muted bg-muted text-muted-foreground" },
 };
 
+/** Only a tax invoice has a second copy to come back signed. */
+const hasPapers = (b: BillRow) => b.invoice_id !== null && !b.is_cash && !b.no_bill;
+const papersOf = (b: BillRow) => (!hasPapers(b) ? "No papers" : [!b.second_copy_on && "2nd copy pending", b.grn_needed && !b.grn_received_on && "GRN pending"].filter(Boolean).join(", ") || "All received");
+
 /**
  * Receivables (change list 2026-12-20 H, renamed 2026-12-22): every bill raised, with what is left to collect.
  * Overdue is a view here, not a page of its own. A cash customer's order is here from the day it is
@@ -64,10 +72,17 @@ function Receivables() {
       Amount: { number: (b) => b.bill_amount, unit: "₹" },
       Left: { number: (b) => (view === "collect" || view === "overdue" ? b.outstanding : b.amount_received), unit: "₹" },
       Due: { number: (b) => b.days_overdue, unit: "days" },
+      Papers: papersOf,
     },
     { more: (b) => `${b.invoice_no ?? ""} ${b.order_no} ${b.cash_contact?.phone ?? ""} ${b.cash_contact?.area ?? ""}`, placeholder: "Search bill, order, client, phone or CSM" },
   );
   const rows = t.rows;
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  const [marking, setMarking] = useState(false);
+  const markable = rows.filter(hasPapers).map((b) => b.invoice_id!);
+  // Only what is still on the screen is marked, whatever was ticked before a filter.
+  const chosen = markable.filter((id) => picked.has(id));
+  const all = markable.length > 0 && chosen.length === markable.length;
 
   const open = view === "collect" || view === "overdue";
 
@@ -94,6 +109,13 @@ function Receivables() {
             <ViewTabs label="Bills" views={VIEWS} value={view} counts={data.counts} onChange={(key) => navigate({ search: { view: key }, replace: true })} />
             <div className="min-w-72 flex-1">{t.bar}</div>
           </div>
+          {chosen.length > 0 && (
+            <div role="status" className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-20 mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-blue-500/40 bg-card px-4 py-2.5 text-sm shadow-sm">
+              <span className="min-w-0 flex-1"><strong>{chosen.length}</strong> {chosen.length === 1 ? "bill" : "bills"} picked</span>
+              <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>Clear</Button>
+              <Button size="sm" onClick={() => setMarking(true)}>Mark 2nd copy or GRN</Button>
+            </div>
+          )}
 
           {rows.length === 0 && !t.narrowed ? (
             <p className="mt-6 rounded-xl border p-8 text-center text-sm text-muted-foreground">
@@ -105,20 +127,21 @@ function Receivables() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b bg-blue-500/5">
-                      <th scope="col" className={cn(TH, "text-left")}>Bill{t.filter("Bill")}</th>
+                      <th scope="col" className={cn(TH, "text-left")}><span className="flex items-center gap-3"><Checkbox aria-label="Pick every bill shown" disabled={!markable.length} checked={all ? true : chosen.length ? "indeterminate" : false} onCheckedChange={() => setPicked(all ? new Set() : new Set(markable))} /><span>Bill{t.filter("Bill")}</span></span></th>
                       <th scope="col" className={cn(TH, "text-left")}>Order{t.filter("Order")} / CSM {t.filter("CSM")}</th>
                       <th scope="col" className={cn(TH, "text-left")}>Client {t.filter("Client")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>Billed on{t.filter("Billed on")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>{open ? "To collect" : "Received"}{t.filter("Left")}</th>
                       <th scope="col" className={cn(TH, "text-right")}>{open ? <>Past due {t.filter("Due")}</> : <>Status {t.filter("Status")}</>}</th>
+                      <th scope="col" className={cn(TH, "text-left")}>Papers{t.filter("Papers")}</th>
                       {open && <th scope="col" className={cn(TH, "text-right")}><span className="sr-only">Action</span></th>}
                     </tr>
                   </thead>
                   <tbody>
                     {rows.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="p-8 text-center text-sm text-muted-foreground">No bill matches.</td>
+                        <td colSpan={9} className="p-8 text-center text-sm text-muted-foreground">No bill matches.</td>
                       </tr>
                     )}
                     {rows.map((b) => (
@@ -129,6 +152,7 @@ function Receivables() {
                         className="border-b transition-colors last:border-0 hover:bg-blue-500/5"
                       >
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs">
+                          {hasPapers(b) && <Checkbox className="mr-3 align-middle" onClick={(e) => e.stopPropagation()} aria-label={`Pick bill ${b.invoice_no}`} checked={picked.has(b.invoice_id!)} onCheckedChange={(on) => setPicked((s) => { const next = new Set(s); if (on) next.add(b.invoice_id!); else next.delete(b.invoice_id!); return next; })} />}
                           {!b.is_cash && !b.no_bill && <span className="font-medium">{b.invoice_no}</span>}
                           {(b.is_cash || b.no_bill) && (
                             <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
@@ -173,6 +197,7 @@ function Receivables() {
                             </span>
                           )}
                         </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">{hasPapers(b) ? <PapersLine of={b} /> : <span className="text-xs text-muted-foreground">–</span>}</td>
                         {open && (
                           <td className="px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                             <Link
@@ -196,6 +221,8 @@ function Receivables() {
               )}
             </div>
           )}
+          <div className="mt-6"><TopClientsPanel /></div>
+          {marking && <BillPapersDialog ids={chosen} title={`${chosen.length} ${chosen.length === 1 ? "bill" : "bills"}`} onClose={() => setMarking(false)} onSaved={() => setPicked(new Set())} />}
         </>
       )}
     </>

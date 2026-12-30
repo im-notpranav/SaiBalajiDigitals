@@ -24,6 +24,7 @@ const TAGS: Record<string, Record<string, Tone>> = {
   audit: { OK: "green", "Not Audited": "orange" },
   tag: { "Fully Free": "strong", "Part Free": "orange" },
   closed_as: { "Paid In Full": "green", "Free Of Cost Work": "orange" },
+  decision: { Paid: "green", Eligible: "blue", "Not Decided": "orange", "Not Eligible": "grey", "Below Target": "grey" },
   bracket: { "0–30": "blue", "31–60": "orange", "Above 60": "strong" },
 };
 export const ageTone = (n: number, bands: number[]): Tone => (n >= (bands[2] ?? Infinity) ? "strong" : n >= (bands[1] ?? Infinity) ? "orange" : bands[0] === 0 ? "green" : n >= (bands[0] ?? Infinity) ? "orange" : "blue");
@@ -56,6 +57,7 @@ function AuditButton({ row }: { row: BookRow }) {
   );
 }
 
+const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 const shown = (c: BookCol, r: BookRow, bands: number[], first: boolean): ReactNode => {
   const v = r[c.key];
   if (v == null || v === "") return null;
@@ -64,6 +66,7 @@ const shown = (c: BookCol, r: BookRow, bands: number[], first: boolean): ReactNo
   if (c.kind === "money") return <Rs v={Number(v)} strong={first && c.sum} />;
   if (c.kind === "day") return <span className="whitespace-nowrap">{day(String(v))}</span>;
   if (c.kind === "age") return <Tag tone={ageTone(Number(v), bands)}>{days(Number(v))}</Tag>;
+  if (c.kind === "pct") return <Tag tone={Number(v) >= 1 ? "green" : Number(v) >= 0.75 ? "blue" : "orange"}>{pct(Number(v))}</Tag>;
   if (c.kind === "num") return <span className="tabular-nums">{num(Number(v))}</span>;
   // A payment address is shown just as it was typed.
   if (c.key === "upi") return <span className="as-typed break-all">{v}</span>;
@@ -85,7 +88,7 @@ export function bookColumns(cols: BookCol[], stack: Book["view"]["stack"], bands
     return {
       heads: mine.map(headOf),
       width: w,
-      align: top.kind === "money" || (top.kind === "num" && top.key !== "sno") ? "right" : top.kind === "age" ? "center" : undefined,
+      align: top.kind === "money" || (top.kind === "num" && top.key !== "sno") ? "right" : top.kind === "age" || top.kind === "pct" ? "center" : undefined,
       tone: top.kind === "money" ? "money" : top.key === "order_no" ? "key" : undefined,
       cell: (r) => (
         <>
@@ -112,31 +115,34 @@ export const bookFilters = (cols: BookCol[]): ColumnValues<BookRow> =>
       headOf(c),
       c.kind === "day" ? { date: (r: BookRow) => r[c.key] as string | null }
         : c.kind === "text" ? (r: BookRow) => String(r[c.key] ?? "")
-          : { number: (r: BookRow) => r[c.key] as number | null, ...(c.kind === "money" ? { unit: "₹" as const } : c.kind === "age" ? { unit: "days" as const } : {}) },
+          : { number: (r: BookRow) => r[c.key] as number | null, ...(c.kind === "pct" ? { number: (r: BookRow) => (r[c.key] == null ? null : Math.round(Number(r[c.key]) * 1000) / 10) } : {}), ...(c.kind === "money" ? { unit: "₹" as const } : c.kind === "age" ? { unit: "days" as const } : {}) },
     ]),
   );
 
 const Cards = ({ data }: { data: Book }) =>
-  data.figures.length > 0 && <Figures items={data.figures.map((f) => ({ label: f.label, value: f.kind === "money" ? rs(f.value) : f.kind === "age" ? days(f.value) : num(f.value), note: f.note }))} />;
+  data.figures.length > 0 && <Figures items={data.figures.map((f) => ({ label: f.label, value: f.kind === "money" ? rs(f.value) : f.kind === "age" ? days(f.value) : f.kind === "pct" ? pct(f.value) : num(f.value), note: f.note }))} />;
 
-const NOUN: Partial<Record<RegisterName, [simple: string, detailed: string]>> = { receivables: ["invoice", "invoice"], expenses: ["payment", "payment"], printing: ["order printed", "line"] };
+const NOUN: Partial<Record<RegisterName, [simple: string, detailed: string]>> = { receivables: ["invoice", "invoice"], expenses: ["payment", "payment"], printing: ["order printed", "line"], targets: ["CSM", "month"], review: ["CSM", "client"] };
+/** Rows about a CSM, with no order behind them. */
+const ABOUT_CSM: RegisterName[] = ["targets", "review"];
 
 export function BookView({ name, simple, data, isSuper }: { name: RegisterName; simple: boolean; data: Book; isSuper: boolean }) {
   const { cols, rows, stack, bands, empty } = data.view;
   // Money to chase reads oldest first; the registers open on the latest, with the numbers they have in Excel.
   const chase = name === "unbilled" || name === "receivables";
-  const list = chase ? rows : [...rows].reverse();
+  const people = ABOUT_CSM.includes(name);
+  const list = chase || people ? rows : [...rows].reverse();
   const noun = NOUN[name]?.[simple ? 0 : 1] ?? (simple ? "order" : "line");
   return (
     <div className="grid gap-4">
       <Cards data={data} />
-      <TablePanel title={plural(rows.length, noun, noun === "order printed" ? "orders printed" : undefined)} description={`${chase ? "The oldest first." : "The latest first."}${name === "expenses" ? "" : " Press a row to see the order's line items and bills."}`}>
+      <TablePanel title={plural(rows.length, noun, noun === "order printed" ? "orders printed" : undefined)} description={people ? undefined : `${chase ? "The oldest first." : "The latest first."}${name === "expenses" ? "" : " Press a row to see the order's line items and bills."}`}>
         <RegisterTable
           rows={list}
           rowKey={(r) => String(r.sno)}
-          search="Order, client, CSM"
+          search={people ? "CSM or client" : "Order, client, CSM"}
           empty={empty}
-          detail={name === "expenses" ? undefined : (r) => <OrderDetails id={Number(r.order_id)} />}
+          detail={name === "expenses" || people ? undefined : (r) => <OrderDetails id={Number(r.order_id)} />}
           filters={bookFilters(cols)}
           columns={bookColumns(cols, stack, bands, name === "expenses" && isSuper)}
         />
@@ -172,6 +178,7 @@ export function BookTotals({ data }: { data: Book }) {
       )}
       <div className="grid gap-4 xl:grid-cols-2">
         {data.groups.map((g, n) => {
+          const heads = new Map(g.cols?.map((c) => [c.key, c.head.toLowerCase()]));
           const money = !["sft", "qty"].includes(g.sums[0]!);
           return (
             <Panel key={g.title} title={g.title}>
@@ -182,7 +189,7 @@ export function BookTotals({ data }: { data: Book }) {
                   rows={(g.key === "date" ? [...g.rows].reverse() : g.rows).map((r) => ({
                     label: g.key === "date" ? day(r.name) : r.name,
                     value: r.sums[0]!,
-                    sub: [plural(r.lines, g.sums.includes("spent") ? "payment" : "line"), ...g.sums.slice(1).map((s, i) => `${SUM_LABEL[s] ?? s} ${["sft", "qty"].includes(s) ? num(r.sums[i + 1]!) : rs(r.sums[i + 1]!)}`)].join(", "),
+                    sub: [plural(r.lines, g.each ? g.each.toLowerCase().replace(/s$/, "") : g.sums.includes("spent") ? "payment" : "line"), ...g.sums.slice(1).map((s, i) => `${heads.get(s) ?? SUM_LABEL[s] ?? s} ${["sft", "qty"].includes(s) ? num(r.sums[i + 1]!) : rs(r.sums[i + 1]!)}`)].join(", "),
                   }))}
                 />
               </div>

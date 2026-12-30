@@ -1,3 +1,4 @@
+import { coveredNow, csmFilter, isTheirs } from "./csm-cover";
 import type { Prisma } from "@prisma/client";
 import { currentBranch } from "./branch-scope";
 import { csmBranch } from "./branches";
@@ -18,9 +19,9 @@ export async function uniqueClientId(db: Db, name: string): Promise<number | nul
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
-/** The clients this person is the CSM of. A CSM works in one branch, so it is always that branch's. */
-export const ownedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { csm_user_id: userId } } });
-export const backedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { backup_csm_user_id: userId } } });
+/** The clients this person is the CSM of, with those of a CSM they cover today. A CSM works in one branch, so it is always that branch's. */
+export const ownedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { csm_user_id: csmFilter(userId) } } });
+export const backedBy = (userId: number): Prisma.ClientWhereInput => ({ branchCsms: { some: { backup_csm_user_id: csmFilter(userId) } } });
 /** The clients with no CSM in a branch; none given means the default branch. */
 export const openIn = (branch: number | null = currentBranch()): Prisma.ClientWhereInput => ({
   branchCsms: { none: { csm_user_id: { not: null }, ...(branch === null ? { branch: { is_default: true } } : { branch_id: branch }) } },
@@ -88,7 +89,7 @@ export async function delegated(db: Db, clientId: number | null, userId: number,
   return !!clientId && !!await db.client.findFirst({
     where: {
       id: clientId,
-      OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: userId, [action]: true } } }],
+      OR: [ownedBy(userId), { is_active: true, branchCsms: { some: { backup_csm_user_id: csmFilter(userId), [action]: true } } }],
     },
     select: { id: true },
   });
@@ -97,7 +98,7 @@ export async function delegated(db: Db, clientId: number | null, userId: number,
 /** False for a backup CSM the admin has not ticked for conversion, even on an order they raised. */
 export const mayConvertFor = (client: WithCsms, userId: number) => {
   const r = csmIn(client);
-  return !r || r.csm_user_id === userId || r.backup_csm_user_id !== userId || r.backup_conversion;
+  return !r || isTheirs(r.csm_user_id, userId) || !isTheirs(r.backup_csm_user_id, userId) || r.backup_conversion;
 };
 
 export interface ClientOwners {
@@ -125,7 +126,7 @@ export async function ownersOf(db: Db, clientName: string, branch: number | null
 /** Null when this CSM may open orders for the client, else the reason, in words. */
 export function ownerProblem(owners: ClientOwners | null, csmUserId: number, who: "you" | string = "you"): string | null {
   if (!owners || !owners.csm) return null;
-  if (owners.csm.id === csmUserId || owners.backup?.id === csmUserId) return null;
+  if (isTheirs(owners.csm.id, csmUserId) || isTheirs(owners.backup?.id, csmUserId)) return null;
   const allowed = owners.backup ? `${owners.csm.name} (backup ${owners.backup.name})` : owners.csm.name;
   return who === "you"
     ? `${owners.name} is ${allowed}'s client. Only they or an admin can open its orders.`
@@ -160,6 +161,19 @@ export async function csmMayOpenNew(db: Db, clientName: string, csmUserId: numbe
   const borrowing = await borrowedAccess(db, clientName, csmUserId);
   if (borrowing) return { problem: null, borrowing };
   return { problem: who === "you" ? `${problem} You can ask them for one order in Client Access.` : problem, borrowing: null };
+}
+
+/**
+ * Whose order a new one by this CSM is: the CSM on leave's when it is for a client of theirs that
+ * this CSM covers today (owner, 2026-12-30), else their own.
+ */
+export async function orderCsm(db: Db, clientName: string, user: { id: number; name: string }): Promise<{ id: number; name: string }> {
+  const covered = coveredNow(user.id);
+  if (!covered.length) return { id: user.id, name: user.name };
+  const owners = await ownersOf(db, clientName, await csmBranch(db, user.id));
+  const away = (id?: number) => covered.find((c) => c.id === id);
+  const forThem = away(owners?.csm?.id) ?? (owners?.csm && ![owners.csm.id, owners.backup?.id].includes(user.id) ? away(owners.backup?.id) : undefined);
+  return forThem ? { id: forThem.id, name: forThem.name } : { id: user.id, name: user.name };
 }
 
 /** An approval was used by two orders at once. */

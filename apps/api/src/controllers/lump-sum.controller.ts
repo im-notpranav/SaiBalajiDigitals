@@ -1,3 +1,4 @@
+import { csmFilter } from "../utils/csm-cover";
 import { sharedCashProblem } from "../utils/cash-customer";
 import { assertNotBlocked, OrderBlockedError } from "../utils/order-blocks";
 import { uniqueClientId } from "../utils/client-owner";
@@ -209,7 +210,7 @@ export const listLumpSums = async (req: Request, res: Response) => {
     const status = String(req.query.status || "");
     const where: any = {};
     if (["Requested", "Approved", "Rejected"].includes(status)) where.status = status;
-    if (user.role !== "ADMIN") where.OR = [{ csm_user_id: user.id }, { requested_by: user.id }];
+    if (user.role !== "ADMIN") where.OR = [{ csm_user_id: csmFilter(user.id) }, { requested_by: user.id }];
     const requests = await prisma.lumpSumRequest.findMany({ where, include, orderBy: { created_at: "desc" }, take: 200 });
     return res.json(serializeDecimals({ requests }));
   } catch (err) {

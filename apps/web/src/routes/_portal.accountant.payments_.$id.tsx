@@ -14,6 +14,7 @@ import {
 } from "@/api/accounts";
 import { createFollowUp } from "@/api/orders";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
+import { OrderCreditNotes } from "@/components/billing/CreditNotes";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
@@ -102,6 +103,7 @@ function Body({ data }: { data: OrderPaymentPicture }) {
         ))}
       </div>
       <OrderPaymentClaims orderId={data.order.id} orderNo={data.order.order_no} />
+      <OrderCreditNotes orderId={data.order.id} orderNo={data.order.order_no} />
       {closed ? (
         <p className="surface-panel p-4 text-sm text-muted-foreground">This order is closed, so no payment can be added.</p>
       ) : f.short < 0.005 ? (

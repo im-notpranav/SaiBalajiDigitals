@@ -3,6 +3,7 @@
  * service, new signage, branding) go to the client's CSM and backup CSM; complaints are seen on our
  * side by the Super Admin alone. Every read and step must go through ticketScope.
  */
+import { csmFilter } from "./csm-cover";
 import { backedBy, ownedBy } from "./client-owner";
 import type { ClientTicket, ClientTicketKind, ClientTicketStatus, ComplaintType, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -48,7 +49,7 @@ export function ticketScope(u: TicketViewer): Prisma.ClientTicketWhereInput {
   if (u.role === "CSM")
     return {
       kind: { not: "COMPLAINT" },
-      OR: [{ csm_user_id: u.id }, { client: ownedBy(u.id) }, { client: backedBy(u.id) }],
+      OR: [{ csm_user_id: csmFilter(u.id) }, { client: ownedBy(u.id) }, { client: backedBy(u.id) }],
     };
   return { id: -1 };
 }

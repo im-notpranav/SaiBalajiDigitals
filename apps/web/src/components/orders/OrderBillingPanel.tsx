@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { Ban, CheckCircle2, Loader2, Scale, X } from "lucide-react";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
+import { OrderCreditNotes } from "@/components/billing/CreditNotes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,6 +37,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
   return (
     <>
       <OrderPaymentClaims orderId={order.id} orderNo={order.order_no} />
+      <OrderCreditNotes orderId={order.id} orderNo={order.order_no} />
       {office && <BillingFiguresPanel order={order} userRole={userRole} />}
     </>
   );

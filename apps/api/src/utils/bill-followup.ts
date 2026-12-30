@@ -11,7 +11,7 @@ export function listBills(bills: { order_no: string; client_name: string }[], sh
 
 /** Why the order's bill cannot be asked for now, or null. */
 export function billAskBlocker(
-  o: Parameters<typeof authorisedRoom>[0] & { status: string; invoices: { bill_amount: unknown; tax_amount: unknown }[]; stores: { id: number; installed_at: Date | null }[]; items: { installed_at: Date | null }[] },
+  o: Parameters<typeof authorisedRoom>[0] & { status: string; invoices: { bill_amount: unknown; tax_amount: unknown; credit_amount: unknown; credit_tax: unknown; rebill_amount: unknown }[]; stores: { id: number; installed_at: Date | null }[]; items: { installed_at: Date | null }[] },
   notBilled: boolean,
 ): string | null {
   if (o.status === "Completed" || o.status === "PaymentReceived") return "This order is closed.";

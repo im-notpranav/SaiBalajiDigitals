@@ -15,7 +15,7 @@ import type { OrderStatus } from "@prisma/client";
 import { computeTotals, isConfirmedLoss } from "./order-totals";
 import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 import { applyAdvance } from "./order-payments";
-import { billTotal } from "./order-billing";
+import { billCounts, billPayable } from "./order-billing";
 import { installOthers } from "./install";
 import { isWarrantyRedo, redoUnbilled } from "./redo";
 
@@ -30,7 +30,7 @@ interface DerivableOrder {
   /** Whole-order Extra / Less Amounts; only Approved rows move the total. */
   adjustments?: any[];
   stores: { installed_at: Date | null; invoice_id: number | null }[];
-  invoices: { bill_amount: any; tax_amount: any; amount_received: any }[];
+  invoices: { bill_amount: any; tax_amount: any; credit_amount: any; credit_tax: any; rebill_amount: any; amount_received: any }[];
 }
 
 /**
@@ -45,7 +45,7 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
   if (order.stores.length === 0) return "Active";
 
   const billable = computeTotals(order.items, order.adjustments).total_amount;
-  const billed = order.invoices.reduce((sum, i) => sum + Number(i.bill_amount ?? 0), 0);
+  const billed = order.invoices.reduce((sum, i) => sum + billCounts(i), 0);
   // Bills belong to the order (D13, 2026-12-11): it is fully billed once they add up to its
   // value, whichever stores they name. Bills above a value lowered after billing do not match
   // either: the order goes to Pending so Accounts edits a bill down.
@@ -69,13 +69,13 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
 
   // Every invoice settled in full with its tax, against the order's full billable value.
   const allPaid = order.invoices.length > 0 &&
-    order.invoices.every((i) => eq(Number(i.amount_received ?? 0), billTotal(i)));
+    order.invoices.every((i) => eq(Number(i.amount_received ?? 0), billPayable(i)));
   if (fullyBilled && allPaid) return "PaymentReceived";
 
   // Billed short, or someone has part-paid: either way it needs chasing.
   const anyPartPaid = order.invoices.some((i) => {
     const received = Number(i.amount_received ?? 0);
-    return received > 0 && !eq(received, billTotal(i));
+    return received > 0 && !eq(received, billPayable(i));
   });
   if (!fullyBilled || anyPartPaid) return "Pending";
 
@@ -197,6 +197,7 @@ export function rollupOrder(order: {
   invoices?: {
     invoice_no: string;
     bill_amount: any;
+    credit_amount: any;
     billing_date?: Date | null;
     billing_completed_at?: Date | null;
     amount_received?: any;
@@ -221,7 +222,7 @@ export function rollupOrder(order: {
     installed_at,
     installed_by,
     invoice_no: invoices.length ? invoices.map((i) => i.invoice_no).join(", ") : null,
-    bill_amount: invoices.length ? invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0), 0) : null,
+    bill_amount: invoices.length ? invoices.reduce((s, i) => s + Number(i.bill_amount ?? 0) - Number(i.credit_amount ?? 0), 0) : null,
     billing_date: maxDate(invoices.map((i) => i.billing_date)),
     /** Set only when every invoice on the order has been raised in full. */
     billing_completed_at:

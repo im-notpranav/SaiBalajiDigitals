@@ -32,6 +32,10 @@ import { approveException, rejectException } from "./order-blocks.controller";
 import { decideClientAccess } from "./client-access.controller";
 import { approveCloseRequest, rejectCloseRequest } from "./billing.controller";
 import { approveLumpSum, rejectLumpSum } from "./lump-sum.controller";
+import { approveCreditNote, rejectCreditNote } from "./credit-notes.controller";
+import { approveDay, approveLeave, rejectDay, rejectLeave, uniformsTaken } from "./csm-requests.controller";
+import { CSM_LEAVE_WAITING } from "../utils/csm-requests";
+import { leaveDates } from "../services/csm-leave";
 
 /**
  * Requests decided by someone other than an Admin (owner, 2026-12-27): the Operations Head, and
@@ -40,7 +44,7 @@ import { approveLumpSum, rejectLumpSum } from "./lump-sum.controller";
  * Admin's decision uses, so the same rules, messages and history apply.
  */
 
-const SOURCES = ["change", "adjustment", "line_remark", "name", "rate_card", "payment", "order_block", "client_access", "close_short", "lump_sum", "low_rate"] as const;
+const SOURCES = ["change", "adjustment", "line_remark", "name", "rate_card", "payment", "order_block", "client_access", "close_short", "lump_sum", "low_rate", "credit_note", "csm_day", "csm_leave"] as const;
 type Source = (typeof SOURCES)[number];
 
 const person = { select: { id: true, name: true } } as const;
@@ -88,7 +92,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     return xs.filter((x) => x.requested_by && here.has(x.requested_by));
   };
 
-  const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps, lowRates] = await Promise.all([
+  const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps, lowRates, credits, csmDays, csmLeaves] = await Promise.all([
     has("ORDER_CHANGE", "COMBINE_ORDERS", "REOPEN_ORDER", "OTHER_REQUEST")
       ? prisma.changeRequest.findMany({ where: { status: "PENDING" }, include: requestInclude, take: 500 })
       : none,
@@ -114,7 +118,13 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     has("CLOSE_SHORT") ? prisma.closeRequest.findMany({ where: { status: "Requested" }, include: { order: orderSel, requester: person }, take: 300 }) : none,
     has("LUMP_SUM") ? prisma.lumpSumRequest.findMany({ where: { status: "Requested" }, include: { requester: person, csm: person }, take: 300 }) : none,
     has("RATE_CARD") ? waitingLowRates() : none,
+    has("CREDIT_NOTE")
+      ? prisma.creditNote.findMany({ where: { status: "REQUESTED" }, include: { invoice: { select: { invoice_no: true, order: orderSel } }, asker: person }, take: 300 })
+      : none,
+    has("CSM_VISIT", "NO_UNIFORM") ? prisma.csmDayRequest.findMany({ where: { status: "PENDING" }, include: { user: person }, take: 300 }) : none,
+    has("CSM_LEAVE") ? prisma.csmLeave.findMany({ where: CSM_LEAVE_WAITING, include: { user: person, cover: person }, take: 300 }) : none,
   ]);
+  const uniforms = await uniformsTaken(csmDays);
   const holders = holds.length
     ? new Map((await prisma.user.findMany({ where: { id: { in: holds.flatMap((h) => (h.requested_by ? [h.requested_by] : [])) } }, select: { id: true, name: true } })).map((u) => [u.id, u]))
     : new Map<number, { id: number; name: string }>();
@@ -187,6 +197,17 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     ),
     ...lumps.map((l) =>
       row({ source: "lump_sum", id: l.id, kind: "LUMP_SUM", title: l.client_name, order: null, client: l.client_name, requester: l.requester, parties: [l.csm_user_id], created_at: l.created_at, summary: `${l.store_name}, ${l.location}. For ${l.csm.name}.`, reason: l.description, amount: Number(l.amount), data: null }),
+    ),
+    ...credits.map((c) =>
+      row({ source: "credit_note", id: c.id, kind: "CREDIT_NOTE", title: c.invoice.order.order_no, order: c.invoice.order, client: c.invoice.order.client_name, requester: c.asker, created_at: c.created_at, summary: `Bill ${c.invoice.invoice_no}. ${c.kind === "REBILL" ? "The work is billed again." : "The bill is lowered for good."} Before tax.`, reason: c.reason, amount: Number(c.amount), data: null }),
+    ),
+    ...csmDays.map((r) => {
+      const day = leaveDates({ from_date: r.day, to_date: r.day });
+      const taken = uniforms.get(r.id) ?? 0;
+      return row({ source: "csm_day", id: r.id, kind: r.kind === "VISIT" ? "CSM_VISIT" : "NO_UNIFORM", title: r.user.name, order: null, client: r.client_name, requester: r.user, created_at: r.created_at, summary: r.kind === "VISIT" ? `${day}, ${r.client_name}, ${r.area}` : `${day}. ${taken} allowed already that month.`, reason: r.reason, amount: null, data: null });
+    }),
+    ...csmLeaves.map((l) =>
+      row({ source: "csm_leave", id: l.id, kind: "CSM_LEAVE", title: l.user.name, order: null, client: null, requester: l.user, parties: [l.cover_id], created_at: l.created_at, summary: `${l.urgent ? "Urgent. " : ""}${leaveDates(l)}. ${l.status === "WITH_ADMIN" ? `${l.cover?.name} covers the work.` : l.status === "COVER_REFUSED" ? `${l.cover?.name} cannot cover it: pick another CSM.` : `${l.cover?.name} has not answered yet.`}`, reason: l.reason, amount: null, data: { user_id: l.user_id, cover_id: l.cover_id, from: l.from_date.toISOString().slice(0, 10), to: l.to_date.toISOString().slice(0, 10), needs_cover: l.status !== "WITH_ADMIN" } }),
     ),
     ...lowRates.map((o) =>
       row({
@@ -320,6 +341,18 @@ async function load(source: Source, id: number): Promise<Waiting | null> {
       const r = await prisma.lumpSumRequest.findUnique({ where: { id } });
       return r && { kind: "LUMP_SUM", waiting: r.status === "Requested", parties: [r.requested_by, r.csm_user_id] };
     }
+    case "credit_note": {
+      const r = await prisma.creditNote.findUnique({ where: { id } });
+      return r && { kind: "CREDIT_NOTE", waiting: r.status === "REQUESTED", parties: [r.asked_by] };
+    }
+    case "csm_day": {
+      const r = await prisma.csmDayRequest.findUnique({ where: { id } });
+      return r && { kind: r.kind === "VISIT" ? "CSM_VISIT" : "NO_UNIFORM", waiting: r.status === "PENDING", parties: [r.user_id] };
+    }
+    case "csm_leave": {
+      const r = await prisma.csmLeave.findUnique({ where: { id } });
+      return r && { kind: "CSM_LEAVE", waiting: r.status === "WITH_ADMIN" || (r.urgent && (r.status === "WITH_COVER" || r.status === "COVER_REFUSED")), parties: [r.user_id, r.cover_id] };
+    }
     case "low_rate": {
       const lines = await prisma.orderItem.findMany({ where: { order_id: id, low_rate_state: { not: null } }, select: { low_rate_state: true, low_rate_by: true } });
       const open = lines.filter((l) => l.low_rate_state === "PENDING");
@@ -369,6 +402,12 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
       return plain(approveCloseRequest, rejectCloseRequest);
     case "lump_sum":
       return plain(approveLumpSum, rejectLumpSum);
+    case "credit_note":
+      return plain(approveCreditNote, rejectCreditNote);
+    case "csm_day":
+      return plain(approveDay, rejectDay);
+    case "csm_leave":
+      return { handler: approve ? approveLeave : rejectLeave, params, body: approve ? { note, cover_id: sent.cover_id } : { note } };
     case "low_rate":
       return { handler: decideLowRates(approve), params, body: approve ? { rates: sent.rates, note } : { note } };
   }

@@ -1,3 +1,4 @@
+import { isTheirs } from "../utils/csm-cover";
 import { randomUUID } from "node:crypto";
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -108,7 +109,7 @@ export const listOrderPapers = async (req: Request, res: Response) => {
     const id = idOf(req.params.id);
     const order = await prisma.order.findUnique({ where: { id }, select: { created_by: true, client_id: true } });
     if (!order) throw new HttpError(404, "Order not found");
-    const all = user.role !== "CSM" || order.created_by === user.id || (await delegated(prisma, order.client_id, user.id, "backup_finance"));
+    const all = user.role !== "CSM" || isTheirs(order.created_by, user.id) || (await delegated(prisma, order.client_id, user.id, "backup_finance"));
     const rows = await prisma.billRequest.findMany({
       where: { order_id: id, ...(all ? {} : { csm_id: user.id }) },
       select: { id: true, status: true, created_at: true, invoice: { select: { invoice_no: true } }, attachments: { select: PAPER_SELECT, orderBy: { id: "asc" } } },

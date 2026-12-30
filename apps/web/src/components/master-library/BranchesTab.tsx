@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, LocateFixed } from "lucide-react";
 import { toast } from "sonner";
 import { branchesQuery, saveBranch, setBranchOpen, type Branch } from "@/api/branches";
 import { ScrollTable } from "@/components/dashboard/DashboardBits";
@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
+import { takeLocation } from "@/lib/recce-photo";
 import { askConfirm } from "@/lib/title-case";
 import { cn } from "@/lib/utils";
 
@@ -73,11 +74,28 @@ export function BranchesTab({ canEdit }: { canEdit: boolean }) {
   );
 }
 
+/** "17.38, 78.48" as a point: null when empty, undefined when it cannot be one. */
+function readPoint(s: string): { lat: number; lng: number } | null | undefined {
+  if (!s.trim()) return null;
+  const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  const lat = Number(m?.[1]), lng = Number(m?.[2]);
+  return m && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : undefined;
+}
+
 function BranchDialog({ branch, onClose }: { branch: Branch; onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState({ name: branch.name, address: branch.address ?? "", phone: branch.phone ?? "" });
+  const [office, setOffice] = useState(branch.office_lat === null ? "" : `${branch.office_lat}, ${branch.office_lng}`);
+  const [radius, setRadius] = useState(String(branch.office_radius_m));
+  const point = readPoint(office);
+  const near = /^\d+$/.test(radius) && Number(radius) >= 50 && Number(radius) <= 5000;
+  const find = useMutation({
+    mutationFn: () => takeLocation(undefined, 20_000),
+    onSuccess: (p) => setOffice(`${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`),
+    onError: (e) => toast.error("Location not found", { description: friendlyError(e) }),
+  });
   const save = useMutation({
-    mutationFn: () => saveBranch(branch.id, form),
+    mutationFn: () => saveBranch(branch.id, { ...form, office_lat: point?.lat ?? null, office_lng: point?.lng ?? null, office_radius_m: Number(radius) }),
     onSuccess: ({ branch: saved }) => {
       toast.success(`${saved.name} saved`);
       qc.invalidateQueries({ queryKey: branchesQuery.queryKey });
@@ -86,7 +104,7 @@ function BranchDialog({ branch, onClose }: { branch: Branch; onClose: () => void
     },
     onError: (e) => toast.error("Could not save the branch", { description: friendlyError(e) }),
   });
-  const ready = form.name.trim().length >= 2;
+  const ready = form.name.trim().length >= 2 && near && point !== undefined;
   const turn = useMutation({
     mutationFn: () => setBranchOpen(branch.id, !branch.is_active),
     onSuccess: ({ branch: saved }) => {
@@ -103,7 +121,7 @@ function BranchDialog({ branch, onClose }: { branch: Branch; onClose: () => void
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -127,6 +145,17 @@ function BranchDialog({ branch, onClose }: { branch: Branch; onClose: () => void
               <Label htmlFor="br-phone">Phone</Label>
               <Input id="br-phone" type="tel" value={form.phone} maxLength={40} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
             </div>
+            <fieldset className="grid gap-2 rounded-xl border p-3">
+              <legend className="px-1 text-sm font-medium">Office location</legend>
+              <p className="text-xs text-muted-foreground">A CSM's login farther away than this is marked for the Admin. Stand in the office and press the button, or paste the two numbers from Google Maps.</p>
+              <div className="flex flex-wrap gap-2">
+                <Input aria-label="Office location, latitude and longitude" className="min-w-48 flex-1 font-mono" placeholder="17.385044, 78.486671" value={office} onChange={(e) => setOffice(e.target.value)} />
+                <Button type="button" variant="outline" disabled={find.isPending} onClick={() => find.mutate()}>{find.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <LocateFixed aria-hidden />} I am in the office</Button>
+              </div>
+              {point === undefined && <p role="alert" className="text-xs text-destructive">Type the latitude and longitude with a comma between them.</p>}
+              <label className="flex flex-wrap items-center gap-2 text-sm">Counts as the office within <Input inputMode="numeric" className="w-20 font-mono" value={radius} onChange={(e) => setRadius(e.target.value.trim())} /> metres</label>
+              {!near && <p role="alert" className="text-xs text-destructive">Use 50 to 5000 metres.</p>}
+            </fieldset>
           </div>
           <DialogFooter>
             {!branch.is_default && (

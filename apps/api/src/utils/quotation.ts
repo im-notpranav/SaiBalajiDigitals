@@ -1,6 +1,7 @@
 /**
  * Quotation rules (owner, 2026-12-14): numbering, money and who may see which quotation.
  */
+import { csmFilter } from "./csm-cover";
 import { backedBy, ownedBy } from "./client-owner";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -42,7 +43,7 @@ export function totals(amounts: number[]) {
  */
 export function quotationScope(user: { id: number; role: string }): Prisma.QuotationWhereInput {
   if (user.role === "ADMIN" || user.role === "OPERATIONS_HEAD") return {};
-  return { OR: [{ created_by: user.id }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }, { lead: { csm_user_id: user.id } }] };
+  return { OR: [{ created_by: csmFilter(user.id) }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }, { lead: { csm_user_id: csmFilter(user.id) } }] };
 }
 
 /**

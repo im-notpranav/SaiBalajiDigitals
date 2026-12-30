@@ -11,7 +11,7 @@ import { CLOSED_STATUSES } from "../utils/order-status";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
 import { FIRST_FY, currentFyStartYear, fyOf, fyOrderWhere, type Fy } from "../utils/fy";
 import { itemBillable } from "../utils/order-totals";
-import { billTotal } from "../utils/order-billing";
+import { billPayable, billTotal, CREDIT_FIELDS } from "../utils/order-billing";
 import { ADMIN_EMAIL, EMAIL_READY } from "../utils/config";
 import { bumpResponseCache } from "../utils/response-cache";
 import { objectStore } from "../utils/object-store";
@@ -339,7 +339,7 @@ export async function buildFyWorkbook(fy: Fy) {
         orderBy: [{ orderStore: { s_no: "asc" } }, { s_no: "asc" }],
       },
       invoices: {
-        select: { invoice_no: true, bill_amount: true, tax_amount: true, billing_date: true, amount_received: true, payment_received_at: true },
+        select: { invoice_no: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, billing_date: true, amount_received: true, payment_received_at: true },
         orderBy: { id: "asc" },
       },
       payments: {
@@ -516,12 +516,13 @@ export async function buildFyWorkbook(fy: Fy) {
         "Bill Amount": num(b.bill_amount),
         Tax: num(b.tax_amount),
         Total: billTotal(b),
+        "Credit Notes": Math.round((billTotal(b) - billPayable(b)) * 100) / 100,
         "Billing Date": istDay(b.billing_date),
         "Amount Received": num(b.amount_received),
         "Received On": istDay(b.payment_received_at),
       })),
     ),
-    ["Order No", "Invoice No", "Bill Amount", "Tax", "Total", "Billing Date", "Amount Received", "Received On"],
+    ["Order No", "Invoice No", "Bill Amount", "Tax", "Total", "Credit Notes", "Billing Date", "Amount Received", "Received On"],
   );
 
   // The payment ledger goes with its orders when the year is cleared, so it is kept here.

@@ -9,6 +9,8 @@ import { ClientName } from "@/components/common/ClientName";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { LeaveBackup } from "@/components/approvals/LeaveBackup";
 import { PaymentClaimsTable } from "@/components/billing/PaymentClaims";
+import { CreditNotesTable } from "@/components/billing/CreditNotes";
+import { OtherApprovals } from "@/components/csm/OtherApprovals";
 import { ApprovalHistory, MyRequests } from "@/components/approvals/RequestLog";
 import { ChangeQueue } from "@/components/change-requests/ChangeQueue";
 import { BlockExceptions } from "@/components/order-blocks/BlockExceptions";
@@ -36,6 +38,8 @@ const KEYS = [
   "close_short",
   "lump_sums",
   "payments",
+  "credit_notes",
+  "other",
   "chat_groups",
   "client_payments",
   "leave",
@@ -46,7 +50,8 @@ type Key = (typeof KEYS)[number];
 const GROUPS: { title: string; keys: Key[] }[] = [
   { title: "Orders", keys: ["change_requests", "order_blocks", "client_access"] },
   { title: "Rates and names", keys: ["low_rates", "rate_cards", "names", "locations"] },
-  { title: "Money", keys: ["close_short", "lump_sums", "payments"] },
+  { title: "Money", keys: ["close_short", "lump_sums", "payments", "credit_notes"] },
+  { title: "Other Approvals", keys: ["other"] },
   { title: "Chat", keys: ["chat_groups"] },
   { title: "Backup", keys: ["client_payments", "leave"] },
 ];
@@ -71,6 +76,8 @@ const HELP: Record<Key, string> = {
   close_short: "Accounts asking to close an order below its value. Open the order to decide.",
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
+  credit_notes: "Credit notes CSMs asked for. After you approve one, Accounts issues it with its number and date.",
+  other: "CSM leave with the CSM who covers it, site and client visits, and no-uniform days.",
   chat_groups: "Staff asking for a chat group. You see who is in it, not its messages.",
   client_payments: "Payments CSMs say their clients made. Accounts checks them; you can when they are away. They are not counted as waiting for you.",
   leave: "Field staff leave. The Production Manager decides it; you can when they are away. It is not counted as waiting for you.",
@@ -160,7 +167,9 @@ function ApprovalsPage() {
     );
 
   const by = new Map((data?.waiting ?? []).map((w) => [w.key, w]));
-  const count = (k: Key) => by.get(k)?.count ?? 0;
+  // CSM leave, visits and no-uniform days are counted as one kind (owner, 2026-12-30).
+  const entry = (k: Key) => by.get(k === "other" ? "csm_requests" : k);
+  const count = (k: Key) => entry(k)?.count ?? 0;
   const total = KEYS.reduce((s, k) => s + count(k), 0);
   const tab: Key = search.tab ?? KEYS.find((k) => count(k) > 0) ?? "change_requests";
   const pick = (k: Key) => navigate({ search: { tab: k }, replace: true });
@@ -231,7 +240,7 @@ function ApprovalsPage() {
                               : "bg-card text-muted-foreground hover:bg-muted/60",
                         )}
                       >
-                        <span className="whitespace-nowrap">{BACKUP[k] ?? by.get(k)?.label ?? k}</span>
+                        <span className="whitespace-nowrap">{BACKUP[k] ?? entry(k)?.label ?? k}</span>
                         {!(k in BACKUP) && <span
                           className={cn(
                             "min-w-6 rounded-full px-1.5 text-center text-[11px] font-bold tabular-nums",
@@ -292,6 +301,8 @@ function ApprovalsPage() {
             {tab === "lump_sums" && (
               <OpenPage n={count("lump_sums")} to="/admin/lump-sum" label="Open Lump-Sum Orders" />
             )}
+            {tab === "credit_notes" && <CreditNotesTable views={["waiting", "issue", "done"]} />}
+            {tab === "other" && <OtherApprovals />}
             {tab === "chat_groups" && <ChatGroupsReview onDone={refresh} />}
             {tab === "payments" && (
               <OpenPage n={count("payments")} to="/admin/payments" label="Open Payment Requests" />

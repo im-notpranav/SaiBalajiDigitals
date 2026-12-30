@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { FieldTabBar, PreloadNavPages, Sidebar, isFieldRole } from "@/components/layout/Sidebar";
 import { cn } from "@/lib/utils";
 import { TopHeader } from "@/components/layout/TopHeader";
+import { CoveringBanner } from "@/components/csm/Leaves";
 import { OneBranchBanner } from "@/components/layout/BranchPicker";
 import { OldFyBanner } from "@/components/layout/FyPicker";
 import { BrandLoader } from "@/components/brand/BrandLoader";
@@ -23,6 +24,8 @@ export const Route = createFileRoute("/_portal")({
 
 /** Admin pages the Production Manager is sent away from, to their dashboard. */
 const PRODUCTION_MANAGER_BLOCKED = new Set([
+  "targets",
+  "csm-attendance",
   "leads",
   "client-requests",
   "complaints",
@@ -173,6 +176,7 @@ function PortalLayout() {
             {!full && <PushBanner placement="app" />}
             {!field && !chat && <OldFyBanner />}
             {!field && !chat && <OneBranchBanner />}
+            {!chat && !sheet && <CoveringBanner />}
             <FocusTarget />
             <Outlet />
           </div>

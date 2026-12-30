@@ -11,6 +11,8 @@ import rateLimit from "express-rate-limit";
 import { userOrIpKey } from "./utils/rate-limit";
 import { invalidateOnWrite } from "./utils/response-cache";
 import { fyContext } from "./utils/fy";
+import csmTargetsRoutes from "./routes/csm-targets.routes";
+import csmRequestsRoutes from "./routes/csm-requests.routes";
 import branchesRoutes from "./routes/branches.routes";
 // Here, not with the routes below: the compiled build loads imports in the order written.
 import { authenticate } from "./middlewares/auth.middleware";
@@ -186,6 +188,8 @@ app.use("/api/client-access", clientAccessRoutes);
 app.use("/api/fuel", fuelRoutes);
 app.use("/api/fuel-cards", fuelCardsRoutes);
 app.use("/api/branches", branchesRoutes);
+app.use("/api/csm-targets", csmTargetsRoutes);
+app.use("/api/csm-requests", csmRequestsRoutes);
 app.use("/api/nav", navRoutes);
 app.use("/api/my-requests", myRequestsRoutes);
 app.use("/api/approvals-history", approvalsHistoryRoutes);

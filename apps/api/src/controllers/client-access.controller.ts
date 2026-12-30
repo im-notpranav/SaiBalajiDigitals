@@ -1,3 +1,4 @@
+import { csmFilter, isTheirs } from "../utils/csm-cover";
 import { backedBy, clientCsms, csmIn, csmShown, openIn, ownedBy } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -71,7 +72,7 @@ export const listClientAccess = async (req: Request, res: Response) => {
       return res.json({ asked_of_me: pending, my_asks: [], recent });
     }
     const [askedOfMe, myAsks] = await Promise.all([
-      prisma.clientAccessRequest.findMany({ where: { owner_id: user.id }, select: SELECT, orderBy: ORDER, take: 50 }),
+      prisma.clientAccessRequest.findMany({ where: { owner_id: csmFilter(user.id) }, select: SELECT, orderBy: ORDER, take: 50 }),
       prisma.clientAccessRequest.findMany({ where: { requester_id: user.id }, select: SELECT, orderBy: ORDER, take: 50 }),
     ]);
     return res.json({ asked_of_me: askedOfMe, my_asks: myAsks, recent: [] });
@@ -98,7 +99,7 @@ export const askClientAccess = async (req: Request, res: Response) => {
     });
     if (!client || !client.is_active) return res.status(404).json({ message: "That client is not in the Master Library." });
     const owner = csmIn(client);
-    if (!owner?.csm_user_id || owner.csm_user_id === user.id || owner.backup_csm_user_id === user.id) {
+    if (!owner?.csm_user_id || isTheirs(owner.csm_user_id, user.id) || isTheirs(owner.backup_csm_user_id, user.id)) {
       return res.status(400).json({ message: `You can already open orders for ${client.name}.` });
     }
     const open = await prisma.clientAccessRequest.findFirst({
@@ -154,7 +155,7 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
     });
     if (!row) return res.status(404).json({ message: "That ask was not found." });
     if (row.requester_id === user.id) return res.status(403).json({message:"Another reviewer must decide your request."});
-    if (row.owner_id !== user.id && !isAdmin(user)) {
+    if (!isTheirs(row.owner_id, user.id) && !isAdmin(user)) {
       return res.status(403).json({ message: "Only the client's CSM or an admin can answer this ask." });
     }
     if (!approve && !parsed.data.note) return res.status(400).json({ message: "Say why, so they know what to do instead." });

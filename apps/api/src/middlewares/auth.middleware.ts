@@ -1,3 +1,4 @@
+import { coveredBy, withCover } from "../utils/csm-cover";
 import { hideMinimumRateIn } from "../utils/minimum-rate";
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
@@ -76,7 +77,9 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     // Everything after this point reads and changes this branch only.
     const pick = await pickedBranch(req);
     if (req.method === "GET" && req.user.branch_id === null && role !== "CLIENT") tagBranchesIn(res);
-    const go = () => inBranch(req.user!.branch_id ?? pick, next, pick !== null);
+    // A CSM also works on the clients and orders of whoever they cover today.
+    const covered = role === "CSM" ? await coveredBy(dbUser.id) : [];
+    const go = () => withCover(dbUser.id, covered, () => inBranch(req.user!.branch_id ?? pick, next, pick !== null));
     if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, go);
     if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
       return res.status(403).json({ message: "This page is not part of the client dashboard." });

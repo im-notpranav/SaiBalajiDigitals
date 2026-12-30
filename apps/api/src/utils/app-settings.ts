@@ -57,6 +57,18 @@ export const SETTINGS = {
     default: "https://docs.google.com/spreadsheets/d/11QfGW_viCceR_baPTm-wdy_CS1qGVJ63qkpDDFOEHV4/edit?usp=sharing",
     valid: isGoogleSheetUrl,
   },
+  /**
+   * The CSMs' incentive on what they bill above their target (owner, 2026-12-30). Each part of the
+   * excess earns its own slab's percent; the last slab has no end.
+   */
+  csm_incentive_slabs: {
+    default: [{ upto: null, percent: 1.5 }] as { upto: number | null; percent: number }[],
+    valid: (v: unknown) =>
+      Array.isArray(v) && v.length >= 1 && v.length <= 10 &&
+      v.every((s, i) =>
+        !!s && typeof s === "object" && typeof s.percent === "number" && s.percent >= 0 && s.percent <= 100 &&
+        (i === v.length - 1 ? s.upto === null : typeof s.upto === "number" && s.upto > (i ? v[i - 1].upto : 0) && s.upto <= 9_999_999_999)),
+  },
   /** Days an order may spend in each stage before the Delay report flags it. */
   delay_limits: {
     default: { production: 3, installation: 3, invoice: 5, payment: 45 } as { production: number; installation: number; invoice: number; payment: number },

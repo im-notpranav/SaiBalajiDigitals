@@ -134,9 +134,9 @@ function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRa
   const missing = [...new Set(lines.filter((l) => !l.cost).map((l) => l.media))];
   // What was written off may hold tax, which was never income.
   const m = billingFigures(o);
-  const written = Math.min(m.value + m.tax, Number(o.write_off_amount ?? 0));
+  const written = Math.min(m.value + m.tax - m.credited, Number(o.write_off_amount ?? 0));
   const write_off = m.value > 0 ? round2((written * m.value) / (m.value + m.tax)) : 0;
-  const income = round2(m.value - write_off);
+  const income = round2(m.value - m.credited - write_off);
   const production = add(lines, (l) => l.cost?.cost ?? 0);
   const paid = add(payments.filter((p) => p.paid), (p) => p.amount);
   const expected = add(payments.filter((p) => !p.paid), (p) => p.amount);

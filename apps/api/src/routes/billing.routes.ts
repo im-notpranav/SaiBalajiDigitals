@@ -4,6 +4,7 @@ import { approveCloseRequest, getBills, getOverdueBills, getToBill, listCloseReq
 import { BILL_FILE_MAX, cancelBillRequest, getBillFile, listBillRequests, listPaymentOrders, makeRequestedBill, remindCsms, requestBill, uploadBillFile } from "../controllers/accounts.controller";
 import { addPaper, getPaper, listOrderPapers, removePaper } from "../controllers/bill-papers.controller";
 import { approveClaim, cancelClaim, createClaim, editClaim, getClaimPhoto, listClaims, listOrderClaims, rejectClaim } from "../controllers/payment-claims.controller";
+import { approveCreditNote, askCreditNote, cancelCreditNote, issueCreditNote, listCreditNotes, orderCreditNotes, rejectCreditNote, setBillPapers } from "../controllers/credit-notes.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 import { PAPER_MAX, PAPER_MAX_LABEL } from "../utils/bill-files";
@@ -42,6 +43,15 @@ router.put("/claims/:id", authorize("CSM"), editClaim);
 router.post("/claims/:id/cancel", authorize("CSM"), cancelClaim);
 router.post("/claims/:id/approve", authorize("ACCOUNTS", "ADMIN"), approveClaim);
 router.post("/claims/:id/reject", authorize("ACCOUNTS", "ADMIN"), rejectClaim);
+// Credit notes, and the papers that come back on a bill (2026-12-30): the CSM asks, the Admin approves, Accounts issues.
+router.get("/credit-notes", authorize("ACCOUNTS", "ADMIN", "CSM"), listCreditNotes);
+router.get("/orders/:id/credit-notes", authorize("ACCOUNTS", "ADMIN", "CSM"), orderCreditNotes);
+router.post("/credit-notes", authorize("CSM", "ADMIN"), askCreditNote);
+router.post("/credit-notes/:id/approve", authorize("ADMIN"), approveCreditNote);
+router.post("/credit-notes/:id/reject", authorize("ADMIN", "ACCOUNTS"), rejectCreditNote);
+router.post("/credit-notes/:id/issue", authorize("ACCOUNTS"), issueCreditNote);
+router.post("/credit-notes/:id/cancel", authorize("CSM", "ADMIN"), cancelCreditNote);
+router.put("/bill-papers", authorize("ACCOUNTS", "ADMIN"), setBillPapers);
 router.get("/close-requests", authorize("ACCOUNTS", "ADMIN"), listCloseRequests);
 router.post("/close-requests/:id/approve", authorize("ADMIN"), approveCloseRequest);
 router.post("/close-requests/:id/reject", authorize("ADMIN"), rejectCloseRequest);

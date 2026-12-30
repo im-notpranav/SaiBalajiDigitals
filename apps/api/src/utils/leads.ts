@@ -2,6 +2,7 @@
  * Lead rules (owner, 2026-12-27): numbering, who sees which lead, how it moves from new to
  * converted or lost, and how long each stage took against the limits in Settings.
  */
+import { csmFilter, isTheirs } from "./csm-cover";
 import type { Lead, LeadStatus, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { SETTINGS } from "./app-settings";
@@ -41,7 +42,7 @@ export async function nextLeadNo(tx: Prisma.TransactionClient): Promise<string> 
 export function leadScope(u: Viewer): Prisma.LeadWhereInput {
   if (u.role === "ADMIN") return {};
   if (u.role === "TELECALLER") return { created_by: u.id };
-  if (u.role === "CSM") return { csm_user_id: u.id };
+  if (u.role === "CSM") return { csm_user_id: csmFilter(u.id) };
   return { id: -1 };
 }
 
@@ -67,7 +68,7 @@ export class LeadRefused extends Error {
 /** The lead when this person works it (its CSM or an Admin) and it is still open. Locks it. */
 export async function workableLead(tx: Prisma.TransactionClient, id: number, u: Viewer): Promise<Lead> {
   const lead = await lockLead(tx, id);
-  if (!lead || !(u.role === "ADMIN" || (u.role === "CSM" && lead.csm_user_id === u.id))) throw new LeadRefused(404, "Lead not found.");
+  if (!lead || !(u.role === "ADMIN" || (u.role === "CSM" && isTheirs(lead.csm_user_id, u.id)))) throw new LeadRefused(404, "Lead not found.");
   if (lead.status === "LOST") throw new LeadRefused(409, `Lead ${lead.lead_no} is closed as lost. It must be reopened first.`);
   if (lead.status === "CONVERTED") throw new LeadRefused(409, `Lead ${lead.lead_no} is already converted${lead.order_no ? ` to order ${lead.order_no}` : ""}.`);
   return lead;

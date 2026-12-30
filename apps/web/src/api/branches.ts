@@ -10,6 +10,10 @@ export interface Branch {
   code: string;
   address: string | null;
   phone: string | null;
+  /** Where the office is; a CSM's login farther away than this is marked. */
+  office_lat: number | null;
+  office_lng: number | null;
+  office_radius_m: number;
   is_active: boolean;
   is_default: boolean;
   /** People, machines and vehicles in use there. */
@@ -35,7 +39,7 @@ export function useOpenBranches(): Branch[] {
 /** Opens a branch, or closes one with no staff and no open orders. The super admin's alone. */
 export const setBranchOpen = (id: number, open: boolean) => apiFetch<{ branch: Branch }>(`/branches/${id}/${open ? "open" : "close"}`, { method: "POST" });
 
-export const saveBranch = (id: number, data: { name: string; address: string; phone: string }) =>
+export const saveBranch = (id: number, data: Partial<Pick<Branch, "name" | "address" | "phone" | "office_lat" | "office_lng" | "office_radius_m">>) =>
   apiFetch<{ branch: Branch }>(`/branches/${id}`, { method: "PATCH", data });
 
 /** People in these roles work in a branch; everyone else is head office. The API's copy is in utils/branches.ts. */

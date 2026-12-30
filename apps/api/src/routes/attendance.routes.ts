@@ -5,17 +5,17 @@ import { recceAddress } from "../controllers/recce.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
-/** Login and logout of field staff (2026-12-22). The Operations Head reads; auth.middleware refuses its changes. */
+/** Login and logout of field staff (2026-12-22) and of CSMs (2026-12-30). The Operations Head reads; auth.middleware refuses its changes. */
 const router = Router();
 const OFFICE = ["COST_CONTROL_MANAGER", "OPERATION_MANAGER", "ADMIN", "OPERATIONS_HEAD"] as const;
 const photo = rawUpload(5 * 1024 * 1024, "5 MB");
 
 router.use(authenticate);
 
-router.get("/mine", authorize(...FIELD_STAFF), myAttendance);
-router.get("/address", authorize(...FIELD_STAFF), recceAddress);
-router.post("/in", authorize(...FIELD_STAFF), photo, logIn);
-router.post("/out", authorize(...FIELD_STAFF), photo, logOut);
+router.get("/mine", authorize(...FIELD_STAFF, "CSM"), myAttendance);
+router.get("/address", authorize(...FIELD_STAFF, "CSM"), recceAddress);
+router.post("/in", authorize(...FIELD_STAFF, "CSM"), photo, logIn);
+router.post("/out", authorize(...FIELD_STAFF, "CSM"), photo, logOut);
 router.post("/overtime/in", authorize(...FIELD_STAFF), photo, overtimeIn);
 router.post("/overtime/out", authorize(...FIELD_STAFF), photo, overtimeOut);
 // Starts location on duty in the Android app (2026-12-24).
@@ -27,7 +27,7 @@ router.get("/days", authorize(...OFFICE), personDays);
 router.get("/daily", authorize(...OFFICE), dailyAttendance);
 router.get("/daily/excel", authorize(...OFFICE), dailyAttendanceExcel);
 router.get("/daily/report/excel", authorize(...OFFICE), dayReportExcel);
-router.get("/:id/photo/:kind", authorize(...FIELD_STAFF, ...OFFICE), attendancePhoto);
+router.get("/:id/photo/:kind", authorize(...FIELD_STAFF, "CSM", ...OFFICE), attendancePhoto);
 router.post("/:id/review", authorize("COST_CONTROL_MANAGER", "OPERATION_MANAGER", "ADMIN"), reviewAttendance);
 
 export default router;

@@ -1,3 +1,4 @@
+import { isTheirs } from "../utils/csm-cover";
 import { clientCsms, delegated, mayConvertFor } from "../utils/client-owner";
 /**
  * Quotations / estimations (owner, 2026-12-14). A CSM quotes the clients they own or back up;
@@ -105,7 +106,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
     updated_at: q.updated_at,
     items,
     can_edit: viewer.role !== "OPERATIONS_HEAD" && EDITABLE.has(q.status),
-    can_convert: viewer.role === "ADMIN" || (viewer.role !== "OPERATIONS_HEAD" && (q.client ? mayConvertFor(q.client, viewer.id) : q.lead?.csm_user_id === viewer.id)),
+    can_convert: viewer.role === "ADMIN" || (viewer.role !== "OPERATIONS_HEAD" && (q.client ? mayConvertFor(q.client, viewer.id) : isTheirs(q.lead?.csm_user_id, viewer.id))),
   };
 }
 

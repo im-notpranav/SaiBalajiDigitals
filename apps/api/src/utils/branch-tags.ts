@@ -83,33 +83,38 @@ export async function withBranchRows(rows: Record<string, unknown>[]): Promise<R
   return rows.map((r) => Object.fromEntries(Object.entries(r).flatMap(([k, v]) => (k === head ? [[k, v], ["Branch", tags.get(String(v))?.name ?? ""]] : [[k, v]]))));
 }
 
-/** The same for a report in the owner's own format. Only its file: the page has its own tag. */
-export async function withBranchBook(book: Book): Promise<Book> {
+/**
+ * The same for a report in the owner's own format. Only its file: the page has its own tag. The Order
+ * Register has it as the last column (owner, 2026-12-30), where his own macros and filters expect no new one.
+ */
+export async function withBranchBook(book: Book, last = false): Promise<Book> {
   const tags = await branchesOfOrders(book.detailed.rows.map((r) => String(r.order_no ?? "")));
   if (!tags.size) return book;
+  const column = { key: "branch", head: "Branch", kind: "text" as const, w: 14 };
   const put = (v: View): View => ({
     ...v,
-    cols: v.cols.flatMap((c) => (c.key === "order_no" ? [c, { key: "branch", head: "Branch", kind: "text" as const, w: 14 }] : [c])),
+    cols: last ? [...v.cols, column] : v.cols.flatMap((c) => (c.key === "order_no" ? [c, column] : [c])),
     rows: v.rows.map((r) => ({ ...r, branch: tags.get(String(r.order_no))?.name ?? "" })),
   });
   return { ...book, simple: put(book.simple), detailed: put(book.detailed) };
 }
 
 /** The same for the registers' sheets. */
-export async function withBranchSheets(sheets: Sheet[]): Promise<Sheet[]> {
+export async function withBranchSheets(sheets: Sheet[], last = false): Promise<Sheet[]> {
   const columns = sheets.map((s) => s.head.indexOf("Order No"));
   const tags = await branchesOfOrders(sheets.flatMap((s, i) => (columns[i]! < 0 ? [] : s.rows.map((r) => String(r[columns[i]!])))));
   if (!tags.size) return sheets;
   return sheets.map((s, i) => {
-    const at = columns[i]! + 1;
-    if (!at) return s;
+    const order = columns[i]! + 1;
+    if (!order) return s;
+    const at = last ? s.head.length : order;
     const put = <T>(xs: T[], x: T) => [...xs.slice(0, at), x, ...xs.slice(at)];
     return {
       ...s,
       head: put(s.head, "Branch"),
       widths: put(s.widths, 14),
       left: s.left.map((n) => (n >= at ? n + 1 : n)),
-      rows: s.rows.map((r) => put(r, tags.get(String(r[at - 1]))?.name ?? "")),
+      rows: s.rows.map((r) => put(r, tags.get(String(r[order - 1]))?.name ?? "")),
       ...(s.total ? { total: put(s.total, "") } : {}),
     };
   });

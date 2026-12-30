@@ -517,9 +517,14 @@ export const branchSchema = z
     name: z.string().trim().min(2, "Enter the branch name").max(60),
     address: z.string().trim().max(300).transform((v) => v || null).nullable(),
     phone: z.string().trim().max(40).transform((v) => v || null).nullable(),
+    /** Where the office is: a CSM's login farther away than the radius is marked. */
+    office_lat: z.number().min(-90).max(90).nullable(),
+    office_lng: z.number().min(-180).max(180).nullable(),
+    office_radius_m: z.number().int().min(50, "The distance is at least 50 metres.").max(5000, "The distance is at most 5,000 metres."),
   })
   .partial()
-  .strict();
+  .strict()
+  .refine((b) => (b.office_lat === undefined) === (b.office_lng === undefined) && (b.office_lat == null) === (b.office_lng == null), "Give both parts of the office location.");
 
 export const createUserSchema = z
   .object({

@@ -40,11 +40,11 @@ describe("login and logout", () => {
     expect(mine.body.entries.map((e: any) => e.id)).toContain(inn.body.entry.id);
   });
 
-  it("needs a real photo and a place, and is for field staff", async () => {
+  it("needs a real photo and a place, and is for field staff and CSMs", async () => {
     expect((await send(driver, "in", JPEG, null)).status).toBe(400);
     expect((await send(driver, "in", JPEG, '{"lat":200,"lng":1}')).status).toBe(400);
     expect((await send(driver, "in", Buffer.from("not a photo at all"))).status).toBe(415);
-    expect((await send(csm, "in")).status).toBe(403);
+    expect((await send(ccm, "in")).status).toBe(403);
     expect(await prisma.attendance.count({ where: { user_id: driver.id } })).toBe(0);
   });
 
@@ -85,7 +85,7 @@ describe("review by Cost Control", () => {
     const url = `/api/attendance/${e.id}/photo/in`;
     for (const u of [paster, ccm, admin]) expect((await as(u).get(url)).status).toBe(200);
     expect((await as(driver).get(url)).status).toBe(404);
-    expect((await as(csm).get(url)).status).toBe(403);
+    expect((await as(csm).get(url)).status).toBe(404); // A CSM opens only their own.
     expect((await as(csm).get("/api/attendance")).status).toBe(403);
     expect((await as(driver).get("/api/attendance")).status).toBe(403);
   });

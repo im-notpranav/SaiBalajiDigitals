@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// What these helpers import reads the settings when it loads.
+vi.hoisted(() => { process.env.JWT_SECRET ??= "unit-tests-only"; process.env.DATABASE_URL ??= "postgresql://unit@127.0.0.1:1/none"; });
 import { canRemoveFile } from "../../src/utils/payment-files";
 import { deriveYY } from "../../src/utils/order-sequence";
 import { gridLabel, overtimeSpan, teamLimitErrors, formatMinutes, STATUS_TRANSITIONS } from "../../src/utils/work-allocation";

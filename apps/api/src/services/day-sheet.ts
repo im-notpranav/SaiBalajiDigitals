@@ -1,3 +1,4 @@
+import { coveredBy } from "../utils/csm-cover";
 import { sizeText } from "../utils/line-money";
 /**
  * The work a day sheet lists by itself (owner, 2026-12-25): what was given to the person that day,
@@ -75,11 +76,13 @@ const orderInclude = {
   invoices: true,
 } as const;
 
-/** A CSM's own orders, from the day each was created until it is closed. */
+/** A CSM's own orders, from the day each was created until it is closed, and on a leave's day those of the CSM they cover. */
 async function csmRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
+  const covered = await coveredBy(userId, w.day);
+  const awayName = new Map(covered.map((c) => [c.id, c.name]));
   const orders = await prisma.order.findMany({
     where: {
-      created_by: userId,
+      created_by: { in: [userId, ...awayName.keys()] },
       merged_into_id: null,
       created_at: { lt: w.end },
       OR: [{ created_at: { gte: w.start } }, { status: { notIn: CLOSED_STATUSES } }, { closed_at: { gte: w.start } }, { updated_at: { gte: w.start } }],
@@ -97,7 +100,7 @@ async function csmRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
       order_no: o.order_no,
       client_name: o.client_name,
       area: areasOf(o.stores.map((s) => s.location)),
-      work: o.work_details,
+      work: [awayName.has(o.created_by ?? 0) ? `For ${awayName.get(o.created_by!)}, on leave` : null, o.work_details].filter(Boolean).join(". ") || null,
       status: currentStage(o)?.stage ?? "Completed",
       done_at: (CLOSED_STATUSES as string[]).includes(o.status) ? (o.closed_at ?? o.updated_at) : null,
     }))
@@ -403,13 +406,18 @@ export const REMINDER_TITLE = "Day sheet reminder";
 export async function sendDaySheetReminders(now = new Date()): Promise<number> {
   const due = await prisma.daySheetEntry.findMany({
     where: { remind_at: { lte: now }, reminded_at: null, completed_at: null, user: { is_active: true, deleted_at: null } },
-    select: { id: true, user_id: true, note: true, client_name: true, day: true },
+    select: { id: true, user_id: true, note: true, client_name: true, day: true, remind_at: true, remind_again_at: true },
     take: 200,
   });
   let sent = 0;
   for (const e of due) {
     // Claimed first, so two servers or a slow run never remind twice.
-    const claim = await prisma.daySheetEntry.updateMany({ where: { id: e.id, reminded_at: null, completed_at: null }, data: { reminded_at: now } });
+    // One with a second time, as a leave's call has, waits for that next.
+    const again = e.remind_again_at && e.remind_again_at > now ? e.remind_again_at : null;
+    const claim = await prisma.daySheetEntry.updateMany({
+      where: { id: e.id, reminded_at: null, completed_at: null, remind_at: e.remind_at },
+      data: { ...(again ? { remind_at: again } : { reminded_at: now }), remind_again_at: null },
+    });
     if (!claim.count) continue;
     await prisma.notification.create({
       data: {

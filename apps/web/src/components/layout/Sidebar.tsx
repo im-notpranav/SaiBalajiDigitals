@@ -70,6 +70,8 @@ import {
   Wrench,
   ListTodo,
   SlidersHorizontal,
+  Target,
+  FileMinus2,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
 import { fetchChangeQueueCount } from "@/api/changeRequests";
@@ -141,6 +143,7 @@ const PRODUCTION_MODULE = inGroup("Production", [
 
 const MONEY_MODULE = inGroup("Money", [
   { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
+  { to: "/admin/targets", label: "CSM Targets", icon: Target },
   { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
   { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
   { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
@@ -173,6 +176,7 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
     { to: "/admin/attendance", label: "Attendance", icon: UserCheck },
+    { to: "/admin/csm-attendance", label: "CSM Attendance", icon: UserCheck },
     { to: "/admin/live-map", label: "Live Map", icon: Navigation },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
     { to: "/admin/fuel", label: "Fuel Refill", icon: Fuel },
@@ -261,6 +265,9 @@ const NAV: Record<UserRole, NavItem[]> = {
     // One order on another CSM's client, with their approval (2026-12-20).
     { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
     { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
+    { to: "/employee/targets", label: "My Target", icon: Target },
+    { to: "/employee/attendance", label: "My Attendance", icon: UserCheck },
+    { to: "/employee/leave", label: "Leave", icon: CalendarOff },
     { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
     { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
     // The people on their own jobs only.
@@ -295,6 +302,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/accountant/billing", label: "Pending Invoicing", icon: Receipt },
     { to: "/accountant/bills", label: "Receivables", icon: Wallet },
     { to: "/accountant/payments", label: "Payment Update", icon: IndianRupee },
+    { to: "/accountant/credit-notes", label: "Credit Notes", icon: FileMinus2 },
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
     { to: "/accountant/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
@@ -322,6 +330,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
     { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
+    { to: "/cost-control/csm-attendance", label: "CSM Attendance", icon: UserCheck },
     { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
     { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },

@@ -5,6 +5,7 @@
  * part can still be changed), and submits. After submit nothing changes: the server makes the
  * PDF and PPT and then deletes the photos, so there is nothing left to edit them from.
  */
+import { csmFilter } from "./csm-cover";
 import { backedBy, openIn, ownedBy } from "./client-owner";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -43,7 +44,7 @@ export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
       status: { not: "DRAFT" },
       OR: [
         { client_id: null, lead_id: null },
-        { lead: { csm_user_id: a.id } },
+        { lead: { csm_user_id: csmFilter(a.id) } },
         { client: openIn() },
         { client: ownedBy(a.id) },
         { client: backedBy(a.id) },

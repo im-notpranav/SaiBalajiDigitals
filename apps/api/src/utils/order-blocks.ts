@@ -1,4 +1,5 @@
 import { acrossBranches, currentBranch } from "./branch-scope";
+import { notPaid } from "./bill-unpaid";
 import { prisma } from "./prisma";
 
 /**
@@ -120,7 +121,7 @@ async function readBlocks(clientName: string, reader: number | null): Promise<Bl
     const unpaid = await prisma.invoice.findMany({
       where: {
         billing_date: { lt: cutoff },
-        payment_received_at: null,
+        ...notPaid(),
         order: { client_name: { equals: clientName, mode: "insensitive" }, status: { not: "Completed" } },
       },
       select: { invoice_no: true, billing_date: true, order: { select: { id: true, order_no: true, branch_id: true, branch: { select: { name: true } } } } },
@@ -255,7 +256,7 @@ async function readHeld(now: number): Promise<Set<number>> {
     prisma.$queryRaw<{ k: string; d: Date }[]>`
       SELECT lower(o."client_name") AS k, min(i."billing_date") AS d
       FROM "Invoice" i JOIN "Order" o ON o."id" = i."order_id"
-      WHERE i."billing_date" IS NOT NULL AND i."payment_received_at" IS NULL AND o."status" <> 'Completed'
+      WHERE i."billing_date" IS NOT NULL AND i."payment_received_at" IS NULL AND (i."credit_amount" < i."bill_amount" OR i."credit_tax" < i."tax_amount") AND o."status" <> 'Completed'
       GROUP BY 1`,
   ]);
   const oldestOpen = new Map<string, number>();

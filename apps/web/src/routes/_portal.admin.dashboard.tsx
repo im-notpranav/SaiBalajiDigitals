@@ -35,6 +35,7 @@ import { inr } from "@/lib/format";
 import { useAuth } from "@/lib/auth-store";
 import { PaymentOverviewCard } from "@/components/payments/PaymentDashboard";
 import { AllocationOverviewCard } from "@/components/allocation/AllocationOverview";
+import { TopClientsPanel } from "@/components/csm/TopClients";
 import { AdminWaitingStrip } from "@/components/dashboard/AdminWaiting";
 import {
   AgingLegend,
@@ -352,6 +353,8 @@ function AdminDashboardBody() {
               </div>
             </section>
           )}
+
+          <div className="mt-8"><TopClientsPanel /></div>
 
           <section className="surface-panel mt-8 p-4" aria-labelledby="trend-heading">
             <SectionHeading

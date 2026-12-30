@@ -16,6 +16,7 @@ import { fetchPaymentSettings, updatePaymentSettings } from "@/api/payments";
 import { useAuth } from "@/lib/auth-store";
 import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
+import { IncentiveSlabsCard } from "@/components/settings/IncentiveSlabsCard";
 import { TrackingCard } from "@/components/settings/TrackingCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
@@ -171,6 +172,7 @@ function SettingsPage() {
         <Spot id="payment-review"><PaymentThresholdCard /></Spot>
         <Spot id="delay-limits"><DelayLimitsCard /></Spot>
         {user?.role === "ADMIN" && <Spot id="tracking"><TrackingCard /></Spot>}
+        {user?.role === "ADMIN" && <Spot id="incentive-slabs"><IncentiveSlabsCard /></Spot>}
         <Spot id="sheet-link"><SheetLinkCard /></Spot>
         {user?.role === "ADMIN" && <Spot id="recce-email"><RecceCopyEmailCard /></Spot>}
         {user?.role === "ADMIN" && <Spot id="recce-contacts"><RecceContactsCard /></Spot>}

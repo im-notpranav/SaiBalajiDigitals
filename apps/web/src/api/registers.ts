@@ -2,14 +2,14 @@ import { apiDownload, apiFetch } from "./client";
 import type { DayStatus } from "./attendance";
 
 /** The registers under Reports (owner, 2026-12-28). Profit & Loss and the costs answer the Super Admin only. */
-export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "attendance" | "profit";
+export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit";
 
 export interface RegisterQuery {
   from?: string;
   to?: string;
   csm?: number;
   client?: string;
-  /** YYYY-MM, for the Attendance Register. */
+  /** YYYY-MM, for the Attendance Register and the CSM Monthly Review. */
   month?: string;
   /** The owner's own formats (2026-12-30): one row an order, or every line and column. */
   view?: "simple" | "detailed";
@@ -196,15 +196,16 @@ export type BookRow = Record<string, BookValue>;
 export interface BookCol {
   key: string;
   head: string;
-  kind: "text" | "day" | "num" | "money" | "age";
+  /** A "pct" comes as Excel keeps it: 0.5 is 50%. */
+  kind: "text" | "day" | "num" | "money" | "age" | "pct";
   sum?: boolean;
 }
 /** A report in the owner's Excel format. The Excel file is made from the same rows. */
 export interface Book {
   period: string;
   view: { cols: BookCol[]; rows: BookRow[]; stack: { keys: string[]; w: number }[]; bands: number[]; empty: string };
-  figures: { label: string; value: number; kind: "money" | "num" | "age"; note?: string }[];
-  groups: { title: string; head: string; key: string | null; sums: string[]; rows: { name: string; lines: number; sums: number[] }[] }[];
+  figures: { label: string; value: number; kind: "money" | "num" | "age" | "pct"; note?: string }[];
+  groups: { title: string; head: string; key: string | null; sums: string[]; /** Columns that no view has, and what `lines` counts there. */ cols?: BookCol[]; each?: string; rows: { name: string; lines: number; sums: number[] }[] }[];
   /** Outstanding only. */
   clients?: { name: string; short: string; person: string; phone: string; email: string }[];
   /** Expenses only. */

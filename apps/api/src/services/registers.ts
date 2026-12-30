@@ -245,7 +245,7 @@ export async function orderLines(id: number) {
         state: i.is_transport ? "Not printed" : !isPrintable(i) ? (i.redo_state === "PENDING" ? "Waiting for approval" : "Wasted") : lineFitted(i, s) ? "Installed" : i.production_completed ? "Printed" : i.started_at ? "Printing" : "Waiting",
       };
     }),
-    bills: o.invoices.map((b) => ({ id: b.id, no: b.invoice_no, date: b.billing_date ? istDay(b.billing_date) : null, amount: Number(b.bill_amount), tax: Number(b.tax_amount), received: Number(b.amount_received ?? 0) })),
+    bills: o.invoices.map((b) => ({ id: b.id, no: b.invoice_no, date: b.billing_date ? istDay(b.billing_date) : null, amount: Number(b.bill_amount), tax: Number(b.tax_amount), credit: add([b], (x) => Number(x.credit_amount) + Number(x.credit_tax)), received: Number(b.amount_received ?? 0) })),
   };
 }
 

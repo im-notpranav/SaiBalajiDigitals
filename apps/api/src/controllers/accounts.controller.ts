@@ -1,3 +1,4 @@
+import { csmFilter, isTheirs } from "../utils/csm-cover";
 import { randomUUID } from "node:crypto";
 import { Request, Response } from "express";
 import type { BillRequestStatus, Prisma } from "@prisma/client";
@@ -5,7 +6,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere, type Fy } from "../utils/fy";
 import { FinanceConflict, lockFinance } from "../utils/finance-guard";
-import { authorisedRoom, billingFigures, billTotal, EPSILON, installedValue } from "../utils/order-billing";
+import { authorisedRoom, billingFigures, billPayable, billTotal, CREDIT_FIELDS, EPSILON, installedValue } from "../utils/order-billing";
 import { orderMoney } from "../utils/order-payments";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { businessDaysBetween } from "../utils/order-stage";
@@ -66,7 +67,7 @@ const MONEY_SELECT = {
   billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] as BillRequestStatus[] } }, select: { id: true }, take: 1 },
   items: { select: { id: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
   adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true, order_store_id: true } },
-  invoices: { select: { bill_amount: true, tax_amount: true, amount_received: true } },
+  invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true } },
   payments: { select: { amount: true, paid_on: true } },
   stores: { select: { id: true, store_name: true, installed_at: true } },
 } satisfies Prisma.OrderSelect;
@@ -149,7 +150,8 @@ async function paymentPicture(orderId: number) {
     figures: { ...billingFigures(o), installed_value: installedValue(o) },
     bills: o.invoices.map((i) => ({
       id: i.id, invoice_no: i.invoice_no, bill_amount: Number(i.bill_amount), tax_amount: Number(i.tax_amount), total: billTotal(i), billing_date: i.billing_date, is_cash: i.is_cash && !isNoBill(i), no_bill: isNoBill(i),
-      received: Number(i.amount_received ?? 0), due: round2(Math.max(0, billTotal(i) - Number(i.amount_received ?? 0))),
+      received: Number(i.amount_received ?? 0), due: round2(Math.max(0, billPayable(i) - Number(i.amount_received ?? 0))),
+      credited: round2(Number(i.credit_amount) + Number(i.credit_tax)),
     })),
     payments: o.payments.map((p) => ({
       id: p.id, amount: Number(p.amount), paid_on: p.paid_on, method: p.method, reference: p.reference, note: p.note,
@@ -203,17 +205,17 @@ export interface Payment {
 }
 
 /** Why this much cannot be received on the order now, or null. One rule for Accounts and for a CSM's claim. */
-export function paymentProblem(order: Omit<Parameters<typeof billingFigures>[0], "invoices"> & { status: string; invoices: { id: number; invoice_no: string; bill_amount: unknown; tax_amount: unknown; amount_received: unknown }[] }, p: Pick<Payment, "amount" | "invoice_id">): string | null {
+export function paymentProblem(order: Omit<Parameters<typeof billingFigures>[0], "invoices"> & { status: string; invoices: { id: number; invoice_no: string; bill_amount: unknown; tax_amount: unknown; credit_amount: unknown; credit_tax: unknown; rebill_amount: unknown; amount_received: unknown }[] }, p: Pick<Payment, "amount" | "invoice_id">): string | null {
   if (order.status === "Completed") return "This order is closed. No payment can be added to it.";
   const f = billingFigures(order);
   if (p.amount > f.short + EPSILON)
     return f.short < EPSILON
-      ? `The order's ${inr(round2(f.value + f.tax))} is already received in full.`
-      : `Only ${inr(f.short)} of the order's ${inr(round2(f.value + f.tax))} is still to be received${f.tax ? ", tax included" : ""}.`;
+      ? `The order's ${inr(round2(f.value + f.tax - f.credited))} is already received in full.`
+      : `Only ${inr(f.short)} of the order's ${inr(round2(f.value + f.tax - f.credited))} is still to be received${f.tax ? ", tax included" : ""}.`;
   if (!p.invoice_id) return null;
   const bill = order.invoices.find((i) => i.id === p.invoice_id);
   if (!bill) return "That bill is not on this order.";
-  const due = round2(billTotal(bill) - Number(bill.amount_received ?? 0));
+  const due = round2(billPayable(bill) - Number(bill.amount_received ?? 0));
   if (p.amount <= due + EPSILON) return null;
   return due < EPSILON ? `Bill ${bill.invoice_no} is already paid in full.` : `Only ${inr(due)} is left to pay on bill ${bill.invoice_no}.`;
 }
@@ -293,7 +295,7 @@ export const moveOrderPayment = async (req: Request, res: Response) => {
       if (!from || !to || from.id === to.id) throw new HttpError(400, "Pick two different bills of this order.");
       if (m.amount > Number(from.amount_received ?? 0) + EPSILON)
         throw new HttpError(400, `Bill ${from.invoice_no} has only ${inr(Number(from.amount_received ?? 0))} on it.`);
-      const room = round2(billTotal(to) - Number(to.amount_received ?? 0));
+      const room = round2(billPayable(to) - Number(to.amount_received ?? 0));
       if (m.amount > room + EPSILON) throw new HttpError(400, `Bill ${to.invoice_no} has only ${inr(Math.max(0, room))} left to pay.`);
       await setActor(tx, user.id);
       await setReceived(tx, from.id, Number(from.amount_received) - m.amount, user.id);
@@ -370,7 +372,7 @@ const requestInclude = {
       items: true,
       adjustments: { where: { status: "Approved" as const } },
       stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
-      invoices: { select: { id: true, bill_amount: true, tax_amount: true, amount_received: true } },
+      invoices: { select: { id: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true } },
     },
   },
   csm: { select: { id: true, name: true } },
@@ -416,7 +418,7 @@ export const requestBill = async (req: Request, res: Response) => {
       },
     });
     if (!o) throw new HttpError(404, "Order not found.");
-    if (user.role === "CSM" && o.created_by !== user.id && !(await delegated(prisma, o.client_id, user.id, "backup_finance")))
+    if (user.role === "CSM" && !isTheirs(o.created_by, user.id) && !(await delegated(prisma, o.client_id, user.id, "backup_finance")))
       throw new HttpError(403, "Only the order's CSM can ask for its bill.");
     if (o.billRequests.length) throw new HttpError(409, "The bill is already requested. Accounts has it.");
     const blocker = billAskBlocker(o, await isNotBilled(o.client_name));
@@ -486,7 +488,7 @@ export const remindCsms = async (req: Request, res: Response) => {
 export const listBillRequests = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const mine: Prisma.BillRequestWhereInput = user.role === "CSM" ? { OR: [{ csm_id: user.id }, { order: await csmBillScope(user.id) }] } : {};
+    const mine: Prisma.BillRequestWhereInput = user.role === "CSM" ? { OR: [{ csm_id: csmFilter(user.id) }, { order: await csmBillScope(user.id) }] } : {};
     const by: Record<string, Prisma.BillRequestWhereInput> = {
       open: { status: { in: OPEN } },
       done: { status: { in: ["CONFIRMED", "CANCELLED"] } },
@@ -507,7 +509,7 @@ export const listBillRequests = async (req: Request, res: Response) => {
 export async function requestFor(id: number, user: { id: number; role: string }) {
   const r = await prisma.billRequest.findUnique({ where: { id }, include: requestInclude });
   if (!r) throw new HttpError(404, "Bill request not found.");
-  if (user.role === "CSM" && r.csm_id !== user.id && r.order.created_by !== user.id && !(await delegated(prisma, r.order.client_id, user.id, "backup_finance")))
+  if (user.role === "CSM" && !isTheirs(r.csm_id, user.id) && !isTheirs(r.order.created_by, user.id) && !(await delegated(prisma, r.order.client_id, user.id, "backup_finance")))
     throw new HttpError(404, "Bill request not found.");
   return r;
 }

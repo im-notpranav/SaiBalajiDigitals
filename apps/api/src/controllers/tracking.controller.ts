@@ -1,3 +1,4 @@
+import { CSM_STAFF } from "../utils/csm-requests";
 import { Request, Response } from "express";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -166,7 +167,7 @@ export const liveTeam = async (req: Request, res: Response) => {
     const minutes = await getSetting("track_minutes");
     const open = await prisma.attendance.findMany({
       // Cost Control sees overtime only once it is approved, and that is after the logout.
-      where: { status: "OPEN", ...(req.user!.role === "COST_CONTROL_MANAGER" && { kind: "DUTY" as const }), ...(mine && { user_id: { in: mine.map((m) => m.user_id) } }) },
+      where: { status: "OPEN", user: { NOT: CSM_STAFF }, ...(req.user!.role === "COST_CONTROL_MANAGER" && { kind: "DUTY" as const }), ...(mine && { user_id: { in: mine.map((m) => m.user_id) } }) },
       select: { id: true, kind: true, day: true, in_at: true, in_lat: true, in_lng: true, user: { select: { id: true, name: true, role: true, phone: true } }, track: { select: trackSelect } },
       orderBy: { user: { name: "asc" } },
     });

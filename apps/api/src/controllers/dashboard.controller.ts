@@ -1,3 +1,4 @@
+import { csmFilter } from "../utils/csm-cover";
 import { countedLines, PRINTABLE, WAITING_REMARK } from "../utils/redo";
 import { computeTotals } from "../utils/order-totals";
 import { Request, Response } from "express";
@@ -6,20 +7,21 @@ import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
-import { billingFigures, billTotal, authorisedRoom, systemBills } from "../utils/order-billing";
+import { billingFigures, billPayable, CREDIT_FIELDS, authorisedRoom, systemBills } from "../utils/order-billing";
 import { creditDaysOf } from "../utils/cash-bill";
 import { notBilledNames, unbilledCashOrders } from "../utils/cash-customer";
 import { collectedBetween, overdueBills, overdueInFy, todaysCollections } from "./billing.controller";
 import { accountsExtras } from "./accounts.controller";
 import { fyOrderWhere, withFy } from "../utils/fy";
 import { todayIST } from "../utils/work-allocation";
+import { CSM_LEAVE_WAITING } from "../utils/csm-requests";
 
 /** What the cycle-time figures need to know about a closed order. */
 const CLOSED_ORDER_DATES = {
   status: true,
   created_at: true,
   updated_at: true,
-  invoices: { select: { invoice_no: true, bill_amount: true, amount_received: true, payment_received_at: true } },
+  invoices: { select: { invoice_no: true, bill_amount: true, credit_amount: true, amount_received: true, payment_received_at: true } },
 } as const;
 
 /**
@@ -27,9 +29,9 @@ const CLOSED_ORDER_DATES = {
  * count when the order covers several. Derived from the stores, not from the order's own
  * legacy store_name column.
  */
-/** What an order has been billed, across every invoice raised against it. */
-const billedTotal = (order: { invoices?: { bill_amount: any }[] }): number =>
-  (order.invoices ?? []).reduce((s, i) => s + (Number(i.bill_amount) || 0), 0);
+/** What an order has been billed, across every invoice raised against it, less its credit notes. */
+const billedTotal = (order: { invoices?: { bill_amount: any; credit_amount: any }[] }): number =>
+  (order.invoices ?? []).reduce((s, i) => s + (Number(i.bill_amount) || 0) - (Number(i.credit_amount) || 0), 0);
 
 export const getDashboard = async (req: Request, res: Response) => {
   try {
@@ -39,7 +41,7 @@ export const getDashboard = async (req: Request, res: Response) => {
       baseWhere.items = { some: { assignments: { some: { user_id: user.id } } } };
     }
     if (user.role === "CSM") {
-      baseWhere.created_by = user.id;
+      baseWhere.created_by = csmFilter(user.id);
     }
     // The financial year picked in the top bar (change list 2026-12-12 B).
     if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
@@ -62,14 +64,14 @@ export const getDashboard = async (req: Request, res: Response) => {
     // column aggregate any more: an order carries many invoices.
     const closedInvoices = await prisma.invoice.findMany({
       where: { order: { ...baseWhere, status: { in: CLOSED_STATUSES } } },
-      select: { bill_amount: true, order: { select: { client_name: true } } },
+      select: { bill_amount: true, credit_amount: true, order: { select: { client_name: true } } },
     });
-    const total_revenue = closedInvoices.reduce((sum, i) => sum + (Number(i.bill_amount) || 0), 0);
+    const total_revenue = closedInvoices.reduce((sum, i) => sum + Number(i.bill_amount) - Number(i.credit_amount), 0);
 
     const byClient = new Map<string, number>();
     for (const i of closedInvoices) {
       const key = i.order.client_name;
-      byClient.set(key, (byClient.get(key) ?? 0) + (Number(i.bill_amount) || 0));
+      byClient.set(key, (byClient.get(key) ?? 0) + Number(i.bill_amount) - Number(i.credit_amount));
     }
     const revenue_by_client = [...byClient.entries()]
       .map(([name, revenue]) => ({ name, revenue }))
@@ -81,7 +83,7 @@ export const getDashboard = async (req: Request, res: Response) => {
     
     const recentOrders = await prisma.order.findMany({
       where: { ...baseWhere, status: { in: REVENUE_STATUSES }, date: { gte: sixMonthsAgo } },
-      select: { date: true, id: true, invoices: { select: { bill_amount: true } } },
+      select: { date: true, id: true, invoices: { select: { bill_amount: true, credit_amount: true } } },
     });
     
     const trendMap = new Map<string, { revenue: number; orders: number }>();
@@ -143,7 +145,7 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
     const recentOrders = await prisma.order.findMany({
       where: scoped({ status: { in: REVENUE_STATUSES }, date: { gte: sevenDaysAgo } }),
-      select: { date: true, invoices: { select: { bill_amount: true } } },
+      select: { date: true, invoices: { select: { bill_amount: true, credit_amount: true } } },
     });
     
     const trendMap = new Map<string, number>();
@@ -176,7 +178,7 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
     // invoices, and Prisma cannot group by a column on one model while summing another's.
     const closedForBoard = await prisma.order.findMany({
       where: scoped({ status: { in: CLOSED_STATUSES } }),
-      select: { creator_name: true, invoices: { select: { bill_amount: true } } },
+      select: { creator_name: true, invoices: { select: { bill_amount: true, credit_amount: true } } },
     });
     const board = new Map<string, { ordersCompleted: number; revenueGenerated: number }>();
     for (const o of closedForBoard) {
@@ -223,7 +225,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     }
 
     const baseWhere: any = {};
-    if (user.role === "CSM") baseWhere.created_by = user.id;
+    if (user.role === "CSM") baseWhere.created_by = csmFilter(user.id);
     if (Object.keys(dateFilter).length) baseWhere.date = dateFilter;
     if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
 
@@ -589,7 +591,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
       accountsExtras(now, req.fy),
       collectedBetween(monthStart, new Date(now.getTime() + 86_400_000)),
       collectedBetween(lastMonthStart, monthStart),
-      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, tax_amount: true, amount_received: true, billing_date: true, created_at: true, is_cash: true, invoice_no: true, order: { select: { client_name: true } } } }),
+      prisma.invoice.findMany({ where: { order: { status: { not: "Completed" } } }, select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, billing_date: true, created_at: true, is_cash: true, invoice_no: true, order: { select: { client_name: true } } } }),
       prisma.client.findMany({ select: { name: true, credit_days: true } }),
     ]);
 
@@ -647,7 +649,7 @@ export const getAccountantDashboard = async (req: Request, res: Response) => {
     const creditOf = new Map(credit.map((c) => [c.name.toLowerCase(), c.credit_days]));
     const ageing = { not_due: 0, d30: 0, d60: 0, over60: 0 };
     for (const i of unpaid) {
-      const due = billTotal(i) - Number(i.amount_received ?? 0);
+      const due = billPayable(i) - Number(i.amount_received ?? 0);
       if (due < 0.005) continue;
       const days = creditDaysOf(i, creditOf.get(i.order.client_name.toLowerCase()));
       const late = Math.floor((now.getTime() + IST_OFFSET_MS) / 86_400_000) - Math.floor(((i.billing_date ?? i.created_at).getTime() + IST_OFFSET_MS) / 86_400_000) - days;
@@ -710,7 +712,7 @@ export const getAdminWaiting = async (_req: Request, res: Response) => {
 /** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
 async function adminWaitingData() {
   const monthStart = istMonthStart();
-  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups, lowRates] =
+  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups, lowRates, creditNotes, csmDays, csmLeaves] =
     await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
@@ -722,7 +724,7 @@ async function adminWaitingData() {
     prisma.lumpSumRequest.count({ where: { status: "Requested" } }),
     prisma.paymentRequest.count({ where: { status: "ADMIN_REVIEW" } }),
     prisma.closeRequest.count({ where: { status: "Requested" } }),
-    prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true, tax_amount: true } }),
+    prisma.invoice.aggregate({ where: { billing_date: { gte: monthStart } }, _sum: { bill_amount: true, tax_amount: true, credit_amount: true, credit_tax: true } }),
     collectedBetween(monthStart, new Date(Date.now() + 86_400_000)),
     overdueBills(),
     prisma.masterNameRequest.count({ where: { status: "PENDING", waits_for_id: null } }),
@@ -738,6 +740,9 @@ async function adminWaitingData() {
     prisma.chatRoom.count({ where: { kind: "GROUP", status: "PENDING" } }),
     // One per order (2026-12-28), not one per line.
     prisma.orderItem.groupBy({ by: ["order_id"], where: { low_rate_state: "PENDING" } }),
+    prisma.creditNote.count({ where: { status: "REQUESTED" } }),
+    prisma.csmDayRequest.count({ where: { status: "PENDING" } }),
+    prisma.csmLeave.count({ where: CSM_LEAVE_WAITING }),
   ]);
   const rateCards = rateCardClients.length;
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -749,6 +754,8 @@ async function adminWaitingData() {
       { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
       { key: "client_access", label: "Client access asks", count: clientAsks, to: "/admin/approvals?tab=client_access" },
       { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
+      { key: "credit_notes", label: "Credit notes", count: creditNotes, to: "/admin/approvals?tab=credit_notes" },
+      { key: "csm_requests", label: "CSM leave, visits and no-uniform days", count: csmDays + csmLeaves, to: "/admin/approvals?tab=other" },
       { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
       { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
       { key: "names", label: "New names", count: names, to: "/admin/master-library?tab=requests" },
@@ -756,7 +763,7 @@ async function adminWaitingData() {
       { key: "chat_groups", label: "Chat groups", count: chatGroups, to: "/admin/approvals?tab=chat_groups" },
     ],
     money: {
-      billed_month: round(billTotal({ bill_amount: billed._sum.bill_amount, tax_amount: billed._sum.tax_amount })),
+      billed_month: round(billPayable(billed._sum)),
       collected_month: round(collected),
       overdue_count: overdue.length,
       overdue_total: round(overdue.reduce((s, b) => s + b.outstanding, 0)),

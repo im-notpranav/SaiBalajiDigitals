@@ -30,6 +30,7 @@ const UsersPage = lazy(() => import("@/components/users/UsersPage").then((m) => 
 const ClientLoginsPage = lazy(() => import("@/components/client-portal/ClientLoginsPage").then((m) => ({ default: m.ClientLoginsPage })));
 const FieldStaffPage = lazy(() => import("@/components/allocation/FieldStaffPage").then((m) => ({ default: m.FieldStaffPage })));
 const CsmCodesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.CsmCodesTab })));
+const TargetSetup = lazy(() => import("@/components/csm/TargetSetup").then((m) => ({ default: m.TargetSetup })));
 const VehiclesTab = lazy(() => import("@/components/allocation/MastersPage").then((m) => ({ default: m.VehiclesTab })));
 const FuelCardsPanel = lazy(() => import("@/components/fuel/FuelCards").then((m) => ({ default: m.FuelCardsPanel })));
 const RateCardPage = lazy(() => import("@/components/rates/RateCardPage").then((m) => ({ default: m.RateCardPage })));
@@ -48,6 +49,7 @@ const TAB_LABELS: Record<LibraryTab, string> = {
   "client-logins": "Client logins",
   "field-staff": "Field staff",
   "csm-codes": "CSM codes",
+  "csm-targets": "CSM targets",
   vehicles: "Vehicles",
   cards: "Credit cards",
   machines: "Machines",
@@ -94,8 +96,8 @@ function Library() {
   const search = Route.useSearch();
   // The list of missing rates is on the line items tab, whatever the link says.
   const asked = search.tab ?? (search.missing ? "media" : "clients");
-  // Bulk import is the super admin's alone.
-  const tab: LibraryTab = asked === "import" && !superAdmin ? "machines" : asked;
+  // Bulk import, and the salaries behind the targets, are the super admin's alone.
+  const tab: LibraryTab = superAdmin ? asked : asked === "import" ? "machines" : asked === "csm-targets" ? "users" : asked;
   const section = sectionOf(tab);
   const go = (t: LibraryTab) => navigate({ search: { tab: t === "clients" ? undefined : t }, replace: true });
   const [importing, setImporting] = useState(false);
@@ -178,7 +180,7 @@ function Library() {
       <Tabs value={tab} onValueChange={(v) => go(v as LibraryTab)}>
         <TabsList className="mb-3">
           {section.tabs
-            .filter((t) => t !== "import" || superAdmin)
+            .filter((t) => superAdmin || (t !== "import" && t !== "csm-targets"))
             .map((t) => (
               <TabsTrigger key={t} value={t}>
                 {TAB_LABELS[t]}
@@ -198,6 +200,7 @@ function Library() {
         <PageTab value="client-logins"><ClientLoginsPage /></PageTab>
         <PageTab value="field-staff"><FieldStaffPage /></PageTab>
         <PageTab value="csm-codes"><CsmCodesTab /></PageTab>
+        {superAdmin && <PageTab value="csm-targets"><TargetSetup /></PageTab>}
         <PageTab value="vehicles"><VehiclesTab /></PageTab>
         <PageTab value="cards"><FuelCardsPanel /></PageTab>
         <TabsContent value="machines">

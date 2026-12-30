@@ -1,9 +1,23 @@
+import { coveredNow } from "../utils/csm-cover";
+import { todayIst } from "../utils/report-range";
 import { KIND_LABELS, LOCALITY_SHEET_LABELS, type MasterKind } from "../utils/master-names";
 import { peopleOf } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 import { kindOfName } from "../utils/approval-kinds";
 import { notifyApprovers } from "./approval-alerts";
 import { withAnyRole, withRole } from "../utils/roles";
+
+/** News about work, as against a person's own leave, attendance or pay. */
+const WORK_LINK = /^(order|leads|recces|client-requests|client-access|quotations|credit-notes|bill)/;
+
+/** While a CSM is on leave, whoever covers them hears the news of their work too (owner, 2026-12-30). */
+async function tellCover(userId: number, title: string, body: string, kind: string, orderId?: number | null, link?: string | null) {
+  const today = new Date(`${todayIst()}T00:00:00Z`);
+  const leave = await prisma.csmLeave.findFirst({ where: { user_id: userId, status: "APPROVED", from_date: { lte: today }, to_date: { gte: today } }, select: { cover_id: true, user: { select: { name: true } } } });
+  // Not of what the cover is doing at this moment.
+  if (!leave?.cover_id || coveredNow(leave.cover_id).length) return;
+  await prisma.notification.create({ data: { user_id: leave.cover_id, title, body: `For ${leave.user.name}, on leave. ${body}`, kind, order_id: orderId ?? null, link: linkFor(orderId, link) } });
+}
 
 /**
  * Where a notification leads, in the same form as the WhatsApp "Open in app" links (/go/...):
@@ -13,6 +27,7 @@ import { withAnyRole, withRole } from "../utils/roles";
 const linkFor = (orderId?: number | null, link?: string | null) => link ?? (orderId ? `order/${orderId}` : null);
 
 export const notifyUser = async (userId: number, title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null) => {
+  if (orderId || (link && WORK_LINK.test(link))) await tellCover(userId, title, body, kind, orderId, link).catch((err) => console.error("[notify] cover:", err));
   return prisma.notification.create({
     data: {
       user_id: userId,

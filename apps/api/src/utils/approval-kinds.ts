@@ -34,6 +34,10 @@ export const APPROVAL_KINDS = [
   { key: "CLIENT_HOLD", label: "Client on hold", hint: "One new order for a client on hold" },
   { key: "CLIENT_ACCESS", label: "Borrow a client", hint: "One order on another CSM's client" },
   { key: "CLOSE_SHORT", label: "Close short", hint: "An order closed with money not received", money: true },
+  { key: "CREDIT_NOTE", label: "Credit note", hint: "Money taken off a bill already made", money: true },
+  { key: "CSM_VISIT", label: "Client or site visit", hint: "A CSM's visit, logged in and out with a photo" },
+  { key: "NO_UNIFORM", label: "No-uniform day", hint: "A CSM's day without the uniform" },
+  { key: "CSM_LEAVE", label: "CSM leave", hint: "Once another CSM has agreed to cover the work" },
   { key: "LUMP_SUM", label: "Lump-sum order", hint: "An order agreed as one figure", money: true },
   { key: "PAYMENT_OVER_LIMIT", label: "Payment over the Admin limit", hint: "Details to be submitted, above the limit in Settings", money: true, payment: true },
 ] as const satisfies readonly { key: string; label: string; hint: string; head?: boolean; money?: boolean; payment?: boolean }[];

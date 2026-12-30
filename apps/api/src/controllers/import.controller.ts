@@ -21,7 +21,7 @@ import { clearTransportMachine, outOfBaseCity, settleTransport, transportName } 
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass, type HoldPass } from "../utils/order-blocks";
 import { isSharedCash, sharedCashProblem } from "../utils/cash-customer";
-import { uniqueClientId, clientsShownTo, csmMayOpen, ownerProblem, ownersOf } from "../utils/client-owner";
+import { uniqueClientId, clientsShownTo, csmMayOpen, orderCsm, ownerProblem, ownersOf } from "../utils/client-owner";
 
 /**
  * GET /api/orders/template — the company's order sheet, ready to fill in. It carries pick-lists
@@ -187,6 +187,16 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       }
     }
 
+    // A client of a CSM on leave: the order stays that CSM's (owner, 2026-12-30).
+    const madeFor = new Map<string, number>();
+    if (!isAdmin) {
+      for (const o of parsed.data.orders) {
+        const csm = await orderCsm(prisma, o.client_name, { id: user.id, name: owners.get(user.id)! });
+        owners.set(csm.id, csm.name);
+        madeFor.set(o.client_name, csm.id);
+      }
+    }
+
     // Numbers are taken first, as the sequence runs its own transaction. A failure below leaves a gap.
     const numbers: string[] = [];
     for (let i = 0; i < parsed.data.orders.length; i++) numbers.push(await generateOrderId());
@@ -197,7 +207,7 @@ export const createBulkOrders = async (req: Request, res: Response) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const saved: { id: number; order_no: string; client_name: string; created_by: number; remarks: string[] }[] = [];
       for (const [i, o] of parsed.data.orders.entries()) {
-        const ownerId = isAdmin ? o.csm_user_id! : user.id;
+        const ownerId = isAdmin ? o.csm_user_id! : (madeFor.get(o.client_name) ?? user.id);
         const date = new Date(`${o.date}T00:00:00.000Z`);
         const order = await tx.order.create({
           data: {

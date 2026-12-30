@@ -1,3 +1,5 @@
+import { csmFilter } from "../utils/csm-cover";
+import { CSM_DAY_NAME, CSM_LEAVE_WAITING, CSM_STAFF } from "../utils/csm-requests";
 import { backedBy, ownedBy } from "../utils/client-owner";
 import { Prisma, type PaymentRequestStatus } from "@prisma/client";
 import type { AuthUser } from "../middlewares/auth.middleware";
@@ -171,15 +173,30 @@ function sharedOverdue() {
   return overdueRead.rows;
 }
 
+/** Leave another CSM asks this one to cover, and their own that needs a new cover (owner, 2026-12-30). */
+function csmAsks(userId: number): Kind[] {
+  const since = { gte: parseDay(todayIST()) };
+  const cover: Prisma.CsmLeaveWhereInput = { cover_id: userId, status: "WITH_COVER", to_date: since };
+  const refused: Prisma.CsmLeaveWhereInput = { user_id: userId, status: "COVER_REFUSED", to_date: since };
+  const rows = async (where: Prisma.CsmLeaveWhereInput, who: "user" | "cover") =>
+    (await prisma.csmLeave.findMany({ where, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, cover_note: true, created_at: true, updated_at: true, user: { select: { name: true } }, cover: { select: { name: true } } } })).map((l) => ({
+      id: `csmleave${l.id}`, title: l[who]?.name ?? "Leave", detail: who === "user" ? l.reason : l.cover_note, since: who === "user" ? l.created_at : l.updated_at, link: `csm-leave/${l.id}`,
+    }));
+  return [
+    { key: "leave_cover", label: "Leave to cover: accept or refuse", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: cover }), list: () => rows(cover, "user") },
+    { key: "leave_refused", label: "Pick another CSM to cover your leave", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: refused }), list: () => rows(refused, "cover") },
+  ];
+}
+
 const RECCE_DAYS = 30;
 
 function csm(user: AuthUser): Kind[] {
   const today = parseDay(todayIST());
   const claims: Prisma.ClientPaymentClaimWhereInput = { submitted_by: user.id, status: "REJECTED" };
-  const asks: Prisma.ClientAccessRequestWhereInput = { owner_id: user.id, status: "PENDING" };
+  const asks: Prisma.ClientAccessRequestWhereInput = { owner_id: csmFilter(user.id), status: "PENDING" };
   const recces: Prisma.RecceWhereInput = {
     status: "SUBMITTED", order_id: null, submitted_at: { gte: new Date(Date.now() - RECCE_DAYS * DAY_MS) },
-    OR: [{ lead: { csm_user_id: user.id } }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }],
+    OR: [{ lead: { csm_user_id: csmFilter(user.id) } }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }],
   };
   return [
     payments("payments_back", "Payment requests sent back to correct", "/employee/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
@@ -211,8 +228,9 @@ function csm(user: AuthUser): Kind[] {
           id: `recce${r.id}`, title: r.recce_no ?? "Recce", client: r.client_name, detail: words(r.store_name, r.area_name), since: r.submitted_at, link: `recces/${r.id}`,
         })),
     },
+    ...csmAsks(user.id),
     // One just given, or one whose follow-up is due. The rest wait on the client.
-    leads("Leads to follow up", "/employee/leads", { csm_user_id: user.id, status: { in: OPEN_LEAD }, OR: [{ status: "ASSIGNED" }, { next_follow_up: { lte: today } }] }),
+    leads("Leads to follow up", "/employee/leads", { csm_user_id: csmFilter(user.id), status: { in: OPEN_LEAD }, OR: [{ status: "ASSIGNED" }, { next_follow_up: { lte: today } }] }),
     tickets(user, "/employee/client-requests"),
     {
       key: "client_access", label: "Client access to answer", to: "/employee/client-access",
@@ -286,9 +304,9 @@ const manager = (): Kind[] => {
     },
     {
       key: "missed_logouts", label: "Missed logouts", to: "/admin/attendance",
-      count: () => prisma.attendance.count({ where: { kind: "DUTY", status: "NO_LOGOUT" } }),
+      count: () => prisma.attendance.count({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } } }),
       list: async () =>
-        (await prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT" }, orderBy: { in_at: "asc" }, take, select: { id: true, in_at: true, user: person } })).map((a) => ({ id: `att${a.id}`, title: a.user.name, detail: "No logout", since: a.in_at, link: "attendance" })),
+        (await prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, orderBy: { in_at: "asc" }, take, select: { id: true, in_at: true, user: person } })).map((a) => ({ id: `att${a.id}`, title: a.user.name, detail: "No logout", since: a.in_at, link: "attendance" })),
     },
     payments("general_expenses", "General expenses to approve", "/admin/general-expenses", { status: "ADMIN_REVIEW", order: { is_general: true } }),
   ];
@@ -296,7 +314,7 @@ const manager = (): Kind[] => {
 
 /** A bill with something still to come, on an order not closed: what Receivables lists to collect. */
 const UNPAID = Prisma.sql`FROM "Invoice" i JOIN "Order" o ON o.id = i.order_id
-  WHERE o.status <> 'Completed' AND coalesce(i.bill_amount, 0) + coalesce(i.tax_amount, 0) - coalesce(i.amount_received, 0) >= 0.005`;
+  WHERE o.status <> 'Completed' AND coalesce(i.bill_amount, 0) + coalesce(i.tax_amount, 0) - i.credit_amount - i.credit_tax - coalesce(i.amount_received, 0) >= 0.005`;
 
 const accounts = (): Kind[] => {
   const asked: Prisma.BillRequestWhereInput = { status: { in: ["REQUESTED", "SUBMITTED"] } };
@@ -308,6 +326,14 @@ const accounts = (): Kind[] => {
       list: async () =>
         (await prisma.billRequest.findMany({ where: asked, orderBy: { created_at: "asc" }, take, select: { id: true, created_at: true, asker: { select: { name: true } }, order: orderPick } })).map((b) => ({
           id: `ask${b.id}`, title: b.order.order_no, client: b.order.client_name, detail: b.asker?.name, since: b.created_at, link: `bill-requests/open/${b.id}`,
+        })),
+    },
+    {
+      key: "credit_notes", label: "Credit notes to issue", to: "/accountant/credit-notes",
+      count: () => prisma.creditNote.count({ where: { status: "APPROVED" } }),
+      list: async () =>
+        (await prisma.creditNote.findMany({ where: { status: "APPROVED" }, orderBy: { decided_at: "asc" }, take, select: { id: true, decided_at: true, created_at: true, invoice: { select: { invoice_no: true, order: orderPick } } } })).map((c) => ({
+          id: `credit${c.id}`, title: c.invoice.order.order_no, client: c.invoice.order.client_name, detail: `Bill ${c.invoice.invoice_no}`, since: c.decided_at ?? c.created_at, link: `credit-notes/${c.id}`,
         })),
     },
     {
@@ -436,6 +462,12 @@ function admin(user: AuthUser): Kind[] {
     paymentsAt("payments", "Payment requests", "/admin/payments", "ADMIN_REVIEW"),
     simple("close_short", "Orders to close short", "/admin/approvals?tab=close_short", () => prisma.closeRequest.count({ where: { status: "Requested" } }), async () =>
       (await prisma.closeRequest.findMany({ where: { status: "Requested" }, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, created_at: true, requester: person, order } })).map((r) => ofOrder("close", r.id, r.order, words(r.requester?.name, r.reason), r.created_at, `order/${r.order.id}`))),
+    simple("credit_notes", "Credit notes", "/admin/approvals?tab=credit_notes", () => prisma.creditNote.count({ where: { status: "REQUESTED" } }), async () =>
+      (await prisma.creditNote.findMany({ where: { status: "REQUESTED" }, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, created_at: true, asker: person, invoice: { select: { order } } } })).map((r) => ofOrder("credit", r.id, r.invoice.order, words(r.asker?.name, r.reason), r.created_at, `approvals/credit_notes/${r.id}`))),
+    simple("csm_days", "Visits and no-uniform days", "/admin/approvals?tab=other", () => prisma.csmDayRequest.count({ where: { status: "PENDING" } }), async () =>
+      (await prisma.csmDayRequest.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, kind: true, reason: true, created_at: true, user: person } })).map((r) => ({ id: `day${r.id}`, title: r.user.name, detail: words(CSM_DAY_NAME[r.kind], r.reason), since: r.created_at, link: `approvals/other/day-${r.id}` }))),
+    simple("csm_leave", "CSM leave", "/admin/approvals?tab=other", () => prisma.csmLeave.count({ where: CSM_LEAVE_WAITING }), async () =>
+      (await prisma.csmLeave.findMany({ where: CSM_LEAVE_WAITING, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, urgent: true, created_at: true, user: person } })).map((r) => ({ id: `csmleave${r.id}`, title: r.user.name, detail: words(r.urgent ? "Urgent" : null, r.reason), since: r.created_at, link: `approvals/other/leave-${r.id}` }))),
     simple("names", "New names", "/admin/approvals?tab=names", () => prisma.masterNameRequest.count({ where: name }), async () =>
       (await prisma.masterNameRequest.findMany({ where: name, orderBy: { created_at: "asc" }, take, select: { id: true, name: true, note: true, created_at: true, requester: person } })).map((r) => ({ id: `name${r.id}`, title: r.name, detail: words(r.requester?.name, r.note), since: r.created_at, link: `library/requests/${r.id}` }))),
     simple("locations", "Locations to confirm", "/admin/approvals?tab=locations", () => prisma.area.count({ where: area }), async () =>

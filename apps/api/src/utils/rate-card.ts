@@ -1,3 +1,4 @@
+import { csmFilter } from "./csm-cover";
 import { backedBy, ownedBy } from "./client-owner";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -83,7 +84,7 @@ export async function mayPriceFrom(user: { id: number; role: string }, clientNam
   if (user.role === "ADMIN") return true;
   const name = { equals: clientName, mode: "insensitive" as const };
   if (await prisma.client.count({ where: { name, ...clientsOpenTo(user.id, true) } })) return true;
-  return !!orderId && (await prisma.order.count({ where: { id: orderId, created_by: user.id, client_name: name } })) > 0;
+  return !!orderId && (await prisma.order.count({ where: { id: orderId, created_by: csmFilter(user.id), client_name: name } })) > 0;
 }
 
 /** True when this user manages the client's rate card (see rateCardClientWhere). */
