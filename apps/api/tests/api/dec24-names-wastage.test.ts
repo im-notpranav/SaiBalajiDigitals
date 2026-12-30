@@ -66,7 +66,8 @@ describe("the payments report", () => {
     const base = { order_id: order.id, requested_by: csm.id, purpose: "Site work", upi_method: "MOBILE" as const, upi_id: "9876543210", status: "PAID" as const, route: "CCM_ONLY" as const, bill_details_required: true, paid_at: new Date() };
     await prisma.paymentRequest.create({ data: { ...base, amount: 700, paid_amount: 700, payee_id: paster.id, idempotency_key: uniq("k-") } });
     await prisma.paymentRequest.create({ data: { ...base, amount: 200, paid_amount: 200, payee_name: "Kiran scaffolding", idempotency_key: uniq("k-") } });
-    const people = (await as(ccm).get("/api/reports/payments")).body.people;
+    // Of this CSM only: the page lists the 25 people paid the most, and the other tests pay many.
+    const people = (await as(ccm).get(`/api/reports/payments?csm=${csm.id}`)).body.people;
     expect(people.find((p: any) => p.name === paster.name)).toMatchObject({ role: "PASTER", paid: 700 });
     expect(people.find((p: any) => p.name === "Kiran scaffolding")).toMatchObject({ role: null, paid: 200 });
     expect(people.some((p: any) => p.name === csm.name)).toBe(false);
