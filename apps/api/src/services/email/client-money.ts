@@ -154,7 +154,7 @@ export async function statements(clientId?: number, now = new Date()): Promise<S
   const rows = await prisma.invoice.findMany({
     where: {
       is_cash: false,
-      order: { status: { not: "Completed" }, ...(only ? { OR: [{ client_id: clientId }, { client_name: { equals: only.name, mode: "insensitive" } }] } : {}) },
+      order: { status: { not: "Completed" }, merged_into_id: null, ...(only ? { OR: [{ client_id: clientId }, { client_name: { equals: only.name, mode: "insensitive" } }] } : {}) },
     },
     select: {
       id: true, invoice_no: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, billing_date: true, created_at: true,
