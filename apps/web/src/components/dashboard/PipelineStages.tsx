@@ -7,13 +7,15 @@ import {
   CheckCircle2,
   ChevronDown,
   CircleDashed,
-  ChevronUp,
   CreditCard,
   Factory,
+  Hash,
+  IndianRupee,
   PackageCheck,
   Receipt,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { STAGE_STYLES, type StageKey } from "@/lib/order-stage";
 import { cn } from "@/lib/utils";
 import { useRowLink } from "@/hooks/useRowLink";
@@ -63,6 +65,22 @@ const STAGES = STAGE_INFO.map((s) => {
 
 const panelId = (key: StageKey) => `stage-${key}-orders`;
 
+/** Rupees or pieces, for every figure on the page. */
+export function FiguresSwitch({ value, onChange }: { value: ViewMode; onChange: (v: ViewMode) => void }) {
+  return (
+    <Tabs value={value} onValueChange={(v) => onChange(v as ViewMode)}>
+      <TabsList className="h-9" aria-label="Show figures as">
+        <TabsTrigger value="amount" className="gap-1 px-3 text-xs">
+          <IndianRupee className="h-3 w-3" aria-hidden /> Amount
+        </TabsTrigger>
+        <TabsTrigger value="qty" className="gap-1 px-3 text-xs">
+          <Hash className="h-3 w-3" aria-hidden /> Quantity
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
 export function PipelineStages({
   data,
   viewMode,
@@ -81,9 +99,8 @@ export function PipelineStages({
       <SectionHeading
         id="pipeline-heading"
         title="Where orders are"
-        description="Each order sits in one stage. Click a stage to see its orders."
       />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {STAGES.map((stage) => {
           const summary = data.stages[stage.key];
           const open = expanded === stage.key;
@@ -92,6 +109,7 @@ export function PipelineStages({
             <button
               key={stage.key}
               type="button"
+              title={stage.means}
               aria-expanded={open}
               aria-controls={open ? panelId(stage.key) : undefined}
               onClick={() => {
@@ -99,25 +117,24 @@ export function PipelineStages({
                 if (!open) scrollToSection(panelId(stage.key));
               }}
               className={cn(
-                "group flex flex-col rounded-xl border p-4 text-left transition-[color,background-color,border-color,box-shadow,opacity,transform] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                open ? `${stage.border} ${stage.bg} shadow-md` : "bg-card hover:-translate-y-0.5",
+                "group flex flex-col rounded-xl border p-3 text-left transition-[background-color,border-color,box-shadow] hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                open ? `${stage.border} ${stage.bg}` : "bg-card",
               )}
             >
-              <span className="flex items-center justify-between">
-                <span className={cn("rounded-lg p-1.5", stage.bg)}>
+              <span className="flex items-center gap-2">
+                <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", stage.bg)}>
                   <Icon className={cn("h-4 w-4", stage.accent)} aria-hidden />
                 </span>
-                {open ? (
-                  <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
-                )}
+                <span className="min-w-0 flex-1 text-[13px] font-medium leading-tight text-muted-foreground">{stage.label}</span>
+                <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground/60 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
               </span>
-              <span className="mt-3 text-2xl font-bold tabular-nums">{summary?.count ?? 0}</span>
-              <span className="text-sm font-medium">{stage.label}</span>
-              <span className="text-xs text-muted-foreground">{stage.means}</span>
-              <span className="mt-1 text-xs font-medium tabular-nums">
-                {viewMode === "amount" ? formatCurrency(summary?.amount ?? 0) : `${summary?.qty ?? 0} qty`}
+              <span className="mt-2 flex flex-wrap items-baseline gap-x-2">
+                <span className="text-2xl font-bold leading-tight tabular-nums">{summary?.count ?? 0}</span>
+                {!!summary?.count && (
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {viewMode === "amount" ? formatCurrency(summary.amount) : `${summary.qty} qty`}
+                  </span>
+                )}
               </span>
             </button>
           );
@@ -229,11 +246,10 @@ export function OrderRowsTable({
               {viewMode === "amount" ? "Amount" : "Qty"}{t.filter("Size")}
             </th>
             <th scope="col" className="whitespace-nowrap px-4 py-2.5 text-right font-medium text-muted-foreground">{daysLabel}{t.filter(daysLabel)}</th>
-            <th scope="col" className="px-4 py-2.5"><span className="sr-only">Open</span></th>
           </tr>
         </thead>
         <tbody>
-          {t.rows.length === 0 && <NoMatch cols={5} />}
+          {t.rows.length === 0 && <NoMatch cols={4} />}
           {t.rows.map((o) => (
             <tr key={o.id} {...rowProps(orderRoute, o.id, "border-b transition-colors last:border-0 hover:bg-muted/20")}>
               <td className="whitespace-nowrap px-4 py-2.5">
@@ -249,9 +265,6 @@ export function OrderRowsTable({
               </td>
               <td className="px-4 py-2.5 text-right">
                 <AgingBadge days={o.days_in_stage} />
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <OpenLink route={orderRoute} id={o.id} orderNo={o.order_no} />
               </td>
             </tr>
           ))}

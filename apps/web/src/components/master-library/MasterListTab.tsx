@@ -3,7 +3,7 @@ import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
 import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowRightLeft, Link2, Loader2, Pencil, Plus, SearchX, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRightLeft, Link2, Loader2, MoreHorizontal, Pencil, Plus, SearchX, SlidersHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -120,6 +121,8 @@ export function MasterListTab({ kind, missing, onMissing }: {
   const [addedFrom, setAddedFrom] = useState("");
   const [addedTo, setAddedTo] = useState("");
   const moreFilters = sort !== "az" || csmFilter !== "all" || billFilter !== "all" || machineFilter !== "all" || rateFilter !== "all" || onHoldOnly || noContactOnly || missingOnly || needsCsmOnly || noCodeOnly || noShortOnly || !!addedFrom || !!addedTo;
+  // Folded away until asked for: most visits only search.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const clearFilters = () => {
     setSort("az"); setCsmFilter("all"); setBillFilter("all"); setMachineFilter("all"); setRateFilter("all");
     setOnHoldOnly(false); setNoContactOnly(false); setMissingOnly(false); setNeedsCsmOnly(false); setNoCodeOnly(false); setNoShortOnly(false); setAddedFrom(""); setAddedTo("");
@@ -293,7 +296,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
         </div>
       )}
 
-      <div className="surface-panel mb-3 flex flex-col gap-3 p-3 sm:flex-row sm:items-center">
+      <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <SearchBox value={q} onChange={setQ} placeholder={`Search ${PLURAL[kind]}`} />
         <div className="flex flex-wrap items-center gap-1.5">
           <FilterPill active={show === "all"} onClick={() => { setShow("all"); setReviewOnly(false); }} count={data ? all.length : undefined}>All</FilterPill>
@@ -307,6 +310,9 @@ export function MasterListTab({ kind, missing, onMissing }: {
             </FilterPill>
           )}
         </div>
+        <Button variant="outline" className={cn("rounded-xl", moreFilters && "border-primary text-primary")} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((v) => !v)}>
+          <SlidersHorizontal className="mr-1.5 h-4 w-4" aria-hidden /> {moreFilters ? "Filters on" : "Filters"}
+        </Button>
         {canEdit && isClient && counts.unlinked > 0 && (
           <Button variant="outline" className="rounded-xl sm:ml-auto" onClick={() => link.mutate()} disabled={link.isPending} title="Match the CSM names from the client sheet to CSM users">
             <Link2 className="mr-1.5 h-4 w-4" /> Link {counts.unlinked} CSM name{counts.unlinked === 1 ? "" : "s"}
@@ -321,6 +327,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
 
 
       {/* More ways to narrow the list (3.3): sort, owner, hold, gaps, machine, rate card, date added. */}
+      {filtersOpen && (
       <div className="surface-panel mb-3 flex flex-wrap items-end gap-2 p-3">
         <LibrarySelect label="Sort" value={sort} onChange={(v) => setSort(v as SortKey)} options={SORTS} />
         {isClient && (
@@ -384,10 +391,11 @@ export function MasterListTab({ kind, missing, onMissing }: {
             Clear filters
           </Button>
         )}
+      </div>
+      )}
+      <div className="mb-2 flex min-h-5 items-center gap-2 text-xs text-muted-foreground">
+        <span aria-live="polite">{data ? `${rows.length} shown` : ""}</span>
         {t.clearFilters}
-        <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto" aria-live="polite">
-          {data ? `${rows.length} shown` : ""}
-        </span>
       </div>
 
       <div className="surface-panel overflow-hidden">
@@ -509,36 +517,34 @@ export function MasterListTab({ kind, missing, onMissing }: {
                   {isLocation && <TableCell className="hidden md:table-cell">{e.state ? <span className="as-typed">{e.state}</span> : <span className="text-muted-foreground">—</span>}</TableCell>}
                   <TableCell className={cn("hidden whitespace-nowrap tabular-nums sm:table-cell", !e.usage && "text-muted-foreground")}>{usageText(kind, e)}</TableCell>
                   <TableCell className="whitespace-nowrap py-1.5 text-right">
-                    {canEdit && (<>
-                    <Button variant="ghost" size="sm" onClick={() => setEditing(e)} aria-label={`Edit ${e.name}`}>
-                      <Pencil className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Edit</span>
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => toggle.mutate(e)}
-                      aria-label={e.is_active ? `Archive ${e.name}` : `Restore ${e.name}`}
-                    >
-                      {e.is_active ? <Archive className="h-4 w-4 sm:mr-1.5" /> : <ArchiveRestore className="h-4 w-4 sm:mr-1.5" />}
-                      <span className="hidden sm:inline">{e.is_active ? "Archive" : "Restore"}</span>
-                    </Button>
-                    {isMedia && (
-                      <Button variant="ghost" size="sm" onClick={() => setReassigning(e)} aria-label={`Move the orders of ${e.name} to the correct line item`} title="Move its orders to the correct line item">
-                        <ArrowRightLeft className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Correct</span>
-                      </Button>
+                    {canEdit && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="sm" className="px-2" aria-label={`More for ${e.name}`}>
+                            <MoreHorizontal className="h-4 w-4" aria-hidden />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => setEditing(e)}>
+                            <Pencil className="h-4 w-4" aria-hidden /> Edit
+                          </DropdownMenuItem>
+                          {isMedia && (
+                            <DropdownMenuItem onSelect={() => setReassigning(e)}>
+                              <ArrowRightLeft className="h-4 w-4" aria-hidden /> Move its orders to the correct line item
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem onSelect={() => toggle.mutate(e)}>
+                            {e.is_active ? <Archive className="h-4 w-4" aria-hidden /> : <ArchiveRestore className="h-4 w-4" aria-hidden />}
+                            {e.is_active ? "Archive" : "Restore"}
+                          </DropdownMenuItem>
+                          {(isClient || (isMedia && !e.is_transport)) && (
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => { setRefusal(null); setDeleting(e); }}>
+                              <Trash2 className="h-4 w-4" aria-hidden /> Delete
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     )}
-                    {(isClient || (isMedia && !e.is_transport)) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => { setRefusal(null); setDeleting(e); }}
-                        aria-label={`Delete ${e.name}`}
-                      >
-                        <Trash2 className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Delete</span>
-                      </Button>
-                    )}
-                    </>)}
                   </TableCell>
                 </TableRow>
               ))

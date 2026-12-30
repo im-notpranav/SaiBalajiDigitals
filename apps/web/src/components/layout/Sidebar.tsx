@@ -85,9 +85,9 @@ import { cn } from "@/lib/utils";
 import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
-import { useUnreadChats } from "@/api/chat";
 import { fetchTicketCounts } from "@/api/clientRequests";
-import { recordNavUse, useNavPrefs } from "@/api/nav";
+import { useNavPrefs } from "@/api/nav";
+import { notificationsPath } from "@/lib/use-order-nav";
 import { usePendingCount } from "@/api/pendingTasks";
 import { matchFeatures, type NavMatch } from "./nav-search";
 import { arrange } from "./nav-order";
@@ -101,71 +101,39 @@ interface NavItem {
   icon: LucideIcon;
   /** Shown as the coloured BMS-WAS / GS-WAS mark instead of plain text. */
   was?: WasKind;
-  /** The module the item sits under (admin portal, and the CSM's Work Allocation); items
-   *  without one are listed plainly. */
+  /** The folding group the item sits under. The pages a role uses every day have none, and are
+   *  always in sight (owner, 2026-12-30). */
   group?: NavGroup;
 }
 
-/**
- * The admin menu's modules (change list 2026-12-20 K). The old "Automated System" held some
- * twenty pages; they are now split by what the admin is doing, and a search box sits on top.
- */
-type NavGroup = "Orders" | "Production" | "Work Allocation" | "Team" | "Money" | "Reports" | "Setup" | "More";
-
-const DASHBOARD: NavItem[] = [
-  { to: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard },
-];
+/** The folding groups, in the order they stand below a role's daily pages. */
+type NavGroup = "Orders" | "Clients" | "Work Allocation" | "Team" | "Money" | "Setup" | "More" | "My Desk";
 
 const inGroup = (group: NavGroup, items: NavItem[]): NavItem[] => items.map((i) => ({ ...i, group }));
 
-/** Clients' complaints: in the menu of the Super Admin alone (owner, 2026-12-27). */
-const COMPLAINTS = "/admin/complaints";
+/** What waits on them, for all staff (owner, 2026-12-29). */
+const PENDING_TASKS: NavItem = { to: "/pending-tasks", label: "Pending Tasks", icon: ListTodo };
+/** What this person may approve, and every request they sent (owner, 2026-12-29). The Admin has their own page. */
+const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "Approvals", icon: UserCheck };
+/** For all staff (owner, 2026-12-27). The Admin keeps the holidays in Master Library. */
+const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: CalendarDays };
+const DAY_SHEET: NavItem = { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen };
 
-/** The same order as the CSM's menu: orders, lump-sum, recce, quotations, then the rest. */
-const ORDERS_MODULE = inGroup("Orders", [
-  { to: "/admin/orders", label: "Orders", icon: Boxes },
-  { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
-  { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
-  { to: "/admin/recces", label: "Recce & Details", icon: ScanSearch },
-  { to: "/admin/installations", label: "Installations", icon: Hammer },
-  { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
-  { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
-  { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
-  { to: "/admin/drafts", label: "Drafts", icon: FileClock },
-  { to: "/admin/leads", label: "Leads", icon: Contact },
-  { to: "/admin/client-requests", label: "Client Requests", icon: Wrench },
-  { to: COMPLAINTS, label: "Client Complaints", icon: MessageSquareWarning },
-  { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
-]);
-
-const PRODUCTION_MODULE = inGroup("Production", [
-  { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-]);
-
-const MONEY_MODULE = inGroup("Money", [
-  { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
-  { to: "/admin/targets", label: "CSM Targets", icon: Target },
-  { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
-  { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
-  { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
-  { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
-]);
-
-const REPORTS_MODULE = inGroup("Reports", [
-  { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
-  { to: "/admin/audit", label: "Audit Logs", icon: ShieldCheck },
-]);
+/** The person's own things, the last group of every staff menu. */
+const myDesk = (...first: NavItem[]) => inGroup("My Desk", [...first, DAY_SHEET, HOLIDAYS, MY_APPROVALS]);
 
 /**
- * Pages used rarely go here, out of the way. Users, client logins, field staff, vehicles, credit
- * cards and bulk import are tabs of Master Library (owner, 2026-12-27).
+ * In the top bar on every page, on phones too, so the menu leaves them out (owner, 2026-12-30).
+ * The menu's search still finds them.
  */
-const SETUP_MODULE = inGroup("Setup", [
-  { to: "/admin/master-library", label: "Master Library", icon: Library },
-  { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
-  { to: "/admin/emails", label: "Emails", icon: Mail },
-  { to: "/admin/settings", label: "Settings", icon: Settings },
-]);
+const topBarPages = (role: UserRole): NavItem[] => [
+  ...(role === "CLIENT" ? [] : [{ to: "/chat", label: "Chat", icon: MessagesSquare }]),
+  { to: notificationsPath(role), label: "Notifications", icon: Bell },
+  { to: "/profile", label: "Profile", icon: UserCircle },
+];
+
+/** Clients' complaints: in the menu of the Super Admin alone (owner, 2026-12-27). */
+const COMPLAINTS = "/admin/complaints";
 
 const WORK_ALLOCATION: NavItem[] = (
   [
@@ -193,64 +161,104 @@ const allocationPages = (...paths: string[]): NavItem[] =>
     return item;
   });
 
-const FIELD_NAV: NavItem[] = [
-  { to: "/field/dashboard", label: "My Work", icon: ClipboardList },
+const MY_WORK: NavItem = { to: "/field/dashboard", label: "My Work", icon: ClipboardList };
+const FIELD_PAYMENTS: NavItem = { to: "/field/payments", label: "Payments", icon: Wallet };
+const FIELD_LEAVE: NavItem = { to: "/field/leave", label: "Leave & Overtime", icon: CalendarOff };
+
+/** Field staff's menu, with the pages of one kind of worker below My Work. */
+const fieldNav = (...own: NavItem[]): NavItem[] => [
+  MY_WORK,
+  PENDING_TASKS,
+  ...own,
   { to: "/field/completed", label: "Completed", icon: CheckCircle2 },
   { to: "/field/grid", label: "Weekly Grid", icon: CalendarRange },
   { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
   { to: "/field/attendance", label: "Attendance", icon: Clock },
-  { to: "/field/leave", label: "Leave & Overtime", icon: CalendarOff },
-  { to: "/field/payments", label: "Payments", icon: Wallet },
-  { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-  { to: "/field/notifications", label: "Notifications", icon: Bell },
-  { to: "/profile", label: "Profile", icon: UserCircle },
+  FIELD_PAYMENTS,
+  ...myDesk(FIELD_LEAVE),
 ];
+
+const FIELD_RECCE: NavItem = { to: "/field/recce", label: "Recce & Details", icon: ScanSearch };
+const FIELD_FUEL: NavItem = { to: "/field/fuel", label: "Fuel Refill", icon: Fuel };
 
 /**
  * Pasters do recces (owner, 2026-12-12), and Helpers work exactly as Pasters (2026-12-20): one
  * menu for both, only the role name differs.
  */
-const PASTER_NAV: NavItem[] = [
-  FIELD_NAV[0],
-  { to: "/field/recce", label: "Recce & Details", icon: ScanSearch },
-  { to: "/field/installations", label: "Installations", icon: Hammer },
-  ...FIELD_NAV.slice(1),
-];
+const PASTER_NAV = fieldNav(FIELD_RECCE, { to: "/field/installations", label: "Installations", icon: Hammer });
 
 /** A Driver has the same screens plus Fuel Refill (2026-12-20). */
-const DRIVER_NAV: NavItem[] = [
-  FIELD_NAV[0],
-  { to: "/field/fuel", label: "Fuel Refill", icon: Fuel },
-  ...FIELD_NAV.slice(1),
-];
+const DRIVER_NAV = fieldNav(FIELD_FUEL);
 
 /**
- * The phone tab bar's five items, with shorter labels to share one row. The Weekly Grid is not
- * one of them: it is in the menu, and the BMS-WAS shortcut at its top.
+ * The phone tab bar's five items, with shorter labels to share one row: a paster's has Recce
+ * (owner, 2026-12-12), a driver's Fuel Refill. Everything else is in the menu.
  */
-const FIELD_TAB_LABELS: Record<string, string> = {
-  "/field/dashboard": "Work",
-  "/field/recce": "Recce",
-  "/field/fuel": "Fuel",
-  "/field/leave": "Leave",
-  "/field/payments": "Payments",
-  "/field/notifications": "Alerts",
-  "/profile": "Profile",
-};
-
-const FIELD_TABS = FIELD_NAV.filter((i) => i.to in FIELD_TAB_LABELS);
-/** A paster's bar has Recce in place of Leave, which stays in the menu (owner, 2026-12-12). */
-const PASTER_TABS = PASTER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
-/** A driver's bar has Fuel Refill in place of Leave. */
-const DRIVER_TABS = DRIVER_NAV.filter((i) => i.to in FIELD_TAB_LABELS && i.to !== "/field/leave");
+const fieldTabs = (own: NavItem, label: string): NavItem[] => [
+  { ...MY_WORK, label: "Work" },
+  { ...own, label },
+  FIELD_PAYMENTS,
+  { to: "/field/notifications", label: "Alerts", icon: Bell },
+  { to: "/profile", label: "Profile", icon: UserCircle },
+];
+const PASTER_TABS = fieldTabs(FIELD_RECCE, "Recce");
+const DRIVER_TABS = fieldTabs(FIELD_FUEL, "Fuel");
 
 const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
 export const isFieldRole = (role: UserRole) => FIELD_ROLES.includes(role);
 
+/** The Admin's groups; the Operations Head sees the same ones without what only the Admin sets up. */
+const ADMIN_ORDERS = inGroup("Orders", [
+  { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
+  { to: "/admin/lump-sum", label: "Lump-Sum Orders", icon: IndianRupee },
+  { to: "/admin/recces", label: "Recce & Details", icon: ScanSearch },
+  { to: "/admin/installations", label: "Installations", icon: Hammer },
+  { to: "/admin/quotations", label: "Quotations", icon: FileSignature },
+  { to: "/admin/order-blocks", label: "Order Blocks", icon: Lock },
+  { to: "/admin/drafts", label: "Drafts", icon: FileClock },
+]);
+const ADMIN_CLIENTS = inGroup("Clients", [
+  { to: "/admin/leads", label: "Leads", icon: Contact },
+  { to: "/admin/client-requests", label: "Client Requests", icon: Wrench },
+  { to: COMPLAINTS, label: "Client Complaints", icon: MessageSquareWarning },
+]);
+const ADMIN_ALLOCATION = inGroup(
+  "Work Allocation",
+  allocationPages("/admin/grid", "/admin/zones", "/admin/sheet", "/admin/jobs", "/admin/route-plan", "/admin/live-map", "/admin/fuel"),
+);
+const ADMIN_DAY_SHEETS: NavItem = { ...DAY_SHEET, label: "Day Sheets" };
+const ADMIN_TEAM = inGroup("Team", [
+  ...allocationPages("/admin/attendance", "/admin/csm-attendance", "/admin/leave", "/admin/overtime"),
+  ADMIN_DAY_SHEETS,
+]);
+const ADMIN_MONEY = inGroup("Money", [
+  { to: "/admin/rate-cards", label: "Rate Cards", icon: Tags },
+  { to: "/admin/targets", label: "CSM Targets", icon: Target },
+  { to: "/admin/overdue", label: "Overdue Orders", icon: AlarmClock },
+  { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
+  { to: "/admin/loss-report", label: "Loss Report", icon: FileBarChart2 },
+]);
+const AUDIT: NavItem = { to: "/admin/audit", label: "Audit Logs", icon: ShieldCheck };
+const ADMIN_DASHBOARD: NavItem = { to: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard };
+/** The office pages both open every day. */
+const ADMIN_DAILY: NavItem[] = [
+  { to: "/admin/orders", label: "Orders", icon: Boxes },
+  { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
+  { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
+  ...allocationPages("/admin/board"),
+  { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
+  { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
+];
+
+/**
+ * Each role's menu: first the pages of its working day, always in sight, then the rest in groups
+ * that fold away (owner, 2026-12-30). A page left out here is out of the menu and its search.
+ */
 const NAV: Record<UserRole, NavItem[]> = {
   CSM: [
     { to: "/employee/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    // The first seven in this order (owner, 2026-12-23).
+    PENDING_TASKS,
+    // In this order (owner, 2026-12-23).
     { to: "/employee/orders", label: "My Orders", icon: ClipboardList },
     { to: "/employee/new-order", label: "New Order", icon: PlusCircle },
     { to: "/employee/upload-orders", label: "Bulk Upload", icon: Upload },
@@ -258,47 +266,48 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/employee/recces", label: "Recce & Details", icon: ScanSearch },
     { to: "/employee/installations", label: "Installations", icon: Hammer },
     { to: "/employee/quotations", label: "Quotations", icon: FileSignature },
-    { to: "/employee/drafts", label: "Drafts", icon: FileClock },
-    { to: "/employee/leads", label: "Leads", icon: Contact },
-    { to: "/employee/client-requests", label: "Client Requests", icon: Wrench },
-    { to: "/employee/completed", label: "Completed", icon: CheckCircle2 },
-    { to: "/employee/clients", label: "My Clients", icon: Building2 },
-    { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
-    // One order on another CSM's client, with their approval (2026-12-20).
-    { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/employee/targets", label: "My Target", icon: Target },
-    { to: "/employee/attendance", label: "My Attendance", icon: UserCheck },
-    { to: "/employee/leave", label: "Leave", icon: CalendarOff },
-    { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange, group: "Work Allocation" },
-    { to: "/employee/board", label: "Daily Board", icon: LayoutGrid, group: "Work Allocation" },
-    // The people on their own jobs only.
-    { to: "/employee/live-map", label: "Live Map", icon: Navigation, group: "Work Allocation" },
-    {
-      to: "/employee/sheet",
-      label: "GS-WAS",
-      icon: FileSpreadsheet,
-      was: "GS",
-      group: "Work Allocation",
-    },
-    { to: "/employee/jobs", label: "Field Jobs", icon: Truck, group: "Work Allocation" },
-    { to: "/employee/bill-requests", label: "Bill Requests", icon: Receipt },
-    { to: "/employee/payments", label: "Payment Requests", icon: Wallet },
-    { to: "/employee/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...inGroup("Orders", [
+      { to: "/employee/drafts", label: "Drafts", icon: FileClock },
+      { to: "/employee/completed", label: "Completed", icon: CheckCircle2 },
+    ]),
+    ...inGroup("Clients", [
+      { to: "/employee/leads", label: "Leads", icon: Contact },
+      { to: "/employee/client-requests", label: "Client Requests", icon: Wrench },
+      { to: "/employee/clients", label: "My Clients", icon: Building2 },
+      { to: "/employee/rate-cards", label: "Rate Cards", icon: Tags },
+      // One order on another CSM's client, with their approval (2026-12-20).
+      { to: "/employee/client-access", label: "Client Access", icon: KeyRound },
+    ]),
+    ...inGroup("Work Allocation", [
+      { to: "/employee/grid", label: "Weekly Grid", icon: CalendarRange },
+      { to: "/employee/board", label: "Daily Board", icon: LayoutGrid },
+      // The people on their own jobs only.
+      { to: "/employee/live-map", label: "Live Map", icon: Navigation },
+      { to: "/employee/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
+      { to: "/employee/jobs", label: "Field Jobs", icon: Truck },
+    ]),
+    ...inGroup("Money", [
+      { to: "/employee/bill-requests", label: "Bill Requests", icon: Receipt },
+      { to: "/employee/payments", label: "Payment Requests", icon: Wallet },
+    ]),
+    ...myDesk(
+      { to: "/employee/targets", label: "My Target", icon: Target },
+      { to: "/employee/attendance", label: "My Attendance", icon: UserCheck },
+      { to: "/employee/leave", label: "Leave", icon: CalendarOff },
+    ),
   ],
   PRODUCTION: [
     { to: "/production/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     { to: "/production/orders", label: "My Orders", icon: ClipboardList },
     { to: "/production/queue", label: "My Queue", icon: Workflow },
     { to: "/production/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/production/report", label: "My Report", icon: FileBarChart2 },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/production/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...myDesk(),
   ],
   ACCOUNTS: [
     { to: "/accountant/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     // Work to bill, the bills raised (Overdue is a view there), and payments, which are
     // recorded on the order apart from its bills (named by the owner, 2026-12-22).
     { to: "/accountant/billing", label: "Pending Invoicing", icon: Receipt },
@@ -308,56 +317,54 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
     { to: "/accountant/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/accountant/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...myDesk(),
   ],
   PRODUCTION_MANAGER: [
     { to: "/prod-manager/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     { to: "/prod-manager/assign", label: "Assign Work", icon: Workflow },
     { to: "/prod-manager/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/prod-manager/machines", label: "Machines", icon: Cog },
     { to: "/prod-manager/reports", label: "Reports", icon: FileBarChart2 },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
     { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
-    { to: "/prod-manager/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...myDesk(),
   ],
   COST_CONTROL_MANAGER: [
-    { to: "/cost-control/dashboard", label: "Dashboard", icon: Wallet },
+    { to: "/cost-control/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     { to: "/cost-control/requests/to-approve", label: "To Approve", icon: ClipboardList },
     { to: "/cost-control/requests/to-pay", label: "To Pay", icon: IndianRupee },
     { to: "/cost-control/requests/to-close", label: "To Close", icon: Lock },
     { to: "/cost-control/requests/overdue", label: "Overdue", icon: AlarmClock },
-    { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
-    { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
-    { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
-    { to: "/cost-control/csm-attendance", label: "CSM Attendance", icon: UserCheck },
-    { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
-    { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },
     { to: "/cost-control/reports", label: "Reports", icon: FileBarChart2 },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
-    { to: "/cost-control/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...inGroup("Money", [
+      { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
+      { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
+      { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },
+    ]),
+    ...inGroup("Team", [
+      { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
+      { to: "/cost-control/csm-attendance", label: "CSM Attendance", icon: UserCheck },
+      { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
+      { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
+    ]),
+    ...myDesk(),
   ],
   // Optional role (owner, 2026-12-22): puts the design files' location on each order.
   DESIGNER: [
     { to: "/designer/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     { to: "/designer/orders", label: "Orders", icon: Boxes },
     { to: "/designer/completed", label: "Completed", icon: CheckCircle2 },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/designer/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...myDesk(),
   ],
   // Adds enquiries and gives them to a CSM (owner, 2026-12-27).
   TELECALLER: [
     { to: "/telecaller/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    PENDING_TASKS,
     { to: "/telecaller/leads", label: "Leads", icon: Contact },
-    { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen },
-    { to: "/telecaller/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...myDesk(),
   ],
   // A client's own login (2026-12-16): their orders and, from 2026-12-25, their own bills.
   CLIENT: [
@@ -369,8 +376,6 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/client/billing", label: "Billing", icon: ReceiptText },
     { to: "/client/payments", label: "Payments", icon: IndianRupee },
     { to: "/client/complaints", label: "Complaints", icon: MessageSquareWarning },
-    { to: "/client/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   PASTER: PASTER_NAV,
   HELPER: PASTER_NAV,
@@ -380,8 +385,9 @@ const NAV: Record<UserRole, NavItem[]> = {
   // report, reports or audit (role review D2, 2026-12-11). The orders list and order page come
   // without money figures for this role.
   OPERATION_MANAGER: [
-    // Always in sight, in this order (owner, 2026-12-26). Three of them carry a count.
-    ...DASHBOARD,
+    ADMIN_DASHBOARD,
+    PENDING_TASKS,
+    // In this order (owner, 2026-12-26). Three of them carry a count.
     ...allocationPages("/admin/grid", "/admin/board"),
     { to: "/admin/free-staff", label: "Free Pasters", icon: UserPlus },
     { to: "/admin/allocated-staff", label: "Allocated Pasters", icon: UserCheck },
@@ -393,82 +399,79 @@ const NAV: Record<UserRole, NavItem[]> = {
       { to: "/admin/orders", label: "Orders", icon: Boxes },
       { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
     ]),
-    ...inGroup(
-      "Work Allocation",
-      allocationPages("/admin/sheet", "/admin/jobs", "/admin/route-plan"),
-    ),
+    ...inGroup("Work Allocation", allocationPages("/admin/sheet", "/admin/jobs", "/admin/route-plan")),
     // Attendance since 2026-12-27: this role enters missed logouts too.
-    ...inGroup("Team", allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime", "/admin/attendance")),
+    ...inGroup("Team", [...allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime", "/admin/attendance"), ADMIN_DAY_SHEETS]),
     ...inGroup("More", [
       { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
       ...allocationPages("/admin/fuel", "/admin/masters"),
-      { to: "/day-sheet", label: "Day Sheets", icon: NotebookPen },
+      HOLIDAYS,
+      MY_APPROVALS,
     ]),
-    { to: "/admin/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
   ],
   // The Operations Head (change list 2026-12-12 C) sees every admin page, money included, except
   // set-up, where only the users list is theirs (C6). Nothing on these pages can be changed by them.
   OPERATIONS_HEAD: [
-    { to: "/admin/dashboard", label: "Admin Dashboard", icon: LayoutDashboard },
+    ADMIN_DASHBOARD,
+    PENDING_TASKS,
+    // Their work, so near the top.
+    MY_APPROVALS,
     { to: "/admin/approvals", label: "Approval Oversight", icon: Inbox },
     { to: "/admin/overview", label: "Overview", icon: Eye },
     // Every CSM's orders with their amounts (owner, 2026-12-26).
     { to: "/admin/csm-orders", label: "CSM Orders", icon: Users },
-    ...ORDERS_MODULE,
-    ...PRODUCTION_MODULE,
-    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/masters"),
-    ...MONEY_MODULE,
-    ...REPORTS_MODULE,
-    ...inGroup("Setup", [{ to: "/admin/users", label: "Users", icon: Users }]),
-    { to: "/admin/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...ADMIN_DAILY.filter((i) => i.to !== "/admin/change-requests" && i.to !== "/admin/payments" && i.to !== "/admin/board"),
+    ...inGroup("Orders", ADMIN_DAILY.filter((i) => i.to === "/admin/change-requests")),
+    ...ADMIN_ORDERS,
+    ...ADMIN_CLIENTS,
+    ...inGroup("Work Allocation", allocationPages("/admin/board")),
+    ...ADMIN_ALLOCATION,
+    ...ADMIN_TEAM,
+    ...inGroup("Team", [...allocationPages("/admin/field-staff"), { to: "/admin/users", label: "Users", icon: Users }, HOLIDAYS]),
+    ...inGroup("Money", ADMIN_DAILY.filter((i) => i.to === "/admin/payments")),
+    ...ADMIN_MONEY,
+    ...inGroup("More", [AUDIT]),
   ],
   ADMIN: [
-    ...DASHBOARD,
+    ADMIN_DASHBOARD,
+    PENDING_TASKS,
     // Every approval in one place, by kind (change list 2026-12-20 E).
     { to: "/admin/approvals", label: "Approvals", icon: Inbox },
-    ...ORDERS_MODULE,
-    ...PRODUCTION_MODULE,
+    ...ADMIN_DAILY,
+    ...ADMIN_ORDERS,
+    ...ADMIN_CLIENTS,
     // Field staff and the allocation masters are in Master Library for the Admin.
-    ...WORK_ALLOCATION.filter((i) => i.to !== "/admin/field-staff" && i.to !== "/admin/masters"),
-    ...MONEY_MODULE,
-    ...REPORTS_MODULE,
-    ...SETUP_MODULE,
-    { to: "/admin/notifications", label: "Notifications", icon: Bell },
-    { to: "/profile", label: "Profile", icon: UserCircle },
+    ...ADMIN_ALLOCATION,
+    ...ADMIN_TEAM,
+    ...ADMIN_MONEY,
+    // Users, client logins, field staff, vehicles, credit cards and bulk import are tabs of
+    // Master Library (owner, 2026-12-27).
+    ...inGroup("Setup", [
+      { to: "/admin/master-library", label: "Master Library", icon: Library },
+      { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
+      { to: "/admin/emails", label: "Emails", icon: Mail },
+      { to: "/admin/settings", label: "Settings", icon: Settings },
+      AUDIT,
+    ]),
   ],
 };
 
 const roleLabels: Record<UserRole, string> = {
   CSM: "Client Service Manager",
   PRODUCTION: "Operator",
-  ACCOUNTS: "Accountant Portal",
-  ADMIN: "Administrator Portal",
+  ACCOUNTS: "Accountant",
+  ADMIN: "Administrator",
   OPERATION_MANAGER: "Production Manager",
   OPERATIONS_HEAD: "Operations Head",
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
   DESIGNER: "Designer",
   TELECALLER: "Telecaller",
-  PASTER: "Field Staff · Paster",
-  HELPER: "Field Staff · Helper",
-  DRIVER: "Field Staff · Driver",
+  PASTER: "Paster",
+  HELPER: "Helper",
+  DRIVER: "Driver",
   CLIENT: "Client",
 };
-
-/** A role's modules as shortcuts for its dashboard: every page but the dashboard itself. */
-export const shortcutsFor = (role: UserRole) => NAV[role].filter((i) => i.to !== COMPLAINTS && !i.to.endsWith("/dashboard"));
-
-/** What this person may approve, and every request they sent (owner, 2026-12-29). The Admin has their own page. */
-const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "Approvals", icon: UserCheck };
-/** What waits on them, for all staff (owner, 2026-12-29). */
-const PENDING_TASKS: NavItem = { to: "/pending-tasks", label: "Pending Tasks", icon: ListTodo };
-
-/** For all staff (owner, 2026-12-27). The Admin keeps the holidays in Master Library. */
-const CHAT: NavItem = { to: "/chat", label: "Chat", icon: MessagesSquare };
-const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: CalendarDays };
-const sharedPages = (role: UserRole) => (role === "CLIENT" ? [] : role === "ADMIN" ? [CHAT] : [CHAT, HOLIDAYS]);
 
 /** The menu this person gets, in its usual order. */
 function useUsualItems(role: UserRole) {
@@ -476,32 +479,23 @@ function useUsualItems(role: UserRole) {
   const isSuper = !!user?.is_super_admin;
   // The audit log is about the whole company, so a Branch Head has no page for it.
   const branchHead = role === "OPERATIONS_HEAD" && !!user?.branch;
-  return useMemo(() => {
-    const [home, ...rest] = NAV[role].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== "/admin/audit" || !branchHead));
-    if (role === "CLIENT") return [home!, ...rest];
-    const bell = rest.findIndex((i) => i.to.endsWith("/notifications"));
-    // Near the top for the Operations Head, whose work it is; above Notifications for anyone else,
-    // so the order of their own pages stays as it was.
-    const top = role === "OPERATIONS_HEAD" ? [PENDING_TASKS, MY_APPROVALS] : [PENDING_TASKS];
-    const low = role === "OPERATIONS_HEAD" || role === "ADMIN" ? [] : [MY_APPROVALS];
-    return [home!, ...top, ...rest.slice(0, bell), ...sharedPages(role), ...low, ...rest.slice(bell)];
-  }, [role, isSuper, branchHead]);
+  return useMemo(
+    () => NAV[role].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== AUDIT.to || !branchHead)),
+    [role, isSuper, branchHead],
+  );
 }
 
-/** The same in the order the person chose, with their favourites and the pages they use most. */
+/** The same in the order the person chose, with their favourites, and every page the search finds. */
 function useNavItems(role: UserRole) {
   const usual = useUsualItems(role);
   const { data: prefs } = useNavPrefs(role);
   return useMemo(() => {
     const items = arrange(usual, prefs?.ordered ?? []);
     const starred = new Set(prefs?.favourites);
-    const home = usual[0]!.to;
-    const by = new Map(items.map((i) => [i.to, i]));
-    const used = (prefs?.used ?? []).flatMap((to) => (to !== home && !starred.has(to) && by.get(to)) || []);
-    return { items, home, favourites: items.filter((i) => starred.has(i.to)), used: used.slice(0, MOST_USED) };
-  }, [usual, prefs]);
+    const all = [...items, ...topBarPages(role)];
+    return { items, all, home: usual[0]!.to, favourites: items.filter((i) => starred.has(i.to)) };
+  }, [usual, prefs, role]);
 }
-const MOST_USED = 5;
 
 /** The window to star and move pages, opened from the menu and from the Profile page. */
 export function CustomiseMenu({ role, open, onClose }: { role: UserRole; open: boolean; onClose: () => void }) {
@@ -513,20 +507,11 @@ export function CustomiseMenu({ role, open, onClose }: { role: UserRole; open: b
 /**
  * Once the browser is idle, fetch the code of this person's other pages, so the first tap on each
  * opens at once. Phones have no hover to do it for them. Skipped when the phone asks to save data.
- * It also counts each page opened, for "Most Used and Recent": this is on screen once, the menu twice.
  */
 export function PreloadNavPages({ role }: { role: UserRole }) {
   const router = useRouter();
-  const { items, home } = useNavItems(role);
-  const paths = items.map((i) => i.to).join();
-  const pathname = useLocation({ select: (l) => l.pathname });
-  const page = items.find((i) => isActive(pathname, i.to))?.to;
-
-  // Once for each move to another page of the menu, however long they stay in it. The first page is
-  // always on top, so it needs no counting.
-  useEffect(() => {
-    if (page && page !== home) recordNavUse(page);
-  }, [page, home]);
+  const { all } = useNavItems(role);
+  const paths = all.map((i) => i.to).join();
 
   useEffect(() => {
     if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
@@ -557,42 +542,15 @@ function sectionsOf(items: NavItem[]) {
 }
 
 /**
- * Which modules are open in the menu. The admin menu lists close to thirty pages, so each module
- * folds away. A first visit opens only the module of the page on screen; after that the person's
- * own choice is kept, per role, in this browser. Going to a page always opens its module.
+ * The one group open in the menu. Opening another shuts it, and going to a page opens that page's
+ * own, so the menu stays short however long the day (owner, 2026-12-30).
  */
-function useOpenGroups(role: UserRole, activeGroup: NavGroup | undefined) {
-  const key = `sbd:nav-open:${role}`;
-  const [open, setOpen] = useState<ReadonlySet<NavGroup>>(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved) return new Set(JSON.parse(saved) as NavGroup[]);
-    } catch {
-      /* Private mode or a damaged value: start from the page on screen. */
-    }
-    return new Set(activeGroup ? [activeGroup] : []);
-  });
-
+function useOpenGroup(activeGroup: NavGroup | undefined) {
+  const [open, setOpen] = useState<NavGroup | null>(activeGroup ?? null);
   useEffect(() => {
-    if (activeGroup) setOpen((s) => (s.has(activeGroup) ? s : new Set(s).add(activeGroup)));
+    if (activeGroup) setOpen(activeGroup);
   }, [activeGroup]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify([...open]));
-    } catch {
-      /* Not saved: the menu still works, it just won't remember. */
-    }
-  }, [key, open]);
-
-  const toggle = (group: NavGroup) =>
-    setOpen((s) => {
-      const next = new Set(s);
-      if (next.has(group)) next.delete(group);
-      else next.add(group);
-      return next;
-    });
-
+  const toggle = (group: NavGroup) => setOpen((now) => (now === group ? null : group));
   return [open, toggle] as const;
 }
 
@@ -616,11 +574,10 @@ function SidebarBody({
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { items, home, favourites, used } = useNavItems(role);
+  const { items, all, home, favourites } = useNavItems(role);
   const [customising, setCustomising] = useState(false);
   const { data: pendingTasks } = usePendingCount(role !== "CLIENT");
   const { data: mine } = useMyApprovals(role);
-  const unreadChats = useUnreadChats(role);
   // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
     queryKey: ["change-requests", "count"],
@@ -676,7 +633,6 @@ function SidebarBody({
       }
     : {};
   const waitingFor: Record<string, number> = {
-    "/chat": unreadChats,
     "/pending-tasks": pendingTasks?.count ?? 0,
     "/my-approvals": mine?.total ?? 0,
     "/employee/client-requests": tickets?.requests ?? 0,
@@ -691,7 +647,7 @@ function SidebarBody({
 
   const sections = sectionsOf(items);
   const activeGroup = items.find((i) => isActive(location.pathname, i.to))?.group;
-  const [openGroups, toggleGroup] = useOpenGroups(role, activeGroup);
+  const [openGroup, toggleGroup] = useOpenGroup(activeGroup);
 
   // The search box (change list 2026-12-20 K): type "rate", press Enter. It finds pages, and tabs and
   // actions inside them, never records (owner, 2026-12-29). A client's short menu does without it.
@@ -701,13 +657,13 @@ function SidebarBody({
   const matches = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return null;
-    return items.filter((i) => {
+    return all.filter((i) => {
       const text = `${i.label} ${i.group ?? ""}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
-  }, [items, query]);
+  }, [all, query]);
   const isSuper = !!user?.is_super_admin;
-  const features = useMemo(() => matchFeatures(query, new Map(items.map((i) => [i.to, i.label])), role, isSuper), [items, query, role, isSuper]);
+  const features = useMemo(() => matchFeatures(query, new Map(all.map((i) => [i.to, i.label])), role, isSuper), [all, query, role, isSuper]);
 
   const openHref = (href: string) => {
     setQuery("");
@@ -749,10 +705,10 @@ function SidebarBody({
         to={item.to}
         onClick={onNavigate}
         className={cn(
-          // min-h-11 keeps every row at a comfortable touch target on a phone.
-          "group relative flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-[color,background-color,border-color,box-shadow,opacity,transform]",
+          // min-h-11 keeps every row at a comfortable touch target on a phone and a tablet.
+          "group relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors lg:min-h-9",
           active
-            ? "bg-primary/10 text-primary shadow-sm dark:bg-transparent dark:text-foreground dark:shadow-none"
+            ? "bg-primary/10 font-semibold text-primary dark:bg-transparent dark:text-foreground"
             : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         )}
       >
@@ -791,31 +747,18 @@ function SidebarBody({
       <Link
         to={home}
         onClick={onNavigate}
-        className="block shrink-0 border-b p-5 transition-colors hover:bg-sidebar-accent"
+        className="flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5 transition-colors hover:bg-sidebar-accent"
       >
-        <BrandLockup logoSize={44} />
+        <BrandLockup logoSize={32} />
         {/* Branch staff see which branch they are in (owner, 2026-12-29); head office has the picker. */}
-        {user?.branch && <span className="mt-2 inline-block rounded-full bg-blue-500/15 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300">{user.branch.name} branch</span>}
+        {user?.branch && <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300">{user.branch.name} branch</span>}
       </Link>
       <AllocationSwitch role={role} layoutGroup={layoutGroup} onNavigate={onNavigate} />
-      <div className="flex shrink-0 items-center justify-between gap-2 pl-5 pr-3 pt-3 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-        {role === "OPERATIONS_HEAD" && user?.branch ? "Branch Head" : roleLabels[role]}
-        <button
-          type="button"
-          onClick={() => setCustomising(true)}
-          title="Customise Menu"
-          aria-label="Customise Menu"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden />
-        </button>
-      </div>
       <CustomiseMenu role={role} open={customising} onClose={() => setCustomising(false)} />
-      {/* Scrolls on its own so a long nav (admin has four modules) stays reachable on a
-          short screen without pushing the sign-out block off the bottom. */}
       {searchable && (
-        <div className="relative shrink-0 px-3 pt-3">
-          <Search className="pointer-events-none absolute left-6 top-1/2 mt-1.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <div className="flex shrink-0 items-center gap-1 px-3 pt-3">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <input
             ref={searchRef}
             type="search"
@@ -833,7 +776,7 @@ function SidebarBody({
                 openHref(first);
               }
             }}
-            placeholder="Search the menu"
+            placeholder="Search menu"
             aria-label="Search pages, tabs and actions"
             className="h-10 w-full rounded-xl border bg-background pl-9 pr-14 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
           />
@@ -842,17 +785,30 @@ function SidebarBody({
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear the search"
-              className="absolute right-5 top-1/2 mt-1.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent"
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           ) : (
-            <kbd className="pointer-events-none absolute right-5 top-1/2 mt-1.5 hidden -translate-y-1/2 rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground lg:block">
+            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground lg:block">
               Ctrl K
             </kbd>
           )}
         </div>
+        {/* A client has this on their Profile page only. */}
+        <button
+          type="button"
+          onClick={() => setCustomising(true)}
+          title="Customise Menu"
+          aria-label="Customise Menu"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+        </button>
+        </div>
       )}
+      {/* Scrolls on its own, so a long menu stays reachable on a short screen without pushing the
+          sign-out row off the bottom. */}
       <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
         {matches && (
           <div className="space-y-1">
@@ -868,43 +824,43 @@ function SidebarBody({
             )}
           </div>
         )}
-        {!matches &&
-          ([["Favourites", favourites], ["Most Used and Recent", used]] as const).map(([title, rows]) =>
-            rows.length ? (
-              <section key={title} aria-label={title} className="mb-2 space-y-1 border-b pb-2">
-                <h3 className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
-                {rows.map((i) => renderItem(i, true))}
-              </section>
-            ) : null,
-          )}
+        {!matches && favourites.length > 0 && (
+          <section aria-label="Favourites" className="mb-2 space-y-0.5 border-b pb-2">
+            <h3 className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Favourites</h3>
+            {favourites.map((i) => renderItem(i, true))}
+          </section>
+        )}
         {!matches && sections.map((section, s) => {
-          // Notifications and Profile after the modules belong to none of them: a rule above.
+          // Pages the person moved below a group belong to none: a rule above.
           const ruled = !section.group && !!sections[s - 1]?.group;
           if (!section.group) {
             return (
-              <div key={section.items[0]!.to} className="space-y-1">
+              <div key={section.items[0]!.to} className="space-y-0.5">
                 {ruled && <div className="mx-3 my-2 border-t" />}
                 {section.items.map((i) => renderItem(i))}
               </div>
             );
           }
           const group = section.group;
-          const isOpen = openGroups.has(group);
+          const isOpen = openGroup === group;
           const waiting = section.items.reduce((n, i) => n + (waitingFor[i.to] ?? 0), 0);
           const id = `${layoutGroup}-${group.replace(/\s+/g, "-").toLowerCase()}`;
           return (
-            <div key={group} className="pt-2">
+            <div key={group} className={cn("pt-0.5", s > 0 && !sections[s - 1]!.group && "mt-2 border-t pt-2")}>
               <button
                 type="button"
                 onClick={() => toggleGroup(group)}
                 aria-expanded={isOpen}
                 aria-controls={id}
-                className="flex min-h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] font-medium transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-9",
+                  isOpen ? "text-foreground" : "text-muted-foreground",
+                )}
               >
                 <span className="flex-1 truncate">{group}</span>
                 {/* Folded away, a module still shows what is waiting inside it. */}
                 {!isOpen && waiting > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold capitalize tracking-normal text-white">
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">
                     {waiting > 99 ? "99+" : waiting}
                     <span className="sr-only"> waiting</span>
                   </span>
@@ -926,7 +882,7 @@ function SidebarBody({
                   isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
                 )}
               >
-                <div className="min-h-0 space-y-1 overflow-hidden pt-1">
+                <div className="ml-3 min-h-0 space-y-0.5 overflow-hidden border-l pl-1.5">
                   {section.items.map((i) => renderItem(i))}
                 </div>
               </div>
@@ -934,17 +890,20 @@ function SidebarBody({
           );
         })}
       </nav>
-      <div className="mt-auto shrink-0 border-t p-3">
-        <div className="px-2 pb-2">
+      <div className="mt-auto flex shrink-0 items-center gap-2 border-t py-2 pl-5 pr-3">
+        <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{user?.name}</div>
-          <div className="truncate text-[11px] text-muted-foreground">@{user?.username}</div>
+          <div className="truncate text-[11px] text-muted-foreground">
+            {role === "OPERATIONS_HEAD" && user?.branch ? "Branch Head" : roleLabels[role]}
+          </div>
         </div>
         <button
           type="button"
           onClick={handleLogout}
-          className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-destructive transition-[color,background-color,border-color,box-shadow,opacity,transform] hover:bg-destructive/10"
+          title="Sign out"
+          className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <LogOut className="h-[18px] w-[18px]" />
+          <LogOut className="h-4 w-4" aria-hidden />
           Sign out
         </button>
       </div>
@@ -987,7 +946,7 @@ function Found({ title, rows, onOpen }: { title: string; rows: NavMatch[]; onOpe
  */
 export function Sidebar({ role }: { role: UserRole }) {
   return (
-    <aside data-nav-menu="" className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col self-start border-r bg-sidebar lg:flex">
+    <aside data-nav-menu="" className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col self-start border-r bg-sidebar lg:flex">
       <SidebarBody role={role} layoutGroup="sidebar" />
     </aside>
   );
@@ -1000,7 +959,7 @@ export function Sidebar({ role }: { role: UserRole }) {
 export function FieldTabBar() {
   const location = useLocation();
   const { user } = useAuth();
-  const tabs = user?.role === "PASTER" || user?.role === "HELPER" ? PASTER_TABS : user?.role === "DRIVER" ? DRIVER_TABS : FIELD_TABS;
+  const tabs = user?.role === "PASTER" || user?.role === "HELPER" ? PASTER_TABS : DRIVER_TABS;
   const { data: notifications = [] } = useQuery({
     queryKey: ["notifications"],
     queryFn: fetchMyNotifications,
@@ -1042,7 +1001,7 @@ export function FieldTabBar() {
                     </span>
                   )}
                 </span>
-                {FIELD_TAB_LABELS[item.to] ?? item.label}
+                {item.label}
                 {badge && <span className="sr-only">, {unread} unread</span>}
               </Link>
             </li>

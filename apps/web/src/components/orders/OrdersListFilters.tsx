@@ -117,7 +117,7 @@ export function OrdersFilterBar({
   const hasDates = search.from || search.to;
 
   return (
-    <div className="surface-panel mb-4 grid gap-3 p-3">
+    <div className="mb-4 grid gap-3">
       <div className="flex flex-wrap items-center gap-3">
         {/* Takes its own line on a phone: the select plus a 200px-minimum search box is
             wider than the content column at 375px. From `sm` it sits beside the count only when

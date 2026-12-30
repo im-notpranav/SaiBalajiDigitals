@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { MachineBoard } from "@/components/production/MachineBoard";
+import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +29,6 @@ import {
   FilterChip,
   ScrollTable,
   SectionHeading,
-  scrollToSection,
   type AttentionItem,
 } from "@/components/dashboard/DashboardBits";
 
@@ -37,14 +37,14 @@ export const Route = createFileRoute("/_portal/prod-manager/dashboard")({
   component: ProdManagerDashboard,
 });
 
-const PENDING_SECTION = "pending-items";
-const TEAM_SECTION = "team-workload";
+const TABS = ["overview", "machines", "items", "team"] as const;
 
 function ProdManagerDashboard() {
   const { data: dash, isLoading, error, refetch } = useQuery({
     queryKey: ["prod-manager-dashboard"],
     queryFn: fetchProdManagerDashboard,
   });
+  const [tab, setTab] = usePageTab(TABS);
   const [person, setPerson] = useState<string | null>(null);
   /** Pending items ticked to be marked complete together, by item id. */
   const [ticked, setTicked] = useState<Set<number>>(new Set());
@@ -96,7 +96,7 @@ function ProdManagerDashboard() {
   const showPerson = (name: string) => {
     const next = person === name ? null : name;
     setPerson(next);
-    if (next) scrollToSection(PENDING_SECTION);
+    if (next) setTab("items");
   };
 
   const attention: AttentionItem[] = [];
@@ -112,27 +112,27 @@ function ProdManagerDashboard() {
       search: { filter: "flagged" },
     });
   }
-  if (dash && dash.summary.total_items_unassigned > 0) {
-    const n = dash.summary.total_items_unassigned;
-    attention.push({
-      key: "unassigned",
-      tone: "info",
-      title: `${n} ${n === 1 ? "item has" : "items have"} no machine`,
-      detail: "Pick a machine for each. Lines with no printing can be marked direct install.",
-      cta: "Assign work",
-      to: "/prod-manager/assign",
-      search: { filter: "unassigned" },
-    });
-  }
-
   return (
     <>
       <PageHeader
         title="Production Dashboard"
-        description="How much work is left, and who is doing it."
-        crumbs={[{ label: "Dashboard" }]}
+        help={
+          <DashboardGuide>
+            <p>
+              <strong>SFT</strong> means square feet, the size of the print work. Pending SFT is on a machine and not finished.
+            </p>
+            <p>
+              <strong>Operator workload:</strong> click a person to see only the items they still have to finish.
+            </p>
+            <p>
+              <strong>Pending items:</strong> click an order number to open it on the Assign Work page and change its
+              machine. "In queue" means no operator has started it yet.
+            </p>
+            <AgingLegend />
+          </DashboardGuide>
+        }
         actions={
-          <Button asChild size="lg" className="rounded-xl shadow-soft">
+          <Button asChild className="rounded-xl">
             <Link to="/prod-manager/assign">
               <Users className="mr-2 h-4 w-4" aria-hidden /> Assign Work
             </Link>
@@ -140,31 +140,31 @@ function ProdManagerDashboard() {
         }
       />
 
-      <MachineBoard />
+      <PageTabs
+        label="Dashboard"
+        tabs={[
+          { key: "overview", label: "Overview" },
+          { key: "machines", label: "Machines" },
+          { key: "items", label: "Pending Items", count: dash?.pending_items.length },
+          { key: "team", label: "Operators" },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
 
-      <DashboardGuide>
-        <p>
-          <strong>SFT</strong> means square feet, the size of the print work. Pending SFT is on a machine and not finished.
-        </p>
-        <p>
-          <strong>Operator workload:</strong> click a person to see only the items they still have to finish.
-        </p>
-        <p>
-          <strong>Pending items:</strong> click an order number to open it on the Assign Work page and change its
-          machine. "In queue" means no operator has started it yet.
-        </p>
-        <AgingLegend />
-      </DashboardGuide>
-
-      {isLoading ? (
+      {tab === "machines" ? (
+        <MachineBoard view="lanes" />
+      ) : isLoading ? (
         <LoadingState label="Loading production data…" />
       ) : !dash ? (
         <ErrorState title="Couldn't load the dashboard" error={error} onRetry={() => refetch()} />
       ) : (
         <>
-          <AttentionList items={attention} className="mb-6" />
-
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          {tab === "overview" && (
+          <div className="grid gap-5">
+          <AttentionList items={attention} />
+          <MachineBoard view="needs" />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KpiCard
               label="Active Orders"
               value={dash.summary.total_active_orders}
@@ -181,7 +181,7 @@ function ProdManagerDashboard() {
               accent="warning"
               hint="Square feet on machines, not finished"
               cta="See the items"
-              onClick={() => scrollToSection(PENDING_SECTION)}
+              onClick={() => setTab("items")}
             />
             <KpiCard
               label="Completed SFT"
@@ -190,7 +190,7 @@ function ProdManagerDashboard() {
               accent="success"
               hint="Square feet finished on active orders"
               cta="See by person"
-              onClick={() => scrollToSection(TEAM_SECTION)}
+              onClick={() => setTab("team")}
             />
             <KpiCard
               label="Items Pending"
@@ -199,12 +199,16 @@ function ProdManagerDashboard() {
               accent="info"
               hint="Left to finish, out of all on machines"
               cta="See the items"
-              onClick={() => scrollToSection(PENDING_SECTION)}
+              onClick={() => setTab("items")}
             />
           </div>
 
-          {dash.team_stats.length > 0 && (
-            <section id={TEAM_SECTION} className="mt-8 scroll-mt-20" aria-labelledby="team-heading">
+          </div>
+          )}
+
+          {tab === "team" && dash.team_stats.length === 0 && <EmptyState icon={Users} title="Nobody has work right now" />}
+          {tab === "team" && dash.team_stats.length > 0 && (
+            <section aria-labelledby="team-heading">
               <SectionHeading
                 id="team-heading"
                 title="Operator workload"
@@ -223,8 +227,9 @@ function ProdManagerDashboard() {
             </section>
           )}
 
-          {dash.pending_items.length > 0 && (
-            <section id={PENDING_SECTION} className="mt-8 scroll-mt-20" aria-labelledby="pending-heading">
+          {tab === "items" && dash.pending_items.length === 0 && <EmptyState icon={CheckCircle2} title="Nothing is waiting on a machine" />}
+          {tab === "items" && dash.pending_items.length > 0 && (
+            <section aria-labelledby="pending-heading">
               <div className="overflow-hidden rounded-xl border">
                 <div className="flex flex-wrap items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-3">
                   <Clock className="h-4 w-4 text-amber-500" aria-hidden />

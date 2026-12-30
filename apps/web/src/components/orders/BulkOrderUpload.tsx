@@ -239,17 +239,7 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
   return (
     <div className="space-y-4">
       <section className="surface-panel p-4">
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">How it works</h3>
-        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
-          <li>One row is one item. Each <strong>Client Name</strong> becomes one order.</li>
-          <li>The first date on a client's rows is the order date.</li>
-          <li>S.No, Order No, Total SFT and Amount in the file are ignored. The system gives the number and works out the SFT and Amount.</li>
-          <li>A new client, location or line item keeps that client's order as a <strong>draft</strong> until the admin approves the name.</li>
-          <li>When a store is <strong>Out of Base City</strong>, enter Transport Km (up and down, for all such stores) and Transport Rate once for that client.</li>
-          <li>A row with a mistake is left out and shown in red. Its client's order can be submitted once you <strong>fix</strong> it.</li>
-          <li>Nothing is saved until you check the orders below and press create.</li>
-        </ul>
-        <div className="mt-4 flex flex-col sm:flex-row gap-3 sm:items-center">
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
           <Button variant="outline" onClick={handleTemplate}>
             <Download className="mr-2 h-4 w-4" /> Download template
           </Button>
@@ -267,6 +257,18 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
           />
           {read.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
+        <details className="mt-3 border-t pt-3">
+          <summary className="cursor-pointer text-sm font-medium text-primary">How it works</summary>
+          <ul className="mt-2 list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            <li>One row is one item. Each <strong>Client Name</strong> becomes one order.</li>
+            <li>The first date on a client's rows is the order date.</li>
+            <li>S.No, Order No, Total SFT and Amount in the file are ignored. The system gives the number and works out the SFT and Amount.</li>
+            <li>A new client, location or line item keeps that client's order as a <strong>draft</strong> until the admin approves the name.</li>
+            <li>When a store is <strong>Out of Base City</strong>, enter Transport Km (up and down, for all such stores) and Transport Rate once for that client.</li>
+            <li>A row with a mistake is left out and shown in red. Its client's order can be submitted once you <strong>fix</strong> it.</li>
+            <li>Nothing is saved until you check the orders below and press create.</li>
+          </ul>
+        </details>
       </section>
 
       {created && (

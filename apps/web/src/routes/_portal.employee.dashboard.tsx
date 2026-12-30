@@ -8,7 +8,6 @@ import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fetchCsmDashboard } from "@/api/dashboard";
 import { addDays, fetchCsmJobs, todayIST } from "@/api/allocation";
 import { OPEN_PAYMENT_STATUSES, fetchPaymentRequests } from "@/api/payments";
@@ -23,6 +22,7 @@ import {
   type AttentionItem,
 } from "@/components/dashboard/DashboardBits";
 import {
+  FiguresSwitch,
   PipelineStages,
   type OrderRoutes,
   type StageKey,
@@ -35,6 +35,25 @@ export const Route = createFileRoute("/_portal/employee/dashboard")({
 });
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+const GUIDE = (
+  <DashboardGuide>
+    <p>
+      <strong>Rows at the top</strong> are things waiting on you. Each one goes straight to where you deal
+      with it. No rows means nothing is waiting.
+    </p>
+    <p>
+      <strong>Where orders are:</strong> your orders move left to right through six stages, starting at “Not assigned”
+      until production work is given out. Click a stage to see
+      its orders, then click an order number to open it.
+    </p>
+    <p>
+      <strong>Dates:</strong> “Orders dated” decides which orders are counted, by their order date. You only see
+      orders you created.
+    </p>
+    <AgingLegend />
+  </DashboardGuide>
+);
 
 function EmployeeDashboard() {
   const { range, setRange, from, to, widen } = useDateRange();
@@ -109,16 +128,15 @@ function EmployeeDashboard() {
     <>
       <PageHeader
         title="My Dashboard"
-        description="What needs you, and where each of your orders stands."
-        crumbs={[{ label: "Dashboard" }]}
+        help={GUIDE}
         actions={
           <>
-            <Button asChild variant="outline" size="lg" className="rounded-xl">
+            <Button asChild variant="outline" className="rounded-xl">
               <Link to="/employee/upload-orders">
                 <Upload className="mr-2 h-4 w-4" aria-hidden /> Bulk Upload
               </Link>
             </Button>
-            <Button asChild size="lg" className="rounded-xl shadow-soft">
+            <Button asChild className="rounded-xl">
               <Link to="/employee/new-order">
                 <PlusCircle className="mr-2 h-4 w-4" aria-hidden /> New order
               </Link>
@@ -128,53 +146,29 @@ function EmployeeDashboard() {
       />
       <CsmLoginCard link />
 
-      <DashboardGuide>
-        <p>
-          <strong>Coloured rows at the top</strong> are things waiting on you. Each one goes straight to where you deal
-          with it. No rows means nothing is waiting.
-        </p>
-        <p>
-          <strong>Where orders are:</strong> your orders move left to right through six stages, starting at “Not assigned”
-          until production work is given out. Click a stage to see
-          its orders, then click an order number to open it.
-        </p>
-        <p>
-          <strong>Dates:</strong> “Orders dated” decides which orders are counted, by their order date. You only see
-          orders you created.
-        </p>
-        <AgingLegend />
-      </DashboardGuide>
+      <AttentionList items={attention} className="mb-5" />
 
-      <div className="flex flex-wrap items-center gap-3">
-        <DateRangeControl range={range} onChange={setRange} />
-        <div className="hidden h-6 w-px bg-border sm:block" />
-        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as ViewMode)}>
-          <TabsList className="h-9" aria-label="Show figures as">
-            <TabsTrigger value="amount" className="gap-1 px-3 text-xs">
-              <IndianRupee className="h-3 w-3" aria-hidden /> Amount
-            </TabsTrigger>
-            <TabsTrigger value="qty" className="gap-1 px-3 text-xs">
-              <Hash className="h-3 w-3" aria-hidden /> Quantity
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">My orders</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <FiguresSwitch value={viewMode} onChange={setViewMode} />
+          <DateRangeControl range={range} onChange={setRange} />
+        </div>
       </div>
 
-      <AttentionList items={attention} className="mt-6" />
-
       {isLoading ? (
-        <LoadingState className="mt-6" label="Loading dashboard…" />
+        <LoadingState label="Loading dashboard…" />
       ) : !dash ? (
-        <ErrorState className="mt-6" title="Couldn't load your dashboard" error={error} onRetry={() => refetch()} />
+        <ErrorState title="Couldn't load your dashboard" error={error} onRetry={() => refetch()} />
       ) : (
         <>
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             <KpiCard
               label="Total Orders"
               value={dash.summary.total_orders}
               icon={Factory}
               accent="primary"
-              hint="Yours, dated in the range above"
+              hint="Dated in this range"
               cta="Open the list"
               to="/employee/orders"
               search={{ section: "all", from, to }}
@@ -199,27 +193,31 @@ function EmployeeDashboard() {
               to="/employee/orders"
               search={{ section: "active", from, to }}
             />
-            <KpiCard
-              label="Field Jobs"
-              value={jobsData ? jobsThisWeek : "—"}
-              icon={Truck}
-              accent="info"
-              hint="Running in the next 7 days"
-              cta="Open field jobs"
-              to="/employee/jobs"
-            />
-            <KpiCard
-              label="Payment Requests"
-              value={requestsData ? openRequests : "—"}
-              icon={Wallet}
-              accent="orange"
-              hint="Yours, still open"
-              cta="Open requests"
-              to="/employee/payments"
-            />
+            {jobsThisWeek > 0 && (
+              <KpiCard
+                label="Field Jobs"
+                value={jobsThisWeek}
+                icon={Truck}
+                accent="info"
+                hint="Running in the next 7 days"
+                cta="Open field jobs"
+                to="/employee/jobs"
+              />
+            )}
+            {openRequests > 0 && (
+              <KpiCard
+                label="Payment Requests"
+                value={openRequests}
+                icon={Wallet}
+                accent="orange"
+                hint="Yours, still open"
+                cta="Open requests"
+                to="/employee/payments"
+              />
+            )}
           </div>
 
-          <div className="mt-8">
+          <div className="mt-6">
             {dash.summary.total_orders === 0 ? (
               <EmptyState
                 icon={CalendarIcon}

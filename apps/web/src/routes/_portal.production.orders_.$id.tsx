@@ -33,7 +33,6 @@ function OrderDetailProduction() {
     <>
       <PageHeader
         title={`Order ${data.order.order_no}`}
-        description="Order details and line items."
         crumbs={[{ label: "Production" }, { label: "My Orders", to: "/production/orders" }, { label: "Details" }]}
       />
       <OrderDetail order={data.order} userRole={user?.role} currentUserId={user?.id} />

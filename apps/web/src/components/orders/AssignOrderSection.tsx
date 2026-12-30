@@ -1,9 +1,10 @@
 import { NameText } from "@/components/common/NameText";
+import { cn } from "@/lib/utils";
 import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { CheckCheck, CheckCircle2, Cog, Flag, ListChecks, Undo2, X } from "lucide-react";
+import { ChevronDown, CheckCheck, CheckCircle2, Cog, Flag, ListChecks, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { setItemsMachines } from "@/api/orders";
 import type { Machine } from "@/api/machines";
@@ -58,6 +59,7 @@ export function AssignOrderSection({
   onActivate,
   picked,
   onPick,
+  startOpen = true,
 }: {
   order: Order;
   machines: Machine[];
@@ -67,6 +69,8 @@ export function AssignOrderSection({
   /** Ticked for "mark these orders complete" on the Assign Work page. */
   picked?: boolean;
   onPick?: (on: boolean) => void;
+  /** Whether its items show before the person opens or folds it. */
+  startOpen?: boolean;
 }) {
   const queryClient = useQueryClient();
   /** Lines on a direct-install store (no printing, 2026-12-13) never go to an operator. */
@@ -81,6 +85,9 @@ export function AssignOrderSection({
   const directCount = (order.items ?? []).length - items.length;
   const closed = isClosed(order);
   const [view, setView] = useState<ItemView>("all");
+  /** Null until the person opens or folds it themselves. */
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const open = opened ?? startOpen;
   const visibleItems = useMemo(
     () =>
       view === "assigned"
@@ -261,7 +268,7 @@ export function AssignOrderSection({
 
   return (
     <section className="surface-panel p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:px-4">
         <div>
           <div className="flex items-center gap-2">
             {onPick && canComplete && (
@@ -272,7 +279,18 @@ export function AssignOrderSection({
                 className="h-5 w-5 md:h-4 md:w-4"
               />
             )}
-            <h3 className="font-semibold">{order.order_no}</h3>
+            <h3 className="font-semibold">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpened(!open)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", !open && "-rotate-90")} aria-hidden />
+                {order.order_no}
+                <span className="sr-only">{open ? ", hide its items" : ", show its items"}</span>
+              </button>
+            </h3>
             <OrderStageBadge order={order} />
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
@@ -288,7 +306,8 @@ export function AssignOrderSection({
           <CsmTag id={order.created_by} name={order.creator_name} withIcon labelled className="mt-1 text-xs" />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {items.length > 0 && (
+          {/* Nothing to narrow while every item is on a machine, or none is. */}
+          {open && (view !== "all" || (items.some(isPlaced) && items.some((i) => !isPlaced(i)))) && (
             <div className="flex rounded-md border p-0.5" role="group" aria-label={`Show items of ${order.order_no}`}>
               {ITEM_VIEWS.map((v) => (
                 <button
@@ -310,7 +329,7 @@ export function AssignOrderSection({
               ))}
             </div>
           )}
-          {canComplete && (
+          {open && canComplete && (
             <Button
               size="sm"
               variant="outline"
@@ -321,7 +340,7 @@ export function AssignOrderSection({
               <CheckCheck className="mr-1 h-3.5 w-3.5" aria-hidden /> Mark order complete
             </Button>
           )}
-          {selectable.length > 0 && (
+          {open && selectable.length > 0 && (
             <SelectMenu
               all={selectable}
               unassigned={openUnassigned}
@@ -329,17 +348,16 @@ export function AssignOrderSection({
               onPick={selectOnly}
             />
           )}
-          <div className="text-right text-xs">
-            <div className="uppercase tracking-wider text-muted-foreground">Production</div>
-            <div className="font-semibold">
-              {assigned.length === 0
-                ? "Nothing on a machine"
-                : `${done} of ${assigned.length} complete`}
-            </div>
-          </div>
+          <span className="text-xs font-medium tabular-nums text-muted-foreground">
+            {items.length} {items.length === 1 ? "item" : "items"}
+            {openUnassigned.length > 0 && <span className="text-orange-700 dark:text-orange-300"> · {openUnassigned.length} with no machine</span>}
+            {assigned.length > 0 && ` · ${done} of ${assigned.length} made`}
+          </span>
         </div>
       </div>
 
+      {open && (
+      <div className="border-t">
       {/* Phones: one row per item instead of a seven-column table per order. */}
       {visibleItems.length === 0 && (
         <p className="p-6 text-center text-sm text-muted-foreground">
@@ -409,6 +427,8 @@ export function AssignOrderSection({
           </TableBody>
         </Table>
       </div>
+      </div>
+      )}
 
       {selected.size > 0 && (
         <div

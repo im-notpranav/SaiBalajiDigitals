@@ -72,6 +72,8 @@ function OpsHeadOverview() {
   const openOrders = data.pipeline
     .filter((p) => p.status !== "PaymentReceived" && p.status !== "Completed")
     .reduce((s, p) => s + p.count, 0);
+  // A queue with nothing in it says nothing: only what waits is listed.
+  const queues = data.queues.map((q) => ({ ...q, items: q.items.filter((w) => w.count > 0) })).filter((q) => q.items.length > 0);
   const waitingTotal = data.queues.flatMap((q) => q.items).reduce((s, w) => s + w.count, 0);
   const onLeave = data.field_today.on_leave;
   const leaveNote = onLeave ? ` ${onLeave} on leave.` : "";
@@ -211,7 +213,7 @@ function OpsHeadOverview() {
             }
           />
           <div className="space-y-4">
-            {data.queues.map((q) => (
+            {queues.map((q) => (
               <div key={q.who}>
                 <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {q.who}

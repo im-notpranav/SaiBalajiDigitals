@@ -121,42 +121,28 @@ function FieldDashboard() {
     <>
       <PageHeader
         title={`Hi ${firstName}`}
-        description={roleLabel(user?.role)}
-        crumbs={[{ label: "My Work" }]}
-        actions={
-          // One Excel of this month: jobs, leave, overtime, payments, and fuel for a driver (2026-12-20).
-          <Button
-            variant="outline"
-            className="h-11 w-full sm:h-10 sm:w-auto"
-            onClick={() =>
-              apiDownload("/my/export").catch((e) =>
-                toast.error("Could not download", { description: friendlyError(e) }),
-              )
-            }
-          >
-            <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
-          </Button>
+        help={
+          <DashboardGuide title="How this page works">
+            <p>
+              <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
+              begin and add a <strong>before</strong> photo of each store. When you finish, add an
+              <strong>after</strong> photo and tap <strong>Mark completed</strong>. The CSM and the Production
+              Manager are told straight away.
+            </p>
+            <p>
+              <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
+            </p>
+            <p>
+              <strong>Call</strong> rings the CSM or a teammate on that job. Use the strip below your jobs to ask
+              for leave or check your overtime.
+            </p>
+            <p>
+              <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
+              holidays. The Production Manager approves the hours after you end it.
+            </p>
+          </DashboardGuide>
         }
       />
-
-      <DashboardGuide title="How this page works">
-        <p>
-          <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
-          begin and add a <strong>before</strong> photo of each store. When you finish, add an <strong>after</strong>
-          photo and tap <strong>Mark completed</strong>. The CSM and the Production Manager are told straight away.
-        </p>
-        <p>
-          <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
-        </p>
-        <p>
-          <strong>Call</strong> rings the CSM or a teammate on that job. Use the top strip to ask
-          for leave or check your overtime.
-        </p>
-        <p>
-          <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
-          holidays. The Production Manager approves the hours after you end it.
-        </p>
-      </DashboardGuide>
 
       {user && isFieldRole(user.role) && <AttendanceCard link />}
 
@@ -170,24 +156,16 @@ function FieldDashboard() {
         </div>
       )}
 
-      {(user?.role === "PASTER" || user?.role === "HELPER") && (
-        // The recce shortcut for pasters (owner, 2026-12-12, round 2), and helpers (2026-12-20).
-        <Link
-          to="/field/recce/new"
-          className="mb-4 flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition hover:bg-primary/10"
-        >
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-            <ScanSearch className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Start a Recce</span>
-            <span className="block text-sm text-muted-foreground">
-              Store details, photos and the boards to put up.
-            </span>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
-        </Link>
-      )}
+      <div className="mb-5 grid grid-cols-2 gap-2">
+        {/* The recce shortcut for pasters (owner, 2026-12-12, round 2), and helpers (2026-12-20);
+            the driver has Fuel Refill in its place. */}
+        {user?.role === "DRIVER" ? (
+          <Shortcut to="/field/fuel" icon={Fuel} label="Fuel refill" />
+        ) : (
+          <Shortcut to="/field/recce/new" icon={ScanSearch} label="Start a recce" />
+        )}
+        {user && isFieldRole(user.role) && <MyCustomJobs />}
+      </div>
 
       {(user?.role === "PASTER" || user?.role === "HELPER") && (
         <>
@@ -195,31 +173,6 @@ function FieldDashboard() {
           <RecceTodo />
         </>
       )}
-
-      {user?.role === "DRIVER" && (
-        // The driver's Fuel Refill shortcut, where the paster has Recce (2026-12-20).
-        <Link
-          to="/field/fuel"
-          className="mb-4 flex items-center gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-4 transition hover:bg-orange-500/10"
-        >
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white">
-            <Fuel className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Fuel Refill</span>
-            <span className="block text-sm text-muted-foreground">
-              Photos of the meter, pump and bill, then the litres. Mileage is worked out for you.
-            </span>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
-        </Link>
-      )}
-
-      {user && isFieldRole(user.role) && <MyCustomJobs />}
-
-      {/* Leave sits above the job list: with dozens of upcoming jobs a section after them
-          is effectively out of reach on a phone. */}
-      <TimeOffSummary />
 
       {isLoading ? (
         <LoadingState label="Loading your jobs…" />
@@ -243,7 +196,36 @@ function FieldDashboard() {
           )}
         </div>
       )}
+
+      {/* Below the jobs, which come first (owner, 2026-12-30). The long lists above are cut short,
+          so this stays in reach, and leave is in the menu too. */}
+      <div className="mt-6">
+        <TimeOffSummary />
+        {/* One Excel of this month: jobs, leave, overtime, payments, and fuel for a driver (2026-12-20). */}
+        <Button
+          variant="ghost"
+          className="h-11 w-full text-muted-foreground sm:w-auto"
+          onClick={() => apiDownload("/my/export").catch((e) => toast.error("Could not download", { description: friendlyError(e) }))}
+        >
+          <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
+        </Button>
+      </div>
     </>
+  );
+}
+
+/** A thing the person starts often, one tap from their home page. */
+function Shortcut({ to, icon: Icon, label }: { to: "/field/fuel" | "/field/recce/new"; icon: typeof Fuel; label: string }) {
+  return (
+    <Link
+      to={to}
+      className="flex min-h-14 items-center gap-3 rounded-xl border bg-card px-3 py-2 font-medium transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-orange/20 text-orange-600 dark:text-brand-orange">
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="flex-1">{label}</span>
+    </Link>
   );
 }
 
@@ -268,10 +250,10 @@ function JobGroup({
   const hidden = jobs.length - shown.length;
   return (
     <section>
-      <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+      <h2 className="mb-2 flex items-baseline gap-2 text-base font-semibold">
         {title}
         {jobs.length > 0 && (
-          <span className="font-medium capitalize tracking-normal tabular-nums">
+          <span className="text-sm font-medium tabular-nums text-muted-foreground">
             {jobs.length}
           </span>
         )}

@@ -7,6 +7,7 @@ import { formatDistanceToNowStrict } from "date-fns";
 import { AlertTriangle, CheckCircle2, Cog, Hourglass, Layers, PlayCircle, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { MachineParts, MachinePicker, machineIdsOf } from "@/components/production/MachinePicker";
+import { KpiCard } from "@/components/kpi/KpiCard";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { ageDays, ageTone, changeLineMachines, fetchMachineBoard, lineSize, machinesOfBranch, type Machine, type MachineLine } from "@/api/machines";
 import { friendlyError } from "@/lib/friendly-error";
@@ -16,12 +17,13 @@ type Lane = { key: string; title: string; machine?: Machine; queued: MachineLine
 const SHOWN = 6;
 
 /**
- * The Production Manager's machine board: one lane per machine with what waits and what runs,
- * and a "needs you" lane for rejected lines and lines with no machine. Any line can be moved to
+ * The Production Executive's machine board. "needs" is what waits on them: the day's numbers, the
+ * rejected lines and the lines with no machine. "lanes" is one lane per machine with what waits
+ * and what runs; machines with nothing on them share a line at the end. Any line can be moved to
  * other machines from here; unfinished work on a machine it leaves goes back to the queue. A line
  * on several machines shows in each one's lane.
  */
-export function MachineBoard() {
+export function MachineBoard({ view: part }: { view: "needs" | "lanes" }) {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ["machine-board"], queryFn: fetchMachineBoard, refetchInterval: 30_000 });
   const move = useMutation({
@@ -82,50 +84,39 @@ export function MachineBoard() {
     />
   );
 
-  const stats = [
-    { label: "Waiting on machines", value: view.waiting, icon: Hourglass, tone: "text-sky-600" },
-    { label: "Running", value: view.runningCount, icon: PlayCircle, tone: "text-primary" },
-    { label: "Needs you", value: view.rejected.length + view.unrouted.length, icon: AlertTriangle, tone: "text-destructive" },
-    { label: "Made today", value: data.completed_today, icon: CheckCircle2, tone: "text-emerald-600" },
-  ];
+  if (part === "needs") {
+    const needs = [
+      { title: "Rejected by operators", icon: AlertTriangle, lines: view.rejected },
+      { title: "No machine", icon: Unplug, lines: view.unrouted },
+    ].filter((n) => n.lines.length > 0);
+    return (
+      <>
+        <div className="grid grid-cols-3 gap-3">
+          <KpiCard label="Waiting" value={view.waiting} icon={Hourglass} accent="orange" />
+          <KpiCard label="Running" value={view.runningCount} icon={PlayCircle} accent="primary" />
+          <KpiCard label="Made today" value={data.completed_today} icon={CheckCircle2} accent="success" />
+        </div>
+        {needs.map((n) => (
+          <section key={n.title} aria-label={n.title}>
+            <h2 className="mb-2 flex items-center gap-2 text-base font-semibold">
+              <n.icon className="h-4 w-4 text-destructive" aria-hidden /> {n.title} ({n.lines.length})
+            </h2>
+            <LaneList lines={n.lines} empty="" move={machineSelect} wide />
+          </section>
+        ))}
+      </>
+    );
+  }
+
+  const busy = view.lanes.filter((l) => l.queued.length + l.running.length > 0);
+  const idle = view.lanes.filter((l) => l.queued.length + l.running.length === 0);
+  const operatorsOf = (m?: Machine) => data.operators.filter((o) => !!m && o.machine_ids.includes(m.id));
 
   return (
-    <section className="mb-6 space-y-4" aria-label="Machine board">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="surface-panel flex items-center gap-3 p-4">
-            <s.icon className={cn("h-6 w-6", s.tone)} aria-hidden />
-            <div>
-              <div className="text-2xl font-bold tabular-nums">{s.value}</div>
-              <div className="text-xs text-muted-foreground">{s.label}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {(view.rejected.length > 0 || view.unrouted.length > 0) && (
-        <div className="surface-panel border-destructive/30 p-4">
-          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-destructive">
-            <AlertTriangle className="h-4 w-4" aria-hidden /> Needs you
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div>
-              <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Rejected by operators ({view.rejected.length})</h3>
-              <LaneList lines={view.rejected} empty="None." move={machineSelect} />
-            </div>
-            <div>
-              <h3 className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Unplug className="h-3 w-3" aria-hidden /> No machine ({view.unrouted.length})
-              </h3>
-              <LaneList lines={view.unrouted} empty="None." move={machineSelect} />
-            </div>
-          </div>
-        </div>
-      )}
-
+    <section className="space-y-4" aria-label="Machine board">
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {view.lanes.map((lane) => {
-          const ops = data.operators.filter((o) => !!lane.machine && o.machine_ids.includes(lane.machine.id));
+        {busy.map((lane) => {
+          const ops = operatorsOf(lane.machine);
           return (
             <div key={lane.key} className="surface-panel flex flex-col gap-3 p-4">
               <div className="flex items-start justify-between gap-2">
@@ -151,26 +142,43 @@ export function MachineBoard() {
                   ))
                 )}
               </div>
-              <div>
-                <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Waiting</h4>
-                <LaneList lines={lane.queued} empty="Queue empty." move={machineSelect} />
-              </div>
-              <div>
-                <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Running</h4>
-                <LaneList lines={lane.running} empty="Nothing running." move={machineSelect} />
-              </div>
+              {([["Running", lane.running], ["Waiting", lane.queued]] as const).map(
+                ([title, lines]) =>
+                  lines.length > 0 && (
+                    <div key={title}>
+                      <h4 className="mb-1 text-xs font-semibold text-muted-foreground">{title}</h4>
+                      <LaneList lines={lines} empty="" move={machineSelect} />
+                    </div>
+                  ),
+              )}
             </div>
           );
         })}
         {view.teamOnly.length > 0 && (
-          <div className="surface-panel flex flex-col gap-3 p-4">
+          <div className="surface-panel col-span-full flex flex-col gap-3 p-4">
             <h3 className="flex items-center gap-2 font-semibold">
               <Layers className="h-4 w-4 text-muted-foreground" aria-hidden /> Given to a team, no machine
             </h3>
-            <LaneList lines={view.teamOnly} empty="" move={machineSelect} />
+            <LaneList lines={view.teamOnly} empty="" move={machineSelect} wide />
           </div>
         )}
       </div>
+      {idle.length > 0 && (
+        <div className="rounded-xl border bg-card p-3.5">
+          <h3 className="mb-2 text-sm font-semibold">Free machines</h3>
+          <ul className="flex flex-wrap gap-2 text-sm">
+            {idle.map((l) => {
+              const ops = operatorsOf(l.machine);
+              return (
+                <li key={l.key} className="rounded-lg border px-2.5 py-1.5">
+                  <span className="font-medium">{l.title}</span>{" "}
+                  <span className={cn("text-xs", ops.length ? "text-muted-foreground" : "text-destructive")}>{ops.length ? ops.map((o) => o.name).join(", ") : "No operator"}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
@@ -206,12 +214,12 @@ function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
   );
 }
 
-function LaneList({ lines, empty, move }: { lines: MachineLine[]; empty: string; move: (l: MachineLine) => React.ReactNode }) {
+function LaneList({ lines, empty, move, wide }: { lines: MachineLine[]; empty: string; move: (l: MachineLine) => React.ReactNode; wide?: boolean }) {
   const [all, setAll] = useState(false);
   if (lines.length === 0) return <p className="px-1 text-[11px] text-muted-foreground">{empty}</p>;
   return (
     <>
-      <ul className="grid gap-1.5">
+      <ul className={cn("grid gap-1.5", wide && "sm:grid-cols-2 xl:grid-cols-3")}>
         {(all ? lines : lines.slice(0, SHOWN)).map((l) => (
           <LineRow key={l.id} l={l} move={move(l)} />
         ))}

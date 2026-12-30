@@ -5,7 +5,7 @@ import { Download, FileDown, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { EmbeddedPage, PageHeader } from "@/components/layout/PageHeader";
 import { LoadingState, errorText } from "@/components/layout/PageStates";
-import { ViewTabs } from "@/components/common/ViewTabs";
+import { PageTabs } from "@/components/common/PageTabs";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth-store";
@@ -72,8 +72,6 @@ export const Route = createFileRoute("/_portal/admin/master-library")({
   component: MasterLibraryPage,
 });
 
-const CRUMBS = [{ label: "Admin" }, { label: "Master Library" }];
-
 /**
  * The admin's official names: clients (with codes), media and locations, plus the machines
  * they are made on (moved here from the Production menu, 2026-12-25). Order forms pick from
@@ -83,7 +81,7 @@ const CRUMBS = [{ label: "Admin" }, { label: "Master Library" }];
 function MasterLibraryPage() {
   const { user } = useAuth();
   if (user?.role !== "ADMIN") {
-    return <PageHeader title="Master Library" description="Managed by the Admin." crumbs={CRUMBS} />;
+    return <PageHeader title="Master Library" description="Managed by the Admin." />;
   }
   return <Library />;
 }
@@ -150,8 +148,6 @@ function Library() {
     <>
       <PageHeader
         title="Master Library"
-        description="Names that order forms pick from, and everything the Admin sets up: users, logins, vehicles, credit cards, machines and banks."
-        crumbs={CRUMBS}
         actions={
           section.key === "names" && tab !== "rate-cards" && <>
             <Button variant="outline" className="rounded-xl" onClick={() => download.mutate("template")} disabled={busy("template")}>
@@ -169,12 +165,11 @@ function Library() {
         }
       />
 
-      <ViewTabs
+      <PageTabs
         label="Master Library sections"
         className="mb-3"
-        views={LIBRARY_SECTIONS.map((s) => ({ key: s.key, label: s.label }))}
+        tabs={LIBRARY_SECTIONS.map((s) => ({ key: s.key, label: s.label, count: sectionCounts[s.key] }))}
         value={section.key}
-        counts={sectionCounts}
         onChange={(key) => go(LIBRARY_SECTIONS.find((s) => s.key === key)!.tabs[0])}
       />
       <Tabs value={tab} onValueChange={(v) => go(v as LibraryTab)}>

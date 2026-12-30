@@ -40,12 +40,10 @@ function MyOrders() {
     <>
       <PageHeader
         title="My Orders"
-        description="Orders you created."
-        crumbs={[{ label: "Employee" }, { label: "My Orders" }]}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
-              <Download className="mr-2 h-4 w-4" /> Export matching orders
+            <Button variant="outline" className="rounded-xl" onClick={() => exportOrders(params)}>
+              <Download className="mr-2 h-4 w-4" /> Export
             </Button>
           </div>
         }
@@ -67,13 +65,10 @@ function MyOrders() {
         emptyText={filters.search.waiting ? "Nothing is waiting for your line items." : undefined}
         action={(o) => (
           <div className="flex justify-end gap-2">
-            <Link to="/employee/orders/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
-              View
-            </Link>
             {/* Header fields (store, location, PO) stay editable past billing, so the
                 link follows the header rule, not the line-item one. */}
             {["Active", "Installed", "BillingCompleted", "Pending"].includes(o.status) && (
-              <Link to="/employee/edit-order/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+              <Link to="/employee/edit-order/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: o.store_count === 0 ? "outline" : "ghost" })}>
                 <Edit className="mr-1 h-3.5 w-3.5" /> {o.store_count === 0 ? "Add Line Items" : "Edit"}
               </Link>
             )}

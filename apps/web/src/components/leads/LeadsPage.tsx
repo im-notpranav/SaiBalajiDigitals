@@ -98,14 +98,14 @@ export function LeadsPage({ base, home = false }: { base: LeadBase; home?: boole
         }
       />
       {s && (
-        <div className={cn("mb-5 grid grid-cols-2 gap-3 md:grid-cols-3", base === "/employee" ? "xl:grid-cols-5" : "xl:grid-cols-6")}>
+        <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           <KpiCard label="Open leads" value={openCount(s)} icon={FolderOpen} accent="primary" onClick={() => show("OPEN")} cta="Show" />
           {/* A CSM's leads are all assigned: to them. */}
-          {base !== "/employee" && <KpiCard label="Not assigned" value={s.by_status.NEW} icon={UserPlus} accent="orange" onClick={() => show("NEW")} cta="Show" />}
-          <KpiCard label="Follow-ups due" value={s.follow_ups_due} icon={CalendarClock} accent="orange" onClick={() => show("due")} cta="Show" />
-          <KpiCard label="Late now" value={s.late} icon={AlarmClock} accent="orange" onClick={() => show("late")} cta="Show" />
-          <KpiCard label="Converted" value={s.by_status.CONVERTED} icon={CheckCircle2} accent="primary" onClick={() => show("CONVERTED")} cta="Show" />
-          <KpiCard label="Lost" value={s.by_status.LOST} icon={XCircle} accent="info" onClick={() => show("LOST")} cta="Show" />
+          {base !== "/employee" && s.by_status.NEW > 0 && <KpiCard label="Not assigned" value={s.by_status.NEW} icon={UserPlus} accent="orange" onClick={() => show("NEW")} cta="Show" />}
+          {s.follow_ups_due > 0 && <KpiCard label="Follow-ups due" value={s.follow_ups_due} icon={CalendarClock} accent="orange" onClick={() => show("due")} cta="Show" />}
+          {s.late > 0 && <KpiCard label="Late now" value={s.late} icon={AlarmClock} accent="orange" onClick={() => show("late")} cta="Show" />}
+          {s.by_status.CONVERTED > 0 && <KpiCard label="Converted" value={s.by_status.CONVERTED} icon={CheckCircle2} accent="primary" onClick={() => show("CONVERTED")} cta="Show" />}
+          {s.by_status.LOST > 0 && <KpiCard label="Lost" value={s.by_status.LOST} icon={XCircle} accent="info" onClick={() => show("LOST")} cta="Show" />}
         </div>
       )}
       <ViewTabs

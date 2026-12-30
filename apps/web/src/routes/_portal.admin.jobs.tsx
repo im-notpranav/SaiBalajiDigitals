@@ -229,9 +229,9 @@ function JobsPage() {
                         CSM: {j.csm.name}
                       </div>
                     )}
-                    <div className="whitespace-nowrap font-mono text-[11px] text-muted-foreground">
-                      {j.label}
-                    </div>
+                    {j.label !== (j.order?.order_no ?? j.custom_name) && (
+                      <div className="whitespace-nowrap font-mono text-[11px] text-muted-foreground">{j.label}</div>
+                    )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
                     <div>{formatJobDates(j.start_date, j.end_date)}</div>

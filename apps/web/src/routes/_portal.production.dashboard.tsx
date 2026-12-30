@@ -78,31 +78,28 @@ function ProductionDashboard() {
     <>
       <PageHeader
         title="My Production"
-        description="The work on your machines or given to you, and how far along it is."
-        crumbs={[{ label: "Dashboard" }]}
+        help={
+          <DashboardGuide>
+            <p>
+              <strong>Your queue</strong> is where you mark each item finished. This page shows how much is left.
+            </p>
+            <p>
+              <strong>SFT</strong> means square feet, the size of the print work.
+            </p>
+            <p>
+              <strong>Order cards:</strong> click one to see the order's sizes and details. A line on several machines
+              is complete once each machine's part is finished.
+            </p>
+          </DashboardGuide>
+        }
         actions={
-          <Button asChild size="lg" className="rounded-xl shadow-soft">
+          <Button asChild className="h-11 rounded-xl">
             <Link to="/production/queue">
               <Workflow className="mr-2 h-4 w-4" aria-hidden /> Open my queue
             </Link>
           </Button>
         }
       />
-
-      {toDo.length > 0 && <WorkFilterBar value={filters} onChange={setFilters} lines={toDo} label="Search my orders" />}
-
-      <DashboardGuide>
-        <p>
-          <strong>Your queue</strong> is where you mark each item finished. This page shows how much is left.
-        </p>
-        <p>
-          <strong>SFT</strong> means square feet, the size of the print work.
-        </p>
-        <p>
-          <strong>Order cards:</strong> click one to see the order's sizes and details. A line on several machines
-          is complete once each machine's part is finished.
-        </p>
-      </DashboardGuide>
 
       {isLoading || queue.isLoading ? (
         <LoadingState label="Loading your work…" />
@@ -112,7 +109,7 @@ function ProductionDashboard() {
         <>
           <AttentionList items={attention} className="mb-6" />
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none">
             <KpiCard
               label="Items To Do"
               value={toDo.length}
@@ -131,16 +128,18 @@ function ProductionDashboard() {
               cta="Open the list"
               to="/production/queue"
             />
-            <KpiCard
-              label="On Hold"
-              value={flagged}
-              icon={Flag}
-              accent="warning"
-              hint="Flagged, waiting for an admin"
-              cta="See which"
-              to="/production/queue"
-              search={{ filter: "flagged" }}
-            />
+            {flagged > 0 && (
+              <KpiCard
+                label="On Hold"
+                value={flagged}
+                icon={Flag}
+                accent="warning"
+                hint="Flagged, waiting for an admin"
+                cta="See which"
+                to="/production/queue"
+                search={{ filter: "flagged" }}
+              />
+            )}
             <KpiCard
               label="Finished"
               value={done}
@@ -152,12 +151,13 @@ function ProductionDashboard() {
             />
           </div>
 
-          <section className="mt-8" aria-labelledby="my-orders-heading">
+          <section className="mt-6" aria-labelledby="my-orders-heading">
             <SectionHeading
               id="my-orders-heading"
               title="My orders"
               description="Orders with work left come first."
             />
+            {toDo.length > 0 && <WorkFilterBar value={filters} onChange={setFilters} lines={toDo} label="Search my orders" />}
             {sorted.length === 0 ? (
               <EmptyState
                 icon={CheckCircle2}
