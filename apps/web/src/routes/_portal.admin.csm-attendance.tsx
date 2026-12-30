@@ -6,7 +6,7 @@ export const Route = createFileRoute("/_portal/admin/csm-attendance")({
   head: () => ({ meta: [{ title: "CSM Attendance — SBD BMS" }] }),
   component: () => (
     <>
-      <PageHeader title="CSM Attendance" description="Daily logins, visits and leave. Press a CSM to see their calendar." crumbs={[{ label: "CSM Attendance" }]} />
+      <PageHeader title="CSM Attendance" description="Visits, logins and leave. Press a CSM to see their calendar." crumbs={[{ label: "CSM Attendance" }]} />
       <CsmAttendancePage />
     </>
   ),

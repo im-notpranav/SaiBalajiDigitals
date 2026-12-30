@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 import { addDays, parseDay, todayIST } from "../../src/utils/work-allocation";
 import { sendDaySheetReminders } from "../../src/services/day-sheet";
@@ -30,7 +30,10 @@ beforeAll(async () => {
   await prisma.branch.update({ where: { id: home }, data: { office_lat: OFFICE.lat, office_lng: OFFICE.lng, office_radius_m: 300 } });
 });
 
-describe("login and logout", () => {
+describe("login and logout on every working day, when it is switched on", () => {
+  beforeAll(() => void (process.env.CSM_DAILY_LOGIN = "1"));
+  afterAll(() => void delete process.env.CSM_DAILY_LOGIN);
+
   it("marks the day present, and shows the Admin a login away from the office", async () => {
     const u = await makeUser("CSM");
     expect((await stamp(u, "in", OFFICE)).status).toBe(201);
@@ -73,6 +76,19 @@ describe("login and logout", () => {
 });
 
 describe("visits and no-uniform days", () => {
+  it("refuses a login without a visit while the daily login is off, but lets an open one log out", async () => {
+    const u = await makeUser("CSM");
+    expect((await stamp(u, "in", OFFICE)).status).toBe(409);
+    await prisma.user.update({ where: { id: u.id }, data: { created_at: new Date(Date.now() - 40 * 86_400_000) } });
+    const last = addDays(`${today.slice(0, 7)}-01`, -1).slice(0, 7);
+    const mine = (await as(u).get(`/api/attendance/mine?month=${last}`)).body;
+    expect(mine).toMatchObject({ daily_login: false, totals: { no_login: 0 } });
+    expect(mine.days.some((d: any) => d.status === "NO_LOGIN")).toBe(false);
+    expect((await as(boss).get("/api/csm-requests/attendance")).body.daily_login).toBe(false);
+    await prisma.attendance.create({ data: { user_id: u.id, kind: "DUTY", day: parseDay(today), in_at: new Date(Date.now() - 3_600_000), in_lat: OFFICE.lat, in_lng: OFFICE.lng } });
+    expect((await stamp(u, "out", OFFICE)).status).toBe(201);
+  });
+
   it("lets a CSM log in for a visit only once it is approved, away from the office and not marked", async () => {
     const u = await makeUser("CSM");
     const r = await ask(u, { kind: "VISIT", day: today, reason: "Measure the site", client_name: "Big C", area: "Kurnool" });

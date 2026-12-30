@@ -6,7 +6,7 @@ import { withRole } from "../utils/roles";
 import { csmBranch } from "../utils/branches";
 import { deciderSays } from "../utils/approval-kinds";
 import { coveredBy } from "../utils/csm-cover";
-import { CSM_DAY_NAME, CSM_LEAVE_LIVE, CSM_LEAVE_WAITING, CSM_STAFF } from "../utils/csm-requests";
+import { CSM_DAY_NAME, CSM_LEAVE_LIVE, CSM_LEAVE_WAITING, CSM_STAFF, csmDailyLogin } from "../utils/csm-requests";
 import { dayQuery } from "../utils/validators";
 import { addDays, dayKey, daysBetween, parseDay, todayIST } from "../utils/work-allocation";
 import { closeMissedLogouts } from "../services/attendance";
@@ -475,6 +475,7 @@ export const csmAttendance = async (req: Request, res: Response) => {
     return res.json({
       month,
       today: todayIST(),
+      daily_login: csmDailyLogin(),
       people: people.map((p) => ({ ...csmTotals(p), calendar: p.days })),
       missed: missed.map((m) => ({ ...m, day: dayKey(m.day) })),
       /** Branches with no office location, where "Away from office" cannot be told. */

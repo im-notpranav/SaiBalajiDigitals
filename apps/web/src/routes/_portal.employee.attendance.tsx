@@ -6,7 +6,7 @@ export const Route = createFileRoute("/_portal/employee/attendance")({
   head: () => ({ meta: [{ title: "My Attendance — SBD BMS" }] }),
   component: () => (
     <>
-      <PageHeader title="My Attendance" description="Log in and out with a photo each day, and ask for visits and no-uniform days." crumbs={[{ label: "My Attendance" }]} />
+      <PageHeader title="My Attendance" description="Ask for visits and no-uniform days, and log in and out with a photo at each approved visit." crumbs={[{ label: "My Attendance" }]} />
       <MyDays />
     </>
   ),

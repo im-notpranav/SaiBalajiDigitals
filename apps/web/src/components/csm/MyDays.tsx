@@ -24,7 +24,10 @@ import { CsmCalendar } from "./CsmCalendar";
 
 const mine = (month: string) => ({ queryKey: ["attendance", "mine-csm", month], queryFn: () => fetchMyCsmDays(month), refetchInterval: 300_000 });
 
-/** The login or logout button, with a login for each approved visit of today. */
+/**
+ * The login or logout button, with a login for each approved visit of today. While the login is
+ * only for visits, nothing shows on a day without one.
+ */
 export function CsmLoginCard({ link }: { link?: boolean }) {
   const { data } = useQuery(mine(thisMonth()));
   const [way, setWay] = useState<"in" | "out" | null>(null);
@@ -42,6 +45,8 @@ export function CsmLoginCard({ link }: { link?: boolean }) {
     setVisit(v);
     setWay(next);
   };
+  const daily = !!data?.daily_login;
+  if (!daily && !open && !data?.visits.length) return null;
   return (
     <section className="mb-4 grid gap-3 rounded-xl border border-info/30 bg-info/5 p-4" aria-label="Login and logout">
       <div className="flex flex-wrap items-center gap-3">
@@ -51,13 +56,13 @@ export function CsmLoginCard({ link }: { link?: boolean }) {
             {open ? `${at ? `Visiting ${at.client_name} since` : "Logged in at"} ${format(new Date(open.in_at), "h:mm a")}` : today?.minutes ? `Worked ${hours(today.minutes)} today` : today?.day_off ? `Day off: ${today.day_off}` : "Not logged in"}
           </div>
           <div className="text-sm text-muted-foreground">
-            {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far. Log out with a photo when you finish.` : "Log in with a photo when you start. Your place is saved with it."}
+            {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far. Log out with a photo when you finish.` : daily ? "Log in with a photo when you start. Your place is saved with it." : "Log in with a photo when you reach the visit. Your place is saved with it."}
             {link && <>{" "}<Link to="/employee/attendance" className="font-medium text-primary hover:underline">My attendance</Link></>}
           </div>
         </div>
-        <Button className={cn("h-12 w-full px-6 text-base sm:w-auto", open && "bg-brand-orange text-white hover:bg-brand-orange/90")} disabled={!data} onClick={() => begin(null, open ? "out" : "in")}>
+        {(daily || open) && <Button className={cn("h-12 w-full px-6 text-base sm:w-auto", open && "bg-brand-orange text-white hover:bg-brand-orange/90")} disabled={!data} onClick={() => begin(null, open ? "out" : "in")}>
           {open ? <LogOut className="mr-2 h-5 w-5" aria-hidden /> : <LogIn className="mr-2 h-5 w-5" aria-hidden />} {open ? "Log out" : "Log in"}
-        </Button>
+        </Button>}
       </div>
       {!!data?.visits.length && (
         <ul className="grid gap-2 border-t border-info/30 pt-3">
@@ -107,8 +112,8 @@ export function MyDays() {
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
         <div className="grid gap-4">
-          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, { label: "No login", value: String(t.no_login) }, { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
-          <CsmCalendar month={month} today={data.today} days={data.days} name={t?.name ?? "My day"} />
+          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, ...(data.daily_login ? [{ label: "No login", value: String(t.no_login) }] : []), { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
+          <CsmCalendar month={month} today={data.today} days={data.days} name={t?.name ?? "My day"} dailyLogin={data.daily_login} />
           <Panel title="My requests" description="Visits and no-uniform days of this month. The Admin approves them." className="[&_h3]:text-base">
             {!asked?.requests.length ? (
               <p className="py-4 text-center text-sm text-muted-foreground">Nothing asked for this month.</p>

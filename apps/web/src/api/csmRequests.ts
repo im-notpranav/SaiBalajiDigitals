@@ -97,12 +97,16 @@ export interface MyCsmDays {
   open: (AttendanceEntry & { visit_id: number | null }) | null;
   days: CsmDay[];
   totals: CsmTotals | null;
+  /** False while the app login is only for approved visits. */
+  daily_login: boolean;
   /** Today's approved visits not begun. */
   visits: { id: number; client_name: string | null; area: string | null; reason: string }[];
 }
 export interface CsmAttendance {
   month: string;
   today: string;
+  /** False while the app login is only for approved visits. */
+  daily_login: boolean;
   people: (CsmTotals & { calendar: CsmDay[] })[];
   missed: { id: number; day: string; in_at: string; in_address: string | null; user: Person }[];
   no_office: string[];

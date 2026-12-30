@@ -17,7 +17,7 @@ const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "â
 const KINDS: CsmDayStatus[] = ["PRESENT", "HALF_DAY", "NO_LOGIN", "ON_LEAVE", "DAY_OFF"];
 
 /** A CSM's month: each date in the colour of its status, with its login, visits and flags. */
-export function CsmCalendar({ month, today, days, name, canReview }: { month: string; today: string; days: CsmDay[]; name: string; canReview?: boolean }) {
+export function CsmCalendar({ month, today, days, name, canReview, dailyLogin }: { month: string; today: string; days: CsmDay[]; name: string; canReview?: boolean; dailyLogin: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const lead = (new Date(`${month}-01T00:00:00`).getDay() + 6) % 7; // weeks start on Monday
   const shown = days.find((d) => d.day === open);
@@ -25,7 +25,7 @@ export function CsmCalendar({ month, today, days, name, canReview }: { month: st
   return (
     <div className="surface-panel p-2 sm:p-4">
       <ul className="mb-3 flex flex-wrap gap-1.5" aria-label="What the colours mean, with the number of days">
-        {KINDS.map((k) => (
+        {KINDS.filter((k) => dailyLogin || k !== "NO_LOGIN").map((k) => (
           <li key={k} className={cn("rounded-md px-2 py-1 text-xs font-medium", csmKind(k).fill)}>
             {csmKind(k).label} <strong className="tabular-nums">{days.filter((d) => d.status === k).length}</strong>
           </li>

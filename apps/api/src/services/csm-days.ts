@@ -1,12 +1,13 @@
 import { prisma } from "../utils/prisma";
-import { CSM_STAFF } from "../utils/csm-requests";
+import { CSM_STAFF, csmDailyLogin } from "../utils/csm-requests";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
 
 /**
  * Each CSM's days, worked out from their logins, approved visits, leave, Sundays and public
  * holidays (owner, 2026-12-30). A login and a logout, each with a photo, make a day present; a
  * missed logout makes it a half day until the Admin enters the time. A punch on the office machine
- * counts as well, but is not known here, so a day with no login is never called absent.
+ * counts as well, but is not known here, so a day with no login is never called absent. While the
+ * app login is only for visits, such a day is left blank.
  */
 export type CsmDayStatus = "PRESENT" | "HALF_DAY" | "ON_LEAVE" | "DAY_OFF" | "NO_LOGIN";
 
@@ -62,6 +63,7 @@ export async function csmDays(from: Date, to: Date, userId?: number): Promise<Cs
   ]);
   const holiday = new Map(holidays.map((h) => [dayKey(h.day), h.name]));
   const today = todayIST();
+  const daily = csmDailyLogin();
   const dates: string[] = [];
   for (let d = dayKey(from); d < dayKey(to); d = addDays(d, 1)) dates.push(d);
 
@@ -80,7 +82,7 @@ export async function csmDays(from: Date, to: Date, userId?: number): Promise<Cs
         : leave && !day_off ? "ON_LEAVE"
         : day > today ? null
         : day_off ? "DAY_OFF"
-        : day === today ? null
+        : day === today || !daily ? null
         : "NO_LOGIN";
       return {
         day,

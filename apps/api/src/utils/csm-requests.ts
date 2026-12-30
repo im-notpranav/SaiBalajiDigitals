@@ -8,6 +8,12 @@ export const CSM_LEAVE_WAITING = {
 /** Leave that holds its dates: asked for, or approved. */
 export const CSM_LEAVE_LIVE = { status: { in: ["WITH_COVER", "COVER_REFUSED", "WITH_ADMIN", "APPROVED"] } } satisfies Prisma.CsmLeaveWhereInput;
 
+/**
+ * Whether CSMs log in and out in the app on a normal office day. Off for now (owner, 2026-12-30):
+ * the app login is only for an approved site or client visit. CSM_DAILY_LOGIN=1 brings it back.
+ */
+export const csmDailyLogin = () => process.env.CSM_DAILY_LOGIN === "1";
+
 export const CSM_DAY_NAME = { NO_UNIFORM: "No-uniform day", VISIT: "Client or site visit" } as const;
 
 /**

@@ -1,5 +1,5 @@
 import { csmBranch } from "../utils/branches";
-import { CSM_STAFF, isCsmStaff } from "../utils/csm-requests";
+import { CSM_STAFF, csmDailyLogin, isCsmStaff } from "../utils/csm-requests";
 import { isAway } from "../utils/distance";
 import { csmDays, csmTotals } from "../services/csm-days";
 import { randomUUID } from "node:crypto";
@@ -130,8 +130,10 @@ const stamp = (kind: "IN" | "OUT", work: "DUTY" | "OVERTIME") => async (req: Req
     await closeMissedLogouts();
     const now = new Date();
     // A CSM logs in from anywhere, on any day; away from the office with no visit, the Admin sees it.
+    // For now only for an approved visit. Logging out always works, for a login already open.
     const csm = user.role === "CSM";
     const visit = csm && kind === "IN" ? visitOf(req) : null;
+    if (csm && kind === "IN" && !visit && !csmDailyLogin()) throw new HttpError(409, "Login is only for an approved site or client visit.");
     const away = csm && !visit ? !!isAway(place, await officeOf(user.id)) : false;
 
     // Turned away before the photo is stored; checked again under the lock below.
@@ -245,7 +247,7 @@ export const myAttendance = async (req: Request, res: Response) => {
         csmDays(from, to, req.user!.id),
         prisma.csmDayRequest.findMany({ where: { user_id: req.user!.id, kind: "VISIT", status: "APPROVED", day: today, attendance: null }, select: { id: true, client_name: true, area: true, reason: true }, orderBy: { id: "asc" } }),
       ]);
-      return res.json({ month, today: todayIst(), open: open && out(open), days: mine?.days ?? [], totals: mine && csmTotals(mine), visits });
+      return res.json({ month, today: todayIst(), open: open && out(open), days: mine?.days ?? [], totals: mine && csmTotals(mine), visits, daily_login: csmDailyLogin() });
     }
     const [open, rows, track, start, [me]] = await Promise.all([
       prisma.attendance.findFirst({ where: { user_id: req.user!.id, status: "OPEN" }, include }),

@@ -46,7 +46,7 @@ export function CsmAttendancePage() {
           {person ? (
             <section className="grid gap-2">
               <h2 className="text-lg font-bold">{person.name}</h2>
-              <CsmCalendar month={month} today={data.today} days={person.calendar} name={person.name} canReview />
+              <CsmCalendar month={month} today={data.today} days={person.calendar} name={person.name} canReview dailyLogin={data.daily_login} />
             </section>
           ) : (
             <div className="overflow-hidden rounded-xl border bg-card">
@@ -57,7 +57,7 @@ export function CsmAttendancePage() {
                       <th scope="col" className={TH}>CSM</th>
                       <th scope="col" className={cn(TH, "text-right")}>Days present</th>
                       <th scope="col" className={cn(TH, "text-right")}>Half days</th>
-                      <th scope="col" className={cn(TH, "text-right")}>No login</th>
+                      {data.daily_login && <th scope="col" className={cn(TH, "text-right")}>No login</th>}
                       <th scope="col" className={cn(TH, "text-right")}>On leave</th>
                       <th scope="col" className={cn(TH, "text-right")}>Away from office</th>
                       <th scope="col" className={cn(TH, "text-right")}>Visits done</th>
@@ -65,12 +65,12 @@ export function CsmAttendancePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {!data.people.length && <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">No CSM yet.</td></tr>}
+                    {!data.people.length && <tr><td colSpan={data.daily_login ? 8 : 7} className="p-8 text-center text-muted-foreground">No CSM yet.</td></tr>}
                     {data.people.map((p) => (
                       <tr key={p.user_id} {...rowOpen(() => setWho(p.user_id))} className={cn(ROW_CLASS, "border-b last:border-0 hover:bg-blue-500/5")}>
                         <th scope="row" className="px-3 py-2.5 text-left font-semibold">{p.name}</th>
                         <td className="px-3 py-2.5 text-right font-bold tabular-nums">{p.days}</td>
-                        {cell(p.half_days)}{cell(p.no_login, true)}{cell(p.leave)}{cell(p.away, true)}{cell(p.visits)}{cell(p.no_uniform)}
+                        {cell(p.half_days)}{data.daily_login && cell(p.no_login, true)}{cell(p.leave)}{cell(p.away, true)}{cell(p.visits)}{cell(p.no_uniform)}
                       </tr>
                     ))}
                   </tbody>
