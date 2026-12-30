@@ -38,8 +38,8 @@ export function CompletedOrders({
       <OrdersFilterBar filters={filters} total={total} shown={orders.length} />
       {canExport && total > 0 && (
         <div className="mb-3 flex justify-end">
-          <Button variant="secondary" size="sm" className="rounded-xl" onClick={() => exportOrders(filters.params)}>
-            <Download className="mr-2 h-4 w-4" aria-hidden /> Export matching orders
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={() => exportOrders(filters.params)}>
+            <Download className="mr-2 h-4 w-4" aria-hidden /> Export
           </Button>
         </div>
       )}

@@ -197,8 +197,8 @@ function ProdManagerAssignPage() {
           description={narrowed ? "Clear the search or filters above to see every order." : undefined}
         />
       ) : (
-        <div className="space-y-4">
-          {orders.map((order) => (
+        <div className="space-y-3">
+          {orders.map((order, i) => (
             <AssignOrderSection
               key={order.id}
               order={order}
@@ -207,6 +207,8 @@ function ProdManagerAssignPage() {
               onActivate={() => setActiveOrder(order.id)}
               picked={picked.has(order.id)}
               onPick={(on) => pick(order.id, on)}
+              // The first is open; the others open with a click, or all of them once the list is narrowed.
+              startOpen={narrowed || i === 0}
             />
           ))}
         </div>

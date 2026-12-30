@@ -312,3 +312,24 @@ export async function sendRecceMonthlyEmail(
     files.map((f) => ({ name: f.name, data: f.data })),
   );
 }
+
+/** The client's unpaid bills, weekly or as the month's reminder, with the statement attached (owner, 2026-12-30). */
+export async function sendClientStatementEmail(
+  who: { to: string; cc: string[] },
+  s: { monthly: boolean; client: string; on: string; bills: number; due: string; overdue: string | null },
+  file: MailFile,
+) {
+  const title = s.monthly ? "Payment reminder" : "Weekly outstanding statement";
+  const p = (text: string) => `<p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">${text}</p>`;
+  const body = `
+    ${p(`Dear ${esc(s.client)},`)}
+    ${p(`${s.monthly ? "This is a reminder of" : "These are"} your bills from Sai Balaji Digitals that are still to be paid, as on ${esc(s.on)}. The statement is attached.`)}
+    ${table(
+      infoRow("Bills to pay", String(s.bills)) +
+        infoRow("Total to pay", `<strong>₹${esc(s.due)}</strong>`) +
+        (s.overdue ? infoRow("Of it overdue", `<strong style="color:#9f4417;">₹${esc(s.overdue)}</strong>`) : ""),
+    )}
+    ${p("If you have paid already, please ignore this email. You can also see your bills under Payments in your client login.")}
+  `;
+  await sendNow({ kind: "STATEMENT", to: who.to, cc: who.cc, subject: `${title} as on ${s.on} — Sai Balaji Digitals`, html: wrap(title, body), files: [file] });
+}

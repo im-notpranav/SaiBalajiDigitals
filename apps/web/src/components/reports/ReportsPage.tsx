@@ -202,7 +202,7 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
       />
 
       {tabs.length > 1 && (
-        <div role="tablist" aria-label="Report" className="-mx-1 mb-4 flex gap-1 overflow-x-auto px-1 pb-1">
+        <div role="tablist" aria-label="Report" className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] md:flex-wrap">
           {tabs.map((t) => (
             <button
               key={t}
@@ -211,10 +211,10 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
               aria-selected={t === tab}
               onClick={() => set({ tab: t })}
               className={cn(
-                "shrink-0 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "min-h-10 shrink-0 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 t === tab
-                  ? "border-primary/40 bg-primary text-primary-foreground shadow-soft"
-                  : "border-transparent bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-card hover:border-primary",
               )}
             >
               {TAB_INFO[t].label}
@@ -223,7 +223,7 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
         </div>
       )}
 
-      <section className="surface-panel mb-4 p-3 sm:p-4">
+      <section className="mb-4" aria-label="Filters">
         <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
           <ReportFilters search={search} onSearch={set} dates={!info.now} csm={!!info.csm} client={!!info.client} />
           {info.operator && (data?.operators?.length ?? 0) > 0 && (
@@ -256,7 +256,7 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
           )}
           {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin self-center text-muted-foreground" aria-label="Updating" />}
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{info.dates}</p>
+        <p className="mt-2 text-xs text-muted-foreground">{info.dates}</p>
       </section>
 
       {isLoading ? (

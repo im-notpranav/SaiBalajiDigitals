@@ -41,8 +41,8 @@ export function LibrarySearch({ size }: { size?: "sm" }) {
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button type="button" variant="outline" size={size}>
-          <BookOpen aria-hidden /> Search stored names
+        <Button type="button" variant="ghost" size={size}>
+          <BookOpen aria-hidden /> Stored names
         </Button>
       </SheetTrigger>
       <SheetContent

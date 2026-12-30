@@ -36,9 +36,8 @@ function DesignerDashboard() {
       <PageHeader
         title="Design Dashboard"
         description="Give each order the location of its design files. Operators copy it from their queue."
-        crumbs={[{ label: "Dashboard" }]}
         actions={
-          <Button asChild size="lg" className="rounded-xl shadow-soft">
+          <Button asChild variant="outline" className="rounded-xl">
             <Link to="/designer/orders">
               <Boxes className="mr-2 h-4 w-4" aria-hidden /> All orders
             </Link>
@@ -51,14 +50,14 @@ function DesignerDashboard() {
         <ErrorState title="Couldn't load the dashboard" error={error} onRetry={() => refetch()} />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KpiCard label="Without a Location" value={data.summary.missing} icon={FolderX} accent="orange" hint="Orders in production" cta="See the orders" to="/designer/orders" />
             <KpiCard label="With a Location" value={data.summary.ready} icon={FolderOpen} accent="info" hint="Orders in production" cta="See the orders" to="/designer/completed" />
             <KpiCard label="Added Today" value={data.summary.set_today} icon={CheckCircle2} accent="success" hint="Locations saved today" />
             <KpiCard label="Added This Month" value={data.summary.set_this_month} icon={CalendarCheck} accent="primary" hint="Locations saved this month" />
           </div>
 
-          <section className="mt-8" aria-labelledby="waiting-heading">
+          <section className="mt-6" aria-labelledby="waiting-heading">
             <SectionHeading id="waiting-heading" title="Orders without a location" description="Newest first. Add the folder here, or open the order for its sizes." />
             {data.waiting.length === 0 ? (
               <EmptyState icon={CheckCircle2} title="Every order in production has a location" />
@@ -112,7 +111,7 @@ function DesignerDashboard() {
           </section>
 
           {data.recent.length > 0 && (
-            <section className="mt-8" aria-labelledby="recent-heading">
+            <section className="mt-6" aria-labelledby="recent-heading">
               <SectionHeading id="recent-heading" title="Added last" description="The ten latest locations." />
               <ul className="grid gap-3 md:grid-cols-2">
                 {data.recent.map((o) => (

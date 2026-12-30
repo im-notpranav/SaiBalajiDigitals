@@ -1,13 +1,13 @@
-import { cn } from "@/lib/utils";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { AlertOctagon, ShieldAlert, Edit, Lock, Download, Plus } from "lucide-react";
+import { AlertOctagon, Edit, Lock, Download, MoreHorizontal, Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrdersFilterBar, OrdersPager, useOrdersFilters } from "@/components/orders/OrdersListFilters";
 import { parseOrdersSearch } from "@/components/orders/orders-search";
 import { ForceCloseDialog } from "@/components/orders/ForceCloseDialog";
 import { OrdersTable } from "@/components/orders/OrdersTable";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchOrders, fetchWaitingOrderCount, closeOrder, exportOrders } from "@/api/orders";
 import {
@@ -83,8 +83,7 @@ function AdminOrders() {
     <>
       <PageHeader
         title="Order Oversight"
-        description="Every order, every status."
-        crumbs={[{ label: "Orders" }, { label: "Orders" }]}
+        description={readOnly ? undefined : "Edits and closures you make here are kept in the audit log."}
         actions={
           <div className="flex flex-wrap gap-2">
             {!readOnly && (
@@ -92,21 +91,13 @@ function AdminOrders() {
                 <Plus className="mr-2 h-4 w-4" /> Allot Order
               </Button>
             )}
-            <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
-              <Download className="mr-2 h-4 w-4" /> Export matching orders
+            <Button variant="outline" className="rounded-xl" onClick={() => exportOrders(params)}>
+              <Download className="mr-2 h-4 w-4" /> Export
             </Button>
             <EmailExportDialog filters={params} section={section} q={debouncedQ || undefined} />
           </div>
         }
       />
-      {!readOnly && (
-        <div className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-warning-foreground">
-          <ShieldAlert className="mr-2 inline h-4 w-4" />
-          <span className="font-semibold">Admin Override:</span> edits and closures here bypass role-restricted flows and are recorded in
-          the audit log with a distinct action type.
-        </div>
-      )}
-      
       <OrdersFilterBar
         filters={filters}
         total={data?.pagination?.total || data?.orders?.length || 0}
@@ -126,31 +117,43 @@ function AdminOrders() {
         columnFilters={columnFilters}
         rowLink={(o) => ({ to: "/admin/orders/$id", params: { id: String(o.id) } })}
         emptyText={filters.search.waiting ? "No allotted order is waiting for its CSM." : undefined}
-        action={(o) => (
-          // Words on phones' cards and wide screens; icons between, so the table fits without scrolling.
-          <div className="flex justify-end gap-2 md:gap-1 2xl:gap-2">
-            <Link to="/admin/orders/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
-              View
-            </Link>
-            {!readOnly && o.status !== "Completed" && (
-              <>
-                <Link to="/admin/edit-order/$id" params={{ id: String(o.id) }} title="Edit" className={cn(buttonVariants({ size: "sm", variant: "outline" }), "md:max-2xl:px-2")}>
-                  <Edit className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Edit</span>
-                </Link>
-                {o.status === "Pending" && (
-                  <Button size="sm" variant="outline" title="Close" className="md:max-2xl:px-2" onClick={() => setClosingOrder(o as Order)}>
-                    <Lock className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Close</span>
-                  </Button>
-                )}
-                {canForce && o.status !== "PaymentReceived" && (
-                  <Button size="sm" variant="destructive" title="Force close" className="md:max-2xl:px-2" onClick={() => setForcing(o as Order)}>
-                    <AlertOctagon className="h-3.5 w-3.5" aria-hidden /> <span className="md:max-2xl:sr-only">Force close</span>
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        action={
+          readOnly
+            ? undefined
+            : (o) => {
+                if (o.status === "Completed") return null;
+                const closable = o.status === "Pending";
+                const forcible = canForce && o.status !== "PaymentReceived";
+                return (
+                  <div className="flex justify-end gap-1">
+                    <Link to="/admin/edit-order/$id" params={{ id: String(o.id) }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
+                      <Edit className="h-3.5 w-3.5" aria-hidden /> Edit
+                    </Link>
+                    {(closable || forcible) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button size="sm" variant="ghost" className="px-2" aria-label={`More for ${o.order_no}`}>
+                            <MoreHorizontal className="h-4 w-4" aria-hidden />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {closable && (
+                            <DropdownMenuItem onSelect={() => setClosingOrder(o as Order)}>
+                              <Lock className="h-4 w-4" aria-hidden /> Close
+                            </DropdownMenuItem>
+                          )}
+                          {forcible && (
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setForcing(o as Order)}>
+                              <AlertOctagon className="h-4 w-4" aria-hidden /> Force close
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                );
+              }
+        }
       />
       <OrdersPager filters={filters} total={data?.pagination?.total || 0} />
 

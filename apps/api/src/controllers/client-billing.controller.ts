@@ -1,13 +1,16 @@
 import { clientCsms, csmIn } from "../utils/client-owner";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { statementExcel, statementName, statementOf, statementPdf } from "../services/client-statement";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { billAskBlocker } from "../utils/bill-followup";
 import { shortNames } from "../utils/client-short-names";
 import { billPayable, CREDIT_FIELDS, EPSILON } from "../utils/order-billing";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { prisma } from "../utils/prisma";
-import { round2 } from "../utils/report-range";
+import { creditDaysOf } from "../utils/cash-bill";
+import { calendarDays, istDay, round2, todayIst } from "../utils/report-range";
+import { addDays } from "../utils/work-allocation";
 
 /**
  * The money side of the client portal (owner, 2026-12-25): the orders with work waiting for its
@@ -83,11 +86,13 @@ export async function ordersInBilling(client: { id: number; is_cash: boolean; no
 }
 
 /** Every bill raised for this client, newest first. A bill written off with its order is not due. */
-export async function billsOf(clientId: number) {
+export async function billsOf(clientId: number, now = new Date()) {
+  const today = todayIst(now);
+  const client = await prisma.client.findUnique({ where: { id: clientId }, select: { credit_days: true } });
   const bills = await prisma.invoice.findMany({
     where: { order: { client_id: clientId, merged_into_id: null } },
     select: {
-      id: true, invoice_no: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, billing_date: true, created_at: true, payment_received_at: true,
+      id: true, invoice_no: true, is_cash: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, billing_date: true, created_at: true, payment_received_at: true,
       order: { select: { id: true, order_no: true, po_number: true, status: true } },
     },
   });
@@ -96,13 +101,18 @@ export async function billsOf(clientId: number) {
       const total = billPayable(b);
       const paid = round2(Number(b.amount_received ?? 0));
       const due = b.order.status === "Completed" ? 0 : round2(Math.max(0, total - paid));
+      const billed = b.billing_date ?? b.created_at;
+      const due_on = addDays(istDay(billed), creditDaysOf(b, client?.credit_days));
       return {
         id: b.id,
         invoice_no: b.invoice_no,
         order_id: b.order.id,
         order_no: b.order.order_no,
         po_number: b.order.po_number,
-        billing_date: b.billing_date ?? b.created_at,
+        billing_date: billed,
+        due_on,
+        /** Past the client's credit days, with something still to pay. */
+        overdue_days: due < EPSILON ? 0 : Math.max(0, calendarDays(`${due_on}T00:00:00+05:30`, `${today}T00:00:00+05:30`)),
         amount: total,
         paid,
         due,
@@ -142,10 +152,25 @@ export async function myPayments(req: Request, res: Response) {
   }
 }
 
+/** GET /api/client-portal/orders/statement?format=pdf|xlsx: every unpaid bill, to download (owner, 2026-12-30). */
+export async function myStatement(req: Request, res: Response) {
+  const format = req.query.format === "xlsx" ? "xlsx" : "pdf";
+  try {
+    const client = await clientOf(req);
+    if (!client) return fail(res, 404, "No client is linked to this login.");
+    const s = await statementOf(client);
+    const file = format === "pdf" ? await statementPdf(s) : await statementExcel(s);
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.attachment(statementName(s, format)).send(file);
+  } catch (err) {
+    return serverError(res, "statement", err);
+  }
+}
+
 const askBody = z.object({ note: z.string().trim().max(500, "Keep the note under 500 letters.").optional().nullable() });
 
 /** The CSM who should hear the client: the order's, else the client's own, else its backup. */
-async function csmFor(order: { created_by: number | null; client_id: number | null; branch_id: number | null }) {
+export async function csmFor(order: { created_by: number | null; client_id: number | null; branch_id: number | null }) {
   const client = order.client_id
     ? await prisma.client.findUnique({ where: { id: order.client_id }, select: clientCsms })
     : null;

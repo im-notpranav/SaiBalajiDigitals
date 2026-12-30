@@ -381,6 +381,10 @@ async function readableNames(files: StoredFile[]): Promise<string[]> {
     const rows = await prisma.clientTicketPhoto.findMany({ where: { id: { in: ids } }, select: { id: true, ticket: { select: { ticket_no: true } } } });
     for (const r of rows) put(r.id, ["Client requests", r.ticket.ticket_no], `Photo ${r.id}`);
   });
+  await each(["JobPhoto"], async (ids, put) => {
+    const rows = await prisma.jobPhoto.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, order: { select: { order_no: true } }, store: { select: { s_no: true, store_name: true } } } });
+    for (const r of rows) put(r.id, ["Job photos", r.order.order_no], `${r.store.s_no} ${r.store.store_name} ${r.kind === "BEFORE" ? "Before" : "After"} ${r.id}`);
+  });
   // A kind of file added later still goes in, under its table's name.
   return files.map((f) => names.get(`${f.table}:${idOf(f)}`) ?? `Other/${safe(f.table)}/${safe(Object.values(f.key).join("-"))}`);
 }

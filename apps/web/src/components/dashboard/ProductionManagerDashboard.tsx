@@ -9,12 +9,15 @@ import { JobDialog } from "@/components/allocation/JobDialog";
 import { usePrefetchJobLookups } from "@/components/allocation/jobLookups";
 import { SectionHeading } from "@/components/dashboard/DashboardBits";
 import { KpiCard } from "@/components/kpi/KpiCard";
+import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { LiveMap } from "@/components/tracking/LiveMap";
 import { STAGE_ORDER, STAGE_STYLES } from "@/lib/order-stage";
 import { cn } from "@/lib/utils";
+
+const TABS = ["today", "map"] as const;
 
 /**
  * The Production Manager's home (owner, 2026-12-26): who is free, who is out, what is overdue and
@@ -38,13 +41,14 @@ export function ProductionManagerDashboard() {
     { label: "Overtime to approve", n: overtime.data?.totals.pending ?? 0, to: "/admin/overtime", icon: Clock },
     { label: "Custom jobs to approve", n: custom.data?.waiting.length ?? 0, to: "/admin/jobs", icon: ClipboardPlus },
   ].filter((w) => w.n > 0);
+  const [tab, setTab] = usePageTab(TABS);
   const [assigning, setAssigning] = useState(false);
   usePrefetchJobLookups();
   const failed = [board, overdue].find((q) => q.error && !q.data);
 
   return (
     <>
-      <PageHeader title="Dashboard" description="Your team today, the orders running late, and where everyone is." crumbs={[{ label: "Dashboard" }]}
+      <PageHeader title="Dashboard"
         actions={
           <Button className="rounded-xl" onClick={() => setAssigning(true)}>
             <ClipboardPlus className="mr-2 h-4 w-4" aria-hidden /> Assign work
@@ -52,6 +56,22 @@ export function ProductionManagerDashboard() {
         }
       />
       <JobDialog open={assigning} onClose={() => setAssigning(false)} />
+      <PageTabs
+        label="Dashboard"
+        tabs={[
+          { key: "today", label: "Today" },
+          { key: "map", label: "Live Location" },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+      {tab === "map" ? (
+        <section aria-label="Live location">
+          <p className="mb-3 text-sm text-muted-foreground">Where pasters, helpers and drivers are while they are logged in.</p>
+          <LiveMap />
+        </section>
+      ) : (
+      <>
       {failed && <ErrorState error={failed.error} onRetry={() => failed.refetch()} />}
       {waiting.length > 0 && (
         <div className="mb-4 grid gap-2 sm:grid-cols-2">
@@ -90,10 +110,8 @@ export function ProductionManagerDashboard() {
         </div>
       </section>
 
-      <section aria-labelledby="live-location">
-        <SectionHeading id="live-location" title="Live location" description="Where pasters, helpers and drivers are while they are logged in." />
-        <LiveMap />
-      </section>
+      </>
+      )}
     </>
   );
 }

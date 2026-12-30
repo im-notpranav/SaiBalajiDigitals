@@ -8,7 +8,7 @@ import { OPEN_STATUSES } from "../utils/order-status";
 import { awaitsDirectInstall } from "../utils/order-stage";
 import { givenLines, type GivenLine } from "../utils/given-lines";
 import { rolesOf } from "../utils/roles";
-import { addMonthlyJobs, ageingDays, DAY_MS, dayWindow, istDay, monthlyNext, onSheet, SHEET_KINDS, sheetRows } from "../services/day-sheet";
+import { addMonthlyJobs, ageingDays, DAY_MS, dayWindow, istDay, monthlyNext, onSheet, SHEET_KINDS, sheetRows, withoutLeaveNote } from "../services/day-sheet";
 
 /**
  * Day sheets and the Operation Manager's pending board.
@@ -261,7 +261,7 @@ export const setOrderWorkDetails = async (req: Request, res: Response) => {
     const order = await prisma.order.findUnique({ where: { id }, select: { created_by: true } });
     if (!order) return res.status(404).json({ message: "Order not found." });
     if (me.role !== "ADMIN" && !isTheirs(order.created_by, me.id)) return res.status(403).json({ message: "Only the order's CSM writes its work details." });
-    const work_details = parsed.data.work_details || null;
+    const work_details = withoutLeaveNote(parsed.data.work_details);
     await prisma.order.update({ where: { id }, data: { work_details } });
     return res.json({ work_details });
   } catch (err) {

@@ -46,6 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { JobPhotos, lacking, useJobPhotos } from "@/components/photos/JobPhotos";
 import { JobStatusBadge, LocalityTag } from "@/components/allocation/JobBits";
 import { AttendanceCard } from "@/components/attendance/Attendance";
 import { MyCustomJobs } from "@/components/allocation/CustomJobs";
@@ -111,6 +112,8 @@ function FieldDashboard() {
   // Finished jobs are on the Completed page (owner, 2026-12-25).
   const jobs = (data?.jobs ?? []).filter((j) => j.status !== "COMPLETED");
   const current = jobs.filter((j) => j.start_date <= today && j.end_date >= today);
+  // Finished, but the CSM wants a new photo (owner, 2026-12-30).
+  const again = (data?.jobs ?? []).filter((j) => j.status === "COMPLETED" && !!j.photo_retakes);
   const upcoming = jobs.filter((j) => j.start_date > today);
   const past = jobs.filter((j) => j.end_date < today).reverse();
 
@@ -118,42 +121,28 @@ function FieldDashboard() {
     <>
       <PageHeader
         title={`Hi ${firstName}`}
-        description={roleLabel(user?.role)}
-        crumbs={[{ label: "My Work" }]}
-        actions={
-          // One Excel of this month: jobs, leave, overtime, payments, and fuel for a driver (2026-12-20).
-          <Button
-            variant="outline"
-            className="h-11 w-full sm:h-10 sm:w-auto"
-            onClick={() =>
-              apiDownload("/my/export").catch((e) =>
-                toast.error("Could not download", { description: friendlyError(e) }),
-              )
-            }
-          >
-            <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
-          </Button>
+        help={
+          <DashboardGuide title="How this page works">
+            <p>
+              <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
+              begin and add a <strong>before</strong> photo of each store. When you finish, add an
+              <strong>after</strong> photo and tap <strong>Mark completed</strong>. The CSM and the Production
+              Manager are told straight away.
+            </p>
+            <p>
+              <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
+            </p>
+            <p>
+              <strong>Call</strong> rings the CSM or a teammate on that job. Use the strip below your jobs to ask
+              for leave or check your overtime.
+            </p>
+            <p>
+              <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
+              holidays. The Production Manager approves the hours after you end it.
+            </p>
+          </DashboardGuide>
         }
       />
-
-      <DashboardGuide title="How this page works">
-        <p>
-          <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
-          begin, and <strong>Mark completed</strong> when you finish. The CSM and the Production
-          Manager are told straight away.
-        </p>
-        <p>
-          <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
-        </p>
-        <p>
-          <strong>Call</strong> rings the CSM or a teammate on that job. Use the top strip to ask
-          for leave or check your overtime.
-        </p>
-        <p>
-          <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
-          holidays. The Production Manager approves the hours after you end it.
-        </p>
-      </DashboardGuide>
 
       {user && isFieldRole(user.role) && <AttendanceCard link />}
 
@@ -167,24 +156,16 @@ function FieldDashboard() {
         </div>
       )}
 
-      {(user?.role === "PASTER" || user?.role === "HELPER") && (
-        // The recce shortcut for pasters (owner, 2026-12-12, round 2), and helpers (2026-12-20).
-        <Link
-          to="/field/recce/new"
-          className="mb-4 flex items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 transition hover:bg-primary/10"
-        >
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-            <ScanSearch className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Start a Recce</span>
-            <span className="block text-sm text-muted-foreground">
-              Store details, photos and the boards to put up.
-            </span>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
-        </Link>
-      )}
+      <div className="mb-5 grid grid-cols-2 gap-2">
+        {/* The recce shortcut for pasters (owner, 2026-12-12, round 2), and helpers (2026-12-20);
+            the driver has Fuel Refill in its place. */}
+        {user?.role === "DRIVER" ? (
+          <Shortcut to="/field/fuel" icon={Fuel} label="Fuel refill" />
+        ) : (
+          <Shortcut to="/field/recce/new" icon={ScanSearch} label="Start a recce" />
+        )}
+        {user && isFieldRole(user.role) && <MyCustomJobs />}
+      </div>
 
       {(user?.role === "PASTER" || user?.role === "HELPER") && (
         <>
@@ -193,36 +174,11 @@ function FieldDashboard() {
         </>
       )}
 
-      {user?.role === "DRIVER" && (
-        // The driver's Fuel Refill shortcut, where the paster has Recce (2026-12-20).
-        <Link
-          to="/field/fuel"
-          className="mb-4 flex items-center gap-3 rounded-xl border border-orange-500/30 bg-orange-500/5 p-4 transition hover:bg-orange-500/10"
-        >
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white">
-            <Fuel className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Fuel Refill</span>
-            <span className="block text-sm text-muted-foreground">
-              Photos of the meter, pump and bill, then the litres. Mileage is worked out for you.
-            </span>
-          </span>
-          <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
-        </Link>
-      )}
-
-      {user && isFieldRole(user.role) && <MyCustomJobs />}
-
-      {/* Leave sits above the job list: with dozens of upcoming jobs a section after them
-          is effectively out of reach on a phone. */}
-      <TimeOffSummary />
-
       {isLoading ? (
         <LoadingState label="Loading your jobs…" />
       ) : isError && !data ? (
         <ErrorState title="Couldn't load your jobs" error={error} onRetry={() => refetch()} />
-      ) : jobs.length === 0 ? (
+      ) : jobs.length === 0 && again.length === 0 ? (
         <EmptyState
           icon={ClipboardList}
           title="No work waiting for you"
@@ -230,6 +186,7 @@ function FieldDashboard() {
         />
       ) : (
         <div className="grid gap-6">
+          {again.length > 0 && <JobGroup title="New photo needed" jobs={again} highlight />}
           <JobGroup title="Today" jobs={current} empty="Nothing for today." highlight />
           {/* A long run of future jobs is cut to the next few so today's work and the
               rest of the page stay within a thumb's reach. */}
@@ -239,7 +196,36 @@ function FieldDashboard() {
           )}
         </div>
       )}
+
+      {/* Below the jobs, which come first (owner, 2026-12-30). The long lists above are cut short,
+          so this stays in reach, and leave is in the menu too. */}
+      <div className="mt-6">
+        <TimeOffSummary />
+        {/* One Excel of this month: jobs, leave, overtime, payments, and fuel for a driver (2026-12-20). */}
+        <Button
+          variant="ghost"
+          className="h-11 w-full text-muted-foreground sm:w-auto"
+          onClick={() => apiDownload("/my/export").catch((e) => toast.error("Could not download", { description: friendlyError(e) }))}
+        >
+          <Download className="mr-1.5 h-4 w-4" aria-hidden /> My month in Excel
+        </Button>
+      </div>
     </>
+  );
+}
+
+/** A thing the person starts often, one tap from their home page. */
+function Shortcut({ to, icon: Icon, label }: { to: "/field/fuel" | "/field/recce/new"; icon: typeof Fuel; label: string }) {
+  return (
+    <Link
+      to={to}
+      className="flex min-h-14 items-center gap-3 rounded-xl border bg-card px-3 py-2 font-medium transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-orange/20 text-orange-600 dark:text-brand-orange">
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="flex-1">{label}</span>
+    </Link>
   );
 }
 
@@ -264,10 +250,10 @@ function JobGroup({
   const hidden = jobs.length - shown.length;
   return (
     <section>
-      <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+      <h2 className="mb-2 flex items-baseline gap-2 text-base font-semibold">
         {title}
         {jobs.length > 0 && (
-          <span className="font-medium capitalize tracking-normal tabular-nums">
+          <span className="text-sm font-medium tabular-nums text-muted-foreground">
             {jobs.length}
           </span>
         )}
@@ -434,6 +420,8 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
         </div>
       )}
 
+      {job.order && (job.status === "STARTED" || job.status === "COMPLETED") && <JobPhotos jobId={job.id} startOpen={!!job.photo_retakes} />}
+
       <JobActions job={job} />
     </article>
   );
@@ -460,6 +448,9 @@ function JobActions({ job }: { job: MyJob }) {
   const [note, setNote] = useState("");
   const [flagNote, setFlagNote] = useState("");
   const today = todayIST();
+  // Without a before and after photo of every store, the note says why.
+  const photos = useJobPhotos(job.id, completing && !!job.order);
+  const missing = job.order ? lacking(photos.data) : [];
 
   const mutation = useMutation({
     mutationFn: (v: { status: "STARTED" | "COMPLETED" | FieldJobFlag; note?: string }) =>
@@ -634,9 +625,15 @@ function JobActions({ job }: { job: MyJob }) {
               The CSM and the Production Manager are told straight away.
             </DialogDescription>
           </DialogHeader>
+          {missing.length > 0 && (
+            <p className="rounded-lg bg-orange-500/10 px-3 py-2 text-sm text-orange-700 dark:text-orange-400">
+              Photos missing: {missing.slice(0, 5).join(", ")}
+              {missing.length > 5 ? ` and ${missing.length - 5} more` : ""}. Add them on the job, or write below why there are none.
+            </p>
+          )}
           <div className="grid gap-2">
             <Label htmlFor={`done-note-${job.id}`}>
-              Note <span className="font-normal text-muted-foreground">(optional)</span>
+              {missing.length ? "Why are there no photos? *" : <>Note <span className="font-normal text-muted-foreground">(optional)</span></>}
             </Label>
             <Textarea
               id={`done-note-${job.id}`}
@@ -652,7 +649,7 @@ function JobActions({ job }: { job: MyJob }) {
               Not yet
             </Button>
             <Button
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || (missing.length > 0 && note.trim().length < 3)}
               onClick={() =>
                 mutation.mutate({ status: "COMPLETED", note: note.trim() || undefined })
               }

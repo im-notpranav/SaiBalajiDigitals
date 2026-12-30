@@ -28,11 +28,10 @@ function AccountantOrders() {
     <>
       <PageHeader
         title="All Orders"
-        description="Orders with at least one store installed, billed or paid. Click an order for its details and bills. Open Payment Update to find any other order."
-        crumbs={[{ label: "Accountant" }, { label: "All Orders" }]}
+        description="Orders with a store installed, billed or paid. Any other order is in Payment Update."
         actions={
-          <Button variant="secondary" className="rounded-xl shadow-soft" onClick={() => exportOrders(params)}>
-            <Download className="mr-2 h-4 w-4" /> Export matching orders
+          <Button variant="outline" className="rounded-xl" onClick={() => exportOrders(params)}>
+            <Download className="mr-2 h-4 w-4" /> Export
           </Button>
         }
       />

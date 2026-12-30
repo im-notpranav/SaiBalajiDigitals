@@ -509,6 +509,10 @@ model Order {
   draft               UploadDraft?
   paymentClaims       ClientPaymentClaim[]
   cashCustomer        OrderCashCustomer?
+  clientUpdates        OrderUpdate[]
+  feedback             OrderFeedback?
+  stageAlerts          ClientStageAlert[]
+  jobPhotos            JobPhoto[]
 
   @@index([client_id])
   @@index([client_name])
@@ -767,6 +771,8 @@ model OrderStore {
 
   /// Redundant against the primary key, but required as the target of OrderItem's
   /// composite foreign key.
+  photos                 JobPhoto[]
+
   @@unique([order_id, id])
   @@unique([order_id, s_no])
   @@index([order_id])
@@ -1084,6 +1090,7 @@ model Client {
   is_house            Boolean     @default(false)
   recces              Recce[]
   quotations          Quotation[]
+  statements           ClientStatement[]
 }
 
 /// Who looks after a client in one branch (owner, 2026-12-29): only they, their backup and admins open
@@ -1533,6 +1540,7 @@ model WorkJob {
   paymentRequests      PaymentRequest[]
   created_at           DateTime         @default(now())
   updated_at           DateTime         @updatedAt
+  photos               JobPhoto[]
 
   @@index([order_id])
   @@index([csm_user_id])
@@ -2724,6 +2732,8 @@ model Recce {
   shots         RecceShot[]
   files         RecceFile[]
   install       RecceInstall?
+  /// When the CSM let the client see this Recce's photos on their order (owner, 2026-12-30).
+  client_shown_at DateTime?
 
   @@index([created_by])
   @@index([status])
@@ -3493,4 +3503,112 @@ model CsmDayRequest {
 
   @@index([user_id, day])
   @@index([status])
+}
+
+/// A statement of unpaid bills sent to a client (owner, 2026-12-30): one row per client and period,
+/// written before anything is sent, so it goes once however often the timer runs.
+model ClientStatement {
+  id          Int       @id @default(autoincrement())
+  client_id   Int
+  client      Client    @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  /// "WEEKLY" or "MONTHLY".
+  kind        String
+  /// The India day it is for: the Monday, or the 1st of the month.
+  period      String
+  bills       Int
+  due         Decimal   @db.Decimal(14, 2)
+  overdue     Decimal   @db.Decimal(14, 2)
+  /// Empty when the client has no email address; then only the app alert is sent.
+  email_to    String?
+  email_tries Int       @default(0)
+  email_error String?
+  emailed_at  DateTime?
+  created_at  DateTime  @default(now())
+
+  @@unique([client_id, kind, period])
+}
+
+/// News our team writes on an order for the client to read (owner, 2026-12-30). OrderNote is the internal thread.
+model OrderUpdate {
+  id          Int      @id @default(autoincrement())
+  order_id    Int
+  order       Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  body        String
+  author_id   Int?
+  author_name String
+  created_at  DateTime @default(now())
+
+  @@index([order_id, created_at])
+}
+
+/// The client's rating of a finished order, and our reply (owner, 2026-12-30).
+model OrderFeedback {
+  id          Int       @id @default(autoincrement())
+  order_id    Int       @unique
+  order       Order     @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  /// 1 to 5 stars.
+  rating      Int
+  comment     String?
+  given_by    Int?
+  given_name  String
+  reply       String?
+  replied_by  Int?
+  reply_name  String?
+  replied_at  DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+}
+
+/// What the client was already told about an order's progress: "printing", "job:12:2027-01-04", "store:45".
+model ClientStageAlert {
+  order_id   Int
+  order      Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  key        String
+  created_at DateTime @default(now())
+
+  @@id([order_id, key])
+}
+
+enum JobPhotoKind {
+  BEFORE
+  AFTER
+}
+
+enum JobPhotoState {
+  /// Waiting for the CSM.
+  WAITING
+  /// The client sees it.
+  SHOWN
+  /// The CSM asked the team for a new one.
+  RETAKE
+}
+
+/// A before or after photo of one store, taken by the field team (owner, 2026-12-30). The client sees it once the CSM shows it.
+model JobPhoto {
+  id             Int           @id @default(autoincrement())
+  order_id       Int
+  order          Order         @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  order_store_id Int
+  store          OrderStore    @relation(fields: [order_store_id], references: [id], onDelete: Cascade)
+  /// The field job it was taken on; empty when the office added it.
+  job_id         Int?
+  job            WorkJob?      @relation(fields: [job_id], references: [id], onDelete: SetNull)
+  kind           JobPhotoKind
+  state          JobPhotoState @default(WAITING)
+  retake_reason  String?
+  checked_by     Int?
+  checked_at     DateTime?
+  taken_by       Int?
+  taken_name     String
+  /// "r2" with its key, or "db" with the bytes in data when no file store is set up.
+  storage        String
+  storage_key    String?
+  data           Bytes?
+  size_bytes     Int
+  created_at     DateTime      @default(now())
+
+  @@index([order_id])
+  @@index([order_store_id])
+  @@index([job_id])
+  @@index([state])
 }

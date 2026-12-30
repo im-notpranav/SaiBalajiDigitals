@@ -96,11 +96,10 @@ function OverduePage() {
                     <TableHead>Stuck At{t.filter("Stuck at")}</TableHead>
                     <TableHead className="text-right">Days{t.filter("Days")}</TableHead>
                     <TableHead className="text-right">Value{t.filter("Value")}</TableHead>
-                    <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {t.rows.length === 0 && <NoMatch cols={5} />}
+                  {t.rows.length === 0 && <NoMatch cols={4} />}
                   {t.rows.map((o) => (
                     <TableRow key={o.id} {...rowLink({ to: "/admin/orders/$id", params: { id: String(o.id) } })}>
                       <TableCell className="font-medium">
@@ -120,15 +119,6 @@ function OverduePage() {
                         </span>
                       </TableCell>
                       <TableCell className="text-right">{inr(o.total_amount || 0)}</TableCell>
-                      <TableCell className="text-right">
-                        <Link
-                          to="/admin/orders/$id"
-                          params={{ id: String(o.id) }}
-                          className={buttonVariants({ size: "sm", variant: "ghost" })}
-                        >
-                          View
-                        </Link>
-                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

@@ -98,7 +98,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
     <>
       <PageHeader
         title="Reports"
-        crumbs={[{ label: "Reports" }, { label: info.label }]}
+        description={info.about || undefined}
         actions={
           <>
             <Button variant="outline" className="rounded-xl" onClick={() => onSearch({ tab: "orders" })}>
@@ -112,7 +112,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
           </>
         }
       />
-      <div role="tablist" aria-label="Report" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+      <div role="tablist" aria-label="Report" className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] md:flex-wrap">
         {tabs.map((k) => {
           const { icon: Icon, label, superOnly } = INFO[k];
           const on = k === tab;
@@ -125,19 +125,19 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
               tabIndex={on ? 0 : -1}
               onClick={() => set({ report: k, view: undefined })}
               className={cn(
-                "flex min-h-12 items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on ? "border-[#1d6ff2] bg-[#1d6ff2] text-white" : "bg-card hover:border-[#1d6ff2]",
               )}
             >
-              <Icon className={cn("h-5 w-5 shrink-0", !on && (superOnly ? "text-[#ff7a00]" : "text-[#1d6ff2]"))} aria-hidden />
-              <span className="min-w-0 flex-1 leading-tight">{label}</span>
+              <Icon className={cn("h-4 w-4 shrink-0", !on && (superOnly ? "text-[#ff7a00]" : "text-[#1d6ff2]"))} aria-hidden />
+              {label}
               {superOnly && <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="Only you" />}
             </button>
           );
         })}
       </div>
       {info.takes !== "none" && (
-        <section className="surface-panel mb-4 p-3 sm:p-4">
+        <section className="mb-4" aria-label="Filters">
           <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
             {people && <ReportFilters search={search} onSearch={set} dates={info.takes === "dates"} csm client={!csmOnly} />}
             {info.takes === "month" && (
@@ -153,11 +153,10 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
             )}
             {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin self-center text-muted-foreground" aria-label="Updating" />}
           </div>
-          <p className="mt-3 text-sm text-muted-foreground">{info.about}</p>
         </section>
       )}
       {views && (
-        <div role="group" aria-label="View" className="mb-4 flex flex-wrap gap-1.5 rounded-xl border border-[#1d6ff2]/30 bg-[#1d6ff2]/[0.06] p-1.5">
+        <div role="group" aria-label="View" className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-[#1d6ff2]/[0.08] p-1">
           {views.map(([key, label]) => (
             <button
               key={key}
@@ -165,7 +164,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
               aria-pressed={key === view}
               onClick={() => set({ report: tab, view: key })}
               className={cn(
-                "min-h-10 rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "min-h-9 rounded-lg px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 key === view ? "bg-[#ff7a00] text-white" : "hover:bg-[#1d6ff2]/15",
               )}
             >

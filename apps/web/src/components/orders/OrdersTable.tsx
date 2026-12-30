@@ -229,7 +229,7 @@ export function OrdersTable({
                   {showCreator && o.creator_name && <span>CSM {o.creator_name}</span>}
                   <span>{created(o)}</span>
                 </div>
-                {action && <div className="-mx-1 border-t pt-2">{action(o)}</div>}
+                {action?.(o) && <div className="-mx-1 border-t pt-2">{action(o)}</div>}
               </li>
             ))}
           </ul>
@@ -285,7 +285,11 @@ export function OrdersTable({
                 <TableHead>
                   <span className="inline-flex items-center"><SortableHead label="Created" column="created_at" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />{filterFor("created_at", "Created")}</span>
                 </TableHead>
-                {action && <TableHead className="text-right">Actions</TableHead>}
+                {action && (
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -320,18 +324,18 @@ export function OrdersTable({
                         <>
                           <div>{storeLabel(o)}</div>
                           {storeSubLabel(o) && (
-                            <div className="text-xs text-muted-foreground/70">{storeSubLabel(o)}</div>
+                            <div className="line-clamp-1 text-xs text-muted-foreground" title={storeSubLabel(o) ?? undefined}>{storeSubLabel(o)}</div>
                           )}
                         </>
                       )}
                     </TableCell>
-                    {showCreator && <TableCell className="text-sm text-muted-foreground">{o.creator_name}</TableCell>}
+                    {showCreator && <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{o.creator_name}</TableCell>}
                     <TableCell className="text-sm tabular-nums text-muted-foreground">{o.items.length}</TableCell>
                     {showAmount && (
                       <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">{inr(o.total_amount ?? 0)}</TableCell>
                     )}
                     <TableCell>
-                      <div className="grid justify-items-start gap-1">
+                      <div className="flex w-max flex-col items-start gap-1">
                         <OrderStageBadge order={o} />
                         <WarrantyOpenTag order={o} />
                       </div>

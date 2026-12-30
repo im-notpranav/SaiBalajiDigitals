@@ -77,6 +77,40 @@ describe("client dashboard", () => {
     expect((await session.get("/api/client-portal/orders")).status).toBe(401);
   });
 
+  it("shows the work narration, and the stores being worked on today", async () => {
+    const company = await prisma.client.create({ data: { name: uniq("Now ") } });
+    const account = await makeUser("CLIENT");
+    await prisma.user.update({ where: { id: account.id }, data: { client_id: company.id } });
+    const make = async () => {
+      const { order } = await makeOrder(csm);
+      await prisma.order.update({ where: { id: order.id }, data: { client_id: company.id } });
+      return { id: order.id, store: order.stores[0]!.id };
+    };
+    const [printing, fitting, booked, later, idle, other] = [await make(), await make(), await make(), await make(), await make(), (await makeOrder(csm)).order];
+    const day = (n: number) => new Date(`${new Date(Date.now() + 330 * 60_000 + n * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`);
+    const job = (order_id: number, status: "ASSIGNED" | "STARTED", n: number, store?: number) =>
+      prisma.workJob.create({ data: { order_id, status, start_date: day(n), end_date: day(n), ...(store ? { stores: { create: [{ order_store_id: store }] } } : {}) } });
+    await prisma.orderItem.updateMany({ where: { order_id: { in: [printing.id, other.id] } }, data: { started_at: new Date() } });
+    await job(fitting.id, "STARTED", 0, fitting.store);
+    await job(booked.id, "ASSIGNED", 0);
+    await job(later.id, "ASSIGNED", 1);
+
+    const now = await as(account).get("/api/client-portal/orders/now");
+    expect(now.status, JSON.stringify(now.body)).toBe(200);
+    expect(now.body.stores.map((s: { order_id: number; work: string }) => [s.order_id, s.work])).toEqual([
+      [fitting.id, "Fitting now"],
+      [booked.id, "Fitting today"],
+      [printing.id, "Printing now"],
+    ]);
+
+    // A covering CSM's sheet shows a leave note before the work; saving it back never reaches the client.
+    const saved = await as(csm).put(`/api/day-sheets/orders/${idle.id}/work`).send({ work_details: "For Ravi, on leave. Glow sign at the entrance" });
+    expect(saved.body.work_details).toBe("Glow sign at the entrance");
+    expect((await as(account).get(`/api/client-portal/orders/${idle.id}`)).body.work_details).toBe("Glow sign at the entrance");
+    const found = await as(account).get("/api/client-portal/orders").query({ q: "glow sign" });
+    expect(found.body.orders.map((o: { id: number }) => o.id)).toEqual([idle.id]);
+  });
+
   it("is refused every other route", async () => {
     const { order } = await makeOrder(csm);
     for (const url of ["/api/orders", `/api/orders/${order.id}`, "/api/users", "/api/dashboard/admin", "/api/quotations", "/api/recces", "/api/client-portal/logins"]) {

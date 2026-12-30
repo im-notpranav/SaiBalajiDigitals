@@ -234,11 +234,13 @@ export function DailyBoardView({
                       onClick={() => (manage ? setDialog({ job: j }) : setDetail(j.id))}
                     >
                       <div className="font-mono text-sm font-semibold enabled:hover:underline">
-                        {j.order?.order_no ?? j.custom_name ?? "No order"} · {j.label}
+                        {j.order?.order_no ?? j.custom_name ?? "No order"}
+                        {/* The label repeats the order number until the job has a code of its own. */}
+                        {j.label !== (j.order?.order_no ?? j.custom_name) && ` · ${j.label}`}
                       </div>
                       {j.order && (
                         <div className="truncate text-xs text-muted-foreground">
-                          {j.order.order_no} · <ClientName name={j.order.client_name} />
+                          <ClientName name={j.order.client_name} />
                         </div>
                       )}
                       {/* Whose job it is, so the team knows whom they are working for. */}
