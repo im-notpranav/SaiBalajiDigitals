@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { toast } from "sonner";
-import { AlertTriangle, Camera, Check, Fuel, Gauge, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, Camera, Check, Fuel, Gauge, ImageUp, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,7 +61,7 @@ async function readShot(file: File): Promise<Shot> {
   try {
     small = await shrinkImage(file, { maxSide: 1600, quality: 0.8 });
   } catch {
-    throw new Error("This photo could not be opened. Take it again with the camera.");
+    throw new Error("This photo could not be opened. Take it again or pick another.");
   }
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -72,9 +72,10 @@ async function readShot(file: File): Promise<Shot> {
   return { url, base64: url.slice(url.indexOf(",") + 1) };
 }
 
-/** One photo of the refill: a big button that opens the camera, then the photo itself. */
+/** One photo of the refill: a big button that opens the camera, a second to pick a saved photo, then the photo itself. */
 function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: Shot; onShot: (s: Shot) => void; disabled: boolean }) {
   const input = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const take = async (file: File) => {
     setBusy(true);
@@ -101,6 +102,18 @@ function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: 
           if (f) void take(f);
         }}
       />
+      <input
+        ref={gallery}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        aria-label={`${label} (upload from the phone)`}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void take(f);
+        }}
+      />
       <button
         type="button"
         disabled={disabled || busy}
@@ -121,6 +134,14 @@ function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: 
             {label}
           </>
         )}
+      </button>
+      <button
+        type="button"
+        disabled={disabled || busy}
+        onClick={() => gallery.current?.click()}
+        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border text-sm font-medium hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      >
+        <ImageUp className="h-4 w-4" aria-hidden /> Upload a photo from the phone
       </button>
     </>
   );
