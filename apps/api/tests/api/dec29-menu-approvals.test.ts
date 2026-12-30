@@ -9,7 +9,7 @@ import { todayIST } from "../../src/utils/work-allocation";
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 type Row = { source: string; id: number; kind: string; title: string; status: string; amount: number | null; note: string | null; detail: string | null; asked_by: { id: number } | null; decided_by: { id: number; name: string; role: string } | null };
-type Group = { key: string; label: string; to: string; count: number; tasks: { title: string; since: string | null; link?: string; to?: string }[] };
+type Group = { key: string; label: string; todo: string; to: string; count: number; tasks: { title: string; since: string | null; link?: string; to?: string }[] };
 
 let admin: U, superAdmin: U, head: U, csm: U, otherCsm: U, pm: U, executive: U, operator: U, accounts: U, cc: U, paster: U, driver: U, designer: U, telecaller: U, client: U;
 
@@ -261,19 +261,21 @@ describe("leave in the Admin's Approvals", () => {
 });
 
 describe("pending tasks", () => {
-  it("CSM: what came back, bills to ask for and leads, of their own only", async () => {
+  it("CSM: requests to complete, bills to ask for and leads, of their own only, and nothing that was refused", async () => {
     const u = await makeUser("CSM");
     const { order } = await makeOrder(u, { installed: true });
     await prisma.paymentRequest.create({ data: { order_id: order.id, requested_by: u.id, amount: 5, purpose: "Tape", bill_details_required: true, route: "CCM_ONLY", status: "INFO_REQUESTED", upi_id: "test@upi", idempotency_key: uniq("k") } });
     await prisma.changeRequest.create({ data: { order_id: order.id, kind: "LINE_EDIT", reason: "x", summary: "", status: "REJECTED", requested_by: u.id, decided_by: admin.id, decided_at: new Date() } });
+    await prisma.clientPaymentClaim.create({ data: { order_id: order.id, kind: "ADVANCE", amount: 500, paid_on: new Date(), remarks: "Paid", photo_name: "p.jpg", photo_mime: "image/jpeg", photo_size: 1, submitted_by: u.id, status: "REJECTED", decided_by: accounts.id, decided_at: new Date(), decision_note: "Not received" } });
     const inv = await makeOrder(u);
     await prisma.invoice.create({ data: { order_id: inv.order.id, invoice_no: uniq("INV"), bill_amount: 100, billing_date: new Date(Date.now() - 200 * 86_400_000) } });
     await prisma.lead.create({ data: { lead_no: uniq("L"), company_name: "New Co", contact_name: "A", mobile: "9000000000", area_name: "X", source: "Call", requirements: "Boards", created_by: telecaller.id, csm_user_id: u.id, status: "ASSIGNED", assigned_at: new Date() } });
     const keys = Object.fromEntries((await tasks(u)).map((g) => [g.key, g.count]));
-    expect(keys).toEqual({ payments_back: 1, refused: 1, bill_to_ask: 1, bills_overdue: 1, leads: 1 });
-    // Sent again, so it no longer waits to be corrected.
-    await prisma.changeRequest.create({ data: { order_id: order.id, kind: "LINE_EDIT", reason: "y", summary: "", requested_by: u.id } });
-    expect(await group(u, "refused")).toBeUndefined();
+    expect(keys).toEqual({ payments_back: 1, bill_to_ask: 1, bills_overdue: 1, leads: 1 });
+    // A refusal is an answer: it stays under My Requests.
+    expect((await mine(u, "?status=REJECTED")).map((r) => r.kind).sort()).toEqual(["ORDER_CHANGE", "PAYMENT_CLAIM"]);
+    // Each kind says what to do.
+    expect((await tasks(u)).every((g) => g.todo.length > 10)).toBe(true);
     expect(await tasks(await makeUser("CSM"))).toEqual([]);
   });
 

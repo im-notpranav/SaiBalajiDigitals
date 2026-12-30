@@ -21,7 +21,8 @@ import { parseDay, todayIST } from "../utils/work-allocation";
  * What is waiting on a person in the role they act in (owner, 2026-12-29). Nothing is stored: each
  * kind is a count and a short list, worked out from the records as they stand. No figures of money,
  * so the same list serves every role. Leave is never among the Admin's: the Production Manager
- * decides it, and the Admin only as backup.
+ * decides it, and the Admin only as backup. A refused request is an answer, not a task: it stays
+ * under My Requests and never shows here (owner, 2026-12-30).
  */
 
 /** How many of a kind the page lists; the count is always the whole. */
@@ -52,6 +53,8 @@ interface Kind {
 export interface TaskGroup {
   key: string;
   label: string;
+  /** What to do about them, in a sentence. */
+  todo: string;
   to: string;
   count: number;
   tasks: Task[];
@@ -95,7 +98,7 @@ const leads = (label: string, to: string, where: Prisma.LeadWhereInput): Kind =>
 const tickets = (user: AuthUser, to: string): Kind => {
   const where: Prisma.ClientTicketWhereInput = { AND: [ticketScope(user), { status: { in: OPEN_TICKET }, kind: { not: "COMPLAINT" } }] };
   return {
-    key: "client_requests", label: "Client requests", to,
+    key: "client_requests", label: "Client requests to answer", to,
     count: () => prisma.clientTicket.count({ where }),
     list: async () =>
       (await prisma.clientTicket.findMany({ where, orderBy: { created_at: "asc" }, take, select: { id: true, ticket_no: true, created_at: true, client: { select: { name: true } } } })).map((t) => ({
@@ -121,44 +124,13 @@ async function approvals(user: AuthUser): Promise<{ count: () => Promise<number>
         const rows = open.filter((x) => x.kind === k.key);
         if (!rows.length) return [];
         const tasks = rows.map((x): Task => ({ id: `${x.source}${x.id}`, title: x.title, client: x.client === x.title ? null : x.client, detail: words(x.requester?.name, x.source === "payment" ? null : x.summary), since: x.created_at, link: `approvals/${x.source}/${x.id}` }));
-        return [{ key: `approve_${k.key}`, label: `To approve: ${k.label}`, to: `/my-approvals?kind=${k.key}`, count: rows.length, tasks: oldestFirst(tasks).slice(0, take) }];
+        return [{ key: `approve_${k.key}`, label: `To approve: ${k.label}`, todo: DECIDE, to: `/my-approvals?kind=${k.key}`, count: rows.length, tasks: oldestFirst(tasks).slice(0, take) }];
       });
     },
   };
 }
 
 /* ------------------------------------------------------------------------------- each role */
-
-/** How long a refused request waits to be sent again before it is taken as dropped. */
-const REFUSED_DAYS = 7;
-
-/** Refused lately, with nothing of the same sort asked since. */
-const refused = (userId: number) => async (): Promise<Task[]> => {
-  const since = new Date(Date.now() - REFUSED_DAYS * DAY_MS).toISOString().slice(0, 23);
-  const from = Prisma.sql`${since}::text::timestamp`;
-  const rows = await prisma.$queryRaw<{ src: string; id: number; order_id: number | null; order_no: string | null; client: string | null; label: string; note: string | null; decided: Date }[]>`
-    SELECT x.src, x.id, x.order_id, o.order_no, coalesce(o.client_name, x.client) AS client, x.label, x.note, x.decided FROM (
-      SELECT 'change' AS src, r.id, r.order_id, NULL::text AS client, 'Order change' AS label, r.decision_note AS note, r.decided_at AS decided FROM "ChangeRequest" r
-        WHERE r.requested_by = ${userId} AND r.status = 'REJECTED' AND r.decided_at >= ${from}
-          AND NOT EXISTS (SELECT 1 FROM "ChangeRequest" n WHERE n.order_id = r.order_id AND n.kind = r.kind AND n.requested_by = r.requested_by AND n.id > r.id)
-      UNION ALL SELECT 'adjustment', r.id, r.order_id, NULL, CASE r.type WHEN 'LessAmount' THEN 'Less amount' ELSE 'Extra amount' END, r.decision_note, r.decided_at FROM "OrderAdjustment" r
-        WHERE r.requested_by = ${userId} AND r.status = 'Rejected' AND r.decided_at >= ${from}
-          AND NOT EXISTS (SELECT 1 FROM "OrderAdjustment" n WHERE n.order_id = r.order_id AND n.type = r.type AND n.requested_by = r.requested_by AND n.id > r.id)
-      UNION ALL SELECT 'redo', r.id, r.order_id, NULL, CASE r.redo_kind WHEN 'WARRANTY' THEN 'Warranty' ELSE 'Reprint' END || ': ' || r.media, r.redo_note, r.redo_decided_at FROM "OrderItem" r
-        WHERE r.redo_state = 'REJECTED' AND r.redo_by = ${userId} AND r.redo_decided_at >= ${from}
-          AND NOT EXISTS (SELECT 1 FROM "OrderItem" n WHERE n.redo_of_id = r.redo_of_id AND n.id > r.id)
-      UNION ALL SELECT 'name', r.id, NULL, NULL, 'New name: ' || r.name, r.reject_reason, r.decided_at FROM "MasterNameRequest" r
-        WHERE r.requested_by = ${userId} AND r.status = 'REJECTED' AND r.decided_at >= ${from}
-          AND NOT EXISTS (SELECT 1 FROM "MasterNameRequest" n WHERE n.kind = r.kind AND n.requested_by = r.requested_by AND n.id > r.id)
-      UNION ALL SELECT 'rate_card', min(r.id), NULL, c.name, 'Rate card', max(r.decision_note), max(r.decided_at) FROM "RateCard" r JOIN "Client" c ON c.id = r.client_id
-        WHERE r.created_by = ${userId} AND r.status = 'REJECTED' AND r.decided_by IS NOT NULL AND r.decided_at >= ${from}
-          AND NOT EXISTS (SELECT 1 FROM "RateCard" n WHERE n.client_id = r.client_id AND n.media_id = r.media_id AND n.id > r.id) GROUP BY c.name
-    ) x LEFT JOIN "Order" o ON o.id = x.order_id`;
-  return rows.map((r) => ({
-    id: `${r.src}${r.id}`, title: r.order_no ?? r.label, client: r.client, detail: words(r.order_no ? r.label : null, r.note), since: r.decided,
-    ...(r.order_id ? { link: `order/${r.order_id}` } : r.src === "rate_card" ? { link: `rates/card/${encodeURIComponent(r.client ?? "")}` } : { to: "/my-approvals?view=requests" }),
-  }));
-};
 
 /** The overdue bills are worked out over every open bill, so people asking close together share one reading.
  * It holds every branch's bills, and each reader takes their own from it. */
@@ -183,8 +155,8 @@ function csmAsks(userId: number): Kind[] {
       id: `csmleave${l.id}`, title: l[who]?.name ?? "Leave", detail: who === "user" ? l.reason : l.cover_note, since: who === "user" ? l.created_at : l.updated_at, link: `csm-leave/${l.id}`,
     }));
   return [
-    { key: "leave_cover", label: "Leave to cover: accept or refuse", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: cover }), list: () => rows(cover, "user") },
-    { key: "leave_refused", label: "Pick another CSM to cover your leave", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: refused }), list: () => rows(refused, "cover") },
+    { key: "leave_cover", label: "Leave to cover", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: cover }), list: () => rows(cover, "user") },
+    { key: "leave_refused", label: "Your leave needs another CSM", to: "/employee/leave", count: () => prisma.csmLeave.count({ where: refused }), list: () => rows(refused, "cover") },
   ];
 }
 
@@ -192,22 +164,13 @@ const RECCE_DAYS = 30;
 
 function csm(user: AuthUser): Kind[] {
   const today = parseDay(todayIST());
-  const claims: Prisma.ClientPaymentClaimWhereInput = { submitted_by: user.id, status: "REJECTED" };
   const asks: Prisma.ClientAccessRequestWhereInput = { owner_id: csmFilter(user.id), status: "PENDING" };
   const recces: Prisma.RecceWhereInput = {
     status: "SUBMITTED", order_id: null, submitted_at: { gte: new Date(Date.now() - RECCE_DAYS * DAY_MS) },
     OR: [{ lead: { csm_user_id: csmFilter(user.id) } }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }],
   };
   return [
-    payments("payments_back", "Payment requests sent back to correct", "/employee/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
-    {
-      key: "claims_back", label: "Client payments Accounts rejected", to: "/employee/orders",
-      count: () => prisma.clientPaymentClaim.count({ where: claims }),
-      list: async () =>
-        (await prisma.clientPaymentClaim.findMany({ where: claims, orderBy: { decided_at: "asc" }, take, select: { id: true, decided_at: true, decision_note: true, order: orderPick } })).map((c) => ({
-          id: `claim${c.id}`, title: c.order.order_no, client: c.order.client_name, detail: c.decision_note, since: c.decided_at, link: `order/${c.order.id}`,
-        })),
-    },
+    payments("payments_back", "Payment requests to complete", "/employee/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
     // The client sees the field team's photos only after this check (owner, 2026-12-30). One row an order.
     fromRows("photos", "Job photos to check", "/employee/orders", async () => {
       const rows = await prisma.jobPhoto.groupBy({ by: ["order_id"], where: { state: "WAITING", order: { AND: [await csmBillScope(user.id), { client_id: { not: null } }] } }, _count: true, _min: { created_at: true } });
@@ -217,8 +180,7 @@ function csm(user: AuthUser): Kind[] {
         return o ? [{ id: `photos${o.id}`, title: o.order_no, client: o.client_name, detail: `${r._count} ${r._count === 1 ? "photo" : "photos"}`, since: r._min.created_at, link: `order/${o.id}` }] : [];
       });
     }),
-    fromRows("refused", "Rejected requests to correct", "/my-approvals?view=requests", refused(user.id)),
-    fromRows("bill_to_ask", "Installed, bill not requested", "/employee/bill-requests?view=ask", async () =>
+    fromRows("bill_to_ask", "Bills to request", "/employee/bill-requests?view=ask", async () =>
       (await toBillRows(null, new Date(), await csmBillScope(user.id))).filter((r) => !r.request_id).map((r) => ({
         id: `order${r.id}`, title: r.order_no, client: r.client_name, since: r.waiting_since, to: "/employee/bill-requests?view=ask",
       })),
@@ -230,7 +192,7 @@ function csm(user: AuthUser): Kind[] {
       return overdue.filter((b) => own.has(b.order_id)).map((b) => ({ id: `bill${b.invoice_id}`, title: b.order_no, client: b.client_name, detail: `Bill ${b.invoice_no}, ${b.days_overdue} ${b.days_overdue === 1 ? "day" : "days"} overdue`, since: b.due_date, link: `order/${b.order_id}` }));
     }),
     {
-      key: "recces", label: "Recces with no order yet", to: "/employee/recces",
+      key: "recces", label: "Recces to turn into orders", to: "/employee/recces",
       count: () => prisma.recce.count({ where: recces }),
       list: async () =>
         (await prisma.recce.findMany({ where: recces, orderBy: { submitted_at: "asc" }, take, select: { id: true, recce_no: true, client_name: true, store_name: true, area_name: true, submitted_at: true } })).map((r) => ({
@@ -284,7 +246,7 @@ const manager = (): Kind[] => {
   const person = { select: { name: true } } as const;
   return [
     {
-      key: "ready_stores", label: "Ready stores with no team", to: "/admin/board",
+      key: "ready_stores", label: "Ready stores to give a team", to: "/admin/board",
       count: () => prisma.orderStore.count({ where: READY_STORE }),
       list: async () =>
         (await prisma.orderStore.findMany({ where: READY_STORE, orderBy: [{ order: { date: "asc" } }, { id: "asc" }], take, select: { id: true, store_name: true, location: true, order: { select: { id: true, order_no: true, client_name: true, date: true } } } })).map((s) => ({
@@ -312,7 +274,7 @@ const manager = (): Kind[] => {
         (await prisma.customJobRequest.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, name: true, created_at: true, user: person } })).map((j) => ({ id: `job${j.id}`, title: j.name, detail: j.user.name, since: j.created_at, link: `custom-jobs/${j.id}` })),
     },
     {
-      key: "missed_logouts", label: "Missed logouts", to: "/admin/attendance",
+      key: "missed_logouts", label: "Missed logouts to fix", to: "/admin/attendance",
       count: () => prisma.attendance.count({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } } }),
       list: async () =>
         (await prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, orderBy: { in_at: "asc" }, take, select: { id: true, in_at: true, user: person } })).map((a) => ({ id: `att${a.id}`, title: a.user.name, detail: "No logout", since: a.in_at, link: "attendance" })),
@@ -330,7 +292,7 @@ const accounts = (): Kind[] => {
   const claims: Prisma.ClientPaymentClaimWhereInput = { status: "PENDING" };
   return [
     {
-      key: "bill_requests", label: "Bills requested", to: "/accountant/billing?view=open",
+      key: "bill_requests", label: "Bills to make", to: "/accountant/billing?view=open",
       count: () => prisma.billRequest.count({ where: asked }),
       list: async () =>
         (await prisma.billRequest.findMany({ where: asked, orderBy: { created_at: "asc" }, take, select: { id: true, created_at: true, asker: { select: { name: true } }, order: orderPick } })).map((b) => ({
@@ -409,7 +371,7 @@ const field = (user: AuthUser): Kind[] => {
     payments("bills", "Bills to submit", "/field/payments", {
       status: "PAID", bill_details_required: true, payee_name: null, attachments: { none: { kind: "BILL", deleted_at: null } }, OR: [{ payee_id: user.id }, { payee_id: null, requested_by: user.id }],
     }),
-    payments("payments_back", "Payment requests sent back to correct", "/field/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
+    payments("payments_back", "Payment requests to complete", "/field/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
   ];
 };
 
@@ -417,7 +379,7 @@ const designer = (): Kind[] => {
   const where: Prisma.OrderWhereInput = { status: "Active", is_general: false, merged_into_id: null, items: { some: {} }, design_path: null };
   return [
     {
-      key: "designs", label: "Orders with no design yet", to: "/designer/dashboard",
+      key: "designs", label: "Designs to add", to: "/designer/dashboard",
       count: () => prisma.order.count({ where }),
       list: async () =>
         (await prisma.order.findMany({ where, orderBy: [{ created_at: "asc" }], take, select: { id: true, order_no: true, client_name: true, creator_name: true, created_at: true } })).map((o) => ({ id: `order${o.id}`, title: o.order_no, client: o.client_name, detail: o.creator_name, since: o.created_at, link: `order/${o.id}` })),
@@ -489,6 +451,45 @@ function admin(user: AuthUser): Kind[] {
   ];
 }
 
+/* --------------------------------------------------------------------- what to do about them */
+
+const DECIDE = "Open each one, then approve or reject it.";
+/** By kind, or by role and kind where one key means different work. Kinds not here wait for a decision. */
+const TODO: Record<string, string> = {
+  payments_back: "Add the missing details and send it again.",
+  photos: "Check the photos so the client can see them.",
+  bill_to_ask: "The work is installed. Ask Accounts to make the bill.",
+  bills_overdue: "The payment is late. Call the client.",
+  recces: "The recce is finished. Make the order from it.",
+  leave_cover: "Another CSM is going on leave. Accept or refuse.",
+  leave_refused: "The CSM you picked said no. Pick another one.",
+  leads: "Call the lead, then write down what they said.",
+  client_requests: "Open the request and answer the client.",
+  client_access: "Another CSM wants to work with your client. Accept or refuse.",
+  my_lines: "Make each line, then mark it complete in My Queue.",
+  to_assign: "Give each line a machine or an operator.",
+  ready_stores: "The material is ready. Book a team to install it.",
+  missed_logouts: "They did not log out. Put in the right time.",
+  bill_requests: "A CSM asked for the bill. Make it and send it.",
+  credit_notes: "The credit note is approved. Issue it to the client.",
+  payment_claims: "Check that the money came in.",
+  to_collect: "Not fully paid yet. Collect the rest.",
+  to_pay: "Approved. Pay the person, then mark it paid.",
+  to_close: "Paid. Check the bill, then close the request.",
+  jobs: "Go to the site, do the work, then mark the job complete.",
+  installs: "Install at the store, then add the photos.",
+  bills: "You were paid. Add a photo of the bill.",
+  designs: "Add the design to each order.",
+  missing_standard: "Open the list and fill in the rates.",
+  missing_production: "Open the list and fill in the rates.",
+  "ADMIN:client_access": DECIDE,
+  "ADMIN:credit_notes": DECIDE,
+  "ADMIN:locations": "Check that the place is right, then confirm it.",
+  "TELECALLER:leads": "Pick a CSM for each lead.",
+};
+const todoFor = (user: AuthUser, key: string) =>
+  TODO[`${user.role}:${key}`] ?? (key === "recces" && user.role !== "CSM" ? "You started this recce. Finish it and send it." : TODO[key] ?? DECIDE);
+
 function kindsFor(user: AuthUser): Kind[] {
   if ((FIELD_ROLES as readonly string[]).includes(user.role)) return field(user);
   switch (user.role) {
@@ -500,7 +501,7 @@ function kindsFor(user: AuthUser): Kind[] {
     case "ACCOUNTS": return accounts();
     case "COST_CONTROL_MANAGER": return costControl();
     case "DESIGNER": return designer();
-    case "TELECALLER": return [leads("Leads with no CSM yet", "/telecaller/leads", { created_by: user.id, status: "NEW" })];
+    case "TELECALLER": return [leads("Leads to give a CSM", "/telecaller/leads", { created_by: user.id, status: "NEW" })];
     default: return [];
   }
 }
@@ -523,7 +524,7 @@ export async function listTasks(user: AuthUser): Promise<TaskGroup[]> {
     Promise.all(
       kindsFor(user).map(async (k): Promise<TaskGroup> => {
         const [count, tasks] = await Promise.all([k.count(), k.list()]);
-        return { key: k.key, label: k.label, to: k.to, count, tasks };
+        return { key: k.key, label: k.label, todo: todoFor(user, k.key), to: k.to, count, tasks };
       }),
     ),
   ]);
