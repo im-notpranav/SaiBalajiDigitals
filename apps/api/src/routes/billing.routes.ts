@@ -5,7 +5,7 @@ import { BILL_FILE_MAX, cancelBillRequest, getBillFile, listBillRequests, listPa
 import { addPaper, getPaper, listOrderPapers, removePaper } from "../controllers/bill-papers.controller";
 import { approveClaim, cancelClaim, createClaim, editClaim, getClaimPhoto, listClaims, listOrderClaims, rejectClaim } from "../controllers/payment-claims.controller";
 import { approveCreditNote, askCreditNote, cancelCreditNote, issueCreditNote, listCreditNotes, orderCreditNotes, rejectCreditNote, setBillPapers } from "../controllers/credit-notes.controller";
-import { emailInvoice, invoiceEmailDraft } from "../controllers/client-emails.controller";
+import { emailInvoice, emailReceipt, emailStatement, invoiceEmailDraft, listStatements, receiptEmailDraft, statementEmailDraft } from "../controllers/client-emails.controller";
 import { emailLimiter } from "../utils/email-limit";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
@@ -34,6 +34,12 @@ router.post("/requests/:id/cancel", authorize("ACCOUNTS", "ADMIN", "CSM"), cance
 // A bill to the client by email, once Accounts has checked the address (2026-12-30).
 router.get("/invoices/:id/email", authorize("ACCOUNTS", "ADMIN"), invoiceEmailDraft);
 router.post("/invoices/:id/email", authorize("ACCOUNTS", "ADMIN"), emailLimiter, emailInvoice);
+// The receipt of a payment, and a client's statement of unpaid invoices.
+router.get("/payments/:id/email", authorize("ACCOUNTS", "ADMIN"), receiptEmailDraft);
+router.post("/payments/:id/email", authorize("ACCOUNTS", "ADMIN"), emailLimiter, emailReceipt);
+router.get("/statements", authorize("ACCOUNTS", "ADMIN"), listStatements);
+router.get("/statements/:id/email", authorize("ACCOUNTS", "ADMIN"), statementEmailDraft);
+router.post("/statements/:id/email", authorize("ACCOUNTS", "ADMIN"), emailLimiter, emailStatement);
 // The papers a CSM sends with a request (2026-12-29); the controller checks the order is theirs.
 router.get("/orders/:id/papers", authorize("ACCOUNTS", "ADMIN", "CSM"), listOrderPapers);
 router.get("/requests/:id/papers/:paperId", authorize("ACCOUNTS", "ADMIN", "CSM"), getPaper);

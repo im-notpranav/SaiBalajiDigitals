@@ -16,6 +16,7 @@ import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { fetchBills, type BillRow, type BillView } from "@/api/billing";
 import { BillPapersDialog, PapersLine } from "@/components/billing/BillPaperMarks";
+import { StatementButton } from "@/components/billing/StatementButton";
 import { TopClientsPanel } from "@/components/csm/TopClients";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -92,6 +93,7 @@ function Receivables() {
         title="Receivables"
         description="Bills raised, orders of cash customers and No Bill clients, and what is left to collect."
         crumbs={[{ label: "Accountant" }, { label: "Receivables" }]}
+        actions={<StatementButton />}
       />
       {isLoading && !data ? (
         <LoadingState label="Loading bills…" />

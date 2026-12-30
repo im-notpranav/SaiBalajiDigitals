@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRightLeft, IndianRupee, Loader2, Receipt } from "lucide-react";
+import { ArrowRightLeft, IndianRupee, Loader2, Mail, Receipt } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchOrderPayments,
@@ -15,6 +15,8 @@ import {
 import { createFollowUp } from "@/api/orders";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
 import { OrderCreditNotes } from "@/components/billing/CreditNotes";
+import { receiptNote, ReceiptTick } from "@/components/billing/ReceiptTick";
+import { SendEmailDialog } from "@/components/common/SendEmailDialog";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
@@ -129,18 +131,19 @@ function PayForm({ data }: { data: OrderPaymentPicture }) {
   const [method, setMethod] = useState<PaymentMethod | "">("");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [receipt, setReceipt] = useState(true);
   const n = Number(amount);
   const kind = !(n > 0) ? null : n > short + 0.005 ? "over" : Math.abs(n - short) < 0.005 ? "full" : data.bills.length === 0 ? "advance" : "part";
 
   const save = useMutation({
-    mutationFn: () => recordOrderPayment(data.order.id, { amount: n, paid_on: paidOn, method: method || null, reference: reference.trim(), note: note.trim(), seen_paid: received }),
+    mutationFn: () => recordOrderPayment(data.order.id, { amount: n, paid_on: paidOn, method: method || null, reference: reference.trim(), note: note.trim(), seen_paid: received, receipt: receipt && !!data.receipt_to }),
     onSuccess: (next) => {
       qc.setQueryData(["order-payments", data.order.id], next);
       for (const key of ["payment-orders", "billing-bills", "billing-to-bill", "accountant-dashboard", "order", "orders"]) qc.invalidateQueries({ queryKey: [key] });
       setAmount("");
       setReference("");
       setNote("");
-      toast.success(`${inr(n)} recorded on ${data.order.order_no}`);
+      toast.success(`${inr(n)} recorded on ${data.order.order_no}`, { description: receiptNote(receipt && !!data.receipt_to, next.receipt_sent) });
     },
     onError: (err) => {
       toast.error("Payment not recorded", { description: friendlyError(err) });
@@ -195,6 +198,7 @@ function PayForm({ data }: { data: OrderPaymentPicture }) {
         Note (optional)
         <Input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      <ReceiptTick to={data.receipt_to} checked={receipt} onChange={setReceipt} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className={cn("text-xs", kind === "over" ? "text-destructive" : "text-muted-foreground")} role="status">
           {kind === "over"
@@ -216,6 +220,8 @@ function PayForm({ data }: { data: OrderPaymentPicture }) {
 }
 
 function Payments({ data }: { data: OrderPaymentPicture }) {
+  const [emailing, setEmailing] = useState<number | null>(null);
+  const canEmail = !data.order.not_billed;
   const t = useTableTools(
     data.payments,
     { Date: { date: (p) => p.paid_on }, Amount: { number: (p) => p.amount, unit: "₹" }, Method: (p) => p.method ?? "", "Recorded by": (p) => p.recorded_by ?? "" },
@@ -235,22 +241,33 @@ function Payments({ data }: { data: OrderPaymentPicture }) {
                 <th className={TH}>Details{t.filter("Method")}</th>
                 <th className={TH}>Recorded by{t.filter("Recorded by")}</th>
                 <th className={cn(TH, "text-right")}>Amount{t.filter("Amount")}</th>
+                {canEmail && <th className={TH}><span className="sr-only">Receipt</span></th>}
               </tr>
             </thead>
             <tbody>
-              {t.rows.length === 0 && <NoMatch cols={4} />}
+              {t.rows.length === 0 && <NoMatch cols={canEmail ? 5 : 4} />}
               {t.rows.map((p) => (
                 <tr key={p.id} className="border-b last:border-0">
                   <td className={cn(TD, "whitespace-nowrap")}>{day(p.paid_on)}</td>
                   <td className={cn(TD, "text-muted-foreground")}>{[p.method, p.reference, p.note].filter(Boolean).join(" · ") || "–"}</td>
                   <td className={cn(TD, "text-muted-foreground")}>{p.recorded_by ?? "–"}</td>
                   <td className={cn(TD, "whitespace-nowrap text-right font-semibold tabular-nums", p.amount < 0 && "text-destructive")}>{inr(p.amount)}</td>
+                  {canEmail && (
+                    <td className={cn(TD, "text-right")}>
+                      {p.amount > 0 && (
+                        <Button size="sm" variant="ghost" aria-label={`Email the receipt of ${inr(p.amount)}`} onClick={() => setEmailing(p.id)}>
+                          <Mail aria-hidden /> Email receipt
+                        </Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {emailing !== null && <SendEmailDialog about={{ kind: "receipt", id: emailing }} title="Email receipt" onClose={() => setEmailing(null)} />}
     </Panel>
   );
 }

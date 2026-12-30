@@ -5,6 +5,7 @@ import type { PaymentClaimStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import type { AuthUser } from "../middlewares/auth.middleware";
+import { receiptAddresses, sendReceipt } from "../services/email/client-money";
 import { delegated } from "../utils/client-owner";
 import { shortNames } from "../utils/client-short-names";
 import { lockFinance } from "../utils/finance-guard";
@@ -193,7 +194,7 @@ export const cancelClaim = async (req: Request, res: Response) => {
 
 /** What the decider had on screen: a claim the CSM changed since then is not decided unseen. */
 const seen = z.coerce.date({ errorMap: () => ({ message: "Refresh and check the payment again." }) });
-const approveBody = z.object({ seen_at: seen, note: z.string().trim().max(500).nullish() });
+const approveBody = z.object({ seen_at: seen, note: z.string().trim().max(500).nullish(), receipt: z.boolean().default(false) });
 const rejectBody = z.object({ seen_at: seen, reason: z.string({ required_error: "Say why it is rejected." }).trim().min(3, "Say why it is rejected.").max(500) });
 
 /** Moves a waiting claim to its decision, once. Call first in the transaction: its row lock stops a second decision. */
@@ -221,8 +222,8 @@ export const approveClaim = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const id = idOf(req.params.id);
-    const { seen_at, note } = read(approveBody, req.body);
-    const { claim, short } = await prisma.$transaction(async (tx) => {
+    const { seen_at, note, receipt } = read(approveBody, req.body);
+    const { claim, payment, short } = await prisma.$transaction(async (tx) => {
       const claim = await decide(tx, id, seen_at, user, "APPROVED", note || null);
       if (claim.kind === "BILL" && !claim.invoice_id) throw new HttpError(400, "The bill this pays was removed. Reject it, so the CSM can correct it.");
       const { payment, short } = await takePayment(tx, claim.order_id, {
@@ -230,10 +231,11 @@ export const approveClaim = async (req: Request, res: Response) => {
         note: `${claim.invoice ? `Bill ${claim.invoice.invoice_no}. ` : ""}${claim.remarks} (entered by ${claim.submitter?.name ?? "the CSM"})`,
       }, user.id);
       await tx.clientPaymentClaim.update({ where: { id }, data: { order_payment_id: payment.id } });
-      return { claim, short };
+      return { claim, payment, short };
     });
     await tellCsm(claim, user, `Client payment approved: ${claim.order.order_no}`, `${user.name} approved ${inr(Number(claim.amount))}. ${short < 0.005 ? "Nothing is left to receive." : `${inr(short)} is left to receive.`}`, "success");
-    return res.json({ ok: true, status: "APPROVED", short });
+    const receipt_sent = receipt ? await sendReceipt(payment.id, user.id) : null;
+    return res.json({ ok: true, status: "APPROVED", short, receipt_sent });
   } catch (err) {
     return fail(res, err, "approveClaim");
   }
@@ -266,10 +268,11 @@ export const listClaims = async (req: Request, res: Response) => {
       }),
       prisma.clientPaymentClaim.count({ where: { status: "PENDING" } }),
     ]);
+    const receiptTo = done ? new Map<number, string>() : await receiptAddresses(rows.map((r) => r.order));
     return res.json({
       claims: rows.map(({ order, ...c }) => {
         const f = billingFigures(order);
-        return { ...claimOut(c, user), order: { id: order.id, order_no: order.order_no, client_name: order.client_name, csm_name: order.creator_name, value: f.value, tax: f.tax, received: f.received, short: f.short } };
+        return { ...claimOut(c, user), order: { id: order.id, order_no: order.order_no, client_name: order.client_name, csm_name: order.creator_name, value: f.value, tax: f.tax, received: f.received, short: f.short, receipt_to: receiptTo.get(order.id) ?? null } };
       }),
       waiting,
     });
@@ -294,6 +297,7 @@ export const listOrderClaims = async (req: Request, res: Response) => {
       can_add: user.role === "CSM" && open && f.short >= 0.005,
       received: f.received,
       short: f.short,
+      receipt_to: user.role === "CSM" ? null : ((await receiptAddresses([order])).get(order.id) ?? null),
       bills: order.invoices.map((i) => ({ id: i.id, invoice_no: i.invoice_no, due: round2(Math.max(0, billPayable(i) - Number(i.amount_received ?? 0))) })),
     });
   } catch (err) {

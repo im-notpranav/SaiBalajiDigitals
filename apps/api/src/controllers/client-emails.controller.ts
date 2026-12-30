@@ -1,5 +1,5 @@
 /**
- * Sending a quotation or an invoice to the client by email, and the Admin's log of every email
+ * Sending a quotation, an invoice, a receipt or a statement to the client by email, and the Admin's log of every email
  * (2026-12-30). Whoever sends sees the address, copies and words first and may change them.
  * The email goes in the queue (services/email/outbox.ts) and they are told if it fails.
  */
@@ -16,6 +16,7 @@ import { cleanFileName } from "../utils/payment-files";
 import { EmailError } from "../services/mailer";
 import { queueEmail, requeueEmail } from "../services/email/outbox";
 import { addressesIn, clientHtml, contactOf, EMAIL_RE } from "../services/email/client-mail";
+import { advanceHeld, CLIENT, date, mailOf, money, queueReceipt, receiptOf, statementParts, statements } from "../services/email/client-money";
 import { billFileBytes, fail as failWith, HttpError, idOf, read } from "./accounts.controller";
 import { findVisible, noteSent, numberWithRev, quotationFile } from "./quotations.controller";
 
@@ -32,9 +33,6 @@ const sendSchema = z.object({
   subject: z.string().trim().min(1, "Enter a subject.").max(200).transform((s) => s.replace(/\s+/g, " ")),
   message: z.string().trim().min(1, "Write a message.").max(3000),
 });
-
-const money = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 /** What was emailed about this before, newest first. */
 const sentBefore = (type: string, id: number) =>
@@ -140,7 +138,6 @@ async function invoiceToSend(req: Request) {
   const client = inv.order.linkedClient ?? (await prisma.client.findUnique({ where: { name: inv.order.client_name }, select: CLIENT }));
   return { inv, request: inv.billRequest, client };
 }
-const CLIENT = { email: true, cc_emails: true, contact_person: true, credit_days: true } satisfies Prisma.ClientSelect;
 
 /** GET /api/billing/invoices/:id/email */
 export const invoiceEmailDraft = async (req: Request, res: Response) => {
@@ -191,6 +188,112 @@ export const emailInvoice = async (req: Request, res: Response) => {
     return res.status(202).json({ message: `Invoice is on its way to ${input.to}.` });
   } catch (err) {
     return fail(res, err, "emailInvoice");
+  }
+};
+
+/* ------------------------------------------------------------------ receipts */
+
+async function receiptToSend(req: Request) {
+  const r = await receiptOf(idOf(req.params.id));
+  if (!r) throw new HttpError(404, "Payment not found.");
+  if (Number(r.payment.amount) <= 0) throw new HttpError(409, "This line is a correction, not a payment, so it has no receipt.");
+  if (r.client?.is_cash || r.client?.no_bill) throw new HttpError(409, "Cash customers and No Bill clients are not sent receipts by email.");
+  return r;
+}
+
+/** GET /api/billing/payments/:id/email */
+export const receiptEmailDraft = async (req: Request, res: Response) => {
+  try {
+    const { payment, to, cc, subject, message, facts } = await receiptToSend(req);
+    return res.json({ ready: EMAIL_READY, to, cc, subject, message, file: null, facts, sent: await sentBefore("payment", payment.id) });
+  } catch (err) {
+    return fail(res, err, "receiptEmailDraft");
+  }
+};
+
+/** POST /api/billing/payments/:id/email: again, or to another address. */
+export const emailReceipt = async (req: Request, res: Response) => {
+  try {
+    const input = read(sendSchema, req.body);
+    const r = await receiptToSend(req);
+    if (!EMAIL_READY) throw new HttpError(503, "Email is not set up on the server yet.");
+    await queueReceipt(r, input, req.user!.id);
+    return res.status(202).json({ message: `Receipt is on its way to ${input.to}.` });
+  } catch (err) {
+    return fail(res, err, "emailReceipt");
+  }
+};
+
+/* ------------------------------------------------------------------ statements */
+
+/** GET /api/billing/statements: the clients with unpaid invoices, the most owed first. */
+export const listStatements = async (_req: Request, res: Response) => {
+  try {
+    const all = await statements();
+    const last = await prisma.emailMessage.groupBy({
+      by: ["ref_id"],
+      where: { ref_type: "statement", ref_id: { in: all.map((s) => s.client.id) }, status: { not: "FAILED" } },
+      _max: { created_at: true },
+    });
+    const at = new Map(last.map((l) => [l.ref_id, l._max.created_at]));
+    return res.json({
+      clients: all.map((s) => ({ client_id: s.client.id, client_name: s.client.name, has_email: mailOf(s.client) !== "", bills: s.bills.length, total: s.total, overdue: s.overdue, last_sent_at: at.get(s.client.id) ?? null })),
+    });
+  } catch (err) {
+    return fail(res, err, "listStatements");
+  }
+};
+
+async function statementToSend(req: Request) {
+  const [s] = await statements(idOf(req.params.id));
+  if (!s) throw new HttpError(409, "This client has no unpaid invoice, so there is no statement to send.");
+  return { s, ...statementParts(s, await advanceHeld(s.client)) };
+}
+
+/** GET /api/billing/statements/:id/email, by client */
+export const statementEmailDraft = async (req: Request, res: Response) => {
+  try {
+    const { s, facts, table } = await statementToSend(req);
+    const [company, sent] = await Promise.all([getSetting("quotation_text"), sentBefore("statement", s.client.id)]);
+    const to = mailOf(s.client);
+    return res.json({
+      ready: EMAIL_READY,
+      to,
+      cc: addressesIn(s.client.cc_emails, to),
+      subject: `Statement of outstanding invoices from ${company.from_company}, ${date(new Date())}`,
+      message: `Dear ${s.client.contact_person?.trim() || s.client.name},\n\nPlease find below your outstanding invoices with us as on ${date(new Date())}. We request you to arrange the payment of those that are due.\n\nIf you have already paid, please reply with the payment details so that we can update our records.`,
+      file: null,
+      facts,
+      table,
+      sent,
+    });
+  } catch (err) {
+    return fail(res, err, "statementEmailDraft");
+  }
+};
+
+/** POST /api/billing/statements/:id/email. The figures are worked out again as it is sent. */
+export const emailStatement = async (req: Request, res: Response) => {
+  try {
+    const input = read(sendSchema, req.body);
+    const { s, facts, table } = await statementToSend(req);
+    if (!EMAIL_READY) throw new HttpError(503, "Email is not set up on the server yet.");
+    const user = req.user!;
+    const [company, contact] = await Promise.all([getSetting("quotation_text"), contactOf(user.id)]);
+    await queueEmail(prisma, {
+      kind: "STATEMENT",
+      to: input.to,
+      cc: input.cc.filter((a) => a !== input.to),
+      replyTo: contact.email ?? undefined,
+      fromName: company.from_company,
+      subject: input.subject,
+      html: clientHtml({ message: input.message, contact, facts, table, after: company.bank.trim() ? `Payment can be made to:\n${company.bank.trim()}` : undefined }, company),
+      ref: { type: "statement", id: s.client.id },
+      sentBy: user.id,
+    });
+    return res.status(202).json({ message: `Statement is on its way to ${input.to}.` });
+  } catch (err) {
+    return fail(res, err, "emailStatement");
   }
 };
 

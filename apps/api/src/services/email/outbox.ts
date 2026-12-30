@@ -13,9 +13,9 @@ import { notifyUser } from "../notifications.service";
 type Db = Prisma.TransactionClient | typeof prisma;
 
 export interface OutgoingEmail extends Mail {
-  /** What it is about, for the log: QUOTATION, INVOICE, WELCOME, STAFF. */
+  /** What it is about, for the log: QUOTATION, INVOICE, RECEIPT, STATEMENT, WELCOME, STAFF. */
   kind: string;
-  ref?: { type: "quotation" | "invoice" | "client"; id: number };
+  ref?: { type: "quotation" | "invoice" | "payment" | "statement" | "client"; id: number };
   /** Who pressed Send; empty when the system sent it. */
   sentBy?: number | null;
 }
@@ -118,9 +118,10 @@ async function deliver(id: number) {
     }
     const { count } = await prisma.emailMessage.updateMany({ where: mine, data: { status: "FAILED", error: message } });
     if (count && row.sent_by) {
-      const bill = row.ref_type === "invoice" && row.ref_id ? await prisma.invoice.findUnique({ where: { id: row.ref_id }, select: { order_id: true } }) : null;
+      const of = { where: { id: row.ref_id ?? 0 }, select: { order_id: true } };
+      const about = row.ref_type === "invoice" ? await prisma.invoice.findUnique(of) : row.ref_type === "payment" ? await prisma.orderPayment.findUnique(of) : null;
       const link = row.ref_type === "quotation" && row.ref_id ? `quotation/${row.ref_id}` : null;
-      await notifyUser(row.sent_by, "Email not sent", `"${row.subject}" did not reach ${row.to_email}. ${message}`, "warning", bill?.order_id ?? null, link).catch(() => {});
+      await notifyUser(row.sent_by, "Email not sent", `"${row.subject}" did not reach ${row.to_email}. ${message}`, "warning", about?.order_id ?? null, link).catch(() => {});
     }
     return;
   }

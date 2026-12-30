@@ -19,6 +19,7 @@ import { serializeDecimals } from "../utils/serialize";
 import { objectStore } from "../utils/object-store";
 import { cleanFileName, contentDisposition, detectFileType } from "../utils/payment-files";
 import { notifyRole, notifyUser } from "../services/notifications.service";
+import { receiptAddresses, sendReceipt } from "../services/email/client-money";
 import { csmBillScope, toBillRows } from "./billing.controller";
 import { billRefusal, raiseBill } from "./orders.controller";
 
@@ -158,6 +159,8 @@ async function paymentPicture(orderId: number) {
       recorded_by: p.recorder?.name ?? null, created_at: p.created_at,
     })),
     follow_ups: o.followUps,
+    /** Where a payment's receipt goes; null when the client gets none. */
+    receipt_to: (await receiptAddresses([o])).get(o.id) ?? null,
   };
 }
 
@@ -180,6 +183,8 @@ const paymentBody = z.object({
   note: z.string().trim().max(500).nullish(),
   /** What the screen showed as received. A second click, or someone else's entry, no longer matches. */
   seen_paid: z.coerce.number().optional(),
+  /** Email the client a receipt. */
+  receipt: z.boolean().default(false),
 });
 
 /** The live figures under the order's lock, with the payments. */
@@ -260,7 +265,8 @@ export const recordOrderPayment = async (req: Request, res: Response) => {
         id,
       ).catch(() => {});
     }
-    return res.status(201).json(serializeDecimals(await paymentPicture(id)));
+    const receipt_sent = p.receipt ? await sendReceipt(done.payment.id, user.id) : null;
+    return res.status(201).json(serializeDecimals({ ...(await paymentPicture(id)), receipt_sent }));
   } catch (err) {
     return fail(res, err, "recordOrderPayment");
   }

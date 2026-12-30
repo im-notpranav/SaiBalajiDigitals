@@ -35,11 +35,12 @@ export interface OrderClaims {
   can_add: boolean;
   received: number;
   short: number;
+  receipt_to: string | null;
   bills: { id: number; invoice_no: string; due: number }[];
 }
 
 export interface ClaimRow extends PaymentClaim {
-  order: { id: number; order_no: string; client_name: string; csm_name: string; value: number; tax: number; received: number; short: number };
+  order: { id: number; order_no: string; client_name: string; csm_name: string; value: number; tax: number; received: number; short: number; receipt_to: string | null };
 }
 export type ClaimView = "waiting" | "done";
 
@@ -65,7 +66,8 @@ export const editClaim = async (id: number, data: ClaimInput, photo: File | null
 export const cancelClaim = (id: number) => apiFetch(`/billing/claims/${id}/cancel`, { method: "POST" });
 
 /** `updated_at` says which version was on screen, so a claim changed since is not decided unseen. */
-export const approveClaim = (c: PaymentClaim) => apiFetch<{ short: number }>(`/billing/claims/${c.id}/approve`, { method: "POST", data: { seen_at: c.updated_at } });
+export const approveClaim = (c: PaymentClaim, receipt: boolean) =>
+  apiFetch<{ short: number; receipt_sent: string | null }>(`/billing/claims/${c.id}/approve`, { method: "POST", data: { seen_at: c.updated_at, receipt } });
 export const rejectClaim = (c: PaymentClaim, reason: string) => apiFetch(`/billing/claims/${c.id}/reject`, { method: "POST", data: { seen_at: c.updated_at, reason } });
 
 export const claimPhotoUrl = (c: Pick<PaymentClaim, "id" | "updated_at">) => fileUrl(`/billing/claims/${c.id}/photo?v=${encodeURIComponent(c.updated_at)}`);

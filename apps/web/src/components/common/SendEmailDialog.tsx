@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { friendlyError } from "@/lib/friendly-error";
 
-/** Checks the address and words, then emails a quotation or an invoice to the client. */
+/** Checks the address and words, then emails a quotation, an invoice, a receipt or a statement to the client. */
 export function SendEmailDialog({ about, title, onClose, onSent }: { about: EmailAbout; title: string; onClose: () => void; onSent?: () => void }) {
   const draft = useQuery({ queryKey: ["email-draft", about.kind, about.id], queryFn: () => fetchEmailDraft(about), gcTime: 0, staleTime: Infinity, refetchOnWindowFocus: false, retry: false });
   return (
@@ -42,8 +42,8 @@ function EmailForm({ about, draft, onClose, onSent }: { about: EmailAbout; draft
   const [message, setMessage] = useState(draft.message);
   const send = useMutation({
     mutationFn: () => sendClientEmail(about, { to: to.trim(), cc: cc.split(/[,;\s]+/).filter(Boolean), subject, message }),
-    onSuccess: (res) => {
-      toast.success(res.message, { description: "You will be told if it cannot be delivered." });
+    onSuccess: () => {
+      toast.success("Email on its way", { description: <>To <span className="as-typed">{to.trim()}</span>. You will be told if it cannot be delivered.</> });
       qc.invalidateQueries({ queryKey: ["emails"] });
       onSent?.();
       onClose();
@@ -84,10 +84,13 @@ function EmailForm({ about, draft, onClose, onSent }: { about: EmailAbout; draft
         <Label htmlFor="send-message">Message</Label>
         <Textarea id="send-message" className="as-typed" rows={8} value={message} onChange={(e) => setMessage(e.target.value)} required maxLength={3000} />
       </div>
-      <p className="flex items-center gap-2 text-sm">
-        <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="as-typed min-w-0 break-all">{draft.file}</span>
-      </p>
+      {draft.file && (
+        <p className="flex items-center gap-2 text-sm">
+          <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="as-typed min-w-0 break-all">{draft.file}</span>
+        </p>
+      )}
+      <Figures draft={draft} />
       <DialogFooter className="gap-2 sm:space-x-0">
         <Button type="button" variant="outline" disabled={send.isPending} onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={send.isPending || !draft.ready}>
@@ -95,5 +98,46 @@ function EmailForm({ about, draft, onClose, onSent }: { about: EmailAbout; draft
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** The figures the email shows under the message. They cannot be changed here. */
+function Figures({ draft: { facts, table } }: { draft: EmailDraft }) {
+  if (!facts?.length) return null;
+  return (
+    <section className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm" aria-label="Also in the email">
+      <p className="text-xs font-medium text-muted-foreground">Also in the email</p>
+      <dl className="space-y-1">
+        {facts.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="as-typed min-w-0 break-words text-right font-medium">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {table && (
+        <div className="max-h-56 overflow-auto rounded-md border bg-background" tabIndex={0} role="region" aria-label="Unpaid invoices">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b bg-blue-500/5 text-left">
+                {table.head.map((h) => <th key={h} scope="col" className="px-2 py-1.5 font-medium last:text-right">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((cells) => (
+                <tr key={cells[0]?.[0]} className="border-b align-top last:border-0">
+                  {cells.map(([main, small], i) => (
+                    <td key={i} className="as-typed px-2 py-1.5 last:text-right">
+                      {main}
+                      {small && <span className="block text-[11px] text-muted-foreground">{small}</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
