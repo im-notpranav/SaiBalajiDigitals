@@ -98,7 +98,6 @@ function OrderDetailAdmin() {
     <>
       <PageHeader
         title={`Order ${data.order.order_no}`}
-        description="Full order details."
         crumbs={[
           user?.role === "OPERATION_MANAGER"
             ? { label: "Production Tracker", to: "/admin/tracker" }

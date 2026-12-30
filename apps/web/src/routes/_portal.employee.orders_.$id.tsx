@@ -186,7 +186,6 @@ function OrderDetailEmployee() {
     <>
       <PageHeader
         title={`Order ${order.order_no}`}
-        description="Order details and line items."
         crumbs={[{ label: "Employee" }, { label: "Orders", to: "/employee/orders" }, { label: "Details" }]}
         actions={
           // An order with no line items has its own "Add Line Items" button just below.

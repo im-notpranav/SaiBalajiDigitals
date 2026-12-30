@@ -1,5 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -32,11 +33,32 @@ export const Route = createFileRoute("/_portal/admin/settings")({
   component: SettingsPage,
 });
 
+const TABS = [
+  { key: "orders", label: "Orders", spots: ["order-numbers", "delay-limits", "approval-alerts"] },
+  { key: "payments", label: "Payments", spots: ["payment-overdue", "payment-review", "incentive-slabs"] },
+  { key: "field", label: "Field & Recce", spots: ["tracking", "sheet-link", "recce-email", "recce-house"] },
+  { key: "documents", label: "Printed text", spots: ["quotation-text", "recce-contacts"], adminOnly: true },
+  { key: "leads", label: "Leads & requests", spots: ["lead-settings", "ticket-limits"], adminOnly: true },
+  { key: "archive", label: "Year archive", spots: ["fy-archive"], superOnly: true },
+] as const;
+type SettingsTab = (typeof TABS)[number]["key"];
+
 function SettingsPage() {
   const queryClient = useQueryClient();
   // The yearly archive is the super admin's alone (owner, 2026-12-12).
   const { user } = useAuth();
   const isSuper = !!user?.is_super_admin;
+  const isAdmin = user?.role === "ADMIN";
+  const shownTabs = TABS.filter((t) => (!("adminOnly" in t) || isAdmin) && (!("superOnly" in t) || isSuper)).map(({ key, label }) => ({ key, label }));
+  const [tab, setTab] = usePageTab<SettingsTab>(shownTabs.map((t) => t.key));
+  // The menu's search leads to one card (?focus=): open the tab that holds it, and FocusTarget
+  // finds the card once it is drawn.
+  const focus = useLocation({ select: (l) => (l.search as { focus?: string }).focus });
+  const holder = focus ? TABS.find((t) => (t.spots as readonly string[]).includes(focus))?.key : undefined;
+  useEffect(() => {
+    if (holder && holder !== tab) setTab(holder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a link asks for a card
+  }, [holder]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newOrderNo, setNewOrderNo] = useState("");
 
@@ -83,10 +105,11 @@ function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="System Configuration" description="Order numbers and reference data." crumbs={[{ label: "Setup" }, { label: "Settings" }]} />
+      <PageHeader title="Settings" />
+      <PageTabs label="Settings" tabs={shownTabs} value={tab} onChange={setTab} />
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Spot id="approval-alerts"><ApprovalAlertsCard /></Spot>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        {tab === "orders" && <>
         <div data-focus="order-numbers" className="surface-panel p-4">
           <h3 className="mb-4 text-sm font-semibold">Order Number Sequence</h3>
           <div className="grid gap-3">
@@ -162,25 +185,32 @@ function SettingsPage() {
                 {REMARK_TYPES.map((r) => <Badge key={r.value} variant="outline">{r.label}</Badge>)}
               </div>
             </div>
-            <div className="rounded-lg border border-info/30 bg-info/5 p-3 text-xs text-info">
-              Enum-backed values map 1:1 with Postgres enums. Changes require a DB migration.
-            </div>
           </div>
         </div>
 
-        <Spot id="payment-overdue"><PaymentOverdueCard /></Spot>
-        <Spot id="payment-review"><PaymentThresholdCard /></Spot>
         <Spot id="delay-limits"><DelayLimitsCard /></Spot>
-        {user?.role === "ADMIN" && <Spot id="tracking"><TrackingCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="incentive-slabs"><IncentiveSlabsCard /></Spot>}
-        <Spot id="sheet-link"><SheetLinkCard /></Spot>
-        {user?.role === "ADMIN" && <Spot id="recce-email"><RecceCopyEmailCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="recce-contacts"><RecceContactsCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="recce-house"><RecceHouseAdminCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="quotation-text"><QuotationTextCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="lead-settings"><LeadSettingsCard /></Spot>}
-        {user?.role === "ADMIN" && <Spot id="ticket-limits"><TicketLimitsCard /></Spot>}
-        {isSuper && <Spot id="fy-archive"><FyArchiveCard /></Spot>}
+        <Spot id="approval-alerts"><ApprovalAlertsCard /></Spot>
+        </>}
+        {tab === "payments" && <>
+          <Spot id="payment-overdue"><PaymentOverdueCard /></Spot>
+          <Spot id="payment-review"><PaymentThresholdCard /></Spot>
+          {isAdmin && <Spot id="incentive-slabs"><IncentiveSlabsCard /></Spot>}
+        </>}
+        {tab === "field" && <>
+          {isAdmin && <Spot id="tracking"><TrackingCard /></Spot>}
+          <Spot id="sheet-link"><SheetLinkCard /></Spot>
+          {isAdmin && <Spot id="recce-email"><RecceCopyEmailCard /></Spot>}
+          {isAdmin && <Spot id="recce-house"><RecceHouseAdminCard /></Spot>}
+        </>}
+        {tab === "documents" && <>
+          <Spot id="quotation-text"><QuotationTextCard /></Spot>
+          <Spot id="recce-contacts"><RecceContactsCard /></Spot>
+        </>}
+        {tab === "leads" && <>
+          <Spot id="lead-settings"><LeadSettingsCard /></Spot>
+          <Spot id="ticket-limits"><TicketLimitsCard /></Spot>
+        </>}
+        {tab === "archive" && <Spot id="fy-archive"><FyArchiveCard /></Spot>}
       </div>
     </>
   );

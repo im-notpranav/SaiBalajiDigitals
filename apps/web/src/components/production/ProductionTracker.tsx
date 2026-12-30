@@ -6,8 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import type { LucideIcon } from "lucide-react";
 import {
-  CalendarDays,
-  ClipboardList,
   Factory,
   Hourglass,
   PackageCheck,
@@ -94,17 +92,7 @@ function AllocationShortcuts({ onAssign }: { onAssign: () => void }) {
       </Button>
       <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
         <Link to="/admin/route-plan" title="Route plan: several orders, one team">
-          <RouteIcon className="mr-1.5 h-4 w-4 text-violet-600 dark:text-violet-300" aria-hidden /> Bulk assign
-        </Link>
-      </Button>
-      <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
-        <Link to="/admin/board" title="Who works where today">
-          <ClipboardList className="mr-1.5 h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden /> Daily board
-        </Link>
-      </Button>
-      <Button asChild size="sm" variant="outline" className="h-9 rounded-lg">
-        <Link to="/admin/grid" title="The team's week at a glance">
-          <CalendarDays className="mr-1.5 h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden /> Weekly grid
+          <RouteIcon className="mr-1.5 h-4 w-4" aria-hidden /> Bulk assign
         </Link>
       </Button>
     </>

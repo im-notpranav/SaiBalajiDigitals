@@ -138,21 +138,21 @@ export function MyCustomJobs() {
   const recent = new Date(Date.now() - 3 * 86_400_000).toISOString();
   const shown = (data?.requests ?? []).filter((r) => r.status === "PENDING" || (r.status === "REJECTED" && (r.decided_at ?? "") > recent));
   return (
-    <section className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4" aria-label="Custom jobs">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-          <Store className="h-6 w-6" aria-hidden />
+    <>
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        className="flex min-h-14 w-full items-center gap-3 rounded-xl border bg-card px-3 py-2 text-left font-medium transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+          <Store className="h-5 w-5" aria-hidden />
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-semibold">Custom job</span>
-          <span className="block text-sm text-muted-foreground">Work with no order number. Start it after the Production Manager approves.</span>
-        </span>
-        <Button className="h-12 w-full px-6 text-base sm:w-auto" onClick={() => setAsking(true)}>Ask for a job</Button>
-      </div>
+        Custom job
+      </button>
       {shown.length > 0 && (
-        <ul className="mt-3 grid gap-2 border-t border-primary/20 pt-3">
+        <ul className="col-span-full divide-y rounded-xl border bg-card px-3" aria-label="Custom jobs asked for">
           {shown.map((r) => (
-            <li key={r.id} className="flex items-start justify-between gap-3 text-sm">
+            <li key={r.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
               <span className="min-w-0">
                 <span className="block font-medium">{r.name}</span>
                 <span className="block text-xs text-muted-foreground"><MapPin className="mr-1 inline h-3 w-3" aria-hidden />{r.area.name} · {formatJobDates(r.work_date, r.work_date)}</span>
@@ -164,7 +164,7 @@ export function MyCustomJobs() {
         </ul>
       )}
       <RequestDialog open={asking} onClose={() => setAsking(false)} />
-    </section>
+    </>
   );
 }
 
@@ -190,7 +190,7 @@ function RequestDialog({ open, onClose }: { open: boolean; onClose: () => void }
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Ask for a custom job</DialogTitle>
-          <DialogDescription>You are told when it is approved. The job then shows in My Work.</DialogDescription>
+          <DialogDescription>Work with no order number. You are told when it is approved. The job then shows in My Work.</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"

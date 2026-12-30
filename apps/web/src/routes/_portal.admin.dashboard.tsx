@@ -28,7 +28,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { fetchAdminDashboard, fetchCsmDashboard, fetchOverdueReport } from "@/api/dashboard";
 import { fetchWaitingOrderCount } from "@/api/orders";
 import { inr } from "@/lib/format";
@@ -36,7 +36,7 @@ import { useAuth } from "@/lib/auth-store";
 import { PaymentOverviewCard } from "@/components/payments/PaymentDashboard";
 import { AllocationOverviewCard } from "@/components/allocation/AllocationOverview";
 import { TopClientsPanel } from "@/components/csm/TopClients";
-import { AdminWaitingStrip } from "@/components/dashboard/AdminWaiting";
+import { AdminMoneyCards, AdminWaitingStrip } from "@/components/dashboard/AdminWaiting";
 import {
   AgingLegend,
   AttentionList,
@@ -50,6 +50,7 @@ import {
   type AttentionItem,
 } from "@/components/dashboard/DashboardBits";
 import {
+  FiguresSwitch,
   OrderRowsTable,
   PipelineStages,
   type OrderRoutes,
@@ -77,9 +78,12 @@ function rupeeTick(v: number) {
 
 const dayLabel = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM");
 
+const TABS = ["overview", "orders", "money", "team"] as const;
+
 /**
- * The Admin's home (role review D4, 2026-12-11): what waits on the Admin first, then the money,
- * then where every order stands. Active users and per-CSM performance live in Reports now.
+ * The Admin's home (role review D4, 2026-12-11): what waits on the Admin first, then the money.
+ * Orders, money and the team in full are tabs (owner, 2026-12-30). Active users and per-CSM
+ * performance live in Reports now.
  */
 function AdminDashboard() {
   const { user } = useAuth();
@@ -105,6 +109,8 @@ function AdminDashboard() {
 }
 
 function AdminDashboardBody() {
+  const { user } = useAuth();
+  const [tab, setTab] = usePageTab(TABS);
   const { range, setRange, from, to, widen } = useDateRange();
   const [viewMode, setViewMode] = useState<ViewMode>("amount");
   const [expanded, setExpanded] = useState<StageKey | null>(null);
@@ -153,7 +159,7 @@ function AdminDashboardBody() {
       key: "stuck",
       tone: "warning",
       title: `${stuck} ${stuck === 1 ? "order has" : "orders have"} waited over ${STAGE_AGING.severe} working days in one stage`,
-      detail: "Counted across every open order, whatever the dates above.",
+      detail: "Counted across every open order.",
       cta: "See overdue orders",
       to: "/admin/overdue",
       search: { days: STAGE_AGING.severe },
@@ -166,7 +172,11 @@ function AdminDashboardBody() {
       title: `${overduePayments.length} client ${overduePayments.length === 1 ? "payment is" : "payments are"} late`,
       detail: `Invoiced more than ${STAGE_AGING.severe} working days ago and not paid yet.`,
       cta: "See which",
-      onClick: () => scrollToSection(OVERDUE_SECTION),
+      onClick: () => {
+        setTab("orders");
+        // Once the tab's own content is on the page.
+        setTimeout(() => scrollToSection(OVERDUE_SECTION), 50);
+      },
     });
   }
   if (waitingCount > 0) {
@@ -184,127 +194,110 @@ function AdminDashboardBody() {
   const trend = adminDash?.revenueTrend ?? [];
   const trendTotal = trend.reduce((sum, p) => sum + p.revenue, 0);
 
+  const chooser = tab === "orders" && (
+    <>
+      <FiguresSwitch value={viewMode} onChange={setViewMode} />
+      <DateRangeControl range={range} onChange={setRange} />
+    </>
+  );
+
   return (
     <>
       <PageHeader
-        title="Administrator Dashboard"
-        description="What waits on you, the money, then where every order stands."
-        crumbs={[{ label: "Dashboard" }]}
+        title={user?.role === "OPERATIONS_HEAD" ? "Dashboard" : "Admin Dashboard"}
+        help={
+          <DashboardGuide>
+            <p>
+              <strong>Overview:</strong> every approval that needs your decision, with the money below it. Click a
+              number to act on it.
+            </p>
+            <p>
+              <strong>Orders:</strong> covers orders dated in the range you choose. Every order sits in one of six
+              stages. “Not assigned” means nobody has been given any of its production work yet; Accounts can bill those
+              straight away. Click a stage to see its orders, then click an order to open it.
+            </p>
+            <p>
+              <strong>Amount / Quantity:</strong> switches the figures between rupees and pieces. It changes no data.
+            </p>
+            <p>
+              <strong>Active users and CSM performance</strong> are in Reports.
+            </p>
+            <AgingLegend />
+          </DashboardGuide>
+        }
+      />
+      <PageTabs
+        label="Dashboard"
+        tabs={[
+          { key: "overview", label: "Overview" },
+          { key: "orders", label: "Orders" },
+          { key: "money", label: "Money" },
+          { key: "team", label: "Team" },
+        ]}
+        value={tab}
+        onChange={setTab}
+        aside={chooser}
       />
 
-      <DashboardGuide>
-        <p>
-          <strong>Waiting on you:</strong> every approval that needs your decision, with the money below it. Click a
-          number to act on it.
-        </p>
-        <p>
-          <strong>Orders and pipeline:</strong> the numbers here cover orders dated in the range you choose under
-          “Orders dated”. Every order sits in one of six stages. “Not assigned” means nobody has been given any of its
-          production work yet; Accounts can bill those straight away. Click a stage to see its orders, longest wait
-          first, then click an order number to open it.
-        </p>
-        <p>
-          <strong>Amount / Quantity:</strong> switches the figures between rupees and pieces. It changes no data.
-        </p>
-        <p>
-          <strong>Active users and CSM performance</strong> are in Reports.
-        </p>
-        <AgingLegend />
-      </DashboardGuide>
+      {tab === "overview" && (
+        <div className="grid gap-5">
+          <AdminWaitingStrip />
+          <AttentionList items={attention} />
+          <AdminMoneyCards />
+        </div>
+      )}
 
-      {/* D4: what waits on the Admin first, then the money. */}
-      <div className="mb-8">
-        <AdminWaitingStrip />
-      </div>
-
-      <SectionHeading
-        title="Orders and pipeline"
-        description="Orders dated in the range below, and where each one stands."
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <DateRangeControl range={range} onChange={setRange} />
-        <div className="hidden h-6 w-px bg-border sm:block" />
-        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as ViewMode)}>
-          <TabsList className="h-9" aria-label="Show figures as">
-            <TabsTrigger value="amount" className="gap-1 px-3 text-xs">
-              <IndianRupee className="h-3 w-3" aria-hidden /> Amount
-            </TabsTrigger>
-            <TabsTrigger value="qty" className="gap-1 px-3 text-xs">
-              <Hash className="h-3 w-3" aria-hidden /> Quantity
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-
-      {isLoading ? (
-        <LoadingState className="mt-6" label="Loading dashboard…" />
-      ) : !dash ? (
-        <ErrorState className="mt-6" title="Couldn't load the dashboard" error={error} onRetry={() => refetch()} />
-      ) : (
-        <>
-          <AttentionList items={attention} className="mt-6" />
-
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-            <KpiCard
-              label="Total Orders"
-              value={dash.summary.total_orders}
-              icon={Factory}
-              accent="primary"
-              hint="Dated in the range above"
-              cta="Open the list"
-              to="/admin/orders"
-              search={{ section: "all", from, to }}
-            />
-            <KpiCard
-              label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
-              value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
-              icon={viewMode === "amount" ? IndianRupee : Hash}
-              accent="success"
-              hint={viewMode === "amount" ? "Order value of those orders" : "Pieces across those orders"}
-              cta="Open reports"
-              to="/admin/reports"
-            />
-            <KpiCard
-              label="Open Orders"
-              value={dash.summary.total_orders - (dash.stages.completed?.count ?? 0)}
-              icon={Clock}
-              accent="warning"
-              hint="Not yet paid or closed"
-              cta="Open the list"
-              to="/admin/orders"
-              search={{ section: "active", from, to }}
-            />
-            <KpiCard
-              label="Avg cycle time"
-              value={
-                adminDash?.avg_cycle_days == null
-                  ? "—"
-                  : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
-              }
-              icon={TrendingUp}
-              accent="orange"
-              hint="Working days, creation to closure"
-              cta="See by stage"
-              onClick={() => openStage("completed")}
-            />
-          </div>
-
-          {/* Open orders by CSM with aging. */}
-          <div className="mt-6">
-            <OmPendingBoard />
-          </div>
-
-          <div className="mt-6">
-            <AllocationOverviewCard />
-          </div>
-          <div className="mt-6">
-            <LiveBalances canEdit={false} />
-          </div>
-          <div className="mt-6">
-            <PaymentOverviewCard />
-          </div>
-
-          <div className="mt-8">
+      {tab === "orders" &&
+        (isLoading ? (
+          <LoadingState label="Loading dashboard…" />
+        ) : !dash ? (
+          <ErrorState title="Couldn't load the dashboard" error={error} onRetry={() => refetch()} />
+        ) : (
+          <div className="grid gap-6">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <KpiCard
+                label="Total Orders"
+                value={dash.summary.total_orders}
+                icon={Factory}
+                accent="primary"
+                hint="Dated in this range"
+                cta="Open the list"
+                to="/admin/orders"
+                search={{ section: "all", from, to }}
+              />
+              <KpiCard
+                label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
+                value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
+                icon={viewMode === "amount" ? IndianRupee : Hash}
+                accent="success"
+                hint={viewMode === "amount" ? "Order value of those orders" : "Pieces across those orders"}
+                cta="Open reports"
+                to="/admin/reports"
+              />
+              <KpiCard
+                label="Open Orders"
+                value={dash.summary.total_orders - (dash.stages.completed?.count ?? 0)}
+                icon={Clock}
+                accent="warning"
+                hint="Not yet paid or closed"
+                cta="Open the list"
+                to="/admin/orders"
+                search={{ section: "active", from, to }}
+              />
+              <KpiCard
+                label="Avg cycle time"
+                value={
+                  adminDash?.avg_cycle_days == null
+                    ? "—"
+                    : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
+                }
+                icon={TrendingUp}
+                accent="orange"
+                hint="Working days to close"
+                cta="See by stage"
+                onClick={() => openStage("completed")}
+              />
+            </div>
             {dash.summary.total_orders === 0 ? (
               <EmptyState
                 icon={CalendarIcon}
@@ -325,38 +318,41 @@ function AdminDashboardBody() {
                 onExpand={setExpanded}
               />
             )}
-          </div>
-
-          {overduePayments.length > 0 && (
-            <section id={OVERDUE_SECTION} className="mt-8 scroll-mt-20" aria-labelledby="client-payment-heading">
-              <div className="overflow-hidden rounded-xl border border-red-500/20">
-                <div className="flex flex-wrap items-center gap-2 bg-red-500/10 px-4 py-3">
-                  <AlertTriangle className="h-4 w-4 text-red-500" aria-hidden />
-                  <h2 id="client-payment-heading" className="text-sm font-semibold text-red-700 dark:text-red-400">
-                    Late client payments
-                  </h2>
-                  <Badge variant="destructive" className="ml-auto text-xs">
-                    {overduePayments.length} {overduePayments.length === 1 ? "order" : "orders"}
-                  </Badge>
+            {overduePayments.length > 0 && (
+              <section id={OVERDUE_SECTION} className="scroll-mt-20" aria-labelledby="client-payment-heading">
+                <div className="overflow-hidden rounded-xl border border-red-500/20">
+                  <div className="flex flex-wrap items-center gap-2 bg-red-500/10 px-4 py-3">
+                    <AlertTriangle className="h-4 w-4 text-red-500" aria-hidden />
+                    <h2 id="client-payment-heading" className="text-sm font-semibold text-red-700 dark:text-red-400">
+                      Late client payments
+                    </h2>
+                    <Badge variant="destructive" className="ml-auto text-xs">
+                      {overduePayments.length} {overduePayments.length === 1 ? "order" : "orders"}
+                    </Badge>
+                  </div>
+                  <p className="border-b px-4 py-2 text-xs text-muted-foreground">
+                    Invoiced more than {STAGE_AGING.severe} working days ago and not paid yet.
+                  </p>
+                  <OrderRowsTable
+                    label="Late client payments"
+                    orders={overduePayments}
+                    viewMode={viewMode}
+                    orderRoute={routes.order}
+                    daysLabel="Waiting"
+                  />
                 </div>
-                <p className="border-b px-4 py-2 text-xs text-muted-foreground">
-                  Money clients owe: invoiced more than {STAGE_AGING.severe} working days ago and not paid. These are
-                  different from the payment requests staff raise, which are in the card above.
-                </p>
-                <OrderRowsTable
-                  label="Late client payments"
-                  orders={overduePayments}
-                  viewMode={viewMode}
-                  orderRoute={routes.order}
-                  daysLabel="Waiting"
-                />
-              </div>
-            </section>
-          )}
+              </section>
+            )}
+            {/* Open orders by CSM with aging. */}
+            <OmPendingBoard />
+          </div>
+        ))}
 
-          <div className="mt-8"><TopClientsPanel /></div>
-
-          <section className="surface-panel mt-8 p-4" aria-labelledby="trend-heading">
+      {tab === "money" && (
+        <div className="grid gap-6">
+          <LiveBalances canEdit={false} />
+          <PaymentOverviewCard />
+          <section className="surface-panel p-4" aria-labelledby="trend-heading">
             <SectionHeading
               id="trend-heading"
               title="Invoiced in the last 7 days"
@@ -410,8 +406,11 @@ function AdminDashboardBody() {
               </>
             )}
           </section>
-        </>
+          <TopClientsPanel />
+        </div>
       )}
+
+      {tab === "team" && <AllocationOverviewCard />}
     </>
   );
 }
