@@ -109,9 +109,9 @@ export const Route = createFileRoute("/_portal/employee/edit-order/$id")({
   component: EditOrderEmployee,
 });
 
-/** Header fields stay editable until the order is settled; line items freeze at billing. */
+/** Header fields and line items both stay open until the order is closed (owner, 2026-12-30). */
 const HEADER_EDITABLE = ["Active", "Installed", "BillingCompleted", "Pending"];
-const LINE_ITEMS_EDITABLE = ["Active", "Installed"];
+const LINE_ITEMS_EDITABLE = HEADER_EDITABLE;
 
 function EditOrderEmployee() {
   const { id } = Route.useParams();

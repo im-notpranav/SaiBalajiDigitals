@@ -17,10 +17,8 @@ import { friendlyError } from "@/lib/friendly-error";
 import { RequestChangeButton } from "@/components/orders/RequestChange";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 
-/** Statuses the edit page opens for (header always; line items only while Active or Installed). */
+/** Statuses the edit page opens for: line items can be added until the order is closed (owner, 2026-12-30). */
 const EDITABLE = ["Active", "Installed", "BillingCompleted", "Pending"];
-/** Line items (and so the Add Line Item shortcut) stay open only until billing starts. */
-const LINES_EDITABLE = ["Active", "Installed"];
 
 export const Route = createFileRoute("/_portal/employee/orders_/$id")({
   head: () => ({ meta: [{ title: "Order Details — SBD BMS" }] }),
@@ -195,7 +193,7 @@ function OrderDetailEmployee() {
           !needsStores && EDITABLE.includes(order.status) && !order.merged_into_no ? (
             <div className="flex flex-wrap gap-2">
               {order.created_by === user?.id && <RequestChangeButton order={order} />}
-              {LINES_EDITABLE.includes(order.status) && order.created_by === user?.id && !(order as any).is_lump_sum && (
+              {order.created_by === user?.id && !(order as any).is_lump_sum && (
                 <Button asChild variant="outline">
                   <Link to="/employee/edit-order/$id" params={{ id: String(order.id) }} search={{ addLine: true }}>
                     <Plus className="mr-2 h-4 w-4" aria-hidden /> Add Line Item

@@ -117,6 +117,17 @@ export async function installLines(
 }
 
 /**
+ * A line added to an installed store still has to be made and fitted (owner, 2026-12-30), so the
+ * store is open again until it is. Its other lines stay installed, and its bill stays as it is.
+ */
+export async function reopenForNewLines(tx: Tx, storeIds: number[]) {
+  await tx.orderStore.updateMany({
+    where: { id: { in: storeIds }, installed_at: { not: null } },
+    data: { installed_at: null, installed_by: null, installed_auto: false, auto_install_undone_at: new Date() },
+  });
+}
+
+/**
  * Takes an installation back: one line, or the whole store. The store is no longer installed
  * either way, and a field job completed before now does not auto-install it again.
  */

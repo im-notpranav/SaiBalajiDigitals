@@ -6,7 +6,7 @@ import { CASH_DETAILS_MESSAGE, cashContactOf, isSharedCash, maskedCustomer, sees
 import { checkCoverage, checkInvoiceUpdate, checkReversal, currentFinance, FinanceConflict, lockFinance } from "../utils/finance-guard";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals, RATE_HOLD_MESSAGE, ratesWaiting } from "../utils/order-totals";
-import { isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
+import { canAddLines, isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { EXPORT_EMAIL_ALLOWED_DOMAINS } from "../utils/config";
@@ -19,7 +19,7 @@ import { EmailError } from "../services/mailer";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
-import { installLines, installOthers, lineInstallBlocker, OTHERS_LINE, uninstall } from "../utils/install";
+import { installLines, installOthers, lineInstallBlocker, OTHERS_LINE, reopenForNewLines, uninstall } from "../utils/install";
 import {
   CLEAR_RETURN,
   lineMachinesInclude,
@@ -987,8 +987,8 @@ export const updateOrder = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    if (user.role === "CSM" && !isCsmEditable(existingOrder.status)) {
-      return res.status(403).json({ message: "Line items can only be added before billing starts." });
+    if (user.role === "CSM" && !canAddLines(existingOrder.status)) {
+      return res.status(403).json({ message: "Line items can only be added until the order is closed." });
     }
 
     if (user.role === "CSM" && remarks !== undefined && remarks !== (existingOrder.remarks ?? null)) {
@@ -1120,7 +1120,8 @@ export const updateOrder = async (req: Request, res: Response) => {
         if (AMOUNT_REMARKS.has(newItem.remarks) && (isNew || (oldItemsById.get(newItem.id) as any)?.remarks !== newItem.remarks)) {
           return res.status(400).json({ message: WHOLE_ORDER_AMOUNT_MESSAGE });
         }
-        if (newItem.remarks === "Revised" && !isAdmin) {
+        // A line an admin revised earlier comes back as it was saved when a CSM adds lines beside it.
+        if (newItem.remarks === "Revised" && !isAdmin && (isNew || (oldItemsById.get(newItem.id) as any)?.remarks !== "Revised")) {
           return res.status(403).json({ message: "Only an administrator can revise a line." });
         }
         const noSize = sizeProblem({ media: newItem.media, width: newItem.width_inches, height: newItem.height_inches }, perPieceOf(newItem));
@@ -1181,6 +1182,11 @@ export const updateOrder = async (req: Request, res: Response) => {
     const proposedAmountChanges: any[] = [];
     const waitingBefore = items ? await waitingLines(id) : undefined;
     const updatedOrder = await prisma.$transaction(async (tx) => {
+      await lockFinance(tx, id);
+      // The order may have been paid or closed since it was read above.
+      if (!isAdmin && !canAddLines((await tx.order.findUniqueOrThrow({ where: { id }, select: { status: true } })).status)) {
+        throw new FinanceConflict("This order was just closed. Reload and try again.");
+      }
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
 
       // Order-level remarks are the only header field still settled here; client, store,
@@ -1295,6 +1301,13 @@ export const updateOrder = async (req: Request, res: Response) => {
         await approveRedo(tx, made.id, user.id);
       }
 
+      if (items && existingOrder.status !== "Completed") {
+        const known = new Set(existingOrder.items.map((i) => i.id));
+        const grown = (items as any[]).filter((it) => !(it.id && known.has(it.id)) && !it.is_transport).map((it) => it.store_id ?? defaultStoreId!);
+        if (grown.length > 0) await reopenForNewLines(tx, [...new Set<number>(grown)]);
+      }
+      await stampBillingComplete(tx, id);
+
       // Line-item changes move the billable total, which can flip an order between
       // BillingCompleted and Pending.
       await recomputeOrderStatus(tx, id);
@@ -1333,6 +1346,7 @@ export const updateOrder = async (req: Request, res: Response) => {
     return res.status(200).json(serializeDecimals({ ...updatedOrder, total_amount, loss_amount, adjustment_amount }));
   } catch (err) {
     if (err instanceof RedoRefused) return res.status(err.status).json({ message: err.message });
+    if (err instanceof FinanceConflict) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1342,7 +1356,7 @@ export const updateOrder = async (req: Request, res: Response) => {
 // Header edits.
 //
 // Deliberately separate from updateOrder: line items are append-only and freeze once
-// billing starts, but a store name may need correcting and a PO usually only arrives
+// the order closes, but a store name may need correcting and a PO usually only arrives
 // *after* the invoice is raised. One gate cannot serve both.
 // ---------------------------------------------------------------------------------------
 
@@ -1723,8 +1737,8 @@ export const addStore = async (req: Request, res: Response) => {
     if (!order) return res.status(404).json({ message: "Order not found" });
 
     // A new store means new line items, so this follows the line-item rule, not the header one.
-    if (!isAdmin && !isCsmEditable(order.status)) {
-      return res.status(403).json({ message: "Stores can only be added before billing starts." });
+    if (!isAdmin && !canAddLines(order.status)) {
+      return res.status(403).json({ message: "Stores can only be added until the order is closed." });
     }
     // A new store with its new lines needs no approval, but only the order's CSM adds one.
     if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) {

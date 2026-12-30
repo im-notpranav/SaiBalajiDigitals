@@ -29,7 +29,7 @@ interface DerivableOrder {
   items: any[];
   /** Whole-order Extra / Less Amounts; only Approved rows move the total. */
   adjustments?: any[];
-  stores: { installed_at: Date | null; invoice_id: number | null }[];
+  stores: { installed_at: Date | null; invoice_id: number | null; auto_install_undone_at?: Date | null }[];
   invoices: { bill_amount: any; tax_amount: any; credit_amount: any; credit_tax: any; rebill_amount: any; amount_received: any }[];
 }
 
@@ -58,7 +58,8 @@ export function deriveStatus(order: DerivableOrder): OrderStatus {
   // so migrated rows can be fully invoiced with no installation date ever recorded. Reading
   // the table literally would derive "Active" for them and walk a billed order backwards.
   // An order every store of which is on an invoice is past installation by definition.
-  const allCovered = order.stores.every((s) => s.invoice_id != null);
+  // Unless a line was added to it after its bill: that store was reopened and has work to do.
+  const allCovered = order.stores.every((s) => s.invoice_id != null && !(s.installed_at == null && s.auto_install_undone_at));
   if ((underBilled || Number(order.advance_limit) > 0) && !allCovered) {
     // Still in flight while any store is uninstalled.
     if (order.stores.some((s) => s.installed_at == null)) return "Active";
@@ -152,7 +153,7 @@ export async function recomputeOrderStatus(tx: any, orderId: number): Promise<Or
     include: {
       items: true,
       adjustments: { where: { status: "Approved" } },
-      stores: { select: { installed_at: true, installed_by: true, invoice_id: true } },
+      stores: { select: { installed_at: true, installed_by: true, invoice_id: true, auto_install_undone_at: true } },
       invoices: { orderBy: { id: "asc" } },
     },
   });

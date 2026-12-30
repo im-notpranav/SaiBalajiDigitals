@@ -22,11 +22,14 @@ export const REVENUE_STATUSES: OrderStatus[] = ["PaymentReceived", "Completed"];
 
 export const isClosed = (status: string) => (CLOSED_STATUSES as string[]).includes(status);
 
-/** Statuses where billing has started — CSMs can no longer add line items. */
+/** Statuses where billing has started. */
 export const BILLING_STARTED_STATUSES: OrderStatus[] = ["BillingCompleted", "Pending", "PaymentReceived", "Completed"];
 export const isBillingStarted = (status: string) => (BILLING_STARTED_STATUSES as string[]).includes(status);
 
-/** CSM-editable statuses: line items may be added until billing touches the order. */
+/** A CSM adds line items and stores until the order closes, billing included (owner, 2026-12-30). */
+export const canAddLines = (status: string) => (OPEN_STATUSES as string[]).includes(status);
+
+/** Statuses in which a CSM may take an empty store or the transportation off: until billing touches the order. */
 export const CSM_EDITABLE_STATUSES: OrderStatus[] = ["Active", "Installed"];
 export const isCsmEditable = (status: string) => (CSM_EDITABLE_STATUSES as string[]).includes(status);
 

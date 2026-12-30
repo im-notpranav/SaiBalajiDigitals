@@ -658,8 +658,8 @@
     <h3>Correct an order <span class="where">My Orders › open order</span></h3>
     <ul>
       <li><b>Header fields</b> (client, PO and so on) can be edited until the order is settled.</li>
-      <li><b>Stores</b> can be added, renamed or removed until billing starts. Remove a store's lines before removing the store.</li>
-      <li><b>New lines</b> can be added while the order is Active or Installed.</li>
+      <li><b>Stores</b> can be added until the order is closed, and removed until billing starts. Remove a store's lines before removing the store.</li>
+      <li><b>New lines</b> can be added until the order is closed, even after billing. No approval is needed, unless the rate is below the standard rate.</li>
       <li><b>Saved lines cannot be edited or removed.</b> If one is wrong: <b>flag</b> it with a reason (for example <i>Dimensions incorrect</i>) and add a corrected line. The Admin resolves the flag.</li>
     </ul>
   </div>
@@ -722,7 +722,7 @@
   <div class="call limit"><b class="t">The system will not let you</b>
     <ul style="margin:4px 0 0">
       <li>Edit or delete a saved line item. Flag it and add a corrected line.</li>
-      <li>Add lines or stores after billing starts, or change a settled order. Ask the Admin.</li>
+      <li>Add lines or stores to a closed or fully paid order, or change it. Ask the Admin.</li>
       <li>Mark a store installed while its production items are open, or on another CSM's order.</li>
       <li>Set loss remarks or change billed amounts yourself. You ask; the Admin decides.</li>
       <li>Have more than 50 stores in one order, or two stores with the same name and location.</li>
@@ -733,7 +733,7 @@
   <table class="trouble">
     <tr><th>Message you see</th><th>Why</th><th>What to do</th></tr>
     <tr><td>Existing line items cannot be edited — flag it and add a corrected line instead.</td><td>Saved lines are locked.</td><td>Flag the line with a reason and add a corrected line.</td></tr>
-    <tr><td>Line items can only be added before billing starts.</td><td>Accounts has billed the order.</td><td>Ask the Admin to add or change the line.</td></tr>
+    <tr><td>Line items can only be added until the order is closed.</td><td>The order is paid in full or closed.</td><td>Ask the Admin to add or change the line.</td></tr>
     <tr><td>This order is settled. Ask an administrator to change it.</td><td>The order is paid or closed.</td><td>Ask the Admin.</td></tr>
     <tr><td>Only the order's creator can confirm installation.</td><td>The order belongs to another CSM.</td><td>Ask that CSM or the Admin.</td></tr>
     <tr><td>Remove this store's line items before removing the store.</td><td>The store still has lines.</td><td>Flag wrong lines; ask the Admin if the store must go.</td></tr>

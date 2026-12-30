@@ -24,7 +24,7 @@ async function fetchMyOrders(): Promise<Order[]> {
   return [first, ...rest].flatMap((r) => r.orders as Order[]);
 }
 
-export const useMyOrders = () => useQuery({ queryKey: ["orders", "mine"], queryFn: fetchMyOrders });
+export const useMyOrders = () => useQuery({ queryKey: ["orders", "mine"], queryFn: fetchMyOrders, refetchInterval: 30_000 });
 
 /** Everything they can complete now, in one list (owner, 2026-12-29). */
 export const useMyQueue = () => useQuery({ queryKey: ["my-queue"], queryFn: fetchMyQueue, refetchInterval: 30_000 });
