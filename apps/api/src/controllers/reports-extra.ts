@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { redoSelect, storeLines } from "../utils/redo";
 import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
@@ -40,11 +41,13 @@ const ist = (d: Date | null) => (d ? d.toLocaleString("en-IN", { timeZone: "Asia
 // Printing: every line started or finished in the range
 // ---------------------------------------------------------------------------------------
 
-export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Viewer): Promise<Built> {
+const PRINT_BATCH = 1000;
+/** The printed lines themselves, for the tab and for the owner's Printing report. */
+export async function printingLines(r: ReportRange, f: ExtraFilters, viewer: Viewer) {
   // An operator sees only their own work; the PM and admins may pick one operator or all.
   const operator = viewer.role === "PRODUCTION" ? viewer.id : f.operator;
   const inWindow = { gte: r.start, lt: r.end };
-  const lines = await prisma.orderItem.findMany({
+  const found = await prisma.orderItem.findMany({
     where: {
       AND: [
         { OR: [{ started_at: inWindow }, { production_completed_at: inWindow }, { assignments: { some: { completed_at: inWindow } } }] },
@@ -53,7 +56,12 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
         ...(f.csm ? [{ order: { created_by: f.csm } }] : []),
       ],
     },
-    select: {
+    select: { id: true },
+    orderBy: [{ production_completed_at: "asc" }, { started_at: "asc" }, { id: "asc" }],
+    take: 100_000,
+  });
+  // A store is looked up by order and store together, and Postgres refuses that for a year of lines at once.
+  const select = {
       id: true,
       media: true,
       width_inches: true,
@@ -64,15 +72,20 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       started_by: true,
       production_completed: true,
       production_completed_at: true,
+      redo_kind: true,
+      redo_state: true,
       machine: { select: { name: true } },
       parts: { select: { machine: { select: { name: true } } } },
       orderStore: { select: { store_name: true, location: true } },
       order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
       assignments: { select: { user_id: true, completed_at: true, confirmed_by:true, confirmation_reason:true, user: { select: { name: true } } } },
-    },
-    orderBy: [{ production_completed_at: "asc" }, { started_at: "asc" }],
-    take: 20_000,
-  });
+  } satisfies Prisma.OrderItemSelect;
+  const lines: Prisma.OrderItemGetPayload<{ select: typeof select }>[] = [];
+  for (let i = 0; i < found.length; i += PRINT_BATCH) {
+    const ids = found.slice(i, i + PRINT_BATCH).map((l) => l.id);
+    const batch = new Map((await prisma.orderItem.findMany({ where: { id: { in: ids } }, select })).map((l) => [l.id, l]));
+    for (const id of ids) if (batch.has(id)) lines.push(batch.get(id)!);
+  }
   const starterIds = [...new Set(lines.flatMap((l) => [l.started_by, ...l.assignments.map(a => a.confirmed_by)]).filter((x): x is number => !!x))];
   const starters = new Map((await prisma.user.findMany({ where: { id: { in: starterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
 
@@ -108,8 +121,14 @@ export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Vi
       started: l.started_at,
       completed: done,
       done: l.production_completed,
+      redo: l.redo_state ? l.redo_kind : null,
     };
   });
+  return { rows, operator };
+}
+
+export async function printingReport(r: ReportRange, f: ExtraFilters, viewer: Viewer): Promise<Built> {
+  const { rows, operator } = await printingLines(r, f, viewer);
 
   const byOperator = new Map<number, { operator: string; lines: number; sft: number; completed: number }>();
   const byMachine = new Map<string, { machine: string; lines: number; sft: number }>();

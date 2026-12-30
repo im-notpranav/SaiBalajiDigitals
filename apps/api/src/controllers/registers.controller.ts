@@ -1,17 +1,21 @@
 import type { Request, Response } from "express";
+import { bookFile } from "../services/books-xlsx";
+import { buildBook, isBook, type Book } from "../services/books";
 import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
-import { attendanceRegister, closedRegister, isMonth, orderLines, orderRegister, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
+import { attendanceRegister, closedRegister, isMonth, noteOf, orderLines, orderRegister, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
-import { withBranchSheets } from "../utils/branch-tags";
+import { withBranchBook, withBranchSheets } from "../utils/branch-tags";
 import { fyRangeQuery } from "../utils/fy";
-import { parseRange, RangeError400, todayIst } from "../utils/report-range";
+import { parseRange, RangeError400, todayIst, type ReportRange } from "../utils/report-range";
 
 /**
- * GET /api/reports/register/:name and its /export (owner, 2026-12-28). The admins see the five
- * registers; the Operations Head, who reads as an Admin with `view_only`, sees the four on orders.
+ * GET /api/reports/register/:name and its /export (owner, 2026-12-28). The admins see every
+ * register; the Operations Head, who reads as an Admin with `view_only`, sees all but attendance.
+ * Seven of them are the owner's own Excel formats (2026-12-30, books.ts): ?view=simple or detailed
+ * gives the page that view, and the Excel file always has both.
  * Profit & Loss has its own route behind requireSuperAdmin.
  */
-const TITLE = { orders: "Order Register", unbilled: "Unbilled Work", receivables: "Receivables", closed: "Closed Register", attendance: "Attendance Register", profit: "Profit and Loss" } as const;
+const TITLE = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", attendance: "Attendance Register", profit: "Profit and Loss" } as const;
 type Name = keyof typeof TITLE;
 
 const filtersOf = (q: Request["query"]): RegisterFilters => {
@@ -20,19 +24,43 @@ const filtersOf = (q: Request["query"]): RegisterFilters => {
   return { csm: Number.isInteger(csm) && csm > 0 ? csm : undefined, client: client || undefined };
 };
 
-async function build(name: Name, req: Request, forExcel: boolean): Promise<Register & { period: string }> {
+type Made = Register & { period: string; range: ReportRange | null; book?: Book };
+async function build(name: Name, req: Request, forExcel: boolean): Promise<Made> {
+  const made = await register(name, req, forExcel);
+  if (!isBook(name) || !(forExcel || req.query.view)) return made;
+  const f = filtersOf(req.query);
+  // What the free work cost to make is the Super Admin's alone, on the page and in the file.
+  // The banks are the whole company's, so a Branch Head does not get them.
+  const sees = { cost: seesCost(req), banks: req.user!.branch_id === null };
+  const book = await buildBook(name, made, made.range, f, { id: req.user!.id, role: req.user!.role }, sees);
+  return { ...made, book };
+}
+const seesCost = (req: Request) => !!req.user!.is_super_admin && !req.user!.view_only;
+
+/** The register itself. Loss, Expenses and Printing are only in the owner's formats, so theirs is empty. */
+async function register(name: Name, req: Request, forExcel: boolean): Promise<Made> {
   const f = filtersOf(req.query);
   if (name === "attendance") {
     const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
     if (month > todayIst().slice(0, 7)) throw new RangeError400("Pick this month or an earlier one.");
-    return { ...(await attendanceRegister(month)), period: month };
+    return { ...(await attendanceRegister(month)), period: month, range: null };
   }
-  if (name === "unbilled") return { ...(await unbilledWork(f)), period: todayIst() };
-  if (name === "receivables") return { ...(await receivables(f)), period: todayIst() };
+  if (name === "unbilled") return { ...(await unbilledWork(f)), period: todayIst(), range: null };
+  if (name === "receivables") return { ...(await receivables(f)), period: todayIst(), range: null };
   const range = parseRange(fyRangeQuery(req.query, req.fy));
+  const period = `${range.from} to ${range.to}`;
+  if (name === "loss" || name === "expenses" || name === "printing") return { data: {}, sheets: [], period, range };
   const made = await (name === "orders" ? orderRegister(range, f, forExcel) : name === "closed" ? closedRegister(range, f) : profitAndLoss(range, f));
-  return { ...made, period: `${range.from} to ${range.to}` };
+  return { ...made, period, range };
 }
+
+/** Sheets of the earlier files that say what the owner's formats do not: where each order stands and how it closed. */
+const KEPT: Partial<Record<string, Record<string, string>>> = {
+  orders: { Orders: "Order Status", "By month": "By Month" },
+  unbilled: { "Unbilled orders": "Where The Work Is" },
+  receivables: { "Bills to collect": "Due Dates" },
+  closed: { "Closed orders": "Payments And Write Offs", "By month": "By Month" },
+};
 
 const isOpenTo = (req: Request, name: Name) => req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.view_only);
 
@@ -42,10 +70,22 @@ const send = (pick: (req: Request) => string, excel: boolean) => async (req: Req
     if (!Object.prototype.hasOwnProperty.call(TITLE, name)) return res.status(404).json({ message: "No such report." });
     if (!isOpenTo(req, name as Name)) return res.status(403).json({ message: "You don't have access to this report." });
     const made = await build(name as Name, req, excel);
-    if (!excel) return res.json({ period: made.period, ...made.data });
+    if (name === "loss") res.setHeader("Cache-Control", "no-store");
+    if (!excel) {
+      if (!made.book) return res.json({ period: made.period, ...made.data });
+      const { figures, groups, extra } = made.book;
+      return res.json({ period: made.period, view: req.query.view === "detailed" ? made.book.detailed : made.book.simple, figures, groups, ...extra });
+    }
     res.setHeader("Content-Disposition", `attachment; filename="${TITLE[name as Name]} ${made.period}.xlsx"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    return res.send(await workbook(req.user!.branch_id === null ? await withBranchSheets(made.sheets) : made.sheets));
+    // Head office's files say which branch each order is of.
+    const headOffice = req.user!.branch_id === null;
+    const sheets = headOffice ? await withBranchSheets(made.sheets) : made.sheets;
+    if (!made.book || !isBook(name)) return res.send(await workbook(sheets));
+    const book = headOffice ? await withBranchBook(made.book) : made.book;
+    const note = await noteOf(filtersOf(req.query), made.range ?? undefined);
+    const kept = KEPT[name] ?? {};
+    return res.send(await bookFile(name, book, note, sheets.flatMap((sheet) => (kept[sheet.name] ? [{ name: kept[sheet.name]!, sheet }] : []))));
   } catch (err) {
     if (err instanceof RangeError400) return res.status(400).json({ message: err.message });
     console.error("Register error:", err);

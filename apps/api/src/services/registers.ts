@@ -29,6 +29,8 @@ export interface RegisterFilters {
 export interface Register {
   data: Record<string, unknown>;
   sheets: Sheet[];
+  /** The orders behind the rows, for the owner's own formats in books.ts. Never sent to the page. */
+  orders?: RegisterOrder[];
 }
 
 export const REGISTER_INCLUDE = {
@@ -201,13 +203,14 @@ export async function orderRegister(r: ReportRange, f: RegisterFilters, forExcel
   });
   const by_csm = group(rows, (x) => x.csm, (x) => x.value);
   const data = { totals, stages, cases: caseCounts(rows), by_month, by_csm, rows };
-  if (!forExcel) return { data, sheets: [] };
+  if (!forExcel) return { data, sheets: [], orders };
 
   const note = await noteOf(f, r);
   const t = "Sai Balaji Digitals - Order Register";
   const storeOf = new Map(orders.flatMap((o) => o.stores.map((s) => [s.id, s] as const)));
   return {
     data,
+    orders,
     sheets: [
       summary(t, note, [
         ["Orders made", totals.orders], ["Value of those orders", inr(totals.value)], ["Open now", totals.open], ["Value still open", inr(totals.open_value)], ["Closed", totals.closed],
@@ -304,6 +307,7 @@ export async function unbilledWork(f: RegisterFilters): Promise<Register> {
   const note = await noteOf(f);
   const t = "Sai Balaji Digitals - Unbilled Work";
   return {
+    orders,
     data: { totals, stages, by_age, by_csm, by_client, rows },
     sheets: [
       summary(t, note, [
@@ -399,6 +403,7 @@ export async function closedRegister(r: ReportRange, f: RegisterFilters): Promis
   const note = await noteOf(f, r);
   const t = "Sai Balaji Digitals - Closed Register";
   return {
+    orders: closed.map((c) => c.o),
     data: { totals, by_how, by_month, speed, cases, rows },
     sheets: [
       summary(t, note, [

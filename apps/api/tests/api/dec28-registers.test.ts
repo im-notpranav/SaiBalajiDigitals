@@ -91,13 +91,14 @@ describe("the registers", () => {
   });
 
   it("every Excel file opens, with its summary first", async () => {
-    for (const name of ["orders", "unbilled", "receivables", "closed"]) {
+    // The owner's own formats since 2026-12-30; dec30-books.test.ts goes through them.
+    for (const [name, first] of [["orders", "Summary"], ["unbilled", "Report"], ["receivables", "Read Me"], ["closed", "Summary"]] as const) {
       const f = await file(admin, `/api/reports/register/${name}/export?${q()}`);
-      expect(f.names[0]).toBe("Summary");
-      expect(f.rows(f.names[1]!).length, name).toBeGreaterThan(3);
+      expect(f.names[0]).toBe(first);
+      expect(f.rows("Simple View").length, name).toBeGreaterThan(3);
     }
     const orders = await file(admin, `/api/reports/register/orders/export?${q()}`);
-    expect(orders.rows("Line Items")[2]).toContain("Billable Amount");
+    expect(orders.rows("Detailed View")[2]).toContain("Amount (Without Tax)");
     expect((await file(admin, "/api/reports/register/attendance/export")).names).toContain("Day By Day");
   });
 });

@@ -4,11 +4,16 @@ import type { ReportTab } from "@/api/reports";
 // app's first download, so it must not import the reports page, which brings the charts with it.
 
 /** The registers of the Reports menu, and the Super Admin's cost page (2026-12-28). */
-export type RegisterTab = "orders" | "unbilled" | "receivables" | "closed" | "attendance" | "profit" | "costs";
-const REGISTERS: Record<RegisterTab, true> = { orders: true, unbilled: true, receivables: true, closed: true, attendance: true, profit: true, costs: true };
+export type RegisterTab = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "attendance" | "profit" | "costs";
+const REGISTERS: Record<RegisterTab, true> = { orders: true, unbilled: true, receivables: true, closed: true, loss: true, expenses: true, printing: true, attendance: true, profit: true, costs: true };
+
+/** How a register is shown: the owner's simple and detailed views, and the dashboards around them (2026-12-30). */
+export type RegisterView = "simple" | "detailed" | "report" | "dashboard" | "clients" | "overdue" | "customer" | "totals" | "overview";
+const VIEWS: Record<RegisterView, true> = { simple: true, detailed: true, report: true, dashboard: true, clients: true, overdue: true, customer: true, totals: true, overview: true };
 
 export interface ReportsSearch {
   report?: RegisterTab;
+  view?: RegisterView;
   /** YYYY-MM, for the Attendance Register. */
   month?: string;
   tab?: ReportTab;
@@ -46,6 +51,7 @@ export function parseReportsSearch(s: Record<string, unknown>): ReportsSearch {
   const csm = Number(s.csm);
   return {
     report: typeof s.report === "string" && s.report in REGISTERS ? (s.report as RegisterTab) : undefined,
+    view: typeof s.view === "string" && s.view in VIEWS ? (s.view as RegisterView) : undefined,
     month: typeof s.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s.month) ? s.month : undefined,
     tab: typeof s.tab === "string" && s.tab in TABS ? (s.tab as ReportTab) : undefined,
     from: day(s.from),

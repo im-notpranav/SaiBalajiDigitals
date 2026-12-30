@@ -150,14 +150,14 @@ export function Pipeline({ steps, value, onPick }: { steps: { name: string; big:
 }
 
 /** One bar split into its parts, each named with its figure below. */
-export function SplitBar({ parts, value, onPick }: { parts: { name: string; amount: number; text: string; color: string }[]; value?: string | null; onPick?: (name: string | null) => void }) {
+export function SplitBar({ parts, value, onPick, stacked }: { stacked?: boolean; parts: { name: string; amount: number; text: string; color: string }[]; value?: string | null; onPick?: (name: string | null) => void }) {
   const sum = parts.reduce((n, p) => n + p.amount, 0);
   return (
     <div>
       <div className="flex h-9 gap-0.5 overflow-hidden rounded-lg bg-muted" aria-hidden>
         {parts.map((p) => p.amount > 0 && <span key={p.name} title={`${p.name}: ${p.text}`} style={{ width: `${(p.amount / sum) * 100}%`, background: p.color }} />)}
       </div>
-      <ul className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+      <ul className={cn("mt-3 grid gap-x-4 gap-y-1", !stacked && "sm:grid-cols-2")}>
         {parts.map((p) => {
           const body = (
             <>

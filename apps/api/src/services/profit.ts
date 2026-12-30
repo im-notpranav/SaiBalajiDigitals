@@ -304,6 +304,12 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
   };
 }
 
+/** What each line of these orders cost to make, or null when that is not known. For the Super Admin alone. */
+export async function lineCosts(orders: RegisterOrder[]): Promise<Map<number, number | null>> {
+  const [rates, own] = await Promise.all([costRates(), ownCostsOf(orders.map((o) => o.id))]);
+  return new Map(orders.flatMap((o) => profitRow(o, (n) => n, rates, own, []).lines.map((l) => [l.id, l.cost?.cost ?? null] as const)));
+}
+
 /** One order's lines and payments with their cost, for the row that opens. */
 export async function orderProfit(id: number) {
   const o = await prisma.order.findUnique({ where: { id }, include: REGISTER_INCLUDE });

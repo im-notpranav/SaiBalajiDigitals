@@ -2,7 +2,7 @@ import { apiDownload, apiFetch } from "./client";
 import type { DayStatus } from "./attendance";
 
 /** The registers under Reports (owner, 2026-12-28). Profit & Loss and the costs answer the Super Admin only. */
-export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "attendance" | "profit";
+export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "attendance" | "profit";
 
 export interface RegisterQuery {
   from?: string;
@@ -11,6 +11,8 @@ export interface RegisterQuery {
   client?: string;
   /** YYYY-MM, for the Attendance Register. */
   month?: string;
+  /** The owner's own formats (2026-12-30): one row an order, or every line and column. */
+  view?: "simple" | "detailed";
 }
 
 const qs = (q: RegisterQuery) => {
@@ -189,6 +191,28 @@ export interface OrderLines {
   lines: { id: number; store: string; location: string; media: string; width: number; height: number; qty: number; sft: number; per_piece: boolean; rate: number; amount: number; kind: string; state: string }[];
   bills: { id: number; no: string; date: string | null; amount: number; tax: number; received: number }[];
 }
+export type BookValue = string | number | null;
+export type BookRow = Record<string, BookValue>;
+export interface BookCol {
+  key: string;
+  head: string;
+  kind: "text" | "day" | "num" | "money" | "age";
+  sum?: boolean;
+}
+/** A report in the owner's Excel format. The Excel file is made from the same rows. */
+export interface Book {
+  period: string;
+  view: { cols: BookCol[]; rows: BookRow[]; stack: { keys: string[]; w: number }[]; bands: number[]; empty: string };
+  figures: { label: string; value: number; kind: "money" | "num" | "age"; note?: string }[];
+  groups: { title: string; head: string; key: string | null; sums: string[]; rows: { name: string; lines: number; sums: number[] }[] }[];
+  /** Outstanding only. */
+  clients?: { name: string; short: string; person: string; phone: string; email: string }[];
+  /** Expenses only. */
+  banks?: { sno: number; name: string; account: string; bank: string; as_of: string | null; balance: number | null }[];
+}
+/** The Super Admin's tick on a paid request. */
+export const setPaymentAudit = (id: number, ok: boolean) => apiFetch(`/payment-requests/${id}/audit`, { method: "PUT", data: { ok } });
+
 export const fetchOrderLines = (id: number) => apiFetch<OrderLines>(`/reports/register/order/${id}`);
 
 export interface OrderProfit {

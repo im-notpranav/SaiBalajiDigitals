@@ -15,10 +15,11 @@ import {
   removeAttachment,
   returnExpense,
   sendExpense,
+  setAudit,
   transition,
   uploadAttachment,
 } from "../controllers/payment-requests.controller";
-import { authenticate, authorize } from "../middlewares/auth.middleware";
+import { authenticate, authorize, requireSuperAdmin } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 import { PAYMENT_ROLES, REQUESTER_ROLES, REVIEWER_ROLES } from "../utils/payment-workflow";
 import { MAX_FILE_BYTES, MAX_FILE_LABEL } from "../utils/payment-files";
@@ -53,6 +54,8 @@ router.post("/:id/close", transition("CLOSE"));
 router.post("/:id/expense", sendExpense);
 router.post("/:id/expense/accept", authorize(...REVIEWER_ROLES), acceptExpense);
 router.post("/:id/expense/return", authorize(...REVIEWER_ROLES), returnExpense);
+
+router.put("/:id/audit", requireSuperAdmin, setAudit);
 
 router.post("/:id/extra", authorize(...REVIEWER_ROLES), payExtra);
 router.post("/:id/returned", authorize(...REVIEWER_ROLES), recordReturn);

@@ -26,7 +26,7 @@ const Stores = ({ r }: { r: OrderRow }) => (
 );
 
 /** The lines and bills of an opened row. */
-function OrderDetails({ id }: { id: number }) {
+export function OrderDetails({ id }: { id: number }) {
   const { data, error, refetch } = useQuery({ queryKey: ["register-order", id], queryFn: () => fetchOrderLines(id) });
   if (error) return <ErrorState bare error={error} onRetry={() => refetch()} />;
   if (!data) return <LoadingState bare label="Loading the lines…" />;

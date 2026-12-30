@@ -124,6 +124,7 @@ const requestInclude = {
     orderBy: { id: "asc" },
   },
   expenseAccepter: { select: { id: true, name: true } },
+  auditor: { select: { id: true, name: true } },
   requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
   payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
   payer: { select: { id: true, name: true } },
@@ -257,6 +258,8 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
     closed_at: r.closed_at,
     closer: r.closer,
     created_at: r.created_at,
+    /** Shown to those who review; a requester is not told. */
+    ...(reviewer ? { audited_at: r.audited_at, audited_by: r.auditor } : {}),
     is_mine: r.requested_by === actor.id,
     fallback_reason_required: !actor.view_only && actor.role === "ADMIN" && ccmMissing && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status),
     actions: actor.view_only ? [] : availableActions(r, actor, ctx),
@@ -1110,6 +1113,9 @@ const pickNote = (body: unknown) => ({ note: (body as { note?: unknown } | null)
 
 /* ------------------------------------------------------------------ expenses */
 
+/** An audit tick is on the figures as they were, so a change to them takes it off. */
+const NOT_AUDITED = { audited_at: null, audited_by: null };
+
 /**
  * What was really spent (owner, 2026-12-22): once paid, the requester enters it with their bills,
  * Cost Control accepts it or sends it back, and the balance is settled before the request closes.
@@ -1138,7 +1144,7 @@ async function expenseStep(req: Request, res: Response, step: ExpenseStep) {
       const now = new Date();
       const data: Prisma.PaymentRequestUncheckedUpdateManyInput =
         step === "EXPENSE_SENT"
-          ? { expense_amount: sent!.amount, expense_note: note, expense_sent_at: now }
+          ? { expense_amount: sent!.amount, expense_note: note, expense_sent_at: now, ...NOT_AUDITED }
           : step === "EXPENSE_ACCEPTED"
             ? { expense_accepted_at: now, expense_accepted_by: actor.id }
             : { expense_sent_at: null };
@@ -1170,6 +1176,34 @@ export const sendExpense = (req: Request, res: Response) => expenseStep(req, res
 export const acceptExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_ACCEPTED");
 /** POST /:id/expense/return {note} */
 export const returnExpense = (req: Request, res: Response) => expenseStep(req, res, "EXPENSE_RETURNED");
+
+/**
+ * PUT /:id/audit {ok}: the Super Admin ticks a paid request as checked, or takes the tick off
+ * (owner, 2026-12-30). It shows in the Expenses report with the name and the day.
+ */
+export const setAudit = async (req: Request, res: Response) => {
+  try {
+    const actor = req.user!;
+    const id = parseId(req.params.id);
+    const ok = (req.body as { ok?: unknown } | null)?.ok;
+    if (typeof ok !== "boolean") throw new HttpError(400, "Say whether it is audited.");
+    const saved = await withAudit(actor.id, async (tx) => {
+      const found = await tx.paymentRequest.findUnique({ where: { id }, select: { status: true } });
+      if (!found) throw new HttpError(404, "Payment request not found");
+      // Only a request not ticked yet takes a name, so a second press never replaces the first auditor.
+      await tx.paymentRequest.updateMany({
+        where: { id, status: { in: MONEY_OUT }, ...(ok ? { audited_at: null } : {}) },
+        data: ok ? { audited_at: new Date(), audited_by: actor.id } : NOT_AUDITED,
+      });
+      const r = await tx.paymentRequest.findUniqueOrThrow({ where: { id }, select: { audited_at: true, auditor: { select: { id: true, name: true } } } });
+      if (ok && !r.audited_at) throw new HttpError(409, "A request is audited once it is paid.");
+      return r;
+    });
+    return res.json({ id, audited_at: saved.audited_at, audited_by: saved.auditor });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
 
 /* ------------------------------------------------------------------ extra and returned money */
 
@@ -1217,6 +1251,7 @@ const moneyStep = (kind: "EXTRA" | "RETURN") => async (req: Request, res: Respon
         data: {
           paid_amount: { [extra ? "increment" : "decrement"]: body.amount },
           [extra ? "extra_amount" : "returned_amount"]: { increment: body.amount },
+          ...NOT_AUDITED,
           ...(reopen ? { expense_sent_at: null, expense_accepted_at: null, expense_accepted_by: null, balance_note: null } : {}),
           ...(reopen && r.status === "CLOSED" ? { status: "PAID", status_changed_at: new Date(), closed_at: null, closed_by: null } : {}),
         },

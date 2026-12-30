@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, CalendarCheck2, ClipboardList, Coins, Download, FileCheck2, LayoutGrid, Loader2, Lock, ReceiptText, TrendingUp, type LucideIcon } from "lucide-react";
+import { Banknote, CalendarCheck2, ClipboardList, Coins, Download, FileCheck2, Gift, LayoutGrid, Loader2, Lock, Printer, ReceiptText, TrendingUp, WalletCards, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { downloadRegister, fetchRegister, type RegisterName, type RegisterQuery } from "@/api/registers";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -11,22 +11,39 @@ import { friendlyError } from "@/lib/friendly-error";
 import { useFy } from "@/lib/fy";
 import { cn } from "@/lib/utils";
 import { AttendanceRegisterView } from "./AttendanceRegister";
+import { BookTotals, BookView } from "./BookView";
+import { ClientDashboard, ClientsView, CustomerPage, OverdueView, PendingReport } from "./book-dashboards";
 import { ProductionCosts } from "./ProductionCosts";
 import { ProfitLossView } from "./ProfitLoss";
 import { ReportFilters } from "./ReportFilters";
 import { ClosedView, OrderRegisterView, ReceivablesView, UnbilledView } from "./registers";
-import type { RegisterTab, ReportsSearch } from "./search";
+import type { RegisterTab, RegisterView, ReportsSearch } from "./search";
 
 /** The Reports menu (owner, 2026-12-28). The older tabs are behind "More reports". */
 const INFO: Record<RegisterTab, { label: string; about: string; icon: LucideIcon; takes: "dates" | "now" | "month" | "none"; superOnly?: boolean }> = {
   orders: { label: "Order Register", about: "Every order made in these dates, in every case, with its status today.", icon: ClipboardList, takes: "dates" },
-  unbilled: { label: "Unbilled Work", about: "Orders with a number whose bill is not made yet, or not for all of it. As of now.", icon: ReceiptText, takes: "now" },
-  receivables: { label: "Receivables", about: "Bills made but not fully paid. As of now.", icon: Banknote, takes: "now" },
-  closed: { label: "Closed Register", about: "Every order closed in these dates: paid, free of cost, reprint, warranty, merged and the rest.", icon: FileCheck2, takes: "dates" },
+  unbilled: { label: "Pending Orders", about: "Orders with a number whose bill is not made yet, or not for all of it. As of now.", icon: ReceiptText, takes: "now" },
+  receivables: { label: "Outstanding", about: "Bills made but not fully paid, by how long ago they were billed. As of now.", icon: Banknote, takes: "now" },
+  closed: { label: "Closed Orders", about: "Every order closed in these dates: paid, free of cost, reprint, warranty, merged and the rest.", icon: FileCheck2, takes: "dates" },
+  loss: { label: "Loss Orders", about: "Orders closed in these dates with work nobody paid for: free of cost, reprint, warranty, sample and the rest.", icon: Gift, takes: "dates" },
+  expenses: { label: "Expenses", about: "Money paid out on payment requests in these dates, what was spent of it, and what is audited.", icon: WalletCards, takes: "dates" },
+  printing: { label: "Printing", about: "Every line printed in these dates, on which machine and by whom.", icon: Printer, takes: "dates" },
   attendance: { label: "Attendance Register", about: "The field team, a month at a time.", icon: CalendarCheck2, takes: "month" },
   profit: { label: "Profit & Loss", about: "Orders closed in these dates. Only you can open this.", icon: TrendingUp, takes: "dates", superOnly: true },
   costs: { label: "Production costs", about: "", icon: Coins, takes: "none", superOnly: true },
 };
+/** The ways to see each report. The first is the one it opens on. */
+const VIEWS: Partial<Record<RegisterTab, [RegisterView, string][]>> = {
+  orders: [["simple", "Simple"], ["detailed", "Detailed"], ["overview", "Status"]],
+  unbilled: [["report", "CSM Report"], ["simple", "Simple"], ["detailed", "Detailed"], ["overview", "Work Progress"]],
+  receivables: [["dashboard", "Dashboard"], ["clients", "Clients"], ["overdue", "Overdue 60+"], ["customer", "Customer Page"], ["simple", "Simple"], ["detailed", "Detailed"], ["overview", "Due Dates"]],
+  closed: [["simple", "Simple"], ["detailed", "Detailed"], ["overview", "How They Closed"]],
+  loss: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals"]],
+  expenses: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals And Banks"]],
+  printing: [["simple", "Simple"], ["detailed", "Detailed"], ["totals", "Totals"]],
+};
+/** Which rows of the owner's formats a view stands on; the overviews have figures of their own. */
+const ROWS: Record<RegisterView, RegisterQuery["view"]> = { simple: "simple", report: "simple", totals: "simple", detailed: "detailed", dashboard: "detailed", clients: "detailed", overdue: "detailed", customer: "detailed", overview: undefined };
 const thisMonth = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7);
 
 export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { search: ReportsSearch; onSearch: (next: ReportsSearch) => void; isSuper: boolean; seesAttendance: boolean }) {
@@ -35,11 +52,14 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
   const info = INFO[tab];
   const fy = useFy();
   const set = (next: Partial<ReportsSearch>) => onSearch({ ...search, ...next, tab: undefined });
+  const views = VIEWS[tab];
+  const view = views?.find(([v]) => v === search.view)?.[0] ?? views?.[0][0];
   const people = info.takes === "dates" || info.takes === "now";
   const query: RegisterQuery = {
     ...(info.takes === "dates" ? { from: search.from ?? fy.from, to: search.to ?? fy.lastDay } : {}),
     ...(info.takes === "month" ? { month: search.month ?? thisMonth() } : {}),
     ...(people ? { csm: search.csm, client: search.client } : {}),
+    ...(view && ROWS[view] ? { view: ROWS[view] } : {}),
   };
   const name = tab as RegisterName;
   const { data, isLoading, isFetching, error, refetch } = useQuery<any>({
@@ -48,7 +68,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
     enabled: tab !== "costs",
     // Profit figures leave the browser's memory with the page.
     gcTime: tab === "profit" ? 0 : undefined,
-    placeholderData: (prev: unknown, prevQuery: any) => (prevQuery?.queryKey[1] === tab ? prev : undefined),
+    placeholderData: (prev: unknown, prevQuery: any) => (prevQuery?.queryKey[1] === tab && prevQuery?.queryKey[2]?.view === query.view ? prev : undefined),
   });
   const [saving, setSaving] = useState(false);
   const download = async () => {
@@ -79,7 +99,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
           </>
         }
       />
-      <div role="tablist" aria-label="Report" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7">
+      <div role="tablist" aria-label="Report" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
         {tabs.map((k) => {
           const { icon: Icon, label, superOnly } = INFO[k];
           const on = k === tab;
@@ -90,7 +110,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
               role="tab"
               aria-selected={on}
               tabIndex={on ? 0 : -1}
-              onClick={() => set({ report: k })}
+              onClick={() => set({ report: k, view: undefined })}
               className={cn(
                 "flex min-h-12 items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on ? "border-[#1d6ff2] bg-[#1d6ff2] text-white" : "bg-card hover:border-[#1d6ff2]",
@@ -114,7 +134,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
               </label>
             )}
             {(search.csm || search.client || search.from || search.to || search.month) && (
-              <Button variant="ghost" size="sm" onClick={() => onSearch({ report: tab })}>
+              <Button variant="ghost" size="sm" onClick={() => onSearch({ report: tab, view: search.view })}>
                 Reset
               </Button>
             )}
@@ -122,6 +142,24 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
           </div>
           <p className="mt-3 text-sm text-muted-foreground">{info.about}</p>
         </section>
+      )}
+      {views && (
+        <div role="group" aria-label="View" className="mb-4 flex flex-wrap gap-1.5 rounded-xl border border-[#1d6ff2]/30 bg-[#1d6ff2]/[0.06] p-1.5">
+          {views.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={key === view}
+              onClick={() => set({ report: tab, view: key })}
+              className={cn(
+                "min-h-10 rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                key === view ? "bg-[#ff7a00] text-white" : "hover:bg-[#1d6ff2]/15",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
       {tab === "costs" ? (
         <ProductionCosts />
@@ -131,10 +169,17 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
         <ErrorState title="Couldn't load this report" error={error} onRetry={() => refetch()} />
       ) : data ? (
         <div className={cn("transition-opacity", isFetching && "opacity-60")}>
-          {tab === "orders" && <OrderRegisterView data={data} />}
-          {tab === "unbilled" && <UnbilledView data={data} />}
-          {tab === "receivables" && <ReceivablesView data={data} />}
-          {tab === "closed" && <ClosedView data={data} />}
+          {(view === "simple" || view === "detailed") && <BookView key={`${tab}-${view}`} name={name} simple={view === "simple"} data={data} isSuper={isSuper} />}
+          {view === "totals" && <BookTotals data={data} />}
+          {view === "report" && <PendingReport data={data} />}
+          {view === "dashboard" && <ClientDashboard data={data} />}
+          {view === "clients" && <ClientsView data={data} />}
+          {view === "overdue" && <OverdueView data={data} />}
+          {view === "customer" && <CustomerPage data={data} />}
+          {view === "overview" && tab === "orders" && <OrderRegisterView data={data} />}
+          {view === "overview" && tab === "unbilled" && <UnbilledView data={data} />}
+          {view === "overview" && tab === "receivables" && <ReceivablesView data={data} />}
+          {view === "overview" && tab === "closed" && <ClosedView data={data} />}
           {tab === "attendance" && <AttendanceRegisterView data={data} />}
           {tab === "profit" && <ProfitLossView data={data} onCosts={() => set({ report: "costs" })} />}
         </div>

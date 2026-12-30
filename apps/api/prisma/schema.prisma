@@ -185,6 +185,7 @@ model User {
   bankBalancesSet      BankAccount[]         @relation("BankBalanceSetter")
   bankEntries          BankEntry[]           @relation("BankEntryCreator")
   expensesAccepted     PaymentRequest[]      @relation("PaymentExpenseAccepter")
+  expensesAudited      PaymentRequest[]      @relation("PaymentAuditor")
   attendance           Attendance[]          @relation("AttendancePerson")
   attendanceReviewed   Attendance[]          @relation("AttendanceReviewer")
   designFolders        Order[]               @relation("OrderDesignSetter")
@@ -2232,6 +2233,10 @@ model PaymentRequest {
   expenseAccepter       User?                 @relation("PaymentExpenseAccepter", fields: [expense_accepted_by], references: [id], onDelete: SetNull)
   /// How a balance left over was settled: returned, or taken off the next payment.
   balance_note          String?
+  /// The Super Admin checked it for the Expenses report (2026-12-30). Cleared when its money changes.
+  audited_at            DateTime?
+  audited_by            Int?
+  auditor               User?                 @relation("PaymentAuditor", fields: [audited_by], references: [id], onDelete: SetNull)
   /// Sent by the client with each new request so a double submit creates one row.
   idempotency_key       String                @unique
   events                PaymentRequestEvent[]

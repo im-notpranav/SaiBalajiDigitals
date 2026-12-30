@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import type { Book, View } from "../services/books";
 import type { Sheet } from "../services/styled-xlsx";
 import { acrossBranches } from "./branch-scope";
 import { prisma } from "./prisma";
@@ -80,6 +81,18 @@ export async function withBranchRows(rows: Record<string, unknown>[]): Promise<R
   const tags = await branchesOfOrders(rows.map((r) => String(r[head] ?? "")));
   if (!tags.size) return rows;
   return rows.map((r) => Object.fromEntries(Object.entries(r).flatMap(([k, v]) => (k === head ? [[k, v], ["Branch", tags.get(String(v))?.name ?? ""]] : [[k, v]]))));
+}
+
+/** The same for a report in the owner's own format. Only its file: the page has its own tag. */
+export async function withBranchBook(book: Book): Promise<Book> {
+  const tags = await branchesOfOrders(book.detailed.rows.map((r) => String(r.order_no ?? "")));
+  if (!tags.size) return book;
+  const put = (v: View): View => ({
+    ...v,
+    cols: v.cols.flatMap((c) => (c.key === "order_no" ? [c, { key: "branch", head: "Branch", kind: "text" as const, w: 14 }] : [c])),
+    rows: v.rows.map((r) => ({ ...r, branch: tags.get(String(r.order_no))?.name ?? "" })),
+  });
+  return { ...book, simple: put(book.simple), detailed: put(book.detailed) };
 }
 
 /** The same for the registers' sheets. */

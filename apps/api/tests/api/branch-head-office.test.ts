@@ -137,7 +137,7 @@ describe("the branch picker", () => {
     expect(rows.map((r) => r.order_no)).not.toContain(orders.get("HYD")!.order_no);
     expect(rows.every((r) => r.branch.code === "VJA")).toBe(true);
 
-    const sheet = (await file(admin, `/api/reports/register/orders/export?from=${today()}&to=${today()}`))("Orders");
+    const sheet = (await file(admin, `/api/reports/register/orders/export?from=${today()}&to=${today()}`))("Order Status");
     const headAt = sheet.findIndex((r) => r[0] === "Order No");
     expect(sheet[headAt]!.slice(0, 3)).toEqual(["Order No", "Branch", "Order Date"]);
     for (const t of teams) expect(sheet.find((r) => r[0] === orders.get(t.code)!.order_no)![1]).toBe(t.name);
