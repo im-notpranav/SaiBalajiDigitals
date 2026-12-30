@@ -1,7 +1,7 @@
 import { SumInput } from "@/components/ui/sum-input";
 import { useMemo, useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
-import { Trash2, Plus, Send, Upload, FileSpreadsheet } from "lucide-react";
+import { Trash2, Plus, Send, Upload, FileSpreadsheet, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +52,7 @@ import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
 import type { FullUploadFix } from "@/api/uploadFixes";
 import { REDO_LABEL, RECCE_REASON, isRecceItem, redoUnbilled } from "@/lib/redo";
 import { EMPTY_TRANSPORT, TRANSPORT_NOTE, TransportFields, transportAmount, transportOf, useFarLocations, type TransportText } from "./Transport";
+import { lineSft, sizeForSft } from "@/lib/custom-sft";
 import { parseOrderSheet, type ParsedStore, type SheetParseResult } from "@/lib/order-sheet";
 
 interface Line {
@@ -64,6 +65,10 @@ interface Line {
   width_inches: string;
   /** Raw text as typed, so a partial decimal ("36.") survives re-render. */
   height_inches: string;
+  /** Custom SFT as typed, for the whole line: the size follows it. Undefined while the size is typed. */
+  customSft?: string;
+  /** The size before Custom SFT was opened: its shape is kept, and closing the box brings it back. */
+  sizeBefore?: { width: string; height: string };
   /** Whole units only - the field is step="1" and the importer rejects fractions. */
   qty: number;
   /** Raw text as typed (e.g. "12.5"), so a partial decimal survives re-render. */
@@ -125,6 +130,20 @@ function normalizeDecimal(v: string): string {
 function numOf(v: string): number {
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+/** Moves the size with a custom SFT or its qty. A size typed by hand ends the custom SFT. */
+function withCustomSft(old: Line, next: Line): Line {
+  if (next.customSft === undefined) return next;
+  if (numOf(next.width_inches) !== numOf(old.width_inches) || numOf(next.height_inches) !== numOf(old.height_inches)) {
+    return { ...next, customSft: undefined, sizeBefore: undefined };
+  }
+  if (next.customSft === old.customSft && next.qty === old.qty) return next;
+  // Just opened, or the qty is being retyped: nothing to work out yet.
+  if (old.customSft === undefined || !(next.qty > 0)) return next;
+  const before = next.sizeBefore ?? { width: next.width_inches, height: next.height_inches };
+  const size = sizeForSft(numOf(next.customSft), next.qty, { width: numOf(before.width), height: numOf(before.height) });
+  return { ...next, width_inches: size ? String(size.width) : before.width, height_inches: size ? String(size.height) : before.height };
 }
 
 /** One store's block: its own address, its own PO, and its own line items nested inside. */
@@ -399,13 +418,14 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   /** An order from before the details were asked for can still be saved without them. */
   const personGiven = askPerson && !(wasShared && !defaultValues?.cash_name && samePerson(person, NO_PERSON));
   const rules = useLineRules(userRole === "CSM" || isAdmin);
-  const getSft = (l: Line) => (numOf(l.width_inches) * numOf(l.height_inches)) / 144;
+  /** The whole line's SFT, rounded as the server rounds it, so the amount here is the one saved. */
+  const getSft = (l: Line) => lineSft(numOf(l.width_inches), numOf(l.height_inches), l.qty);
   /** Charged by the piece: qty x rate. A saved line keeps its own unit while its item stays. */
   const isPiece = (l: Line) => {
     const saved = l.originalId ? savedItems.get(l.originalId) : undefined;
     return saved && saved.media === l.media ? !!saved.per_piece : rules.perPiece(l.media);
   };
-  const getLineTotal = (l: Line) => l.unbilled ? 0 : (isPiece(l) ? 1 : getSft(l)) * l.qty * numOf(l.rate);
+  const getLineTotal = (l: Line) => l.unbilled ? 0 : Number(((isPiece(l) ? l.qty : getSft(l)) * numOf(l.rate)).toFixed(2));
   const isLossLine = (l: Line) => isLossRemark(l.remarks);
   /** The Extra / Less figure in rupees, whichever way the Less Amount was typed. */
   const getAdjustment = (l: Line) => {
@@ -423,7 +443,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
 
   const allLines = useMemo(() => stores.flatMap((s) => s.lines), [stores]);
   const total = useMemo(() => tripAmount + allLines.reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules, tripAmount]);
-  const totalSft = useMemo(() => allLines.reduce((s, l) => s + (getSft(l) * l.qty), 0), [allLines]);
+  const totalSft = useMemo(() => allLines.reduce((s, l) => s + getSft(l), 0), [allLines]);
   const lossTotal = useMemo(() => allLines.filter(isLossLine).reduce((s, l) => s + getLineTotal(l), 0), [allLines, rules]);
   const lossCount = useMemo(() => allLines.filter(isLossLine).length, [allLines]);
   // An admin's remarks are applied on save; an employee's are proposals that keep billing at
@@ -516,10 +536,10 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
           ...s,
           lines: s.lines.map((l) => {
             if (l.id !== id) return l;
-            const next = { ...l, ...patch };
+            const next = withCustomSft(l, { ...l, ...patch });
             // An admin changing a saved line's size, qty or rate is revising it: preselect
             // Revised so the reason gets asked for, instead of a loss type.
-            const sizeOrRate = "width_inches" in patch || "height_inches" in patch || "qty" in patch || "rate" in patch;
+            const sizeOrRate = next.width_inches !== l.width_inches || next.height_inches !== l.height_inches || "qty" in patch || "rate" in patch;
             if (isAdmin && l.originalId && sizeOrRate && !l.remarks) next.remarks = "Revised";
             return next;
           }),
@@ -1067,6 +1087,44 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           disabled={isReadOnlyItem}
                         />
                       </div>
+                      {!isReadOnlyItem && !isPiece(line) && (line.customSft === undefined ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-9 shrink-0 px-2 text-xs"
+                          title="Type the SFT and the width and height adjust to it"
+                          onClick={() => update(store.id, line.id, { customSft: getSft(line) > 0 ? String(getSft(line)) : "", sizeBefore: { width: line.width_inches, height: line.height_inches } })}
+                        >
+                          Custom SFT
+                        </Button>
+                      ) : (
+                        <div className="flex w-full shrink-0 items-center gap-1 @lg:w-auto">
+                          <LineInput
+                            autoFocus
+                            onFocus={(e) => e.target.select()}
+                            className="border-primary px-2 @lg:w-24"
+                            aria-label={`Custom SFT for the whole line, item ${idx + 1}`}
+                            title="SFT of the whole line, all pieces together. The width and height adjust to it."
+                            inputMode="decimal"
+                            placeholder="Total SFT"
+                            value={line.customSft}
+                            onChange={(e) => update(store.id, line.id, { customSft: sanitizeDecimal(e.target.value) })}
+                            onBlur={() => update(store.id, line.id, { customSft: normalizeDecimal(line.customSft ?? "") })}
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-label={`Remove custom SFT, item ${idx + 1}`}
+                            title="Remove the custom SFT and bring back the size typed before"
+                            onClick={() => update(store.id, line.id, { customSft: undefined, width_inches: line.sizeBefore?.width ?? line.width_inches, height_inches: line.sizeBefore?.height ?? line.height_inches })}
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      ))}
                       {(() => {
                         const card = cardFor(line.media);
                         if (card == null) return null;
@@ -1120,7 +1178,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                       )}
                       <div className="ml-auto shrink-0 text-right text-xs leading-tight tabular-nums @lg:min-w-[5.5rem]">
                         <p className="text-[11px] text-muted-foreground">
-                          {isPiece(line) ? `${line.qty || 0} pcs` : `${(getSft(line) * line.qty).toFixed(2)} sft`}
+                          {isPiece(line) ? `${line.qty || 0} pcs` : `${getSft(line).toFixed(2)} sft`}
                           {getLineBillable(line) !== lineTotal && <span className="ml-1.5 line-through">{inr(lineTotal)}</span>}
                         </p>
                         <p className="font-semibold">{inr(getLineBillable(line))}</p>
