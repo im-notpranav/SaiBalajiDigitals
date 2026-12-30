@@ -263,6 +263,8 @@ model User {
   customJobsDecided        CustomJobRequest[]    @relation("CustomJobDecider")
   paymentRequests      PaymentRequest[]      @relation("PaymentRequester")
   paymentsFor          PaymentRequest[]      @relation("PaymentPayee")
+  pay_qrs              PayQr[]               @relation("PayQrOwner")
+  pay_qrs_added        PayQr[]               @relation("PayQrCreator")
   machineParts         OrderItemMachine[]    @relation("PartStarter")
   paymentsPaid         PaymentRequest[]      @relation("PaymentPayer")
   paymentsClosed       PaymentRequest[]      @relation("PaymentCloser")
@@ -1923,8 +1925,10 @@ enum PaymentAction {
 }
 
 enum PaymentUpiMethod {
+  /// On older requests; the form offers a mobile number or a QR since 2026-12-30.
   UPI_ID
   MOBILE
+  QR
 }
 
 enum BankAccountStatus {
@@ -2227,11 +2231,16 @@ model PaymentRequest {
   /// A CSM asking for someone else, by name.
   payee_name            String?
   amount                Decimal               @db.Decimal(10, 2)
-  /// Whether upi_id holds a UPI ID (name@bank) or a 10-digit UPI-linked mobile number.
+  /// Whether upi_id holds a UPI ID (name@bank) or a 10-digit UPI-linked mobile number, or the
+  /// money goes to the QR in qr_id.
   upi_method            PaymentUpiMethod      @default(UPI_ID)
   /// Empty only for a payee given by name whose number is not known yet; Cost Control enters it
   /// when paying.
   upi_id                String?
+  /// The QR it was asked on, and once paid the one it was paid on. Until then the person's newest
+  /// QR is the one shown, with a warning when it is not this one (owner, 2026-12-30).
+  qr_id                 Int?
+  qr                    PayQr?                @relation(fields: [qr_id], references: [id], onDelete: Restrict)
   category              PaymentCategory?
   purpose               String
   remarks               String?
@@ -2283,7 +2292,29 @@ model PaymentRequest {
   @@index([order_id])
   @@index([requested_by])
   @@index([payee_id])
+  @@index([qr_id])
   @@index([status])
+}
+
+/// A UPI QR money is sent to (2026-12-30). Rows are never changed: a person's newest is in use, and
+/// the older ones stay for the requests paid on them.
+model PayQr {
+  id          Int              @id @default(autoincrement())
+  /// The paster, helper or driver whose QR it is. Empty for someone a CSM named on one request.
+  user_id     Int?
+  user        User?            @relation("PayQrOwner", fields: [user_id], references: [id], onDelete: Restrict)
+  mime        String
+  size_bytes  Int
+  /// "db" (the data column) or "r2".
+  storage     String           @default("db")
+  storage_key String?
+  data        Bytes?
+  created_by  Int?
+  creator     User?            @relation("PayQrCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  created_at  DateTime         @default(now())
+  requests    PaymentRequest[]
+
+  @@index([user_id, id])
 }
 
 /// Append-only history of a payment request. The migration blocks updates.

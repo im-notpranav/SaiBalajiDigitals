@@ -334,10 +334,15 @@ export function blockedActions(r: WorkflowRequest, a: Actor, ctx: TransitionCont
  * payee. Lowering the amount, or editing the purpose, category or remarks, is not.
  */
 export function isMaterialChange(
-  before: { amount: number; upi_method: string; upi_id?: string | null },
-  after: { amount: number; upi_method: string; upi_id?: string | null },
+  before: { amount: number; upi_method: string; upi_id?: string | null; qr_id?: number | null },
+  after: { amount: number; upi_method: string; upi_id?: string | null; qr_id?: number | null },
 ): boolean {
-  return after.amount > before.amount + 0.005 || after.upi_method !== before.upi_method || after.upi_id !== before.upi_id;
+  return (
+    after.amount > before.amount + 0.005 ||
+    after.upi_method !== before.upi_method ||
+    (after.upi_id ?? null) !== (before.upi_id ?? null) ||
+    (after.qr_id ?? null) !== (before.qr_id ?? null)
+  );
 }
 
 function pastTense(action: WorkflowAction): string {

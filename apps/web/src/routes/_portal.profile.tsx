@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { apiErrorMessage } from "@/api/allocation";
 import { useAuth } from "@/lib/auth-store";
+import { MyQrPanel } from "@/components/payments/PayQr";
 import { roleLabel } from "@/lib/constants";
 import { photoSrc, updateMe } from "@/api/users";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -173,6 +174,7 @@ function ProfilePage() {
             </Button>
           </div>
         </form>
+        {user && ["PASTER", "HELPER", "DRIVER"].includes(user.role) && <MyQrPanel name={user.name} className="sm:p-5 lg:col-span-2 lg:col-start-2" />}
         <section aria-labelledby="profile-menu" className="surface-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 lg:col-span-2 lg:col-start-2">
           <div className="min-w-0">
             <h2 id="profile-menu" className="text-sm font-semibold">My Menu</h2>

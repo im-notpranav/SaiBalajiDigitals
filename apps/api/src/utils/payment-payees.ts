@@ -9,12 +9,13 @@ import { normaliseUpi } from "./validators";
 
 type Db = Prisma.TransactionClient;
 export interface PayTo {
-  upi_method: "UPI_ID" | "MOBILE";
+  upi_method: "MOBILE";
   upi_id: string;
 }
 
 /**
- * Where each person is paid: the mobile on their profile, else what they were last paid on.
+ * The mobile number each person is paid on: the one on their profile, else the last one used.
+ * A UPI ID is no longer filled in (owner, 2026-12-30); a saved QR is offered beside this.
  * People with neither are left out, and the form asks.
  */
 export async function defaultPayTo(db: Db, userIds: number[]): Promise<Map<number, PayTo>> {
@@ -30,16 +31,17 @@ export async function defaultPayTo(db: Db, userIds: number[]): Promise<Map<numbe
   if (rest.length) {
     const last = await db.paymentRequest.findMany({
       where: {
+        upi_method: "MOBILE",
         upi_id: { not: null },
         OR: [{ payee_id: { in: rest } }, { requested_by: { in: rest }, payee_id: null, payee_name: null }],
       },
-      select: { requested_by: true, payee_id: true, upi_method: true, upi_id: true },
+      select: { requested_by: true, payee_id: true, upi_id: true },
       orderBy: { id: "desc" },
       take: 500,
     });
     for (const r of last) {
       const who = r.payee_id ?? r.requested_by;
-      if (!out.has(who)) out.set(who, { upi_method: r.upi_method, upi_id: r.upi_id! });
+      if (!out.has(who)) out.set(who, { upi_method: "MOBILE", upi_id: r.upi_id! });
     }
   }
   return out;

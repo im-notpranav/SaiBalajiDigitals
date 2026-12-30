@@ -58,6 +58,7 @@ import {
 } from "../utils/payment-files";
 import { moveMoney } from "../utils/bank-ledger";
 import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders, fieldPeople } from "../utils/payment-payees";
+import { discardQr, newestQr, qrProblem, qrSelect, qrView, savedQrs, storeQr, type StoredQr } from "../utils/pay-qr";
 import { generalOrderWhere, searchGeneralOrders } from "../utils/general-expenses";
 import { deriveYY } from "../utils/order-sequence";
 import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
@@ -126,8 +127,9 @@ const requestInclude = {
   },
   expenseAccepter: { select: { id: true, name: true } },
   auditor: { select: { id: true, name: true } },
-  requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
-  payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true } },
+  requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr } },
+  payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr } },
+  qr: { select: qrSelect },
   payer: { select: { id: true, name: true } },
   closer: { select: { id: true, name: true } },
   // Only the kinds, for the counts and the "bill missing" flag; never the files themselves.
@@ -189,6 +191,13 @@ const approvedOnceOn = async (tx: Prisma.TransactionClient, id: number) =>
     }),
   );
 
+/** The QR the person paid has saved now; someone given by name has none. */
+const savedQrOf = (r: RequestRow) => (r.payee_name ? null : ((r.payee ?? r.requester).pay_qrs[0] ?? null));
+/** The QR to pay on: the person's newest until the money is sent, then the one it was sent to. */
+const qrToPay = (r: RequestRow) =>
+  r.upi_method !== "QR" || !r.qr ? null : r.qr.user_id === null || MONEY_OUT.includes(r.status) ? r.qr : (savedQrOf(r) ?? r.qr);
+const withoutQrs = <T extends { pay_qrs: unknown }>({ pay_qrs: _, ...person }: T) => person;
+
 function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undefined, threshold: number, ccmMissing = false) {
   const files: Record<PaymentAttachmentKind, number> = { BILL: 0, PHOTO: 0, RECEIPT: 0 };
   for (const a of r.attachments) files[a.kind]++;
@@ -238,12 +247,16 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
       can_check: actsForCcm && r.status === "PAID" && !!r.expense_sent_at && !r.expense_accepted_at,
     },
     work_job: r.workJob && { id: r.workJob.id, work_details: r.workJob.work_details, start_date: r.workJob.start_date.toISOString().slice(0, 10) },
-    requester: r.requester,
+    requester: withoutQrs(r.requester),
     /** Set when a CSM asked for someone else: a person on the order, or a name typed in. */
-    payee: r.payee ?? (r.payee_name ? { id: null, name: r.payee_name, role: null, phone: null, emp_code: null } : null),
+    payee: r.payee ? withoutQrs(r.payee) : (r.payee_name ? { id: null, name: r.payee_name, role: null, phone: null, emp_code: null } : null),
     amount: Number(r.amount),
     upi_method: r.upi_method,
     upi_id: r.upi_id,
+    /** The QR to pay on. `changed`: it was replaced after the request was made. */
+    qr: qrToPay(r) && { ...qrView(qrToPay(r))!, changed: qrToPay(r)!.id !== r.qr_id },
+    /** What the person paid has saved, for correcting the request. */
+    saved_qr: qrView(savedQrOf(r)),
     category: r.category,
     purpose: r.purpose,
     remarks: r.remarks,
@@ -277,9 +290,9 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
   };
 }
 
-/** "name@bank", or "UPI mobile 9876543210": where the money goes, for messages. */
+/** "their UPI QR", "UPI mobile 9876543210" or an older "name@bank": where the money goes, for messages. */
 const payeeLabel = (r: { upi_method: string; upi_id?: string | null }) =>
-  !r.upi_id ? "a number to be entered" : r.upi_method === "MOBILE" ? `UPI mobile ${r.upi_id}` : r.upi_id;
+  r.upi_method === "QR" ? "their UPI QR" : !r.upi_id ? "a number to be entered" : r.upi_method === "MOBILE" ? `UPI mobile ${r.upi_id}` : r.upi_id;
 
 const canSee = (r: { requested_by: number; payee_id: number | null; order: { is_general: boolean } }, actor: Actor) =>
   isReviewerRole(actor.role) || partiesOf(r).includes(actor.id) || (actor.role === "OPERATION_MANAGER" && r.order.is_general);
@@ -509,7 +522,8 @@ export const orderOptions = async (req: Request, res: Response) => {
     const people = actor.role === "CSM" ? await peopleOnOrders(prisma, orders.map((o) => o.id)) : new Map();
     // Below the order's own team come all the others in the field (owner, 2026-12-24).
     const others = actor.role === "CSM" ? await fieldPeople(prisma) : [];
-    const payTo = await defaultPayTo(prisma, [actor.id, ...[...people.values()].flat().map((p) => p.id), ...others.map((p) => p.id)]);
+    const everyone: number[] = [actor.id, ...[...people.values()].flat().map((p) => p.id), ...others.map((p) => p.id)];
+    const [payTo, qrs] = await Promise.all([defaultPayTo(prisma, everyone), savedQrs(prisma, everyone)]);
     // Whoever is held for missing bills cannot be paid more until they bring them (owner, 2026-12-25).
     const held = new Map(actor.role === "CSM" ? (await blockedRequesters()).filter((b) => !b.pass).map((b) => [b.user.id, b.reason]) : []);
     const options = orders.map((o) => ({
@@ -518,7 +532,7 @@ export const orderOptions = async (req: Request, res: Response) => {
       client_name: o.client_name,
       status: o.status,
       eligibility: paymentEligibility(o, { duringProduction: actor.role === "CSM" }),
-      people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null, held: held.get(p.id) ?? null })),
+      people: (people.get(o.id) ?? []).map((p: { id: number }) => ({ ...p, pay_to: payTo.get(p.id) ?? null, qr: qrView(qrs.get(p.id)), held: held.get(p.id) ?? null })),
       jobs: o.workJobs.map((j) => ({ ...j, start_date: j.start_date.toISOString().slice(0, 10) })),
     }));
     // Open orders first; newest first within each group.
@@ -533,7 +547,8 @@ export const orderOptions = async (req: Request, res: Response) => {
     return res.json({
       orders: [...general, ...options],
       my_pay_to: payTo.get(actor.id) ?? null,
-      field_people: others.map((p) => ({ ...p, pay_to: payTo.get(p.id) ?? null, held: held.get(p.id) ?? null })),
+      my_qr: qrView(qrs.get(actor.id)),
+      field_people: others.map((p) => ({ ...p, pay_to: payTo.get(p.id) ?? null, qr: qrView(qrs.get(p.id)), held: held.get(p.id) ?? null })),
     });
   } catch (err) {
     return sendError(res, err);
@@ -550,12 +565,31 @@ function readBill(bill: { name: string; data: string } | null | undefined) {
   return { data, mime, name: cleanFileName(bill.name), sha256: createHash("sha256").update(data).digest("hex") };
 }
 
+/** The QR photo sent for someone given by name, checked and put in storage. */
+async function readQr(qr: { data: string } | null | undefined): Promise<StoredQr | null> {
+  if (!qr) return null;
+  const data = Buffer.from(qr.data, "base64");
+  const problem = qrProblem(data);
+  if (problem) throw new HttpError(problem.status, problem.message);
+  return storeQr(data);
+}
+
+/** The saved QR a field person is paid on; a request cannot ask for a QR nobody has saved. */
+async function requireSavedQr(tx: Prisma.TransactionClient, userId: number, own: boolean): Promise<number> {
+  const person = (await fieldPeople(tx, userId))[0];
+  if (!person) throw new HttpError(400, "Only pasters, helpers and drivers are paid on a saved QR. Enter the mobile number.");
+  const qr = (await savedQrs(tx, [userId])).get(userId);
+  if (!qr) throw new HttpError(400, own ? "Save your QR first, or enter the mobile number." : `${person.name} has no QR saved yet. They or the Admin can add it, or enter the mobile number.`);
+  return qr.id;
+}
+
 /**
  * POST / — raise a request. A repeated idempotency key returns the first request. With "No need to
  * submit details" the bill comes in the same call, so no such request exists without one.
  */
 export const createRequest = async (req: Request, res: Response) => {
   let storedBill: string | null = null;
+  let storedQr: StoredQr | null = null;
   try {
     const actor = req.user!;
     const body = parseBody(paymentRequestSchema, req.body);
@@ -580,10 +614,13 @@ export const createRequest = async (req: Request, res: Response) => {
     const general = !!(await prisma.order.findUnique({ where: { id: body.order_id }, select: { is_general: true } }))?.is_general;
     const billLater = !general && body.bill_details_required;
     if (forOther && actor.role !== "CSM") throw new HttpError(403, "Only a CSM can ask for someone else.");
-    if (!body.upi_id && !body.payee_name) throw new HttpError(400, "Enter the number or UPI ID to pay.");
+    const byQr = body.upi_method === "QR";
+    if (!byQr && !body.upi_id && !body.payee_name) throw new HttpError(400, "Enter the number to pay.");
+    if (byQr && body.payee_name && !body.qr) throw new HttpError(400, "Add the QR photo.");
     const bill = billLater ? null : readBill(body.bill);
     if (!general && !billLater && !bill) throw new HttpError(400, "Add the bill photo. It is needed when no details are to be submitted later.");
     const store = currentStore();
+    if (byQr && body.payee_name) storedQr = await readQr(body.qr);
     if (bill) storedBill = await store.prepare("new", bill.data, bill.mime);
 
     const created = await withAudit(actor.id, async (tx) => {
@@ -615,6 +652,12 @@ export const createRequest = async (req: Request, res: Response) => {
         jobId ??= person?.work_job_id ?? null;
       }
 
+      const qrId = !byQr
+        ? null
+        : storedQr
+          ? (await tx.payQr.create({ data: { ...storedQr, created_by: actor.id }, select: { id: true } })).id
+          : await requireSavedQr(tx, payeeId ?? actor.id, !payeeId);
+
       const route = routeFor(billLater);
       const adminThreshold = await getSetting("payment_admin_threshold");
       const status = entryStage(route, body.amount, adminThreshold);
@@ -631,6 +674,7 @@ export const createRequest = async (req: Request, res: Response) => {
           amount: body.amount,
           upi_method: body.upi_method,
           upi_id: body.upi_id ?? null,
+          qr_id: qrId,
           category: body.category ?? null,
           purpose: body.purpose,
           remarks: body.remarks || null,
@@ -713,6 +757,7 @@ export const createRequest = async (req: Request, res: Response) => {
       return tx.paymentRequest.findUniqueOrThrow({ where: { id: row.id }, include: requestInclude });
     });
     storedBill = null;
+    storedQr = null;
 
     // Warn only: there is no cap, but the requester should know the order is over.
     const money = (await orderMoney(prisma, [created.order_id])).get(created.order_id);
@@ -722,6 +767,7 @@ export const createRequest = async (req: Request, res: Response) => {
     return res.status(201).json({ request: serializeRequest(created, actor, undefined, await overdueDays()), warning });
   } catch (err: any) {
     if (storedBill) await currentStore().discard(storedBill).catch(() => {});
+    await discardQr(storedQr);
     // Two submits with the same key racing: hand back the one that won.
     if (err?.code === "P2002" && String(err?.meta?.target ?? "").includes("idempotency_key")) {
       const again = await prisma.paymentRequest.findUnique({
@@ -929,6 +975,7 @@ export const getRequest = async (req: Request, res: Response) => {
  * part of the update's WHERE, so two reviewers acting at once cannot both win.
  */
 export const transition = (action: WorkflowAction) => async (req: Request, res: Response) => {
+  let storedQr: StoredQr | null = null;
   try {
     const actor = req.user!;
     const id = parseId(req.params.id);
@@ -938,6 +985,12 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
     const approveBody = action === "APPROVE" ? parseBody(paymentApproveSchema, req.body) : null;
     const closeBody = action === "CLOSE" ? parseBody(paymentCloseSchema, req.body) : null;
     const note = (resubmit?.note ?? paidBody?.note ?? parseBody(paymentNoteSchema, pickNote(req.body)).note) || null;
+
+    if (resubmit?.upi_method === "QR" && resubmit.qr) {
+      // Only the one who asked sends it again, so nobody else's upload reaches storage.
+      const mine = await prisma.paymentRequest.findFirst({ where: { id, requested_by: actor.id, payee_name: { not: null } }, select: { id: true } });
+      if (mine) storedQr = await readQr(resubmit.qr);
+    }
 
     const updated = await withAudit(actor.id, async (tx) => {
       const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
@@ -954,14 +1007,21 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         noActiveCcm: await noActiveCcm(tx),
         ...expenseCtx(r),
       };
+      let qrId: number | null = null;
+      if (resubmit?.upi_method === "QR") {
+        if (!r.payee_name) qrId = await requireSavedQr(tx, r.payee_id ?? r.requested_by, !r.payee_id);
+        else if (storedQr) qrId = (await tx.payQr.create({ data: { ...storedQr, created_by: actor.id }, select: { id: true } })).id;
+        else if (r.upi_method === "QR") qrId = r.qr_id;
+        if (!qrId) throw new HttpError(400, "Add the QR photo.");
+      }
       if (action === "RESUBMIT" && resubmit) {
         ctx.materialChange = isMaterialChange(
-          { amount: Number(r.amount), upi_method: r.upi_method, upi_id: r.upi_id },
-          resubmit,
+          { amount: Number(r.amount), upi_method: r.upi_method, upi_id: r.upi_id, qr_id: r.qr_id },
+          { ...resubmit, qr_id: qrId },
         );
         ctx.entryStage = entryStage(r.route, resubmit.amount, await getSetting("payment_admin_threshold"));
       }
-      if (resubmit && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number or UPI ID to pay.");
+      if (resubmit && resubmit.upi_method !== "QR" && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number to pay.");
       const check = checkTransition(r, action, actor, note, ctx);
       if (!check.ok) throw new HttpError(check.status, check.message);
       if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status)) {
@@ -999,7 +1059,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
         }
         if (r.upi_id !== (resubmit.upi_id ?? null) || r.upi_method !== resubmit.upi_method) {
           changes.push(`pay to ${payeeLabel(r)} → ${payeeLabel(resubmit)}`);
-        }
+        } else if (r.qr_id !== qrId) changes.push("the QR to pay on");
         if (r.purpose !== resubmit.purpose) changes.push("purpose");
         if ((r.category ?? null) !== (resubmit.category ?? null)) changes.push("category");
         if ((r.remarks ?? null) !== (resubmit.remarks || null)) changes.push("remarks");
@@ -1007,6 +1067,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           amount: resubmit.amount,
           upi_method: resubmit.upi_method,
           upi_id: resubmit.upi_id ?? null,
+          qr_id: qrId,
           purpose: resubmit.purpose,
           category: resubmit.category ?? null,
           remarks: resubmit.remarks || null,
@@ -1023,9 +1084,16 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
           throw new HttpError(400, `Say why ${formatRupees(shortBy)} less than asked is being paid.`);
         }
         // A payee given only by name has no number until the money is sent (owner, 2026-12-23).
-        const payTo = r.upi_id ? r : paidBody;
-        if (!payTo.upi_id) throw new HttpError(400, `Enter the number you paid ${payeeName(r)} on.`);
-        if (!r.upi_id) {
+        const qr = qrToPay(r);
+        // The request keeps the QR it was paid on, so it must be the one the payer had in front of them.
+        if (qr && paidBody.qr_id !== qr.id) throw new HttpError(409, `${payeeName(r)}'s QR has changed. Check the new QR before you pay.`);
+        if (qr && qr.id !== r.qr_id) {
+          data.qr_id = qr.id;
+          changes.push("the QR to pay on, replaced after the request was made");
+        }
+        const payTo = r.upi_id || qr ? r : paidBody;
+        if (!qr && !payTo.upi_id) throw new HttpError(400, `Enter the number you paid ${payeeName(r)} on.`);
+        if (!r.upi_id && !qr) {
           Object.assign(data, { upi_method: paidBody.upi_method, upi_id: paidBody.upi_id });
           changes.push(`pay to ${payeeLabel(paidBody)}`);
         }
@@ -1084,12 +1152,14 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
 
       return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     });
+    storedQr = null;
 
     const money = isReviewerRole(actor.role)
       ? (await orderMoney(prisma, [updated.order_id])).get(updated.order_id)
       : undefined;
     return res.json({ request: serializeRequest(updated, actor, money, await overdueDays(), await noActiveCcm(prisma)) });
   } catch (err) {
+    await discardQr(storedQr);
     return sendError(res, err);
   }
 };

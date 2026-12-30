@@ -452,7 +452,7 @@ async function expensesBook(r: ReportRange, f: RegisterFilters, withBanks: boole
       // An office expense hangs on a number of its own, not on an order that can be opened.
       order_id: p.order.is_general ? null : p.order.id, request_id: p.id, closed, sno: n + 1, date, person: payeeName(p), client: p.order.client_name,
       store: p.order.is_general ? "" : joined(p.workJob?.stores.length ? p.workJob.stores.map((s) => s.orderStore?.store_name) : p.order.stores.map((s) => s.store_name)),
-      work: joined([expenseLabel(p.category), p.purpose]), order_no: p.order.order_no, through: p.bank?.short_name ?? "", amount, upi: p.upi_id ?? "", csm: p.order.creator_name, accepted: p.events[0]?.actor?.name ?? "",
+      work: joined([expenseLabel(p.category), p.purpose]), order_no: p.order.order_no, through: p.bank?.short_name ?? "", amount, upi: p.upi_id ?? (p.upi_method === "QR" ? "QR" : ""), csm: p.order.creator_name, accepted: p.events[0]?.actor?.name ?? "",
       spent, balance: round2(amount - (spent ?? 0)), required: p.bill_details_required ? "Yes" : "No", status: closed ? "Closed" : "Pending", ccm: p.payer?.name ?? "",
       audit: audited ? "OK" : "Not Audited", audit_by: audited ? joined([p.auditor?.name, audited.split("-").reverse().join("-")]) : "", remark: p.remarks ?? "", other: joined([p.balance_note, p.expense_note]),
       age: daysFrom(date, closed ?? today),

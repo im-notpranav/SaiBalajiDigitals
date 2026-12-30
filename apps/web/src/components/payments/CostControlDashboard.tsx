@@ -147,7 +147,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
     Order: (r) => r.order.order_no,
     CSM: (r) => r.order.creator_name ?? "",
     Amount: { number: (r) => r.amount, unit: "₹" },
-    UPI: (r) => r.upi_id ?? "",
+    UPI: (r) => r.upi_id ?? (r.qr ? "QR" : ""),
     Expenses: { number: (r) => r.expense.amount, unit: "₹" },
     Balance: { number: (r) => r.expense.balance, unit: "₹" },
     Audit: auditText,
@@ -174,7 +174,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
         ...(t.rows.some((x) => branchOf(x.order)) ? { Branch: branchOf(r.order)?.name ?? "" } : {}),
         Through: r.bank?.short_name ?? "",
         Amount: r.amount,
-        "UPI Number": r.upi_id ?? "",
+        "UPI Number": r.upi_id ?? (r.qr ? "QR" : ""),
         CSM: r.order.creator_name ?? "",
         Accepted: acceptedText(r),
         Paid: r.money.first_paid,
@@ -278,7 +278,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.order.creator_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupees(r.amount)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 as-typed font-mono text-xs">{r.upi_id ?? "–"}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 as-typed font-mono text-xs">{r.upi_id ?? (r.qr ? "QR" : "–")}</td>
                         <td className="px-3 py-2.5">{acceptedText(r)}</td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.bank?.short_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{r.expense.amount == null ? "–" : formatRupees(r.expense.amount)}</td>

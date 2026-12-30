@@ -207,9 +207,9 @@ CREATE TRIGGER order_item_drop_stale_parts
   FOR EACH ROW EXECUTE FUNCTION order_item_drop_stale_parts();
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_payee_check"
     CHECK ("payee_id" IS NULL OR "payee_name" IS NULL);
--- Only a payee given by name may be without a number, and never once the money is sent.
+-- Only a payee given by name may be without a number or a QR, and never once the money is sent.
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_upi_check"
-    CHECK ("upi_id" IS NOT NULL OR ("payee_name" IS NOT NULL AND "status" NOT IN ('PAID', 'CLOSED')));
+    CHECK ("upi_id" IS NOT NULL OR "qr_id" IS NOT NULL OR ("payee_name" IS NOT NULL AND "status" NOT IN ('PAID', 'CLOSED')));
 
 -- 20270105000000_media_machines
 -- A new line, or a line whose line item changes, takes the line item's default machine unless one

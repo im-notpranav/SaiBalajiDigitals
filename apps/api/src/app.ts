@@ -49,7 +49,9 @@ app.use(
 app.use(cookieParser());
 // A payment request with "No need to submit details" carries its bill photo with it (up to 5 MB,
 // a third more as text), so only signed-in people may send a body that large, and only there.
-app.post("/api/payment-requests", authenticate, express.json({ limit: "8mb" }));
+// The QR of someone a CSM names comes the same way (up to 2 MB), also when it is sent again.
+app.post("/api/payment-requests", authenticate, express.json({ limit: "11mb" }));
+app.post("/api/payment-requests/:id/resubmit", authenticate, express.json({ limit: "4mb" }));
 // A fuel refill carries its four photos with it (owner, 2026-12-28).
 app.post("/api/fuel", authenticate, express.json({ limit: "12mb" }));
 // A client payment entered by the CSM carries its photo with it (owner, 2026-12-29).
@@ -118,6 +120,7 @@ import customJobsRoutes from "./routes/custom-jobs.routes";
 import holidaysRoutes from "./routes/holidays.routes";
 import chatRoutes from "./routes/chat.routes";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
+import payQrRoutes from "./routes/pay-qr.routes";
 import banksRoutes from "./routes/banks.routes";
 import masterLibraryRoutes from "./routes/master-library.routes";
 import allocationSheetRoutes from "./routes/allocation-sheet.routes";
@@ -158,6 +161,7 @@ app.use("/api/custom-jobs", customJobsRoutes);
 app.use("/api/holidays", holidaysRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/payment-requests", paymentRequestsRoutes);
+app.use("/api/pay-qr", payQrRoutes);
 app.use("/api/banks", banksRoutes);
 app.use("/api/master-library", masterLibraryRoutes);
 app.use("/api/fy-archive", fyArchiveRoutes);
