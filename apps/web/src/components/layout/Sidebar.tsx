@@ -23,6 +23,7 @@ import {
   Contact,
   UserCircle,
   Workflow,
+  Mail,
   MessageCircle,
   MessagesSquare,
   CalendarDays,
@@ -162,6 +163,7 @@ const REPORTS_MODULE = inGroup("Reports", [
 const SETUP_MODULE = inGroup("Setup", [
   { to: "/admin/master-library", label: "Master Library", icon: Library },
   { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
+  { to: "/admin/emails", label: "Emails", icon: Mail },
   { to: "/admin/settings", label: "Settings", icon: Settings },
 ]);
 

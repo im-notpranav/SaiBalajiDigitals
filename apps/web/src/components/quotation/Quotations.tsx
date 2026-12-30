@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   FileText,
   Loader2,
+  Mail,
   Pencil,
   Plus,
   Send,
@@ -46,6 +47,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { SendEmailDialog } from "@/components/common/SendEmailDialog";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
@@ -314,6 +316,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState<"pdf" | "share" | "xlsx" | null>(null);
   const [converting, setConverting] = useState(false);
+  const [emailing, setEmailing] = useState(false);
   const q = useQuery({ queryKey: ["quotation", id], queryFn: () => fetchQuotation(id) });
   const listPath = base === "/admin" ? "/admin/quotations" : "/employee/quotations";
 
@@ -432,6 +435,12 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                     {d.status === "DRAFT" ? "Edit" : "Edit for client changes"}
                   </Button>
                 )}
+                {(d.status === "DRAFT" || d.status === "SENT" || d.status === "APPROVED") && (
+                  <Button size="sm" variant={d.status === "DRAFT" ? "default" : "outline"} onClick={() => setEmailing(true)}>
+                    <Mail className="mr-1.5 h-4 w-4" />
+                    Email to client
+                  </Button>
+                )}
                 {d.status === "DRAFT" && (
                   <Button
                     size="sm"
@@ -489,6 +498,18 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
               </div>
             )}
           </div>
+
+          {emailing && (
+            <SendEmailDialog
+              about={{ kind: "quotation", id }}
+              title={`Email quotation ${d.quote_no}${d.revision ? ` Rev ${d.revision}` : ""}`}
+              onClose={() => setEmailing(false)}
+              onSent={() => {
+                q.refetch();
+                qc.invalidateQueries({ queryKey: ["quotations"] });
+              }}
+            />
+          )}
 
           <div className="surface-panel grid gap-3 p-4 text-sm md:grid-cols-2">
             <div>

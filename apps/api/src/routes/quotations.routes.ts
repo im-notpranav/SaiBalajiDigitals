@@ -17,6 +17,8 @@ import {
   updateQuotation,
   updateQuotationText,
 } from "../controllers/quotations.controller";
+import { emailQuotation, quotationEmailDraft } from "../controllers/client-emails.controller";
+import { emailLimiter } from "../utils/email-limit";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -45,6 +47,9 @@ router.delete("/:id", deleteQuotation);
 router.put("/:id/status", setStatus);
 router.post("/:id/converted", markConverted);
 router.get("/:id/pdf", quotationPdf);
+// To the client, from the send screen (2026-12-30).
+router.get("/:id/email", quotationEmailDraft);
+router.post("/:id/email", emailLimiter, emailQuotation);
 router.get("/:id/xlsx", quotationXlsx);
 
 export default router;

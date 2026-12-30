@@ -3,6 +3,7 @@ import { PORT } from "./utils/config";
 
 import app from "./app";
 import { initEmailService } from "./services/email.service";
+import { startEmailSender } from "./services/email/outbox";
 import { startWhatsAppSender } from "./services/whatsapp/outbox";
 import { startPaymentReminders } from "./services/payment-reminders";
 import { startBankReminders } from "./services/bank-reminders";
@@ -26,6 +27,7 @@ installPushHook();
 app.listen(PORT, async () => {
   console.log(`Server listening on port ${PORT}`);
   await initEmailService();
+  startEmailSender();
   startWhatsAppSender();
   startPaymentReminders();
   startBankReminders();

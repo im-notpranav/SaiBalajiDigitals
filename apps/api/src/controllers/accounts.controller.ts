@@ -551,12 +551,17 @@ export const uploadBillFile = async (req: Request, res: Response) => {
   }
 };
 
+/** The bytes of the bill attached to a request, or null when it has none. */
+export async function billFileBytes(requestId: number): Promise<Buffer | null> {
+  const file = await prisma.billRequestFile.findUnique({ where: { request_id: requestId } });
+  return file?.data ? Buffer.from(file.data) : file?.storage_key ? ((await objectStore?.get(file.storage_key)) ?? null) : null;
+}
+
 /** GET /api/billing/requests/:id/file */
 export const getBillFile = async (req: Request, res: Response) => {
   try {
     const r = await requestFor(idOf(req.params.id), req.user!);
-    const file = await prisma.billRequestFile.findUnique({ where: { request_id: r.id } });
-    const data = file?.data ? Buffer.from(file.data) : file?.storage_key ? await objectStore?.get(file.storage_key) : null;
+    const data = await billFileBytes(r.id);
     if (!data) throw new HttpError(404, "File not found");
     res.setHeader("Content-Type", r.file_mime ?? "application/octet-stream");
     res.setHeader("Content-Length", String(data.length));

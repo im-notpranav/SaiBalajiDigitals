@@ -24,19 +24,27 @@ export interface MailFile {
 }
 export interface Mail {
   to: string;
+  cc?: string[];
+  /** Where a reply goes, when not to the sending address. */
+  replyTo?: string;
+  /** The name the email comes from; EMAIL_FROM_NAME when left out. */
+  fromName?: string;
   subject: string;
   html: string;
   files?: MailFile[];
 }
 
-/** `message` is fit to show; `detail` is what the mail server answered, for the log. */
+/**
+ * `message` is fit to show; `detail` is what the mail server answered, for the log. `retryable` is
+ * false when sending the same email again cannot help (a wrong address, a file too large).
+ */
 export class EmailError extends Error {
-  constructor(message: string, public detail = "") {
+  constructor(message: string, public detail = "", public retryable = true) {
     super(message);
   }
 }
 
-const NOT_SET_UP = "Email is not set up on the server yet. Add the SMTP details (SMTP_HOST, SMTP_USER, SMTP_PASS) to the server's settings and restart it.";
+export const NOT_SET_UP = "Email is not set up on the server yet. Add the SMTP details (SMTP_HOST, SMTP_USER, SMTP_PASS) to the server's settings and restart it.";
 const UNREACHABLE = "The mail server could not be reached. Please try again in a few minutes.";
 const LOGIN_REFUSED = "The mail server refused the login. Check SMTP_USER and SMTP_PASS on the server. Gmail needs an App Password, not the normal one.";
 const TOO_LARGE = "The file is too large to email. Pick fewer orders, or download it instead.";
@@ -46,12 +54,12 @@ export function smtpProblem(err: { code?: string; responseCode?: number; command
   const detail = `${err.code ?? ""} ${err.responseCode ?? ""} ${err.message ?? ""}`.trim();
   const code = err.responseCode ?? 0;
   if (err.code === "EAUTH" || code === 535 || code === 534 || code === 530) return new EmailError(LOGIN_REFUSED, detail);
-  if (code === 552 || code === 523) return new EmailError(TOO_LARGE, detail);
+  if (code === 552 || code === 523) return new EmailError(TOO_LARGE, detail, false);
   if (err.command === "MAIL FROM" || code === 553) {
-    return new EmailError("The mail server refused the sender address. EMAIL_FROM_ADDRESS must be the SMTP login's own address or one it may send as.", detail);
+    return new EmailError("The mail server refused the sender address. EMAIL_FROM_ADDRESS must be the SMTP login's own address or one it may send as.", detail, false);
   }
-  if (err.code === "EENVELOPE") return new EmailError("The mail server refused the recipient's address. Check it and try again.", detail);
-  if (code) return new EmailError("The mail server refused this email. Please try again later.", detail);
+  if (err.code === "EENVELOPE") return new EmailError("The mail server refused the recipient's address. Check it and try again.", detail, code >= 400 && code < 500);
+  if (code) return new EmailError("The mail server refused this email. Please try again later.", detail, code < 500);
   return new EmailError(UNREACHABLE, detail);
 }
 
@@ -63,11 +71,28 @@ export function brevoProblem(status: number, body: string): EmailError {
   }
   if (status === 401 || status === 403) return new EmailError("Brevo refused the login. Check BREVO_API_KEY on the server, or that the Brevo account is active.", detail);
   if (status === 402) return new EmailError("The Brevo account has no email credits left today.", detail);
-  if (status === 413) return new EmailError(TOO_LARGE, detail);
-  if (status === 400 && /sender/i.test(body)) return new EmailError("Brevo refused the sender address. Verify EMAIL_FROM_ADDRESS as a sender in Brevo.", detail);
+  if (status === 413) return new EmailError(TOO_LARGE, detail, false);
+  if (status === 400 && /sender/i.test(body)) return new EmailError("Brevo refused the sender address. Verify EMAIL_FROM_ADDRESS as a sender in Brevo.", detail, false);
   if (status === 429) return new EmailError("Too many emails were sent just now. Please try again in a few minutes.", detail);
-  return new EmailError("Brevo refused this email. Please try again later.", detail);
+  return new EmailError("Brevo refused this email. Please try again later.", detail, status >= 500);
 }
+
+/** The same words without the design, for mail programs that ask for them; spam filters look for it too. */
+export const plainText = (html: string) =>
+  html
+    .replace(/<(style|head|script)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>|<\/(p|h[1-6]|tr|div)>/gi, "\n")
+    .replace(/<\/t[dh]>/gi, "  ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 let transporter: Transporter | null = null;
 function smtp(): Transporter {
@@ -93,10 +118,13 @@ async function viaBrevo(m: Mail) {
       method: "POST",
       headers: { "api-key": BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
-        sender: { name: EMAIL_FROM_NAME, email: EMAIL_FROM_ADDRESS },
+        sender: { name: m.fromName ?? EMAIL_FROM_NAME, email: EMAIL_FROM_ADDRESS },
         to: [{ email: m.to }],
+        ...(m.cc?.length ? { cc: m.cc.map((email) => ({ email })) } : {}),
+        ...(m.replyTo ? { replyTo: { email: m.replyTo } } : {}),
         subject: m.subject,
         htmlContent: m.html,
+        textContent: plainText(m.html),
         ...(m.files?.length ? { attachment: m.files.map((f) => ({ name: f.name, content: f.data.toString("base64") })) } : {}),
       }),
       signal: AbortSignal.timeout(SEND_MS),
@@ -112,10 +140,13 @@ export async function sendEmail(m: Mail): Promise<void> {
   if (SMTP_HOST) {
     try {
       await smtp().sendMail({
-        from: { name: EMAIL_FROM_NAME, address: EMAIL_FROM_ADDRESS },
+        from: { name: m.fromName ?? EMAIL_FROM_NAME, address: EMAIL_FROM_ADDRESS },
         to: m.to,
+        cc: m.cc,
+        replyTo: m.replyTo,
         subject: m.subject,
         html: m.html,
+        text: plainText(m.html),
         attachments: m.files?.map((f) => ({ filename: f.name, content: f.data })),
       });
     } catch (err) {

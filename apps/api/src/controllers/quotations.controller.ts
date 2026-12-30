@@ -48,7 +48,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
  */
 const EDITABLE = new Set(["DRAFT", "SENT", "APPROVED", "LOST"]);
 /** "QT2612160001 Rev 2" on the PDF, the Excel and their file names. */
-const numberWithRev = (q: { quote_no: string; revision: number }) => (q.revision ? `${q.quote_no} Rev ${q.revision}` : q.quote_no);
+export const numberWithRev = (q: { quote_no: string; revision: number }) => (q.revision ? `${q.quote_no} Rev ${q.revision}` : q.quote_no);
 
 const DETAIL = {
   items: { orderBy: { s_no: "asc" } },
@@ -58,9 +58,9 @@ const DETAIL = {
   request: { select: { status: true } },
 } satisfies Prisma.QuotationInclude;
 
-type Full = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
+export type FullQuotation = Prisma.QuotationGetPayload<{ include: typeof DETAIL }>;
 
-function view(q: Full, viewer: { id: number; role: string }) {
+function view(q: FullQuotation, viewer: { id: number; role: string }) {
   const items = q.items.map((i) => ({
     id: i.id,
     s_no: i.s_no,
@@ -110,7 +110,7 @@ function view(q: Full, viewer: { id: number; role: string }) {
   };
 }
 
-async function findVisible(req: Request, id: number) {
+export async function findVisible(req: Request, id: number) {
   return prisma.quotation.findFirst({ where: { AND: [{ id }, quotationScope(user(req))] }, include: DETAIL });
 }
 
@@ -496,6 +496,12 @@ const NEXT: Record<string, string[]> = {
   CONVERTED: [],
 };
 
+/** What marking a quotation Sent also does: its request and its lead move on. */
+export async function noteSent(tx: Prisma.TransactionClient, q: FullQuotation, userId: number) {
+  if (q.request_id) await addTicketEvent(tx, q.request_id, `Quotation ${numberWithRev(q)} sent`, userId);
+  if (q.lead_id) await markProposal(tx, q.lead_id, "QUOTED", `Quotation ${numberWithRev(q)} sent`, userId);
+}
+
 export async function setStatus(req: Request, res: Response) {
   const id = idOf(req.params.id);
   const parsed = z.object({ status: z.enum(["DRAFT", "SENT", "APPROVED", "LOST"]) }).safeParse(req.body);
@@ -507,8 +513,7 @@ export async function setStatus(req: Request, res: Response) {
     if (!NEXT[q.status].includes(to)) return fail(res, 409, `A ${q.status.toLowerCase()} quotation cannot be marked ${to.toLowerCase()}.`);
     const now = new Date();
     const out = await prisma.$transaction(async (tx) => {
-      if (to === "SENT" && q.request_id) await addTicketEvent(tx, q.request_id, `Quotation ${numberWithRev(q)} sent`, req.user!.id);
-      if (to === "SENT" && q.lead_id) await markProposal(tx, q.lead_id, "QUOTED", `Quotation ${numberWithRev(q)} sent`, req.user!.id);
+      if (to === "SENT") await noteSent(tx, q, req.user!.id);
       return tx.quotation.update({
         where: { id },
         data: { status: to, ...(to === "SENT" ? { sent_at: q.sent_at ?? now } : {}), ...(to === "APPROVED" || to === "LOST" ? { decided_at: now } : {}) },
@@ -565,24 +570,30 @@ export async function markConverted(req: Request, res: Response) {
 
 /* ------------------------------------------------------------------ files */
 
+/** The PDF the client gets, and its file name. */
+export async function quotationFile(q: FullQuotation, viewer: { id: number; role: string }) {
+  const v = view(q, viewer);
+  const data = await makeQuotationPdf({
+    ...v,
+    quote_no: numberWithRev(q),
+    quote_date: q.quote_date,
+    signer: { name: q.creator.name, phone: q.creator.phone ?? "" },
+    text: await getSetting("quotation_text"),
+  });
+  return { name: `${numberWithRev(q)} ${v.client_label}.pdf`, data };
+}
+
 export async function quotationPdf(req: Request, res: Response) {
   const id = idOf(req.params.id);
   if (!id) return fail(res, 400, "Invalid quotation.");
   try {
     const q = await findVisible(req, id);
     if (!q) return fail(res, 404, "Quotation not found.");
-    const v = view(q, user(req));
-    const pdf = await makeQuotationPdf({
-      ...v,
-      quote_no: numberWithRev(q),
-      quote_date: q.quote_date,
-      signer: { name: q.creator.name, phone: q.creator.phone ?? "" },
-      text: await getSetting("quotation_text"),
-    });
+    const pdf = await quotationFile(q, user(req));
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", contentDisposition(`${numberWithRev(q)} ${v.client_label}.pdf`, req.query.inline !== "1"));
+    res.setHeader("Content-Disposition", contentDisposition(pdf.name, req.query.inline !== "1"));
     res.setHeader("Cache-Control", "private, no-store");
-    res.send(pdf);
+    res.send(pdf.data);
   } catch (err) {
     serverError(res, "pdf", err);
   }

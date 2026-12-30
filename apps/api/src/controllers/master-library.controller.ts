@@ -18,7 +18,7 @@ import { refreshDrafts } from "../services/upload-drafts";
 import { purgedYearList } from "../services/fy-archive";
 import { fyOf } from "../utils/fy";
 import { stateOfGstin } from "../utils/states";
-import { sendClientWelcomeEmail } from "../services/email.service";
+import { sendClientWelcomeEmail } from "../services/email/client-mail";
 import {
   MASTER_KINDS,
   properName,
@@ -1519,7 +1519,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     // A new client with an email address gets the welcome email.
     if (!result.existed && result.request.kind === "CLIENT" && (result.entry as { email?: string | null }).email) {
       const c = result.entry as { name: string; code?: string | null; email?: string | null; contact_person?: string | null };
-      sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null).catch((e) => console.error("Welcome email failed:", e));
+      sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null, result.entry.id).catch((e) => console.error("Welcome email failed:", e));
     }
     for (const c of result.customers) {
       if (c.added && c.requested_by) {

@@ -157,7 +157,7 @@ const removedJobs = (fy: Fy): Prisma.WorkJobWhereInput => ({
 const ROOT_TABLES = [
   "Order", "PaymentRequest", "OrderChangeLog", "LumpSumRequest", "UploadDraft", "WorkJob", "RoutePlan", "CustomJobRequest",
   "LeaveRecord", "OvertimeEntry", "DaySheetEntry", "Attendance", "Recce", "Quotation", "Lead", "ClientTicket", "FuelFill",
-  "Notification", "WhatsAppMessage",
+  "Notification", "WhatsAppMessage", "EmailMessage",
 ] as const;
 
 /** Every row the removal starts from. What hangs on them (lines, photos, notes…) follows by itself. */
@@ -220,6 +220,7 @@ export async function readRoots(db: Prisma.TransactionClient, fy: Fy): Promise<R
     FuelFill: await oldFills(db, fy),
     Notification: await ids(db.notification.findMany({ where: { created_at: before }, select: id })),
     WhatsAppMessage: await ids(db.whatsAppMessage.findMany({ where: { created_at: before, status: { not: "QUEUED" } }, select: id })),
+    EmailMessage: await ids(db.emailMessage.findMany({ where: { created_at: before, status: { not: "QUEUED" } }, select: id })),
   };
 }
 

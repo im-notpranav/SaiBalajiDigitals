@@ -46,7 +46,7 @@ TRUNCATE TABLE
   "LumpSumRequest", "CloseRequest", "OrderBlockException",
   "ChangeRequest", "OrderNote", "PaymentFollowUp", "OrderAdjustment", "OrderItemAssignment",
   "OrderChangeLog", "OrderItem", "OrderStore", "Invoice", "Order", "OrderSequence",
-  "MasterNameRequest", "Notification", "WhatsAppMessage", "AuditLog"
+  "MasterNameRequest", "Notification", "WhatsAppMessage", "EmailFile", "EmailMessage", "AuditLog"
 RESTART IDENTITY;
 -- The order series needs its one row back, or Settings and new orders fail. Start this
 -- financial year (April to March, India time) after the 12 reserved numbers.

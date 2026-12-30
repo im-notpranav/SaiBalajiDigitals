@@ -272,6 +272,7 @@ model User {
   paymentFilesUploaded PaymentAttachment[]   @relation("AttachmentUploader")
   paymentFilesRemoved  PaymentAttachment[]   @relation("AttachmentRemover")
   whatsappMessages     WhatsAppMessage[]
+  sentEmails           EmailMessage[]
   settingsChanged      AppSetting[]
   nameRequests         MasterNameRequest[]   @relation("MasterRequester")
   nameRequestsDecided  MasterNameRequest[]   @relation("MasterDecider")
@@ -2428,6 +2429,61 @@ model WhatsAppMessage {
   @@index([status, next_attempt_at])
   @@index([created_at])
   @@index([user_id])
+}
+
+enum EmailStatus {
+  /// Waiting for the sender (or for its next retry).
+  QUEUED
+  /// Taken by the mail server. It may still bounce: that comes back to the sender's mailbox.
+  SENT
+  /// Gave up: refused, or every retry failed.
+  FAILED
+}
+
+/// Outbox and log of every email (2026-12-30). Business code writes the row and goes on; a background
+/// sender delivers it with retries, so a slow mail server never holds up or fails a save.
+model EmailMessage {
+  id              Int         @id @default(autoincrement())
+  /// QUOTATION, INVOICE, WELCOME, or what a staff email is about.
+  kind            String
+  to_email        String
+  cc              String[]    @default([])
+  /// Where a reply goes: the CSM or the accountant who sent it.
+  reply_to        String?
+  from_name       String?
+  subject         String
+  html            String
+  ref_type        String?
+  ref_id          Int?
+  /// Who pressed Send. Told in the app if it cannot be delivered. Empty when the system sent it.
+  sent_by         Int?
+  sender          User?       @relation(fields: [sent_by], references: [id], onDelete: SetNull)
+  status          EmailStatus @default(QUEUED)
+  attempts        Int         @default(0)
+  next_attempt_at DateTime    @default(now())
+  error           String?
+  created_at      DateTime    @default(now())
+  sent_at         DateTime?
+  updated_at      DateTime    @updatedAt
+  files           EmailFile[]
+
+  @@index([status, next_attempt_at])
+  @@index([created_at])
+  @@index([ref_type, ref_id])
+  @@index([sent_by])
+}
+
+/// An attachment as it was when Send was pressed. The bytes go once the email is sent, or 30 days
+/// after it failed; the name stays for the log.
+model EmailFile {
+  id         Int          @id @default(autoincrement())
+  email_id   Int
+  email      EmailMessage @relation(fields: [email_id], references: [id], onDelete: Cascade)
+  name       String
+  size_bytes Int
+  data       Bytes?
+
+  @@index([email_id])
 }
 
 /// Small business settings the Admin can change without a deploy, one row per key.
