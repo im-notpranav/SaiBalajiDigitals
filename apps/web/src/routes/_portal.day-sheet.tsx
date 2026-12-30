@@ -356,7 +356,10 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
                   <th className={TH}>Order No{t.filter("Order No")}</th>
                   <th className={TH}>Client{t.filter("Client")}</th>
                   <th className={TH}>Area{t.filter("Area")}</th>
-                  <th className={TH}>Work details</th>
+                  <th className={TH}>
+                    Work details
+                    {sheet.person.role === "CSM" && <span className="block text-[11px] font-normal normal-case text-muted-foreground">The client can read these</span>}
+                  </th>
                   <th className={TH}>Status{t.filter("Status")}</th>
                   <th className={TH}>Ageing{t.filter("Ageing")}</th>
                   <th className={TH}>Remarks</th>

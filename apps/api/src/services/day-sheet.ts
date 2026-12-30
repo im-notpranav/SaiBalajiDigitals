@@ -76,6 +76,9 @@ const orderInclude = {
   invoices: true,
 } as const;
 
+/** Work details without the "For Ravi, on leave" note a covering CSM's sheet puts before them. It is never part of the order. */
+export const withoutLeaveNote = (text: string | null) => text?.replace(/^(For [^\n]{1,100}?, on leave(\. |\.?$))+/, "").trim() || null;
+
 /** A CSM's own orders, from the day each was created until it is closed, and on a leave's day those of the CSM they cover. */
 async function csmRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
   const covered = await coveredBy(userId, w.day);

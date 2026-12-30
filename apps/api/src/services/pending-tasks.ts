@@ -208,6 +208,15 @@ function csm(user: AuthUser): Kind[] {
           id: `claim${c.id}`, title: c.order.order_no, client: c.order.client_name, detail: c.decision_note, since: c.decided_at, link: `order/${c.order.id}`,
         })),
     },
+    // The client sees the field team's photos only after this check (owner, 2026-12-30). One row an order.
+    fromRows("photos", "Job photos to check", "/employee/orders", async () => {
+      const rows = await prisma.jobPhoto.groupBy({ by: ["order_id"], where: { state: "WAITING", order: { AND: [await csmBillScope(user.id), { client_id: { not: null } }] } }, _count: true, _min: { created_at: true } });
+      const orders = new Map((await prisma.order.findMany({ where: { id: { in: rows.map((r) => r.order_id) } }, ...orderPick })).map((o) => [o.id, o]));
+      return rows.flatMap((r) => {
+        const o = orders.get(r.order_id);
+        return o ? [{ id: `photos${o.id}`, title: o.order_no, client: o.client_name, detail: `${r._count} ${r._count === 1 ? "photo" : "photos"}`, since: r._min.created_at, link: `order/${o.id}` }] : [];
+      });
+    }),
     fromRows("refused", "Rejected requests to correct", "/my-approvals?view=requests", refused(user.id)),
     fromRows("bill_to_ask", "Installed, bill not requested", "/employee/bill-requests?view=ask", async () =>
       (await toBillRows(null, new Date(), await csmBillScope(user.id))).filter((r) => !r.request_id).map((r) => ({

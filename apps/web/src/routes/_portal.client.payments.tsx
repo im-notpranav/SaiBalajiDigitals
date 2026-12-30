@@ -1,13 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { IndianRupee } from "lucide-react";
-import { fetchClientPayments, type ClientBill } from "@/api/clientPortal";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { FileSpreadsheet, FileText, IndianRupee, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { downloadStatement, fetchClientPayments, type ClientBill } from "@/api/clientPortal";
 import { day } from "@/components/client-portal/ClientOrders";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { Button } from "@/components/ui/button";
 import { inr } from "@/lib/format";
+import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/client/payments")({
@@ -25,19 +28,40 @@ const STATE: Record<ClientBill["state"], { label: string; cls: string }> = {
 function ClientPaymentsPage() {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["client-portal", "payments"], queryFn: fetchClientPayments });
   const [all, setAll] = useState(false);
+  const statement = useMutation({
+    mutationFn: downloadStatement,
+    onError: (e) => toast.error("Couldn't download the statement", { description: friendlyError(e) }),
+  });
   if (isLoading) return <LoadingState label="Loading your bills…" />;
   if (!data) return <ErrorState title="Couldn't load your bills" error={error} onRetry={() => refetch()} />;
   const t = data.totals;
+  const late = data.bills.filter((b) => b.overdue_days > 0);
+  const overdue = late.reduce((s, b) => s + b.due, 0);
   const bills = all ? data.bills : data.bills.filter((b) => b.state !== "paid");
   return (
     <>
-      <PageHeader title="Payments" description="Your bills from Sai Balaji Digitals, with what is paid and what is left. Amounts include tax." />
+      <PageHeader
+        title="Payments"
+        description="Your bills from Sai Balaji Digitals, with what is paid and what is left. Amounts include tax."
+        actions={
+          t.pending > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {([["pdf", "Statement PDF", FileText], ["xlsx", "Statement Excel", FileSpreadsheet]] as const).map(([f, label, Icon]) => (
+                <Button key={f} variant={f === "pdf" ? "default" : "outline"} size="sm" disabled={statement.isPending} onClick={() => statement.mutate(f)}>
+                  {statement.isPending && statement.variables === f ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Icon className="mr-1.5 h-4 w-4" aria-hidden />} {label}
+                </Button>
+              ))}
+            </div>
+          )
+        }
+      />
       {data.bills.length === 0 ? (
         <EmptyState icon={IndianRupee} title="No bills yet" description="A bill shows here once it is made." />
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard label="Left to pay" value={inr(t.due)} hint={t.pending ? `On ${t.pending} ${t.pending === 1 ? "bill" : "bills"}` : "Nothing to pay"} accent="orange" />
+            <KpiCard label="Overdue" value={inr(overdue)} hint={late.length ? `On ${late.length} ${late.length === 1 ? "bill" : "bills"}` : "Nothing is late"} accent={late.length ? "warning" : undefined} />
             <KpiCard label="Billed" value={inr(t.amount)} />
             <KpiCard label="Paid" value={inr(t.paid)} accent="info" />
           </div>
@@ -64,6 +88,11 @@ function ClientPaymentsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold">Bill {b.invoice_no}</span>
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATE[b.state].cls}`}>{STATE[b.state].label}</span>
+                      {b.overdue_days > 0 && (
+                        <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-700 dark:text-red-400">
+                          Overdue {b.overdue_days} {b.overdue_days === 1 ? "day" : "days"}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {day(b.billing_date)} · Order{" "}
@@ -71,6 +100,7 @@ function ClientPaymentsPage() {
                         {b.order_no}
                       </Link>
                       {b.po_number ? ` · PO ${b.po_number}` : ""}
+                      {b.due > 0 ? ` · Pay by ${day(b.due_on)}` : ""}
                     </p>
                   </div>
                   <dl className="grid grid-cols-3 gap-x-6 text-right text-sm tabular-nums">

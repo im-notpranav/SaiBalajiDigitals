@@ -362,11 +362,12 @@ const NAV: Record<UserRole, NavItem[]> = {
   // A client's own login (2026-12-16): their orders and, from 2026-12-25, their own bills.
   CLIENT: [
     { to: "/client/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { to: "/client/orders", label: "My Orders", icon: ClipboardList },
-    { to: "/client/in-progress", label: "In Progress", icon: Loader },
+    // Owner, 2026-12-30: requests first, then the orders in two pages.
+    { to: "/client/requests", label: "New Request", icon: Wrench },
+    { to: "/client/pending", label: "Pending Orders", icon: Loader },
+    { to: "/client/completed", label: "Completed Orders", icon: CheckCircle2 },
     { to: "/client/billing", label: "Billing", icon: ReceiptText },
     { to: "/client/payments", label: "Payments", icon: IndianRupee },
-    { to: "/client/requests", label: "Requests", icon: Wrench },
     { to: "/client/complaints", label: "Complaints", icon: MessageSquareWarning },
     { to: "/client/notifications", label: "Notifications", icon: Bell },
     { to: "/profile", label: "Profile", icon: UserCircle },

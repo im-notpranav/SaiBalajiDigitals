@@ -403,6 +403,8 @@ export interface GridJob {
 }
 
 export interface MyJob extends Omit<WorkJob, "order" | "csm" | "stores"> {
+  /** Photos the CSM asked them to take again (2026-12-30). */
+  photo_retakes?: number;
   order: { id: number; order_no: string; client_name: string; notes_count?: number } | null;
   csm: { id: number; name: string; phone: string | null } | null;
   /** With the place and manager from the order's linked Recce, when there is one (2026-12-27). */

@@ -1,4 +1,7 @@
-import { isWarrantyRedo, redoSelect, storeLines } from "../utils/redo";
+import { isWarrantyRedo, redoSelect, STORE_LINE, storeLines } from "../utils/redo";
+import { withoutLeaveNote } from "../services/day-sheet";
+import { OPEN_STATUSES } from "../utils/order-status";
+import { todayIst } from "../utils/report-range";
 import { writeBook } from "../utils/title-book";
 import type { RowProblem } from "../utils/upload-problems";
 import * as xlsx from "xlsx";
@@ -8,7 +11,12 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
-import { clientOf, moneySummary } from "./client-billing.controller";
+import { isFinished, readPhoto } from "../services/client-order";
+import { notifyRole, notifyUser } from "../services/notifications.service";
+import { leadOverseers } from "../utils/leads";
+import { readShot } from "../utils/recce";
+import { clientOf, csmFor, moneySummary } from "./client-billing.controller";
+import { sendJpeg } from "./job-photos.controller";
 
 /**
  * The client dashboard (owner, 2026-12-16). A CLIENT login is linked to one client and sees only
@@ -47,6 +55,13 @@ const ORDER = {
   date: true,
   po_number: true,
   status: true,
+  work_details: true,
+  // Our news and their rating (owner, 2026-12-30). No staff name goes with either.
+  clientUpdates: { orderBy: { id: "desc" as const }, select: { id: true, body: true, created_at: true } },
+  feedback: { select: { rating: true, comment: true, updated_at: true, reply: true, replied_at: true } },
+  // Photos only once the CSM has shown them.
+  jobPhotos: { where: { state: "SHOWN" as const }, orderBy: { id: "asc" as const }, select: { id: true, order_store_id: true, kind: true } },
+  recces: { where: { client_shown_at: { not: null }, purged_at: null }, orderBy: { id: "asc" as const }, select: { id: true, store_name: true, shots: { orderBy: { id: "asc" as const }, select: { id: true, kind: true } } } },
   stores: {
     orderBy: { s_no: "asc" as const },
     select: {
@@ -81,10 +96,16 @@ function view(o: Loaded) {
     order_no: o.order_no,
     date: o.date,
     po_number: o.po_number,
+    // The CSM's own words, as they are (owner, 2026-12-30).
+    work_details: withoutLeaveNote(o.work_details),
     stage: orderStage(o.status, o.stores),
     store_count: o.stores.length,
     stores_installed: o.stores.filter((s) => s.installed_at).length,
     line_count: lines.length,
+    updates: o.clientUpdates,
+    feedback: o.feedback,
+    can_rate: isFinished(o) && !o.feedback?.reply,
+    recce_photos: o.recces.filter((r) => r.shots.length).map((r) => ({ id: r.id, store_name: r.store_name, photos: r.shots.map((s) => ({ id: s.id, kind: s.kind === "AFTER" ? "AFTER" : "BEFORE" })) })),
     total_sft: storeLines(lines).reduce((t, i) => t + Number(i.total_sft), 0),
     stores: o.stores.map((s) => ({
       id: s.id,
@@ -93,6 +114,7 @@ function view(o: Loaded) {
       location: s.location,
       po_number: s.po_number,
       installed_at: s.installed_at,
+      photos: o.jobPhotos.filter((p) => p.order_store_id === s.id).map((p) => ({ id: p.id, kind: p.kind })),
       items: shown(s.items).map((i) => ({
         id: i.id,
         s_no: i.s_no,
@@ -122,7 +144,7 @@ export async function myOrders(req: Request, res: Response) {
     const filter: Prisma.OrderWhereInput = req.query.show === "done" ? {...done} : req.query.show === "open" ? {NOT:done} : {};
     const q = String(req.query.q ?? "").trim().slice(0,150);
     const match = {contains:q,mode:"insensitive" as const};
-    if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{items:{some:{po_number:match}}},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
+    if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{work_details:match},{items:{some:{po_number:match}}},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
     const [rows,total,installed,stores,matched,money] = await Promise.all([
       loadOrders(client.id,filter,(page-1)*25),
       prisma.order.count({where:base}),
@@ -134,6 +156,56 @@ export async function myOrders(req: Request, res: Response) {
     res.json({client:{id:client.id,name:client.name}, orders:rows.map(view),page,pages:Math.max(1, Math.ceil(matched/25)),summary:{orders:total, in_progress:total-installed, installed, stores, ...money}});
   } catch (err) {
     serverError(res, "orders", err);
+  }
+}
+
+/** At most this many rows of "Happening now". */
+const NOW_LIMIT = 100;
+
+/**
+ * GET /api/client-portal/orders/now: the stores being worked on today (owner, 2026-12-30). A store
+ * is here while a line of it is printing, or while a field team is booked on it for today.
+ */
+export async function happeningNow(req: Request, res: Response) {
+  try {
+    const client = await clientOf(req);
+    if (!client) return res.json({ stores: [] });
+    const order: Prisma.OrderWhereInput = { client_id: client.id, merged_into_id: null, status: { in: OPEN_STATUSES } };
+    const today = new Date(`${todayIst()}T00:00:00Z`);
+    const store = { id: true, s_no: true, store_name: true, location: true, order: { select: { id: true, order_no: true } } } as const;
+    const [jobs, printing] = await Promise.all([
+      prisma.workJob.findMany({
+        where: { status: { in: ["ASSIGNED", "STARTED"] }, start_date: { lte: today }, end_date: { gte: today }, order },
+        select: { status: true, order_id: true, stores: { select: { order_store_id: true } } },
+        take: NOW_LIMIT,
+      }),
+      prisma.orderStore.findMany({
+        where: { order, installed_at: null, items: { some: { AND: [STORE_LINE, { started_at: { not: null }, production_completed: false, installed_at: null }] } } },
+        select: store,
+        orderBy: { id: "desc" },
+        take: NOW_LIMIT,
+      }),
+    ]);
+    // A job with no store picked is for the whole order.
+    const named = jobs.flatMap((j) => j.stores.map((s) => s.order_store_id));
+    const whole = jobs.filter((j) => !j.stores.length).map((j) => j.order_id!);
+    const fitting = jobs.length
+      ? await prisma.orderStore.findMany({ where: { order, installed_at: null, OR: [{ id: { in: named } }, { order_id: { in: whole } }] }, select: store, orderBy: { id: "desc" }, take: NOW_LIMIT })
+      : [];
+    const started = (s: { id: number; order: { id: number } }) =>
+      jobs.some((j) => j.status === "STARTED" && (j.stores.length ? j.stores.some((x) => x.order_store_id === s.id) : j.order_id === s.order.id));
+    const row = (s: (typeof printing)[number], work: string) => ({ id: s.id, s_no: s.s_no, store_name: s.store_name, location: s.location, order_id: s.order.id, order_no: s.order.order_no, work });
+    // A store fitted today says so, even while another line of it is printing.
+    const atStore = new Set(fitting.map((s) => s.id));
+    return res.json({
+      stores: [
+        ...fitting.filter(started).map((s) => row(s, "Fitting now")),
+        ...fitting.filter((s) => !started(s)).map((s) => row(s, "Fitting today")),
+        ...printing.filter((s) => !atStore.has(s.id)).map((s) => row(s, "Printing now")),
+      ].slice(0, NOW_LIMIT),
+    });
+  } catch (err) {
+    return serverError(res, "happening now", err);
   }
 }
 
@@ -150,6 +222,68 @@ export async function myOrder(req: Request, res: Response) {
     serverError(res, "order", err);
   }
 }
+
+const ratingBody = z.object({
+  rating: z.number().int().min(1, "Pick 1 to 5 stars.").max(5, "Pick 1 to 5 stars."),
+  comment: z.string().trim().max(1000, "Keep the comment under 1000 characters.").nullish(),
+});
+const LOW_RATING = 2;
+
+/** POST /api/client-portal/orders/:id/feedback: the client rates finished work, and may change it until we reply. */
+export async function rateOrder(req: Request, res: Response) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return fail(res, 400, "Invalid order.");
+  const parsed = ratingBody.safeParse(req.body ?? {});
+  if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Invalid rating.");
+  const { rating } = parsed.data;
+  const comment = parsed.data.comment || null;
+  try {
+    const client = await clientOf(req);
+    const o = client && (await prisma.order.findFirst({ where: { id, client_id: client.id, merged_into_id: null }, select: { id: true, order_no: true, status: true, created_by: true, client_id: true, branch_id: true, stores: { select: { installed_at: true } }, feedback: true } }));
+    if (!client || !o) return fail(res, 404, "Order not found.");
+    if (!isFinished(o)) return fail(res, 409, "You can rate the work once every store is installed.");
+    const same = o.feedback?.rating === rating && o.feedback.comment === comment;
+    if (!same) {
+      const mine = { rating, comment, given_by: req.user!.id, given_name: req.user!.name };
+      // The reply is checked in the same statement, so a rating never changes under an answer.
+      const changed = (await prisma.orderFeedback.updateMany({ where: { order_id: id, replied_at: null }, data: mine })).count;
+      const added = changed ? 0 : (await prisma.orderFeedback.createMany({ data: [{ order_id: id, ...mine }], skipDuplicates: true })).count;
+      if (!changed && !added) return fail(res, 409, "We have replied to your rating, so it can no longer be changed.");
+      const low = rating <= LOW_RATING;
+      const title = `${low ? "Low rating" : "New rating"}: ${rating} of 5 on ${o.order_no}`;
+      const body = `${client.name}${comment ? `: ${comment.length > 160 ? `${comment.slice(0, 157)}…` : comment}` : " left no comment."}`;
+      const tell = [title, body, low ? "warning" : "success", o.id, `order/${o.id}`] as const;
+      const csm = await csmFor(o);
+      const who = new Set([...(csm ? [csm] : []), ...(low ? await leadOverseers() : [])]);
+      await Promise.all([...who].map((u) => notifyUser(u, ...tell).catch(() => undefined)));
+      if (!who.size) await notifyRole("ADMIN", ...tell).catch(() => undefined);
+    }
+    const [saved] = await loadOrders(client.id, { id });
+    return res.json(view(saved!));
+  } catch (err) {
+    return serverError(res, "rating", err);
+  }
+}
+
+/** A photo of their own order that the CSM has shown them; `recce` for one of a Recce on it. */
+export const myOrderPhoto = (recce: boolean) => async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const photo = Number(req.params.photoId);
+  if (![id, photo].every((n) => Number.isInteger(n) && n > 0)) return fail(res, 400, "Invalid photo.");
+  try {
+    const client = await clientOf(req);
+    if (!client) return fail(res, 404, "Photo not found.");
+    const order = { id, client_id: client.id, merged_into_id: null };
+    let data: Buffer | null;
+    if (recce) {
+      const shot = await prisma.recceShot.findFirst({ where: { id: photo, recce: { client_shown_at: { not: null }, purged_at: null, order } } });
+      data = shot && (await readShot(shot));
+    } else data = await readPhoto({ id: photo, state: "SHOWN", order });
+    return data ? sendJpeg(res, data) : fail(res, 404, "Photo not found.");
+  } catch (err) {
+    return serverError(res, "photo", err);
+  }
+};
 
 /* ------------------------------------------------------------------ Admin: the logins */
 

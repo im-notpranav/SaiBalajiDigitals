@@ -1,3 +1,4 @@
+import { missingPhotos, openRetakes } from "../services/client-order";
 import { csmFilter } from "../utils/csm-cover";
 import { currentBranch } from "../utils/branch-scope";
 import { defaultBranchId } from "../utils/branches";
@@ -1218,7 +1219,7 @@ export const myJobs = async (req: Request, res: Response) => {
     const done = req.query.done === "1";
     const since = parseDay(addDays(todayIST(), -14));
     const jobs = await prisma.workJob.findMany({
-      where: { members: { some: { user_id: req.user!.id } }, ...(done ? { status: "COMPLETED" as const } : { status: { not: "CANCELLED" as const }, end_date: { gte: since } }) },
+      where: { members: { some: { user_id: req.user!.id } }, ...(done ? { status: "COMPLETED" as const } : { status: { not: "CANCELLED" as const }, OR: [{ end_date: { gte: since } }, { photos: { some: { state: "RETAKE" as const, checked_at: { gte: since } } } }] }) },
       include: jobInclude,
       ...(done ? { take: 300 } : {}),
       // Route Plan stops (D19) in visit order within the day.
@@ -1229,6 +1230,7 @@ export const myJobs = async (req: Request, res: Response) => {
     const csms = await prisma.user.findMany({ where: { id: { in: csmIds } }, select: { id: true, name: true, phone: true } });
     const csmById = new Map(csms.map((c) => [c.id, c]));
     const contacts = await storeContacts(jobs);
+    const retakes = done ? new Map<number, number>() : await openRetakes(jobs.map((j) => j.id));
     return res.status(200).json({
       today: todayIST(),
       jobs: jobs.map((j) => {
@@ -1236,6 +1238,7 @@ export const myJobs = async (req: Request, res: Response) => {
         const csmId = csmUserOf(j);
         return {
           ...s,
+          photo_retakes: retakes.get(j.id) ?? 0,
           stores: s.stores.map((x) => ({ ...x, ...(contacts.get(x.id) ?? NO_CONTACT) })),
           order: j.order ? { id: j.order.id, order_no: j.order.order_no, client_name: j.order.client_name, notes_count: j.order._count.notes } : null,
           csm: csmId ? (csmById.get(csmId) ?? null) : null,
@@ -1312,6 +1315,11 @@ export const myJobStatus = async (req: Request, res: Response) => {
       if (current.status !== "STARTED") {
         throw new HttpError(400, current.status === "ASSIGNED" ? "Mark the job started first." : `This job is ${current.status.toLowerCase()}, so it cannot be completed.`);
       }
+      // Before and after photos of every store, or a word on why there are none (owner, 2026-12-30).
+      const lacking = current.order_id ? await missingPhotos(tx, { id, order_id: current.order_id }) : [];
+      if (lacking.length && (note ?? "").length < 3) {
+        throw new HttpError(409, `Photos are missing for ${lacking.slice(0, 5).join(", ")}${lacking.length > 5 ? ` and ${lacking.length - 5} more stores` : ""}. Add them, or write in the note why there are none.`);
+      }
       return tx.workJob.update({
         where: { id },
         data: { status, completed_at: now, completed_by: me, completion_note: note || null },
@@ -1322,7 +1330,8 @@ export const myJobStatus = async (req: Request, res: Response) => {
     // The CSM and whoever assigned the job hear about it; the order link is for them.
     const who = job.members.find((m) => m.user_id === me)?.user.name ?? "A team member";
     const title = `Job${onOrder(job)} ${status === "STARTED" ? "started" : "completed"} by ${who}`;
-    const body = `${jobSummary(job)}${status === "COMPLETED" && note ? ` — "${note}"` : ""}`;
+    const toCheck = status === "COMPLETED" ? await prisma.jobPhoto.count({ where: { job_id: job.id, state: "WAITING" } }) : 0;
+    const body = `${jobSummary(job)}${status === "COMPLETED" && note ? ` — "${note}"` : ""}${toCheck ? ` ${toCheck} ${toCheck === 1 ? "photo waits" : "photos wait"} for the CSM's check before the client sees ${toCheck === 1 ? "it" : "them"}.` : ""}`;
     const tell = [...new Set([csmUserOf(job), job.created_by].filter((u): u is number => !!u && u !== me))];
     await Promise.all(tell.map((u) => notifyUser(u, title, body, status === "COMPLETED" ? "success" : "info", job.order?.id ?? null, jobLink(job)).catch(() => {})));
     await queueWhatsAppAfter(

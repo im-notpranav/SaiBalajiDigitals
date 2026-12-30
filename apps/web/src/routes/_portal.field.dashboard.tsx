@@ -46,6 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { JobPhotos, lacking, useJobPhotos } from "@/components/photos/JobPhotos";
 import { JobStatusBadge, LocalityTag } from "@/components/allocation/JobBits";
 import { AttendanceCard } from "@/components/attendance/Attendance";
 import { MyCustomJobs } from "@/components/allocation/CustomJobs";
@@ -111,6 +112,8 @@ function FieldDashboard() {
   // Finished jobs are on the Completed page (owner, 2026-12-25).
   const jobs = (data?.jobs ?? []).filter((j) => j.status !== "COMPLETED");
   const current = jobs.filter((j) => j.start_date <= today && j.end_date >= today);
+  // Finished, but the CSM wants a new photo (owner, 2026-12-30).
+  const again = (data?.jobs ?? []).filter((j) => j.status === "COMPLETED" && !!j.photo_retakes);
   const upcoming = jobs.filter((j) => j.start_date > today);
   const past = jobs.filter((j) => j.end_date < today).reverse();
 
@@ -139,8 +142,8 @@ function FieldDashboard() {
       <DashboardGuide title="How this page works">
         <p>
           <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
-          begin, and <strong>Mark completed</strong> when you finish. The CSM and the Production
-          Manager are told straight away.
+          begin and add a <strong>before</strong> photo of each store. When you finish, add an <strong>after</strong>
+          photo and tap <strong>Mark completed</strong>. The CSM and the Production Manager are told straight away.
         </p>
         <p>
           <strong>Coming up</strong> shows your next jobs. You can start a job from its first day.
@@ -222,7 +225,7 @@ function FieldDashboard() {
         <LoadingState label="Loading your jobs…" />
       ) : isError && !data ? (
         <ErrorState title="Couldn't load your jobs" error={error} onRetry={() => refetch()} />
-      ) : jobs.length === 0 ? (
+      ) : jobs.length === 0 && again.length === 0 ? (
         <EmptyState
           icon={ClipboardList}
           title="No work waiting for you"
@@ -230,6 +233,7 @@ function FieldDashboard() {
         />
       ) : (
         <div className="grid gap-6">
+          {again.length > 0 && <JobGroup title="New photo needed" jobs={again} highlight />}
           <JobGroup title="Today" jobs={current} empty="Nothing for today." highlight />
           {/* A long run of future jobs is cut to the next few so today's work and the
               rest of the page stay within a thumb's reach. */}
@@ -434,6 +438,8 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
         </div>
       )}
 
+      {job.order && (job.status === "STARTED" || job.status === "COMPLETED") && <JobPhotos jobId={job.id} startOpen={!!job.photo_retakes} />}
+
       <JobActions job={job} />
     </article>
   );
@@ -460,6 +466,9 @@ function JobActions({ job }: { job: MyJob }) {
   const [note, setNote] = useState("");
   const [flagNote, setFlagNote] = useState("");
   const today = todayIST();
+  // Without a before and after photo of every store, the note says why.
+  const photos = useJobPhotos(job.id, completing && !!job.order);
+  const missing = job.order ? lacking(photos.data) : [];
 
   const mutation = useMutation({
     mutationFn: (v: { status: "STARTED" | "COMPLETED" | FieldJobFlag; note?: string }) =>
@@ -634,9 +643,15 @@ function JobActions({ job }: { job: MyJob }) {
               The CSM and the Production Manager are told straight away.
             </DialogDescription>
           </DialogHeader>
+          {missing.length > 0 && (
+            <p className="rounded-lg bg-orange-500/10 px-3 py-2 text-sm text-orange-700 dark:text-orange-400">
+              Photos missing: {missing.slice(0, 5).join(", ")}
+              {missing.length > 5 ? ` and ${missing.length - 5} more` : ""}. Add them on the job, or write below why there are none.
+            </p>
+          )}
           <div className="grid gap-2">
             <Label htmlFor={`done-note-${job.id}`}>
-              Note <span className="font-normal text-muted-foreground">(optional)</span>
+              {missing.length ? "Why are there no photos? *" : <>Note <span className="font-normal text-muted-foreground">(optional)</span></>}
             </Label>
             <Textarea
               id={`done-note-${job.id}`}
@@ -652,7 +667,7 @@ function JobActions({ job }: { job: MyJob }) {
               Not yet
             </Button>
             <Button
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || (missing.length > 0 && note.trim().length < 3)}
               onClick={() =>
                 mutation.mutate({ status: "COMPLETED", note: note.trim() || undefined })
               }
