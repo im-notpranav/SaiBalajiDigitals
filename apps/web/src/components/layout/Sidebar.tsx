@@ -88,7 +88,6 @@ import { fetchMyNotifications } from "@/api/notifications";
 import { fetchTicketCounts } from "@/api/clientRequests";
 import { useNavPrefs } from "@/api/nav";
 import { notificationsPath } from "@/lib/use-order-nav";
-import { usePendingCount } from "@/api/pendingTasks";
 import { matchFeatures, type NavMatch } from "./nav-search";
 import { arrange } from "./nav-order";
 import { CustomiseMenuDialog } from "./CustomiseMenu";
@@ -576,7 +575,6 @@ function SidebarBody({
   const { user, logout } = useAuth();
   const { items, all, home, favourites } = useNavItems(role);
   const [customising, setCustomising] = useState(false);
-  const { data: pendingTasks } = usePendingCount(role !== "CLIENT");
   const { data: mine } = useMyApprovals(role);
   // The admin's waiting change requests, shown as a count on their nav item.
   const { data: changeCount } = useQuery({
@@ -632,8 +630,8 @@ function SidebarBody({
         "/admin/allocated-staff": board?.busy.filter((p) => p.role === "PASTER").length,
       }
     : {};
+  // Pending Tasks has no number here on purpose: it is seen on opening the page (owner, 2026-12-30).
   const waitingFor: Record<string, number> = {
-    "/pending-tasks": pendingTasks?.count ?? 0,
     "/my-approvals": mine?.total ?? 0,
     "/employee/client-requests": tickets?.requests ?? 0,
     "/admin/client-requests": tickets?.requests ?? 0,
