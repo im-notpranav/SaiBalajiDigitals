@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -1019,7 +1020,7 @@ function WorksStep({
               <Thumb recceId={recce.id} photo={w.photo} className="h-16 w-16 shrink-0" cover />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-primary">WORK {pad2(w.seq)}</div>
-                <div className="truncate text-sm font-medium">{w.media_name}</div>
+                <div className="truncate text-sm font-medium"><NameText>{w.media_name}</NameText></div>
                 <div className="truncate text-xs text-muted-foreground">
                   {w.width_in} × {w.height_in} in · qty {w.qty} ·{" "}
                   <span className="font-medium text-foreground">{w.sft.toFixed(2)} SFT</span>
@@ -1380,7 +1381,7 @@ function ReviewStep({
           <dt className="text-muted-foreground">Store</dt>
           <dd className="font-medium">{recce.store_name || "–"}</dd>
           <dt className="text-muted-foreground">Area</dt>
-          <dd>{recce.area_name || "–"}</dd>
+          <dd>{recce.area_name ? <NameText>{recce.area_name}</NameText> : "–"}</dd>
           <dt className="text-muted-foreground">Address</dt>
           <dd>{recce.address || "–"}</dd>
           <dt className="text-muted-foreground">Manager</dt>
@@ -1427,7 +1428,7 @@ function ReviewStep({
               <Thumb recceId={recce.id} photo={w.photo} className="h-14 w-14 shrink-0" cover />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">
-                  {pad2(w.seq)} · {w.media_name}
+                  {pad2(w.seq)} · <NameText>{w.media_name}</NameText>
                 </div>
                 <div className="truncate text-xs text-muted-foreground">
                   {w.placement || "No placement noted"}

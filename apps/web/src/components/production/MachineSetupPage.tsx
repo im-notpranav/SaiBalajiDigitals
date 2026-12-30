@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cog, Plus } from "lucide-react";
@@ -192,7 +193,7 @@ export function MachineSetupPage({
             {media.map((m) => (
               <li key={m.id} className="flex items-center justify-between gap-3 p-2.5 text-sm">
                 <span className="min-w-0 truncate" title={m.name}>
-                  {m.name}
+                  <NameText>{m.name}</NameText>
                 </span>
                 <MachineMultiSelect
                   machines={machines}

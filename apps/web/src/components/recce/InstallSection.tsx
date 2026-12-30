@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -296,7 +297,7 @@ function WorkRow({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <div className="font-mono text-xs text-muted-foreground">{no}</div>
-          <div className="font-medium">{w.media_name}</div>
+          <div className="font-medium"><NameText>{w.media_name}</NameText></div>
           <div className="text-xs text-muted-foreground">
             {[w.placement, `${w.width_in} × ${w.height_in} in × ${w.qty}`]
               .filter(Boolean)

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, Loader2 } from "lucide-react";
@@ -110,7 +111,7 @@ export function DuplicatesTab() {
               <ul className="grid gap-1.5">
                 {g.members.map((m) => (
                   <li key={m.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                    <span className="font-medium">{m.name}</span>
+                    <span className="font-medium"><NameText>{m.name}</NameText></span>
                     {m.needs_confirmation && m.is_active && <ReviewBadge />}
                     {!m.is_active && <ArchivedBadge />}
                     <span className="text-xs text-muted-foreground">{memberDetail(g.kind, m)}</span>
@@ -202,7 +203,7 @@ function MergeDialog({
                   {keepId === m.id && <span className="h-2 w-2 rounded-full bg-primary" />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-medium">{m.name}</span>
+                  <span className="block font-medium"><NameText>{m.name}</NameText></span>
                   <span className="block text-xs text-muted-foreground">
                     {memberDetail(shownGroup.kind, m)}
                     {!m.is_active && " · Archived"}

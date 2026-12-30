@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -126,7 +127,7 @@ function StoreLines({ store }: { store: OrderStore }) {
         <div className="min-w-0">
           <h3 className="font-semibold">{storeRef(store)}</h3>
           <p className="text-xs text-muted-foreground">
-            {store.location}
+            <NameText>{store.location}</NameText>
             {store.po_number && <> · PO <span className="as-typed">{store.po_number}</span></>}
           </p>
         </div>
@@ -151,7 +152,7 @@ function StoreLines({ store }: { store: OrderStore }) {
             {lines.map((i, n) => (
               <tr key={i.id ?? n} className="border-b align-top last:border-0">
                 <td className="min-w-36 px-2 py-1.5">
-                  <span className="font-medium">{i.media}</span>
+                  <span className="font-medium"><NameText>{i.media}</NameText></span>
                   {i.po_number && <span className="block text-muted-foreground">PO <span className="as-typed">{i.po_number}</span></span>}
                   {i.remarks && <span className="block text-amber-700 dark:text-amber-400">{remarkLabel(i.remarks)}{i.remarks_confirmed ? "" : ", waiting for approval"}</span>}
                   {i.redo_state && i.redo_state !== "APPROVED" && (

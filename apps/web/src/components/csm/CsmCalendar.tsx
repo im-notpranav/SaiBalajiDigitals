@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -94,7 +95,7 @@ function DayBody({ d, name, canReview, onDone }: { d: CsmDay; name: string; canR
           {d.visits.map((v) => (
             <li key={v.id} className="flex items-start gap-2 rounded-lg border px-3 py-2">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1"><strong>{v.client_name}</strong>, {v.area}<span className="as-typed block text-xs text-muted-foreground">{v.reason}</span></span>
+              <span className="min-w-0 flex-1"><strong><NameText>{v.client_name}</NameText></strong>, {v.area}<span className="as-typed block text-xs text-muted-foreground">{v.reason}</span></span>
               <span className="text-xs font-medium">{v.done ? "Visited" : "Not logged in"}</span>
             </li>
           ))}

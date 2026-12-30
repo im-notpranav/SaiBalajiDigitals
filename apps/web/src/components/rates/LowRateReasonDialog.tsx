@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -34,7 +35,7 @@ export function LowRateReasonDialog() {
           <ul className="max-h-48 divide-y overflow-y-auto rounded-lg border text-sm">
             {ask.lines.map((l) => (
               <li key={`${l.media}-${l.rate}`} className="flex justify-between gap-3 px-3 py-2">
-                <span className="font-medium">{l.media}</span>
+                <span className="font-medium"><NameText>{l.media}</NameText></span>
                 <span className="shrink-0 font-semibold tabular-nums text-orange-600 dark:text-orange-400">{inr(l.rate)}</span>
               </li>
             ))}

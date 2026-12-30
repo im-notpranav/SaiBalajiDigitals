@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -729,7 +730,7 @@ function StopCard({
                     {s.s_no}. {s.store_name}
                   </span>
                   <StoreTag store={s} />
-                  {s.location && <span className="block truncate text-xs text-muted-foreground">{s.location}</span>}
+                  {s.location && <span className="block truncate text-xs text-muted-foreground"><NameText>{s.location}</NameText></span>}
                 </span>
               </label>
             ))}

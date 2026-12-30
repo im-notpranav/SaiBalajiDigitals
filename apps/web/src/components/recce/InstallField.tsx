@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -178,7 +179,7 @@ export function InstallWork({ recce: r }: { recce: Recce }) {
           <div className="min-w-0 flex-1">
             <div className="font-semibold">{r.store_name}</div>
             <div className="text-sm text-muted-foreground">
-              {r.area_name} · {r.client_label}
+              <NameText>{r.area_name}</NameText> · {r.client_label}
             </div>
             {r.address && (
               <div className="break-words text-sm text-muted-foreground">{r.address}</div>
@@ -271,7 +272,7 @@ export function InstallWork({ recce: r }: { recce: Recce }) {
               <div className="font-mono text-xs text-muted-foreground">
                 {measurementNo(r.recce_no, index)} · PPT slide {index + FIRST_WORK_SLIDE}
               </div>
-              <div className="font-semibold">{w.media_name}</div>
+              <div className="font-semibold"><NameText>{w.media_name}</NameText></div>
               <div className="text-sm text-muted-foreground">
                 {[w.placement, `H ${w.height_in} × W ${w.width_in} in × ${w.qty}`]
                   .filter(Boolean)

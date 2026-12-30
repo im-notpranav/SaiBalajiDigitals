@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
 import type { MasterEntry, NameRequest } from "@/api/masterLibrary";
@@ -12,6 +13,7 @@ const FIELDS = [
   ["name", "Name"],
   ["short_name", "Short name"],
   ["address", "Address"],
+  ["state", "State"],
   ["gstin", "GSTIN"],
   ["contact_person", "Contact person"],
   ["contact_number", "Contact number"],
@@ -78,7 +80,7 @@ export function CompareClient({
   return (
     <div className="grid gap-4">
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-semibold">{client.name}</span>
+        <span className="font-semibold"><NameText>{client.name}</NameText></span>
         {client.code && <span className="font-mono text-xs text-muted-foreground">{client.code}</span>}
         {!client.is_active && <ArchivedBadge />}
         {!client.is_active && <span className="text-xs text-muted-foreground">Saving makes it active again.</span>}

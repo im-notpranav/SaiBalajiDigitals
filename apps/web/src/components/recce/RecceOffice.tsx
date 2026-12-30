@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useTableTools } from "@/components/common/TableTools";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -493,7 +494,7 @@ export function RecceOffice() {
                   <TableCell>
                     <div className="font-medium">{r.store_name}</div>
                     <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                      {r.area_name} {r.area_is_new && <NewAreaBadge />}
+                      <NameText>{r.area_name}</NameText> {r.area_is_new && <NewAreaBadge />}
                     </div>
                     <div className="text-xs text-muted-foreground lg:hidden">{r.client_label}</div>
                   </TableCell>
@@ -655,7 +656,7 @@ function RecceDialog({
                 {r.area_is_new && <NewAreaBadge />}
               </DialogTitle>
               <DialogDescription>
-                {r.store_name}, {r.area_name} · {r.client_label} · by {r.creator.name},{" "}
+                {r.store_name}, <NameText>{r.area_name}</NameText> · {r.client_label} · by {r.creator.name},{" "}
                 {recceDate(r.submitted_at)}
               </DialogDescription>
             </DialogHeader>
@@ -718,7 +719,7 @@ function RecceDialog({
                     {String(w.seq).padStart(2, "0")}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{w.media_name}</div>
+                    <div className="truncate font-medium"><NameText>{w.media_name}</NameText></div>
                     <div className="truncate text-xs text-muted-foreground">
                       {w.placement || "No placement noted"}
                     </div>
@@ -746,7 +747,7 @@ function RecceDialog({
                 </Label>
                 {r.area_is_new && (
                   <p className="text-xs text-amber-700 dark:text-amber-400">
-                    The area "{r.area_name}" is new. Linking an order sends it to the Admin for
+                    The area "<NameText>{r.area_name}</NameText>" is new. Linking an order sends it to the Admin for
                     approval in the Master Library first.
                   </p>
                 )}

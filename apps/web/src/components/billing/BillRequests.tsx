@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -576,7 +577,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
               <label key={s.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
                 <Checkbox checked={stores.includes(s.id)} onCheckedChange={() => setStores((c) => (c.includes(s.id) ? c.filter((x) => x !== s.id) : [...c, s.id]))} />
                 <span className="min-w-0 flex-1 truncate">{s.store_name}</span>
-                <span className="text-xs text-muted-foreground">{s.location}</span>
+                <span className="text-xs text-muted-foreground"><NameText>{s.location}</NameText></span>
               </label>
             ))}
           </div>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_MACHINES_PER_LINE } from "./line-machines";
 import { CODE_PATTERN, cleanCode, cleanName } from "./master-names";
+import { STATES, stateOf } from "./states";
 
 /** Request bodies for the Master Library (see controllers/master-library.controller.ts). */
 
@@ -31,10 +32,19 @@ const gstin = z
   )
   .optional();
 
+/** A state, spelt as the list has it. A location may still carry one typed before the list (owner, 2026-12-30). */
+export const anyState = z.preprocess(
+  (v) => (typeof v === "string" ? (stateOf(v) ?? (v.trim().replace(/\s+/g, " ") || null)) : v),
+  z.string().max(60, "Up to 60 letters.").nullable(),
+).optional();
+/** A client's state is always one of the list. */
+const clientState = anyState.refine((v) => v == null || STATES.includes(v), "Pick the state from the list.");
+
 /** A client's contact details, from the client sheet. */
 const clientDetails = {
   short_name: opt(100),
   address: opt(500),
+  state: clientState,
   gstin,
   contact_person: opt(100),
   contact_number: opt(30),
@@ -51,13 +61,14 @@ export function newLocationProblem(d: { locality?: string | null; district?: str
 }
 
 /**
- * What a new client must carry (2026-12-14): full name, short name, address, GSTIN, contact
+ * What a new client must carry (2026-12-14): full name, short name, address, state, GSTIN, contact
  * person, phone and email. A No Bill client has no GSTIN (owner, 2026-12-29). Older clients from the sheet may lack them; this runs on create only.
  * Returns the first problem in words, or null.
  */
 export function newClientProblem(d: {
   short_name?: string | null;
   address?: string | null;
+  state?: string | null;
   gstin?: string | null;
   contact_person?: string | null;
   contact_number?: string | null;
@@ -75,6 +86,7 @@ export function newClientProblem(d: {
   const need: [keyof typeof d, string][] = [
     ["short_name", "short name"],
     ["address", "address"],
+    ["state", "state"],
     ...(d.no_bill ? [] : ([["gstin", "GSTIN"]] as [keyof typeof d, string][])),
     ["contact_person", "contact person's name"],
     ["contact_number", "phone number"],
@@ -83,6 +95,7 @@ export function newClientProblem(d: {
   const missing = need.filter(([k]) => !String(d[k] ?? "").trim()).map(([, label]) => label);
   if (missing.length) return `A new client needs its ${missing.join(", ")}.`;
   const digits = String(d.contact_number).replace(/\D/g, "");
+  if (!stateOf(d.state)) return "Pick the state from the list.";
   if (digits.length < 10 || digits.length > 12) return "The phone number needs 10 digits (or 11–12 with the code).";
   if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(d.email).trim())) return "Give one valid email address.";
   return null;
@@ -172,7 +185,7 @@ export const locationEntrySchema = z.object({
   /** Whose Base City it is (2026-12-29). */
   base_branch_id: z.number().int().positive().nullable().optional(),
   district: district.optional(),
-  state: opt(60),
+  state: anyState,
   is_active: z.boolean().optional(),
 });
 
@@ -207,7 +220,7 @@ export const requestDetailsSchema = z.object({
   hsn_code: hsn.optional(),
   locality: localitySchema.optional(),
   district: district.optional(),
-  state: opt(60),
+  state: anyState,
 });
 
 export const approveRequestSchema = z.object({
@@ -216,15 +229,15 @@ export const approveRequestSchema = z.object({
    * ones named in `take` replace what it has (2026-12-28).
    */
   same_as_id: z.number().int().positive().optional(),
-  take: z.array(z.enum(["name", "short_name", "address", "gstin", "contact_person", "contact_number", "email", "csm_name"])).max(8).optional(),
+  take: z.array(z.enum(["name", "short_name", "address", "state", "gstin", "contact_person", "contact_number", "email", "csm_name"])).max(9).optional(),
   /** The spelling to add, when the admin corrects the one asked for. */
   name: name(200).optional(),
   code: code.optional(),
   locality: localitySchema.optional(),
   base_branch_id: z.number().int().positive().nullable().optional(),
   district: district.optional(),
-  state: opt(60),
   ...clientDetails,
+  state: anyState,
   is_cash: z.boolean().optional(),
   no_bill: z.boolean().optional(),
   machine_ids: machineIds.optional(),

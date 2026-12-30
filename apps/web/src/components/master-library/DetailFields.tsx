@@ -14,6 +14,8 @@ import { isNamedCsm } from "@/lib/client-owner";
 import { LocationCombobox } from "@/components/orders/AutocompleteComboboxes";
 import { useOpenBranches } from "@/api/branches";
 import type { BranchCsm, MasterKind } from "@/api/masterLibrary";
+import { stateOf, stateOfGstin } from "@/lib/states";
+import { StateSelect } from "./StateSelect";
 
 /**
  * The details beside a name, as the company sheets carry them: a client's short name and
@@ -67,6 +69,7 @@ export interface Details {
   payment_no_limit: boolean;
   /** Line items, admin only: charged by the piece, not by the square foot. */
   per_piece: boolean;
+  /** Clients and locations. */
   state: string;
 }
 
@@ -104,7 +107,8 @@ export function detailsOf(src: Record<string, unknown> | null | undefined): Deta
     rate_varies: src?.rate_varies === true,
     payment_no_limit: src?.payment_no_limit === true,
     per_piece: src?.per_piece === true,
-    state: s("state"),
+    // An older client has no state yet: its GSTIN gives it.
+    state: stateOf(s("state")) ?? (s("state") || (stateOfGstin(s("gstin")) ?? "")),
   };
 }
 
@@ -122,9 +126,9 @@ export function detailsBody(
   if (kind === "CLIENT" && owners)
     // A picked CSM: the server writes its name to csm_name. Otherwise the sheet's name stays
     // as it is, unless the admin chose "Any CSM", which cleared it.
-    return { short_name: v(d.short_name), address: v(d.address), ...gst, is_house: d.is_house, is_cash: d.is_cash, no_bill: d.no_bill, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), branch_csms: Object.entries(d.branch_csms).map(([b, o]) => ({ branch_id: Number(b), csm_user_id: id(o.csm), backup_csm_user_id: o.csm ? id(o.backup) : null, backup_finance: o.finance, backup_conversion: o.conversion })), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
+    return { short_name: v(d.short_name), address: v(d.address), state: v(d.state), ...gst, is_house: d.is_house, is_cash: d.is_cash, no_bill: d.no_bill, line_po: d.line_po, backup_finance: d.backup_finance, backup_conversion: d.backup_conversion, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), branch_csms: Object.entries(d.branch_csms).map(([b, o]) => ({ branch_id: Number(b), csm_user_id: id(o.csm), backup_csm_user_id: o.csm ? id(o.backup) : null, backup_finance: o.finance, backup_conversion: o.conversion })), csm_user_id: id(d.csm_user_id), backup_csm_user_id: id(d.csm_user_id) ? id(d.backup_csm_user_id) : null, ...(d.csm_user_id ? {} : { csm_name: v(d.csm_name) }), ...(creditDaysBad(d) || d.credit_days.trim() === "" ? {} : { credit_days: Number(d.credit_days) }) };
   if (kind === "CLIENT")
-    return { is_cash: d.is_cash, no_bill: d.no_bill, short_name: v(d.short_name), address: v(d.address), ...gst, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
+    return { is_cash: d.is_cash, no_bill: d.no_bill, short_name: v(d.short_name), address: v(d.address), state: v(d.state), ...gst, contact_person: v(d.contact_person), contact_number: v(d.contact_number), email: v(d.email), csm_name: v(d.csm_name) };
   if (kind === "MEDIA") return { [machineKey]: d.machine_ids, hsn_code: v(d.hsn_code), ...(owners ? mediaRates(d) : {}) };
   return { state: v(d.state) };
 }
@@ -169,6 +173,7 @@ export function clientMissing(d: Details): string[] {
   const need: [keyof Details, string][] = d.is_cash ? [["address", "area"], ["contact_number", "phone"]] : [
     ["short_name", "short name"],
     ["address", "address"],
+    ["state", "state"],
     ...(d.no_bill ? [] : ([["gstin", "GSTIN"]] as [keyof Details, string][])),
     ["contact_person", "contact person"],
     ["contact_number", "phone"],
@@ -272,7 +277,7 @@ export function DetailFields({
     </div>
   );
   const csmField = (
-    <div className="grid gap-2">
+    <div className="grid content-start gap-2">
       <Label>CSM{inMain} {opt}</Label>
       <Select
         value={value.csm_user_id || "OPEN"}
@@ -365,7 +370,12 @@ export function DetailFields({
           <Input
             id={`${idPrefix}-gstin`}
             value={value.gstin}
-            onChange={(e) => set("gstin", e.target.value.toUpperCase())}
+            onChange={(e) => {
+              const gstin = e.target.value.toUpperCase();
+              // The GSTIN picks its state, unless another was picked by hand.
+              const own = value.state !== "" && value.state !== stateOfGstin(value.gstin);
+              onChange({ ...value, gstin, ...(own ? {} : { state: stateOfGstin(gstin) ?? "" }) });
+            }}
             maxLength={20}
             placeholder="e.g. 36ABCDE1234F1Z5"
             className="font-mono uppercase"
@@ -376,6 +386,13 @@ export function DetailFields({
           <Label htmlFor={`${idPrefix}-address`}>{value.is_cash ? "Area" : "Address"} {mark}</Label>
           <Textarea id={`${idPrefix}-address`} rows={2} value={value.address} onChange={(e) => set("address", e.target.value)} maxLength={500} placeholder="Billing address, with city and PIN" />
         </div>
+        {!value.is_cash && (
+          <div className="grid content-start gap-2">
+            <Label htmlFor={`${idPrefix}-client-state`}>State {mark}</Label>
+            <StateSelect id={`${idPrefix}-client-state`} value={value.state} onChange={(s) => set("state", s)} />
+            {!value.no_bill && value.state !== "" && value.state === stateOfGstin(value.gstin) && <p className="text-xs text-muted-foreground">Picked from the GSTIN. You can change it.</p>}
+          </div>
+        )}
         {owners ? (
           csmField
         ) : (
@@ -530,7 +547,7 @@ export function DetailFields({
   return (
     <div className="grid gap-2">
       <Label htmlFor={`${idPrefix}-state`}>State {mark}</Label>
-      <Input id={`${idPrefix}-state`} value={value.state} onChange={(e) => set("state", e.target.value)} maxLength={60} placeholder="e.g. Telangana" />
+      <StateSelect id={`${idPrefix}-state`} value={value.state} onChange={(s) => set("state", s)} />
     </div>
   );
 }

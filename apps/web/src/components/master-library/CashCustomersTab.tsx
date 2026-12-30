@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -77,7 +78,7 @@ export function CashCustomersTab() {
                 return (
                   <TableRow key={c.key}>
                     <TableCell className="py-2.5">
-                      <span className="font-medium">{c.name}</span> {!c.is_active && <ArchivedBadge />}
+                      <span className="font-medium"><NameText>{c.name}</NameText></span> {!c.is_active && <ArchivedBadge />}
                       <div className="text-xs text-muted-foreground sm:hidden">{c.area}</div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums">{c.phone ? <a href={`tel:${c.phone}`} className="text-primary hover:underline">{c.phone}</a> : none}</TableCell>
