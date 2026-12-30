@@ -24,6 +24,7 @@ export interface MailFile {
 }
 export interface Mail {
   to: string;
+  cc?: string[];
   subject: string;
   html: string;
   files?: MailFile[];
@@ -95,6 +96,7 @@ async function viaBrevo(m: Mail) {
       body: JSON.stringify({
         sender: { name: EMAIL_FROM_NAME, email: EMAIL_FROM_ADDRESS },
         to: [{ email: m.to }],
+        ...(m.cc?.length ? { cc: m.cc.map((email) => ({ email })) } : {}),
         subject: m.subject,
         htmlContent: m.html,
         ...(m.files?.length ? { attachment: m.files.map((f) => ({ name: f.name, content: f.data.toString("base64") })) } : {}),
@@ -114,6 +116,7 @@ export async function sendEmail(m: Mail): Promise<void> {
       await smtp().sendMail({
         from: { name: EMAIL_FROM_NAME, address: EMAIL_FROM_ADDRESS },
         to: m.to,
+        cc: m.cc,
         subject: m.subject,
         html: m.html,
         attachments: m.files?.map((f) => ({ filename: f.name, content: f.data })),

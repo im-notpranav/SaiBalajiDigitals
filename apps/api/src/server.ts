@@ -8,6 +8,8 @@ import { startPaymentReminders } from "./services/payment-reminders";
 import { startBankReminders } from "./services/bank-reminders";
 import { startLeadAlerts } from "./services/lead-alerts";
 import { startClientTicketAlerts } from "./services/client-ticket-alerts";
+import { startClientStageAlerts } from "./services/client-stage-alerts";
+import { startClientStatements } from "./services/client-statement";
 import { startDaySheetReminders } from "./services/day-sheet";
 import { startAttendanceTimer } from "./services/attendance";
 import { startTrackingCleanup } from "./services/tracking";
@@ -31,6 +33,8 @@ app.listen(PORT, async () => {
   startBankReminders();
   startLeadAlerts();
   startClientTicketAlerts();
+  startClientStatements();
+  startClientStageAlerts();
   startDaySheetReminders();
   startAutoInstall();
   startAttendanceTimer();

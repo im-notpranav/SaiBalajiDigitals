@@ -54,10 +54,10 @@ export interface QuoteDoc {
 
 /* ------------------------------------------------------------------ page */
 
-const PW = 595.28;
-const PH = 841.89;
-const M = 30;
-const CWID = PW - 2 * M;
+export const PW = 595.28;
+export const PH = 841.89;
+export const M = 30;
+export const CWID = PW - 2 * M;
 const BLUE = "#1C75BC";
 const BLUE_DARK = "#17599A";
 const NAME_BLUE = "#0093D0";
@@ -65,20 +65,20 @@ const TAGLINE = "#FAA633";
 const LINE_BLUE = "#0093D0";
 const LINE_ORANGE = "#F7AE0A";
 const ORANGE = "#E8890C";
-const INK = "#1C2436";
-const MUTED = "#5B6475";
+export const INK = "#1C2436";
+export const MUTED = "#5B6475";
 const GRID = "#1C2436";
 const RULE = "#8C96A6";
-const SHADE = "#E3EAF4";
-const ZEBRA = "#F3F6FA";
+export const SHADE = "#E3EAF4";
+export const ZEBRA = "#F3F6FA";
 /** Where page content starts, under the letterhead and its brand lines. */
-const BODY_TOP = 102;
+export const BODY_TOP = 102;
 /** Where page content stops, just above the brand lines at the bottom. */
 const PAGE_END = PH - 30;
 /** Where the footer starts, on the last page only. */
-const FOOT_TOP = PH - 90;
+export const FOOT_TOP = PH - 90;
 /** With more than one page the footer sits this much higher, so the page number fits under it. */
-const FOOT_UP = 11;
+export const FOOT_UP = 11;
 /** Lines inside a sector of the table, and the outline around it. */
 const THIN = 0.5;
 const HEAVY = 1.6;
@@ -157,7 +157,7 @@ function centredLine(doc: Doc, parts: { s: string; bold?: boolean; color?: strin
 }
 
 /** Letterhead, background and brand lines: the same on every page. */
-function frame(doc: Doc, t: QuotationText) {
+export function frame(doc: Doc, t: QuotationText) {
   // Background: the big faint logo and the corner triangles.
   doc.save().opacity(0.06).image(asset("logo_badge.png"), WATERMARK_X, WATERMARK_Y, { width: WATERMARK_W }).restore();
   doc.save().fillOpacity(0.1);
@@ -176,7 +176,7 @@ function frame(doc: Doc, t: QuotationText) {
 }
 
 /** The office footer, on the last page only: website, states, a rule, the offices and the care line. */
-function footer(doc: Doc, t: QuotationText, up: number) {
+export function footer(doc: Doc, t: QuotationText, up: number) {
   const site = t.website.trim();
   centredLine(
     doc,
@@ -211,7 +211,7 @@ function footer(doc: Doc, t: QuotationText, up: number) {
 
 /* ------------------------------------------------------------------ tables */
 
-interface Col {
+export interface Col {
   w: number;
   align: "left" | "center" | "right";
   /** Numbers stay on one line and shrink to fit instead of wrapping. */
@@ -221,7 +221,7 @@ interface Col {
 const PAD = 4;
 
 /** Height of a row whose text cells wrap inside their columns. */
-function rowHeight(doc: Doc, cells: string[], cols: Col[], size: number, font: "R" | "B" = "R") {
+export function rowHeight(doc: Doc, cells: string[], cols: Col[], size: number, font: "R" | "B" = "R") {
   doc.font(font).fontSize(size);
   let h = doc.currentLineHeight();
   cells.forEach((c, i) => {
@@ -230,7 +230,7 @@ function rowHeight(doc: Doc, cells: string[], cols: Col[], size: number, font: "
   return h + 2 * PAD + 1;
 }
 
-function drawRow(doc: Doc, y: number, cells: string[], cols: Col[], h: number, opts: { size: number; font?: "R" | "B"; color?: string; fill?: string }) {
+export function drawRow(doc: Doc, y: number, cells: string[], cols: Col[], h: number, opts: { size: number; font?: "R" | "B"; color?: string; fill?: string }) {
   let cx = M;
   const font = opts.font ?? "R";
   if (opts.fill) doc.save().rect(M, y, cols.reduce((a, c) => a + c.w, 0), h).fill(opts.fill).restore();

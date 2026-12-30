@@ -1,12 +1,15 @@
 import { Size } from "@/components/common/Size";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ClipboardList, Search } from "lucide-react";
+import { ChevronDown, ClipboardList, MapPin, Search } from "lucide-react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { fetchClientOrder, fetchClientOrders, type ClientOrder } from "@/api/clientPortal";
+import { fetchClientOrder, fetchClientOrders, type ClientOrder, type ClientPhoto } from "@/api/clientPortal";
+import { clientPhotoUrl } from "@/api/orderClient";
+import { KIND_LABEL, KINDS, Thumb } from "@/components/photos/PhotoBits";
+import { OrderRating, Stars } from "./Rating";
 
 const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const day = (d: string) =>
@@ -22,8 +25,8 @@ export const NoClient = () => (
   />
 );
 
-/** The client's orders, searched and paged. `only` keeps to the open ones; `open` shows one order first. */
-export function ClientOrdersList({ only, open }: { only?: "open"; open?: number }) {
+/** The client's orders, searched and paged. `only` keeps to the pending or the completed ones; `open` shows one order first. */
+export function ClientOrdersList({ only, open }: { only?: "open" | "done"; open?: number }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<"all" | "open" | "done">("all");
   const [page, setPage] = useState(1);
@@ -54,7 +57,7 @@ export function ClientOrdersList({ only, open }: { only?: "open"; open?: number 
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
           <Input
             className="pl-8"
-            placeholder="Order no., PO or store"
+            placeholder="Order no., PO, store or work"
             aria-label="Search your orders"
             value={q}
             onChange={(e) => {
@@ -76,7 +79,7 @@ export function ClientOrdersList({ only, open }: { only?: "open"; open?: number 
                 }}
                 className={cn("flex-1 rounded px-3 py-1", show === k ? "bg-primary text-primary-foreground" : "hover:bg-muted")}
               >
-                {k === "all" ? "All" : k === "open" ? "In progress" : "Installed"}
+                {k === "all" ? "All" : k === "open" ? "Pending" : "Completed"}
               </button>
             ))}
           </div>
@@ -86,7 +89,7 @@ export function ClientOrdersList({ only, open }: { only?: "open"; open?: number 
         <EmptyState
           icon={ClipboardList}
           title="No orders here"
-          description={q ? "Nothing matches the search." : only ? "Nothing is in progress right now." : "Your orders show here once placed."}
+          description={q ? "Nothing matches the search." : only === "open" ? "No order is pending right now." : only ? "An order shows here once every store is installed." : "Your orders show here once placed."}
         />
       ) : (
         <div className="space-y-2">
@@ -110,8 +113,44 @@ export function ClientOrdersList({ only, open }: { only?: "open"; open?: number 
   );
 }
 
+/** How many lines are at each stage, the furthest behind first: "2 Received · 1 Printing". */
+const STAGES = ["Received", "Printing", "Printed, to be fitted", "Installed"];
+const stageLine = (o: ClientOrder) => {
+  const lines = o.stores.flatMap((s) => s.items);
+  return STAGES.map((stage) => ({ stage, n: lines.filter((i) => i.stage === stage).length }))
+    .filter((x) => x.n)
+    .map((x) => `${x.n} ${x.stage}`)
+    .join(" · ");
+};
+
+/** Before beside after, so the change is seen at a glance. */
+function BeforeAfter({ order, photos, name, recce }: { order: number; photos: ClientPhoto[]; name: string; recce?: boolean }) {
+  if (!photos.length) return null;
+  return (
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {KINDS.map((kind) => {
+        const list = photos.filter((p) => p.kind === kind);
+        return list.length ? (
+          <div key={kind}>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">{KIND_LABEL[kind]}</p>
+            <ul className="flex flex-wrap gap-2">
+              {list.map((p) => (
+                <Thumb key={p.id} src={clientPhotoUrl(order, p.id, recce)} alt={`${KIND_LABEL[kind]}, ${name}`} />
+              ))}
+            </ul>
+          </div>
+        ) : null;
+      })}
+    </div>
+  );
+}
+
 export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder; startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
+  const first = o.stores[0];
+  const stages = done(o.stage) ? "" : stageLine(o);
+  const news = o.updates[0];
+  const photos = [...o.stores, ...o.recce_photos].reduce((n, s) => n + s.photos.length, 0);
   return (
     <div className="surface-panel overflow-hidden">
       <button
@@ -134,6 +173,28 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
               {o.stage}
             </span>
           </div>
+          {first && (
+            <p className="mt-1 flex items-start gap-1 text-sm font-medium">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-orange" aria-hidden />
+              <span className="min-w-0 break-words">
+                {first.store_name}, {first.location}
+                {o.stores.length > 1 && <span className="font-normal text-muted-foreground"> +{o.stores.length - 1} more</span>}
+              </span>
+            </p>
+          )}
+          {o.work_details && (
+            <p className={cn("mt-1 whitespace-pre-line break-words text-sm", !open && "line-clamp-2")}>
+              <span className="text-muted-foreground">Work: </span>
+              {o.work_details}
+            </p>
+          )}
+          {news && !open && (
+            <p className="mt-1 line-clamp-2 break-words text-sm">
+              <span className="font-medium text-primary">Update: </span>
+              <span className="as-typed">{news.body}</span>
+            </p>
+          )}
+          {stages && <p className="mt-1 text-xs font-medium text-info">{stages}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground">
             {[
               day(o.date),
@@ -141,15 +202,36 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
               plural(o.store_count, "store"),
               plural(o.line_count, "line"),
               `${num(o.total_sft)} sft`,
+              photos ? plural(photos, "photo") : "",
             ]
               .filter(Boolean)
               .join(" · ")}
           </p>
+          {!open && o.feedback && (
+            <span className="mt-1 block">
+              <Stars value={o.feedback.rating} />
+            </span>
+          )}
+          {!open && !o.feedback && o.can_rate && <p className="mt-1 text-xs font-medium text-orange-600">Rate this work</p>}
         </div>
         <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 transition", open && "rotate-180")} />
       </button>
       {open && (
         <div className="space-y-3 border-t bg-muted/20 p-3">
+          <OrderRating key={`${o.feedback?.updated_at}${o.feedback?.replied_at}`} order={o} />
+          {o.updates.length > 0 && (
+            <div>
+              <p className="text-sm font-medium">Updates from us</p>
+              <ul className="mt-1 grid gap-2 border-l-2 border-primary/40 pl-3 text-sm">
+                {o.updates.map((u) => (
+                  <li key={u.id}>
+                    <p className="as-typed whitespace-pre-line break-words">{u.body}</p>
+                    <p className="text-xs text-muted-foreground">{day(u.created_at)}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {o.stores.map((st) => (
             <div key={st.id}>
               <p className="text-sm font-medium">
@@ -175,6 +257,13 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
                   </li>
                 ))}
               </ul>
+              <BeforeAfter order={o.id} photos={st.photos} name={st.store_name} />
+            </div>
+          ))}
+          {o.recce_photos.map((r) => (
+            <div key={`r${r.id}`}>
+              <p className="text-sm font-medium">Site visit photos · {r.store_name}</p>
+              <BeforeAfter order={o.id} photos={r.photos} name={r.store_name} recce />
             </div>
           ))}
         </div>

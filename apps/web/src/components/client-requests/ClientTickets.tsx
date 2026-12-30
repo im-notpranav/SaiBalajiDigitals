@@ -24,6 +24,7 @@ import {
   type MyTicket,
   type TicketFilters,
   type TicketKind,
+  type TicketRow,
   type TicketType,
 } from "@/api/clientRequests";
 import { useAddLink } from "@/hooks/useLinkParam";
@@ -55,6 +56,48 @@ const KINDS: { value: TicketKind; label: string }[] = [
   { value: "NEW_SIGNAGE", label: "New signage" },
   { value: "BRANDING", label: "Branding" },
 ];
+
+/** One request or complaint in a list; it opens its page. */
+function TicketCard({ type, t }: { type: TicketType; t: TicketRow }) {
+  return (
+    <Link to={itemOf(type)} params={{ id: String(t.id) }} className="surface-panel flex items-center gap-3 p-4 hover:bg-muted/40">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-primary">{t.ticket_no}</span>
+          <TicketBadge status={t.status} />
+        </div>
+        <p className="text-sm font-medium">
+          {t.complaint_label ?? t.kind_label}
+          {t.store_name && ` · ${t.store_name}`}
+          {t.order_no && ` · Order ${t.order_no}`}
+        </p>
+        <p className="truncate text-sm text-muted-foreground">{t.description}</p>
+        <p className="text-xs text-muted-foreground">{when(t.created_at)}</p>
+      </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+    </Link>
+  );
+}
+
+/** The client's open requests on their dashboard. The page behind it has the search and the closed ones. */
+export const openRequests = {
+  queryKey: ["my-tickets", "dashboard"],
+  queryFn: () => fetchMyTickets({ type: "request", state: "open", q: "", page: 1 }),
+  refetchInterval: 60_000,
+};
+export function OpenRequests() {
+  const list = useQuery(openRequests);
+  if (list.isLoading) return <LoadingState label="Loading…" />;
+  if (!list.data) return <ErrorState error={list.error} onRetry={() => list.refetch()} />;
+  if (!list.data.tickets.length) return <EmptyState title="No open requests" description="Press New request to ask for a repair, new signage or branding." />;
+  return (
+    <div className="space-y-2">
+      {list.data.tickets.slice(0, 5).map((t) => (
+        <TicketCard key={t.id} type="request" t={t} />
+      ))}
+    </div>
+  );
+}
 
 export function ClientTicketsPage({ type }: { type: TicketType }) {
   const text = TEXT[type];
@@ -102,22 +145,7 @@ export function ClientTicketsPage({ type }: { type: TicketType }) {
       ) : (
         <div className="space-y-2">
           {list.data.tickets.map((t) => (
-            <Link key={t.id} to={itemOf(type)} params={{ id: String(t.id) }} className="surface-panel flex items-center gap-3 p-4 hover:bg-muted/40">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-primary">{t.ticket_no}</span>
-                  <TicketBadge status={t.status} />
-                </div>
-                <p className="text-sm font-medium">
-                  {t.complaint_label ?? t.kind_label}
-                  {t.store_name && ` · ${t.store_name}`}
-                  {t.order_no && ` · Order ${t.order_no}`}
-                </p>
-                <p className="truncate text-sm text-muted-foreground">{t.description}</p>
-                <p className="text-xs text-muted-foreground">{when(t.created_at)}</p>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-            </Link>
+            <TicketCard key={t.id} type={type} t={t} />
           ))}
           <Pager page={f.page} pages={list.data.pages} onPage={(page) => setF((p) => ({ ...p, page }))} />
         </div>

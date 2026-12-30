@@ -48,6 +48,9 @@ import { correctOrderPayment, getOrderPayments, moveOrderPayment, recordOrderPay
 import { orderTemplate, previewBulkOrders, createBulkOrders } from "../controllers/import.controller";
 import { setDesignPath } from "../controllers/design.controller";
 import { getOrderNotes, addOrderNote } from "../controllers/order-notes.controller";
+import { addOrderPhoto, addOrderUpdate, orderClientSide, orderPhoto, removeOrderPhoto, removeOrderUpdate, replyToFeedback, retakeOrderPhoto, showOrderPhotos, showReccePhotos } from "../controllers/order-client.controller";
+import { rawUpload } from "../middlewares/raw-upload";
+import { PHOTO_LIMIT } from "../services/client-order";
 import { combineOptions, createChangeRequest, listOrderChangeRequests } from "../controllers/change-requests.controller";
 import { authenticate, authorize, requireSuperAdmin , denyReadOnlyMutations } from "../middlewares/auth.middleware";
 import { OMS_ROLES } from "../utils/roles";
@@ -94,6 +97,18 @@ router.put("/:orderId/items/:itemId/install", authorize("CSM", "OPERATION_MANAGE
 router.patch("/:orderId/items/machine", authorize("PRODUCTION_MANAGER", "OPERATION_MANAGER", "ADMIN"), setItemsMachine);
 router.post("/production/complete", authorize("PRODUCTION_MANAGER", "OPERATION_MANAGER", "ADMIN"), completeProduction);
 router.use(denyReadOnlyMutations);
+
+// The client's side of an order (owner, 2026-12-30): news, their rating, and photos to check.
+router.get("/:id(\\d+)/client", authorize("CSM", "ADMIN", "OPERATION_MANAGER"), orderClientSide);
+router.get("/:id(\\d+)/client/photos/:photoId", authorize("CSM", "ADMIN", "OPERATION_MANAGER"), orderPhoto);
+router.post("/:id(\\d+)/client/updates", authorize("CSM", "ADMIN"), addOrderUpdate);
+router.delete("/:id(\\d+)/client/updates/:updateId", authorize("CSM", "ADMIN"), removeOrderUpdate);
+router.put("/:id(\\d+)/client/reply", authorize("CSM", "ADMIN"), replyToFeedback);
+router.post("/:id(\\d+)/client/photos", authorize("CSM", "ADMIN"), rawUpload(PHOTO_LIMIT, "5 MB"), addOrderPhoto);
+router.put("/:id(\\d+)/client/photos", authorize("CSM", "ADMIN"), showOrderPhotos);
+router.post("/:id(\\d+)/client/photos/:photoId/retake", authorize("CSM", "ADMIN"), retakeOrderPhoto);
+router.delete("/:id(\\d+)/client/photos/:photoId", authorize("CSM", "ADMIN"), removeOrderPhoto);
+router.put("/:id(\\d+)/client/recces/:recceId", authorize("CSM", "ADMIN"), showReccePhotos);
 
 router.get("/export", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), exportOrders);
 router.get("/export/recipients", authorize("CSM", "ADMIN", "OPERATION_MANAGER", "ACCOUNTS"), getRecentRecipients);

@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { OrderClientPanel } from "@/components/orders/OrderClientPanel";
 import { OrderDetail } from "@/components/orders/OrderDetail";
 import { fetchOrder, markStoresInstalled, getFollowUps, createFollowUp } from "@/api/orders";
 import { Button } from "@/components/ui/button";
@@ -233,7 +234,7 @@ function OrderDetailEmployee() {
           </Button>
         </div>
       )}
-      <OrderDetail order={order} userRole={user?.role} currentUserId={user?.id} actions={<>{actions}{followUpSection}</>} />
+      <OrderDetail order={order} userRole={user?.role} currentUserId={user?.id} related={<OrderClientPanel key={order.id} orderId={order.id} />} actions={<>{actions}{followUpSection}</>} />
     </>
   );
 }

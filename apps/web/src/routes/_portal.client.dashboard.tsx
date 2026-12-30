@@ -1,11 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ClipboardList, IndianRupee, Loader, MessageSquareWarning, ReceiptText, Wrench } from "lucide-react";
+import { CheckCircle2, ClipboardList, IndianRupee, Loader, MessageSquareWarning, ReceiptText, Wrench } from "lucide-react";
 import { NoClient, OrderCard, plural } from "@/components/client-portal/ClientOrders";
+import { HappeningNow } from "@/components/client-portal/HappeningNow";
+import { OpenRequests, openRequests } from "@/components/client-requests/ClientTickets";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { fetchClientOrders } from "@/api/clientPortal";
 import { inr } from "@/lib/format";
 
@@ -14,13 +18,18 @@ export const Route = createFileRoute("/_portal/client/dashboard")({
   component: ClientDashboard,
 });
 
-/** The client's counts (owner, 2026-12-25), each opening its own page, and their latest orders. */
+/**
+ * The client's counts (owner, 2026-12-25), each opening its own page; the stores being worked on
+ * today; and New Work: their pending orders and their open requests in two tabs (2026-12-30).
+ */
 function ClientDashboard() {
+  const [tab, setTab] = useState<"orders" | "requests">("orders");
   const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["client-portal", "orders", 1, "", "all"],
-    queryFn: () => fetchClientOrders(1, "", "all"),
+    queryKey: ["client-portal", "orders", 1, "", "open"],
+    queryFn: () => fetchClientOrders(1, "", "open"),
     refetchInterval: 120_000,
   });
+  const requests = useQuery({ ...openRequests, enabled: !!data?.client });
   if (isLoading) return <LoadingState label="Loading your orders…" />;
   if (!data) return <ErrorState title="Couldn't load your orders" error={error} onRetry={() => refetch()} />;
   const s = data.summary;
@@ -52,24 +61,43 @@ function ClientDashboard() {
       ) : (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <KpiCard label="Orders" value={s.orders} hint={`${plural(s.stores, "store")} in all`} icon={ClipboardList} to="/client/orders" />
-            <KpiCard label="In progress" value={s.in_progress} hint="Not fully installed yet" icon={Loader} accent="info" to="/client/in-progress" />
+            <KpiCard label="Pending orders" value={s.in_progress} hint="Not fully installed yet" icon={Loader} accent="info" to="/client/pending" />
+            <KpiCard label="Completed orders" value={s.installed} hint={`Of ${plural(s.orders, "order")} in all`} icon={CheckCircle2} accent="success" to="/client/completed" />
             <KpiCard label="In billing" value={s.billing} hint="Installed, waiting for the bill" icon={ReceiptText} accent="orange" to="/client/billing" />
             <KpiCard label="Payments due" value={s.payments} hint={s.payments ? `${inr(s.due)} to pay` : "Nothing to pay"} icon={IndianRupee} accent="orange" to="/client/payments" />
           </div>
-          {data.orders.length > 0 && (
-            <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">Latest orders</h2>
-                <Link to="/client/orders" className="text-sm font-medium text-primary hover:underline">
-                  All orders
-                </Link>
+          <HappeningNow />
+          <section className="space-y-3" aria-labelledby="new-work">
+            <h2 id="new-work" className="text-sm font-semibold">
+              New work
+            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ViewTabs
+                label="New work"
+                views={[
+                  { key: "orders", label: "Orders" },
+                  { key: "requests", label: "Requests" },
+                ]}
+                value={tab}
+                counts={{ orders: s.in_progress, requests: requests.data?.total }}
+                onChange={setTab}
+              />
+              <Link to={tab === "orders" ? "/client/orders" : "/client/requests"} className="text-sm font-medium text-primary hover:underline">
+                {tab === "orders" ? "All orders" : "All requests"}
+              </Link>
+            </div>
+            {tab === "requests" ? (
+              <OpenRequests />
+            ) : data.orders.length === 0 ? (
+              <EmptyState icon={ClipboardList} title="No pending orders" description="A new order shows here until every store is installed." />
+            ) : (
+              <div className="space-y-2">
+                {data.orders.slice(0, 5).map((o) => (
+                  <OrderCard key={o.id} order={o} />
+                ))}
               </div>
-              {data.orders.slice(0, 5).map((o) => (
-                <OrderCard key={o.id} order={o} />
-              ))}
-            </section>
-          )}
+            )}
+          </section>
         </div>
       )}
     </>

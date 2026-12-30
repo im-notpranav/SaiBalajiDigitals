@@ -2,6 +2,7 @@ import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { OrderClientPanel } from "@/components/orders/OrderClientPanel";
 import { OrderDetail } from "@/components/orders/OrderDetail";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
@@ -137,6 +138,7 @@ function OrderDetailAdmin() {
         // rest of the page drops its money figures by itself, as the API sends none for that role.
         related={
           <>
+            <OrderClientPanel key={data.order.id} orderId={data.order.id} />
             {user?.role === "ADMIN" && <OrderExpensesPanel orderId={data.order.id} />}
             <OrderLinkedWork
               orderId={data.order.id}

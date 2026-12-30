@@ -1,13 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { ClientOrdersList } from "@/components/client-portal/ClientOrders";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** Pending Orders since 2026-12-30; old links still open it. */
 export const Route = createFileRoute("/_portal/client/in-progress")({
-  head: () => ({ meta: [{ title: "In Progress — SBD BMS" }] }),
-  component: () => (
-    <>
-      <PageHeader title="In Progress" description="Orders being made or waiting to be installed." />
-      <ClientOrdersList only="open" />
-    </>
-  ),
+  beforeLoad: () => {
+    throw redirect({ to: "/client/pending", replace: true });
+  },
 });

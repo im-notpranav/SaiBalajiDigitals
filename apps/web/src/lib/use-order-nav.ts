@@ -121,6 +121,8 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = role === "CLIENT" ? `/client/${kind}s` : kind === "complaint" ? (role === "ADMIN" ? "/admin/complaints" : null) : role === "CSM" ? "/employee/client-requests" : isAdminView ? "/admin/client-requests" : null;
     if (page) return id(a) ? `${page}/${a}` : page;
   }
+  // A client's statement of unpaid bills (owner, 2026-12-30).
+  if (kind === "my-bills" && role === "CLIENT") return "/client/payments";
   // Staff chat (owner, 2026-12-27): one page for every role; a group waiting is the Admin's.
   if (kind === "chat-groups" && role === "ADMIN") return "/admin/approvals?tab=chat_groups";
   if ((kind === "chat" || kind === "chat-groups") && role !== "CLIENT") return id(a) ? `/chat?room=${a}${id(b) ? `&msg=${b}` : ""}` : "/chat";
@@ -292,6 +294,7 @@ export function notificationLinkLabel(
   if (kind === "payments") return "Open payment requests →";
   if (kind === "job" || kind === "jobs" || kind === "custom-jobs")
     return href.includes("/orders") ? "View order →" : "Open jobs →";
+  if (kind === "my-bills") return "Open payments →";
   if (kind === "leave") return "Open leave →";
   if (kind === "credit-notes") return "Open credit notes →";
   if (kind === "targets") return "Open targets →";

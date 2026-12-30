@@ -41,6 +41,7 @@ TRUNCATE TABLE
   "QuotationItem", "Quotation", "QuotationSequence",
   "RecceFileBlob", "RecceFile", "RecceShotBlob", "RecceShot", "RecceWork", "Recce", "RecceSequence",
   "PaymentAttachmentBlob", "PaymentAttachment", "PaymentRequestEvent", "PaymentRequest",
+  "JobPhoto", "OrderUpdate", "OrderFeedback", "ClientStageAlert", "ClientStatement",
   "WorkJobStore", "WorkJobMember", "WorkJob", "RoutePlan",
   "LeaveRecord", "OvertimeEntry", "DaySheetEntry",
   "LumpSumRequest", "CloseRequest", "OrderBlockException",
