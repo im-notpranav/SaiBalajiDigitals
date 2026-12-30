@@ -2,7 +2,7 @@ import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { HardHat, Loader2, Search, UserPlus } from "lucide-react";
+import { HardHat, Loader2, QrCode, Search, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { NewPasswordFields, passwordsReady } from "@/components/ui/password-input";
@@ -26,6 +26,7 @@ import {
   type PhotoDraft,
 } from "@/components/users/UserBits";
 import { photoSrc } from "@/api/users";
+import { SavedQr } from "@/components/payments/PayQr";
 import { useAuth } from "@/lib/auth-store";
 import { rowOpen } from "@/hooks/useRowLink";
 import {
@@ -64,6 +65,9 @@ export function FieldStaffPage() {
   // Manager see the list read-only; the API refuses their writes too.
   const {user} = useAuth();
   const isSuper = user?.role === "ADMIN" && !!user.is_super_admin;
+  /** Any Admin may see and replace a payment QR (owner, 2026-12-30). */
+  const isAdmin = user?.role === "ADMIN";
+  const [qrFor, setQrFor] = useState<FieldStaff | null>(null);
   const [q, setQ] = useState("");
   const [roleFilter, setRoleFilter] = useState<"ALL" | FieldRole>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
@@ -262,6 +266,7 @@ export function FieldStaffPage() {
                 <TableHead>Emp code{t.filter("Emp code")}</TableHead>
                 <TableHead>Phone{t.filter("Phone")}</TableHead>
                 <TableHead>Status{t.filter("Status")}</TableHead>
+                {isAdmin && <TableHead>Payment QR</TableHead>}
                 {isSuper && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
@@ -300,6 +305,15 @@ export function FieldStaffPage() {
                       <Badge variant="secondary">Inactive</Badge>
                     )}
                   </TableCell>
+                  {isAdmin && (
+                    <TableCell>
+                      {s.is_active && (
+                        <Button variant="outline" size="sm" aria-label={`Payment QR of ${s.name}`} onClick={(e) => { e.stopPropagation(); setQrFor(s); }}>
+                          <QrCode className="mr-1.5 h-4 w-4" aria-hidden /> QR
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
                   {isSuper && (s.primary_field === false ? <TableCell>Manage in Users</TableCell> : <TableCell className="whitespace-nowrap text-right">
                     <Button variant="ghost" size="sm" onClick={() => { setEditing({ ...s }); setEditPhoto(KEEP_PHOTO); }}>Edit</Button>
                     <Button variant="ghost" size="sm" onClick={() => { setPwTarget(s); setNewPassword(""); setConfirmPassword(""); }}>Password</Button>
@@ -422,6 +436,17 @@ export function FieldStaffPage() {
               Save
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Payment QR */}
+      <Dialog open={!!qrFor} onOpenChange={(o) => !o && setQrFor(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Payment QR — {qrFor?.name}</DialogTitle>
+            <DialogDescription>Cost Control scans this to pay them. They are told when you change it.</DialogDescription>
+          </DialogHeader>
+          {qrFor && <SavedQr key={qrFor.id} userId={qrFor.id} name={qrFor.name} />}
         </DialogContent>
       </Dialog>
 

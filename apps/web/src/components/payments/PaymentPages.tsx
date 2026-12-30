@@ -43,6 +43,7 @@ import { expenseText,
   type PaymentTimer,
 } from "@/api/payments";
 import { NewPaymentRequestDialog, PaymentStatusBadge } from "./PaymentBits";
+import { MyQrPanel } from "./PayQr";
 import { PaymentDashboard } from "./PaymentDashboard";
 import { FilterChip } from "@/components/dashboard/DashboardBits";
 import { TimerChips, overdueText } from "./PaymentTimers";
@@ -68,7 +69,8 @@ function listFromUrl(): { status: string | null; overdue: boolean; paidMonth: bo
 
 /** A CSM's or field staff member's own requests, newest first, with a button to raise one. */
 export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
-  const isCsm = useAuth().user?.role === "CSM";
+  const me = useAuth().user;
+  const isCsm = me?.role === "CSM";
   const [show, setShow] = useState<"open" | "all">("open");
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useOpenFromUrl();
@@ -101,6 +103,8 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
       />
 
       <MyBillBlockBanner block={block} onOpen={setOpenId} />
+
+      {me && !isCsm && <MyQrPanel name={me.name} className="mb-4 max-w-xl" />}
 
       {returned > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm">

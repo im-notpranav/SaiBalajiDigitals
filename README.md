@@ -54,7 +54,7 @@
 | **Field work** | Jobs for pasters, helpers and drivers with dates, vehicles, areas and stores, and an `ASSIGNED → STARTED → COMPLETED` flow (or `HOLD` / `CANCELLED`). |
 | **People** | Leave requests, overtime entries for Admin approval, and field-staff masters (CSM codes, areas, vehicles). |
 | **Billing** | Invoice reconciliation with mismatch detection, payment recording, follow-up remarks, and line adjustments. |
-| **Expense payouts** | Field staff and CSMs raise payment requests, which are paid by UPI ID or UPI mobile number, with bill attachments. |
+| **Expense payouts** | Field staff and CSMs raise payment requests, which are paid on a UPI mobile number or a saved UPI QR, with bill attachments. |
 | **Dashboards** | Every role has its own dashboard. Every number on it links to the list behind it, and an in-page guide explains each figure. |
 | **Turn-around time** | Measured in working days (Sundays excluded). Stage aging badges, an overdue report and a loss report. |
 | **Notifications** | In-app notifications, branded HTML email, and WhatsApp through AskEva. WhatsApp runs in log-only mode until switched to live. |

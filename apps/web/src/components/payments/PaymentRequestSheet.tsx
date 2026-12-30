@@ -20,6 +20,7 @@ import {
 import { apiErrorMessage, formatJobDates } from "@/api/allocation";
 import {
   expenseText,
+  fileUrl,
   PAYMENT_STATUS_LABELS,
   fetchPaymentRequest,
   formatRupees,
@@ -38,13 +39,16 @@ import {
   UPI_METHOD_LABELS,
   draftFrom,
   payeeText,
+  qrOfDraft,
   readDraft,
+  type QrChoice,
   type RequestDraft,
 } from "./PaymentBits";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { BankSelect } from "./Banks";
 import { OrderPeek } from "./OrderPeek";
 import { PayPanel } from "./PayPanel";
+import { QrPicture, qrWhen } from "./PayQr";
 import { ExpensePanel } from "./ExpensePanel";
 import { MoneyMoves } from "./MoneyMoves";
 import { overdueText } from "./PaymentTimers";
@@ -181,9 +185,14 @@ export function PaymentRequestSheet({
                 >
                   <span className="as-typed break-all">{payeeText(r)}</span>
                   <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                </button> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
+                </button> : r.qr && !canPay ? <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="mt-1 h-20 w-20 sm:ml-auto" /> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
               </div>
             </div>
+            {r.qr?.changed && !canPay && (
+              <p className="flex items-start gap-1.5 rounded-xl border border-orange-400/60 bg-orange-500/10 px-3 py-2 text-sm">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden /> The QR was changed after the request was made. {qrWhen(r.qr)}.
+              </p>
+            )}
             {reviewer && !r.order.is_general && (
               <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setPeek(true)}>
                 <ClipboardList className="mr-1.5 h-4 w-4" aria-hidden /> View Order Details
@@ -335,6 +344,15 @@ function ActionDialog({
   const [bank, setBank] = useState<number | null>(null);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(request));
   const [error, setError] = useState<string | null>(null);
+  const me = useAuth().user?.id;
+  const byName = !!request.payee && request.payee.id == null;
+  const paidTo = request.payee ?? request.requester;
+  /** Who can be paid on a QR: someone given by name, or field staff on their saved one. */
+  const qr: QrChoice | undefined = byName
+    ? { kind: "photo", name: payeeName(request), kept: request.qr }
+    : paidTo.role !== "CSM"
+      ? { kind: "saved", name: paidTo.name, qr: request.saved_qr, own: paidTo.id === me }
+      : undefined;
 
   useEffect(() => {
     if (!action) return;
@@ -342,10 +360,13 @@ function ActionDialog({
     setBank(null);
     setDraft(draftFrom(request));
     setError(null);
-  }, [action, request]);
+    // Only when the window opens: saving a QR in it reloads the request, and must not undo what was typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action, request.id]);
 
   const run = useMutation({
-    mutationFn: (data: Record<string, unknown>) => paymentAction(request.id, action!, data),
+    mutationFn: async (data: Record<string, unknown>) =>
+      paymentAction(request.id, action!, action === "RESUBMIT" ? { ...data, qr: await qrOfDraft(draft, qr) } : data),
     onSuccess: (res) => {
       toast.success(
         `Request on ${res.request.order.order_no}: ${PAYMENT_STATUS_LABELS[res.request.status]}`,
@@ -353,7 +374,7 @@ function ActionDialog({
       qc.invalidateQueries({ queryKey: ["payment-requests"] });
       onClose();
     },
-    onError: (err) => setError(apiErrorMessage(err, "That did not work")),
+    onError: (err) => setError(err instanceof Error && !("response" in err) ? err.message : apiErrorMessage(err, "That did not work")),
   });
 
   if (!action) return null;
@@ -363,16 +384,18 @@ function ActionDialog({
   const reasonRequired = request.fallback_reason_required || balance !== 0 ||
     action === "REJECT";
   /** Someone given by name may still have no number: Cost Control enters it when paying. */
-  const numberOptional = !!request.payee && request.payee.id == null;
+  const numberOptional = byName;
   // Asking for more, or a new payee, sends a returned request back to the start (GAP-D02).
-  const read = action === "RESUBMIT" ? readDraft(draft, numberOptional) : null;
+  const read = action === "RESUBMIT" ? readDraft(draft, qr, numberOptional) : null;
   const restartsReview =
     request.status !== "REJECTED" &&
     !!read &&
     "input" in read &&
     (read.input.amount > request.amount + 0.005 ||
       read.input.upi_method !== request.upi_method ||
-      read.input.upi_id !== request.upi_id);
+      read.input.upi_id !== request.upi_id ||
+      !!draft.qr_file ||
+      (read.input.upi_method === "QR" && !!request.qr?.changed));
 
   const submit = () => {
     setError(null);
@@ -419,7 +442,7 @@ function ActionDialog({
               <BankSelect id="pr-act-bank" value={bank} onChange={setBank} paying={request.amount} />
             </div>
           )}
-          {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} numberOptional={numberOptional} />}
+          {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} numberOptional={numberOptional} qr={qr} />}
           {restartsReview && (
             <div className="flex items-start gap-1.5 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

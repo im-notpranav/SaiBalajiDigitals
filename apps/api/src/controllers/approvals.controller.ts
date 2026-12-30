@@ -180,7 +180,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
         requester: p.requester,
         parties: [p.payee_id],
         created_at: p.status_changed_at,
-        summary: `Pay ${p.payee?.name ?? p.payee_name ?? p.requester?.name ?? "the requester"}${p.upi_id ? ` on ${p.upi_id}` : ""}`,
+        summary: `Pay ${p.payee?.name ?? p.payee_name ?? p.requester?.name ?? "the requester"}${p.upi_id ? ` on ${p.upi_id}` : p.upi_method === "QR" ? " on their QR" : ""}`,
         reason: [p.purpose, p.remarks].filter(Boolean).join(". "),
         amount: Number(p.amount),
         data: { category: p.category, files: p.attachments.map((f) => ({ id: f.id, kind: f.kind, name: f.original_name, mime: f.mime, url: `/approvals/payment/${p.id}/files/${f.id}` })) },

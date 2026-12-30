@@ -41,12 +41,15 @@ import {
   PAYMENT_STATUS_LABELS,
   FILE_ACCEPT,
   billForRequest,
+  fileUrl,
+  qrForRequest,
   createPaymentRequest,
   roleLabel,
   uploadPaymentFile,
   type AttachmentKind,
   fetchPaymentOrderOptions,
   type PayTo,
+  type PayQr,
   type PaymentCategory,
   type PaymentOrderOption,
   type PaymentRequestInput,
@@ -55,6 +58,7 @@ import {
 } from "@/api/payments";
 import { formatJobDates } from "@/api/allocation";
 import { useAuth } from "@/lib/auth-store";
+import { QrPickButton, QrPicture, qrWhen, useFileSrc, useSaveQr } from "./PayQr";
 
 /** Shared pieces of the payment-request pages: status badge, request form, new-request dialog. */
 
@@ -90,8 +94,7 @@ export function PaymentStatusBadge({
   );
 }
 
-/** The same checks as the API (normaliseUpi in utils/validators.ts). */
-export const UPI_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$/;
+/** The same check as the API (normaliseUpi in utils/validators.ts). */
 const UPI_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 const NONE = "__none__";
 const SELF = "__self__";
@@ -101,38 +104,36 @@ const OTHER = "__other__";
 const mobileDigits = (raw: string) =>
   raw.replace(/[\s()-]/g, "").replace(/^(\+91|91|0)(?=\d{10}$)/, "");
 
-/** What is wrong with this UPI ID or mobile number, or null when it is fine. */
-export function upiProblem(method: UpiMethod, raw: string): string | null {
-  if (method === "MOBILE") {
-    return UPI_MOBILE_PATTERN.test(mobileDigits(raw))
-      ? null
-      : "Enter the 10-digit mobile number linked to UPI, e.g. 98765 43210.";
-  }
-  return UPI_PATTERN.test(raw.trim().toLowerCase()) ? null : "Enter a UPI ID like name@bank.";
-}
+/** What is wrong with this mobile number, or null when it is fine. */
+const mobileProblem = (raw: string): string | null =>
+  UPI_MOBILE_PATTERN.test(mobileDigits(raw)) ? null : "Enter the 10-digit mobile number linked to UPI, e.g. 98765 43210.";
 
-/** "name@bank", or "98765 43210" for a UPI-linked mobile number. */
+/** "98765 43210", "UPI QR", or the "name@bank" of an older request. */
 export const payeeText = (p: { upi_method: UpiMethod; upi_id: string | null }) =>
-  !p.upi_id
-    ? "Number not given yet"
-    : p.upi_method === "MOBILE" && p.upi_id.length === 10
-    ? `${p.upi_id.slice(0, 5)} ${p.upi_id.slice(5)}`
-    : p.upi_id;
+  p.upi_method === "QR"
+    ? "UPI QR"
+    : !p.upi_id
+      ? "Number not given yet"
+      : p.upi_method === "MOBILE" && p.upi_id.length === 10
+        ? `${p.upi_id.slice(0, 5)} ${p.upi_id.slice(5)}`
+        : p.upi_id;
 
 export const UPI_METHOD_LABELS: Record<UpiMethod, string> = {
   UPI_ID: "UPI ID",
   MOBILE: "UPI mobile number",
+  QR: "UPI QR",
 };
 
 /**
- * The editable details of a request, as typed. The UPI ID and the mobile number are kept
- * apart so switching between them never loses what was typed in the other.
+ * The editable details of a request, as typed. The mobile number and the QR photo are kept apart
+ * so switching between them never loses either.
  */
 export interface RequestDraft {
   amount: string;
-  upi_method: UpiMethod;
-  upi_id: string;
+  upi_method: "MOBILE" | "QR";
   upi_mobile: string;
+  /** The QR photo chosen for someone given by name. */
+  qr_file: File | null;
   category: PaymentCategory;
   /** Asked for only with Others; the other expenses say what they are for themselves. */
   purpose: string;
@@ -140,49 +141,67 @@ export interface RequestDraft {
   remarks: string;
 }
 
+/**
+ * Which QR the form can offer: the one the person saved (`own`: they are filling in the form and
+ * can add it there), or a photo for someone given by name (`kept`: the one already on the request).
+ * Left out, only a mobile number is asked for.
+ */
+export type QrChoice =
+  | { kind: "saved"; name: string; qr: PayQr | null; own?: boolean }
+  | { kind: "photo"; name: string; kept: PayQr | null };
+
 /** A draft from an existing request, or a blank one. */
 export const draftFrom = (
   r?: Partial<PaymentRequestInput> | null,
 ): RequestDraft => {
-  const payee = payToDraft(r?.upi_id ? { upi_method: r.upi_method ?? "UPI_ID", upi_id: r.upi_id } : null);
   // A request from before the current list keeps what it says, as Others.
   const category: PaymentCategory = !r?.purpose ? "GENERAL" : r.category && EXPENSE_OPTIONS.includes(r.category) ? r.category : "OTHER";
   return {
     amount: r?.amount != null ? String(r.amount) : "",
-    ...payee,
+    upi_method: r?.upi_method === "QR" ? "QR" : "MOBILE",
+    upi_mobile: r?.upi_method === "MOBILE" ? (r.upi_id ?? "") : "",
+    qr_file: null,
     category,
     purpose: category === "OTHER" ? (r?.purpose ?? "") : "",
     remarks: r?.remarks ?? "",
   };
 };
 
-/** Where to pay, as the form holds it; a mobile number to type when nothing is known. */
-const payToDraft = (p: PayTo | null | undefined) => ({
-  upi_method: p?.upi_method ?? ("MOBILE" as UpiMethod),
-  upi_id: p?.upi_method === "UPI_ID" ? p.upi_id : "",
-  upi_mobile: p?.upi_method === "MOBILE" ? p.upi_id : "",
+/** Where to pay a person: their number, else their saved QR, else a number to type. */
+const payToDraft = (p: PayTo | null | undefined, qr: PayQr | null | undefined): Pick<RequestDraft, "upi_method" | "upi_mobile" | "qr_file"> => ({
+  upi_method: !p && qr ? "QR" : "MOBILE",
+  upi_mobile: p?.upi_id ?? "",
+  qr_file: null,
 });
 
-/** Check a typed UPI ID or mobile number; returns it in the form the API stores. */
-export function readPayTo(d: Pick<RequestDraft, "upi_method" | "upi_id" | "upi_mobile">): { value: PayTo } | { error: string } {
-  const raw = d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id;
-  const problem = upiProblem(d.upi_method, raw);
-  if (problem) return { error: problem };
-  return { value: { upi_method: d.upi_method, upi_id: d.upi_method === "MOBILE" ? mobileDigits(raw) : raw.trim().toLowerCase() } };
+/** Check a typed mobile number; returns it in the form the API stores. */
+export function readMobile(raw: string): { value: PayTo } | { error: string } {
+  const problem = mobileProblem(raw);
+  return problem ? { error: problem } : { value: { upi_method: "MOBILE", upi_id: mobileDigits(raw) } };
+}
+
+/** Where the draft says to pay, or what is missing. */
+function readPayTo(d: RequestDraft, qr: QrChoice | undefined, numberOptional: boolean): { value: Pick<PaymentRequestInput, "upi_method" | "upi_id"> } | { error: string } {
+  if (d.upi_method === "QR" && qr) {
+    if (qr.kind === "saved" && !qr.qr) return { error: qr.own ? "Add your QR first, or enter the mobile number." : `${qr.name} has no QR saved yet. Enter the mobile number.` };
+    if (qr.kind === "photo" && !d.qr_file && !qr.kept) return { error: "Add the QR photo." };
+    return { value: { upi_method: "QR", upi_id: null } };
+  }
+  if (numberOptional && !d.upi_mobile.trim()) return { value: { upi_method: "MOBILE", upi_id: null } };
+  return readMobile(d.upi_mobile);
 }
 
 /**
  * Check a draft; returns the API body or a message to show. The number may stay blank only for
  * someone given by name, whom Cost Control pays on the number they enter.
  */
-export function readDraft(d: RequestDraft, numberOptional = false): { input: PaymentRequestInput } | { error: string } {
+export function readDraft(d: RequestDraft, qr: QrChoice | undefined, numberOptional = false): { input: PaymentRequestInput } | { error: string } {
   const amount = Number(d.amount);
   if (!d.amount.trim() || !Number.isFinite(amount) || amount <= 0)
     return { error: "Enter an amount above zero." };
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)
     return { error: "Use at most 2 decimals in the amount." };
-  const blank = !(d.upi_method === "MOBILE" ? d.upi_mobile : d.upi_id).trim();
-  const payTo = numberOptional && blank ? { value: { upi_method: d.upi_method, upi_id: null } } : readPayTo(d);
+  const payTo = readPayTo(d, qr, numberOptional);
   if ("error" in payTo) return payTo;
   if (d.category === "OTHER" && d.purpose.trim().length < 3) return { error: "Enter the remarks for Others." };
   return {
@@ -196,86 +215,94 @@ export function readDraft(d: RequestDraft, numberOptional = false): { input: Pay
   };
 }
 
+/** The QR photo to send along: only for someone given by name, and only when one was chosen. */
+export const qrOfDraft = async (d: RequestDraft, qr: QrChoice | undefined) =>
+  d.upi_method === "QR" && qr?.kind === "photo" && d.qr_file ? await qrForRequest(d.qr_file) : null;
+
 const QUICK_AMOUNTS = [1000, 2000, 3000, 5000];
 const AMOUNT_STEP = 100;
 
-/** A UPI-linked mobile number or a UPI ID, with a switch between the two. */
-export function PayToField({
-  draft,
-  onChange,
-  optional,
-}: {
-  draft: Pick<RequestDraft, "upi_method" | "upi_id" | "upi_mobile">;
-  onChange: (patch: Partial<RequestDraft>) => void;
-  optional?: boolean;
-}) {
+/** A UPI-linked mobile number. */
+export function MobileField({ value, onChange, optional }: { value: string; onChange: (v: string) => void; optional?: boolean }) {
   const [touched, setTouched] = useState(false);
-  const mobile = draft.upi_method === "MOBILE";
-  const value = mobile ? draft.upi_mobile : draft.upi_id;
-  const problem = touched && value.trim() ? upiProblem(draft.upi_method, value) : null;
+  const problem = touched && value.trim() ? mobileProblem(value) : null;
   return (
     <div className="grid content-start gap-1.5">
-      <Label id="pr-payto-label">UPI Number{optional && <span className="font-normal text-muted-foreground"> (Optional)</span>}</Label>
-        {mobile ? (
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
-              +91
-            </span>
-            <Input
-              id="pr-upi"
-              aria-label="UPI mobile number"
-              type="tel"
-              inputMode="numeric"
-              autoComplete="tel-national"
-              maxLength={16}
-              value={draft.upi_mobile}
-              onChange={(e) => onChange({ upi_mobile: e.target.value.replace(/[^\d\s+()-]/g, "") })}
-              onBlur={() => setTouched(true)}
-              aria-invalid={!!problem}
-              placeholder="98765 43210"
-            />
-          </div>
-        ) : (
-          <Input
-            id="pr-upi"
-            aria-label="UPI ID"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={draft.upi_id}
-            onChange={(e) => onChange({ upi_id: e.target.value.trim() })}
-            onBlur={() => setTouched(true)}
-            aria-invalid={!!problem}
-            placeholder="name@bank"
-          />
-        )}
-        <div
-          role="radiogroup"
-          aria-labelledby="pr-payto-label"
-          className="grid grid-cols-2 gap-1.5"
-        >
-          {(["MOBILE", "UPI_ID"] as const).map((m) => (
+      <Label htmlFor="pr-upi">UPI Mobile Number{optional && <span className="font-normal text-muted-foreground"> (Optional)</span>}</Label>
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">+91</span>
+        <Input
+          id="pr-upi"
+          type="tel"
+          inputMode="numeric"
+          autoComplete="tel-national"
+          maxLength={16}
+          value={value}
+          onChange={(e) => onChange(e.target.value.replace(/[^\d\s+()-]/g, ""))}
+          onBlur={() => setTouched(true)}
+          aria-invalid={!!problem}
+          placeholder="98765 43210"
+        />
+      </div>
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
+    </div>
+  );
+}
+
+/** A mobile number or a QR, with a switch between the two when there can be a QR. */
+function PayToField({ draft, onChange, optional, qr }: { draft: RequestDraft; onChange: (patch: Partial<RequestDraft>) => void; optional?: boolean; qr?: QrChoice }) {
+  const byQr = !!qr && draft.upi_method === "QR";
+  return (
+    <div className="grid content-start gap-1.5">
+      {byQr ? <QrField qr={qr} file={draft.qr_file} onFile={(qr_file) => onChange({ qr_file })} /> : <MobileField value={draft.upi_mobile} onChange={(upi_mobile) => onChange({ upi_mobile })} optional={optional} />}
+      {qr && (
+        <div role="radiogroup" aria-label="Pay on" className="grid grid-cols-2 gap-1.5">
+          {(["MOBILE", "QR"] as const).map((m) => (
             <button
               key={m}
               type="button"
               role="radio"
               aria-checked={draft.upi_method === m}
-              onClick={() => {
-                onChange({ upi_method: m });
-                setTouched(false);
-              }}
+              onClick={() => onChange({ upi_method: m })}
               className={cn(
                 "min-h-8 rounded-lg border px-2 text-xs font-medium transition-colors",
-                draft.upi_method === m
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-muted/60",
+                draft.upi_method === m ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted/60",
               )}
             >
-              {m === "UPI_ID" ? "UPI ID" : "Mobile Number"}
+              {m === "QR" ? "QR" : "Mobile Number"}
             </button>
           ))}
         </div>
-        {problem && <p className="text-xs text-destructive">{problem}</p>}
+      )}
+    </div>
+  );
+}
+
+function QrField({ qr, file, onFile }: { qr: QrChoice; file: File | null; onFile: (f: File) => void }) {
+  const picked = useFileSrc(file);
+  const save = useSaveQr();
+  const shown = qr.kind === "saved" ? qr.qr : qr.kept;
+  const src = picked ?? (shown ? fileUrl(shown.url) : null);
+  const canPick = qr.kind === "photo" || !!qr.own;
+  return (
+    <div className="grid gap-1.5">
+      <Label>UPI QR</Label>
+      <div className="flex items-center gap-3">
+        {src && <QrPicture src={src} name={qr.name} className="h-20 w-20" />}
+        <div className="grid min-w-0 gap-1.5">
+          {!picked && shown && <p className="text-xs text-muted-foreground">{qrWhen(shown)}</p>}
+          {!src && (
+            <p className="text-xs text-orange-600 dark:text-orange-400" role="status">
+              {canPick ? "Add a clear photo or screenshot of the QR." : `${qr.name} has no QR saved yet. They or the Admin can add it.`}
+            </p>
+          )}
+          {canPick && (
+            <div>
+              <QrPickButton label={src ? "Update QR" : "Add QR"} primary={!src} busy={save.isPending} onPick={(f) => (qr.kind === "photo" ? onFile(f) : save.mutate(f))} />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -285,10 +312,13 @@ export function RequestFields({
   draft,
   onChange,
   numberOptional,
+  qr,
 }: {
   draft: RequestDraft;
   onChange: (d: RequestDraft) => void;
   numberOptional?: boolean;
+  /** The QR this person can be paid on, when they can have one. */
+  qr?: QrChoice;
 }) {
   const set = (patch: Partial<RequestDraft>) => onChange({ ...draft, ...patch });
   const amount = Number(draft.amount) || 0;
@@ -348,7 +378,7 @@ export function RequestFields({
           ))}
         </div>
       </div>
-      <PayToField draft={draft} onChange={set} optional={numberOptional} />
+      <PayToField draft={draft} onChange={set} optional={numberOptional} qr={qr} />
       <div className="grid content-start gap-1.5">
         <Label>Details for Expenses</Label>
         <Select value={draft.category} onValueChange={(v) => set({ category: v as PaymentCategory })}>
@@ -398,7 +428,8 @@ export function NewPaymentRequestDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const isCsm = useAuth().user?.role === "CSM";
+  const me = useAuth().user;
+  const isCsm = me?.role === "CSM";
   /** Who is paid: someone on the order's team, the one asking, or a name typed in. Empty until picked. */
   const [person, setPerson] = useState(SELF);
   const [otherName, setOtherName] = useState("");
@@ -409,6 +440,8 @@ export function NewPaymentRequestDialog({
     enabled: open,
   });
   const myPayTo = options?.my_pay_to;
+  // A CSM is paid on a number; only field staff have a saved QR (owner, 2026-12-30).
+  const myQr = isCsm ? null : options?.my_qr;
   const [order, setOrder] = useState<PaymentOrderOption | null>(null);
   const [jobId, setJobId] = useState(NONE);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(null));
@@ -429,7 +462,7 @@ export function NewPaymentRequestDialog({
     setJobId(NONE);
     setPerson(SELF);
     setOtherName("");
-    setDraft({ ...draftFrom(null), ...payToDraft(myPayTo) });
+    setDraft({ ...draftFrom(null), ...payToDraft(myPayTo, myQr) });
     setBill(true);
     setError(null);
     // One key per form: a double click or a retry after a timeout cannot create two.
@@ -438,9 +471,9 @@ export function NewPaymentRequestDialog({
   }, [open]);
   // The number arrives after the form opens: fill it in unless something was typed already.
   useEffect(() => {
-    if (open && myPayTo) setDraft((d) => (person === SELF && !d.upi_id && !d.upi_mobile ? { ...d, ...payToDraft(myPayTo) } : d));
+    if (open && (myPayTo || myQr)) setDraft((d) => (person === SELF && d.upi_method === "MOBILE" && !d.upi_mobile ? { ...d, ...payToDraft(myPayTo, myQr) } : d));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the number arrives
-  }, [open, myPayTo]);
+  }, [open, !!options]);
 
   /** The order's team first, then everyone else in the field (owner, 2026-12-24). */
   const othersFor = (o: PaymentOrderOption | null) => (options?.field_people ?? []).filter((p) => !o?.people.some((x) => x.id === p.id));
@@ -448,19 +481,28 @@ export function NewPaymentRequestDialog({
   const pickPerson = (value: string, from = order) => {
     setPerson(value);
     const p = peopleFor(from).find((x) => String(x.id) === value);
-    setDraft((d) => ({ ...d, ...payToDraft(value === SELF ? myPayTo : p?.pay_to) }));
+    setDraft((d) => ({ ...d, ...(value === SELF ? payToDraft(myPayTo, myQr) : payToDraft(p?.pay_to, p?.qr)) }));
     if (p && from?.jobs.some((j) => j.id === p.work_job_id)) setJobId(String(p.work_job_id));
   };
 
   const picked = peopleFor(order).find((p) => String(p.id) === person);
+
+  const qr: QrChoice | undefined =
+    person === OTHER
+      ? { kind: "photo", name: otherName.trim() || "This person", kept: null }
+      : picked
+        ? { kind: "saved", name: picked.name, qr: picked.qr }
+        : person === SELF && !isCsm
+          ? { kind: "saved", name: me?.name ?? "Me", qr: myQr ?? null, own: true }
+          : undefined;
 
   const billFile = files.find((f) => f.kind === "BILL");
   /** The bill that goes inside the request; the rest are added after it. */
   const inline = bill || general ? undefined : billFile;
 
   const save = useMutation({
-    mutationFn: async (data: Omit<Parameters<typeof createPaymentRequest>[0], "bill">) =>
-      createPaymentRequest({ ...data, bill: inline ? await billForRequest(inline.file) : null }),
+    mutationFn: async (data: Omit<Parameters<typeof createPaymentRequest>[0], "bill" | "qr">) =>
+      createPaymentRequest({ ...data, qr: await qrOfDraft(draft, qr), bill: inline ? await billForRequest(inline.file) : null }),
     onSuccess: async (res) => {
       // The request exists now; files go up one by one. One failing does not undo it:
       // the requester can add it again from the request.
@@ -496,7 +538,7 @@ export function NewPaymentRequestDialog({
     if (!order.eligibility.eligible) return setError(order.eligibility.reason);
     if (!person) return setError("Choose who the money is for.");
     if (person === OTHER && otherName.trim().length < 2) return setError("Enter the name of the person to pay.");
-    const read = readDraft(draft, person === OTHER);
+    const read = readDraft(draft, qr, person === OTHER);
     if ("error" in read) return setError(read.error);
     if (picked?.held) return setError(`${picked.name} cannot be paid yet. ${picked.held}`);
     if (!bill && !general && !billFile) return setError("Add the bill photo. It is needed when no details are to be submitted later.");
@@ -576,7 +618,7 @@ export function NewPaymentRequestDialog({
                         <SelectLabel>{g.label}</SelectLabel>
                         {g.list.map((p) => (
                           <SelectItem key={p.id} value={String(p.id)} disabled={!!p.held} title={p.held ?? undefined}>
-                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to?.upi_id ? <span className="as-typed">{p.pay_to.upi_id}</span> : "no number saved")}
+                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to ? <span className="as-typed">{p.pay_to.upi_id}</span> : p.qr ? "QR saved" : "no number or QR saved")}
                           </SelectItem>
                         ))}
                       </SelectGroup>
@@ -590,8 +632,8 @@ export function NewPaymentRequestDialog({
                 </Select>
                 {order.people.length === 0 && !general && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
                 {picked && (
-                  <p className={cn("text-xs", picked.pay_to ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
-                    {picked.pay_to ? `${picked.name}'s number is filled in below.` : `No number is saved for ${picked.name}. Enter it below.`}
+                  <p className={cn("text-xs", picked.pay_to || picked.qr ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
+                    {picked.pay_to ? `${picked.name}'s number is filled in below.` : picked.qr ? `${picked.name}'s saved QR is used below.` : `No number or QR is saved for ${picked.name}. Enter the number below.`}
                   </p>
                 )}
               </div>
@@ -599,13 +641,13 @@ export function NewPaymentRequestDialog({
                 <div className="grid content-start gap-1.5">
                   <Label htmlFor="pr-other">Person's Name</Label>
                   <Input id="pr-other" value={otherName} maxLength={100} onChange={(e) => setOtherName(e.target.value)} />
-                  <p className="text-xs text-muted-foreground">Leave the number blank for Cost Control to enter when paying.</p>
+                  <p className="text-xs text-muted-foreground">Add their QR, or leave the number blank for Cost Control to enter when paying.</p>
                 </div>
               )}
             </div>
           )}
 
-          <RequestFields draft={draft} onChange={setDraft} numberOptional={person === OTHER} />
+          <RequestFields draft={draft} onChange={setDraft} numberOptional={person === OTHER} qr={qr} />
 
           {general ? (
             <p className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm">

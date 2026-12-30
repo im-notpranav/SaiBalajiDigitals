@@ -79,8 +79,16 @@ export interface OrderMoney {
   over_value: boolean;
 }
 
-/** Where the money goes: a UPI ID (name@bank) or a UPI-linked mobile number. */
-export type UpiMethod = "UPI_ID" | "MOBILE";
+/** Where the money goes: a UPI-linked mobile number or a QR. UPI_ID is on older requests only. */
+export type UpiMethod = "UPI_ID" | "MOBILE" | "QR";
+
+/** A UPI QR money is sent to. `url` is relative to the API base; see fileUrl(). */
+export interface PayQr {
+  id: number;
+  url: string;
+  updated_at: string;
+  updated_by: { id: number; name: string } | null;
+}
 
 /** A request has no number of its own; it goes by its order's number. */
 export interface PaymentRequest {
@@ -99,8 +107,12 @@ export interface PaymentRequest {
   payee: { id: number | null; name: string; role: string | null; phone: string | null } | null;
   amount: number;
   upi_method: UpiMethod;
-  /** The UPI ID or the 10-digit mobile number, per upi_method. Null until Cost Control enters it. */
+  /** The UPI ID or the 10-digit mobile number, per upi_method. Null with a QR, or until Cost Control enters it. */
   upi_id: string | null;
+  /** The QR to pay on, or the one it was paid on. `changed`: replaced after the request was made. */
+  qr: (PayQr & { changed: boolean }) | null;
+  /** The QR the person paid has saved now. */
+  saved_qr: PayQr | null;
   category: PaymentCategory | null;
   purpose: string;
   remarks: string | null;
@@ -228,7 +240,7 @@ export interface PaymentEvent {
 
 /** Where someone is paid, filled in for the form. */
 export interface PayTo {
-  upi_method: UpiMethod;
+  upi_method: "MOBILE";
   upi_id: string;
 }
 
@@ -240,6 +252,8 @@ export interface PaymentPerson {
   /** The job they are on for this order; none for someone not assigned to it. */
   work_job_id?: number;
   pay_to: PayTo | null;
+  /** The QR they or an Admin saved. */
+  qr: PayQr | null;
   /** Why they cannot be paid yet: bills missing on earlier payments. */
   held?: string | null;
 }
@@ -353,7 +367,7 @@ export const nameGeneralExpense = (id: number, name: string) =>
   apiFetch<{ ok: true }>(`/admin/general-expenses/${id}`, { method: "PUT", data: { name } });
 
 export const fetchPaymentOrderOptions = (q: string) =>
-  apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null; field_people: PaymentPerson[] }>("/payment-requests/order-options", { params: { q } });
+  apiFetch<{ orders: PaymentOrderOption[]; my_pay_to: PayTo | null; my_qr: PayQr | null; field_people: PaymentPerson[] }>("/payment-requests/order-options", { params: { q } });
 
 export interface PaymentRequestInput {
   amount: number;
@@ -373,6 +387,8 @@ export const createPaymentRequest = (
     payee_name: string | null;
     /** With "No need to submit details" the bill goes in the same call. */
     bill: { name: string; data: string } | null;
+    /** The QR photo of someone given by name. */
+    qr: { data: string } | null;
     idempotency_key: string;
   },
 ) =>
@@ -514,6 +530,34 @@ export async function billForRequest(file: File): Promise<{ name: string; data: 
     reader.readAsDataURL(data);
   });
   return { name, data: url.slice(url.indexOf(",") + 1) };
+}
+
+export const MAX_QR_BYTES = 2 * 1024 * 1024;
+export const QR_ACCEPT = "image/jpeg,image/png,image/webp";
+
+async function prepareQr(file: File): Promise<Blob> {
+  if (!QR_ACCEPT.split(",").includes(file.type)) throw new Error("Add the QR as a JPG, PNG or WEBP photo.");
+  const { data } = await prepareUpload(file);
+  if (data.size > MAX_QR_BYTES) throw new Error("The QR photo can be up to 2 MB.");
+  return data;
+}
+
+/** The QR photo of someone given by name, to send inside their request. */
+export async function qrForRequest(file: File): Promise<{ data: string }> {
+  const data = await prepareQr(file);
+  return { data: (await billForRequest(new File([data], file.name, { type: data.type }))).data };
+}
+
+/** One's own saved QR, or a field person's for an Admin. */
+export const fetchSavedQr = (userId?: number) => apiFetch<{ qr: PayQr | null }>(userId ? `/pay-qr/user/${userId}` : "/pay-qr/me");
+
+export async function saveQr(file: File, userId?: number) {
+  const data = await prepareQr(file);
+  return apiFetch<{ qr: PayQr }>(userId ? `/pay-qr/user/${userId}` : "/pay-qr/me", {
+    method: "POST",
+    data,
+    headers: { "Content-Type": data.type || "application/octet-stream" },
+  });
 }
 
 /** Upload one file to a request. The body is the file itself. */

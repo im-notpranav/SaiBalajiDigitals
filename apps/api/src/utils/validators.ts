@@ -825,8 +825,9 @@ export function normaliseUpi(method: "UPI_ID" | "MOBILE", raw: string): { ok: tr
   return UPI_ID_PATTERN.test(id) ? { ok: true, value: id } : { ok: false, error: "Enter a UPI ID like name@bank" };
 }
 
-/** Checks upi_id against the chosen method and stores it in its normal form. */
-function withUpi<T extends { upi_method: "UPI_ID" | "MOBILE"; upi_id?: string | null }>(v: T, ctx: z.RefinementCtx): T {
+/** Checks upi_id against the chosen method and stores it in its normal form. A QR has no number. */
+function withUpi<T extends { upi_method: "UPI_ID" | "MOBILE" | "QR"; upi_id?: string | null }>(v: T, ctx: z.RefinementCtx): T {
+  if (v.upi_method === "QR") return { ...v, upi_id: null };
   // Left blank only for someone named by the CSM; the handler checks whose request it is.
   if (!v.upi_id) return { ...v, upi_id: null };
   const r = normaliseUpi(v.upi_method, v.upi_id);
@@ -840,9 +841,11 @@ function withUpi<T extends { upi_method: "UPI_ID" | "MOBILE"; upi_id?: string | 
 /** The parts of a request the requester fills in, and may correct when it is returned. */
 const paymentRequestFields = {
   amount: rupees,
-  /** Older clients send only upi_id, which was always a UPI ID. */
-  upi_method: z.enum(["UPI_ID", "MOBILE"]).default("UPI_ID"),
+  /** The form offers MOBILE and QR (owner, 2026-12-30). UPI_ID is still read, from pages opened before then. */
+  upi_method: z.enum(["UPI_ID", "MOBILE", "QR"]).default("UPI_ID"),
   upi_id: z.string().trim().max(300).optional().nullable(),
+  /** With QR, for someone given by name: the photo as base64. Field staff use the one they saved. */
+  qr: z.object({ data: z.string().min(1).max(2_900_000) }).optional().nullable(),
   category: z.enum([
     "GENERAL", "SCAFFOLDING", "TRANSPORTATION", "TRAVELING", "SALARY_ADVANCE", "SALARY_AMOUNT", "OTHER",
     // Not offered since 2026-12-22, still on older requests.
@@ -956,5 +959,7 @@ export const paymentMarkPaidSchema = z.object({
   /** Where it was sent, when the request came without a number. */
   upi_method: z.enum(["UPI_ID", "MOBILE"]).default("MOBILE"),
   upi_id: z.string().trim().max(300).optional().nullable(),
+  /** The QR the payer was looking at, so a QR replaced meanwhile is not taken as the one paid. */
+  qr_id: z.number().int().positive().optional().nullable(),
   note: z.string().trim().max(500).optional().nullable(),
 }).transform(withUpi);
