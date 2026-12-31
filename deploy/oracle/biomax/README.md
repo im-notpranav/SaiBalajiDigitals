@@ -3,7 +3,9 @@
 `fkweb.py` receives punches from a BioMax N-series machine and saves them in its own SQLite file.
 It needs Python 3.11 or newer and nothing else. It does not touch the CRM database or payroll.
 
-**Status (2026-12-31): not yet tried with the real machine.** The tests use made-up punches.
+**Status (2026-12-31): one real punch from an office machine was saved here and shown in
+SmartOffice**, in the format below (library `FKDataHS102`). Still to check: whether the machine
+resends a punch after an outage. The tests use made-up punches.
 
     python3 -B -m unittest test_fkweb
 
@@ -13,8 +15,7 @@ A machine cannot talk to them.
 ## What the machine sends
 
 Read from BioMax's own Linux server package (DMPS, `DMPS.Api.dll`, class `HDataMiddleware`),
-without running it. The office machine fits it (device name `fk_device`, a server port meant
-for the web, a 16-character Cloud ID), but only a real punch can prove it.
+without running it, then confirmed with a real punch.
 
 - `POST /hdata.aspx` over plain HTTP. The details are in headers: `request_code`, `dev_id`
   (the Cloud ID), `cmd_id`, `blk_no`.
@@ -69,7 +70,8 @@ This changes a setting on the live machine, so do it outside punching hours with
 3. Open the port in both the Oracle security list and the server's firewall, for the office's
    public address only. The Cloud ID is the machine's only proof of who it is and the traffic is
    not encrypted, so never open the port to everyone.
-4. Change ServerIP and ServerPort on the machine to our server.
+4. Change ServerIP and ServerPort on the machine to our server, and restart the machine: it kept
+   the old address until then. If the log says `unknown machine`, add that Cloud ID to `BIO_DEVICES`.
 5. Punch once. Check that it shows in both SmartOffice and `punches`, with the right time.
 6. Stop `sbd-biomax`, punch, start it again, and see whether that punch arrives.
 7. Put the old ServerIP and ServerPort back, and check one more punch in SmartOffice.
