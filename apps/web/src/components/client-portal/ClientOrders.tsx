@@ -219,56 +219,65 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
       </button>
       {open && (
         <div className="space-y-3 border-t bg-muted/20 p-3">
-          <OrderRating key={`${o.feedback?.updated_at}${o.feedback?.replied_at}`} order={o} />
-          {o.updates.length > 0 && (
-            <div>
-              <p className="text-sm font-medium">Updates from us</p>
-              <ul className="mt-1 grid gap-2 border-l-2 border-primary/40 pl-3 text-sm">
-                {o.updates.map((u) => (
-                  <li key={u.id}>
-                    <p className="as-typed whitespace-pre-line break-words">{u.body}</p>
-                    <p className="text-xs text-muted-foreground">{day(u.created_at)}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {o.stores.map((st) => (
-            <div key={st.id}>
-              <p className="text-sm font-medium">
-                {st.s_no}. {st.store_name}{" "}
-                <span className="font-normal text-muted-foreground">· <NameText>{st.location}</NameText></span>
-                {st.installed_at && (
-                  <span className="ml-2 text-xs text-emerald-700">
-                    Installed {day(st.installed_at)}
-                  </span>
-                )}
-              </p>
-              <ul className="mt-1 divide-y rounded-md border bg-background">
-                {st.items.map((i) => (
-                  <li key={i.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate"><NameText>{i.media}</NameText></p>
-                      <p className="text-xs text-muted-foreground">
-                        <Size w={i.width_in} h={i.height_in} unit="in" /> × {num(i.qty)} ={" "}
-                        {num(i.total_sft)} sft{i.po_number ? ` · PO ${i.po_number}` : ""}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-xs font-medium">{i.stage}</span>
-                  </li>
-                ))}
-              </ul>
-              <BeforeAfter order={o.id} photos={st.photos} name={st.store_name} />
-            </div>
-          ))}
-          {o.recce_photos.map((r) => (
-            <div key={`r${r.id}`}>
-              <p className="text-sm font-medium">Site visit photos · {r.store_name}</p>
-              <BeforeAfter order={o.id} photos={r.photos} name={r.store_name} recce />
-            </div>
-          ))}
+          <OrderBody order={o} />
         </div>
       )}
     </div>
+  );
+}
+
+/** The rating, our news, and each store with its lines and photos. */
+export function OrderBody({ order: o }: { order: ClientOrder }) {
+  return (
+    <>
+      <OrderRating key={`${o.feedback?.updated_at}${o.feedback?.replied_at}`} order={o} />
+      {o.updates.length > 0 && (
+        <div>
+          <p className="text-sm font-medium">Updates from us</p>
+          <ul className="mt-1 grid gap-2 border-l-2 border-primary/40 pl-3 text-sm">
+            {o.updates.map((u) => (
+              <li key={u.id}>
+                <p className="as-typed whitespace-pre-line break-words">{u.body}</p>
+                <p className="text-xs text-muted-foreground">{day(u.created_at)}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {o.stores.map((st) => (
+        <div key={st.id}>
+          <p className="text-sm font-medium">
+            {st.s_no}. {st.store_name}{" "}
+            <span className="font-normal text-muted-foreground">· <NameText>{st.location}</NameText></span>
+            {st.installed_at && (
+              <span className="ml-2 text-xs text-emerald-700">
+                Installed {day(st.installed_at)}
+              </span>
+            )}
+          </p>
+          <ul className="mt-1 divide-y rounded-md border bg-background">
+            {st.items.map((i) => (
+              <li key={i.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate"><NameText>{i.media}</NameText></p>
+                  <p className="text-xs text-muted-foreground">
+                    <Size w={i.width_in} h={i.height_in} unit="in" /> × {num(i.qty)} ={" "}
+                    {num(i.total_sft)} sft{i.po_number ? ` · PO ${i.po_number}` : ""}
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs font-medium">{i.stage}</span>
+              </li>
+            ))}
+          </ul>
+          <BeforeAfter order={o.id} photos={st.photos} name={st.store_name} />
+        </div>
+      ))}
+      {o.recce_photos.map((r) => (
+        <div key={`r${r.id}`}>
+          <p className="text-sm font-medium">Site visit photos · {r.store_name}</p>
+          <BeforeAfter order={o.id} photos={r.photos} name={r.store_name} recce />
+        </div>
+      ))}
+    </>
   );
 }

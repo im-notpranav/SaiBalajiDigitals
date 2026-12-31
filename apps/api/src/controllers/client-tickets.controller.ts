@@ -4,8 +4,9 @@
  * The client (first half) sends them from their own login, talks on them, and may reopen one for
  * 7 days after we resolve it. They see no staff name and no amount.
  *
- * Our side (second half): the CSM accepts a request, marking a repair free or chargeable, and makes
- * its Recce, quotation or order from it. Only the Admin declines one; a CSM asks them to. A
+ * Our side (second half): the CSM corrects its details, accepts it, marking a repair free or
+ * chargeable, and makes its Recce, quotation or order from it. A Recce or estimation request needs
+ * no accepting first (2026-12-31). Only the Admin declines one; a CSM asks them to. A
  * complaint is the Super Admin's alone, and their first answer counts as taking it up.
  */
 import { clientCsms } from "../utils/client-owner";
@@ -27,6 +28,7 @@ import {
   REOPEN_MS,
   REQUEST_KINDS,
   TicketRefused,
+  acceptsItself,
   addTicketEvent,
   adminIds,
   csmsOf,
@@ -94,7 +96,10 @@ const common = (t: Full) => ({
   status: t.status,
   order: t.aboutOrder,
   store_name: t.store_name,
+  area_name: t.area_name,
   address: t.address,
+  lat: t.lat,
+  lng: t.lng,
   contact_name: t.contact_name,
   contact_phone: t.contact_phone,
   description: t.description,
@@ -153,7 +158,7 @@ const listWhere = (f: z.infer<typeof listQuery>): Prisma.ClientTicketWhereInput 
   return {
     kind: f.type === "complaint" ? "COMPLAINT" : { not: "COMPLAINT" },
     ...(f.state === "all" ? {} : { status: f.state === "open" ? { in: OPEN_TICKET } : { notIn: OPEN_TICKET } }),
-    ...(f.q ? { OR: [{ ticket_no: has }, { store_name: has }, { description: has }, { aboutOrder: { order_no: has } }, { client: { OR: [{ name: has }, { short_name: has }] } }] } : {}),
+    ...(f.q ? { OR: [{ ticket_no: has }, { store_name: has }, { area_name: has }, { description: has }, { aboutOrder: { order_no: has } }, { client: { OR: [{ name: has }, { short_name: has }] } }] } : {}),
   };
 };
 const ROW = {
@@ -170,6 +175,7 @@ const rowView = (t: Row) => ({
   complaint_label: t.complaint_type ? COMPLAINT_LABEL[t.complaint_type] : null,
   status: t.status,
   store_name: t.store_name,
+  area_name: t.area_name,
   description: t.description,
   order_no: t.aboutOrder?.order_no ?? null,
   chargeable: t.chargeable,
@@ -198,36 +204,51 @@ export async function myTickets(req: Request, res: Response) {
   }
 }
 
-/** The client's orders to pick from, newest first, with their stores. */
+/** The client's orders to pick from, newest first, with their stores, and the areas we work in. */
 export async function myTicketOptions(req: Request, res: Response) {
   try {
     const client = await mine(req);
-    const orders = await prisma.order.findMany({
-      where: { client_id: client.id, merged_into_id: null },
-      orderBy: [{ date: "desc" }, { id: "desc" }],
-      take: 300,
-      select: { id: true, order_no: true, date: true, stores: { orderBy: { s_no: "asc" }, select: { store_name: true, location: true } } },
-    });
-    res.json({ orders, complaint_types: Object.entries(COMPLAINT_LABEL).map(([value, label]) => ({ value, label })) });
+    const [orders, areas] = await Promise.all([
+      prisma.order.findMany({
+        where: { client_id: client.id, merged_into_id: null },
+        orderBy: [{ date: "desc" }, { id: "desc" }],
+        take: 300,
+        select: { id: true, order_no: true, date: true, stores: { orderBy: { s_no: "asc" }, select: { store_name: true, location: true } } },
+      }),
+      activeAreas(),
+    ]);
+    res.json({ orders, areas: areas.map((a) => a.name), complaint_types: Object.entries(COMPLAINT_LABEL).map(([value, label]) => ({ value, label })) });
   } catch (err) {
     failed(res, "my options", err);
   }
 }
 
+/** Where the work is and who to meet there: given by the client, and corrected by the CSM. */
+const place = {
+  store_name: optional(120),
+  area_name: optional(80),
+  address: optional(300),
+  contact_name: optional(80),
+  contact_phone: phone,
+};
+/** An area in Locations takes its name there; any other stays as the client typed it. */
+const listedArea = async (name: string | null) => (name ? (findArea(await activeAreas(), name)?.name ?? name) : null);
+
 const createBody = z
   .object({
+    ...place,
+    lat: z.number().min(-90).max(90).nullish(),
+    lng: z.number().min(-180).max(180).nullish(),
     kind: z.enum([...REQUEST_KINDS, "COMPLAINT"], { errorMap: () => ({ message: "Pick what you need." }) }),
     complaint_type: z.enum(["QUALITY", "DELAY", "STAFF", "BILLING", "OTHER"]).nullish(),
     order_id: z.number().int().positive().nullish(),
-    store_name: optional(120),
-    address: optional(300),
-    contact_name: optional(80),
-    contact_phone: phone,
     description: z.string().trim().min(5, "Describe it in a few words.").max(2000),
   })
   .superRefine((b, ctx) => {
     if (b.kind === "COMPLAINT" && !b.complaint_type) ctx.addIssue({ code: "custom", path: ["complaint_type"], message: "Pick what the complaint is about." });
     if (b.kind !== "COMPLAINT" && !b.store_name) ctx.addIssue({ code: "custom", path: ["store_name"], message: "Enter the store name." });
+    if (b.kind === "RECCE" && !b.area_name) ctx.addIssue({ code: "custom", path: ["area_name"], message: "Pick the area we should visit." });
+    if ((b.lat == null) !== (b.lng == null)) ctx.addIssue({ code: "custom", path: ["lat"], message: "The map location is not complete. Take it again." });
   });
 
 export async function createTicket(req: Request, res: Response) {
@@ -238,14 +259,15 @@ export async function createTicket(req: Request, res: Response) {
   try {
     const client = await mine(req);
     if (order_id && !(await prisma.order.count({ where: { id: order_id, client_id: client.id, merged_into_id: null } }))) return fail(res, 400, "Pick one of your own orders.");
+    const area_name = await listedArea(b.area_name);
     const t = await prisma.$transaction(async (tx) => {
       const made = await tx.clientTicket.create({
-        data: { ...b, ticket_no: await nextTicketNo(tx, b.kind), complaint_type: b.kind === "COMPLAINT" ? complaint_type : null, about_order_id: order_id ?? null, client_id: client.id, created_by: me.id },
+        data: { ...b, area_name, ticket_no: await nextTicketNo(tx, b.kind), complaint_type: b.kind === "COMPLAINT" ? complaint_type : null, about_order_id: order_id ?? null, client_id: client.id, created_by: me.id },
       });
       await addTicketEvent(tx, made.id, `${word(made)} sent`, me.id);
       return made;
     });
-    const what = t.complaint_type ? COMPLAINT_LABEL[t.complaint_type] : `${KIND_LABEL[t.kind]}, ${t.store_name}`;
+    const what = t.complaint_type ? COMPLAINT_LABEL[t.complaint_type] : [KIND_LABEL[t.kind], t.store_name, t.area_name].filter(Boolean).join(", ");
     await tell(await handlersOf(t), me.id, `New ${word(t).toLowerCase()}: ${t.ticket_no}`, `${client.name}. ${what}: ${short(t.description)}`, "info", t);
     return sendMine(req, res, t.id, 201);
   } catch (err) {
@@ -393,7 +415,7 @@ async function officeView(t: Full, me: NonNullable<Me>) {
   // ticketScope let them open it, so only the view-only Operations Head may not act.
   const act = !me.view_only;
   const admin = act && me.role === "ADMIN";
-  const working = act && !complaint && t.status === "IN_PROGRESS";
+  const working = act && !complaint && (t.status === "IN_PROGRESS" || (t.status === "OPEN" && acceptsItself(t.kind)));
   return {
     ...common(t),
     client: { id: t.client.id, name: t.client.name },
@@ -408,6 +430,7 @@ async function officeView(t: Full, me: NonNullable<Me>) {
     quotations: t.quotations,
     can: {
       message: act && open,
+      edit: act && !complaint && open,
       accept: act && !complaint && t.status === "OPEN",
       resolve: act && (complaint ? open : t.status === "IN_PROGRESS"),
       ask_decline: act && !complaint && me.role === "CSM" && open && !t.decline_asked_at,
@@ -523,6 +546,26 @@ const requestOnly = (t: ClientTicket) => {
   if (t.kind === "COMPLAINT") throw new TicketRefused(409, "This cannot be done on a complaint.");
 };
 
+const DETAIL_WORDS = { store_name: "store name", area_name: "area", address: "address", contact_name: "contact person", contact_phone: "contact number", description: "work asked for" } as const;
+
+/** The CSM corrects what the client sent (owner, 2026-12-31). Their history names the details that changed. */
+export const editTicket = step(
+  "edit",
+  z.object({ ...place, store_name: z.string().trim().min(1, "Enter the store name.").max(120), description: z.string().trim().min(5, "Describe it in a few words.").max(2000) }),
+  async (tx, t, b, me) => {
+    requestOnly(t);
+    if (t.kind === "RECCE" && !b.area_name) throw new TicketRefused(400, "Pick the area to visit.");
+    const data = { ...b, area_name: await listedArea(b.area_name) };
+    const changed = (Object.keys(DETAIL_WORDS) as (keyof typeof DETAIL_WORDS)[]).filter((k) => data[k] !== t[k]);
+    if (!changed.length) return t;
+    await addTicketEvent(tx, t.id, `Details corrected: ${changed.map((k) => DETAIL_WORDS[k]).join(", ")}`, me.id);
+    // What was there before stays on our side's history.
+    await addTicketEvent(tx, t.id, `Before: ${changed.map((k) => `${DETAIL_WORDS[k]}: ${t[k] ?? "empty"}`).join("; ")}`, me.id, false);
+    return tx.clientTicket.update({ where: { id: t.id }, data });
+  },
+  async () => undefined,
+);
+
 export const acceptTicket = step(
   "accept",
   z.object({ chargeable: z.boolean().nullish() }),
@@ -615,7 +658,7 @@ export const assignTicket = step(
     await addTicketEvent(tx, t.id, `Given to ${csm.name}`, me.id, false);
     return tx.clientTicket.update({ where: { id: t.id }, data: { csm_user_id: csm.id } });
   },
-  (t, _b, me) => tell([t.csm_user_id!], me.id, `New request: ${t.ticket_no}`, `${KIND_LABEL[t.kind]}, ${t.store_name}: ${short(t.description)}`, "info", t),
+  (t, _b, me) => tell([t.csm_user_id!], me.id, `New request: ${t.ticket_no}`, `${[KIND_LABEL[t.kind], t.store_name, t.area_name].filter(Boolean).join(", ")}: ${short(t.description)}`, "info", t),
 );
 
 const recceBody = z.object({

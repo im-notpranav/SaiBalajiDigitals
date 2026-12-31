@@ -7,7 +7,7 @@ import type { QuotationStatus } from "./quotations";
  */
 
 export type TicketType = "request" | "complaint";
-export type TicketKind = "REPAIR" | "NEW_SIGNAGE" | "BRANDING" | "COMPLAINT";
+export type TicketKind = "RECCE" | "ESTIMATION" | "REPAIR" | "BRANDING" | "NEW_SIGNAGE" | "COMPLAINT";
 export type TicketStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "DECLINED" | "CANCELLED";
 export type TicketSide = "mine" | "office";
 export const MAX_TICKET_PHOTOS = 5;
@@ -22,6 +22,7 @@ export interface TicketRow {
   complaint_label: string | null;
   status: TicketStatus;
   store_name: string | null;
+  area_name: string | null;
   description: string;
   order_no: string | null;
   chargeable: boolean | null;
@@ -44,7 +45,11 @@ interface TicketBase {
   status: TicketStatus;
   order: { id: number; order_no: string } | null;
   store_name: string | null;
+  area_name: string | null;
   address: string | null;
+  /** The map point the client shared. */
+  lat: number | null;
+  lng: number | null;
   contact_name: string | null;
   contact_phone: string | null;
   description: string;
@@ -73,7 +78,7 @@ export interface OfficeTicket extends TicketBase {
   history: { id: number; text: string; at: string; by: string | null; for_client: boolean }[];
   recces: { id: number; recce_no: string | null; status: "DRAFT" | "SUBMITTED"; store_name: string; by: string }[];
   quotations: { id: number; quote_no: string; revision: number; status: QuotationStatus }[];
-  can: Record<"message" | "accept" | "resolve" | "ask_decline" | "decline" | "keep" | "assign" | "recce" | "quote" | "order", boolean>;
+  can: Record<"message" | "edit" | "accept" | "resolve" | "ask_decline" | "decline" | "keep" | "assign" | "recce" | "quote" | "order", boolean>;
 }
 
 export interface TicketFilters {
@@ -97,6 +102,8 @@ export const ticketPhotoUrl = (side: TicketSide, id: number, photoId: number) =>
 
 export interface MyTicketOptions {
   orders: { id: number; order_no: string; date: string; stores: { store_name: string; location: string }[] }[];
+  /** The areas in Locations. */
+  areas: string[];
   complaint_types: { value: string; label: string }[];
 }
 export const fetchMyTicketOptions = () => apiFetch<MyTicketOptions>(`${ROOT.mine}/options`);
@@ -112,7 +119,10 @@ export interface NewTicket {
   complaint_type?: string;
   order_id: number | null;
   store_name: string;
+  area_name?: string;
   address: string;
+  lat?: number | null;
+  lng?: number | null;
   contact_name: string;
   contact_phone: string;
   description: string;
@@ -122,7 +132,7 @@ export const addTicketPhoto = (id: number, jpeg: Blob) =>
   apiClient.post<MyTicket>(`${ROOT.mine}/${id}/photos`, jpeg, { headers: { "Content-Type": "image/jpeg" } }).then((r) => r.data);
 export const myTicketStep = (id: number, step: "messages" | "cancel" | "reopen", data: object = {}) => apiFetch<MyTicket>(`${ROOT.mine}/${id}/${step}`, { method: "POST", data });
 
-export type OfficeStep = "messages" | "accept" | "resolve" | "ask-decline" | "decline" | "keep" | "assign" | "recce";
+export type OfficeStep = "messages" | "edit" | "accept" | "resolve" | "ask-decline" | "decline" | "keep" | "assign" | "recce";
 export const officeTicketStep = (id: number, step: OfficeStep, data: object = {}) => apiFetch<OfficeTicket>(`${ROOT.office}/${id}/${step}`, { method: "POST", data });
 
 export interface TicketLimits {

@@ -1,6 +1,6 @@
 /**
- * Rules for what clients send from their own login (owner, 2026-12-27): requests (repair and
- * service, new signage, branding) go to the client's CSM and backup CSM; complaints are seen on our
+ * Rules for what clients send from their own login (owner, 2026-12-27): requests (Recce, estimation,
+ * repair and service, branding, new signage) go to the client's CSM and backup CSM; complaints are seen on our
  * side by the Super Admin alone. Every read and step must go through ticketScope.
  */
 import { csmFilter } from "./csm-cover";
@@ -13,8 +13,13 @@ import { withRole } from "./roles";
 type Db = Prisma.TransactionClient | typeof prisma;
 export type TicketViewer = { id: number; role: string; is_super_admin?: boolean; view_only?: boolean };
 
-export const REQUEST_KINDS = ["REPAIR", "NEW_SIGNAGE", "BRANDING"] as const;
+/** In the order the client sees them (owner, 2026-12-31). */
+export const REQUEST_KINDS = ["RECCE", "ESTIMATION", "REPAIR", "BRANDING", "NEW_SIGNAGE"] as const;
+/** Sending the Recce or making the quotation is the answer to these, so it accepts them too (2026-12-31). */
+export const acceptsItself = (kind: ClientTicketKind) => kind === "RECCE" || kind === "ESTIMATION";
 export const KIND_LABEL: Record<ClientTicketKind, string> = {
+  RECCE: "Recce request",
+  ESTIMATION: "Estimation request",
   REPAIR: "Repair and service",
   NEW_SIGNAGE: "New signage",
   BRANDING: "Branding",
@@ -76,13 +81,20 @@ export async function lockTicket(tx: Prisma.TransactionClient, id: number, scope
 export const addTicketEvent = (tx: Prisma.TransactionClient, ticketId: number, text: string, actorId: number | null, forClient = true) =>
   tx.clientTicketEvent.create({ data: { ticket_id: ticketId, text, actor_id: actorId, for_client: forClient } });
 
-/** The accepted request a Recce, quotation or order is made for, when it is this person's. Locks it. */
+/**
+ * The accepted request a Recce, quotation or order is made for, when it is this person's. Locks it.
+ * A Recce or estimation request still waiting is accepted here.
+ */
 export async function workableRequest(tx: Prisma.TransactionClient, id: number, u: TicketViewer, clientId?: number | null): Promise<ClientTicket> {
   const t = await lockTicket(tx, id, { AND: [ticketScope(u), { kind: { not: "COMPLAINT" } }] });
   if (u.view_only) throw new TicketRefused(403, "You can only view this request.");
-  if (t.status === "OPEN") throw new TicketRefused(409, `Accept request ${t.ticket_no} first.`);
-  if (t.status !== "IN_PROGRESS") throw new TicketRefused(409, `Request ${t.ticket_no} is closed.`);
+  if (t.status === "OPEN" && !acceptsItself(t.kind)) throw new TicketRefused(409, `Accept request ${t.ticket_no} first.`);
+  if (!isOpenTicket(t.status)) throw new TicketRefused(409, `Request ${t.ticket_no} is closed.`);
   if (clientId !== undefined && clientId !== t.client_id) throw new TicketRefused(400, `Request ${t.ticket_no} is from another client. Pick the client who sent it.`);
+  if (t.status === "OPEN") {
+    await addTicketEvent(tx, id, "Request accepted", u.id);
+    return tx.clientTicket.update({ where: { id }, data: { status: "IN_PROGRESS", accepted_at: new Date(), decline_asked_at: null, decline_ask_reason: null } });
+  }
   return t;
 }
 

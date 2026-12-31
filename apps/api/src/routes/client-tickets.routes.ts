@@ -4,6 +4,7 @@ import {
   askDecline,
   assignTicket,
   declineTicket,
+  editTicket,
   getTicket,
   getTicketSettings,
   keepTicket,
@@ -37,6 +38,7 @@ router.get("/", listTickets);
 router.get("/:id", getTicket);
 router.get("/:id/photos/:photoId", ticketPhoto);
 router.post("/:id/messages", officeMessage);
+router.post("/:id/edit", editTicket);
 router.post("/:id/accept", acceptTicket);
 router.post("/:id/resolve", resolveTicket);
 router.post("/:id/recce", ticketRecce);

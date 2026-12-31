@@ -2,7 +2,7 @@ import { NameText } from "@/components/common/NameText";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, ChevronRight, FileSignature, Phone, PlusCircle, ScanSearch, UserPlus, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, FileSignature, Pencil, Phone, PlusCircle, ScanSearch, UserPlus, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -33,7 +33,7 @@ import { rowOpen } from "@/hooks/useRowLink";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
-import { Facts, Pager, Panel, STATUS_LABELS, TicketBadge, TicketHistory, TicketPhotos, TicketThread, when, WordsDialog } from "./ticket-bits";
+import { Facts, mapUrl, MapLink, Pager, Panel, STATUS_LABELS, TicketBadge, TicketHistory, TicketPhotos, TicketThread, when, WordsDialog } from "./ticket-bits";
 
 /** Our side: the CSM's and the Admin's copy of the requests, and the Super Admin's complaints. */
 export type TicketBaseRoute = "/employee/client-requests" | "/admin/client-requests" | "/admin/complaints";
@@ -81,8 +81,8 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
           complaint
             ? "Sent by clients from their login. Only the Super Admin sees these."
             : base === "/employee/client-requests"
-              ? "Repairs, new signage and branding your clients asked for. Accept each one, then arrange a Recce, a quotation or the order."
-              : "Repairs, new signage and branding clients asked for. Their CSM accepts and does each one."
+              ? "What your clients asked for. Send a Recce or make the quotation straight from the request; accept the others first."
+              : "What clients asked for from their login. Their CSM does each one."
         }
         crumbs={[{ label: complaint ? "Client Complaints" : "Client Requests" }]}
       />
@@ -121,6 +121,7 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
                   <p className="truncate text-xs text-muted-foreground">
                     {r.complaint_label ?? r.kind_label}
                     {r.store_name && ` · ${r.store_name}`}
+                    {r.area_name && `, ${r.area_name}`}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {when(r.created_at)}
@@ -162,7 +163,10 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
                         <td className="whitespace-nowrap">{when(r.created_at)}</td>
                         <td className="max-w-[220px] font-medium"><NameText>{r.client.name}</NameText></td>
                         <td>{r.complaint_label ?? r.kind_label}</td>
-                        <td>{r.store_name ?? "–"}</td>
+                        <td>
+                          {r.store_name ?? "–"}
+                          {r.area_name && <span className="block text-xs text-muted-foreground"><NameText>{r.area_name}</NameText></span>}
+                        </td>
                         <td className="whitespace-nowrap">{r.order_no ?? "–"}</td>
                         {base === "/admin/client-requests" && <td>{r.csm ?? <span className="text-muted-foreground">Not assigned</span>}</td>}
                       </tr>
@@ -179,9 +183,10 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
   );
 }
 
-type Dialog = "accept" | "resolve" | "ask-decline" | "decline" | "keep" | "assign" | "recce" | null;
+type Dialog = "edit" | "accept" | "resolve" | "ask-decline" | "decline" | "keep" | "assign" | "recce" | null;
 const DONE: Record<OfficeStep, string | null> = {
   messages: null,
+  edit: "Details saved. The client sees the change.",
   accept: "Request accepted. The client is told.",
   resolve: "Marked as resolved. The client is told.",
   "ask-decline": "The Admin is asked to decline it.",
@@ -215,6 +220,8 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
   const orderTo = office === "/admin" ? "/admin/orders/$id" : "/employee/orders/$id";
   const link = "font-semibold text-primary underline-offset-2 hover:underline";
   const close = () => setDialog(null);
+  /** A Recce or an estimation asked for: sending the Recce or making the quotation accepts it. */
+  const direct = t.kind === "RECCE" || t.kind === "ESTIMATION";
   const run = (s: OfficeStep, key: "reason" | "note") => ({ isPending: step.isPending, mutate: (text: string) => step.mutate({ step: s, data: { [key]: text } }) });
   const newQuote = office === "/admin" ? "/admin/quotations/new" : "/employee/quotations/new";
 
@@ -237,17 +244,17 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
 
       <div className="mb-5 flex flex-wrap gap-2 empty:hidden [&>*]:flex-1 sm:[&>*]:flex-none">
         {can.accept && (
-          <Button onClick={() => setDialog("accept")}>
+          <Button variant={direct ? "outline" : "default"} onClick={() => setDialog("accept")}>
             <CheckCircle2 className="mr-1.5 h-4 w-4" /> Accept request
           </Button>
         )}
         {can.recce && (
-          <Button variant="outline" onClick={() => setDialog("recce")}>
+          <Button variant={t.kind === "RECCE" && !t.recces.length ? "default" : "outline"} onClick={() => setDialog("recce")}>
             <ScanSearch className="mr-1.5 h-4 w-4" /> Send for Recce
           </Button>
         )}
         {can.quote && (
-          <Button asChild variant="outline">
+          <Button asChild variant={t.kind === "ESTIMATION" && !t.quotations.length ? "default" : "outline"}>
             <Link to={newQuote} search={{ request: t.id }}>
               <FileSignature className="mr-1.5 h-4 w-4" /> Make quotation
             </Link>
@@ -258,6 +265,11 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
             <Link to="/employee/new-order" search={{ request: t.id }}>
               <PlusCircle className="mr-1.5 h-4 w-4" /> Create order
             </Link>
+          </Button>
+        )}
+        {can.edit && (
+          <Button variant="outline" onClick={() => setDialog("edit")}>
+            <Pencil className="mr-1.5 h-4 w-4" /> Edit details
           </Button>
         )}
         {can.assign && (
@@ -300,7 +312,7 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
       )}
       {t.status === "OPEN" && !t.late && (
         <p className="mb-5 text-sm text-muted-foreground">
-          {complaint ? "Reply" : "Accept it"} within {t.limit_hours} hours of its arrival.
+          {complaint ? "Reply" : t.kind === "RECCE" ? "Send the Recce" : t.kind === "ESTIMATION" ? "Send a Recce or make the quotation" : "Accept it"} within {t.limit_hours} hours of its arrival.
         </p>
       )}
 
@@ -328,7 +340,9 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
                 ],
                 ["CSM", complaint ? null : t.csms.join(", ") || "Not assigned yet"],
                 ["Store", t.store_name],
+                ["Area", t.area_name],
                 ["Address", t.address],
+                ["Map location", t.lat != null && t.lng != null && <MapLink lat={t.lat} lng={t.lng} />],
                 ["Contact person", t.contact_name],
                 ["Contact number", t.contact_phone],
                 [complaint ? "What went wrong" : "What needs to be done", t.description, true],
@@ -351,6 +365,7 @@ export function OfficeTicketPage({ base, id }: { base: TicketBaseRoute; id: numb
         />
       </div>
 
+      {dialog === "edit" && <EditDialog t={t} pending={step.isPending} onSave={(data) => step.mutate({ step: "edit", data })} onClose={close} />}
       {dialog === "accept" && <AcceptDialog t={t} pending={step.isPending} onAccept={(chargeable) => step.mutate({ step: "accept", data: { chargeable } })} onClose={close} />}
       {dialog === "resolve" && <WordsDialog title={`Mark ${t.ticket_no} as resolved`} description="The client reads this note, and can reopen it within 7 days." label="What was done?" action="Mark resolved" step={run("resolve", "note")} onClose={close} />}
       {dialog === "ask-decline" && <WordsDialog title="Ask the Admin to decline it" description="The client is not told of this. Only the Admin can decline a request." label="Why should it be declined?" action="Ask Admin" step={run("ask-decline", "reason")} onClose={close} />}
@@ -447,11 +462,68 @@ function AssignDialog({ pending, onAssign, onClose }: { pending: boolean; onAssi
   );
 }
 
+/** Puts right what the client typed. The client reads what it says now; what it said before stays in our history. */
+function EditDialog({ t, pending, onSave, onClose }: { t: OfficeTicket; pending: boolean; onSave: (data: object) => void; onClose: () => void }) {
+  const options = useOptions().data;
+  const [f, setF] = useState({
+    store_name: t.store_name ?? "",
+    area_name: t.area_name ?? "",
+    address: t.address ?? "",
+    contact_name: t.contact_name ?? "",
+    contact_phone: t.contact_phone ?? "",
+    description: t.description,
+  });
+  const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
+  const changed = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k].trim() !== (t[k] ?? ""));
+  const text = (k: "store_name" | "address" | "contact_name" | "contact_phone", label: string, max: number) => (
+    <div className="grid content-start gap-1.5">
+      <Label htmlFor={`te-${k}`}>{label}</Label>
+      <Input id={`te-${k}`} value={f[k]} maxLength={max} onChange={(e) => set(k)(e.target.value)} />
+    </div>
+  );
+  return (
+    <StepDialog
+      title={`Edit ${t.ticket_no}`}
+      description="The client sees the new details."
+      action="Save"
+      ready={changed && !!f.store_name.trim() && (t.kind !== "RECCE" || !!f.area_name.trim()) && f.description.trim().length >= 5}
+      step={{ isPending: pending, mutate: () => onSave(f) }}
+      onClose={onClose}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        {text("store_name", "Store name *", 120)}
+        <div className="grid content-start gap-1.5">
+          <Label htmlFor="te-area">Area{t.kind === "RECCE" && " *"}</Label>
+          <Combobox id="te-area" value={f.area_name} onChange={(v) => set("area_name")(v.slice(0, 80))} options={options?.areas ?? []} placeholder="Pick the area" className="w-full" />
+        </div>
+        {text("contact_name", "Contact person", 80)}
+        {text("contact_phone", "Contact number", 20)}
+      </div>
+      {text("address", "Address", 300)}
+      <div className="grid gap-1.5">
+        <Label htmlFor="te-description">What needs to be done *</Label>
+        <Textarea id="te-description" rows={4} maxLength={2000} value={f.description} onChange={(e) => set("description")(e.target.value)} />
+      </div>
+    </StepDialog>
+  );
+}
+
 function RecceDialog({ t, pending, onSend, onClose }: { t: OfficeTicket; pending: boolean; onSend: (data: object) => void; onClose: () => void }) {
   const options = useOptions().data;
   const people = options?.surveyors ?? [];
-  const [f, setF] = useState({ store_name: t.store_name ?? "", address: t.address ?? "", manager_name: t.contact_name ?? "", manager_phone: t.contact_phone ?? "", notes: t.description.slice(0, 1000) });
-  const [area, setArea] = useState("");
+  // The Paster gets the map point too: as the address when none was written, else with the remarks.
+  const map = t.lat != null && t.lng != null ? mapUrl(t.lat, t.lng) : "";
+  const [f, setF] = useState({
+    store_name: t.store_name ?? "",
+    address: t.address ?? map,
+    manager_name: t.contact_name ?? "",
+    manager_phone: t.contact_phone ?? "",
+    notes: map && t.address ? `${t.description.slice(0, 900)}\nMap: ${map}` : t.description.slice(0, 1000),
+  });
+  const [picked, setArea] = useState<string | null>(null);
+  // Only an area in Locations can be sent; the client may have typed another.
+  const listed = options?.areas.find((a) => a.toLowerCase() === t.area_name?.toLowerCase());
+  const area = picked ?? listed ?? "";
   const [paster, setPaster] = useState("");
   const text = (k: "store_name" | "address" | "manager_name" | "manager_phone", label: string, max: number) => (
     <div className="grid content-start gap-1.5">
@@ -466,6 +538,11 @@ function RecceDialog({ t, pending, onSend, onClose }: { t: OfficeTicket; pending
         <div className="grid content-start gap-1.5">
           <Label htmlFor="tr-area">Area *</Label>
           <Combobox id="tr-area" listOnly value={area} onChange={setArea} options={options?.areas ?? []} placeholder="Pick the area" className="w-full" />
+          {t.area_name && options && !listed && (
+            <p className="text-xs text-muted-foreground">
+              The client wrote "<NameText>{t.area_name}</NameText>", which is not in Locations.
+            </p>
+          )}
         </div>
         {text("manager_name", "Contact person", 80)}
         {text("manager_phone", "Contact number", 20)}

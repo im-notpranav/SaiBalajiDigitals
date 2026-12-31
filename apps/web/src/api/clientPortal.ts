@@ -1,6 +1,6 @@
 import { apiDownload, apiFetch } from "./client";
 
-/** The client portal (2026-12-16): a CLIENT login's own orders, without rates or order value. */
+/** The client portal (2026-12-16): a CLIENT login's own orders, without rates; with the order's value since 2026-12-31. */
 export interface ClientLine {
   id: number;
   s_no: number;
@@ -55,7 +55,57 @@ export interface ClientOrders {
 }
 export const fetchClientOrders = (page:number, q:string, show:string) => apiFetch<ClientOrders>("/client-portal/orders",{params:{page,q,show}});
 
-export const fetchClientOrder = (id: number) => apiFetch<ClientOrder>(`/client-portal/orders/${id}`);
+/** Where an order is and for how long (owner, 2026-12-31). Days are working days, Sundays left out. */
+export type ClientState = "received" | "production" | "installation" | "billing" | "payment" | "completed";
+export interface ClientOrderStatus {
+  state: ClientState;
+  state_since: string;
+  /** Null once completed. */
+  state_days: number | null;
+  order_days: number;
+  /** Before GST; null while the order has no lines yet. */
+  order_amount: number | null;
+  order_qty: number;
+}
+export const fetchClientOrder = (id: number) => apiFetch<ClientOrder & ClientOrderStatus>(`/client-portal/orders/${id}`);
+
+export interface ClientFigure {
+  orders: number;
+  amount: number;
+  qty: number;
+}
+export interface ClientFigures {
+  total: ClientFigure;
+  states: Record<ClientState, ClientFigure>;
+}
+/** Orders, value and pieces of the orders dated in the range (YYYY-MM-DD, both days counted). */
+export const fetchClientFigures = (from: string, to: string) => apiFetch<ClientFigures>("/client-portal/orders/figures", { params: { from, to } });
+
+export interface ClientStatusRow extends ClientOrderStatus {
+  id: number;
+  order_no: string;
+  date: string;
+  po_number: string | null;
+  stores: { store_name: string; location: string }[];
+}
+export interface ClientStatusFilters {
+  from: string;
+  to: string;
+  state?: ClientState;
+  q?: string;
+  page: number;
+}
+export const fetchClientStatus = (params: ClientStatusFilters) =>
+  apiFetch<{
+    linked: boolean;
+    figures: ClientFigures;
+    /** Open orders dated before the range, and the oldest one's day. */
+    older_open: { orders: number; from: string | null };
+    total: number;
+    page: number;
+    pages: number;
+    orders: ClientStatusRow[];
+  }>("/client-portal/orders/status", { params });
 
 /** 1 to 5 stars on finished work. */
 export const rateOrder = (id: number, rating: number, comment: string | null) =>

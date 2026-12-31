@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, ImagePlus, Loader2, Plus, RotateCcw, X, XCircle } from "lucide-react";
+import { ChevronRight, Plus, RotateCcw, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -14,7 +14,6 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { StepDialog } from "@/components/leads/LeadDetailPage";
 import {
-  addTicketPhoto,
   createTicket,
   fetchMyTicket,
   fetchMyTicketOptions,
@@ -23,21 +22,21 @@ import {
   myTicketStep,
   type MyTicket,
   type TicketFilters,
-  type TicketKind,
   type TicketRow,
   type TicketType,
 } from "@/api/clientRequests";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
-import { shrinkImage } from "@/lib/image";
-import { Facts, Pager, Panel, TicketBadge, TicketHistory, TicketPhotos, TicketThread, when, WordsDialog } from "./ticket-bits";
+import { NewRequest } from "./NewRequest";
+import { PhotoButton, PhotoPicker, sendPhotos } from "./ticket-photos";
+import { Facts, MapLink, Pager, Panel, TicketBadge, TicketHistory, TicketPhotos, TicketThread, when, WordsDialog } from "./ticket-bits";
 
 /** The client's own pages: requests to their CSM, and complaints to the management. */
 const TEXT = {
   request: {
-    title: "Requests",
-    about: "Ask for a repair, new signage or branding. Your request goes to the person who looks after your account.",
+    title: "New Request",
+    about: "Pick what you need. It goes straight to the person who looks after your account.",
     add: "New request",
     empty: "No requests here",
   },
@@ -51,12 +50,6 @@ const TEXT = {
 const pageOf = (type: TicketType) => (type === "complaint" ? "/client/complaints" : "/client/requests") as "/client/requests";
 const itemOf = (type: TicketType) => `${pageOf(type)}/$id` as "/client/requests/$id";
 
-const KINDS: { value: TicketKind; label: string }[] = [
-  { value: "REPAIR", label: "Repair and service" },
-  { value: "NEW_SIGNAGE", label: "New signage" },
-  { value: "BRANDING", label: "Branding" },
-];
-
 /** One request or complaint in a list; it opens its page. */
 function TicketCard({ type, t }: { type: TicketType; t: TicketRow }) {
   return (
@@ -69,6 +62,7 @@ function TicketCard({ type, t }: { type: TicketType; t: TicketRow }) {
         <p className="text-sm font-medium">
           {t.complaint_label ?? t.kind_label}
           {t.store_name && ` · ${t.store_name}`}
+          {t.area_name && `, ${t.area_name}`}
           {t.order_no && ` · Order ${t.order_no}`}
         </p>
         <p className="truncate text-sm text-muted-foreground">{t.description}</p>
@@ -89,7 +83,7 @@ export function OpenRequests() {
   const list = useQuery(openRequests);
   if (list.isLoading) return <LoadingState label="Loading…" />;
   if (!list.data) return <ErrorState error={list.error} onRetry={() => list.refetch()} />;
-  if (!list.data.tickets.length) return <EmptyState title="No open requests" description="Press New request to ask for a repair, new signage or branding." />;
+  if (!list.data.tickets.length) return <EmptyState title="No open requests" description="Press New request to ask for a Recce, an estimation, a repair, branding or new signage." />;
   return (
     <div className="space-y-2">
       {list.data.tickets.slice(0, 5).map((t) => (
@@ -105,11 +99,13 @@ export function ClientTicketsPage({ type }: { type: TicketType }) {
   const [adding, setAdding] = useState(false);
   const [typed, setTyped] = useState("");
   const [f, setF] = useState<TicketFilters>({ type, state: "open", q: "", page: 1 });
+  // A request has its form on the page; only a complaint opens a box.
   useAddLink(type, true, () => setAdding(true));
   useEffect(() => {
     const t = setTimeout(() => setF((p) => (p.q === typed.trim() ? p : { ...p, q: typed.trim(), page: 1 })), 300);
     return () => clearTimeout(t);
   }, [typed]);
+  const opened = (t: MyTicket) => navigate({ to: itemOf(type), params: { id: String(t.id) } });
   const list = useQuery({ queryKey: ["my-tickets", f], queryFn: () => fetchMyTickets(f), placeholderData: keepPreviousData, refetchInterval: 60_000 });
 
   return (
@@ -118,11 +114,19 @@ export function ClientTicketsPage({ type }: { type: TicketType }) {
         title={text.title}
         description={text.about}
         actions={
-          <Button size="lg" className="rounded-xl" onClick={() => setAdding(true)}>
-            <Plus className="mr-1.5 h-4 w-4" /> {text.add}
-          </Button>
+          type === "complaint" && (
+            <Button size="lg" className="rounded-xl" onClick={() => setAdding(true)}>
+              <Plus className="mr-1.5 h-4 w-4" /> {text.add}
+            </Button>
+          )
         }
       />
+      {type === "request" && (
+        <div className="mb-8">
+          <NewRequest onSent={opened} />
+        </div>
+      )}
+      {type === "request" && <h2 className="mb-3 text-base font-semibold">Your requests</h2>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <ViewTabs
           label={text.title}
@@ -134,14 +138,14 @@ export function ClientTicketsPage({ type }: { type: TicketType }) {
           value={f.state}
           onChange={(state) => setF((p) => ({ ...p, state, page: 1 }))}
         />
-        <TableSearch value={typed} onChange={setTyped} placeholder="Search number, store or order" className="max-w-md" />
+        <TableSearch value={typed} onChange={setTyped} placeholder="Search number, store, area or order" className="max-w-md" />
       </div>
       {list.isLoading ? (
         <LoadingState label="Loading…" />
       ) : !list.data ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : !list.data.tickets.length ? (
-        <EmptyState title={text.empty} description={f.q || f.state !== "open" ? "Change the search or the tab to see others." : `Press ${text.add} to send one.`} />
+        <EmptyState title={text.empty} description={f.q || f.state !== "open" ? "Change the search or the tab to see others." : type === "complaint" ? `Press ${text.add} to send one.` : "Pick what you need above to send one."} />
       ) : (
         <div className="space-y-2">
           {list.data.tickets.map((t) => (
@@ -150,36 +154,17 @@ export function ClientTicketsPage({ type }: { type: TicketType }) {
           <Pager page={f.page} pages={list.data.pages} onPage={(page) => setF((p) => ({ ...p, page }))} />
         </div>
       )}
-      {adding && <NewTicketDialog type={type} onClose={() => setAdding(false)} onSent={(t) => navigate({ to: itemOf(type), params: { id: String(t.id) } })} />}
+      {adding && type === "complaint" && <NewComplaintDialog onClose={() => setAdding(false)} onSent={opened} />}
     </>
   );
 }
 
-/** Shrinks and sends each picture; answers how many did not go. */
-async function sendPhotos(id: number, files: File[]) {
-  let failed = 0;
-  let last: MyTicket | null = null;
-  let why = "";
-  for (const file of files) {
-    try {
-      last = await addTicketPhoto(id, await shrinkImage(file, { maxSide: 1600 }));
-    } catch (e) {
-      failed++;
-      why = friendlyError(e);
-    }
-  }
-  if (failed) toast.error(`${failed} photo${failed === 1 ? " was" : "s were"} not added`, { description: why });
-  return last;
-}
-
 const NO_ORDER = "none";
 
-function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose: () => void; onSent: (t: MyTicket) => void }) {
+function NewComplaintDialog({ onClose, onSent }: { onClose: () => void; onSent: (t: MyTicket) => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
-  const complaint = type === "complaint";
   const options = useQuery({ queryKey: ["my-ticket-options"], queryFn: fetchMyTicketOptions, staleTime: 60_000 });
-  const [kind, setKind] = useState<TicketKind | "">(complaint ? "COMPLAINT" : "");
   const [about, setAbout] = useState("");
   const [order, setOrder] = useState(NO_ORDER);
   const [f, setF] = useState({ store_name: "", address: "", contact_name: user?.name ?? "", contact_phone: "", description: "" });
@@ -197,7 +182,7 @@ function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose:
 
   const step = useMutation({
     mutationFn: async () => {
-      const t = await createTicket({ ...f, kind: kind as TicketKind, ...(complaint ? { complaint_type: about } : {}), order_id: picked?.id ?? null });
+      const t = await createTicket({ ...f, kind: "COMPLAINT", complaint_type: about, order_id: picked?.id ?? null });
       // It is sent by now: a photo that fails can be added on its page.
       return (await sendPhotos(t.id, files)) ?? t;
     },
@@ -209,18 +194,6 @@ function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose:
     },
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
-  const choice = (label: string, items: { value: string; label: string }[], value: string, pick: (v: string) => void) => (
-    <div className="grid gap-1.5">
-      <Label>{label} *</Label>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label={label}>
-        {items.map((i) => (
-          <Button key={i.value} type="button" variant={value === i.value ? "default" : "outline"} className="h-auto min-h-10 whitespace-normal px-3" aria-pressed={value === i.value} onClick={() => pick(i.value)}>
-            {i.label}
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
   const input = (k: "store_name" | "address" | "contact_name" | "contact_phone", label: string, max: number, extra: React.ComponentProps<typeof Input> = {}) => (
     <div className="grid content-start gap-1.5">
       <Label htmlFor={`ticket-${k}`}>{label}</Label>
@@ -229,15 +202,17 @@ function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose:
   );
 
   return (
-    <StepDialog
-      title={TEXT[type].add}
-      description={complaint ? "It goes to the management of Sai Balaji Digitals only." : "It goes to the person who looks after your account, who will reply here."}
-      action="Send"
-      ready={!!kind && (!complaint || !!about) && f.description.trim().length >= 5 && (complaint || !!f.store_name.trim())}
-      step={step}
-      onClose={onClose}
-    >
-      {complaint ? choice("What is it about?", options.data?.complaint_types ?? [], about, setAbout) : choice("What do you need?", KINDS, kind, (v) => setKind(v as TicketKind))}
+    <StepDialog title={TEXT.complaint.add} description="It goes to the management of Sai Balaji Digitals only." action="Send" ready={!!about && f.description.trim().length >= 5} step={step} onClose={onClose}>
+      <div className="grid gap-1.5">
+        <Label>What is it about? *</Label>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="What is it about?">
+          {(options.data?.complaint_types ?? []).map((i) => (
+            <Button key={i.value} type="button" variant={about === i.value ? "default" : "outline"} className="h-auto min-h-10 whitespace-normal px-3" aria-pressed={about === i.value} onClick={() => setAbout(i.value)}>
+              {i.label}
+            </Button>
+          ))}
+        </div>
+      </div>
       {options.error && <p className="text-xs text-destructive">{friendlyError(options.error)}</p>}
       <div className="grid gap-1.5">
         <Label htmlFor="ticket-order">About an order (optional)</Label>
@@ -255,7 +230,7 @@ function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose:
         />
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        {input("store_name", complaint ? "Store name" : "Store name *", 120, { list: "ticket-stores", autoComplete: "off" })}
+        {input("store_name", "Store name", 120, { list: "ticket-stores", autoComplete: "off" })}
         {input("address", "Store address", 300)}
         {input("contact_name", "Contact person", 80)}
         {input("contact_phone", "Contact number", 20, { inputMode: "tel" })}
@@ -266,50 +241,11 @@ function NewTicketDialog({ type, onClose, onSent }: { type: TicketType; onClose:
         ))}
       </datalist>
       <div className="grid gap-1.5">
-        <Label htmlFor="ticket-description">{complaint ? "What went wrong? *" : "What needs to be done? *"}</Label>
+        <Label htmlFor="ticket-description">What went wrong? *</Label>
         <Textarea id="ticket-description" rows={4} maxLength={2000} value={f.description} onChange={(e) => set("description")(e.target.value)} />
       </div>
-      <div className="grid gap-1.5">
-        <Label>Photos (optional, up to {MAX_TICKET_PHOTOS})</Label>
-        <div className="flex flex-wrap items-center gap-2">
-          {files.map((file, i) => (
-            <span key={`${file.name}${i}`} className="inline-flex max-w-[12rem] items-center gap-1 rounded-full border bg-background py-0.5 pl-3 pr-1 text-xs">
-              <span className="truncate">{file.name}</span>
-              <button type="button" aria-label={`Remove ${file.name}`} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-muted" onClick={() => setFiles((all) => all.filter((_, x) => x !== i))}>
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </span>
-          ))}
-          <PhotoButton left={MAX_TICKET_PHOTOS - files.length} onPick={(more) => setFiles((all) => [...all, ...more])} />
-        </div>
-      </div>
+      <PhotoPicker files={files} onChange={setFiles} />
     </StepDialog>
-  );
-}
-
-function PhotoButton({ left, busy, onPick }: { left: number; busy?: boolean; onPick: (files: File[]) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  if (left <= 0) return null;
-  return (
-    <>
-      <input
-        ref={ref}
-        type="file"
-        accept="image/*"
-        multiple
-        className="hidden"
-        aria-label="Photos"
-        onChange={(e) => {
-          const all = [...(e.target.files ?? [])];
-          if (all.length > left) toast.info(`Only ${left} more photo${left === 1 ? "" : "s"} can be added.`);
-          if (all.length) onPick(all.slice(0, left));
-          e.target.value = "";
-        }}
-      />
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => ref.current?.click()}>
-        {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ImagePlus className="mr-1.5 h-4 w-4" />} Add photo
-      </Button>
-    </>
   );
 }
 
@@ -393,7 +329,9 @@ export function ClientTicketPage({ type, id }: { type: TicketType; id: number })
               rows={[
                 ["Order", t.order?.order_no],
                 ["Store", t.store_name],
+                ["Area", t.area_name],
                 ["Address", t.address],
+                ["Map location", t.lat != null && t.lng != null && <MapLink lat={t.lat} lng={t.lng} />],
                 ["Contact person", t.contact_name],
                 ["Contact number", t.contact_phone],
                 [type === "complaint" ? "What went wrong" : "What needs to be done", t.description, true],
