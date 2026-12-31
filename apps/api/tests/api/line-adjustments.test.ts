@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { as, makeOrder, makeUser, prisma } from "./helpers";
+import { as, makeOrder, makeUser, prisma, reprintOf } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let csm: Awaited<ReturnType<typeof makeUser>>;
@@ -80,13 +80,13 @@ describe("line Extra / Less Amount (now whole-order only)", () => {
     const item = await itemOf(order.id);
     const stranger = await as(otherCsm)
       .post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`)
-      .send({ type: "Reprint", reason: "Colour off" });
+      .send({ type: "Reprint", reason: "Colour off", reprint_item: await reprintOf(item.id) });
     expect(stranger.status).toBe(403);
 
     await as(admin).put(`/api/orders/${order.id}/items/${item.id}/remark`).send({ remarks: "Sample" });
     const taken = await as(csm)
       .post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`)
-      .send({ type: "Reprint", reason: "Colour off" });
+      .send({ type: "Reprint", reason: "Colour off", reprint_item: await reprintOf(item.id) });
     expect(taken.status).toBe(409);
   });
 

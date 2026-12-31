@@ -43,6 +43,9 @@ export function EntryDialog({
   open,
   entry,
   entries,
+  start,
+  startName,
+  onSaved,
   onClose,
 }: {
   kind: MasterKind;
@@ -51,15 +54,25 @@ export function EntryDialog({
   entry: MasterEntry | null;
   /** The whole list, to warn about a lookalike while typing. */
   entries: MasterEntry[];
+  /** Details to open with, over the entry's own: a cash customer becoming a client. */
+  start?: Partial<Details>;
+  /** The name a new entry opens with. */
+  startName?: string;
+  /** Called with the saved entry, before onClose. */
+  onSaved?: (entry: MasterEntry) => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState<Form>(() => formOf(entry));
+  const opening = (): Form => {
+    const f = formOf(entry);
+    return { ...f, name: f.name || (startName ?? ""), details: { ...f.details, ...start } };
+  };
+  const [form, setForm] = useState<Form>(opening);
   // Reset when the dialog opens for another entry, during render so the first frame is right.
   const [openedFor, setOpenedFor] = useState<MasterEntry | null | undefined>(undefined);
   if (open && openedFor !== entry) {
     setOpenedFor(entry);
-    setForm(formOf(entry));
+    setForm(opening());
   } else if (!open && openedFor !== undefined) {
     setOpenedFor(undefined);
   }
@@ -96,6 +109,7 @@ export function EntryDialog({
       toast.success(entry ? "Saved" : `${KIND_LABELS[kind]} added`, {
         description: moved ? `Changed on ${moved.toLocaleString("en-IN")} ${kind === "CLIENT" ? "orders" : kind === "MEDIA" ? "order items" : "stores"} too.` : undefined,
       });
+      onSaved?.(res.entry);
       onClose();
     },
     onError: (err) => toast.error(errorText(err, "Could not save")),

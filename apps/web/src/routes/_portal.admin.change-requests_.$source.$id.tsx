@@ -181,16 +181,18 @@ function buildCompare(row: QueueRow, order: any, other: any | null, perPiece: (m
     if (st) st.state = "focus";
     delta += (row.kind === "ExtraAmount" ? 1 : -1) * Number(row.amount ?? 0);
   } else if (pending && row.redo && row.item_id) {
-    // A line made again. A reprint is billed in place of the old line, so the total stays the same.
+    // A reprint replaces the original charge. Warranty work leaves it alone.
     const made = lineById.get(row.item_id);
     const old = row.redo.of_id ? lineById.get(row.redo.of_id) : undefined;
     const free = row.redo.kind === "WARRANTY";
     if (made?.now) {
       made.state = "new";
       made.note = `${row.label}${row.reason ? `: ${row.reason}` : ""}. ${free ? "Made and fitted free" : "Billed once approved"}${row.redo.begun ? ". Printing has begun" : ""}`;
-      if (free) made.now = { ...made.now, amount: 0 };
+      made.after = { ...made.now, amount: free ? 0 : made.now.amount };
+      made.now = null;
     }
     if (old?.now && !free) {
+      delta += (made?.after?.amount ?? 0) - (row.redo.original_charge ?? old.now.amount);
       old.state = "focus";
       old.after = { ...old.now, amount: 0 };
       old.note = `Becomes the loss: line ${row.redo.s_no} is printed in its place`;

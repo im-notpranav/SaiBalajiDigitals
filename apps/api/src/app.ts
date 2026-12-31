@@ -16,6 +16,7 @@ import csmRequestsRoutes from "./routes/csm-requests.routes";
 import branchesRoutes from "./routes/branches.routes";
 // Here, not with the routes below: the compiled build loads imports in the order written.
 import { authenticate } from "./middlewares/auth.middleware";
+import { errorHandler } from "./middlewares/errors";
 
 /**
  * The Express app, without listening or background workers, so tests can drive it
@@ -207,5 +208,8 @@ app.use("/api/tracking", trackingRoutes);
 app.use("/api/drafts", draftsRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
 app.get("/api/recce-share/:token", recceShareFile);
+
+// Last, so it hears of errors from every route above.
+app.use(errorHandler);
 
 export default app;

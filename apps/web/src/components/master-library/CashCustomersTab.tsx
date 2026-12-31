@@ -3,13 +3,14 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Pencil, SearchX } from "lucide-react";
+import { Pencil, SearchX, UserPlus } from "lucide-react";
 import { fetchCashCustomers, masterKeys, type CashCustomer, type MasterEntry } from "@/api/masterLibrary";
 import { useTableTools } from "@/components/common/TableTools";
 import { TableStateRow } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/lib/auth-store";
+import { EditCashDialog, MoveCashDialog } from "./CashCustomerDialogs";
 import { EntryDialog } from "./EntryDialog";
 import { entriesQuery } from "./MasterListTab";
 import { ArchivedBadge, SearchBox, SkeletonRows } from "./shared";
@@ -19,14 +20,18 @@ const none = <span className="text-muted-foreground">—</span>;
 
 /**
  * Every cash customer, apart from the clients (owner, 2026-12-29): the people typed on "Cash Customer"
- * orders, and those saved as clients of their own before that. None has an SBDC number.
+ * orders, and those saved as clients of their own before that. None has an SBDC number. The admin
+ * corrects their details and moves them to a client (owner, 2026-12-31).
  */
 export function CashCustomersTab() {
-  const canEdit = !!useAuth().user?.is_super_admin;
+  // One saved as a client is changed like any client: by the super admin.
+  const isSuper = !!useAuth().user?.is_super_admin;
   const { data, isPending, error, refetch } = useQuery({ queryKey: masterKeys.cash, queryFn: fetchCashCustomers, staleTime: 30_000 });
   const { data: clients } = useQuery(entriesQuery("CLIENT"));
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<MasterEntry | null>(null);
+  const [editingPerson, setEditingPerson] = useState<CashCustomer | null>(null);
+  const [moving, setMoving] = useState<CashCustomer | null>(null);
   const search = useDeferredValue(q.trim().toLowerCase());
   const listed = useMemo(
     () => (data?.customers ?? []).filter((c) => !search || [c.name, c.phone, c.area, c.last_order?.order_no, ...c.csms].some((v) => (v ?? "").toLowerCase().includes(search))),
@@ -75,6 +80,7 @@ export function CashCustomersTab() {
             ) : (
               t.rows.map((c) => {
                 const entry = entryOf(c);
+                const canChange = c.client_id ? isSuper && !!entry : !!c.last_order;
                 return (
                   <TableRow key={c.key}>
                     <TableCell className="py-2.5">
@@ -94,10 +100,15 @@ export function CashCustomersTab() {
                       ) : none}
                     </TableCell>
                     <TableCell className="py-1.5 text-right">
-                      {canEdit && entry && (
-                        <Button variant="ghost" size="sm" onClick={() => setEditing(entry)} aria-label={`Edit ${c.name}`}>
-                          <Pencil className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Edit</span>
-                        </Button>
+                      {canChange && (
+                        <div className="flex flex-col items-end sm:flex-row sm:justify-end sm:gap-1 lg:flex-col lg:items-start lg:gap-0 2xl:flex-row 2xl:justify-end">
+                          <Button variant="ghost" size="sm" onClick={() => (entry ? setEditing(entry) : setEditingPerson(c))} aria-label={`Edit ${c.name}`}>
+                            <Pencil className="h-4 w-4 lg:mr-1.5" /> <span className="hidden lg:inline">Edit</span>
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={() => setMoving(c)} aria-label={`Move ${c.name} to a client`} title="Move to client">
+                            <UserPlus className="h-4 w-4 lg:mr-1.5" /> <span className="hidden lg:inline">Move to client</span>
+                          </Button>
+                        </div>
                       )}
                     </TableCell>
                   </TableRow>
@@ -108,6 +119,8 @@ export function CashCustomersTab() {
         </Table>
       </div>
       <EntryDialog kind="CLIENT" open={!!editing} entry={editing} entries={clients?.entries ?? []} onClose={() => setEditing(null)} />
+      <EditCashDialog customer={editingPerson} customers={data?.customers ?? []} onClose={() => setEditingPerson(null)} />
+      <MoveCashDialog customer={moving} entry={moving ? entryOf(moving) : undefined} entries={clients?.entries ?? []} onClose={() => setMoving(null)} />
     </>
   );
 }

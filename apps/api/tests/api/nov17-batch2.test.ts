@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, makeOrder, makeUser, prisma } from "./helpers";
+import { addMasters, as, makeOrder, makeUser, prisma, reprintOf } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let csm: Awaited<ReturnType<typeof makeUser>>;
@@ -134,7 +134,7 @@ describe("Extra / Less Amount belong to the whole order", () => {
     const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
     const less = await as(csm).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type: "LessAmount", amount: 100, reason: "discount" });
     expect(less.status).toBe(400);
-    const reprint = await as(csm).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type: "Reprint", reason: "Colour was off" });
+    const reprint = await as(csm).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type: "Reprint", reason: "Colour was off", reprint_item: await reprintOf(item.id) });
     expect(reprint.status).toBe(200);
     // A reprint is a line of its own since 2026-12-29, waiting for approval; the old line keeps no remark yet.
     expect(reprint.body).toMatchObject({ redo_of_id: item.id, redo_kind: "REPRINT", redo_state: "PENDING", remarks: null });

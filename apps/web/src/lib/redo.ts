@@ -1,4 +1,5 @@
-import type { OrderItem } from "@sb-oms/shared-types";
+import type { Order, OrderItem } from "@sb-oms/shared-types";
+import { isLossRemark } from "./constants";
 
 /**
  * Lines made again and transportation (owner, 2026-12-29). Same rules as the API's
@@ -20,9 +21,20 @@ export function storeLines<T extends Line>(items: T[]): T[] {
   return items.filter((i) => !i.is_transport && !isWarranty(i) && !redoUnbilled(i) && !replaced.has(i.id));
 }
 
-/** Approved work made again that a team still has to fit, on a closed order only when it is warranty work. */
-export const isRedoToFit = (orderStatus: string, i: Line) =>
-  i.redo_state === "APPROVED" && !i.installed_at && (orderStatus !== "Completed" || isWarranty(i));
+/** Approved replacement work still needs fitting, even on a closed order. */
+export const isRedoToFit = (i: Line) => i.redo_state === "APPROVED" && !i.installed_at;
+
+/** Both CSM entry points offer the same original lines, including installed ones. */
+export function reprintableLines(order: Order & { is_lump_sum?: boolean; is_general?: boolean }) {
+  if (order.is_lump_sum || order.is_general || order.merged_into_id || order.merged_into_no) return [];
+  const lines = order.items ?? [];
+  const unavailable = replacedIds(lines);
+  for (const i of lines) if (i.redo_state === "PENDING") unavailable.add(i.redo_of_id);
+  return lines.filter((i) =>
+    i.id && !unavailable.has(i.id) && !i.is_transport && !isWarranty(i) && !redoUnbilled(i) &&
+    i.rate_requested == null && (!i.remarks || (i.remarks_confirmed && !isLossRemark(i.remarks))),
+  );
+}
 
 export const hasOpenWarranty = (order: { items?: Line[] | null }) => (order.items ?? []).some((i) => isWarranty(i) && i.redo_state === "APPROVED" && !i.installed_at);
 

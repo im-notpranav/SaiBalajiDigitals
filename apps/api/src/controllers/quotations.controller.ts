@@ -18,6 +18,7 @@ import type { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { safely } from "../middlewares/errors";
 import { getSetting, setSetting } from "../utils/app-settings";
 import { cardRatesFor } from "../utils/rate-card";
 import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
@@ -275,14 +276,14 @@ export async function linesTemplateFile(req: Request, res: Response) {
 }
 
 /** Reads an uploaded sheet of lines for the form; nothing is saved. */
-export async function importLines(req: Request, res: Response) {
+export const importLines = safely(async (req, res) => {
   const buf = req.body;
   if (!buf || !Buffer.isBuffer(buf) || !buf.length) return fail(res, 400, "No file received. Upload the .xlsx file.");
   const out = readLines(buf, await perPieceNames());
   // With only wrong rows, the page shows them to correct; the file itself being wrong is refused.
   if (!out.lines.length && out.problems.length && !out.errors?.length) return res.status(400).json({ message: out.problems[0], problems: out.problems });
   res.json(out);
-}
+});
 
 /* ------------------------------------------------------------------ create, edit */
 

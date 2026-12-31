@@ -21,7 +21,7 @@ import {
   rejectNameRequest,
   updateMasterEntry,
 } from "../controllers/master-library.controller";
-import { listCashCustomers } from "../controllers/cash-customers.controller";
+import { listCashCustomers, moveCashCustomer, updateCashCustomer } from "../controllers/cash-customers.controller";
 import { authenticate, authorize, requireSuperAdmin } from "../middlewares/auth.middleware";
 import { rawUpload } from "../middlewares/raw-upload";
 
@@ -43,6 +43,9 @@ router.post("/requests/:id/reject", rejectNameRequest);
 router.post("/locations/confirm", confirmLocations);
 
 router.get("/cash-customers", listCashCustomers);
+// Any admin may change who a cash order is for, or its client, on the order itself; these do it for all the customer's orders.
+router.patch("/cash-customers/:orderId", updateCashCustomer);
+router.post("/cash-customers/:orderId/move", moveCashCustomer);
 router.get("/duplicates", listDuplicates);
 // Changing the lists themselves is the super admin's (NMG); other admins approve requests and look.
 router.post("/duplicates/not-same", requireSuperAdmin, markNotSame);

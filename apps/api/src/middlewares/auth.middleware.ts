@@ -48,9 +48,14 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     return res.status(401).json({ message: "Session expired. Please log in again." });
   }
 
+  let payload: { id: number; active_role?: string; iat?: number; pwdVersion?: number };
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { id: number; active_role?: string; iat?: number; pwdVersion?: number };
+    payload = jwt.verify(token, JWT_SECRET) as typeof payload;
+  } catch {
+    return res.status(401).json({ message: "Session expired. Please log in again." });
+  }
 
+  try {
     // Re-validate against the database: ensure user is still active and role hasn't changed
     const dbUser = await prisma.user.findUnique({
         where: { id: payload.id },
@@ -86,7 +91,10 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     }
     go();
   } catch (err) {
-    return res.status(401).json({ message: "Session expired. Please log in again." });
+    // The sign-in is good but could not be checked, as when the database is restarting. A 401 here
+    // would send everyone to the login page.
+    console.error("authenticate", err);
+    return res.status(503).json({ message: "The server is not ready. Please try again in a minute." });
   }
 }
 

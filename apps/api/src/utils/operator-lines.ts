@@ -10,21 +10,18 @@ import { PRINTABLE, isPrintable, type RedoLine } from "./redo";
  */
 
 /**
- * Work made again goes on after the order is paid: warranty work always, a reprint until the order is
- * closed by hand. The order itself stays as it is. Read together with PRINTABLE, which holds back a
+ * Work made again goes on after the order is paid or closed by hand.
+ * Read together with PRINTABLE, which holds back a
  * line still waiting for its approval.
  */
 export const OPEN_WORK: Prisma.OrderItemWhereInput = {
   OR: [
     { order: { status: { notIn: CLOSED_STATUSES } } },
-    { redo_state: { not: null }, order: { status: { not: "Completed" } } },
-    { redo_kind: "WARRANTY", redo_state: "APPROVED" },
+    { redo_state: { not: null } },
   ],
 };
 export const isOpenWork = (orderStatus: OrderStatus, line: RedoLine) =>
-  !CLOSED_STATUSES.includes(orderStatus) ||
-  (!!line.redo_state && orderStatus !== "Completed") ||
-  (line.redo_kind === "WARRANTY" && line.redo_state === "APPROVED");
+  !CLOSED_STATUSES.includes(orderStatus) || (!!line.redo_state && isPrintable(line));
 
 /** The lines this operator can complete now, as a query. */
 export const operatorTodo = (userId: number): Prisma.OrderItemWhereInput => {

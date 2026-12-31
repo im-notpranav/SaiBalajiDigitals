@@ -114,6 +114,12 @@ export async function makeOrder(csm: U, opts: { installed?: boolean; produced?: 
   return { order, store };
 }
 
+/** The replacement line a reprint is asked with (2026-12-31): the saved line's own details, with any changes. */
+export async function reprintOf(itemId: number, changes: Record<string, unknown> = {}) {
+  const i = await prisma.orderItem.findUniqueOrThrow({ where: { id: itemId } });
+  return { media: i.media, width_inches: Number(i.width_inches), height_inches: Number(i.height_inches), qty: Number(i.qty), rate: Number(i.rate), ...changes };
+}
+
 /** Only `keep` stays an active Cost Control Manager. */
 /** The one client every CSM's cash orders share. The migration makes it; the test database starts without its rows. */
 export const sharedCash = () =>

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { OrderStatus, Prisma } from "@prisma/client";
 import { CREDIT_FIELDS } from "./order-billing";
 import { deriveStatus, recomputeOrderStatus } from "./order-derive";
 
@@ -33,22 +33,32 @@ export async function reopenOrder(tx: Prisma.TransactionClient, id: number, byUs
   if (!order) return { problem: "Order not found" };
   const problem = reopenProblem(order);
   if (problem) return { problem };
+  if (!await clearClosure(tx, order, byUserId, reason, "Active", true))
+    return { problem: "This order has just changed. Refresh and try again." };
+  return { status: await recomputeOrderStatus(tx, id) };
+}
+
+/** An approved price-changing reprint may also reopen a paid order. Ordinary reopen checks stay above. */
+export async function clearClosure(
+  tx: Prisma.TransactionClient, order: { id: number; status: OrderStatus }, byUserId: number,
+  reason: string, status: OrderStatus, holdAutoClose = false,
+) {
   const { count } = await tx.order.updateMany({
-    where: { id, status: "Completed" },
+    where: { id: order.id, status: order.status },
     data: {
-      status: "Active",
+      status,
       remarks: null,
       remarks_other_text: null,
       closed_at: null,
       closed_by: null,
       write_off_amount: null,
       closed_auto: false,
-      hold_auto_close: true,
+      hold_auto_close: holdAutoClose,
     },
   });
-  if (count === 0) return { problem: "This order has just changed. Refresh and try again." };
+  if (!count) return false;
   await tx.orderChangeLog.create({
-    data: { order_id: id, changed_by: byUserId, field_changed: "Reopened", old_value: "Closed", new_value: reason.slice(0, 500) },
+    data: { order_id: order.id, changed_by: byUserId, field_changed: "Reopened", old_value: order.status === "PaymentReceived" ? "Paid" : "Closed", new_value: reason.slice(0, 500) },
   });
-  return { status: await recomputeOrderStatus(tx, id) };
+  return true;
 }

@@ -18,6 +18,7 @@ import { invokeHandler } from "../utils/invoke-handler";
 import { approveRateChange, rejectRateChange as rejectRateCardChange } from "../utils/rate-card";
 import { isWarrantyRedo, redoUnbilled, replacedIds, WAITING_REMARK } from "../utils/redo";
 import { REDO_LABEL, remarkOfRedo } from "../utils/order-redo";
+import { itemBillable } from "../utils/order-totals";
 import { mergeTransport, transportMedia, transportNeededBody, wantsTransport } from "../utils/order-transport";
 import { transportAskSchema } from "../utils/validators";
 import { addStore, updateOrder, updateOrderDetails, updateStore } from "./orders.controller";
@@ -380,7 +381,12 @@ export const adjustmentInclude = {
   requester: { select: { id: true, name: true } },
   decider: { select: { id: true, name: true } },
 } as const;
-export const lineRemarkInclude = { order: queueOrderSel, remarksSetter: { select: { id: true, name: true } }, redoOf: { select: { s_no: true } }, orderStore: { select: { s_no: true, store_name: true } } } as const;
+export const lineRemarkInclude = {
+  order: queueOrderSel,
+  remarksSetter: { select: { id: true, name: true } },
+  redoOf: { select: { s_no: true, media: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true } },
+  orderStore: { select: { s_no: true, store_name: true } },
+} as const;
 
 /** One queue row, whatever its source. The compare page reads payload and the line it concerns. */
 export const changeRow = (c: any) => ({
@@ -415,6 +421,7 @@ export const adjustmentRow = (a: any) => ({
 
 /** A line made again, as its request reads: which line it redoes, and what happens to the bill. */
 interface RedoInfo {
+  original_charge?: number;
   kind: string;
   state: string;
   of_id: number | null;
@@ -427,8 +434,12 @@ const redoRow = (i: any, figures: boolean) => ({
   ...changeRow({ id: i.id, kind: remarkOfRedo(i.redo_kind), status: i.redo_state, order: i.order, reason: i.redo_reason ?? "", requester: i.redoAsker ?? null, decision_note: i.redo_note }),
   source: "line_remark" as const,
   label: REDO_LABEL[i.redo_kind]!,
-  redo: { kind: i.redo_kind, state: i.redo_state, of_id: i.redo_of_id, s_no: i.s_no, begun: !!i.started_at || i.production_completed } as RedoInfo | null,
-  summary: `${sNo(i.orderStore.s_no)} line ${i.redoOf?.s_no ?? "?"} (${i.media}${figures ? `, ${money(num(i.amount))}` : ""}): ${REDO_LABEL[i.redo_kind]} as line ${i.s_no}${i.redo_kind === "WARRANTY" ? ", free" : ", the order value stays the same"}`,
+  redo: {
+    kind: i.redo_kind, state: i.redo_state, of_id: i.redo_of_id, s_no: i.s_no, begun: !!i.started_at || i.production_completed,
+    ...(figures && i.redoOf && i.redo_state === "PENDING" && { original_charge: itemBillable(i.redoOf) }),
+  } as RedoInfo | null,
+  summary: `${sNo(i.orderStore.s_no)} line ${i.redoOf?.s_no ?? "?"} (${i.redoOf?.media ?? "original"}${figures && i.redoOf ? `, ${money(i.redo_state === "PENDING" ? itemBillable(i.redoOf) : num(i.redoOf.amount))}` : ""}). ` +
+    `${REDO_LABEL[i.redo_kind]} as line ${i.s_no} (${i.media}, qty ${num(i.qty)}${i.redo_kind === "WARRANTY" ? ", free" : figures ? `, ${money(num(i.amount))}` : ""}).`,
   amount: null as number | null,
   store_id: i.order_store_id as number,
   item_id: i.id as number,

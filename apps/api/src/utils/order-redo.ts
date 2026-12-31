@@ -1,17 +1,23 @@
 import type { OrderItem, Prisma, RedoKind } from "@prisma/client";
-import { lockFinance } from "./finance-guard";
+import { currentFinance, lockFinance } from "./finance-guard";
 import { installOthers } from "./install";
 import { machinesOf } from "./line-machines";
-import { recomputeOrderStatus } from "./order-derive";
-import { isConfirmedLoss } from "./order-totals";
+import { lineMoney, sizeProblem } from "./line-money";
+import { nameKey } from "./lookups";
+import type { lowRateCheck } from "./low-rate";
+import { deriveStatus, recomputeOrderStatus } from "./order-derive";
+import { clearClosure } from "./order-reopen";
+import { isClosed } from "./order-status";
+import { computeTotals, isConfirmedLoss, itemBillable } from "./order-totals";
 import { isReprintRedo, isWarrantyRedo, redoUnbilled } from "./redo";
+import type { ReprintItem } from "./validators";
 
 /**
  * Reprint, urgent reprint and warranty work (owner, 2026-12-29). Asking makes a new line at once,
- * a copy of the one it redoes, that bills nothing while it waits.
+ * with the requested specifications, that bills nothing while it waits.
  *
- *  - Reprint approved: the old line becomes a loss and the new one takes its place on the bill, as
- *    it stands at that moment, so the order's value does not move.
+ *  - Reprint approved: the old line becomes a loss and the new one takes its place on the bill
+ *    at its own price. A change to a closed order's value reopens it for Accounts.
  *  - Warranty approved: the old line stays as it is and the new one is the free one. A closed order
  *    stays closed; nothing on it is worked out again.
  *  - Rejected: the new line goes. If its printing had begun it stays, as wasted work.
@@ -45,8 +51,26 @@ const NO_LOW_RATE = {
   low_rate_state: null, low_rate_asked: null, low_rate_standard: null, low_rate_by: null, low_rate_at: null, low_rate_decided_by: null, low_rate_decided_at: null, low_rate_reason: null,
 };
 
+/** Keep the saved unit for the same item. A different item must be active in the Master Library. */
+async function replacementFields(tx: Tx, line: OrderItem, input: ReprintItem) {
+  const same = nameKey(input.media) === nameKey(line.media);
+  const media = same ? line : await tx.media.findFirst({
+    where: { name: { equals: input.media, mode: "insensitive" }, is_active: true },
+    select: { name: true, per_piece: true, is_transport: true },
+  });
+  if (!media) throw new RedoRefused(400, "Choose an active line item from the Master Library.");
+  if (media.is_transport || nameKey(input.media) === "transportation") throw new RedoRefused(400, "Transportation cannot be a reprint.");
+  const { width_inches: width, height_inches: height, qty, rate } = input;
+  const problem = sizeProblem({ media: input.media, width, height }, media.per_piece);
+  if (problem) throw new RedoRefused(400, problem);
+  const figures = lineMoney({ width, height, qty, rate, per_piece: media.per_piece });
+  if (figures.total_sft >= 1e8 || figures.amount >= 1e8 || figures.amount <= 0)
+    throw new RedoRefused(400, "Check the size, quantity and rate. The reprint amount must be positive and fit on the order.");
+  return { ...input, media: "name" in media ? media.name : line.media, per_piece: media.per_piece, ...figures };
+}
+
 /** Asks for a line to be made again. Returns the new line, waiting for its approval. */
-export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: string | null, userId: number): Promise<OrderItem> {
+export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: string | null, userId: number, replacement?: ReprintItem): Promise<OrderItem> {
   const head = await tx.orderItem.findUnique({ where: { id: itemId }, select: { order_id: true } });
   if (!head) throw new RedoRefused(404, "Item not found");
   await lockFinance(tx, head.order_id);
@@ -57,7 +81,7 @@ export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: st
   if (line.is_transport) throw new RedoRefused(400, "Transportation is not printed, so it cannot be made again.");
   if (line.order.is_general || line.order.is_lump_sum) throw new RedoRefused(400, "This order has no lines to make again.");
   if (line.order.merged_into_id) throw new RedoRefused(400, "This order was merged into another one. Ask on that order.");
-  if (line.order.status === "Completed" && kind !== "WARRANTY") throw new RedoRefused(400, "This order is closed.");
+  if (line.order.status === "Completed" && kind !== "WARRANTY" && !replacement) throw new RedoRefused(400, "Request a reprint with its replacement line on this closed order.");
   if (redoUnbilled(line)) throw new RedoRefused(409, line.redo_state === "PENDING" ? "This line is itself waiting for approval." : "This line was rejected. Ask on the line it was made for.");
   const waiting = line.redos.find((r) => r.redo_state === "PENDING");
   if (waiting) throw new RedoRefused(409, `A ${REDO_LABEL[waiting.redo_kind!]} request is already waiting on this line (line ${waiting.s_no}).`);
@@ -68,22 +92,27 @@ export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: st
   if (kind !== "WARRANTY" && isConfirmedLoss(line)) throw new RedoRefused(409, "This line is already off the bill, so it cannot be reprinted in its place.");
   if (line.rate_requested != null) throw new RedoRefused(409, "A rate change on this line waits for approval. Decide that one first.");
 
+  const fields = replacement ? await replacementFields(tx, line, replacement) : {
+    media: line.media, width_inches: line.width_inches, height_inches: line.height_inches, qty: line.qty,
+    total_sft: line.total_sft, rate: line.rate, amount: line.amount, per_piece: line.per_piece,
+  };
+  // An admin's plain reprint is billed exactly as the old line is, with any amount change already approved on it.
+  const billedAs = replacement || kind === "WARRANTY" ? {} : {
+    remarks: line.remarks, remarks_other_text: line.remarks_other_text, adjustment_amount: line.adjustment_amount, original_amount: line.original_amount,
+    remarks_set_at: line.remarks_set_at, remarks_set_by: line.remarks_set_by,
+    remarks_confirmed: line.remarks_confirmed, remarks_confirmed_at: line.remarks_confirmed_at, remarks_confirmed_by: line.remarks_confirmed_by,
+  };
+  const sameMedia = fields.media === line.media;
   const last = await tx.orderItem.aggregate({ where: { order_store_id: line.order_store_id }, _max: { s_no: true } });
   const made = await tx.orderItem.create({
     data: {
       order_id: line.order_id,
       order_store_id: line.order_store_id,
       s_no: (last._max.s_no ?? 0) + 1,
-      media: line.media,
+      ...fields,
+      ...billedAs,
       po_number: line.po_number,
-      width_inches: line.width_inches,
-      height_inches: line.height_inches,
-      qty: line.qty,
-      total_sft: line.total_sft,
-      rate: line.rate,
-      amount: line.amount,
-      per_piece: line.per_piece,
-      machine_id: line.machine_id,
+      machine_id: sameMedia ? line.machine_id : null,
       redo_of_id: line.id,
       redo_kind: kind,
       redo_state: "PENDING",
@@ -92,14 +121,14 @@ export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: st
       redo_at: new Date(),
     },
   });
-  // The database gives a new line its line item's own machines; this one takes the old line's.
-  const machines = machinesOf(line);
+  // The database gives a new line its line item's own machines. Only a repeat of the same media takes the old line's.
+  const machines = sameMedia ? machinesOf(line) : [];
   if (machines.length) {
     await tx.orderItemMachine.deleteMany({ where: { order_item_id: made.id } });
     if (machines.length > 1) await tx.orderItemMachine.createMany({ data: machines.map((machine_id) => ({ order_item_id: made.id, machine_id })) });
   }
   await tx.orderChangeLog.create({
-    data: { order_id: line.order_id, order_item_id: made.id, changed_by: userId, field_changed: `${REDO_LABEL[kind]} asked`, old_value: `Line ${line.s_no} (${line.media})`, new_value: `Line ${made.s_no}: ${reason || "no reason given"}`.slice(0, 500) },
+    data: { order_id: line.order_id, order_item_id: made.id, changed_by: userId, field_changed: `${REDO_LABEL[kind]} asked`, old_value: `Line ${line.s_no} (${line.media})`, new_value: `Line ${made.s_no} (${made.media}): ${reason || "no reason given"}`.slice(0, 500) },
   });
   return tx.orderItem.findUniqueOrThrow({ where: { id: made.id } });
 }
@@ -111,7 +140,7 @@ async function lockWaiting(tx: Tx, itemId: number) {
   await lockFinance(tx, head.order_id);
   const line = await tx.orderItem.findUnique({
     where: { id: itemId },
-    include: { redoOf: { include: { assignments: { select: { id: true } } } }, assignments: { select: { id: true } }, parts: true, order: { select: { status: true } } },
+    include: { redoOf: true, assignments: { select: { id: true } }, parts: true, order: { select: { status: true, merged_into_id: true } } },
   });
   if (!line || line.redo_state !== "PENDING") throw new RedoRefused(409, REDO_DECIDED);
   return line;
@@ -120,7 +149,9 @@ async function lockWaiting(tx: Tx, itemId: number) {
 const decided = (userId: number, note: string | null | undefined, at: Date) => ({ redo_decided_by: userId, redo_decided_at: at, redo_note: note || null });
 
 /** Approves a waiting line. Returns it with the status the order now has. */
-export async function approveRedo(tx: Tx, itemId: number, userId: number, note?: string | null): Promise<{ item: OrderItem; status: string }> {
+export async function approveRedo(
+  tx: Tx, itemId: number, userId: number, note?: string | null, checkRate?: Awaited<ReturnType<typeof lowRateCheck>>,
+): Promise<{ item: OrderItem; status: string; reconciliation?: { before: number; after: number; reopened: boolean } }> {
   const line = await lockWaiting(tx, itemId);
   const at = new Date();
   const setter = { remarks_set_at: line.redo_at ?? at, remarks_set_by: line.redo_by, remarks_confirmed: true, remarks_confirmed_at: at, remarks_confirmed_by: userId };
@@ -135,43 +166,33 @@ export async function approveRedo(tx: Tx, itemId: number, userId: number, note?:
     return { item, status: line.order.status };
   }
 
-  if (line.order.status === "Completed") throw new RedoRefused(409, "This order is closed. Reject this reprint, or reopen the order first.");
+  if (line.order.merged_into_id) throw new RedoRefused(409, "This order was merged. Request the reprint on the combined order.");
   const old = line.redoOf;
-  if (!old) throw new RedoRefused(409, "The line this reprint was for is no longer on the order. Reject it.");
+  if (!old || old.order_id !== line.order_id || old.order_store_id !== line.order_store_id)
+    throw new RedoRefused(409, "The line this reprint was for is no longer on this store. Reject it.");
   if (old.remarks && !old.remarks_confirmed) throw new RedoRefused(409, REMARK_WAITING);
+  if (isConfirmedLoss(old) || redoUnbilled(old)) throw new RedoRefused(409, "The original line is already off the bill. Reject this reprint.");
   if (old.rate_requested != null) throw new RedoRefused(409, "A rate change on the old line waits for approval. Decide that one first.");
-  // The new line takes over everything the old one was billed by, as it is now.
+  // Keep the requested production details and price, including work already printed urgently.
+  // Only an unchanged item and rate carry the existing rate decision.
+  const sameRate = old.media === line.media && old.per_piece === line.per_piece && old.rate.equals(line.rate);
+  const rateDecision = sameRate ? {
+    low_rate_state: old.low_rate_state,
+    low_rate_asked: old.low_rate_asked,
+    low_rate_standard: old.low_rate_standard,
+    low_rate_by: old.low_rate_by,
+    low_rate_at: old.low_rate_at,
+    low_rate_decided_by: old.low_rate_decided_by,
+    low_rate_decided_at: old.low_rate_decided_at,
+    low_rate_reason: old.low_rate_reason,
+  } : checkRate?.(line.media, Number(line.rate));
   const item = await tx.orderItem.update({
     where: { id: itemId },
     data: {
       redo_state: "APPROVED",
       ...decided(userId, note, at),
-      ...(old.media !== line.media ? { media: old.media } : {}),
       po_number: old.po_number,
-      width_inches: old.width_inches,
-      height_inches: old.height_inches,
-      qty: old.qty,
-      total_sft: old.total_sft,
-      rate: old.rate,
-      amount: old.amount,
-      per_piece: old.per_piece,
-      remarks: old.remarks,
-      remarks_other_text: old.remarks_other_text,
-      adjustment_amount: old.adjustment_amount,
-      original_amount: old.original_amount,
-      remarks_set_at: old.remarks_set_at,
-      remarks_set_by: old.remarks_set_by,
-      remarks_confirmed: old.remarks_confirmed,
-      remarks_confirmed_at: old.remarks_confirmed_at,
-      remarks_confirmed_by: old.remarks_confirmed_by,
-      low_rate_state: old.low_rate_state,
-      low_rate_asked: old.low_rate_asked,
-      low_rate_standard: old.low_rate_standard,
-      low_rate_by: old.low_rate_by,
-      low_rate_at: old.low_rate_at,
-      low_rate_decided_by: old.low_rate_decided_by,
-      low_rate_decided_at: old.low_rate_decided_at,
-      low_rate_reason: old.low_rate_reason,
+      ...rateDecision,
     },
   });
   await tx.orderItem.update({
@@ -185,9 +206,31 @@ export async function approveRedo(tx: Tx, itemId: number, userId: number, note?:
     await tx.orderItem.update({ where: { id: old.id }, data: { production_completed: true, production_completed_at: at, returned_at: null, returned_reason: null, returned_by: null } });
   }
   await tx.orderChangeLog.create({
-    data: { order_id: line.order_id, order_item_id: itemId, changed_by: userId, field_changed: `${REDO_LABEL[line.redo_kind!]} approved`, old_value: `Line ${old.s_no} (${old.media})`, new_value: `Line ${line.s_no} takes its place on the bill` },
+    data: { order_id: line.order_id, order_item_id: itemId, changed_by: userId, field_changed: `${REDO_LABEL[line.redo_kind!]} approved`, old_value: `Line ${old.s_no} (${old.media})`, new_value: `Line ${line.s_no} (${item.media}) takes its place on the bill` },
   });
-  return { item, status: await recomputeOrderStatus(tx, line.order_id) };
+  const closed = isClosed(line.order.status);
+  // Lines given to others install by themselves, whichever way the status is worked out below.
+  await installOthers(tx, line.order_id);
+  if (itemBillable(old) !== itemBillable(item)) {
+    // Compare actual totals under the finance lock, including whole-order adjustments and the zero floor.
+    const order = await currentFinance(tx, line.order_id);
+    const previous = order.items.map((i) => i.id === old.id ? old : i.id === item.id ? line : i);
+    const before = computeTotals(previous, order.adjustments).total_amount;
+    const after = computeTotals(order.items, order.adjustments).total_amount;
+    if (before !== after && (closed || order.invoices.length)) {
+      // Reconciliation must not issue a cash bill, apply advances or change past invoices.
+      const next = deriveStatus({ ...order, status: "Active" });
+      const status = closed && next === "PaymentReceived" ? "Pending" : next;
+      if (closed) {
+        const reason = `Reprint of line ${old.s_no} changed the order value from ₹${before} to ₹${after}.`;
+        if (!await clearClosure(tx, order, userId, reason, status)) throw new RedoRefused(409, REDO_DECIDED);
+      } else if (status !== order.status) {
+        await tx.order.update({ where: { id: order.id }, data: { status } });
+      }
+      return { item, status, reconciliation: { before, after, reopened: closed } };
+    }
+  }
+  return { item, status: closed ? line.order.status : await recomputeOrderStatus(tx, line.order_id) };
 }
 
 /** Turns a waiting line down. `kept` when its printing had begun, so it stays as wasted work. */

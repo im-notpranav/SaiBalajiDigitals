@@ -1,6 +1,6 @@
 import * as xlsx from "xlsx";
 import { beforeAll, describe, expect, it } from "vitest";
-import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, uniq, clientData } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, prisma, reprintOf, uniq, clientData } from "./helpers";
 import { ORDER_TEMPLATE_HEADER, buildOrderTemplate, parseOrderTemplate } from "../../src/utils/order-template";
 
 /** Part A of the change list of 2026-12-29: reprints, warranty work, transportation, recce lines and force close. */
@@ -25,8 +25,9 @@ beforeAll(async () => {
 
 const value = async (id: number) => (await as(admin).get(`/api/orders/${id}`)).body;
 const items = (id: number) => prisma.orderItem.findMany({ where: { order_id: id }, orderBy: { s_no: "asc" } });
-const ask = (orderId: number, itemId: number, type: string, more = {}) =>
-  as(csm).post(`/api/orders/${orderId}/items/${itemId}/adjustment-request`).send({ type, reason: "Colour came out wrong", ...more });
+const ask = async (orderId: number, itemId: number, type: string, more = {}) =>
+  as(csm).post(`/api/orders/${orderId}/items/${itemId}/adjustment-request`)
+    .send({ type, reason: "Colour came out wrong", ...(type === "Reprint" && { reprint_item: await reprintOf(itemId) }), ...more });
 const decide = (orderId: number, itemId: number, remarks: string | null) =>
   as(admin).put(`/api/orders/${orderId}/items/${itemId}/remark`).send({ remarks, decision_note: "Checked" });
 
@@ -203,14 +204,12 @@ describe("warranty", () => {
     expect(await frozen(order.id)).toEqual(before);
   });
 
-  it("does not move an installed order, and a closed one takes no reprint", async () => {
+  it("does not move an installed order", async () => {
     const { order } = await makeOrder(csm, { installed: true, produced: true });
     const [old] = await items(order.id);
     const made = await ask(order.id, old!.id, "UnderWarranty");
     await decide(order.id, made.body.id, "UnderWarranty");
     expect(await value(order.id)).toMatchObject({ status: "Installed", total_amount: 1000 });
-    const shut = await closed();
-    expect((await ask(shut.order.id, (await items(shut.order.id))[0]!.id, "Reprint")).status).toBe(400);
   });
 });
 

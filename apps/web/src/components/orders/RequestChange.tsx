@@ -30,6 +30,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { createOrderAdjustment } from "@/api/orders";
+import type { Order, OrderItem } from "@sb-oms/shared-types";
+import { lookupRates, useLineRules } from "@/api/rateCards";
+import { lineBillable } from "@/lib/constants";
+import { lineSft } from "@/lib/custom-sft";
+import { reprintableLines } from "@/lib/redo";
+import { MediaCombobox } from "./AutocompleteComboboxes";
 import {
   cancelChangeRequest,
   createChangeRequest,
@@ -62,7 +68,7 @@ const CHOICES: { key: Choice; label: string; hint: string; icon: typeof Plus; gr
   { key: "ExtraAmount", label: "Extra Amount", hint: "Charge more on the whole order", icon: Plus, group: "money" },
   { key: "LessAmount", label: "Less Amount", hint: "Charge less on the whole order", icon: Minus, group: "money" },
   { key: "UnderWarranty", label: "Under Warranty", hint: "A line is made and fitted again, free", icon: ShieldCheck, group: "line" },
-  { key: "Reprint", label: "Reprint", hint: "A line is printed again once approved", icon: Printer, group: "line" },
+  { key: "Reprint", label: "Reprint", hint: "Replace a line, even after installation", icon: Printer, group: "line" },
   { key: "UrgentReprint", label: "Urgent Reprint", hint: "Printed first, before the approval", icon: Zap, group: "line" },
   { key: "Sample", label: "Sample", hint: "A line is a free sample", icon: TestTube2, group: "line" },
   { key: "FreeOfCost", label: "Free of Cost", hint: "A line is given free", icon: Gift, group: "line" },
@@ -85,7 +91,7 @@ const GROUPS: { key: Group; title: string }[] = [
  * lines need no approval, so they are not here: the order page and the edit form add them.
  * On the edit form itself, onEditHere replaces the link back to the form.
  */
-export function RequestChangeButton({ order, onEditHere, only }: { order: any; onEditHere?: () => void; /** Just this one request, e.g. warranty work on a closed order. */ only?: "UnderWarranty" }) {
+export function RequestChangeButton({ order, onEditHere, only }: { order: any; onEditHere?: () => void; /** Just this one request, e.g. warranty work on a closed order. */ only?: "UnderWarranty" | "Reprint" }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice | null>(only ?? null);
   const close = () => {
@@ -97,7 +103,8 @@ export function RequestChangeButton({ order, onEditHere, only }: { order: any; o
   return (
     <>
       <Button onClick={() => setOpen(true)} className="gap-2">
-        {only ? <ShieldCheck className="h-4 w-4" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />} {only ? "Warranty Work" : "Change Request"}
+        {only === "Reprint" ? <Printer className="h-4 w-4" aria-hidden /> : only ? <ShieldCheck className="h-4 w-4" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+        {only === "Reprint" ? "Reprint" : only ? "Warranty Work" : "Change Request"}
       </Button>
       <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
         <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
@@ -134,6 +141,8 @@ export function RequestChangeButton({ order, onEditHere, only }: { order: any; o
             <CombineForm order={order} onDone={close} />
           ) : choice === "other" ? (
             <OtherForm order={order} onDone={close} />
+          ) : choice === "Reprint" || choice === "UrgentReprint" ? (
+            <ReprintForm order={order} urgent={choice === "UrgentReprint"} onDone={close} />
           ) : (
             <LineRemarkForm order={order} type={choice} onDone={close} />
           )}
@@ -152,7 +161,8 @@ function ChoiceGrid({ onPick, order }: { onPick: (c: Choice) => void; order: any
           <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{g.title}</h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {CHOICES.filter((c) => c.group === g.key).map((c) => {
-              const disabled = (c.group === "line" || c.key === "edit") && !hasLines;
+              const disabled = ((c.group === "line" || c.key === "edit") && !hasLines) ||
+                ((c.key === "Reprint" || c.key === "UrgentReprint") && !reprintableLines(order).length);
               return (
                 <button
                   key={c.key}
@@ -195,16 +205,18 @@ function ReasonBox({
   onChange,
   label = "Reason *",
   placeholder = "Why is this needed? The admin decides from this.",
+  maxLength = 1000,
 }: {
   value: string;
   onChange: (v: string) => void;
   label?: string;
   placeholder?: string;
+  maxLength?: number;
 }) {
   return (
     <div className="space-y-1.5">
       <Label htmlFor="rc-reason">{label}</Label>
-      <Textarea id="rc-reason" rows={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} maxLength={1000} />
+      <Textarea id="rc-reason" rows={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} maxLength={maxLength} />
     </div>
   );
 }
@@ -323,10 +335,122 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
   );
 }
 
-function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Reprint" | "UrgentReprint" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
-  const urgent = type === "UrgentReprint";
-  const reprint = urgent || type === "Reprint";
-  const again = reprint || type === "UnderWarranty";
+export function ReprintForm({ order, initialId, urgent = false, onDone }: {
+  order: Order; initialId?: number; urgent?: boolean; onDone: () => void;
+}) {
+  const lines = reprintableLines(order);
+  const [id, setId] = useState(initialId ?? lines[0]?.id);
+  const original = lines.find((i) => i.id === id);
+  if (!lines.length) return <p className="text-sm text-muted-foreground">No billable line is available for reprint.</p>;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <Label>Original line</Label>
+        <Select value={original ? String(id) : ""} onValueChange={(v) => setId(Number(v))}>
+          <SelectTrigger aria-label="Original line"><SelectValue placeholder="Choose a line" /></SelectTrigger>
+          <SelectContent>
+            {lines.map((i) => {
+              const store = order.stores?.find((s) => s.id === i.order_store_id);
+              return (
+                <SelectItem key={i.id} value={String(i.id)}>
+                  {store && `S${String(store.s_no).padStart(2, "0")} · `}#{i.s_no} {i.media}
+                  {i.width_inches > 0 && ` · ${i.width_inches} × ${i.height_inches} in`} · Qty {i.qty}{i.installed_at && " · Installed"}
+                </SelectItem>
+              );
+            })}
+          </SelectContent>
+        </Select>
+      </div>
+      {original && <ReplacementLine key={original.id} order={order} original={original} urgent={urgent} onDone={onDone} />}
+    </div>
+  );
+}
+
+function ReplacementLine({ order, original, urgent, onDone }: {
+  order: Order; original: OrderItem; urgent: boolean; onDone: () => void;
+}) {
+  const [draft, setDraft] = useState({ media: "", width: "", height: "", qty: "1", rate: "" });
+  const [rush, setRush] = useState(urgent);
+  const [reason, setReason] = useState("");
+  const rules = useLineRules();
+  const day = order.date?.slice(0, 10);
+  const { data } = useQuery({
+    queryKey: ["rate-card-lookup", order.client_name.trim().toLowerCase(), day, order.id],
+    queryFn: () => lookupRates(order.client_name, day, order.id),
+    staleTime: 60_000,
+  });
+  const perPiece = draft.media === original.media ? !!original.per_piece : rules.perPiece(draft.media);
+  const width = Number(draft.width), height = Number(draft.height), qty = Number(draft.qty), rate = Number(draft.rate);
+  const units = perPiece ? qty : lineSft(width, height, qty);
+  const amount = Number((units * rate).toFixed(2));
+  const previous = lineBillable(Number(original.amount), original.remarks, original.adjustment_amount);
+  const delta = Number((amount - previous).toFixed(2));
+  const closed = order.status === "Completed" || order.status === "PaymentReceived";
+  const done = useDone(order.id, onDone, rush ? "Urgent reprint requested" : "Reprint requested");
+  const send = useMutation({
+    mutationFn: () => requestLineRemark(order.id, original.id!, {
+      type: "Reprint", urgent: rush, reason: reason.trim(),
+      reprint_item: { media: draft.media, width_inches: width, height_inches: height, qty, rate },
+    }),
+    onSuccess: done,
+    onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
+  });
+  const field = (key: "width" | "height" | "qty" | "rate", label: string, optional = false) => (
+    <div className="space-y-1">
+      <Label htmlFor={`reprint-${key}`}>{label}</Label>
+      <Input id={`reprint-${key}`} type="number" inputMode="decimal" min="0.01" max="99999999.99" step="0.01"
+        required={!optional} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+    </div>
+  );
+  return (
+    <form className="space-y-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (!draft.media) return void toast.error("Choose a reprint item or copy the original.");
+      if (!!width !== !!height) return void toast.error("Enter both dimensions or leave both empty for a per-piece item.");
+      if (!(amount > 0) || amount >= 1e8) return void toast.error("Check the size, quantity and rate.");
+      if (reason.trim().length < 3) return void toast.error("Give a reason for the reprint.");
+      send.mutate();
+    }}>
+      <div className="space-y-3 rounded-lg border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor="reprint-media">Reprint line item *</Label>
+          <Button type="button" variant="outline" size="sm" onClick={() => setDraft({
+            media: original.media, width: String(original.width_inches || ""), height: String(original.height_inches || ""),
+            qty: String(original.qty), rate: String(original.rate ?? ""),
+          })}>Copy original</Button>
+        </div>
+        <MediaCombobox id="reprint-media" value={draft.media} onChange={(media) => {
+          const card = data?.rates.find((r) => r.media === media);
+          setDraft({ ...draft, media, rate: String(media === original.media ? original.rate ?? "" : card?.rate ?? "") });
+        }} />
+        <div className="grid grid-cols-2 gap-3">
+          {field("width", "Width (in)", perPiece)}
+          {field("height", "Height (in)", perPiece)}
+          {field("qty", "Quantity")}
+          {field("rate", perPiece ? "Rate (₹/piece)" : "Rate (₹/sq ft)")}
+        </div>
+        {perPiece && <p className="text-xs text-muted-foreground">Size is optional for per-piece items.</p>}
+        <div className="space-y-1 border-t pt-2 text-sm tabular-nums" aria-live="polite">
+          <div className="flex justify-between"><span>Original charge</span><span>{inr(previous)}</span></div>
+          <div className="flex justify-between font-medium"><span>Replacement charge</span><span>{amount > 0 ? inr(amount) : "—"}</span></div>
+          {amount > 0 && <div className="flex justify-between"><span>Difference</span><span>{delta > 0 ? "+" : ""}{inr(delta)}</span></div>}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Approval records the original as a loss and bills the replacement.
+          {closed && " If the total changes, the order reopens and Accounts gets the difference."}
+        </p>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={rush} onChange={(e) => setRush(e.target.checked)} />
+        Urgent reprint · Start printing before approval
+      </label>
+      <ReasonBox value={reason} onChange={setReason} maxLength={500} placeholder="Why does this line need a reprint?" />
+      <SendButton pending={send.isPending} label={rush ? "Request urgent reprint" : "Request reprint"} />
+    </form>
+  );
+}
+
+function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
   const lines = useMemo(() => {
     const stores: any[] = order.stores ?? [];
     return (order.items ?? [])
@@ -338,17 +462,15 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
         return { id: i.id as number, label: `${where}${i.s_no}. ${i.media} ${Number(i.width_inches) ? `${i.width_inches}×${i.height_inches} ` : ""}×${i.qty} — ${inr(Number(i.amount) || 0)}` };
       });
   }, [order]);
-  const effect = again
-    ? type === "UnderWarranty"
-      ? "A new line is made at once and waits for approval. It is printed and fitted free, and this order's bill does not change."
-      : `A new line is made at once. ${urgent ? "It is printed now, before the approval." : "It is printed once approved."} The order value stays the same.`
+  const effect = type === "UnderWarranty"
+    ? "A new line is made at once and waits for approval. It is printed and fitted free, and this order's bill does not change."
     : "Once approved, this line is not billed.";
   const [itemId, setItemId] = useState(String(lines[0]?.id ?? ""));
   const [reason, setReason] = useState("");
   const label = CHOICES.find((c) => c.key === type)!.label;
   const done = useDone(order.id, onDone, `${label} sent for approval`);
   const send = useMutation({
-    mutationFn: () => requestLineRemark(order.id, Number(itemId), { type: type === "UrgentReprint" ? "Reprint" : type, ...(urgent && { urgent }), reason: reason.trim() }),
+    mutationFn: () => requestLineRemark(order.id, Number(itemId), { type, reason: reason.trim() }),
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });

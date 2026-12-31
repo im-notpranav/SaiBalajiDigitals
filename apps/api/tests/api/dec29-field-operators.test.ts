@@ -193,7 +193,7 @@ describe("lines made again", () => {
     expect((await complete(opA, plain)).status).toBe(400);
   });
 
-  it("brings a reprint on a paid order to the operator, and leaves the order paid", async () => {
+  it("brings a reprint on a paid or closed order to the operator, and leaves the order as it is", async () => {
     const paid = { status: "PaymentReceived" };
     const approved = await line([m1.id], redo("REPRINT", "APPROVED"), paid);
     const urgent = await line([m1.id], redo("URGENT_REPRINT", "PENDING"), paid);
@@ -201,12 +201,15 @@ describe("lines made again", () => {
     const plain = await line([m1.id], {}, paid);
     const closed = await line([m1.id], redo("REPRINT", "APPROVED"), { status: "Completed" });
     const ids = (await queue(opA)).map((l) => l.id);
-    expect([approved, urgent, waiting, plain, closed].map((l) => ids.includes(l.id))).toEqual([true, true, false, false, false]);
+    expect([approved, urgent, waiting, plain, closed].map((l) => ids.includes(l.id))).toEqual([true, true, false, false, true]);
     const board = (await as(pe).get("/api/production/board")).body.lines.map((x: any) => x.id);
     expect(board).toEqual(expect.arrayContaining([approved.id, urgent.id]));
     expect((await as(pe).get("/api/orders?limit=200")).body.data.some((o: any) => o.id === approved.order_id)).toBe(true);
     expect((await complete(opA, approved)).body.production_completed).toBe(true);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: approved.order_id } })).status).toBe("PaymentReceived");
-    for (const l of [waiting, plain, closed]) expect((await complete(opA, l)).status).toBe(400);
+    for (const l of [waiting, plain]) expect((await complete(opA, l)).status).toBe(400);
+    // A reprint may be asked on an order closed by hand too (2026-12-31).
+    expect((await complete(opA, closed)).body.production_completed).toBe(true);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: closed.order_id } })).status).toBe("Completed");
   });
 });
