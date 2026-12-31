@@ -7,7 +7,9 @@ optionally a second length and a photo. See README.md for how this was worked ou
 With BIO_CRM_URL set, each saved punch is handed to the CRM, and again until the CRM has it.
 
 With BIO_UPSTREAM set, every request is also passed to that server (SmartOffice) and the
-machine gets that server's own answer, so SmartOffice keeps working as before.
+machine gets that server's own answer, so SmartOffice keeps working as before. While SmartOffice
+cannot be reached the machine is answered from here: no punch waits for it, and SmartOffice
+misses what was sent in that time.
 
 It never makes up a command for the machine and never stores photos or fingerprints.
 """
@@ -29,6 +31,7 @@ MAX_MESSAGE = 8 * MAX_BODY
 DOOR_OPENED = "553648128"  # io_mode of a door opened by hand: not a person's punch
 BATCH = 500
 RETRY = 10
+REACH = 5  # seconds to reach SmartOffice before the machine is answered from here
 SIGN_OF_LIFE = 60  # seconds between two reports to the CRM when nobody punches
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-connection", "te", "trailer",
               "transfer-encoding", "upgrade", "content-length"}
@@ -252,8 +255,9 @@ class Handler(BaseHTTPRequestHandler):
             self.note(f"could not save: {error}")
             code = None
         if self.server.upstream:
-            # SmartOffice is still asked when saving here failed, so it never loses a punch.
-            return self.relay(body)
+            # SmartOffice is still asked when saving here failed, so the punch is kept somewhere.
+            if self.relay(body, ours=True):
+                return
         if code is None:
             # No "OK", so the machine can keep the punch and send it again.
             return self.send(503, [], b"")
@@ -295,20 +299,27 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, [("response_code", code), ("cmd_id", command), ("cmd_code", ""),
                         ("Content-Type", "application/octet-stream")], b"")
 
-    def relay(self, body):
+    def relay(self, body, ours=False):
+        """False when SmartOffice cannot be reached and the machine is ours to answer."""
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
-        client = http.client.HTTPConnection(*self.server.upstream, timeout=20)
+        client = http.client.HTTPConnection(*self.server.upstream, timeout=REACH)
         try:
+            client.connect()
+            client.sock.settimeout(20)
             client.request("POST", self.path, body, headers)
             reply = client.getresponse()
             data = reply.read()
             kept = [(k, v) for k, v in reply.getheaders() if k.lower() not in HOP_BY_HOP]
         except (OSError, http.client.HTTPException) as error:
             self.note(f"SmartOffice did not answer: {error}")
-            return self.send(502, [], b"")
+            if ours:
+                return False
+            self.send(502, [], b"")
+            return True
         finally:
             client.close()
         self.send(reply.status, kept, data)
+        return True
 
     def refuse(self, status, reason):
         self.note(f"refused {status}: {reason}")

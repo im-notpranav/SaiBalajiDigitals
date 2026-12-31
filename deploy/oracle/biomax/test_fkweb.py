@@ -248,13 +248,31 @@ class Case(unittest.TestCase):
         self.assertEqual(len(office.got), 1)
         self.assertTrue(self.notes)
 
-    def test_relay_does_not_say_ok_when_smartoffice_is_down(self):
+    def smart_office_off(self):
         closed = HTTPServer(("127.0.0.1", 0), SmartOffice)
         address = closed.server_address
         closed.server_close()
         self.start(address)
+
+    def test_the_machine_gets_its_ok_from_here_when_smartoffice_is_down(self):
+        self.smart_office_off()
+        status, code, _, reply = self.post("realtime_glog", message(PUNCH), cmd_id="9")
+        self.assertEqual((status, code, reply.getheader("cmd_id")), (200, "OK", "9"))
+        self.assertEqual(len(self.rows()), 1)
+        status, code, _, reply = self.post("receive_cmd")
+        self.assertEqual((status, code, reply.getheader("cmd_code")), (200, "ERROR_NO_CMD", ""))
+
+    def test_no_ok_when_smartoffice_is_down_and_the_punch_is_not_saved(self):
+        self.smart_office_off()
+        self.store.db.execute("DROP TABLE punches")
         status, code, *_ = self.post("realtime_glog", message(PUNCH))
+        self.assertEqual((status, code), (503, None))
+
+    def test_a_stranger_gets_no_ok_when_smartoffice_is_down(self):
+        self.smart_office_off()
+        status, code, *_ = self.post("realtime_glog", message(PUNCH), dev_id="OTHER")
         self.assertEqual((status, code), (502, None))
+        self.assertEqual(self.rows(), [])
 
 
 if __name__ == "__main__":

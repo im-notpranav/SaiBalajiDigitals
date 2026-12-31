@@ -46,7 +46,7 @@ In `/etc/sbd-biomax.env` (root only, mode 600):
 | `BIO_BIND`, `BIO_PORT` | Where to listen; `127.0.0.1` and `8082` if left out |
 | `BIO_CRM_URL` | `http://127.0.0.1:3001/api/bio/punches`; only this same computer is accepted |
 | `BIO_CRM_KEY` | A long random string, the same as `BIO_KEY` in the CRM's `/etc/sbd/api.env` |
-| `BIO_UPSTREAM` | `host:port` of SmartOffice, to pass everything on to it as well. Leave out for none |
+| `BIO_UPSTREAM` | `host:port` of SmartOffice, to pass everything on to it as well. While it cannot be reached the machine is answered from here, and it misses those punches. Leave out for none |
 
 `BIO_DB`, the path of the SQLite file, is set in `sbd-biomax.service`.
 
