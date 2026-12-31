@@ -48,9 +48,14 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     return res.status(401).json({ message: "Session expired. Please log in again." });
   }
 
+  let payload: { id: number; active_role?: string; iat?: number; pwdVersion?: number };
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { id: number; active_role?: string; iat?: number; pwdVersion?: number };
+    payload = jwt.verify(token, JWT_SECRET) as typeof payload;
+  } catch {
+    return res.status(401).json({ message: "Session expired. Please log in again." });
+  }
 
+  try {
     // Re-validate against the database: ensure user is still active and role hasn't changed
     const dbUser = await prisma.user.findUnique({
         where: { id: payload.id },
@@ -86,7 +91,10 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     }
     go();
   } catch (err) {
-    return res.status(401).json({ message: "Session expired. Please log in again." });
+    // The sign-in is good but could not be checked, as when the database is restarting. A 401 here
+    // would send everyone to the login page.
+    console.error("authenticate", err);
+    return res.status(503).json({ message: "The server is not ready. Please try again in a minute." });
   }
 }
 
@@ -125,6 +133,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/orders\/export\/email$/],
   // Leads (owner, 2026-12-27): they give one to a CSM, or move it, and write in its chat.
   ["POST", /^\/api\/leads\/\d+\/(assign|messages)$/],
+  ["POST", /^\/api\/notes$/],
   // Staff chat (owner, 2026-12-27): they write and run their groups like anyone else.
   ["POST", /^\/api\/chat\/(rooms|direct|groups)(\/|$)/],
   ["PUT", /^\/api\/chat\/groups\/\d+(\/owner)?$/],
@@ -139,7 +148,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
  * opened by its number: a link to another branch's order still opens. Shared lists and pages that
  * save what they load are left whole, or a branch's CSM could be saved as Hyderabad's.
  */
-const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests)(\/|$)/;
+const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests)(\/|$)/;
 const LISTS_BY_POST = /^\/api\/orders\/export\/email$/;
 async function pickedBranch(req: Request): Promise<number | null> {
   const id = Number(req.headers["x-branch"]);
@@ -153,7 +162,7 @@ async function pickedBranch(req: Request): Promise<number | null> {
 const WHOLE_COMPANY = /^\/api\/(banks|admin\/audit-log)(\/|$)/i;
 
 /** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
-const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|pending-tasks|nav|chat)(\/|$)/;
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|pending-tasks|nav|notes|chat)(\/|$)/;
 
 export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 

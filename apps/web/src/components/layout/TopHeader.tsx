@@ -1,3 +1,4 @@
+import { QuickNote } from "@/components/Notes";
 import { titleCase } from "@/lib/title-case";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -129,16 +130,16 @@ export function TopHeader() {
     }
   };
 
-  const picksBranch = (user?.branches?.length ?? 0) > 1;
+  const compactTheme = user?.role !== "CLIENT" || (user?.branches?.length ?? 0) > 1;
 
   return (
-    <header className="liquid-bar sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-card/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:gap-3 sm:px-6">
+    <header className="liquid-bar sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-1 border-b bg-card/80 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:gap-3 sm:px-6">
       {/* The top inset is 0 except where the page runs under a status bar (viewport-fit=cover). */}
       {/* Below `lg` the sidebar rail is hidden, so this is the only way to navigate. */}
       {user && <MobileNav role={user.role} />}
       {/* The mark alone on a phone — the wordmark costs ~140px the action buttons need. From
           `md` to `lg` (a tablet) the order search shows, so the mark alone again. */}
-      <Link to="/" className="shrink-0 lg:hidden" aria-label="Home">
+      <Link to="/" className="hidden shrink-0 min-[430px]:block lg:hidden" aria-label="Home">
         <Logo size={30} className="sm:hidden md:block" />
         <BrandLockup compact logoSize={30} className="hidden sm:flex md:hidden" />
       </Link>
@@ -162,7 +163,7 @@ export function TopHeader() {
         </div>
       )}
       <div className="flex-1 md:hidden" />
-      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
         <BranchPicker />
         {/* Field staff work in today only, so they get no year picker (B6). */}
         {user && !FIELD_ROLES.includes(user.role) && user.role !== "CLIENT" && <FyPicker />}
@@ -172,12 +173,13 @@ export function TopHeader() {
           size="icon"
           onClick={toggleTheme}
           // On a phone the branch picker needs the room, and the switch is in the account menu.
-          className={cn("rounded-full", picksBranch && "hidden sm:inline-flex")}
+          className={cn("rounded-full", compactTheme && "hidden sm:inline-flex")}
           aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
         >
           {dark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
         </Button>
 
+        {user && user.role !== "CLIENT" && <QuickNote key={user.id} />}
         {user && user.role !== "CLIENT" && (
           <Button asChild variant="ghost" size="icon" className="relative rounded-full">
             {/* With room beside the work it opens the small window; on a phone, the page. */}
@@ -351,7 +353,7 @@ export function TopHeader() {
             <DropdownMenuItem onClick={() => navigate({ to: "/profile" })}>
               <User className="mr-2 h-4 w-4" /> Profile
             </DropdownMenuItem>
-            {picksBranch && (
+            {compactTheme && (
               <DropdownMenuItem onClick={toggleTheme} className="sm:hidden">
                 {dark ? <Sun className="mr-2 h-4 w-4" /> : <Moon className="mr-2 h-4 w-4" />} {dark ? "Light theme" : "Dark theme"}
               </DropdownMenuItem>

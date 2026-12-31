@@ -16,6 +16,7 @@ import csmRequestsRoutes from "./routes/csm-requests.routes";
 import branchesRoutes from "./routes/branches.routes";
 // Here, not with the routes below: the compiled build loads imports in the order written.
 import { authenticate } from "./middlewares/auth.middleware";
+import { errorHandler } from "./middlewares/errors";
 
 /**
  * The Express app, without listening or background workers, so tests can drive it
@@ -118,6 +119,7 @@ import leaveRoutes from "./routes/leave.routes";
 import overtimeRoutes from "./routes/overtime.routes";
 import customJobsRoutes from "./routes/custom-jobs.routes";
 import holidaysRoutes from "./routes/holidays.routes";
+import notesRoutes from "./routes/notes.routes";
 import chatRoutes from "./routes/chat.routes";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
 import payQrRoutes from "./routes/pay-qr.routes";
@@ -159,6 +161,7 @@ app.use("/api/leave", leaveRoutes);
 app.use("/api/overtime", overtimeRoutes);
 app.use("/api/custom-jobs", customJobsRoutes);
 app.use("/api/holidays", holidaysRoutes);
+app.use("/api/notes", notesRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/payment-requests", paymentRequestsRoutes);
 app.use("/api/pay-qr", payQrRoutes);
@@ -203,5 +206,8 @@ app.use("/api/tracking", trackingRoutes);
 app.use("/api/drafts", draftsRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).
 app.get("/api/recce-share/:token", recceShareFile);
+
+// Last, so it hears of errors from every route above.
+app.use(errorHandler);
 
 export default app;

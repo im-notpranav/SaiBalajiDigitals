@@ -3,6 +3,8 @@ import { localityOf } from "../utils/base-city";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { safely } from "../middlewares/errors";
+import { dbId } from "../utils/db-id";
 import { computeTotals } from "../utils/order-totals";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { awaitsDirectInstall } from "../utils/order-stage";
@@ -160,13 +162,13 @@ export const updateDaySheetEntry = async (req: Request, res: Response) => {
 };
 
 /** DELETE /api/day-sheets/:id — one's own row. */
-export const deleteDaySheetEntry = async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+export const deleteDaySheetEntry = safely(async (req, res) => {
+  const id = dbId(req.params.id);
+  if (id === null) return res.status(400).json({ message: "Invalid id" });
   const r = await prisma.daySheetEntry.deleteMany({ where: { id, user_id: req.user!.id } });
   if (r.count === 0) return res.status(404).json({ message: "No row of yours with that id." });
   return res.json({ ok: true });
-};
+});
 
 const monthlySchema = entrySchema
   .pick({ client_name: true, area: true, note: true, remarks: true, order_no: true })

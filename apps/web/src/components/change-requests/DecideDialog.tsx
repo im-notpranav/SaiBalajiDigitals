@@ -103,7 +103,7 @@ export function DecideDialog({
               {approve
                 ? row.redo.kind === "WARRANTY"
                   ? "The new line is printed and fitted free. The old line and the bill stay as they are."
-                  : "The new line is billed and the old one becomes the loss, so the order value stays the same."
+                  : "The original becomes a loss. The replacement is billed at its own price. A change to a closed order’s total reopens it for Accounts."
                 : row.redo.begun
                   ? "Printing has begun, so the new line stays on the order as wasted and is not billed."
                   : "The new line is removed. The old line stays as it is."}

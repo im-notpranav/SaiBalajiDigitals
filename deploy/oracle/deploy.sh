@@ -4,9 +4,11 @@
 #   sudo bash /opt/sbd/app/deploy/oracle/deploy.sh          # latest main
 #   sudo bash /opt/sbd/app/deploy/oracle/deploy.sh <commit>  # a specific commit (roll back code)
 #
-# Order matters: install -> prisma generate -> migrate deploy -> build -> restart -> health check.
-# If any step fails the running API is left alone. Migrations are applied before the new code
-# starts, which is what the Render setup never did. A migration cannot be rolled back by this
+# Order matters: install -> prisma generate -> build -> migrate deploy -> restart -> health check.
+# If install or build fails, the database is untouched and the running API is left alone. But the
+# new files are already on disk, so fix the fault and run this again, or run it with the last good
+# commit: a restart before that would start whatever was built. Migrations are applied last before
+# the restart, so the old code runs on the new database only for that moment. A migration cannot be rolled back by this
 # script: rolling code back past a migration needs a database restore (docs/oracle-migration.md).
 set -euo pipefail
 
@@ -67,16 +69,16 @@ say "Install packages"
 # settings file would make npm skip them.
 npm ci --include=dev --no-audit --no-fund
 
-say "Database migrations"
+say "Build"
 cd "$APP_DIR/apps/api"
 npx prisma generate
-npx prisma migrate deploy
-
-say "Build"
 npm run build
 if [ -d "$WEB_ROOT" ]; then
   (cd "$APP_DIR" && npm run build -w @sb-oms/web)
 fi
+
+say "Database migrations"
+npx prisma migrate deploy
 
 say "Restart"
 sudo /usr/bin/systemctl restart sbd-api

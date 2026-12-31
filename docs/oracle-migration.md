@@ -89,7 +89,7 @@ At the end it prints a key.
 11. `sudo nano /etc/sbd/api.env`: fill in every empty value from Render. Keep each value in single
     quotes. For now keep `WHATSAPP_MODE='log'`, `SMTP_HOST=''` and `BREVO_API_KEY=''`, so this copy
     can never send a message.
-12. `sudo bash ~/oracle/deploy.sh`. It clones the code, installs, runs migrations, builds, starts the
+12. `sudo bash ~/oracle/deploy.sh`. It clones the code, installs, builds, runs migrations, starts the
     API and checks `/health`. From now on use `sudo bash /opt/sbd/app/deploy/oracle/deploy.sh`.
 13. From the PC: `curl https://api.<your-domain>/health` should answer.
 

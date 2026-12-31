@@ -101,7 +101,7 @@ const uniqueStores = (data: { stores: { store_name: string; location: string }[]
 const uniqueStoresConfig = { message: "The same store at the same location appears more than once in this order.", path: ["stores"] };
 
 /** Who the order is for when its client is the shared "Cash Customer" (owner, 2026-12-29). */
-const cashCustomerSchema = z.object({
+export const cashCustomerSchema = z.object({
   name: z.string().trim().min(2, "Enter the customer's name.").max(100),
   phone: z.string().transform((v, ctx) => {
     const phone = tenDigitMobile(v);
@@ -282,12 +282,26 @@ export const itemLossRemarkSchema = z.object({
  * Change Request). Extra / Less are still accepted by the schema only so the handler can
  * answer that they belong to the whole order.
  */
+const reprintNumber = z.number().finite().max(99_999_999.99).multipleOf(0.01);
+const reprintItemSchema = z.object({
+  media: z.string().trim().min(1).max(200),
+  width_inches: reprintNumber.nonnegative().default(0),
+  height_inches: reprintNumber.nonnegative().default(0),
+  qty: reprintNumber.positive(),
+  rate: reprintNumber.positive(),
+}).strict();
+export type ReprintItem = z.infer<typeof reprintItemSchema>;
+
 export const itemAdjustmentRequestSchema = z.object({
   type: z.enum(["Reprint", "Sample", "UnderWarranty", "FreeOfCost", "Recce", "Other", "ExtraAmount", "LessAmount"]),
   amount: z.coerce.number().positive().optional().nullable(),
+  reprint_item: reprintItemSchema.optional(),
   /** With Reprint: printed before its approval, first in every queue. */
   urgent: z.boolean().optional(),
   reason: z.string().trim().min(3, "Write the reason, so the admin can decide without calling you.").max(500),
+}).refine((data) => (data.type === "Reprint") === !!data.reprint_item, {
+  path: ["reprint_item"],
+  message: "Add a replacement line for a reprint only.",
 });
 
 /** A whole-order Extra / Less Amount, placed on one store so its invoice carries it. */

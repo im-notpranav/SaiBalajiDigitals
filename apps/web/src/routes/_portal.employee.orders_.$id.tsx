@@ -16,6 +16,7 @@ import type { OrderItem } from "@sb-oms/shared-types";
 import { billingRollup, installedAt } from "@/lib/stores";
 import { friendlyError } from "@/lib/friendly-error";
 import { RequestChangeButton } from "@/components/orders/RequestChange";
+import { reprintableLines } from "@/lib/redo";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 
 /** Statuses the edit page opens for: line items can be added until the order is closed (owner, 2026-12-30). */
@@ -210,6 +211,7 @@ function OrderDetailEmployee() {
             </div>
           ) : order.created_by === user?.id ? (
             <div className="flex flex-wrap gap-2">
+              {reprintableLines(order).length > 0 && <RequestChangeButton order={order} only="Reprint" />}
               {/* Warranty work goes on a closed order, which stays closed (owner, 2026-12-29). */}
               {!needsStores && !order.merged_into_no && !(order as any).is_lump_sum && <RequestChangeButton order={order} only="UnderWarranty" />}
               <ReopenOrderButton order={order as any} ask />

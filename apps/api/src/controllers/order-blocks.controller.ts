@@ -2,6 +2,8 @@ import { clientCsms, csmShown } from "../utils/client-owner";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { safely } from "../middlewares/errors";
+import { dbId } from "../utils/db-id";
 import { notifyUser, sentence } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
 import { activeRelease, blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
@@ -104,10 +106,10 @@ export const listExceptions = async (req: Request, res: Response) => {
 };
 
 /** GET /api/order-blocks/exceptions/count — the sidebar badge. */
-export const exceptionCount = async (_req: Request, res: Response) => {
+export const exceptionCount = safely(async (_req, res) => {
   const pending = await prisma.orderBlockException.count({ where: { status: "PENDING" } });
   return res.json({ pending });
-};
+});
 
 const decideSchema = z.object({ note: z.string().trim().max(1000).optional().nullable() });
 
@@ -148,13 +150,13 @@ export const approveException = (req: Request, res: Response) => decide(req, res
 export const rejectException = (req: Request, res: Response) => decide(req, res, false);
 
 /** DELETE /api/order-blocks/exceptions/:id — the requester withdraws a request still waiting. */
-export const withdrawException = async (req: Request, res: Response) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+export const withdrawException = safely(async (req, res) => {
+  const id = dbId(req.params.id);
+  if (id === null) return res.status(400).json({ message: "Invalid id" });
   const r = await prisma.orderBlockException.deleteMany({ where: { id, status: "PENDING", requested_by: req.user!.id } });
   if (r.count === 0) return res.status(404).json({ message: "No waiting request of yours with that id." });
   return res.json({ ok: true });
-};
+});
 
 /** The block settings and release of a client, as the admin's Order Blocks page shows them. */
 const SETTINGS_SELECT = {
@@ -183,14 +185,14 @@ const settingsSchema = z.object({
 });
 
 /** GET /api/order-blocks/clients — every client's block settings (admin). */
-export const listBlockSettings = async (_req: Request, res: Response) => {
+export const listBlockSettings = safely(async (_req, res) => {
   const clients = await prisma.client.findMany({
     where: { is_active: true },
     orderBy: { name: "asc" },
     select: SETTINGS_SELECT,
   });
   return res.json({ clients: clients.map(withRelease) });
-};
+});
 
 /** PUT /api/order-blocks/clients/:id — switch the block on or off, or change its days (admin). */
 export const updateBlockSettings = async (req: Request, res: Response) => {

@@ -51,7 +51,12 @@ export const focusPage = () => document.getElementById("page")?.focus({ preventS
 /** The dialog or side sheet on top, else null. A small pop-over list is not one. */
 export function openDialog(): HTMLElement | null {
   const open = [...document.querySelectorAll<HTMLElement>(DIALOG)].filter(
-    (d) => visible(d) && d.dataset.state !== "closed" && !d.closest("[data-radix-popper-content-wrapper]"),
+    (d) =>
+      visible(d) &&
+      d.dataset.state !== "closed" &&
+      !d.closest("[data-radix-popper-content-wrapper]") &&
+      // A floating Notes window leaves the rest of the page usable, including its shortcuts.
+      (!d.hasAttribute("data-notes-window") || d.contains(document.activeElement)),
   );
   return open[open.length - 1] ?? null;
 }

@@ -223,6 +223,12 @@ export interface CashCustomer {
   is_active: boolean;
 }
 export const fetchCashCustomers = () => apiFetch<{ customers: CashCustomer[] }>(`${BASE}/cash-customers`);
+/** Changes who the customer is on every order they have; `orderId` is any one of those. */
+export const updateCashCustomer = (orderId: number, data: { name: string; phone: string; area: string }) =>
+  apiFetch<{ orders: number }>(`${BASE}/cash-customers/${orderId}`, { method: "PATCH", data });
+/** Moves the customer, with every order they have, to a client. */
+export const moveCashCustomer = (orderId: number, client_id: number) =>
+  apiFetch<{ client: string; orders: number }>(`${BASE}/cash-customers/${orderId}/move`, { method: "POST", data: { client_id } });
 
 export const createMasterEntry = (kind: MasterKind, data: MasterEntryInput) =>
   apiFetch<{ entry: MasterEntry }>(`${BASE}/${KIND_PATH[kind]}`, { method: "POST", data });

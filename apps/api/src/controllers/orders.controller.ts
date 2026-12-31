@@ -2373,7 +2373,7 @@ export const markLineInstalled = async (req: Request, res: Response) => {
     if (await prisma.orderItem.count({ where: { redo_of_id: item.id, redo_state: "APPROVED", redo_kind: { in: REPRINT_KINDS } } })) {
       return res.status(400).json({ message: "This line was reprinted. Mark the new line installed instead." });
     }
-    // Work made again may be fitted after the order has moved on; warranty work even when it is closed.
+    // Work made again may be fitted after the order has moved on, even when it is closed.
     if (!isWorkable(item.order.status, item)) return res.status(400).json({ message: "Only active orders can be marked installed." });
     const blocker = lineInstallBlocker(item, item.orderStore.no_printing || installsUnmade(user, item.order));
     if (blocker) return res.status(400).json({ message: blocker });
@@ -2382,8 +2382,8 @@ export const markLineInstalled = async (req: Request, res: Response) => {
       await lockFinance(tx, orderId);
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const storeDone = await installLines(tx, item.orderStore.id, [item.id], user.id);
-      // Warranty work moves nothing on the order itself.
-      return { storeDone, status: isWarrantyRedo(item) ? item.order.status : await recomputeOrderStatus(tx, orderId) };
+      // Warranty work and fitting a replacement on a closed order move nothing on the order itself.
+      return { storeDone, status: isWarrantyRedo(item) || isClosed(item.order.status) ? item.order.status : await recomputeOrderStatus(tx, orderId) };
     });
     if (status === "Installed" && item.order.status === "Active") await announceInstalled(item.order, user);
     return res.status(200).json({ store_installed: storeDone, status });
@@ -3073,7 +3073,7 @@ export const setItemsMachine = async (req: Request, res: Response) => {
       include: { ...lineMachinesInclude, orderStore: { select: { no_printing: true, store_name: true } } },
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
-    // Warranty work goes on after the order is closed; nothing else does.
+    // Warranty work and reprints go on after the order is closed.
     if (items.some((i) => !isOpenWork(order.status, i))) return res.status(400).json({ message: "Work on a closed order cannot be moved." });
     if (items.some((i) => i.is_transport)) return res.status(400).json({ message: "Transportation goes on no machine." });
     const barred = items.find((i) => !isPrintable(i));
@@ -3559,22 +3559,36 @@ async function decideRedo(req: Request, res: Response, itemId: number, orderId: 
   const user = req.user!;
   const line = await prisma.orderItem.findUnique({
     where: { id: itemId },
-    include: { redoOf: { select: { s_no: true } }, order: { select: { id: true, order_no: true, client_name: true, status: true } } },
+    include: { redoOf: { select: { s_no: true } }, order: { select: { id: true, order_no: true, client_name: true, status: true, date: true } } },
   });
   if (!line || line.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
   const label = REDO_LABEL[line.redo_kind!]!;
   const waitingBefore = await waitingLines(orderId);
-  const { item, after, kept } = await prisma.$transaction(async (tx) => {
+  const checkRate = approve && line.redo_kind !== "WARRANTY" && line.redo_by
+    ? await lowRateCheck({ id: line.redo_by, role: "CSM" }, line.order.client_name, line.order.date, line.redo_reason)
+    : undefined;
+  const { item, after, kept, reconciliation } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
     if (approve) {
-      const done = await approveRedo(tx, itemId, user.id, note);
-      return { item: done.item, after: done.status as string, kept: false };
+      const done = await approveRedo(tx, itemId, user.id, note, checkRate);
+      return { item: done.item, after: done.status, kept: false, reconciliation: done.reconciliation };
     }
     const done = await rejectRedo(tx, itemId, user.id, note);
-    return { item: null, after: line.order.status as string, kept: done.kept };
+    return { item: null, after: line.order.status as string, kept: done.kept, reconciliation: undefined };
   });
   const wasActive = line.order.status === "Active";
   if (approve) {
+    if (reconciliation) {
+      const { before, after: total, reopened } = reconciliation;
+      const change = `${total > before ? "+" : "-"}₹${Math.abs(total - before).toFixed(2)}`;
+      await notifyRole("ACCOUNTS", `Reprint on ${line.order.order_no} · ${change}`,
+        `${reopened ? "Order reopened. " : ""}Line #${line.s_no} replaces #${line.redoOf?.s_no}. Order total changed from ₹${before.toFixed(2)} to ₹${total.toFixed(2)} (${change}). Reconcile invoices and payments.`,
+        "warning", orderId);
+    }
+    if (item?.low_rate_state === "PENDING" && item.low_rate_by) {
+      const asker = await prisma.user.findUnique({ where: { id: item.low_rate_by }, select: { id: true, name: true } });
+      if (asker) await tellLowRates(orderId, asker, [itemId]);
+    }
     await notifyNewMachineWork(orderId, waitingBefore);
     if (line.redo_kind !== "URGENT_REPRINT" && !line.production_completed) await tellProductionOfRedo(line.order, line, label);
     if (after === "Installed" && wasActive) await announceInstalled(line.order, user);
@@ -3589,7 +3603,7 @@ async function decideRedo(req: Request, res: Response, itemId: number, orderId: 
       note,
     );
   }
-  await notifyAccountsIfUnsettled(line.order, line.order.status, after);
+  if (!reconciliation) await notifyAccountsIfUnsettled(line.order, line.order.status, after);
   return res.status(200).json(serializeDecimals(item ?? { id: itemId, removed: !kept, redo_state: "REJECTED" }));
 }
 
@@ -3737,22 +3751,23 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
     });
     if (!item || item.order_id !== orderId) return res.status(404).json({ message: "Item not found" });
     if (!isTheirs(item.order.created_by, user.id)) {
-      return res.status(403).json({ message: "Only the order's CSM can ask for an amount change." });
+      return res.status(403).json({ message: "Only the order's CSM can request a change to this line." });
     }
     // Reprint and warranty work are a new line, made at once and waiting for approval (2026-12-29).
+    if (type === "Reprint" && item.order.is_lump_sum) return res.status(400).json({ message: "Lump-sum orders have no lines to reprint." });
     const redoKind = item.order.is_lump_sum ? null : redoKindOf(type, parsed.data.urgent);
     if (redoKind) {
       const waitingBefore = await waitingLines(orderId);
       const made = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-        return askRedo(tx, itemId, redoKind, reason, user.id);
+        return askRedo(tx, itemId, redoKind, reason, user.id, parsed.data.reprint_item);
       });
       const label = REDO_LABEL[redoKind]!;
       await notifyApprovers({
         kinds: [kindOfRemark(type)],
         parties: [user.id],
         title: `${label} requested on ${item.order.order_no}`,
-        body: `${user.name} asked for ${label} on item #${item.s_no} (${item.media}): ${reason}`.slice(0, 300),
+        body: `${user.name} asked for ${label} on item #${item.s_no} (${item.media}) as #${made.s_no} (${made.media}, qty ${made.qty}): ${reason}`.slice(0, 300),
         orderId: item.order.id,
         adminLink: `review/line_remark/${made.id}`,
         item: `line_remark/${made.id}`,

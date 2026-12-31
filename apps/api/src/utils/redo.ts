@@ -3,7 +3,7 @@ import type { Prisma, RedoKind } from "@prisma/client";
 /**
  * Lines made again (owner, 2026-12-29). A reprint or warranty job is a new line pointing at the one
  * it redoes (`redo_of_id`). It bills nothing until approved. Approving a reprint makes the old line a
- * loss, so the order value does not move; a warranty line itself is the free one.
+ * loss and bills the replacement at its own price. A warranty line itself is the free one.
  */
 export interface RedoLine {
   redo_kind?: string | null;
@@ -71,13 +71,13 @@ export const redoSelect = { id: true, redo_of_id: true, redo_kind: true, redo_st
 
 /** The same rule for a line in hand, once its order's status is known. */
 export const isWorkable = (orderStatus: string, i: RedoLine) =>
-  isPrintable(i) && (orderStatus === "Active" || (!!i.redo_state && (orderStatus !== "Completed" || isWarrantyRedo(i))));
+  isPrintable(i) && (orderStatus === "Active" || !!i.redo_state);
 
 /** Warranty work approved and not fitted yet: the order shows "Warranty Work Open". */
 export const isOpenWarranty = (i: RedoLine & { installed_at?: Date | string | null }) =>
   isWarrantyRedo(i) && i.redo_state === "APPROVED" && !i.installed_at;
 
-/** Lines work may go on for: an active order's, a reprint's until its order is closed, and warranty work always. */
+/** Approved reprints, urgent reprints and warranty work can still be made on a closed order. */
 export const WORKABLE: Prisma.OrderItemWhereInput = {
-  AND: [PRINTABLE, { OR: [{ order: { status: "Active" } }, { redo_state: { not: null }, order: { status: { not: "Completed" } } }, { redo_kind: "WARRANTY" }] }],
+  AND: [PRINTABLE, { OR: [{ order: { status: "Active" } }, { redo_state: { not: null } }] }],
 };

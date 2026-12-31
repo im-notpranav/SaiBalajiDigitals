@@ -25,6 +25,10 @@ import { installPushHook } from "./services/push.service";
 // Every notification written from here on also goes out as a push alert (when VAPID keys are set).
 installPushHook();
 
+// A promise nobody caught is a bug in one request or job, not a reason to stop the API for
+// everyone, which is what Node does by default. An uncaught exception still ends the process.
+process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));
+
 app.listen(PORT, async () => {
   console.log(`Server listening on port ${PORT}`);
   await initEmailService();

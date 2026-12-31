@@ -147,6 +147,8 @@ model Branch {
 }
 
 model User {
+  workNotes WorkNote[]
+  noteAccess NoteAccess[]
   can_manage_client_logins Boolean @default(false)
   id                   Int                   @id @default(autoincrement())
   name                 String
@@ -3553,4 +3555,36 @@ model JobPhoto {
   @@index([order_store_id])
   @@index([job_id])
   @@index([state])
+}
+
+model WorkNote {
+  id Int @id @default(autoincrement())
+  ownerId Int
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title String
+  body String
+  items Json
+  colour String
+  orderRef String
+  trashed Boolean @default(false)
+  version Int @default(1)
+  updatedAt DateTime @updatedAt
+  access NoteAccess[]
+
+  @@index([ownerId])
+}
+
+// One row per reader, including the owner. Preferences are never shared.
+model NoteAccess {
+  noteId Int
+  userId Int
+  note WorkNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  edit Boolean
+  pinned Boolean @default(false)
+  archived Boolean @default(false)
+  reminder DateTime?
+
+  @@id([noteId, userId])
+  @@index([userId, reminder])
 }

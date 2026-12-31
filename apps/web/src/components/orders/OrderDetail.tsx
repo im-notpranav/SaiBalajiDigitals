@@ -24,13 +24,13 @@ import { AgeBadge, AssignedAt, isMineDone, lateEdge, orderAssignedAt } from "@/c
 import { DesignPath, DesignPathEditor } from "@/components/production/DesignPath";
 import { cn } from "@/lib/utils";
 import { givenLines } from "@/lib/order-stage";
-import { isRedoToFit, isWarranty, redoUnbilled, replacedIds } from "@/lib/redo";
+import { isRedoToFit, isWarranty, redoUnbilled, replacedIds, reprintableLines } from "@/lib/redo";
 import { askConfirm } from "@/lib/title-case";
 import { RedoTag, WarrantyOpenTag } from "./RedoTag";
 import { useFarLocations } from "./Transport";
 import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
-import { ChangeRequestsPanel } from "./RequestChange";
+import { ChangeRequestsPanel, ReprintForm } from "./RequestChange";
 import { OrderBillAsk, OrderBills } from "@/components/billing/BillRequests";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { seesAsAdmin } from "@/lib/auth-store";
@@ -71,6 +71,8 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const myLines: OrderItem[] = (order.items ?? []).filter(isMyLine);
   const mineLeft = myLines.filter((i) => i.my_todo && !i.is_flagged);
   const isCreator = currentUserId != null && order.created_by === currentUserId;
+  const [reprintId, setReprintId] = useState<number | null>(null);
+  const reprintable = new Set(userRole === "CSM" && isCreator ? reprintableLines(order).map((i) => i.id) : []);
   /**
    * Installation, store by store or line by line (owner, 2026-12-20): the order's CSM, the
    * Production Manager or an admin. Only installed stores bill.
@@ -88,7 +90,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const replaced = replacedIds(order.items ?? []);
   /** An approved line made again is fitted on its own, by the same people; the line it replaced is not. */
   const canInstallItem = (i: OrderItem, storeInstalled: boolean) =>
-    !i.is_transport && !redoUnbilled(i) && !replaced.has(i.id) && (i.redo_state ? installer && isRedoToFit(order.status, i) : canInstall && !storeInstalled);
+    !i.is_transport && !redoUnbilled(i) && !replaced.has(i.id) && (i.redo_state ? installer && isRedoToFit(i) : canInstall && !storeInstalled);
   const lineInProduction = (i: OrderItem) => !i.installed_at && !i.production_completed && ((i.assignments?.length ?? 0) > 0 || !!i.redo_state) && !storeOf(i)?.no_printing;
   /** The CSM sends an installation back, with a reason, until the store is on a bill. */
   const canSendBack = order.status !== "Completed" && (isAdmin || (userRole === "CSM" && isCreator));
@@ -375,7 +377,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
   const actionsFor = (item: OrderItem) => {
     const store = storeOf(item);
     return (
-    <div className="flex items-center justify-end space-x-2">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {isOperator && item.mine && !item.my_todo && isMineDone(item) && (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Complete
@@ -413,7 +415,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           </Button>
         )
       )}
-      {item.installed_at && store && canSendLineBack(item, store) && (
+      {reprintable.has(item.id) && (
+        <Button type="button" size="sm" variant="outline" className="h-7 rounded-lg px-2 text-xs"
+          onClick={() => setReprintId(item.id!)} aria-label={`Reprint line ${item.s_no}, ${item.media}`}>
+          Reprint
+        </Button>
+      )}
+      {item.installed_at && store && canSendLineBack(item, store) && !replaced.has(item.id) && (
         <Button
           size="sm"
           variant="ghost"
@@ -910,6 +918,14 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
       {(userRole === "CSM" || isAdmin) && <OrderBillAsk order={order} />}
       {hasFinancials && <OrderBillingPanel order={order} userRole={userRole} />}
 
+      {reprintId != null && (
+        <Dialog open onOpenChange={(open) => { if (!open) setReprintId(null); }}>
+          <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto" aria-describedby={undefined}>
+            <DialogHeader><DialogTitle>Reprint · {order.order_no}</DialogTitle></DialogHeader>
+            <ReprintForm order={order} initialId={reprintId} onDone={() => setReprintId(null)} />
+          </DialogContent>
+        </Dialog>
+      )}
       {related}
 
       {/* Not for the Production Manager: requests carry rates and amounts (D2). */}
@@ -1181,7 +1197,7 @@ function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem,
             <div className="rounded-md bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
               The CSM asked for <strong>{redo === "WARRANTY" ? "Under Warranty" : redo === "URGENT_REPRINT" ? "Urgent Reprint" : "Reprint"}</strong>
               {item.redo_reason && <> because: <strong className="whitespace-pre-wrap">{item.redo_reason}</strong></>}.{" "}
-              {redo === "WARRANTY" ? "Approved, this line is made and fitted free." : "Approved, this line is billed in place of the old one, so the order value stays the same."}{" "}
+              {redo === "WARRANTY" ? "Approved, this line is made and fitted free." : `Approval bills ${item.media} at ${inr(base)} and records the original as a loss. A change to a closed order’s total reopens it for Accounts.`}{" "}
               Rejected, it is removed, or kept as wasted if printing has begun.
             </div>
             <div className="space-y-2">

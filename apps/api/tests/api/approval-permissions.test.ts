@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, onlyActiveCcm, prisma, testBill, uniq } from "./helpers";
+import { addMasters, as, CLIENT_DETAILS, makeOrder, makeUser, onlyActiveCcm, prisma, testBill, uniq, reprintOf } from "./helpers";
 
 /**
  * Owner, 2026-12-27: the Operations Head approves the main requests, the Admin is backup, and the
@@ -32,7 +32,7 @@ const alertsOf = (u: U, title: string) => prisma.notification.findMany({ where: 
 async function askRemark(type: string, by = csm) {
   const { order } = await makeOrder(by);
   const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
-  const r = await as(by).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type, reason: "Client asked for it" });
+  const r = await as(by).post(`/api/orders/${order.id}/items/${item.id}/adjustment-request`).send({ type, reason: "Client asked for it", ...(type === "Reprint" && { reprint_item: await reprintOf(item.id) }) });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   // A reprint or warranty job is a new line, and the request sits on it (2026-12-29).
   return { order, item: r.body.redo_state ? await prisma.orderItem.findUniqueOrThrow({ where: { id: r.body.id } }) : item, old: item };
