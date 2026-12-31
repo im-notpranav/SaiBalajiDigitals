@@ -479,7 +479,7 @@ function useUsualItems(role: UserRole) {
   // The audit log is about the whole company, so a Branch Head has no page for it.
   const branchHead = role === "OPERATIONS_HEAD" && !!user?.branch;
   return useMemo(
-    () => NAV[role].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== AUDIT.to || !branchHead)),
+    () => [...NAV[role], ...(role === "CLIENT" ? [] : inGroup("My Desk", [{ to: "/notes", label: "Notes", icon: NotebookPen }]))].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== AUDIT.to || !branchHead)),
     [role, isSuper, branchHead],
   );
 }

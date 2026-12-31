@@ -16,6 +16,7 @@ import { Route as PortalChatRouteImport } from './routes/_portal.chat'
 import { Route as PortalDaySheetRouteImport } from './routes/_portal.day-sheet'
 import { Route as PortalHolidaysRouteImport } from './routes/_portal.holidays'
 import { Route as PortalMyApprovalsRouteImport } from './routes/_portal.my-approvals'
+import { Route as PortalNotesRouteImport } from './routes/_portal.notes'
 import { Route as PortalPendingTasksRouteImport } from './routes/_portal.pending-tasks'
 import { Route as PortalProfileRouteImport } from './routes/_portal.profile'
 import { Route as PortalSheetRouteImport } from './routes/_portal.sheet'
@@ -214,6 +215,11 @@ const PortalHolidaysRoute = PortalHolidaysRouteImport.update({
 const PortalMyApprovalsRoute = PortalMyApprovalsRouteImport.update({
   id: '/my-approvals',
   path: '/my-approvals',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalNotesRoute = PortalNotesRouteImport.update({
+  id: '/notes',
+  path: '/notes',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalPendingTasksRoute = PortalPendingTasksRouteImport.update({
@@ -1104,6 +1110,7 @@ export interface FileRoutesByFullPath {
   '/day-sheet': typeof PortalDaySheetRoute
   '/holidays': typeof PortalHolidaysRoute
   '/my-approvals': typeof PortalMyApprovalsRoute
+  '/notes': typeof PortalNotesRoute
   '/pending-tasks': typeof PortalPendingTasksRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
@@ -1277,6 +1284,7 @@ export interface FileRoutesByTo {
   '/day-sheet': typeof PortalDaySheetRoute
   '/holidays': typeof PortalHolidaysRoute
   '/my-approvals': typeof PortalMyApprovalsRoute
+  '/notes': typeof PortalNotesRoute
   '/pending-tasks': typeof PortalPendingTasksRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
@@ -1452,6 +1460,7 @@ export interface FileRoutesById {
   '/_portal/day-sheet': typeof PortalDaySheetRoute
   '/_portal/holidays': typeof PortalHolidaysRoute
   '/_portal/my-approvals': typeof PortalMyApprovalsRoute
+  '/_portal/notes': typeof PortalNotesRoute
   '/_portal/pending-tasks': typeof PortalPendingTasksRoute
   '/_portal/profile': typeof PortalProfileRoute
   '/_portal/sheet': typeof PortalSheetRoute
@@ -1627,6 +1636,7 @@ export interface FileRouteTypes {
     | '/day-sheet'
     | '/holidays'
     | '/my-approvals'
+    | '/notes'
     | '/pending-tasks'
     | '/profile'
     | '/sheet'
@@ -1800,6 +1810,7 @@ export interface FileRouteTypes {
     | '/day-sheet'
     | '/holidays'
     | '/my-approvals'
+    | '/notes'
     | '/pending-tasks'
     | '/profile'
     | '/sheet'
@@ -1974,6 +1985,7 @@ export interface FileRouteTypes {
     | '/_portal/day-sheet'
     | '/_portal/holidays'
     | '/_portal/my-approvals'
+    | '/_portal/notes'
     | '/_portal/pending-tasks'
     | '/_portal/profile'
     | '/_portal/sheet'
@@ -2197,6 +2209,13 @@ declare module '@tanstack/react-router' {
       path: '/my-approvals'
       fullPath: '/my-approvals'
       preLoaderRoute: typeof PortalMyApprovalsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/notes': {
+      id: '/_portal/notes'
+      path: '/notes'
+      fullPath: '/notes'
+      preLoaderRoute: typeof PortalNotesRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/pending-tasks': {
@@ -3362,6 +3381,7 @@ interface PortalRouteChildren {
   PortalDaySheetRoute: typeof PortalDaySheetRoute
   PortalHolidaysRoute: typeof PortalHolidaysRoute
   PortalMyApprovalsRoute: typeof PortalMyApprovalsRoute
+  PortalNotesRoute: typeof PortalNotesRoute
   PortalPendingTasksRoute: typeof PortalPendingTasksRoute
   PortalProfileRoute: typeof PortalProfileRoute
   PortalSheetRoute: typeof PortalSheetRoute
@@ -3533,6 +3553,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalDaySheetRoute: PortalDaySheetRoute,
   PortalHolidaysRoute: PortalHolidaysRoute,
   PortalMyApprovalsRoute: PortalMyApprovalsRoute,
+  PortalNotesRoute: PortalNotesRoute,
   PortalPendingTasksRoute: PortalPendingTasksRoute,
   PortalProfileRoute: PortalProfileRoute,
   PortalSheetRoute: PortalSheetRoute,
