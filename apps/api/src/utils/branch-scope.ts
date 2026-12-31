@@ -141,6 +141,9 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   CsmLeave: byUser,
   CsmDayRequest: byUser,
 
+  BioMachine: own,
+  BioPunch: via("machine", own),
+
   FuelFill: via("vehicle", vehicle),
   FuelFillPhoto: via("fill", via("vehicle", vehicle)),
   VehicleFuelCard: via("vehicle", vehicle),

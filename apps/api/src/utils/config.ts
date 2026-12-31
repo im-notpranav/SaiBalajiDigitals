@@ -99,6 +99,12 @@ if (WHATSAPP_MODE === "live" && !ASKEVA_TOKEN) {
   console.warn("⚠️  WHATSAPP_MODE=live but ASKEVA_TOKEN is not set — WhatsApp messages will only be logged.");
 }
 
+/**
+ * Shared secret the BioMax receiver sends with each punch (deploy/oracle/biomax). Empty: no punch
+ * is taken in.
+ */
+export const BIO_KEY = process.env.BIO_KEY || "";
+
 // ─── File storage: Cloudflare R2 (warn, don't crash — uploads are refused) ──
 
 export const R2_ACCOUNT_ID = process.env.R2_ACCOUNT_ID || "";

@@ -139,9 +139,9 @@ const FEATURES: Feature[] = [
   ...on("/employee/lump-sum", [["Ask for a lump-sum order", "?add=lump-sum", "new add create"]]),
   ...on("/admin/jobs", [["New field job", "?add=job", "add create assign work custom", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
   ...on("/admin/leave", [["Record leave", "?add=leave", "new add holiday absent", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
-  ...on("/admin/attendance", [["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"]]),
+  ...on("/admin/attendance", [["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Machine punches", "?tab=machine", "biomax biometric face finger punch in out office staff"], ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"]]),
   ...on("/cost-control/attendance", [
-    ["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"],
+    ["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Machine punches", "?tab=machine", "biomax biometric face finger punch in out office staff"],
     ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"],
     ["Approved overtime", "?tab=overtime", "ot hours extra"],
   ]),

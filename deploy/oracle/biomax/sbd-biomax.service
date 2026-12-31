@@ -1,5 +1,5 @@
 [Unit]
-Description=BioMax punches, passed on to SmartOffice
+Description=BioMax punches for the CRM
 After=network-online.target
 Wants=network-online.target
 

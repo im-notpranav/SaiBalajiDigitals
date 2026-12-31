@@ -4,6 +4,8 @@ The machine POSTs to /hdata.aspx with its details in headers (request_code, dev_
 blk_no). A body is a 4-byte little-endian length, JSON text ending in a zero byte, then
 optionally a second length and a photo. See README.md for how this was worked out.
 
+With BIO_CRM_URL set, each saved punch is handed to the CRM, and again until the CRM has it.
+
 With BIO_UPSTREAM set, every request is also passed to that server (SmartOffice) and the
 machine gets that server's own answer, so SmartOffice keeps working as before.
 
@@ -17,12 +19,17 @@ import re
 import sqlite3
 import sys
 import threading
+import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 IST = dt.timezone(dt.timedelta(minutes=330))
 MAX_BODY = 1024 * 1024
 MAX_MESSAGE = 8 * MAX_BODY
 DOOR_OPENED = "553648128"  # io_mode of a door opened by hand: not a person's punch
+BATCH = 500
+RETRY = 10
+SIGN_OF_LIFE = 60  # seconds between two reports to the CRM when nobody punches
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-connection", "te", "trailer",
               "transfer-encoding", "upgrade", "content-length"}
 
@@ -75,6 +82,24 @@ class Store:
               UNIQUE(device, user_id, punched_at));
             CREATE TABLE IF NOT EXISTS devices(device TEXT PRIMARY KEY, last_seen TEXT NOT NULL);
         """)
+        # A file from before punches went to the CRM: all of its punches still have to go.
+        if "sent" not in [c[1] for c in self.db.execute("PRAGMA table_info(punches)")]:
+            with self.db:
+                self.db.execute("ALTER TABLE punches ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("CREATE INDEX IF NOT EXISTS unsent ON punches(id) WHERE sent=0")
+
+    def unsent(self):
+        """The machines, and the oldest punches the CRM does not have yet."""
+        with self.lock:
+            machines = self.db.execute("SELECT device,last_seen FROM devices").fetchall()
+            punches = self.db.execute(
+                "SELECT id,device,user_id,punched_at,received_at,io_mode,verify_mode FROM punches "
+                "WHERE sent=0 ORDER BY id LIMIT ?", (BATCH,)).fetchall()
+        return machines, punches
+
+    def mark_sent(self, punches):
+        with self.lock, self.db:
+            self.db.executemany("UPDATE punches SET sent=1 WHERE id=?", [(p[0],) for p in punches])
 
     def close(self):
         self.db.close()
@@ -106,6 +131,61 @@ class Store:
                  text_or_none(event.get("verify_mode")), text_or_none(event.get("work_code")),
                  text_or_none(library), now()))
         return "OK"
+
+
+class Crm(threading.Thread):
+    """Hands saved punches to the CRM. One is marked as sent only once the CRM has said it is
+    saved, so a CRM that is down or being updated loses nothing."""
+
+    def __init__(self, store, url, key):
+        super().__init__(daemon=True)
+        parts = urllib.parse.urlsplit(url)
+        # The key goes in the clear, so only to this same computer.
+        if parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost") or not key:
+            raise ValueError("BIO_CRM_URL must be http://127.0.0.1:<port>/..., with BIO_CRM_KEY set")
+        self.store, self.key, self.path = store, key, parts.path
+        self.address = parts.hostname, parts.port or 80
+        self.wake, self.stopped, self.problem = threading.Event(), False, None
+
+    def deliver(self):
+        """Sends one batch. True when more may be waiting."""
+        machines, punches = self.store.unsent()
+        body = json.dumps({
+            "machines": [{"cloud_id": d, "last_seen": seen} for d, seen in machines],
+            "punches": [{"cloud_id": d, "number": user, "at": at, "received_at": got,
+                         "io_mode": io, "verify_mode": verify}
+                        for _, d, user, at, got, io, verify in punches]})
+        client = http.client.HTTPConnection(*self.address, timeout=20)
+        try:
+            client.request("POST", self.path, body, {"Content-Type": "application/json",
+                                                     "x-bio-key": self.key})
+            reply = client.getresponse()
+            answer = reply.read(300)
+        finally:
+            client.close()
+        if reply.status != 200:
+            raise OSError(f"answer {reply.status} {answer!r}")
+        self.store.mark_sent(punches)
+        return len(punches) == BATCH
+
+    def run(self):
+        while not self.stopped:
+            self.wake.clear()
+            try:
+                while self.deliver():
+                    pass
+                self.tell(None)
+            except (OSError, http.client.HTTPException, sqlite3.Error) as error:
+                self.tell(f"the CRM did not take the punches, trying again: {error}")
+                time.sleep(RETRY)  # a new punch does not cut this short, or each would be a retry
+                continue
+            self.wake.wait(SIGN_OF_LIFE)
+
+    def tell(self, problem):
+        """Logs a problem once, not every ten seconds, and once more when it is over."""
+        if bool(problem) != bool(self.problem):
+            print(now(), problem or "the CRM takes punches again", file=sys.stderr, flush=True)
+        self.problem = problem
 
 
 class Blocks:
@@ -199,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if result != "OK":
                 self.note(f"punch refused: {result}")
+            elif self.server.crm:
+                self.server.crm.wake.set()
             return result
         if code == "receive_cmd":
             return "ERROR_NO_CMD"
@@ -245,10 +327,11 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, devices, upstream=None):
+    def __init__(self, address, store, devices, upstream=None, crm=None):
         if not devices or not all(re.fullmatch("[A-Za-z0-9]{1,18}", d) for d in devices):
             raise ValueError("BIO_DEVICES must hold the Cloud ID of each machine")
         self.store, self.devices, self.upstream = store, frozenset(devices), upstream
+        self.crm = crm
         self.blocks = Blocks()
         super().__init__(address, Handler)
 
@@ -265,9 +348,15 @@ def main():
     address = (os.environ.get("BIO_BIND", "127.0.0.1"), int(os.environ.get("BIO_PORT", "8082")))
     store = Store(os.environ["BIO_DB"])
     try:
-        with Server(address, store, devices, upstream) as server:
+        crm = None
+        if os.environ.get("BIO_CRM_URL"):
+            crm = Crm(store, os.environ["BIO_CRM_URL"], os.environ.get("BIO_CRM_KEY", ""))
+        with Server(address, store, devices, upstream, crm) as server:
             print("Listening on", *server.server_address,
+                  "and handing punches to the CRM" if crm else "",
                   "and passing on to SmartOffice" if upstream else "", flush=True)
+            if crm:
+                crm.start()
             server.serve_forever()
     except KeyboardInterrupt:
         pass

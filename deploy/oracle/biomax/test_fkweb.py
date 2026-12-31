@@ -1,8 +1,10 @@
 """python3 -B -m unittest test_fkweb  (made-up punches, this computer only)"""
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -33,6 +35,20 @@ class SmartOffice(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(b"hello")
+
+    def log_message(self, *args):
+        pass
+
+
+class FakeCrm(BaseHTTPRequestHandler):
+    """Stands in for the CRM's POST /api/bio/punches; `status` is what it answers next."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.got.append((self.path, self.headers["x-bio-key"], body))
+        self.send_response(self.server.status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -74,6 +90,12 @@ class Case(unittest.TestCase):
             return reply.status, reply.getheader("response_code"), reply.read(), reply
         finally:
             client.close()
+
+    def crm(self, status=200):
+        site = HTTPServer(("127.0.0.1", 0), FakeCrm)
+        site.got, site.status = [], status
+        self.run_server(site)
+        return site, fkweb.Crm(self.store, f"http://127.0.0.1:{site.server_port}/api/bio/punches", "k")
 
     def rows(self):
         return self.store.db.execute(
@@ -127,6 +149,68 @@ class Case(unittest.TestCase):
         status, code, body, reply = self.post("receive_cmd", message({"fk_info": {}}))
         self.assertEqual((status, code, body, reply.getheader("cmd_code")), (200, "ERROR_NO_CMD", b"", ""))
         self.assertEqual(self.store.db.execute("SELECT device FROM devices").fetchall(), [(DEVICE,)])
+
+    def test_a_punch_goes_to_the_crm_once(self):
+        self.post("realtime_glog", message(PUNCH))
+        site, crm = self.crm()
+        self.assertFalse(crm.deliver())
+        path, key, body = site.got[0]
+        self.assertEqual((path, key, body["machines"][0]["cloud_id"]), ("/api/bio/punches", "k", DEVICE))
+        punch = body["punches"][0]
+        self.assertEqual((punch["cloud_id"], punch["number"], punch["at"], punch["io_mode"]),
+                         (DEVICE, "7", "2026-12-30T19:00:00+00:00", "16777216"))
+        crm.deliver()
+        self.assertEqual(site.got[1][2]["punches"], [])
+
+    def test_a_punch_waits_while_the_crm_is_down_or_refuses_it(self):
+        self.post("realtime_glog", message(PUNCH))
+        site, crm = self.crm(status=500)
+        self.assertRaises(OSError, crm.deliver)
+        site.status = 200
+        crm.deliver()
+        self.assertEqual([len(got[2]["punches"]) for got in site.got], [1, 1])
+
+    def test_many_waiting_punches_go_in_batches(self):
+        with self.store.db:
+            self.store.db.executemany(
+                "INSERT INTO punches(device,user_id,punched_at,received_at) VALUES(?,?,?,?)",
+                [(DEVICE, str(n), "2026-12-30T19:00:00+00:00", fkweb.now()) for n in range(fkweb.BATCH + 3)])
+        site, crm = self.crm()
+        self.assertTrue(crm.deliver())
+        self.assertFalse(crm.deliver())
+        self.assertEqual([len(got[2]["punches"]) for got in site.got], [fkweb.BATCH, 3])
+
+    def test_the_running_receiver_sends_a_new_punch_at_once(self):
+        site, crm = self.crm()
+        self.server.crm = crm
+        crm.start()
+        self.post("realtime_glog", message(PUNCH))
+        for _ in range(200):
+            if any(got[2]["punches"] for got in site.got):
+                break
+            time.sleep(0.02)
+        self.assertTrue(any(got[2]["punches"] for got in site.got))
+        crm.stopped = True
+        crm.wake.set()
+        crm.join(5)
+
+    def test_a_file_from_before_the_crm_keeps_its_punches_and_sends_them(self):
+        old = self.path.with_name("old.sqlite")
+        db = sqlite3.connect(old)
+        db.execute("CREATE TABLE punches(id INTEGER PRIMARY KEY, device TEXT NOT NULL, user_id TEXT NOT NULL,"
+                   "punched_at TEXT NOT NULL, io_mode TEXT, verify_mode TEXT, work_code TEXT, library TEXT,"
+                   "received_at TEXT NOT NULL, UNIQUE(device, user_id, punched_at))")
+        db.execute("INSERT INTO punches(device,user_id,punched_at,received_at) VALUES('D','5','a','b')")
+        db.commit()
+        db.close()
+        for _ in range(2):
+            store = fkweb.Store(old)
+            self.assertEqual([p[2] for p in store.unsent()[1]], ["5"])
+            store.close()
+
+    def test_the_key_is_only_sent_to_this_computer(self):
+        for url, key in (("http://example.com/x", "k"), ("https://127.0.0.1/x", "k"), ("http://127.0.0.1/x", "")):
+            self.assertRaises(ValueError, fkweb.Crm, self.store, url, key)
 
     def test_strangers(self):
         self.assertEqual(self.post("realtime_glog", message(PUNCH), dev_id="OTHER")[0], 403)

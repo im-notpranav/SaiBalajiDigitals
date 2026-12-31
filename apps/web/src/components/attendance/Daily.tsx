@@ -1,18 +1,18 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Download, Loader2, UserCheck } from "lucide-react";
+import { Download, Loader2, UserCheck } from "lucide-react";
 import { toast } from "sonner";
-import { addDays, todayIST } from "@/api/allocation";
+import { todayIST } from "@/api/allocation";
 import { downloadDailyAttendance, downloadDayReport, fetchDailyAttendance, type DailyRow, type DayStatus } from "@/api/attendance";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import type { UserRole } from "@sb-oms/shared-types";
 import { dayName, hours } from "./Attendance";
+import { DayPicker } from "./DayPicker";
 import { clock } from "./Report";
 
 const STATUS: Record<DayStatus, { label: string; className: string }> = {
@@ -44,15 +44,7 @@ export function DailyAttendance() {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-1">
-          <Button type="button" size="icon" variant="outline" className="h-10 w-10" onClick={() => setDay(addDays(day, -1))} aria-label="Previous day">
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-          </Button>
-          <Input type="date" aria-label="Day" className="h-10 w-40" max={today} value={day} onChange={(e) => e.target.value && e.target.value <= today && setDay(e.target.value)} />
-          <Button type="button" size="icon" variant="outline" className="h-10 w-10" disabled={day >= today} onClick={() => setDay(addDays(day, 1))} aria-label="Next day">
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
+        <DayPicker day={day} onChange={setDay} />
         <ViewTabs label="Who to show" views={[{ key: "away", label: "Absent and on leave" }, { key: "all", label: "Everyone" }]} counts={{ away: away.length, all: all.length }} value={view} onChange={setView} />
         <div className="flex flex-wrap gap-2 sm:ml-auto">
           <Button variant="outline" disabled={!data || absentList.isPending} onClick={() => absentList.mutate()}>
