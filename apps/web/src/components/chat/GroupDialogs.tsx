@@ -32,8 +32,8 @@ import { useAuth } from "@/lib/auth-store";
 import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { shrinkImage } from "@/lib/image";
-import { ChatAvatar } from "./parts";
-import { AutoRoles, PeoplePicker } from "./PeoplePicker";
+import { ChatAvatar, ClientTag, whoIs } from "./parts";
+import { AutoRoles, PeoplePicker, peopleQuery } from "./PeoplePicker";
 
 const failed = (e: unknown) => toast.error(friendlyError(e));
 
@@ -44,6 +44,7 @@ export function NewMessageDialog({
   onClose: () => void;
   onOpen: (room: number) => void;
 }) {
+  const isClient = useAuth().user?.role === "CLIENT";
   const start = useMutation({
     mutationFn: openDirectChat,
     onSuccess: (r) => onOpen(r.id),
@@ -54,7 +55,11 @@ export function NewMessageDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Only the two of you can read it.</DialogDescription>
+          <DialogDescription>
+            {isClient
+              ? "Write to your Client Service Manager or our Admin. Only the two of you can read it."
+              : "Only the two of you can read it."}
+          </DialogDescription>
         </DialogHeader>
         <PeoplePicker busy={start.isPending} onPick={(p) => start.mutate(p.id)} />
       </DialogContent>
@@ -168,6 +173,10 @@ export function GroupDialog({
   });
   const busy = run.isPending;
   const own = g?.owner?.id === me;
+  // Whoever looks after a client adds it to a group they are in, whoever runs it, and takes it out.
+  const { data: people } = useQuery({ ...peopleQuery, enabled: !!g?.member && !g.can_manage });
+  const myClients = new Set(people?.filter((p) => p.role === "CLIENT").map((p) => p.id));
+  const mayAddClient = [...myClients].some((client) => !inIt.has(client));
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -186,7 +195,12 @@ export function GroupDialog({
           <ErrorState bare error={error} onRetry={() => refetch()} />
         ) : adding ? (
           <>
-            <PeoplePicker picked={picked} onChange={setPicked} exclude={inIt} />
+            <PeoplePicker
+              picked={picked}
+              onChange={setPicked}
+              exclude={inIt}
+              clientsOnly={!g.can_manage}
+            />
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => setAdding(false)}>
                 Back
@@ -289,6 +303,11 @@ export function GroupDialog({
                 </Button>
               </div>
             )}
+            {!g.can_manage && mayAddClient && (
+              <Button variant="outline" onClick={() => setAdding(true)}>
+                <UserPlus className="mr-1.5 h-4 w-4" aria-hidden /> Add a client
+              </Button>
+            )}
             <ul className="max-h-[40dvh] divide-y overflow-y-auto overscroll-contain rounded-xl border">
               {g.members.map((m) => {
                 const isOwner = m.id === g.owner?.id;
@@ -300,44 +319,45 @@ export function GroupDialog({
                         {m.id === me ? "You" : m.name}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {roleLabel(m.role)}
+                        {whoIs(m)}
                       </span>
                     </span>
                     {isOwner && <Badge variant="secondary">Owner</Badge>}
-                    {g.can_manage && !isOwner && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={busy}
-                          title="Make owner"
-                          aria-label={`Make ${m.name} the owner`}
-                          onClick={() =>
-                            run.mutate({
-                              do: () => setChatOwner(id, m.id),
-                              said: `${m.name} now runs the group`,
-                            })
-                          }
-                        >
-                          <Crown className="h-4 w-4" aria-hidden />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={busy}
-                          title="Remove"
-                          aria-label={`Remove ${m.name}`}
-                          onClick={() =>
-                            run.mutate({
-                              do: () => removeChatMember(id, m.id),
-                              said: `${m.name} removed`,
-                              gone: m.id === me && !onGone,
-                            })
-                          }
-                        >
-                          <UserMinus className="h-4 w-4 text-destructive" aria-hidden />
-                        </Button>
-                      </>
+                    {m.role === "CLIENT" && <ClientTag />}
+                    {g.can_manage && !isOwner && m.role !== "CLIENT" && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={busy}
+                        title="Make owner"
+                        aria-label={`Make ${m.name} the owner`}
+                        onClick={() =>
+                          run.mutate({
+                            do: () => setChatOwner(id, m.id),
+                            said: `${m.name} now runs the group`,
+                          })
+                        }
+                      >
+                        <Crown className="h-4 w-4" aria-hidden />
+                      </Button>
+                    )}
+                    {!isOwner && (g.can_manage || myClients.has(m.id)) && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={busy}
+                        title="Remove"
+                        aria-label={`Remove ${m.name}`}
+                        onClick={() =>
+                          run.mutate({
+                            do: () => removeChatMember(id, m.id),
+                            said: `${m.name} removed`,
+                            gone: m.id === me && !onGone,
+                          })
+                        }
+                      >
+                        <UserMinus className="h-4 w-4 text-destructive" aria-hidden />
+                      </Button>
                     )}
                   </li>
                 );

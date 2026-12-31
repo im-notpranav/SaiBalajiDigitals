@@ -101,7 +101,7 @@ function Kind({ group: g, role, open, onToggle }: { group: PendingGroup; role: U
             <span className="block font-semibold leading-snug">{g.label}</span>
             <span className="block text-pretty text-sm font-normal text-muted-foreground">{g.todo}</span>
           </span>
-          <span className="text-2xl font-bold tabular-nums text-primary">{g.count}</span>
+          <span className="text-2xl font-bold tabular-nums text-orange-600 dark:text-brand-orange">{g.count}</span>
           <ChevronDown className={cn("h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-180")} aria-hidden />
         </button>
       </h2>

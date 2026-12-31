@@ -88,6 +88,7 @@ import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
 import { fetchTicketCounts } from "@/api/clientRequests";
 import { useNavPrefs } from "@/api/nav";
+import { usePendingCount } from "@/api/pendingTasks";
 import { notificationsPath } from "@/lib/use-order-nav";
 import { matchFeatures, type NavMatch } from "./nav-search";
 import { arrange } from "./nav-order";
@@ -127,7 +128,7 @@ const myDesk = (...first: NavItem[]) => inGroup("My Desk", [...first, DAY_SHEET,
  * The menu's search still finds them.
  */
 const topBarPages = (role: UserRole): NavItem[] => [
-  ...(role === "CLIENT" ? [] : [{ to: "/chat", label: "Chat", icon: MessagesSquare }]),
+  { to: "/chat", label: "Chat", icon: MessagesSquare },
   { to: notificationsPath(role), label: "Notifications", icon: Bell },
   { to: "/profile", label: "Profile", icon: UserCircle },
 ];
@@ -626,14 +627,18 @@ function SidebarBody({
     enabled: isPm,
     refetchInterval: 60_000,
   });
+  const { data: pendingTasks } = usePendingCount(role !== "CLIENT");
   /** Plain figures, shown even at 0; `waitingFor` below is for what needs doing. */
-  const counts: Record<string, number | undefined> = isPm
-    ? {
-        "/admin/free-staff": board?.counts.free_pasters,
-        "/admin/allocated-staff": board?.busy.filter((p) => p.role === "PASTER").length,
-      }
-    : {};
-  // Pending Tasks has no number here on purpose: it is seen on opening the page (owner, 2026-12-30).
+  const counts: Record<string, number | undefined> = {
+    // Always there, as a plain number and never a notification (owner, 2026-12-31).
+    [PENDING_TASKS.to]: pendingTasks?.count,
+    ...(isPm
+      ? {
+          "/admin/free-staff": board?.counts.free_pasters,
+          "/admin/allocated-staff": board?.busy.filter((p) => p.role === "PASTER").length,
+        }
+      : {}),
+  };
   const waitingFor: Record<string, number> = {
     "/my-approvals": mine?.total ?? 0,
     "/employee/client-requests": tickets?.requests ?? 0,
@@ -728,9 +733,15 @@ function SidebarBody({
           <span className="truncate">{item.label}</span>
         )}
         {count != null && (
-          <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[11px] font-bold tabular-nums text-primary">
+          <span
+            className={cn(
+              "ml-auto flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums",
+              // The company orange for the pending tasks (owner, 2026-12-31).
+              item.to === PENDING_TASKS.to ? "bg-brand-orange/15 text-orange-600 dark:text-brand-orange" : "bg-primary/15 text-primary",
+            )}
+          >
             {count}
-            <span className="sr-only"> today</span>
+            <span className="sr-only">{item.to === PENDING_TASKS.to ? " pending" : " today"}</span>
           </span>
         )}
         {waiting > 0 && (

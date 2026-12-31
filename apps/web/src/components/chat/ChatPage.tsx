@@ -23,13 +23,13 @@ import {
 } from "@/api/chat";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
-import { roleLabel } from "@/lib/constants";
+import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { Conversation, startReply, type Outgoing } from "./Conversation";
 import { NewGroupDialog, NewMessageDialog } from "./GroupDialogs";
 import { matchesPerson, peopleQuery } from "./PeoplePicker";
-import { ChatAvatar, newKey, shortWhen } from "./parts";
+import { ChatAvatar, ClientTag, newKey, shortWhen, whoIs } from "./parts";
 
 /** Keeps the page as tall as what a phone's keyboard leaves, so the message box stays in sight. */
 function useKeyboardHeight(on: boolean) {
@@ -89,7 +89,9 @@ export function ChatPage({
   });
   const [q, setQ] = useState("");
   const query = q.trim();
-  const people = useQuery({ ...peopleQuery, enabled: !!query });
+  // A client has a handful of people to write to, so they always show; the staff search theirs.
+  const isClient = useAuth().user?.role === "CLIENT";
+  const people = useQuery({ ...peopleQuery, enabled: isClient || !!query });
   const rooms = data?.rooms ?? [];
   const current = rooms.find((r) => r.id === room);
   const shown = query
@@ -100,9 +102,14 @@ export function ChatPage({
       )
     : rooms;
   const known = new Set(rooms.map((r) => r.other?.id));
-  const others = query
-    ? (people.data ?? []).filter((p) => !known.has(p.id) && matchesPerson(p, query)).slice(0, 20)
-    : [];
+  const others =
+    query || isClient
+      ? (people.data ?? [])
+          .filter((p) => !known.has(p.id) && (!query || matchesPerson(p, query)))
+          // Their CSM before the Admins; sorting keeps the names in order.
+          .sort((a, b) => (isClient ? Number(b.role === "CSM") - Number(a.role === "CSM") : 0))
+          .slice(0, 20)
+      : [];
   const start = useMutation({
     mutationFn: openDirectChat,
     onSuccess: (r) => {
@@ -182,14 +189,16 @@ export function ChatPage({
         <div className="shrink-0 space-y-3 border-b p-3">
           <div className="flex items-center gap-1">
             <h1 className="flex-1 text-xl font-bold tracking-tight">Chat</h1>
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-full"
-              onClick={() => onCreate("group")}
-            >
-              <UsersRound className="mr-1.5 h-4 w-4" aria-hidden /> New group
-            </Button>
+            {!isClient && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-full"
+                onClick={() => onCreate("group")}
+              >
+                <UsersRound className="mr-1.5 h-4 w-4" aria-hidden /> New group
+              </Button>
+            )}
             <Button
               size="icon"
               className="ml-1 h-9 w-9 rounded-full"
@@ -225,7 +234,12 @@ export function ChatPage({
               <ul>
                 {shown.map((r) => (
                   <li key={r.id}>
-                    <RoomRow r={r} on={r.id === room} onOpen={() => onOpen(r.id)} />
+                    <RoomRow
+                      r={r}
+                      tag={!isClient && r.has_client}
+                      on={r.id === room}
+                      onOpen={() => onOpen(r.id)}
+                    />
                   </li>
                 ))}
               </ul>
@@ -247,9 +261,14 @@ export function ChatPage({
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-medium">{p.name}</span>
                             <span className="block truncate text-xs text-muted-foreground">
-                              {roleLabel(p.role)}
+                              {whoIs(p)}
                             </span>
                           </span>
+                          {p.role === "CLIENT" && (
+                            <span className="ml-auto">
+                              <ClientTag />
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
@@ -261,13 +280,15 @@ export function ChatPage({
                   Nobody matches &ldquo;{query}&rdquo;.
                 </p>
               )}
-              {!query && !rooms.length && (
+              {!query && !rooms.length && !others.length && !(isClient && people.isPending) && (
                 <div className="grid justify-items-center gap-3 px-6 py-12 text-center">
                   <MessagesSquare className="h-9 w-9 text-muted-foreground" aria-hidden />
                   <p className="text-sm text-muted-foreground">
-                    No chats yet. Message anyone on the staff.
+                    {isClient
+                      ? "There is nobody to write to yet. Please call our office."
+                      : "No chats yet. Message anyone on the staff."}
                   </p>
-                  <Button onClick={() => onCreate("message")}>New message</Button>
+                  {!isClient && <Button onClick={() => onCreate("message")}>New message</Button>}
                 </div>
               )}
             </>
@@ -313,12 +334,25 @@ export function ChatPage({
         )}
       </div>
       {creating === "message" && <NewMessageDialog onClose={() => onCreate()} onOpen={onOpen} />}
-      {creating === "group" && <NewGroupDialog onClose={() => onCreate()} onMade={onOpen} />}
+      {creating === "group" && !isClient && (
+        <NewGroupDialog onClose={() => onCreate()} onMade={onOpen} />
+      )}
     </div>
   );
 }
 
-function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () => void }) {
+function RoomRow({
+  r,
+  tag,
+  on,
+  onOpen,
+}: {
+  r: ChatRoomRow;
+  /** A client reads along. */
+  tag: boolean;
+  on: boolean;
+  onOpen: () => void;
+}) {
   const line =
     r.status === "PENDING"
       ? "Waiting for the Admin"
@@ -356,6 +390,7 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
           >
             {r.name}
           </span>
+          {tag && <ClientTag />}
           <span
             className={cn(
               "shrink-0 text-[11px] tabular-nums",
@@ -369,7 +404,11 @@ function RoomRow({ r, on, onOpen }: { r: ChatRoomRow; on: boolean; onOpen: () =>
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-[13px]",
-              r.last && !r.last.system && r.status !== "PENDING" && r.status !== "REJECTED" && "as-typed",
+              r.last &&
+                !r.last.system &&
+                r.status !== "PENDING" &&
+                r.status !== "REJECTED" &&
+                "as-typed",
               r.unread ? "text-foreground" : "text-muted-foreground",
             )}
           >

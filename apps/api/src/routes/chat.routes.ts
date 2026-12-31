@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import * as chat from "../controllers/chat.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -8,9 +8,15 @@ import { MAX_PHOTO_BYTES } from "../controllers/users.controller";
 import { NODE_ENV } from "../utils/config";
 import { userOrIpKey } from "../utils/rate-limit";
 
-/** Staff chat (owner, 2026-12-27). A client's login is refused by `authenticate` already. */
+/**
+ * Staff chat (owner, 2026-12-27), with clients in it since 2026-12-31. `authenticate` lets a
+ * client's login reach only some of these; the ones marked staffOnly are refused here.
+ */
 const router = Router();
 router.use(authenticate);
+
+const staffOnly = (req: Request, res: Response, next: NextFunction) =>
+  req.user!.role === "CLIENT" ? void res.status(403).json({ message: "Only our staff can do this." }) : next();
 
 const sendLimit = rateLimit({
   windowMs: 60_000,
@@ -39,21 +45,21 @@ router.get("/rooms/:id/messages/:messageId/info", chat.info);
 router.post("/rooms/:id/messages/:messageId/edit", sendLimit, chat.edit);
 router.post("/rooms/:id/messages/:messageId/delete", chat.removeMessage);
 router.post("/rooms/:id/messages/:messageId/react", chat.react);
-router.post("/rooms/:id/messages/:messageId/forward", sendLimit, chat.forward);
+router.post("/rooms/:id/messages/:messageId/forward", staffOnly, sendLimit, chat.forward);
 router.get("/orders/:no", chat.order);
 router.post("/direct", chat.direct);
 
 router.get("/groups", authorize("ADMIN"), chat.allGroups);
-router.post("/groups", chat.createGroup);
+router.post("/groups", staffOnly, chat.createGroup);
 router.post("/groups/:id/approve", authorize("ADMIN"), chat.approve);
 router.post("/groups/:id/reject", authorize("ADMIN"), chat.reject);
-router.put("/groups/:id", chat.updateGroup);
-router.delete("/groups/:id", chat.deleteGroup);
-router.put("/groups/:id/owner", chat.setOwner);
+router.put("/groups/:id", staffOnly, chat.updateGroup);
+router.delete("/groups/:id", staffOnly, chat.deleteGroup);
+router.put("/groups/:id/owner", staffOnly, chat.setOwner);
 router.get("/groups/:id/photo", chat.groupPhoto);
-router.post("/groups/:id/photo", rawUpload(MAX_PHOTO_BYTES, "512 KB"), chat.setGroupPhoto);
-router.delete("/groups/:id/photo", chat.removeGroupPhoto);
-router.post("/groups/:id/members", chat.addMembers);
+router.post("/groups/:id/photo", staffOnly, rawUpload(MAX_PHOTO_BYTES, "512 KB"), chat.setGroupPhoto);
+router.delete("/groups/:id/photo", staffOnly, chat.removeGroupPhoto);
+router.post("/groups/:id/members", staffOnly, chat.addMembers);
 router.delete("/groups/:id/members/:userId", chat.removeMember);
 
 export default router;

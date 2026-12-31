@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Maximize2, Minimize2, PictureInPicture2 } from "lucide-react";
 import { ChatPage } from "@/components/chat/ChatPage";
-import { NotFoundPage } from "@/components/NotFoundPage";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-store";
 import { lastWork, openChatDock } from "@/lib/chat-dock";
@@ -24,7 +23,6 @@ export const Route = createFileRoute("/_portal/chat")({
     const { room, msg, new: creating, full } = Route.useSearch();
     const navigate = Route.useNavigate();
     const user = useAuth().user;
-    if (user?.role === "CLIENT") return <NotFoundPage />;
     return (
       <ChatPage
         room={room}

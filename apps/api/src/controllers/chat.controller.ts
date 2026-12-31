@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
+import { clientsOf, contactsOf, mayWrite, mayWriteIds } from "../services/chat-clients";
 import { alertMembers, CHAT_KEEP_DAYS, chatCutoff, findTags, joinByRole, VOICE_MAX_SECONDS, voiceLabel, voiceType } from "../services/chat";
 import { notifyUser } from "../services/notifications.service";
 import { objectStore } from "../utils/object-store";
@@ -11,7 +12,9 @@ import { ROLE_LABEL, withRole } from "../utils/roles";
 
 /**
  * Staff chat (owner, 2026-12-27). The rules kept here:
- * - every member of staff may message anyone and ask for a group; clients have no chat;
+ * - every member of staff may message anyone on the staff and ask for a group;
+ * - a client writes to its CSMs and the Admins, and in the groups they add it to (owner,
+ *   2026-12-31; services/chat-clients.ts). It makes no groups and forwards nothing;
  * - a group works only once an Admin approved it; then its owner and the Admins run its members;
  * - only members read messages, and only those sent since they joined. An Admin who is not a member
  *   sees a group's name, owner and members, never its messages;
@@ -53,8 +56,18 @@ const idOf = (v: unknown) => {
 const isAdmin = (req: Request) => req.user!.role === "ADMIN" && !req.user!.view_only;
 
 const STAFF = { is_active: true, deleted_at: null, role: { not: "CLIENT" as const } };
-const personSelect = { id: true, name: true, role: true, extra_roles: true, photo_url: true, is_active: true } as const;
+const personSelect = { id: true, name: true, role: true, extra_roles: true, photo_url: true, is_active: true, client: { select: { name: true } } } as const;
+type Person = Prisma.UserGetPayload<{ select: typeof personSelect }>;
+const isClient = (req: Request) => req.user!.role === "CLIENT";
+/**
+ * Someone in the chat. The staff see which company a client's login is of. A client sees a name, a
+ * picture and the main role: not a person's other roles, nor another client's company.
+ */
+const personOut = (req: Request, { client, extra_roles, ...p }: Person) => (isClient(req) ? p : { ...p, extra_roles, client: client?.name ?? null });
 const NO_CHAT = "You are not in this chat.";
+/** A client's private chat with someone who no longer looks after it. What was written stays until its 15 days are over. */
+const closedText = (toClient: boolean) =>
+  toClient ? "This person no longer looks after your account. Please write to your Client Service Manager." : "You no longer look after this client, so you cannot write here.";
 
 /** The chat, for someone who is in it now. */
 async function mine(req: Request, roomId: number) {
@@ -172,9 +185,14 @@ const mutedNow = (until: Date | null) => (until && until > new Date() ? until : 
 
 /* ------------------------------------------------------------------ reading */
 
+const companyOf = async (login: number) => (await prisma.user.findUnique({ where: { id: login }, select: { client_id: true } }))?.client_id ?? null;
+
+/** Everyone this person may write to in private: the staff, and a CSM's or Admin's clients. For a client, its contacts. */
 export const people = handle(async (req, res) => {
-  const rows = await prisma.user.findMany({ where: { ...STAFF, id: { not: req.user!.id } }, select: personSelect, orderBy: { name: "asc" } });
-  res.json({ people: rows });
+  const me = req.user!;
+  const who: Prisma.UserWhereInput = isClient(req) ? await contactsOf(await companyOf(me.id)) : { OR: [STAFF, await clientsOf(me)] };
+  const rows = await prisma.user.findMany({ where: { AND: [who, { id: { not: me.id } }] }, select: personSelect, orderBy: { name: "asc" } });
+  res.json({ people: rows.map((p) => personOut(req, p)) });
 });
 
 interface RoomRow {
@@ -192,6 +210,8 @@ interface RoomRow {
   other_photo: string | null;
   photo_url: string | null;
   other_active: boolean | null;
+  other_client: string | null;
+  has_client: boolean;
   members: number;
   last_body: string | null;
   last_system: boolean | null;
@@ -213,7 +233,8 @@ export const rooms = handle(async (req, res) => {
   const cutoff = asTimestamp(chatCutoff());
   const rows = await prisma.$queryRaw<RoomRow[]>`
     SELECT r.id, r.kind::text AS kind, r.status::text AS status, r.name, r.photo_url, r.owner_id, r.reject_reason, r.last_message_at, r.created_at,
-           o.id AS other_id, o.name AS other_name, o.role::text AS other_role, o.photo_url AS other_photo, o.is_active AS other_active,
+           o.id AS other_id, o.name AS other_name, o.role::text AS other_role, o.photo_url AS other_photo, o.is_active AS other_active, oc.name AS other_client,
+           EXISTS (SELECT 1 FROM "ChatMember" c JOIN "User" cu ON cu.id = c.user_id AND cu.is_active AND cu.role = 'CLIENT' WHERE c.room_id = r.id AND c.left_at IS NULL) AS has_client,
            (SELECT count(*)::int FROM "ChatMember" c JOIN "User" cu ON cu.id = c.user_id AND cu.is_active WHERE c.room_id = r.id AND c.left_at IS NULL) AS members,
            CASE WHEN l.deleted_at IS NULL THEN l.body ELSE 'This message was deleted' END AS last_body, l.system AS last_system, l.sender_id AS last_sender_id, ls.name AS last_sender,
            (SELECT count(*)::int FROM (
@@ -231,6 +252,7 @@ export const rooms = handle(async (req, res) => {
       LEFT JOIN LATERAL (
         SELECT u.* FROM "ChatMember" c JOIN "User" u ON u.id = c.user_id
          WHERE r.kind = 'DIRECT' AND c.room_id = r.id AND c.user_id <> ${me}::int LIMIT 1) o ON true
+      LEFT JOIN "Client" oc ON oc.id = o.client_id
       LEFT JOIN LATERAL (
         SELECT m.body, m.system, m.sender_id, m.deleted_at FROM "ChatMessage" m
          WHERE m.room_id = r.id AND m.created_at >= GREATEST(me.joined_at, ${cutoff})
@@ -252,7 +274,8 @@ export const rooms = handle(async (req, res) => {
       at: r.last_message_at ?? r.created_at,
       members: r.members,
       mine: r.kind === "GROUP" && r.owner_id === me,
-      other: r.kind === "DIRECT" && r.other_id ? { id: r.other_id, name: r.other_name, role: r.other_role, photo_url: r.other_photo, is_active: r.other_active } : null,
+      other: r.kind === "DIRECT" && r.other_id ? { id: r.other_id, name: r.other_name, role: r.other_role, photo_url: r.other_photo, is_active: r.other_active, ...(isClient(req) ? {} : { client: r.other_client }) } : null,
+      has_client: r.has_client,
       tagged: r.tagged,
       muted_until: mutedNow(r.muted_until),
       last: r.last_body === null ? null : { body: r.last_body.slice(0, 120), system: r.last_system, mine: r.last_sender_id === me, sender: r.last_sender },
@@ -287,7 +310,7 @@ export const room = handle(async (req, res) => {
   const seat = r?.members.find((m) => m.user.id === me);
   const inIt = !!seat;
   if (!r || (!inIt && !(r.kind === "GROUP" && isAdmin(req)))) throw new Refused(403, NO_CHAT);
-  const everyone = r.members.map((m) => m.user);
+  const everyone = r.members.map((m) => personOut(req, m.user));
   const other = r.kind === "DIRECT" ? (everyone.find((u) => u.id !== me) ?? null) : null;
   res.json({
     id: r.id,
@@ -296,10 +319,14 @@ export const room = handle(async (req, res) => {
     name: r.kind === "GROUP" ? r.name : (other?.name ?? "Chat"),
     photo_url: r.photo_url,
     owner: r.owner,
-    auto_roles: r.auto_roles,
+    // How the group was set up is the staff's business.
+    auto_roles: isClient(req) ? [] : r.auto_roles,
     reject_reason: r.reject_reason,
     keep_days: CHAT_KEEP_DAYS,
     other,
+    has_client: r.members.some((m) => m.user.role === "CLIENT" && m.user.is_active),
+    /** Why nobody can write here any more, or null. */
+    closed: other && other.is_active && !(await mayWriteIds(me, other.id)) ? closedText(isClient(req)) : null,
     member: inIt,
     muted_until: mutedNow(seat?.muted_until ?? null),
     can_manage: r.kind === "GROUP" && r.status === "ACTIVE" && (r.owner_id === me || isAdmin(req)),
@@ -391,7 +418,7 @@ export const info = handle(async (req, res) => {
     prisma.chatRead.groupBy({ by: ["user_id"], where: { room_id: member.room_id, up_to_id: { gte: m.id } }, _min: { at: true } }),
   ]);
   const at = new Map(reads.map((r) => [r.user_id, r._min.at]));
-  const did = (test: (p: (typeof people)[number]) => boolean) => people.filter(test).map((p) => ({ ...p.user, at: p.last_read_id >= m.id ? (at.get(p.user.id) ?? null) : null }));
+  const did = (test: (p: (typeof people)[number]) => boolean) => people.filter(test).map((p) => ({ ...personOut(req, p.user), at: p.last_read_id >= m.id ? (at.get(p.user.id) ?? null) : null }));
   res.json({
     read: did((p) => p.last_read_id >= m.id).sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0)),
     delivered: did((p) => p.last_read_id < m.id && p.last_delivered_id >= m.id),
@@ -401,8 +428,9 @@ export const info = handle(async (req, res) => {
 
 /** An order number written in a chat, as a link. The order's own page checks who may open it. */
 export const order = handle(async (req, res) => {
-  const found = await prisma.order.findUnique({ where: { order_no: String(req.params.no).toUpperCase() }, select: { id: true } });
-  if (!found) throw new Refused(404, "There is no order with this number.");
+  const found = await prisma.order.findUnique({ where: { order_no: String(req.params.no).toUpperCase() }, select: { id: true, client_id: true } });
+  // A client learns of no order but its own.
+  if (!found || (isClient(req) && (found.client_id === null || found.client_id !== (await companyOf(req.user!.id))))) throw new Refused(404, "There is no order with this number.");
   res.json({ id: found.id });
 });
 
@@ -487,8 +515,9 @@ async function deliver(req: Request, member: Seat, draft: Draft) {
     await joinByRole({ room: roomId });
   } else {
     const other = await prisma.chatMember.findFirst({ where: { room_id: roomId, user_id: { not: me.id } }, select: { user: { select: { id: true, is_active: true, role: true } } } });
-    if (!other?.user.is_active || other.user.role === "CLIENT") throw new Refused(409, "This person's login is switched off, so they cannot get messages.");
+    if (!other?.user.is_active) throw new Refused(409, "This person's login is switched off, so they cannot get messages.");
     otherId = other.user.id;
+    if ((isClient(req) || other.user.role === "CLIENT") && !(await mayWriteIds(me.id, otherId))) throw new Refused(409, closedText(isClient(req)));
   }
   const original = draft.reply_to ? await answered(req, member, draft.reply_to, otherId) : null;
   // A forwarded message tags nobody: it was written for others.
@@ -644,7 +673,13 @@ export const read = handle(async (req, res) => {
 /** The one chat of these two people, made the first time. */
 async function directRoom(me: number, user_id: number) {
   if (user_id === me) throw new Refused(400, "Pick someone else to message.");
-  if (!(await prisma.user.findFirst({ where: { id: user_id, ...STAFF }, select: { id: true } }))) throw new Refused(404, "This person cannot get messages.");
+  const party = { id: true, role: true, client_id: true } as const;
+  const [mine, other] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { id: me }, select: party }),
+    prisma.user.findFirst({ where: { id: user_id, is_active: true, deleted_at: null }, select: party }),
+  ]);
+  // The same words for a client and someone who does not exist: it tells nobody who our clients or staff are.
+  if (!other || !(await mayWrite(mine, other))) throw new Refused(404, "This person cannot get messages.");
   const direct_key = [me, user_id].sort((a, b) => a - b).join(":");
   const find = () => prisma.chatRoom.findUnique({ where: { direct_key }, select: { id: true } });
   let found = await find();
@@ -667,12 +702,18 @@ export const direct = handle(async (req, res) => {
 
 /* ------------------------------------------------------------------ groups */
 
-const staffRole = z.nativeEnum(Role).refine((r) => r !== "CLIENT", "Clients have no chat.");
+const staffRole = z.nativeEnum(Role).refine((r) => r !== "CLIENT", "A client is added by name, never by role.");
 const nameSchema = z.string().trim().min(2, "Give the group a name.").max(60, "Keep the name under 60 letters.");
 const idsSchema = z.array(idSchema).max(1000);
 const groupSchema = z.object({ name: nameSchema, member_ids: idsSchema.default([]), auto_roles: z.array(staffRole).default([]) });
 
-const staffAmong = (ids: number[], db: Db = prisma) => db.user.findMany({ where: { id: { in: ids }, ...STAFF }, select: { id: true, name: true } });
+/** Those of `ids` this person may put in a group: anyone on the staff, unless `clientsOnly`, and the clients they look after. */
+const addable = async (req: Request, ids: number[], clientsOnly = false, db: Db = prisma) => {
+  const theirs = await clientsOf(req.user!);
+  return db.user.findMany({ where: { AND: [{ id: { in: ids } }, clientsOnly ? theirs : { OR: [STAFF, theirs] }] }, select: { id: true, name: true, role: true } });
+};
+/** In the grey lines of a group a client is named as one, without its company: another client may read it. */
+const named = (u: { name: string; role: string }) => (u.role === "CLIENT" ? `${u.name} (Client)` : u.name);
 
 /** Every group, for the Admin: the ones waiting first. Names and people, no messages. */
 export const allGroups = handle(async (_req, res) => {
@@ -681,17 +722,18 @@ export const allGroups = handle(async (_req, res) => {
     select: {
       id: true, name: true, status: true, auto_roles: true, created_at: true,
       owner: { select: { id: true, name: true, role: true, is_active: true } },
-      members: { where: { left_at: null, user: { is_active: true } }, select: { user: { select: { id: true, name: true, role: true } } } },
+      members: { where: { left_at: null, user: { is_active: true } }, select: { user: { select: { id: true, name: true, role: true, client: { select: { name: true } } } } } },
     },
     orderBy: [{ status: "asc" }, { name: "asc" }],
   });
-  res.json({ groups: rows.map((g) => ({ ...g, members: g.members.map((m) => m.user) })) });
+  res.json({ groups: rows.map((g) => ({ ...g, members: g.members.map(({ user: { client, ...u } }) => ({ ...u, client: client?.name ?? null })) })) });
 });
 
 export const createGroup = handle(async (req, res) => {
   const me = req.user!;
   const b = parse(groupSchema, req.body);
-  const others = (await staffAmong(b.member_ids)).filter((u) => u.id !== me.id);
+  const others = (await addable(req, b.member_ids)).filter((u) => u.id !== me.id);
+  const clients = others.filter((u) => u.role === "CLIENT").length;
   if (!others.length && !b.auto_roles.length) throw new Refused(400, "Pick at least one person or role.");
   const approved = isAdmin(req);
   const made = await prisma.chatRoom.create({
@@ -714,7 +756,7 @@ export const createGroup = handle(async (req, res) => {
       data: admins.map((a) => ({
         user_id: a.id,
         title: `New chat group: ${b.name}`,
-        body: `${me.name} (${ROLE_LABEL[me.role] ?? me.role}) asks for a group with ${others.length + 1} ${others.length ? "people" : "person"}${b.auto_roles.length ? `, joined by every ${b.auto_roles.map((r) => ROLE_LABEL[r]).join(", ")}` : ""}. Approve or reject it in Approvals.`,
+        body: `${me.name} (${ROLE_LABEL[me.role] ?? me.role}) asks for a group with ${others.length + 1} ${others.length ? "people" : "person"}${clients ? `, ${clients} of them from a client` : ""}${b.auto_roles.length ? `, joined by every ${b.auto_roles.map((r) => ROLE_LABEL[r]).join(", ")}` : ""}. Approve or reject it in Approvals.`,
         kind: "warning",
         link: `chat-groups/${made.id}`,
       })),
@@ -841,30 +883,39 @@ export const setOwner = handle(async (req, res) => {
   res.json({ message: "Saved" });
 });
 
+/**
+ * The group's owner and the Admin add anyone on the staff. Whoever looks after a client adds it to
+ * any group they are in themselves, whoever runs it (owner, 2026-12-31).
+ */
 export const addMembers = handle(async (req, res) => {
-  const r = await managed(req);
+  const seat = await prisma.chatMember.findFirst({ where: { room_id: idOf(req.params.id), user_id: req.user!.id, left_at: null, room: { kind: "GROUP", status: "ACTIVE" } }, include: { room: true } });
+  const runs = isAdmin(req) || seat?.room.owner_id === req.user!.id;
+  const r = runs || !seat ? await managed(req) : seat.room;
   const { member_ids } = parse(z.object({ member_ids: idsSchema.min(1, "Pick at least one person.") }), req.body);
+  const allowed = await addable(req, member_ids, !runs);
+  if (!runs && allowed.length < new Set(member_ids).size) throw new Refused(403, "Only the group's owner or the Admin can add staff. You can add your own clients.");
   const added = await prisma.$transaction(async (tx) => {
     const inIt = new Set((await tx.chatMember.findMany({ where: { room_id: r.id, left_at: null }, select: { user_id: true } })).map((m) => m.user_id));
-    const fresh = (await staffAmong(member_ids, tx)).filter((u) => !inIt.has(u.id));
+    const fresh = allowed.filter((u) => !inIt.has(u.id));
     if (!fresh.length) return [];
     const last = await tx.chatMessage.aggregate({ where: { room_id: r.id }, _max: { id: true } });
     const state = { joined_at: new Date(), last_read_id: last._max.id ?? 0 };
     // Someone who was in it before comes back, and reads from now on only.
     await tx.chatMember.updateMany({ where: { room_id: r.id, user_id: { in: fresh.map((u) => u.id) } }, data: { ...state, left_at: null } });
     await tx.chatMember.createMany({ data: fresh.map((u) => ({ room_id: r.id, user_id: u.id, ...state })), skipDuplicates: true });
-    await note(tx, r.id, `${req.user!.name} added ${namesOf(fresh.map((u) => u.name))}`);
+    await note(tx, r.id, `${req.user!.name} added ${namesOf(fresh.map(named))}`);
     return fresh;
   });
   await tellAdded(r, added.map((u) => u.id).filter((id) => id !== req.user!.id), req.user!.name);
   res.json({ added: added.length });
 });
 
-/** Removes someone, or leaves when it is the person themself. */
+/** Removes someone, or leaves when it is the person themself. Whoever may add a client may take it out again. */
 export const removeMember = handle(async (req, res) => {
   const userId = idOf(req.params.userId);
   const leaving = userId === req.user!.id;
-  const r = leaving ? (await mine(req, idOf(req.params.id))).room : await managed(req);
+  const ownClient = !leaving && (await addable(req, [userId], true)).length > 0 && (await prisma.chatMember.count({ where: { room_id: idOf(req.params.id), user_id: req.user!.id, left_at: null } })) > 0;
+  const r = leaving || ownClient ? (await mine(req, idOf(req.params.id))).room : await managed(req);
   if (r.kind !== "GROUP") throw new Refused(400, "A personal chat has no members to remove.");
   if (r.owner_id === userId) throw new Refused(409, leaving ? "You run this group. Choose a new owner first, or delete the group." : "Choose a new owner before removing this one.");
   const { count } = await prisma.chatMember.updateMany({ where: { room_id: r.id, user_id: userId, left_at: null }, data: { left_at: new Date() } });

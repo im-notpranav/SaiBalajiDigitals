@@ -81,6 +81,15 @@ export function ChatGroupsReview({ onDone }: { onDone: () => void }) {
                 </span>
                 {g.members.map((m) => m.name).join(", ")}
               </p>
+              {g.members.some((m) => m.role === "CLIENT") && (
+                <p className="rounded-lg bg-warning/15 px-3 py-2 text-sm">
+                  <span className="font-medium">Clients in this group: </span>
+                  {g.members
+                    .filter((m) => m.role === "CLIENT")
+                    .map((m) => (m.client ? `${m.name} (${m.client})` : m.name))
+                    .join(", ")}
+                </p>
+              )}
               {g.auto_roles.length > 0 && (
                 <p className="text-sm">
                   <span className="font-medium">Joins by itself: </span>every{" "}

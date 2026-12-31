@@ -128,9 +128,9 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   // A client's statement of unpaid bills (owner, 2026-12-30).
   if (kind === "my-bills" && role === "CLIENT") return "/client/payments";
-  // Staff chat (owner, 2026-12-27): one page for every role; a group waiting is the Admin's.
+  // Chat (owner, 2026-12-27): one page for every role, a client's too (2026-12-31); a group waiting is the Admin's.
   if (kind === "chat-groups" && role === "ADMIN") return "/admin/approvals?tab=chat_groups";
-  if ((kind === "chat" || kind === "chat-groups") && role !== "CLIENT") return id(a) ? `/chat?room=${a}${id(b) ? `&msg=${b}` : ""}` : "/chat";
+  if ((kind === "chat" || kind === "chat-groups")) return id(a) ? `/chat?room=${a}${id(b) ? `&msg=${b}` : ""}` : "/chat";
   // A reminder set on a manual job (2026-12-25).
   if (kind === "daysheet") return "/day-sheet";
   if (kind === "leave") {

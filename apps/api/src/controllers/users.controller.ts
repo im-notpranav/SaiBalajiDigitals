@@ -1,3 +1,4 @@
+import { clientMaySeePhoto } from "../services/chat-clients";
 import { guardRoster, RosterConflict } from "../utils/roster";
 import { Request, Response } from "express";
 import { createHash, randomBytes } from "node:crypto";
@@ -430,11 +431,12 @@ export const removeUserPhoto = async (req: Request, res: Response) => {
   return sendUserPhotoRemoval(res, id);
 };
 
-/** GET /:id/photo: a picture, to anyone signed in. The URL changes with the picture. */
+/** GET /:id/photo: a picture, to anyone on the staff, and to a client who chats with the person. The URL changes with the picture. */
 export const getUserPhoto = async (req: Request, res: Response) => {
   try {
     const id = parseInt(req.params.id as string, 10);
-    const user = Number.isInteger(id) ? await prisma.user.findUnique({ where: { id }, select: { photo_key: true } }) : null;
+    const open = Number.isInteger(id) && (req.user!.role !== "CLIENT" || (await clientMaySeePhoto(req.user!.id, id)));
+    const user = open ? await prisma.user.findUnique({ where: { id }, select: { photo_key: true } }) : null;
     const data = user?.photo_key && objectStore ? await objectStore.get(user.photo_key) : null;
     if (!data) return res.status(404).json({ message: "No picture" });
     res.setHeader("Content-Type", detectFileType(data) ?? "application/octet-stream");

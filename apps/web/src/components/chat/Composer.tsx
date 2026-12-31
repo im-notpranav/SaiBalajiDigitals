@@ -3,9 +3,8 @@ import { Check, Pencil, Reply, SendHorizontal, Smile, Users, X } from "lucide-re
 import type { ChatMessage, ChatPerson, ChatQuote } from "@/api/chat";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { roleLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { ChatAvatar } from "./parts";
+import { ChatAvatar, whoIs } from "./parts";
 import { canRecord, MicButton, RecordingBar, useVoiceRecorder, type VoiceClip } from "./Voice";
 
 const EMOJIS =
@@ -204,7 +203,7 @@ export function Composer({
                   {c.person ? c.name : "@everyone"}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {c.person ? roleLabel(c.person.role) : `Alerts all ${members.length} others`}
+                  {c.person ? whoIs(c.person) : `Alerts all ${members.length} others`}
                 </span>
               </span>
             </li>

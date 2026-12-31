@@ -84,8 +84,7 @@ describe("personal messages", () => {
     }
   });
 
-  it("clients have no chat and are not in the list; the Operations Head writes as anyone", async () => {
-    expect((await as(client).get("/api/chat/rooms")).status).toBe(403);
+  it("a client no CSM looks after is not in the list; the Operations Head writes as anyone", async () => {
     expect((await as(csm).post("/api/chat/direct").send({ user_id: client.id })).status).toBe(404);
     const people = (await as(csm).get("/api/chat/people")).body.people.map((p: any) => p.id);
     expect(people).toContain(driver.id);

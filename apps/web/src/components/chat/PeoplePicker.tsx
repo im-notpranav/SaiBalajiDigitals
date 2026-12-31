@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ROLES, roleLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { ChatAvatar } from "./parts";
+import { ChatAvatar, ClientTag, whoIs } from "./parts";
 
 export const peopleQuery = {
   queryKey: chatKeys.people,
@@ -19,15 +19,18 @@ export const peopleQuery = {
 const holds = (p: ChatPerson, role: string) => p.role === role || !!p.extra_roles?.includes(role);
 export const matchesPerson = (p: ChatPerson, q: string) => {
   const text =
-    `${p.name} ${[p.role, ...(p.extra_roles ?? [])].map(roleLabel).join(" ")}`.toLowerCase();
+    `${p.name} ${whoIs(p)} ${(p.extra_roles ?? []).map(roleLabel).join(" ")}`.toLowerCase();
   return q
     .toLowerCase()
     .split(/\s+/)
     .every((w) => text.includes(w));
 };
 
+/** The clients in the list are those this person looks after, or every one for an Admin. */
+const CLIENTS = { value: "CLIENT", label: "Clients" };
+
 /**
- * Staff by name and role. With `picked` it ticks many, and a chosen role can be ticked whole;
+ * People by name and role: the staff, and the clients this person looks after. With `picked` it ticks many, and a chosen role can be ticked whole;
  * without it, a tap picks the one person.
  */
 export function PeoplePicker({
@@ -35,24 +38,31 @@ export function PeoplePicker({
   onChange,
   onPick,
   exclude,
+  clientsOnly,
   busy,
 }: {
   picked?: ReadonlySet<number>;
   onChange?: (ids: Set<number>) => void;
   onPick?: (p: ChatPerson) => void;
   exclude?: ReadonlySet<number>;
+  /** For someone who does not run the group: they add their own clients to it, and no staff. */
+  clientsOnly?: boolean;
   busy?: boolean;
 }) {
   const { data, isPending, error, refetch } = useQuery(peopleQuery);
   const [q, setQ] = useState("");
   const [role, setRole] = useState<string | null>(null);
-  const all = useMemo(() => (data ?? []).filter((p) => !exclude?.has(p.id)), [data, exclude]);
-  const roles = ROLES.filter((r) => all.some((p) => holds(p, r.value)));
+  const all = useMemo(
+    () => (data ?? []).filter((p) => !exclude?.has(p.id) && (!clientsOnly || p.role === "CLIENT")),
+    [data, exclude, clientsOnly],
+  );
+  const roles = [CLIENTS, ...ROLES].filter((r) => all.some((p) => holds(p, r.value)));
+  const clients = picked ? all.filter((p) => p.role === "CLIENT" && picked.has(p.id)) : [];
   const shown = all.filter(
     (p) => (!role || holds(p, role)) && (!q.trim() || matchesPerson(p, q.trim())),
   );
 
-  if (isPending) return <LoadingState bare label="Loading staff…" />;
+  if (isPending) return <LoadingState bare label="Loading people…" />;
   if (error) return <ErrorState bare error={error} onRetry={() => refetch()} />;
 
   const toggle = (id: number) => {
@@ -81,12 +91,13 @@ export function PeoplePicker({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search by name"
-          aria-label="Search staff by name"
+          aria-label="Search people by name"
           className="pl-9"
         />
       </div>
       <div
-        className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]"
+        hidden={roles.length < 2}
+        className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin] [&[hidden]]:hidden"
         role="group"
         aria-label="Show one role"
       >
@@ -115,10 +126,16 @@ export function PeoplePicker({
           {(role || q.trim()) && shown.length > 0 && (
             <Button type="button" variant="outline" size="sm" onClick={tickShown}>
               {allTicked ? "Untick" : "Tick"} all {shown.length}
-              {role && !q.trim() ? ` · ${roleLabel(role)}` : ""}
+              {role && !q.trim() ? ` · ${roles.find((r) => r.value === role)?.label ?? ""}` : ""}
             </Button>
           )}
         </div>
+      )}
+      {clients.length > 0 && (
+        <p role="status" className="rounded-lg bg-warning/15 px-3 py-2 text-xs font-medium">
+          {clients.map((p) => p.name).join(", ")} will read everything written in this group from
+          then on, and see who is in it.
+        </p>
       )}
       <ul className="max-h-[40dvh] overflow-y-auto overscroll-contain rounded-xl border">
         {shown.map((p) => {
@@ -128,9 +145,10 @@ export function PeoplePicker({
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate text-sm font-medium">{p.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {[p.role, ...(p.extra_roles ?? [])].map(roleLabel).join(", ")}
+                  {[whoIs(p), ...(p.extra_roles ?? []).map(roleLabel)].join(", ")}
                 </span>
               </span>
+              {p.role === "CLIENT" && <ClientTag />}
             </>
           );
           const row = "flex w-full cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted/60";

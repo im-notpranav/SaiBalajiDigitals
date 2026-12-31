@@ -180,7 +180,7 @@ export function TopHeader() {
         </Button>
 
         {user && user.role !== "CLIENT" && <QuickNote key={user.id} />}
-        {user && user.role !== "CLIENT" && (
+        {user && (
           <Button asChild variant="ghost" size="icon" className="relative rounded-full">
             {/* With room beside the work it opens the small window; on a phone, the page. */}
             <Link

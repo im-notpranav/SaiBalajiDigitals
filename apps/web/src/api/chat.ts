@@ -2,7 +2,10 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { UserRole } from "@/lib/auth-store";
 import { apiFetch } from "./client";
 
-/** Staff chat (owner, 2026-12-27). Messages are deleted for good after `keep_days`. */
+/**
+ * Staff chat (owner, 2026-12-27), with clients in it since 2026-12-31. Messages are deleted for good
+ * after `keep_days`.
+ */
 export interface ChatPerson {
   id: number;
   name: string;
@@ -10,6 +13,8 @@ export interface ChatPerson {
   extra_roles?: string[];
   photo_url: string | null;
   is_active: boolean;
+  /** A client's login: its company. Not sent to a client. */
+  client?: string | null;
 }
 export interface ChatRoomRow {
   id: number;
@@ -23,6 +28,8 @@ export interface ChatRoomRow {
   members: number;
   mine: boolean;
   other: ChatPerson | null;
+  /** A client's login reads along. */
+  has_client: boolean;
   /** Someone tagged this person in a message they have not read. */
   tagged: boolean;
   muted_until: string | null;
@@ -39,6 +46,9 @@ export interface ChatRoomInfo {
   auto_roles: string[];
   keep_days: number;
   other: ChatPerson | null;
+  has_client: boolean;
+  /** Why nobody can write here any more: a client and someone who no longer looks after it. */
+  closed: string | null;
   member: boolean;
   muted_until: string | null;
   can_manage: boolean;
@@ -91,7 +101,7 @@ export interface ChatGroup {
   auto_roles: string[];
   created_at: string;
   owner: { id: number; name: string; role: string } | null;
-  members: { id: number; name: string; role: string }[];
+  members: { id: number; name: string; role: string; client: string | null }[];
 }
 interface Page {
   messages: ChatMessage[];
@@ -269,7 +279,7 @@ export function useUnreadChats(role?: UserRole) {
   const { data } = useQuery({
     queryKey: chatKeys.unread,
     queryFn: () => apiFetch<{ chats: number }>("/chat/unread"),
-    enabled: !!role && role !== "CLIENT",
+    enabled: !!role,
     refetchInterval: 30_000,
   });
   return data?.chats ?? 0;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Users } from "lucide-react";
 import { photoSrc } from "@/api/users";
+import { roleLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 /** One per message, so a message sent again after a lost reply is stored once. */
@@ -8,6 +9,17 @@ export const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
+
+/** Under a person's name: their role, or "Client · ABC Jewellers". */
+export const whoIs = (p: { role: string; client?: string | null }) =>
+  p.role === "CLIENT" ? `Client${p.client ? ` · ${p.client}` : ""}` : roleLabel(p.role);
+
+/** Marks a client, so nobody on the staff writes something meant for the staff alone. */
+export const ClientTag = () => (
+  <span className="shrink-0 rounded-full bg-warning/20 px-2 py-0.5 text-[11px] font-semibold text-foreground">
+    Client
+  </span>
+);
 
 const TONES = [
   "bg-sky-600",

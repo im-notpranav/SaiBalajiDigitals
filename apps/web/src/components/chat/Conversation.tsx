@@ -25,6 +25,7 @@ import {
   Reply,
   Search,
   Timer,
+  UserRoundCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -55,7 +56,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
-import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { Composer } from "./Composer";
@@ -67,7 +67,8 @@ import {
   ReceiptsDialog,
   type MenuAt,
 } from "./MessageActions";
-import { ChatAvatar, clock, dayLabel, mutedText } from "./parts";
+import { peopleQuery } from "./PeoplePicker";
+import { ChatAvatar, clock, dayLabel, mutedText, whoIs } from "./parts";
 import { RichText } from "./RichText";
 import { SearchPanel } from "./SearchPanel";
 import { VoicePlayer, type VoiceClip } from "./Voice";
@@ -603,11 +604,19 @@ export function Conversation({
   const under = group
     ? `${room?.members.length ?? row?.members ?? 0} members${room?.owner ? ` · run by ${room.owner.id === me ? "you" : room.owner.name}` : ""}`
     : other
-      ? roleLabel(other.role)
+      ? whoIs(other)
       : "";
   const days = room?.keep_days ?? 15;
   const muted = room?.muted_until ?? row?.muted_until;
   const others = group ? (room?.members ?? []).filter((p) => p.id !== me) : [];
+  const asClient = user?.role === "CLIENT";
+  const withClient = !asClient && group && !!(room?.has_client ?? row?.has_client);
+  const closed = off
+    ? "This person's login is switched off, so they cannot get messages."
+    : room?.closed;
+  // With a client in the group not everyone in it may write to everyone else in private.
+  const { data: people } = useQuery({ ...peopleQuery, enabled: group });
+  const mayAsk = new Set(people?.map((p) => p.id));
   const mayPin = group && !!room?.member && !!room.can_manage;
   const quoteOf = (m: ChatMessage, from: string | null): ChatQuote => ({
     id: m.id,
@@ -719,6 +728,12 @@ export function Conversation({
         <Timer className="h-3.5 w-3.5 shrink-0" aria-hidden /> Messages are deleted {days} days
         after they are sent.
       </p>
+      {withClient && (
+        <p className="flex shrink-0 items-center justify-center gap-1.5 border-b bg-primary/10 px-3 py-1.5 text-center text-xs font-medium text-foreground">
+          <UserRoundCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden /> A client is
+          in this group and reads every message.
+        </p>
+      )}
       {data?.pinned && !searching && (
         <button
           type="button"
@@ -864,9 +879,9 @@ export function Conversation({
               </Button>
             )}
           </div>
-          {off ? (
+          {closed ? (
             <p className="shrink-0 border-t p-4 text-center text-sm text-muted-foreground">
-              This person's login is switched off, so they cannot get messages.
+              {closed}
             </p>
           ) : (
             <Composer
@@ -899,7 +914,8 @@ export function Conversation({
         group={group}
         mayPin={mayPin}
         pinned={data?.pinned?.id}
-        others={others}
+        others={others.filter((p) => mayAsk.has(p.id))}
+        mayForward={!asClient}
         onClose={() => setMenu(null)}
         onReact={react}
         onReply={answer}

@@ -183,7 +183,7 @@ function PortalLayout() {
         </main>
       </div>
       {field && !talking && <FieldTabBar />}
-      {!chat && user.role !== "CLIENT" && <ChatDock user={user.id} raised={field} />}
+      {!chat && <ChatDock user={user.id} raised={field} />}
     </div>
   );
 }

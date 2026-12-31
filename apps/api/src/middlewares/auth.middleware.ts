@@ -116,8 +116,9 @@ export const OPERATIONS_HEAD = "OPERATIONS_HEAD";
 /**
  * A client's own login (2026-12-16) reaches only its dashboard and its own account: sign-in,
  * profile, password and their notifications. Every other route is refused here, whatever its own role checks say.
+ * Since 2026-12-31 it chats too, and sees the pictures of the people it chats with (services/chat-clients.ts).
  */
-const CLIENT_ALLOWED = /^\/api\/(auth|users\/me|notifications|nav|client-portal\/(orders|requests))(\/|$)/;
+const CLIENT_ALLOWED = /^\/api\/(auth|users\/(me|\d+\/photo)|notifications|nav|client-portal\/(orders|requests)|chat\/(people|unread|rooms|direct|orders|groups\/\d+\/(photo|members)))(\/|$)/;
 
 const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/auth\/(logout|switch-role)$/],

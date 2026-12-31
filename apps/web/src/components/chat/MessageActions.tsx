@@ -44,11 +44,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { matchesPerson, peopleQuery } from "./PeoplePicker";
-import { ChatAvatar, clock, newKey, shortWhen } from "./parts";
+import { ChatAvatar, ClientTag, clock, newKey, shortWhen, whoIs } from "./parts";
 
 /** The same ones as the server takes (controllers/chat.controller.ts). */
 const REACTIONS = ["👍", "🙏", "✅", "❤️", "😂", "😮", "👏", "❌"];
@@ -69,6 +68,7 @@ export function MessageMenu({
   mayPin,
   pinned,
   others,
+  mayForward,
   onClose,
   onReact,
   onReply,
@@ -82,8 +82,10 @@ export function MessageMenu({
   group: boolean;
   mayPin: boolean;
   pinned?: number;
-  /** The others in the group now. */
+  /** The others in the group now whom this person may also write to in private. */
   others: ChatPerson[];
+  /** The staff alone: a client forwards nothing. */
+  mayForward: boolean;
   onClose: () => void;
   onReact: (m: ChatMessage, emoji: string) => void;
   onReply: (m: ChatMessage) => void;
@@ -147,9 +149,11 @@ export function MessageMenu({
             <MessageSquareReply aria-hidden /> Reply in private
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem className={item} onSelect={() => onAsk("forward", m)}>
-          <Forward aria-hidden /> Forward
-        </DropdownMenuItem>
+        {mayForward && (
+          <DropdownMenuItem className={item} onSelect={() => onAsk("forward", m)}>
+            <Forward aria-hidden /> Forward
+          </DropdownMenuItem>
+        )}
         {!m.voice_seconds && (
           <DropdownMenuItem className={item} onSelect={() => void copy()}>
             <Copy aria-hidden /> Copy text
@@ -215,9 +219,7 @@ export function ReceiptsDialog({
                 <ChatAvatar id={p.id} name={p.name} photo={p.photo_url} className="h-9 w-9" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{p.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {roleLabel(p.role)}
-                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">{whoIs(p)}</span>
                 </span>
                 {p.at && (
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -341,7 +343,8 @@ export function ForwardDialog({
         key: `r${r.id}`,
         id: r.other?.id ?? r.id,
         name: r.name,
-        under: r.other ? roleLabel(r.other.role) : `Group · ${r.members} members`,
+        under: r.other ? whoIs(r.other) : `Group · ${r.members} members`,
+        client: r.has_client,
         photo: r.other?.photo_url ?? r.photo_url,
         group: r.kind === "GROUP",
         fits: (t: string) =>
@@ -353,7 +356,8 @@ export function ForwardDialog({
           key: `p${p.id}`,
           id: p.id,
           name: p.name,
-          under: roleLabel(p.role),
+          under: whoIs(p),
+          client: p.role === "CLIENT",
           photo: p.photo_url,
           group: false,
           fits: (t: string) => matchesPerson(p, t),
@@ -415,6 +419,7 @@ export function ForwardDialog({
                     <span className="block truncate text-sm font-medium">{t.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">{t.under}</span>
                   </span>
+                  {t.client && <ClientTag />}
                   <Checkbox
                     className="h-5 w-5"
                     aria-label={t.name}
