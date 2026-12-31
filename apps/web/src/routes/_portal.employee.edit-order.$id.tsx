@@ -69,6 +69,7 @@ function freshLines(payload: CreateOrderInput) {
     media: it.media, po_number: it.po_number, width_inches: it.width_inches, height_inches: it.height_inches, qty: it.qty, rate: it.rate,
     // A recce line item is proposed as a Recce order by itself.
     ...(it.remarks === "Recce" && { remarks: it.remarks, remarks_other_text: it.remarks_other_text }),
+    ...(it.is_transport && { is_transport: true, transport_km: it.transport_km }),
   });
   const onSaved = (payload.stores ?? []).flatMap((s) => (s.id ? s.items.filter((it) => !it.id).map((it) => ({ ...plain(it), store_id: s.id! })) : []));
   const newStores = (payload.stores ?? [])

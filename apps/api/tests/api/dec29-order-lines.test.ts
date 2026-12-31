@@ -276,6 +276,24 @@ describe("transportation", () => {
     expect((await as(admin).patch(`/api/orders/${id}/stores/${store}`).send({ location: far, transport: trip })).status).toBe(200);
     expect((await value(id)).total_amount).toBe(580);
   });
+
+  it("is charged by the kilometre when the CSM picks it with no store Out of Base City", async () => {
+    const made = await newOrder([{ store_name: "Near", location: near, items: [line()] }], { transport: trip });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const first = await items(made.body.id ?? made.body.order.id);
+    expect(first.filter((i) => i.is_transport).map((i) => [Number(i.transport_km), Number(i.rate), Number(i.amount), i.low_rate_state])).toEqual([[40, 12, 480, null]]);
+
+    // On a saved order it is one more new line, sent beside the saved ones.
+    const { order, store } = await makeOrder(csm);
+    const [old] = await items(order.id);
+    const known = { id: old!.id, media: old!.media, width_inches: Number(old!.width_inches), height_inches: Number(old!.height_inches), qty: Number(old!.qty), rate: Number(old!.rate) };
+    const picked = (km: number) => ({ store_id: store!.id, media: "Transportation", width_inches: 0, height_inches: 0, qty: km, rate: 12, is_transport: true, transport_km: km });
+    expect((await as(csm).put(`/api/orders/${order.id}`).send({ items: [known, picked(0)] })).status).toBe(400);
+    const saved = await as(csm).put(`/api/orders/${order.id}`).send({ items: [known, picked(25)] });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await items(order.id)).find((i) => i.is_transport)).toMatchObject({ machine_id: null, low_rate_state: null, per_piece: true });
+    expect((await value(order.id)).total_amount).toBe(1300);
+  });
 });
 
 describe("what the order form asks for", () => {

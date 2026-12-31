@@ -11,6 +11,9 @@ import { useTransportAsk } from "@/lib/transport-ask";
 export const TRANSPORT_NOTE =
   "One or more stores are Out of Base City. Work out the up and down kilometres for all of them and enter one transportation rate for the whole order.";
 
+/** The same, when the CSM picked transportation for an order with no store Out of Base City. */
+export const TRANSPORT_PICKED_NOTE = "Enter the up and down kilometres and the rate per km. The charge is kilometres x rate, once for the whole order.";
+
 /** The two boxes as typed. */
 export interface TransportText {
   km: string;
@@ -29,13 +32,13 @@ export const transportAmount = (t: TransportText) => {
   return v ? Math.round(v.km * v.rate * 100) / 100 : 0;
 };
 
-/** Which of these locations are Out of Base City, and what the transportation line is called. */
+/** Which of these locations are Out of Base City, and what the transportation line is called (with no location too). */
 export function useFarLocations(locations: string[], enabled = true) {
   const names = [...new Set(locations.map((l) => l.trim()).filter(Boolean))].sort();
   return useQuery({
     queryKey: ["out-of-base-city", names],
     queryFn: () => fetchFarLocations(names),
-    enabled: enabled && names.length > 0,
+    enabled,
     staleTime: 60_000,
     placeholderData: (before) => before,
   });
