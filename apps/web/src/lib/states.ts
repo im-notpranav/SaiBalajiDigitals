@@ -38,8 +38,11 @@ const BY_CODE: Record<string, string> = {
   "38": "Ladakh",
 };
 
-/** A to Z, as the dropdown lists them. */
-export const STATES: readonly string[] = Object.values(BY_CODE).sort((a, b) => a.localeCompare(b, "en"));
+/** The states SBD works in, at the top of the dropdown (owner, 2026-12-31). */
+const FIRST = ["Telangana", "Andhra Pradesh", "Karnataka"];
+
+/** As the dropdown lists them: those three, then the others A to Z. */
+export const STATES: readonly string[] = [...FIRST, ...Object.values(BY_CODE).filter((s) => !FIRST.includes(s)).sort((a, b) => a.localeCompare(b, "en"))];
 
 const keyOf = (raw: string) => raw.toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, "");
 const BY_NAME = new Map(STATES.map((s) => [keyOf(s), s]));

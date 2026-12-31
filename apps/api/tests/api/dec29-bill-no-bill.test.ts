@@ -90,7 +90,7 @@ describe("Bill or No Bill", () => {
 describe("the shared Cash Customer", () => {
   it("is picked by every CSM, and asks who the customer is", async () => {
     for (const u of [csm, csm2]) expect((await as(u).get("/api/clients?q=cash customer&standard=1")).body.clients).toEqual(["Cash Customer"]);
-    expect((await orderFor(csm, "Cash Customer")).body.message).toBe("Enter the cash customer's name, phone and area.");
+    expect((await orderFor(csm, "Cash Customer")).body.message).toBe("Enter the customer / client name, phone and area.");
     for (const bad of [{ name: "" }, { phone: "12345" }, { phone: "1234567890" }, { area: " " }])
       expect((await orderFor(csm, "Cash Customer", { cash_customer: person(bad) })).status, JSON.stringify(bad)).toBe(400);
     await cashOrder(csm);

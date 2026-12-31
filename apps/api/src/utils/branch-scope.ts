@@ -107,6 +107,7 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   PaymentRequest: payment,
   PaymentRequestEvent: via("request", payment),
   PayQr: (b) => ({ OR: [{ user: person(b) }, { requests: { some: payment(b) } }] }),
+  EmployeeBank: via("user", person),
   PaymentAttachment: via("request", payment),
   PaymentAttachmentBlob: via("attachment", via("request", payment)),
 

@@ -33,17 +33,20 @@ describe("the saved QR", () => {
     expect(res.body.message).toContain("no QR saved yet");
   });
 
-  it("is saved by the person or an Admin, and by nobody else", async () => {
+  it("is saved by the person, an Admin, Cost Control or a CSM, and by nobody else", async () => {
     expect((await upload(paster, "me", png("first"))).status).toBe(201);
     expect((await upload(admin, `user/${paster.id}`, png("second"))).status).toBe(201);
     expect(await prisma.notification.count({ where: { user_id: paster.id, title: "Your payment QR was updated" } })).toBe(1);
     expect((await as(paster).get("/api/pay-qr/me")).body.qr.updated_by.id).toBe(admin.id);
 
-    for (const u of [csm, ccm, manager, stranger]) expect((await upload(u, `user/${paster.id}`, png("bad"))).status).toBe(403);
+    // Any employee has one, and a CSM adds those of field staff only (owner, 2026-12-31).
+    for (const u of [csm, ccm]) expect((await upload(u, `user/${paster.id}`, png("second"))).status).toBe(201);
+    expect((await upload(admin, `user/${csm.id}`, png("csm"))).status).toBe(201);
+    expect((await upload(csm, `user/${otherCsm.id}`, png("bad"))).status).toBeGreaterThanOrEqual(403);
+    for (const u of [manager, stranger]) expect((await upload(u, `user/${paster.id}`, png("bad"))).status).toBe(403);
     expect((await upload(csm, "me", png("bad"))).status).toBe(403);
-    expect((await upload(admin, `user/${csm.id}`, png("bad"))).status).toBe(404);
     expect((await upload(paster, "me", Buffer.from("%PDF-1.4 not a picture"))).status).toBe(415);
-    expect(await prisma.payQr.count({ where: { user_id: paster.id } })).toBe(2);
+    expect(await prisma.payQr.count({ where: { user_id: paster.id } })).toBe(4);
   });
 
   it("is seen by those who pay or ask, not by other field staff", async () => {

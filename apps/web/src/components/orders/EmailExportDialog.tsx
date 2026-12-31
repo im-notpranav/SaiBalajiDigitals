@@ -14,9 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { emailExport, getRecentRecipients, type EmailExportPayload } from "@/api/orders";
+import { emailExport, getRecentRecipients } from "@/api/orders";
+import type { ReportMail } from "@/api/reports";
 import { useDebounce } from "@/hooks/use-debounce";
 import { friendlyError } from "@/lib/friendly-error";
+import { reportMessage, reportSubject } from "@/lib/report-email";
+import { cn } from "@/lib/utils";
 
 interface EmailExportDialogProps {
   filters?: object;
@@ -26,6 +29,10 @@ interface EmailExportDialogProps {
   q?: string;
   /** Button variant */
   variant?: "default" | "outline" | "secondary" | "ghost";
+  /** What is sent, for the subject and the message. The orders list when left out. */
+  report?: string;
+  /** Sends another file than the orders export. */
+  send?: (mail: ReportMail) => Promise<{ message: string }>;
 }
 
 export function EmailExportDialog({
@@ -34,11 +41,13 @@ export function EmailExportDialog({
   status,
   q,
   variant = "outline",
+  report = "Orders",
+  send,
 }: EmailExportDialogProps) {
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
+  const [subject, setSubject] = useState(reportSubject(report));
+  const [message, setMessage] = useState(reportMessage(report));
   const [showSuggestions, setShowSuggestions] = useState(false);
   const debouncedTo = useDebounce(to, 250);
 
@@ -49,13 +58,10 @@ export function EmailExportDialog({
   });
 
   const mutation = useMutation({
-    mutationFn: (payload: EmailExportPayload) => emailExport(payload),
+    mutationFn: (mail: ReportMail): Promise<{ message: string; orders_count?: number; items_count?: number }> => (send ? send(mail) : emailExport({ ...filters, ...mail, ...(!filters ? { section, status, q } : {}) })),
     onSuccess: (data) => {
-      toast.success("Export sent!", {
-        description: `Emailed ${data.orders_count} orders (${data.items_count} items) to ${to}`,
-      });
+      toast.success(`${report} report sent`, { description: data.orders_count != null ? <>{data.orders_count} orders ({data.items_count} items) to <span className="as-typed">{to}</span></> : <>To <span className="as-typed">{to}</span></> });
       setOpen(false);
-      resetForm();
     },
     onError: (err: any) => {
       toast.error("Failed to send", {
@@ -66,13 +72,14 @@ export function EmailExportDialog({
 
   const resetForm = () => {
     setTo("");
-    setSubject("");
-    setMessage("");
+    setSubject(reportSubject(report));
+    setMessage(reportMessage(report));
   };
 
   // Reset form when dialog opens
   useEffect(() => {
     if (open) resetForm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -81,13 +88,7 @@ export function EmailExportDialog({
       toast.error("Enter a valid email address.");
       return;
     }
-    mutation.mutate({
-      ...filters,
-      to,
-      subject: subject || undefined,
-      message: message || undefined,
-      ...(!filters ? { section, status, q } : {}),
-    });
+    if (!mutation.isPending) mutation.mutate({ to: to.trim(), subject: subject.trim(), message: message.trim() });
   };
 
   const selectSuggestion = (email: string) => {
@@ -99,14 +100,14 @@ export function EmailExportDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant={variant} className="rounded-xl shadow-soft">
-          <Mail className="mr-2 h-4 w-4" /> Email Export
+          <Mail className="mr-2 h-4 w-4" /> {send ? "Email" : "Email Export"}
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Mail className="h-5 w-5 text-primary" />
-            Email Orders Export
+            {send ? `Email ${report} Report` : "Email Orders Export"}
           </DialogTitle>
         </DialogHeader>
 
@@ -117,6 +118,7 @@ export function EmailExportDialog({
               <Input
                 id="email-to"
                 type="email"
+                className="as-typed"
                 placeholder="name@company.in"
                 value={to}
                 onChange={(e) => {
@@ -152,26 +154,29 @@ export function EmailExportDialog({
             <Label htmlFor="email-subject">Subject</Label>
             <Input
               id="email-subject"
-              placeholder={`Orders Export — ${new Date().toLocaleDateString("en-IN")}`}
+              className="as-typed"
+              maxLength={200}
+              required
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="email-message">Message (optional)</Label>
+            <Label htmlFor="email-message">Message</Label>
             <Textarea
               id="email-message"
-              placeholder="Add a note to include in the email body..."
-              rows={3}
+              rows={6}
+              maxLength={3000}
+              required
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              className="resize-none"
+              className="as-typed resize-none"
             />
           </div>
 
           {/* Filter context badge */}
-          <div className="flex flex-wrap gap-1.5">
+          <div className={cn("flex flex-wrap gap-1.5", send && "hidden")}>
             {section && (
               <Badge variant="secondary" className="text-xs">
                 {section === "active" ? "Active orders" : section === "completed" ? "Completed orders" : section}
@@ -206,7 +211,7 @@ export function EmailExportDialog({
               ) : (
                 <Send className="mr-2 h-4 w-4" />
               )}
-              Send Export
+              {send ? "Send" : "Send Export"}
             </Button>
           </div>
         </form>

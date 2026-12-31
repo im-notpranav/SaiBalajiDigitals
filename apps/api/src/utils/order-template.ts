@@ -1,4 +1,5 @@
 import { writeBook } from "./title-book";
+import { nameCashCustomers } from "./cash-customer";
 import { shortNames } from "./client-short-names";
 import * as xlsx from "xlsx";
 import type { Prisma } from "@prisma/client";
@@ -478,6 +479,7 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
   const orders = await prisma.order.findMany({
     where,
     select: {
+      id: true,
       order_no: true,
       client_name: true,
       date: true,
@@ -507,6 +509,7 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
 
   });
 
+  await nameCashCustomers(orders, (o) => o, (o) => o.items.map((i) => i.orderStore));
   const short = await shortNames();
   let serial = 0;
   const rows = orders.flatMap((order) =>

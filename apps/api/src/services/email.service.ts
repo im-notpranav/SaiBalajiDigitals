@@ -13,7 +13,10 @@ export const initEmailService = checkEmail;
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function wrap(title: string, body: string): string {
+/** The line every email ends with before the signature, unless it has one of its own (owner, 2026-12-31). */
+const CLOSING = "Please open SBD BMS for the full details. For any question, contact the office.";
+
+function wrap(title: string, body: string, closing = CLOSING): string {
   return `
 <!DOCTYPE html>
 <html lang="en">
@@ -29,6 +32,7 @@ function wrap(title: string, body: string): string {
       <tr><td style="padding:28px;">
         <h2 style="margin:0 0 16px;font-size:16px;color:#1a1713;font-weight:600;">${title}</h2>
         ${body}
+        <p style="margin:20px 0 0;font-size:14px;color:#3d3830;line-height:1.6;">${closing}<br><br>Regards,<br><strong>SBD BMS</strong><br>Sai Balaji Digitals</p>
       </td></tr>
       <tr><td style="padding:16px 28px;background:#f9f8f5;border-top:1px solid #e8e6e0;">
         <p style="margin:0;font-size:11px;color:#8a847a;text-align:center;">This is an automated notification from Sai Balaji Digitals BMS. Do not reply to this email.</p>
@@ -108,7 +112,7 @@ export async function sendOrderEditEmail(
       </p>
     </div>
   `;
-  await sendMail(adminEmail, `[Order Edit] ${orderNo} — modified by ${employeeName}`, wrap("Order edited", body));
+  await sendMail(adminEmail, `SBD BMS: order ${orderNo} changed by ${employeeName}`, wrap("Order edited", body));
 }
 
 export async function sendItemFlagEmail(
@@ -135,7 +139,7 @@ export async function sendItemFlagEmail(
       </p>
     </div>
   `;
-  await sendMail(adminEmail, `[Flag] ${orderNo} — line item flagged by ${employeeName}`, wrap("Line item flagged", body));
+  await sendMail(adminEmail, `SBD BMS: line item of order ${orderNo} flagged by ${employeeName}`, wrap("Line item flagged", body));
 }
 
 export async function sendBillingEditEmail(
@@ -160,7 +164,7 @@ export async function sendBillingEditEmail(
       </p>
     </div>
   `;
-  await sendMail(adminEmail, `[Billing Edit] ${orderNo} — modified by ${editorName}`, wrap("Billing details modified", body));
+  await sendMail(adminEmail, `SBD BMS: billing of order ${orderNo} changed by ${editorName}`, wrap("Billing details modified", body));
 }
 
 /** Accounts asks a CSM for the invoice details of one or more of their orders. */
@@ -182,8 +186,8 @@ export async function sendInvoiceReminderEmail(
     ${table(rows)}
   `;
   const subject = one
-    ? `[Invoice details needed] ${orders[0]!.order_no} — ${orders[0]!.client_name}`
-    : `[Invoice details needed] ${orders.length} orders`;
+    ? `SBD BMS: invoice details needed for order ${orders[0]!.order_no}, ${orders[0]!.client_name}`
+    : `SBD BMS: invoice details needed for ${orders.length} orders`;
   await sendMail(recipientEmail, subject, wrap("Invoice details needed", body));
 }
 
@@ -197,6 +201,7 @@ export async function sendExcelEmail(
   xlsxBuffer: Buffer,
   filename: string,
   senderName: string,
+  title = "Report",
 ) {
   const body = `
     <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">
@@ -204,10 +209,10 @@ export async function sendExcelEmail(
     </p>
     ${table(
       infoRow("Sent by", esc(senderName)) +
-      infoRow("Attachment", `📎 ${filename}`)
+      infoRow("Attachment", `📎 ${esc(filename)}`)
     )}
   `;
-  await deliver(to, subject, wrap("Excel Export", body), [
+  await deliver(to, subject, wrap(esc(title), body, "The report is in the attached Excel file."), [
     { name: filename, data: xlsxBuffer },
   ]);
 }
@@ -252,7 +257,7 @@ export async function sendFyArchiveEmail(
         infoRow("Attachment", `📎 ${filename}`),
     )}
   `;
-  await deliver(to, `${fyLabel} archive — Sai Balaji BMS`, wrap(`${fyLabel} archive`, body), [
+  await deliver(to, `SBD BMS reports of ${fyLabel} Archive`, wrap(`${fyLabel} archive`, body), [
     { name: filename, data: xlsxBuffer },
   ]);
 }
@@ -268,6 +273,7 @@ export async function sendRecceCopyEmail(
   pdf: { name: string; data: Buffer } | null,
 ) {
   const body = `
+    <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">Hello,<br><br>Please find below the recce of <strong>${esc(r.store)}</strong> for ${esc(r.client)}.</p>
     ${table(
       infoRow("Recce No.", esc(r.recce_no)) +
         infoRow("Client", esc(r.client)) +
@@ -281,7 +287,7 @@ export async function sendRecceCopyEmail(
   `;
   await deliver(
     to,
-    `Recce ${r.recce_no} — ${r.store}, ${r.area}`,
+    `SBD BMS reports of Recce ${r.recce_no}, ${r.store}, ${r.area}`,
     wrap("Recce report", body),
     pdf ? [{ name: pdf.name, data: pdf.data }] : undefined,
   );
@@ -297,6 +303,7 @@ export async function sendRecceMonthlyEmail(
   files: { name: string; data: Buffer }[],
 ) {
   const body = `
+    <p style="margin:0 0 16px;font-size:14px;color:#3d3830;line-height:1.6;">Hello,<br><br>Please find attached every recce made in ${esc(m.month)}.</p>
     ${table(
       infoRow("Month", esc(m.month)) +
         infoRow("Recces", String(m.recces)) +
@@ -307,7 +314,7 @@ export async function sendRecceMonthlyEmail(
   `;
   await deliver(
     to,
-    `Recces — ${m.month}`,
+    `SBD BMS reports of Recces, ${m.month}`,
     wrap(`Recces of ${esc(m.month)}`, body),
     files.map((f) => ({ name: f.name, data: f.data })),
   );
@@ -331,5 +338,5 @@ export async function sendClientStatementEmail(
     )}
     ${p("If you have paid already, please ignore this email. You can also see your bills under Payments in your client login.")}
   `;
-  await sendNow({ kind: "STATEMENT", to: who.to, cc: who.cc, subject: `${title} as on ${s.on} — Sai Balaji Digitals`, html: wrap(title, body), files: [file] });
+  await sendNow({ kind: "STATEMENT", to: who.to, cc: who.cc, subject: `${title} as on ${s.on} — Sai Balaji Digitals`, html: wrap(title, body, "For any question about a bill, please contact our office."), files: [file] });
 }

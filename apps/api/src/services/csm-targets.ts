@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { nameCashCustomers } from "../utils/cash-customer";
 import { getSetting } from "../utils/app-settings";
 import { todayIst } from "../utils/report-range";
 import { purgedYearList } from "./fy-archive";
@@ -57,8 +58,9 @@ export async function billsIn(span: { start: Date; end: Date }, order: Prisma.Or
   const inside = { gte: span.start, lt: span.end };
   const bills = await prisma.invoice.findMany({
     where: { order: { merged_into_id: null, ...order }, OR: [{ billing_date: inside }, { billing_date: null, created_at: inside }] },
-    select: { id: true, bill_amount: true, credit_amount: true, billing_date: true, created_at: true, order: { select: { created_by: true, creator_name: true, client_name: true } } },
+    select: { id: true, bill_amount: true, credit_amount: true, billing_date: true, created_at: true, order: { select: { id: true, created_by: true, creator_name: true, client_name: true } } },
   });
+  await nameCashCustomers(bills, (b) => b.order);
   return bills.map((b) => ({
     id: b.id, month: istMonthOf(b.billing_date ?? b.created_at), csm: b.order.created_by, csm_name: b.order.creator_name, client: b.order.client_name,
     billed: Number(b.bill_amount), credit: Number(b.credit_amount), net: round2(Number(b.bill_amount) - Number(b.credit_amount)),

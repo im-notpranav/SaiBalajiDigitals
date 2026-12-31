@@ -1,3 +1,4 @@
+import { tellAdminsNewClient, tellAdminsNewClients } from "../services/new-client-alerts";
 import { cashClientName, isSharedCash, SHARED_CASH_NAME } from "../utils/cash-customer";
 import { isMissingRate, MISSING_RATE } from "../utils/master-rates";
 import { todayIst } from "../utils/report-range";
@@ -637,6 +638,7 @@ export const createMasterEntry = async (req: Request, res: Response) => {
       await audit(tx, user, kind, created.id, "INSERT", null, snapshot(created));
       return created;
     });
+    if (kind === "CLIENT") await tellAdminsNewClient(entry, user.name);
     await refreshDrafts();
     const usage = await usageOf(prisma, kind);
     return res.status(201).json({ entry: present(entry, usage(entry)) });
@@ -1235,6 +1237,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
       }
       return plan;
     });
+    await tellAdminsNewClients((plan.plans.CLIENT?.adds ?? []).map((a) => a.name), user.name);
     await refreshDrafts();
     return res.status(200).json({ applied: true, sheets: importSummary(plan), csm_link: csmLink });
   } catch (err) {
@@ -1516,11 +1519,13 @@ export const approveNameRequest = async (req: Request, res: Response) => {
       return { request: updated, entry, existed: !!match, customers };
     });
 
+    if (!result.existed && result.request.kind === "CLIENT") await tellAdminsNewClient(result.entry, user.name);
     // A new client with an email address gets the welcome email.
     if (!result.existed && result.request.kind === "CLIENT" && (result.entry as { email?: string | null }).email) {
       const c = result.entry as { name: string; code?: string | null; email?: string | null; contact_person?: string | null };
       sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null, result.entry.id).catch((e) => console.error("Welcome email failed:", e));
     }
+    await tellAdminsNewClients(result.customers.flatMap((c) => (c.added ? [c.added] : [])), user.name);
     for (const c of result.customers) {
       if (c.added && c.requested_by) {
         await notifyNameRequestDecided(c.requested_by, { approved: true, kind: "CLIENT", asked: c.name, added: c.added }).catch((e) => console.error("Name request notification failed:", e));

@@ -33,6 +33,7 @@ import {
   usernameOk,
   type PhotoDraft,
 } from "@/components/users/UserBits";
+import { BankDetailsSection, NO_BANK, applyBankDraft, bankProblem, type BankDraft } from "@/components/users/BankDetails";
 import { UserSheetButtons } from "@/components/users/UserSheetButtons";
 import { apiErrorMessage } from "@/api/allocation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -101,7 +102,7 @@ function ExtraRolesPicker({ main, value, onChange }: { main: string; value: stri
  * Where someone in a branch role works. Only open branches are offered, and the one they are in now.
  * An Operations Head sees every branch, or is the Branch Head of one.
  */
-function BranchField({ value, onChange, head }: { value?: number | null; onChange: (id: number | null) => void; head: boolean }) {
+function BranchField({ value, onChange, head, movingFrom }: { value?: number | null; onChange: (id: number | null) => void; head: boolean; /** The branch a CSM is in now. */ movingFrom?: number }) {
   const { data } = useQuery(branchesQuery);
   const branches = data?.branches ?? [];
   const chosen = value ?? (head ? "all" : branches.find((b) => b.is_default)?.id);
@@ -117,6 +118,7 @@ function BranchField({ value, onChange, head }: { value?: number | null; onChang
           ))}
         </SelectContent>
       </Select>
+      {movingFrom && value && value !== movingFrom ? <p className="text-xs text-muted-foreground">All the orders this CSM made move to the new branch too.</p> : null}
     </div>
   );
 }
@@ -135,6 +137,8 @@ export function UsersPage() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [newUser, setNewUser] = useState(blankUser);
   const [newPhoto, setNewPhoto] = useState<PhotoDraft>(KEEP_PHOTO);
+  const [newBank, setNewBank] = useState<BankDraft>(NO_BANK);
+  const [editBank, setEditBank] = useState<BankDraft>(NO_BANK);
   const [editUser, setEditUser] = useState<EditDraft | null>(null);
   const [editPhoto, setEditPhoto] = useState<PhotoDraft>(KEEP_PHOTO);
   const [isPwDialogOpen, setIsPwDialogOpen] = useState(false);
@@ -161,7 +165,10 @@ export function UsersPage() {
 
   const openCreate = (open: boolean) => {
     setIsDialogOpen(open);
-    if (!open) setNewPhoto(KEEP_PHOTO);
+    if (!open) {
+      setNewPhoto(KEEP_PHOTO);
+      setNewBank(NO_BANK);
+    }
   };
 
   const createMutation = useMutation({
@@ -180,11 +187,12 @@ export function UsersPage() {
       });
       // The account exists first; the picture follows, so a failed upload never loses the account.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadUserPhoto(user.id, p), () => removeUserPhoto(user.id));
-      return { photoError };
+      return { photoError, bankError: await applyBankDraft(user.id, newBank, queryClient) };
     },
-    onSuccess: ({ photoError }) => {
+    onSuccess: ({ photoError, bankError }) => {
+      if (bankError) toast.warning("User created, but the bank details didn't save. Add them from Edit.", { description: bankError });
       if (photoError) toast.warning(`User created, but the picture didn't save: ${photoError}`);
-      else toast.success("User created");
+      else if (!bankError) toast.success("User created");
       openCreate(false);
       setNewUser(blankUser);
       refreshUsers();
@@ -211,14 +219,17 @@ export function UsersPage() {
         ...(codeChanged ? { csm_code: code, replace_csm_code: data.original_csm_code || null } : {}),
         ...(codeRemoved ? { csm_code: null, replace_csm_code: data.original_csm_code } : {}),
       });
-      return applyPhotoDraft(editPhoto, (p) => uploadUserPhoto(data.id, p), () => removeUserPhoto(data.id));
+      const photoError = await applyPhotoDraft(editPhoto, (p) => uploadUserPhoto(data.id, p), () => removeUserPhoto(data.id));
+      return { photoError, bankError: await applyBankDraft(data.id, editBank, queryClient) };
     },
-    onSuccess: (photoError, data) => {
+    onSuccess: ({ photoError, bankError }, data) => {
+      if (bankError) toast.warning("Saved, but the bank details didn't save.", { description: bankError });
       if (photoError) toast.warning(`Saved, but the picture didn't save: ${photoError}`);
-      else toast.success("User updated successfully");
+      else if (!bankError) toast.success("User updated successfully");
       setIsEditDialogOpen(false);
       setEditUser(null);
       setEditPhoto(KEEP_PHOTO);
+      setEditBank(NO_BANK);
       refreshUsers(data.id);
     },
     onError: (err: any) => toast.error(apiErrorMessage(err, "Failed to update user")),
@@ -301,6 +312,7 @@ export function UsersPage() {
     const first = u.csmCodes?.[0]?.code ?? "";
     setEditUser({ ...u, csm_code: first, original_csm_code: first, branch_id: u.branch?.id });
     setEditPhoto(KEEP_PHOTO);
+    setEditBank(NO_BANK);
     setIsEditDialogOpen(true);
   };
   const filtering = !!needle || roleFilter !== "ALL" || onlyMissing;
@@ -312,7 +324,8 @@ export function UsersPage() {
     !!newUser.phone.trim() &&
     !!newUser.email.trim() &&
     passwordsReady(newUser.password, newUser.confirm) &&
-    (!newIsCsm || csmCodeOk(newUser.csm_code));
+    (!newIsCsm || csmCodeOk(newUser.csm_code)) &&
+    !bankProblem(newBank);
 
   const editCodes = editUser?.csmCodes ?? [];
   const editCodeOk = !editUser || !isCsmUser(editUser) || !editUser.csm_code.trim() || csmCodeOk(editUser.csm_code);
@@ -394,6 +407,7 @@ export function UsersPage() {
                   onPasswordChange={(v) => setNewUser({ ...newUser, password: v })}
                   onConfirmChange={(v) => setNewUser({ ...newUser, confirm: v })}
                 />
+                <BankDetailsSection name={newUser.name} draft={newBank} onChange={setNewBank} disabled={createMutation.isPending} />
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => openCreate(false)}>Cancel</Button>
@@ -451,7 +465,7 @@ export function UsersPage() {
                 </Select>
               </div>
                 {(worksInBranch(editUser.role) || (isHead(editUser) && (severalOpen || !!editUser.branch_id))) && (
-                  <BranchField head={isHead(editUser)} value={editUser.branch_id} onChange={(branch_id) => setEditUser({ ...editUser, branch_id })} />
+                  <BranchField head={isHead(editUser)} movingFrom={isCsmUser(editUser) ? editUser.branch?.id : undefined} value={editUser.branch_id} onChange={(branch_id) => setEditUser({ ...editUser, branch_id })} />
                 )}
                 <ExtraRolesPicker
                   main={editUser.role}
@@ -508,6 +522,7 @@ export function UsersPage() {
                 <Label htmlFor="eu-email">Email</Label>
                 <Input id="eu-email" type="email" value={editUser.email ?? ""} onChange={(e) => setEditUser({ ...editUser, email: e.target.value })} />
               </div>
+              <BankDetailsSection key={editUser.id} name={editUser.name} userId={editUser.id} draft={editBank} onChange={setEditBank} disabled={updateMutation.isPending} />
               <div className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2">
                 <div>
                   <div className="text-sm font-medium">WhatsApp messages</div>
@@ -525,7 +540,7 @@ export function UsersPage() {
             <Button variant="outline" onClick={() => { setIsEditDialogOpen(false); setEditPhoto(KEEP_PHOTO); }}>Cancel</Button>
             <Button
               onClick={() => editUser && updateMutation.mutate(editUser)}
-              disabled={updateMutation.isPending || !editUser?.name || !editUser || !usernameOk(editUser.username) || !editUser?.phone?.trim() || !editUser?.email?.trim() || !editCodeOk}
+              disabled={updateMutation.isPending || !editUser?.name || !editUser || !usernameOk(editUser.username) || !editUser?.phone?.trim() || !editUser?.email?.trim() || !editCodeOk || !!bankProblem(editBank)}
             >
               {updateMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save changes

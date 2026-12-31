@@ -131,6 +131,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
   ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
   ["POST", /^\/api\/orders\/export\/email$/],
+  ["POST", /^\/api\/reports\/(register\/)?[a-z]+\/email$/],
   // Leads (owner, 2026-12-27): they give one to a CSM, or move it, and write in its chat.
   ["POST", /^\/api\/leads\/\d+\/(assign|messages)$/],
   ["POST", /^\/api\/notes$/],

@@ -18,7 +18,7 @@ export const mobileOk = (raw: string) => /^\+?[\d\s().-]+$/.test(raw.trim()) && 
 /** What is wrong with the customer's details, or null. */
 export const personProblem = (p: CashPerson): string | null =>
   p.name.trim().length < 2
-    ? "Enter the cash customer's name."
+    ? "Enter the customer / client name."
     : !mobileOk(p.phone)
       ? "Type the cash customer's 10-digit mobile number."
       : !p.area.trim()

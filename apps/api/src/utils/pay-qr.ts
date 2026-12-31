@@ -6,7 +6,7 @@ import { prisma } from "./prisma";
 
 /**
  * The UPI QR people are paid on (owner, 2026-12-30). A paster, helper or driver has one saved,
- * which they or an Admin replace. Someone a CSM names has a QR of that one request (`user_id`
+ * which they, their CSM, Cost Control or an Admin replace; since 2026-12-31 any employee may. Someone a CSM names has a QR of that one request (`user_id`
  * empty). A QR is never changed or removed: a new one is added and the newest is in use.
  */
 

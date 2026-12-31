@@ -213,6 +213,8 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "CSM") return `/employee/leave${focus(a)}`;
     if (role === "ADMIN") return `/admin/approvals?tab=other${id(a) ? `&focus=leave-${a}` : ""}`;
   }
+  // A new client or cash customer, opened at their orders (2026-12-31).
+  if (kind === "client-orders" && isAdminView) return `/admin/client-orders${/^[co]\d+$/.test(a ?? "") ? `?who=${a}` : ""}`;
   if (kind === "csm-attendance" && isAdminView) return "/admin/csm-attendance";
   if (kind === "csm-attendance" && role === "COST_CONTROL_MANAGER") return "/cost-control/csm-attendance";
   // A CSM's ask to borrow a client for one order (2026-12-20).

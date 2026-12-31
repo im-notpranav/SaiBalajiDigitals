@@ -1,5 +1,6 @@
 import { apiDownload, apiFetch } from "./client";
 import type { DayStatus } from "./attendance";
+import type { ReportMail } from "./reports";
 
 /** The registers under Reports (owner, 2026-12-28). Profit & Loss and the costs answer the Super Admin only. */
 export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit";
@@ -9,6 +10,8 @@ export interface RegisterQuery {
   to?: string;
   csm?: number;
   client?: string;
+  /** The Order Register alone: every order of one client or cash customer, by its key in the list below. */
+  who?: string;
   /** YYYY-MM, for the Attendance Register and the CSM Monthly Review. */
   month?: string;
   /** The owner's own formats (2026-12-30): one row an order, or every line and column. */
@@ -22,7 +25,22 @@ const qs = (q: RegisterQuery) => {
 };
 const base = (name: RegisterName) => (name === "profit" ? "/reports/profit" : `/reports/register/${name}`);
 
+/** A client or cash customer with how many orders they made. */
+export interface ClientOrdersRow {
+  key: string;
+  name: string;
+  code: string | null;
+  is_cash: boolean;
+  phone: string | null;
+  area: string | null;
+  orders: number;
+  open: number;
+  last: string | null;
+}
+export const fetchClientOrders = () => apiFetch<{ clients: ClientOrdersRow[] }>("/reports/client-orders");
+
 export const fetchRegister = <T>(name: RegisterName, q: RegisterQuery) => apiFetch<T>(`${base(name)}${qs(q)}`);
+export const emailRegister = (name: RegisterName, q: RegisterQuery, mail: ReportMail) => apiFetch<{ message: string }>(`${base(name)}/email${qs(q)}`, { method: "POST", data: mail });
 export const downloadRegister = (name: RegisterName, q: RegisterQuery) => apiDownload(`${base(name)}/export${qs(q)}`);
 
 /** What every order row carries. */

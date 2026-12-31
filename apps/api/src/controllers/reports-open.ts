@@ -2,6 +2,7 @@ import { shortNames } from "../utils/client-short-names";
 import { isGiven } from "../utils/given-lines";
 import { billingFigures, billPayable, CREDIT_FIELDS, EPSILON, installedLeftToBill } from "../utils/order-billing";
 import { creditDaysOf } from "../utils/cash-bill";
+import { nameCashCustomers } from "../utils/cash-customer";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { countedLines } from "../utils/redo";
 import { prisma } from "../utils/prisma";
@@ -76,6 +77,7 @@ export async function pendingOrdersReport(f: Filters): Promise<Built> {
     shortNames(),
   ]);
 
+  await nameCashCustomers(orders, (o) => o, (o) => o.stores);
   const rows = orders.flatMap((o) => {
     const money = billingFigures(o);
     if (o.invoices.length > 0 && money.left_to_bill < EPSILON) return [];
@@ -111,7 +113,7 @@ export async function pendingOrdersReport(f: Filters): Promise<Built> {
         stage,
         status,
         lines: lines.length,
-        stores: stores.map((s) => `${s.store_name} (${s.location})`).join(", "),
+        stores: [...new Set(stores.map((s) => `${s.store_name} (${s.location})`))].join(", "),
         media: [...new Set(lines.map((l) => l.media))].join(", "),
         sft: round2(lines.reduce((s, l) => s + Number(l.total_sft), 0)),
         amount: round2(lines.reduce((s, l) => s + Number(l.amount), 0)),
@@ -175,10 +177,15 @@ export async function outstandingReport(f: Filters): Promise<Built> {
   ]);
   const clientBy = new Map(clients.map((c) => [c.name.trim().toLowerCase(), c]));
 
+  // The client's terms go by the name on the order, so they are read before cash customers are named.
+  const termsOf = new Map(orders.map((o) => [o.id, clientBy.get(o.client_name.trim().toLowerCase())]));
+  const cash = await nameCashCustomers(orders, (o) => o, (o) => o.stores);
+
   const rows = orders
     .flatMap((o) => {
       const money = billingFigures(o);
-      const client = clientBy.get(o.client_name.trim().toLowerCase());
+      const client = termsOf.get(o.id);
+      const cashPhone = cash.has(o.id) ? (cash.get(o.id)!.phone ?? "") : null;
       const lastPaid = o.payments.reduce<Date | null>((a, p) => (!a || p.paid_on > a ? p.paid_on : a), null);
       return o.invoices.flatMap((i) => {
         const total = billPayable(i);
@@ -197,10 +204,11 @@ export async function outstandingReport(f: Filters): Promise<Built> {
           order_date: istDay(o.date),
           client: o.client_name,
           client_short: short(o.client_name),
-          contact: [client?.contact_person, client?.contact_number].filter(Boolean).join(", "),
+          contact: cashPhone ?? [client?.contact_person, client?.contact_number].filter(Boolean).join(", "),
+          cash_phone: cashPhone,
           csm: o.creator_name,
           po_number: o.po_number ?? "",
-          stores: (stores.length ? stores : o.stores).map((s) => `${s.store_name} (${s.location})`).join(", "),
+          stores: [...new Set((stores.length ? stores : o.stores).map((s) => `${s.store_name} (${s.location})`))].join(", "),
           order_value: money.value,
           invoice_no: i.invoice_no,
           invoice_date: istDay(billed),
