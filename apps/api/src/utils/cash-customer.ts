@@ -23,7 +23,7 @@ const MAX_CLIENT_NAME = 100;
 export const SHARED_CASH_NAME = "Cash Customer";
 export const isSharedCash = (clientName: string) => clientName.trim().toLowerCase() === SHARED_CASH_NAME.toLowerCase();
 
-export const CASH_DETAILS_MESSAGE = "Enter the cash customer's name, phone and area.";
+export const CASH_DETAILS_MESSAGE = "Enter the customer / client name, phone and area.";
 
 /** For ways of making an order that have no place to type who the customer is. */
 export const sharedCashProblem = (clientName: string): string | null =>
@@ -67,6 +67,39 @@ export async function cashContactsFor(orders: { id: number; client_name: string 
 
 export const cashContactOf = async (order: { id: number; client_name: string }): Promise<CashContact | null> =>
   (await cashContactsFor([order])).get(order.id) ?? null;
+
+/**
+ * Reports name a cash customer by the person (owner, 2026-12-31): the client is the name typed on the
+ * order, the store reads "Cash Customer" and the location is their mobile number. Changes the rows in
+ * place, straight after they are read; filters by client have been applied by then. `places` gives the
+ * stores of a row. Without `phone`, for people who may not see it, the location stays the area.
+ */
+export async function nameCashCustomers<T>(
+  rows: T[],
+  orderOf: (row: T) => { id: number; client_name: string } | null | undefined,
+  places: (row: T) => ({ store_name: string; location?: string } | null | undefined)[] = () => [],
+  phone = true,
+): Promise<Map<number, CashContact>> {
+  const orders = new Map<number, { id: number; client_name: string }>();
+  for (const row of rows) {
+    const o = orderOf(row);
+    if (o) orders.set(o.id, { id: o.id, client_name: o.client_name });
+  }
+  const contacts = orders.size ? await cashContactsFor([...orders.values()]) : new Map<number, CashContact>();
+  if (!contacts.size) return contacts;
+  for (const row of rows) {
+    const o = orderOf(row);
+    const who = o && contacts.get(o.id);
+    if (!who) continue;
+    if (who.name) o.client_name = who.name;
+    for (const s of places(row)) {
+      if (!s) continue;
+      s.store_name = SHARED_CASH_NAME;
+      if (phone && s.location !== undefined) s.location = who.phone ?? "";
+    }
+  }
+  return contacts;
+}
 
 /** "Cash Customer (Ravi)" where the order says who, else the client's name. */
 export const cashLabel = (clientName: string, person: { name: string | null } | null | undefined) =>

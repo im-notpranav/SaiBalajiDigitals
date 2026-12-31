@@ -102,7 +102,7 @@ const uniqueStoresConfig = { message: "The same store at the same location appea
 
 /** Who the order is for when its client is the shared "Cash Customer" (owner, 2026-12-29). */
 export const cashCustomerSchema = z.object({
-  name: z.string().trim().min(2, "Enter the customer's name.").max(100),
+  name: z.string().trim().min(2, "Enter the customer / client name.").max(100),
   phone: z.string().transform((v, ctx) => {
     const phone = tenDigitMobile(v);
     if (phone) return phone;
@@ -952,6 +952,14 @@ export const bankSchema = z.object({
   bank_name: z.string().trim().min(2, "Enter the bank name").max(120),
   ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "An IFSC code looks like ABCD0123456"),
   short_name: z.string().trim().min(2, "Enter a short name").max(30, "Keep the short name under 30 letters"),
+});
+
+/** An employee's own bank account (owner, 2026-12-31). Every detail is optional on its own; a blank one is saved as "". */
+export const employeeBankSchema = z.object({
+  account_name: z.string().trim().max(120).regex(/^(.{2,})?$/, "Enter the account holder's full name").default(""),
+  account_number: z.string().trim().regex(/^(\d{6,18})?$/, "An account number is 6 to 18 digits").default(""),
+  bank_name: z.string().trim().max(120).regex(/^(.{2,})?$/, "Enter the bank's full name").default(""),
+  ifsc: z.string().trim().toUpperCase().regex(/^([A-Z]{4}0[A-Z0-9]{6})?$/, "An IFSC code looks like ABCD0123456").default(""),
 });
 
 /** Sending a rejected request again: the requester may correct the details (not the route or who is paid). */

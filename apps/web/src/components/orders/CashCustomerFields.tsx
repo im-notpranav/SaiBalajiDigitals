@@ -15,7 +15,7 @@ export function CashCustomerFields({ value, onChange, idPrefix, keepAsked }: { v
       <legend className="px-1 text-xs font-semibold text-orange-700 dark:text-orange-300">Cash customer&rsquo;s details</legend>
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
-          <Label htmlFor={`${idPrefix}-name`} className={fieldLabel}>Customer name *</Label>
+          <Label htmlFor={`${idPrefix}-name`} className={fieldLabel}>Customer / Client name *</Label>
           <Input id={`${idPrefix}-name`} value={value.name} onChange={(e) => set("name", e.target.value)} maxLength={100} autoComplete="off" className="mt-1 h-9" />
         </div>
         <div>

@@ -58,6 +58,13 @@ export function parseRange(query: { from?: unknown; to?: unknown }, now: Date = 
   if ((dateTo.getTime() - dateFrom.getTime()) / DAY_MS + 1 > MAX_RANGE_DAYS) {
     throw new RangeError400("Pick a range of three years or less.");
   }
+  return rangeOf(from, to);
+}
+
+/** The range between two days already known to be good, however long. */
+export function rangeOf(from: string, to: string): ReportRange {
+  const dateFrom = new Date(`${from}T00:00:00Z`);
+  const dateTo = new Date(`${to}T00:00:00Z`);
   return {
     from,
     to,

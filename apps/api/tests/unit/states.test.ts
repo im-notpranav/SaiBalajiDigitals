@@ -6,10 +6,11 @@ import { STATES, stateOf, stateOfGstin } from "../../src/utils/states";
 const read = (p: string) => readFileSync(path.resolve(__dirname, "../../../..", p), "utf8").replace(/\r/g, "");
 
 describe("states", () => {
-  it("lists every state and union territory once, A to Z", () => {
+  it("lists every state and union territory once, the three SBD works in first, the others A to Z", () => {
     expect(STATES).toHaveLength(36);
     expect(new Set(STATES).size).toBe(36);
-    expect(STATES[0]).toBe("Andaman and Nicobar Islands");
+    expect(STATES.slice(0, 4)).toEqual(["Telangana", "Andhra Pradesh", "Karnataka", "Andaman and Nicobar Islands"]);
+    expect(STATES.slice(3)).toEqual([...STATES.slice(3)].sort((a, b) => a.localeCompare(b, "en")));
   });
 
   it("reads the state from a GSTIN", () => {

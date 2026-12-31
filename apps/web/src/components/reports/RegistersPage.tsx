@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Banknote, CalendarCheck2, ClipboardCheck, ClipboardList, Coins, Download, FileCheck2, Gift, LayoutGrid, Loader2, Lock, Printer, ReceiptText, Target, TrendingUp, WalletCards, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { downloadRegister, fetchRegister, type RegisterName, type RegisterQuery } from "@/api/registers";
+import { downloadRegister, emailRegister, fetchRegister, type RegisterName, type RegisterQuery } from "@/api/registers";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,6 +105,7 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
             <Button variant="outline" className="rounded-xl" onClick={() => onSearch({ tab: "orders" })}>
               <LayoutGrid className="mr-2 h-4 w-4" /> More reports
             </Button>
+            {tab !== "costs" && tab !== "profit" && <EmailExportDialog key={tab} report={info.label} send={(mail) => emailRegister(name, query, mail)} />}
             {tab !== "costs" && (
               <Button className="rounded-xl" onClick={download} disabled={saving || isLoading}>
                 {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />} Download Excel

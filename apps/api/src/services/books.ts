@@ -1,4 +1,5 @@
 import { printingLines } from "../controllers/reports-extra";
+import { isSharedCash, nameCashCustomers, SHARED_CASH_NAME } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
 import { expenseLabel } from "../utils/expense-labels";
 import { REDO_LABEL } from "../utils/order-redo";
@@ -162,7 +163,7 @@ function freeKind(o: RegisterOrder, i: RegisterOrder["items"][number]): string |
 }
 
 /** Every order's lines. With `pending`, only what is not on a bill yet, adding up to what is left to bill. */
-function linesOf(orders: RegisterOrder[], cash: Set<string>, pending = false): Row[] {
+function linesOf(orders: RegisterOrder[], pending = false): Row[] {
   const today = todayIst();
   const out: Row[] = [];
   for (const o of orders) {
@@ -172,7 +173,7 @@ function linesOf(orders: RegisterOrder[], cash: Set<string>, pending = false): R
     const date = istDay(o.date);
     const asof = closed ?? today;
     const base: Row = { order_id: o.id, closed, date, client: o.client_name, order_no: o.order_no, csm: o.creator_name, asof, age: daysFrom(date, asof) };
-    const whole = o.merged_into_no ? `Merged Into ${o.merged_into_no}` : cash.has(o.client_name.toLowerCase()) ? "Cash Customer" : null;
+    const whole = o.merged_into_no ? `Merged Into ${o.merged_into_no}` : o.stores.length > 0 && o.stores.every((s) => isSharedCash(s.store_name)) ? SHARED_CASH_NAME : null;
     const mine: Row[] = [];
     const shown = new Set<number>();
     for (const s of o.stores) {
@@ -243,13 +244,10 @@ function simpleOf(lines: Row[], more?: (order_id: number) => Row): Row[] {
   return [...by.values()].map((r, n) => ({ sno: n + 1, ...r }));
 }
 const oldestFirst = (orders: RegisterOrder[]) => [...orders].sort((a, b) => a.date.getTime() - b.date.getTime() || a.id - b.id);
-async function cashClients() {
-  return new Set((await prisma.client.findMany({ where: { is_cash: true }, select: { name: true } })).map((c) => c.name.toLowerCase()));
-}
 const orderCount = (rows: Row[]): Figure => ({ label: "Orders", value: rows.length, kind: "num" });
 
-function lineBook(title: string, orders: RegisterOrder[], cash: Set<string>, bands: number[], empty: string, over: { cols?: Record<string, string>; pending?: boolean; extra?: Col[]; more?: (id: number) => Row; order?: (o: RegisterOrder[]) => RegisterOrder[] } = {}): Book {
-  const rows = linesOf((over.order ?? oldestFirst)(orders), cash, over.pending);
+function lineBook(title: string, orders: RegisterOrder[], bands: number[], empty: string, over: { cols?: Record<string, string>; pending?: boolean; extra?: Col[]; more?: (id: number) => Row; order?: (o: RegisterOrder[]) => RegisterOrder[] } = {}): Book {
+  const rows = linesOf((over.order ?? oldestFirst)(orders), over.pending);
   const extra = over.extra ?? [];
   const detailed: View = { cols: [...heads(LINE_COLS, over.cols ?? {}), ...extra], rows: over.more ? rows.map((r) => ({ ...r, ...over.more!(Number(r.order_id)) })) : rows, stack: LINE_STACK.map((s) => (s.keys[0] === "billing" ? { ...s, keys: ["billing", ...extra.map((c) => c.key), ...s.keys.slice(1)] } : s)), bands, empty };
   const simpleCols = [...SIMPLE_COLS, ...extra];
@@ -260,7 +258,7 @@ function lineBook(title: string, orders: RegisterOrder[], cash: Set<string>, ban
 // ---------------------------------------------------------------------------------------
 
 async function ordersBook(made: Register): Promise<Book> {
-  const b = lineBook("Order Register", made.orders!, await cashClients(), REGISTER_BANDS, "No order was made in these dates.", { cols: { asof: "Today / Closed On" } });
+  const b = lineBook("Order Register", made.orders!, REGISTER_BANDS, "No order was made in these dates.", { cols: { asof: "Today / Closed On" } });
   const open = b.simple.rows.filter((r) => !r.closed);
   b.figures = [
     orderCount(b.simple.rows),
@@ -274,7 +272,7 @@ async function ordersBook(made: Register): Promise<Book> {
 async function pendingBook(made: Register): Promise<Book> {
   const rows = made.data.rows as { order_id: number }[];
   const wanted = new Set(rows.map((r) => r.order_id));
-  const b = lineBook("Pending Orders", made.orders!.filter((o) => wanted.has(o.id)), await cashClients(), PENDING_BANDS, "Every order is billed.", {
+  const b = lineBook("Pending Orders", made.orders!.filter((o) => wanted.has(o.id)), PENDING_BANDS, "Every order is billed.", {
     pending: true, cols: { client: "Company Name", store: "Store Name / Customer Name", location: "Area Name" },
   });
   const late = b.simple.rows.filter((r) => Number(r.age) > 30);
@@ -293,7 +291,7 @@ async function closedBook(made: Register): Promise<Book> {
     const m = billingFigures(o);
     return [o.id, { closed_as: o.items.length && o.items.every((i) => freeKind(o, i)) && !o.merged_into_id ? "Free Of Cost Work" : titleCase(closeKind(o)), received: m.received } as Row];
   }));
-  const b = lineBook("Closed Orders", orders, await cashClients(), REGISTER_BANDS, "No order closed in these dates.", {
+  const b = lineBook("Closed Orders", orders, REGISTER_BANDS, "No order closed in these dates.", {
     cols: { asof: "Closed On", age: "Days To Close" },
     extra: [{ key: "closed_as", head: "Closed As", kind: "text", w: 20 }],
     more: (id) => ({ closed_as: info.get(id)!.closed_as! }),
@@ -371,6 +369,8 @@ async function lossBook(r: ReportRange, f: RegisterFilters, full: boolean): Prom
 interface Owed {
   order_id: number; order_no: string; client: string; client_short: string; csm: string; po_number: string; stores: string; invoice_no: string; invoice_date: string;
   bill_amount: number; tax_amount: number; invoice_amount: number; advance_received: number; to_receive: number; credit_days: number; due_on: string; last_paid: string | null;
+  /** A cash customer's mobile number. */
+  cash_phone: string | null;
 }
 export const bracketOf = (days: number) => (days <= 30 ? "0–30" : days <= 60 ? "31–60" : "Above 60");
 export interface ClientContact {
@@ -418,6 +418,8 @@ async function outstandingBook(made: Register): Promise<Book> {
   const [short, all] = await Promise.all([shortNames(), prisma.client.findMany({ select: { name: true, contact_person: true, contact_number: true, email: true } })]);
   const contact = new Map(all.map((c) => [c.name.trim().toLowerCase(), c]));
   const clients: ClientContact[] = [...new Set(bills.map((b) => b.client))].map((name) => {
+    const cash = bills.find((b) => b.client === name && b.cash_phone !== null);
+    if (cash) return { name, short: name, person: name, phone: cash.cash_phone!, email: "" };
     const c = contact.get(name.trim().toLowerCase());
     return { name, short: short(name), person: c?.contact_person ?? "", phone: c?.contact_number ?? "", email: c?.email ?? "" };
   });
@@ -442,6 +444,7 @@ async function expensesBook(r: ReportRange, f: RegisterFilters, withBanks: boole
     }),
     withBanks ? prisma.bankAccount.findMany({ where: { status: "ACTIVE" }, select: { short_name: true, account_name: true, bank_name: true, balance: true, balance_set_at: true }, orderBy: { short_name: "asc" } }) : null,
   ]);
+  await nameCashCustomers(paid, (p) => p.order, (p) => [...p.order.stores, ...(p.workJob?.stores ?? []).map((s) => s.orderStore)]);
   const rows: Row[] = paid.map((p, n) => {
     const amount = Number(p.paid_amount ?? p.amount);
     const spent = p.expense_amount == null ? null : Number(p.expense_amount);

@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PortalRouteImport } from './routes/_portal'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as PortalBankDetailsRouteImport } from './routes/_portal.bank-details'
 import { Route as PortalChatRouteImport } from './routes/_portal.chat'
 import { Route as PortalDaySheetRouteImport } from './routes/_portal.day-sheet'
 import { Route as PortalHolidaysRouteImport } from './routes/_portal.holidays'
@@ -38,6 +39,7 @@ import { Route as PortalAdminAuditRouteImport } from './routes/_portal.admin.aud
 import { Route as PortalAdminBoardRouteImport } from './routes/_portal.admin.board'
 import { Route as PortalAdminChangeRequestsRouteImport } from './routes/_portal.admin.change-requests'
 import { Route as PortalAdminClientLoginsRouteImport } from './routes/_portal.admin.client-logins'
+import { Route as PortalAdminClientOrdersRouteImport } from './routes/_portal.admin.client-orders'
 import { Route as PortalAdminClientRequestsRouteImport } from './routes/_portal.admin.client-requests'
 import { Route as PortalAdminComplaintsRouteImport } from './routes/_portal.admin.complaints'
 import { Route as PortalAdminCompletedRouteImport } from './routes/_portal.admin.completed'
@@ -197,6 +199,11 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PortalBankDetailsRoute = PortalBankDetailsRouteImport.update({
+  id: '/bank-details',
+  path: '/bank-details',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalChatRoute = PortalChatRouteImport.update({
   id: '/chat',
   path: '/chat',
@@ -332,6 +339,11 @@ const PortalAdminChangeRequestsRoute =
 const PortalAdminClientLoginsRoute = PortalAdminClientLoginsRouteImport.update({
   id: '/admin/client-logins',
   path: '/admin/client-logins',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalAdminClientOrdersRoute = PortalAdminClientOrdersRouteImport.update({
+  id: '/admin/client-orders',
+  path: '/admin/client-orders',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalAdminClientRequestsRoute =
@@ -1106,6 +1118,7 @@ const PortalAdminChangeRequestsSourceIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/bank-details': typeof PortalBankDetailsRoute
   '/chat': typeof PortalChatRoute
   '/day-sheet': typeof PortalDaySheetRoute
   '/holidays': typeof PortalHolidaysRoute
@@ -1132,6 +1145,7 @@ export interface FileRoutesByFullPath {
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
+  '/admin/client-orders': typeof PortalAdminClientOrdersRoute
   '/admin/client-requests': typeof PortalAdminClientRequestsRoute
   '/admin/complaints': typeof PortalAdminComplaintsRoute
   '/admin/completed': typeof PortalAdminCompletedRoute
@@ -1280,6 +1294,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/bank-details': typeof PortalBankDetailsRoute
   '/chat': typeof PortalChatRoute
   '/day-sheet': typeof PortalDaySheetRoute
   '/holidays': typeof PortalHolidaysRoute
@@ -1306,6 +1321,7 @@ export interface FileRoutesByTo {
   '/admin/board': typeof PortalAdminBoardRoute
   '/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/admin/client-logins': typeof PortalAdminClientLoginsRoute
+  '/admin/client-orders': typeof PortalAdminClientOrdersRoute
   '/admin/client-requests': typeof PortalAdminClientRequestsRoute
   '/admin/complaints': typeof PortalAdminComplaintsRoute
   '/admin/completed': typeof PortalAdminCompletedRoute
@@ -1456,6 +1472,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_portal': typeof PortalRouteWithChildren
   '/login': typeof LoginRoute
+  '/_portal/bank-details': typeof PortalBankDetailsRoute
   '/_portal/chat': typeof PortalChatRoute
   '/_portal/day-sheet': typeof PortalDaySheetRoute
   '/_portal/holidays': typeof PortalHolidaysRoute
@@ -1482,6 +1499,7 @@ export interface FileRoutesById {
   '/_portal/admin/board': typeof PortalAdminBoardRoute
   '/_portal/admin/change-requests': typeof PortalAdminChangeRequestsRoute
   '/_portal/admin/client-logins': typeof PortalAdminClientLoginsRoute
+  '/_portal/admin/client-orders': typeof PortalAdminClientOrdersRoute
   '/_portal/admin/client-requests': typeof PortalAdminClientRequestsRoute
   '/_portal/admin/complaints': typeof PortalAdminComplaintsRoute
   '/_portal/admin/completed': typeof PortalAdminCompletedRoute
@@ -1632,6 +1650,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/bank-details'
     | '/chat'
     | '/day-sheet'
     | '/holidays'
@@ -1658,6 +1677,7 @@ export interface FileRouteTypes {
     | '/admin/board'
     | '/admin/change-requests'
     | '/admin/client-logins'
+    | '/admin/client-orders'
     | '/admin/client-requests'
     | '/admin/complaints'
     | '/admin/completed'
@@ -1806,6 +1826,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/bank-details'
     | '/chat'
     | '/day-sheet'
     | '/holidays'
@@ -1832,6 +1853,7 @@ export interface FileRouteTypes {
     | '/admin/board'
     | '/admin/change-requests'
     | '/admin/client-logins'
+    | '/admin/client-orders'
     | '/admin/client-requests'
     | '/admin/complaints'
     | '/admin/completed'
@@ -1981,6 +2003,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_portal'
     | '/login'
+    | '/_portal/bank-details'
     | '/_portal/chat'
     | '/_portal/day-sheet'
     | '/_portal/holidays'
@@ -2007,6 +2030,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/board'
     | '/_portal/admin/change-requests'
     | '/_portal/admin/client-logins'
+    | '/_portal/admin/client-orders'
     | '/_portal/admin/client-requests'
     | '/_portal/admin/complaints'
     | '/_portal/admin/completed'
@@ -2182,6 +2206,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_portal/bank-details': {
+      id: '/_portal/bank-details'
+      path: '/bank-details'
+      fullPath: '/bank-details'
+      preLoaderRoute: typeof PortalBankDetailsRouteImport
+      parentRoute: typeof PortalRoute
     }
     '/_portal/chat': {
       id: '/_portal/chat'
@@ -2363,6 +2394,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/client-logins'
       fullPath: '/admin/client-logins'
       preLoaderRoute: typeof PortalAdminClientLoginsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/admin/client-orders': {
+      id: '/_portal/admin/client-orders'
+      path: '/admin/client-orders'
+      fullPath: '/admin/client-orders'
+      preLoaderRoute: typeof PortalAdminClientOrdersRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/admin/client-requests': {
@@ -3377,6 +3415,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface PortalRouteChildren {
+  PortalBankDetailsRoute: typeof PortalBankDetailsRoute
   PortalChatRoute: typeof PortalChatRoute
   PortalDaySheetRoute: typeof PortalDaySheetRoute
   PortalHolidaysRoute: typeof PortalHolidaysRoute
@@ -3402,6 +3441,7 @@ interface PortalRouteChildren {
   PortalAdminBoardRoute: typeof PortalAdminBoardRoute
   PortalAdminChangeRequestsRoute: typeof PortalAdminChangeRequestsRoute
   PortalAdminClientLoginsRoute: typeof PortalAdminClientLoginsRoute
+  PortalAdminClientOrdersRoute: typeof PortalAdminClientOrdersRoute
   PortalAdminClientRequestsRoute: typeof PortalAdminClientRequestsRoute
   PortalAdminComplaintsRoute: typeof PortalAdminComplaintsRoute
   PortalAdminCompletedRoute: typeof PortalAdminCompletedRoute
@@ -3549,6 +3589,7 @@ interface PortalRouteChildren {
 }
 
 const PortalRouteChildren: PortalRouteChildren = {
+  PortalBankDetailsRoute: PortalBankDetailsRoute,
   PortalChatRoute: PortalChatRoute,
   PortalDaySheetRoute: PortalDaySheetRoute,
   PortalHolidaysRoute: PortalHolidaysRoute,
@@ -3574,6 +3615,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminBoardRoute: PortalAdminBoardRoute,
   PortalAdminChangeRequestsRoute: PortalAdminChangeRequestsRoute,
   PortalAdminClientLoginsRoute: PortalAdminClientLoginsRoute,
+  PortalAdminClientOrdersRoute: PortalAdminClientOrdersRoute,
   PortalAdminClientRequestsRoute: PortalAdminClientRequestsRoute,
   PortalAdminComplaintsRoute: PortalAdminComplaintsRoute,
   PortalAdminCompletedRoute: PortalAdminCompletedRoute,

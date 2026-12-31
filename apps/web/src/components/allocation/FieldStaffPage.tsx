@@ -25,6 +25,7 @@ import {
   usernameOk,
   type PhotoDraft,
 } from "@/components/users/UserBits";
+import { BankDetailsSection, NO_BANK, applyBankDraft, bankProblem, type BankDraft } from "@/components/users/BankDetails";
 import { photoSrc } from "@/api/users";
 import { SavedQr } from "@/components/payments/PayQr";
 import { useAuth } from "@/lib/auth-store";
@@ -73,6 +74,8 @@ export function FieldStaffPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [newPhoto, setNewPhoto] = useState<PhotoDraft>(KEEP_PHOTO);
+  const [newBank, setNewBank] = useState<BankDraft>(NO_BANK);
+  const [editBank, setEditBank] = useState<BankDraft>(NO_BANK);
   const [editing, setEditing] = useState<FieldStaff | null>(null);
   const [editPhoto, setEditPhoto] = useState<PhotoDraft>(KEEP_PHOTO);
   const [pwTarget, setPwTarget] = useState<FieldStaff | null>(null);
@@ -89,11 +92,15 @@ export function FieldStaffPage() {
 
   const openCreate = (open: boolean) => {
     setCreateOpen(open);
-    if (!open) setNewPhoto(KEEP_PHOTO);
+    if (!open) {
+      setNewPhoto(KEEP_PHOTO);
+      setNewBank(NO_BANK);
+    }
   };
   const closeEdit = () => {
     setEditing(null);
     setEditPhoto(KEEP_PHOTO);
+    setEditBank(NO_BANK);
   };
 
   const createMutation = useMutation({
@@ -108,11 +115,12 @@ export function FieldStaffPage() {
       });
       // The person exists first; the picture follows, so a failed upload never loses them.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadFieldStaffPhoto(u.id, p), () => removeFieldStaffPhoto(u.id));
-      return { u, photoError };
+      return { u, photoError, bankError: await applyBankDraft(u.id, newBank, queryClient) };
     },
-    onSuccess: ({ u, photoError }) => {
+    onSuccess: ({ u, photoError, bankError }) => {
+      if (bankError) toast.warning(`${u.name} added, but the bank details didn't save. Add them from Edit.`, { description: bankError });
       if (photoError) toast.warning(`${u.name} added, but the picture didn't save: ${photoError}`);
-      else toast.success(`${u.name} added. Share the username and password with them.`);
+      else if (!bankError) toast.success(`${u.name} added. Share the username and password with them.`);
       openCreate(false);
       setForm(emptyForm);
       refresh();
@@ -129,11 +137,13 @@ export function FieldStaffPage() {
         phone: u.phone ?? "",
         email: u.email ?? "",
       });
-      return applyPhotoDraft(editPhoto, (p) => uploadFieldStaffPhoto(u.id, p), () => removeFieldStaffPhoto(u.id));
+      const photoError = await applyPhotoDraft(editPhoto, (p) => uploadFieldStaffPhoto(u.id, p), () => removeFieldStaffPhoto(u.id));
+      return { photoError, bankError: await applyBankDraft(u.id, editBank, queryClient) };
     },
-    onSuccess: (photoError) => {
+    onSuccess: ({ photoError, bankError }) => {
+      if (bankError) toast.warning("Saved, but the bank details didn't save.", { description: bankError });
       if (photoError) toast.warning(`Saved, but the picture didn't save: ${photoError}`);
-      else toast.success("Saved");
+      else if (!bankError) toast.success("Saved");
       closeEdit();
       refresh();
     },
@@ -198,7 +208,8 @@ export function FieldStaffPage() {
     !!form.phone.trim() &&
     !!form.email.trim() &&
     usernameOk(form.username) &&
-    passwordsReady(form.password, form.confirm);
+    passwordsReady(form.password, form.confirm) &&
+    !bankProblem(newBank);
 
   return (
     <>
@@ -377,6 +388,7 @@ export function FieldStaffPage() {
               onPasswordChange={(v) => setForm({ ...form, password: v })}
               onConfirmChange={(v) => setForm({ ...form, confirm: v })}
             />
+            <BankDetailsSection name={form.name} draft={newBank} onChange={setNewBank} disabled={createMutation.isPending} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => openCreate(false)}>Cancel</Button>
@@ -427,11 +439,12 @@ export function FieldStaffPage() {
                 <Label htmlFor="fe-email">Email</Label>
                 <Input id="fe-email" type="email" value={editing.email ?? ""} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
               </div>
+              <BankDetailsSection key={editing.id} name={editing.name} userId={editing.id} draft={editBank} onChange={setEditBank} disabled={updateMutation.isPending} />
             </div>
           )}
           <DialogFooter>
             <Button variant="outline" onClick={closeEdit}>Cancel</Button>
-            <Button onClick={() => editing && updateMutation.mutate(editing)} disabled={updateMutation.isPending || !editing?.name || !editing || !usernameOk(editing.username) || !editing?.phone?.trim() || !editing?.email?.trim()}>
+            <Button onClick={() => editing && updateMutation.mutate(editing)} disabled={updateMutation.isPending || !editing?.name || !editing || !usernameOk(editing.username) || !editing?.phone?.trim() || !editing?.email?.trim() || !!bankProblem(editBank)}>
               {updateMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save
             </Button>

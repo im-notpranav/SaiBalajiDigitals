@@ -82,6 +82,17 @@ export async function fieldPeople(db: Db, id?: number): Promise<{ id: number; na
   return rows.map((u) => ({ id: u.id, name: u.name, slot_role: [u.role, ...u.extra_roles].find((r) => FIELD.includes(r))! }));
 }
 
+/**
+ * Whose bank details and QR this person keeps (owner, 2026-12-31): the Admin everyone's, Cost
+ * Control everyone's but their own, and a CSM the QR of field staff.
+ */
+export const keepsPayDetailsOf = (actor: { id: number; role: string }): Prisma.UserWhereInput | null => {
+  const employee = { deleted_at: null, role: { not: "CLIENT" as const } };
+  if (actor.role === "ADMIN") return employee;
+  if (actor.role === "COST_CONTROL_MANAGER") return { ...employee, id: { not: actor.id } };
+  return actor.role === "CSM" ? { ...employee, is_active: true, OR: [{ role: { in: FIELD } }, { extra_roles: { hasSome: FIELD } }] } : null;
+};
+
 /** The requester and, when someone else is paid, that person: neither may approve or pay it. */
 export const partiesOf = (r: { requested_by: number; payee_id?: number | null }): number[] =>
   r.payee_id && r.payee_id !== r.requested_by ? [r.requested_by, r.payee_id] : [r.requested_by];

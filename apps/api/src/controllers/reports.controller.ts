@@ -1,11 +1,13 @@
 import { localityOf } from "../utils/base-city";
 import { PRINTABLE } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
+import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
 import { payeeName } from "../utils/payment-payees";
+import { nameCashCustomers } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
 import { withBranchRows } from "../utils/branch-tags";
 import { prisma } from "../utils/prisma";
@@ -157,6 +159,7 @@ async function ordersReport(r: ReportRange, f: Filters): Promise<Built> {
       select: { id: true, status: true, created_at: true, updated_at: true, invoices: { select: INVOICE_FIELDS } },
     }),
   ]);
+  await Promise.all([nameCashCustomers(created, (o) => o), nameCashCustomers(open, (o) => o)]);
   const closed = closedRecent.filter((o) => inRange(closedAt(o), r));
   const totals = new Map(created.map((o) => [o.id, computeTotals(o.items, o.adjustments)]));
   const openTotals = new Map(open.map((o) => [o.id, computeTotals(o.items, o.adjustments).total_amount]));
@@ -398,6 +401,8 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
     // Money received is the payment ledger, on its own dates: advances and part payments too.
     prisma.orderPayment.findMany({ where: { paid_on: { gte: r.start, lt: r.end }, order: base }, select: { amount: true, paid_on: true } }),
   ]);
+
+  await Promise.all([nameCashCustomers(invoices, (i) => i.order), nameCashCustomers(unbilledStores, (s) => s.order, (s) => [s]), nameCashCustomers(pendingOrders, (o) => o)]);
 
   type Inv = (typeof invoices)[number];
   const billedAt = (i: Inv) => i.billing_date ?? i.created_at;
@@ -774,6 +779,8 @@ async function productionReport(r: ReportRange): Promise<Built> {
     }),
   ]);
 
+  await Promise.all([nameCashCustomers(flagged, (i) => i.order), nameCashCustomers(unassigned, (i) => i.order)]);
+
   const months = monthsOf(r);
   const byMonth = new Map(months.map((m) => [m, { month: m, label: monthLabel(m), assigned: 0, completed: 0, sft: 0 }]));
   const people = new Map<number, any>();
@@ -947,6 +954,7 @@ async function allocationReport(r: ReportRange): Promise<Built> {
     }),
   ]);
 
+  await nameCashCustomers(jobs, (j) => j.order);
   const live = jobs.filter((j) => j.status !== "CANCELLED");
   const days = (j: { start_date: Date; end_date: Date }) => overlapDays(j.start_date, j.end_date, r.dateFrom, r.dateTo);
   const today = new Date(`${todayIst()}T00:00:00Z`);
@@ -1193,6 +1201,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
       order: { select: { id: true, order_no: true, client_name: true } },
     },
   });
+  await nameCashCustomers(requests, (p) => p.order);
   type Req = (typeof requests)[number];
   const created = requests.filter((p) => inRange(p.created_at, r));
   const paid = requests.filter((p) => p.paid_at && inRange(p.paid_at, r));
@@ -1780,37 +1789,65 @@ const sheetName = (s: string) => s.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
 /** Head office's files say which branch each order is of. */
 const inBranchRows = (req: Request, rows: Record<string, unknown>[]) => (req.user!.branch_id === null ? withBranchRows(rows) : rows);
 
+/** What each tab is called in an email. */
+const TAB_TITLES: Record<string, string> = {
+  orders: "Orders", money: "Money", csm: "CSMs", production: "Production", allocation: "Field Work", payments: "Payment Requests", masters: "Master Library", system: "System",
+  printing: "Printing", loss: "Loss", wastage: "Printing Wastage", turnover: "Turnover", delay: "Delay", pending: "Pending Orders", outstanding: "Outstanding",
+};
+
+/** The tab as an Excel file. Null when the answer, a refusal, has been sent already. */
+async function reportFile(req: Request, res: Response): Promise<{ data: Buffer; filename: string; period: string } | null> {
+  const built = await run(req, res);
+  if (!built) return null;
+  const wb = xlsx.utils.book_new();
+  const short = await shortNames();
+  // The Master Library's own list keeps full names; every other sheet reads as the screen does.
+  const named = (row: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(row).map(([k, v]) => [k, typeof v === "string" && (k === "Client" || k === "client_name" || (k === "Value" && row.Figure === "Client")) ? short(v) : v]),
+    );
+  for (const s of built.sheets) {
+    const plain = serializeDecimals(s.rows) as Record<string, unknown>[];
+    const rows = req.params.tab === "masters" ? plain : await inBranchRows(req, plain.map(named));
+    const sheet = rows.length ? xlsx.utils.json_to_sheet(rows) : xlsx.utils.aoa_to_sheet([["Nothing in this range."]]);
+    if (rows.length) {
+      sheet["!cols"] = Object.keys(rows[0]!).map((k) => ({
+        wch: Math.min(40, Math.max(k.length, ...rows.slice(0, 200).map((row) => String(row[k] ?? "").length)) + 2),
+      }));
+    }
+    xlsx.utils.book_append_sheet(wb, sheet, sheetName(s.name));
+  }
+  const now = AS_OF_NOW.has(String(req.params.tab));
+  return {
+    data: writeBook(wb),
+    filename: `${now ? `${req.params.tab === "pending" ? "pending_orders" : "outstanding"}_${todayIst()}` : `report_${req.params.tab}_${built.range.from}_to_${built.range.to}`}.xlsx`,
+    period: now ? todayIst() : `${built.range.from} to ${built.range.to}`,
+  };
+}
+
 export const exportReport = async (req: Request, res: Response) => {
   try {
-    const built = await run(req, res);
-    if (!built) return;
-    const wb = xlsx.utils.book_new();
-    const short = await shortNames();
-    // The Master Library's own list keeps full names; every other sheet reads as the screen does.
-    const named = (row: Record<string, unknown>) =>
-      Object.fromEntries(
-        Object.entries(row).map(([k, v]) => [k, typeof v === "string" && (k === "Client" || k === "client_name" || (k === "Value" && row.Figure === "Client")) ? short(v) : v]),
-      );
-    for (const s of built.sheets) {
-      const plain = serializeDecimals(s.rows) as Record<string, unknown>[];
-      const rows = req.params.tab === "masters" ? plain : await inBranchRows(req, plain.map(named));
-      const sheet = rows.length ? xlsx.utils.json_to_sheet(rows) : xlsx.utils.aoa_to_sheet([["Nothing in this range."]]);
-      if (rows.length) {
-        sheet["!cols"] = Object.keys(rows[0]!).map((k) => ({
-          wch: Math.min(40, Math.max(k.length, ...rows.slice(0, 200).map((row) => String(row[k] ?? "").length)) + 2),
-        }));
-      }
-      xlsx.utils.book_append_sheet(wb, sheet, sheetName(s.name));
-    }
-    const buffer = writeBook(wb);
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename=${AS_OF_NOW.has(String(req.params.tab)) ? `${req.params.tab === "pending" ? "pending_orders" : "outstanding"}_${todayIst()}` : `report_${req.params.tab}_${built.range.from}_to_${built.range.to}`}.xlsx`,
-    );
+    const file = await reportFile(req, res);
+    if (!file) return;
+    res.setHeader("Content-Disposition", `attachment; filename=${file.filename}`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    return res.send(buffer);
+    return res.send(file.data);
   } catch (err) {
     console.error("Report export error:", err);
     return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** POST /api/reports/:tab/email: the same file, by email. */
+export const emailReportTab = async (req: Request, res: Response) => {
+  try {
+    const to = reportRecipient(req, res);
+    if (!to) return;
+    const file = await reportFile(req, res);
+    if (!file) return;
+    await emailReport(req, to, file, TAB_TITLES[String(req.params.tab)] ?? "BMS", file.period);
+    return res.json({ message: `Report emailed to ${to}.` });
+  } catch (err) {
+    return emailFailed(res, err);
   }
 };

@@ -8,7 +8,7 @@ import { payeeName } from "../utils/payment-payees";
 import { currentBranch } from "../utils/branch-scope";
 import { prisma } from "../utils/prisma";
 import { istDay, monthLabel, monthsOf, pct, round2, type ReportRange } from "../utils/report-range";
-import { add, baseRow, closedOrders, day, FREE_LABEL, inr, NORMAL, noteOf, orderWhere, REGISTER_INCLUDE, summary, table, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
+import { add, baseRow, closedOrders, day, FREE_LABEL, inr, NORMAL, named, noteOf, orderWhere, REGISTER_INCLUDE, summary, table, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
 import type { Cell } from "./styled-xlsx";
 
 /**
@@ -199,7 +199,7 @@ async function companyCosts(r: ReportRange) {
 export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise<Register> {
   const [closed, open, rates, short, costs] = await Promise.all([
     closedOrders(r, f).then((xs) => xs.filter((x) => !x.o.merged_into_id)),
-    prisma.order.findMany({ where: { ...orderWhere(f), status: { in: OPEN_STATUSES }, merged_into_id: null }, include: REGISTER_INCLUDE, orderBy: [{ date: "desc" }, { id: "desc" }] }),
+    prisma.order.findMany({ where: { ...orderWhere(f), status: { in: OPEN_STATUSES }, merged_into_id: null }, include: REGISTER_INCLUDE, orderBy: [{ date: "desc" }, { id: "desc" }] }).then(named),
     costRates(),
     shortNames(),
     companyCosts(r),

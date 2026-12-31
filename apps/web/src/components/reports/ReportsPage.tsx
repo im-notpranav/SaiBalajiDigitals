@@ -4,11 +4,13 @@ import { useFy } from "@/lib/fy";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { exportReport, fetchReport, type ReportQuery, type ReportTab } from "@/api/reports";
+import { emailReport, exportReport, fetchReport, type ReportQuery, type ReportTab } from "@/api/reports";
 import type { RowLinkTarget } from "@/hooks/useRowLink";
+import { useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import {
   AllocationTab,
@@ -170,6 +172,9 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === tab ? prev : undefined),
   });
 
+  // Printing's own people download their report; sending one out is for the office.
+  const role = useAuth().user?.role;
+  const mayEmail = role !== undefined && role !== "PRODUCTION" && role !== "PRODUCTION_MANAGER";
   const [exporting, setExporting] = useState(false);
   const download = async () => {
     setExporting(true);
@@ -193,6 +198,7 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
         actions={
           <>
           {actions}
+          {mayEmail && <EmailExportDialog key={tab} report={info.label} send={(mail) => emailReport(tab, query, mail)} />}
           <Button variant="outline" className="rounded-xl shadow-soft" onClick={download} disabled={exporting || isLoading}>
             {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
             Excel

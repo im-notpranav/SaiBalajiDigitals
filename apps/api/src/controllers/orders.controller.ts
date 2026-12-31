@@ -9,13 +9,12 @@ import { computeTotals, RATE_HOLD_MESSAGE, ratesWaiting } from "../utils/order-t
 import { canAddLines, isCsmEditable, isHeaderEditable, isBillingStarted, isClosed, OPEN_STATUSES, CLOSED_STATUSES } from "../utils/order-status";
 import { Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
-import { EXPORT_EMAIL_ALLOWED_DOMAINS } from "../utils/config";
 import { prisma } from "../utils/prisma";
 import { fyOrderWhere } from "../utils/fy";
 import { holdsRole, withRole } from "../utils/roles";
 import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
-import { EmailError } from "../services/mailer";
+import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
@@ -52,7 +51,6 @@ import {
   sendItemFlagEmail,
   sendBillingEditEmail,
   sendInvoiceReminderEmail,
-  sendExcelEmail,
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -63,6 +61,7 @@ import { lineMoney, perPieceNames, sizeProblem, sizeText } from "../utils/line-m
 import { lowRateCheck, lowRateReasonBody } from "../utils/low-rate";
 import { tellLowRates } from "../services/low-rate";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
+import { tellAdminsNewCashCustomer } from "../services/new-client-alerts";
 import { reopenOrder } from "../utils/order-reopen";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, orderCsm, useBorrowedAccess } from "../utils/client-owner";
@@ -670,6 +669,7 @@ export const startOrder = async (req: Request, res: Response) => {
 
     await notifyUser(csm.id, `Order ${order.order_no} allotted to you`, `Client: ${client_name}. Add its line items.`, "info", order.id).catch(() => {});
     await tellClientOfOrder(order.id);
+    if (person) await tellAdminsNewCashCustomer(order.id, user.name);
     if (wasArchived) await tellAdminsReactivated(client_name, order.order_no, user.name);
     return res.status(201).json(serializeDecimals(order));
   } catch (err: any) {
@@ -874,6 +874,7 @@ export const createOrder = async (req: Request, res: Response) => {
     if (blockException) await spendHoldPass(blockException, order.id);
     await tellClientOfOrder(order.id);
     if (leadConverted) await tellLeadConverted(leadId!, order.order_no, user.id);
+    if (person) await tellAdminsNewCashCustomer(order.id, user.name);
     if (wasArchived) await tellAdminsReactivated(clientName, order.order_no, user.name);
     if (borrowing?.owner_id) {
       await notifyUser(
@@ -1446,6 +1447,7 @@ export const updateOrderDetails = async (req: Request, res: Response) => {
     });
 
     if (movedTo) await tellClientOfOrder(id);
+    if (shared && cash_customer && order.cashCustomer?.phone !== cash_customer.phone) await tellAdminsNewCashCustomer(id, user.name);
     if (movedTo && wasArchived) await tellAdminsReactivated(movedTo, order.order_no, user.name);
     if (changes.length > 0 && user.role === "CSM") {
       await sendOrderEditEmail(order.order_no, user.name, changes as FieldChange[]);
@@ -3904,58 +3906,19 @@ export const decideOrderAdjustment = async (req: Request, res: Response) => {
  */
 export const emailExport = async (req: Request, res: Response) => {
   try {
-    const { to, subject, message } = req.body as {
-      to: string; subject?: string; message?: string;
-    };
     const user = req.user!;
-
-    const recipient = String(to ?? "").trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
-      return res.status(400).json({ message: "A valid recipient email is required." });
-    }
-    // When an allowlist is configured, exports may only be mailed to those domains, so order
-    // data can't be sent to an arbitrary external address (F8). Empty list = no restriction.
-    if (EXPORT_EMAIL_ALLOWED_DOMAINS.length) {
-      const domain = recipient.slice(recipient.lastIndexOf("@") + 1);
-      if (!EXPORT_EMAIL_ALLOWED_DOMAINS.includes(domain)) {
-        return res.status(403).json({ message: "Exports can only be emailed to approved company domains." });
-      }
-    }
-
-    const where = await filteredOrders(req,req.body);
+    const to = reportRecipient(req, res);
+    if (!to) return;
+    const where = await filteredOrders(req, req.body);
     const { buffer, orderCount, itemCount } = await buildOrdersExport(where, hidesMoney(user.role), req.fy?.start_year, req.body, await tagsBranch(user));
-
-    const filename = `orders_${new Date().toISOString().split("T")[0]}.xlsx`;
-    const emailSubject = subject || `Orders Export — ${new Date().toLocaleDateString("en-IN")}`;
-    const emailMessage = message || `Please find the attached orders export with ${orderCount} order(s) and ${itemCount} line item(s).`;
-
-    // Trace who sent order data where, so an export to an outside address is never invisible (F8).
-    console.info(`[export-email] user=${user.id}(${user.role}) to=${recipient} orders=${orderCount} items=${itemCount}`);
-
-    await sendExcelEmail(recipient, emailSubject, emailMessage, buffer, filename, user.name);
-
-    // Save recipient for autocomplete (upsert to update last-used timestamp). The email has gone
-    // by now, so a failure here must not read as "not sent" and have it sent twice.
-    await prisma.emailRecipient
-      .upsert({
-        where: { email_used_by: { email: recipient, used_by: user.id } },
-        create: { email: recipient, used_by: user.id },
-        update: { used_at: new Date() },
-      })
-      .catch((err) => console.error("Email export: recipient not remembered:", err));
-
+    await emailReport(req, to, { data: buffer, filename: `orders_${new Date().toISOString().split("T")[0]}.xlsx` }, "Orders", `with ${orderCount} order${orderCount === 1 ? "" : "s"} and ${itemCount} line item${itemCount === 1 ? "" : "s"}`);
     return res.status(200).json({
-      message: `Export emailed to ${recipient} successfully.`,
+      message: `Export emailed to ${to} successfully.`,
       orders_count: orderCount,
       items_count: itemCount,
     });
   } catch (err) {
-    if (err instanceof EmailError) {
-      console.error(`Email export not sent: ${err.message} [${err.detail}]`);
-      return res.status(503).json({ message: err.message });
-    }
-    console.error("Email export error:", err);
-    return res.status(500).json({ message: "Failed to send email. Please try again." });
+    return emailFailed(res, err);
   }
 };
 

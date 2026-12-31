@@ -453,7 +453,7 @@ export async function emailExport(payload: EmailExportPayload) {
 
 export async function getRecentRecipients(q?: string) {
   const qs = q ? `?q=${encodeURIComponent(q)}` : "";
-  return apiFetch<string[]>(`/orders/export/recipients${qs}`);
+  return apiFetch<string[]>(`/reports/email-recipients${qs}`);
 }
 
 /** The order's shared notes thread, oldest first. */

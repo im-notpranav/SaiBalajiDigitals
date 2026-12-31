@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { outstandingReport, lineWaits, PENDING_STAGES } from "../controllers/reports-open";
+import { nameCashCustomers } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
 import { billingFigures, EPSILON, installedLeftToBill } from "../utils/order-billing";
 import { closedAt, currentStage } from "../utils/order-stage";
@@ -25,6 +26,10 @@ import type { Cell, Fill, Sheet } from "./styled-xlsx";
 export interface RegisterFilters {
   csm?: number;
   client?: string;
+  /** The orders of one cash customer, by their mobile number. */
+  phone?: string;
+  /** What the file calls the client. */
+  label?: string;
 }
 export interface Register {
   data: Record<string, unknown>;
@@ -43,8 +48,13 @@ export const REGISTER_INCLUDE = {
   branch: { select: { name: true } },
 } satisfies Prisma.OrderInclude;
 export type RegisterOrder = Prisma.OrderGetPayload<{ include: typeof REGISTER_INCLUDE }>;
+/** Orders of the registers as read, with their cash customers named. */
+export async function named(orders: RegisterOrder[]): Promise<RegisterOrder[]> {
+  await nameCashCustomers(orders, (o) => o, (o) => o.stores);
+  return orders;
+}
 
-export const orderWhere = (f: RegisterFilters) => ({ ...(f.csm ? { created_by: f.csm } : {}), ...(f.client ? { client_name: f.client } : {}) });
+export const orderWhere = (f: RegisterFilters) => ({ ...(f.csm ? { created_by: f.csm } : {}), ...(f.client ? { client_name: { equals: f.client, mode: "insensitive" as const } } : {}), ...(f.phone ? { cashCustomer: { is: { phone: f.phone } } } : {}) });
 export const add = <T>(xs: T[], of: (x: T) => number) => round2(xs.reduce((s, x) => s + of(x), 0));
 
 /** Why a line, or a whole order, is not billed. */
@@ -109,7 +119,7 @@ export function baseRow(o: RegisterOrder, short: (n: string) => string) {
     client_short: short(o.client_name),
     csm: o.creator_name,
     po_number: o.po_number ?? "",
-    stores: o.stores.map((s) => (s.location && s.location !== s.store_name ? `${s.store_name} (${s.location})` : s.store_name)).join(", "),
+    stores: [...new Set(o.stores.map((s) => (s.location && s.location !== s.store_name ? `${s.store_name} (${s.location})` : s.store_name)))].join(", "),
     store_count: o.stores.length,
     media: [...new Set(o.items.map((i) => i.media))].join(", "),
     lines: countedLines(o.items).length,
@@ -134,7 +144,7 @@ export async function noteOf(f: RegisterFilters, r?: ReportRange): Promise<strin
   const csm = f.csm ? await prisma.user.findUnique({ where: { id: f.csm }, select: { name: true } }) : null;
   const at = currentBranch();
   const branch = at !== null && (await manyBranches()) ? await prisma.branch.findUnique({ where: { id: at }, select: { name: true } }) : null;
-  return [r ? `${slash(r.from)} to ${slash(r.to)}` : `As on ${slash(istDay(new Date()))}`, branch && `Branch: ${branch.name}`, csm && `CSM: ${csm.name}`, f.client && `Client: ${f.client}`].filter(Boolean).join("    ");
+  return [r ? `${slash(r.from)} to ${slash(r.to)}` : `As on ${slash(istDay(new Date()))}`, branch && `Branch: ${branch.name}`, csm && `CSM: ${csm.name}`, (f.label ?? f.client) && `Client: ${f.label ?? f.client}`].filter(Boolean).join("    ");
 }
 export const summary = (title: string, note: string, rows: [string, Cell][]): Sheet => ({ name: "Summary", title, note, head: ["Figure", "Value"], widths: [44, 24], left: [0], rows, empty: "", report: true });
 /** A detail sheet. The total row adds up the columns named in `sum`. */
@@ -168,7 +178,7 @@ const idCells = (r: Base): Cell[] => [r.order_no, day(r.order_date), r.client, r
 /** Every order made in the dates, open or closed, billed or free. */
 export async function orderRegister(r: ReportRange, f: RegisterFilters, forExcel: boolean): Promise<Register> {
   const [orders, short] = await Promise.all([
-    prisma.order.findMany({ where: { ...orderWhere(f), date: { gte: r.start, lt: r.end } }, include: REGISTER_INCLUDE, orderBy: [{ date: "desc" }, { id: "desc" }] }),
+    prisma.order.findMany({ where: { ...orderWhere(f), date: { gte: r.start, lt: r.end } }, include: REGISTER_INCLUDE, orderBy: [{ date: "desc" }, { id: "desc" }] }).then(named),
     shortNames(),
   ]);
   const rows = orders.map((o) => {
@@ -236,6 +246,7 @@ export async function orderRegister(r: ReportRange, f: RegisterFilters, forExcel
 export async function orderLines(id: number) {
   const o = await prisma.order.findUnique({ where: { id }, include: REGISTER_INCLUDE });
   if (!o || o.is_general) return null;
+  await named([o]);
   return {
     lines: o.items.map((i) => {
       const s = o.stores.find((x) => x.id === i.order_store_id)!;
@@ -257,7 +268,7 @@ const WAIT_EDGES = [7, 15, 30, 60];
 export async function unbilledWork(f: RegisterFilters): Promise<Register> {
   const now = new Date();
   const [orders, short] = await Promise.all([
-    prisma.order.findMany({ where: { ...orderWhere(f), status: { in: OPEN_STATUSES }, merged_into_id: null }, include: REGISTER_INCLUDE, orderBy: [{ date: "asc" }, { id: "asc" }] }),
+    prisma.order.findMany({ where: { ...orderWhere(f), status: { in: OPEN_STATUSES }, merged_into_id: null }, include: REGISTER_INCLUDE, orderBy: [{ date: "asc" }, { id: "asc" }] }).then(named),
     shortNames(),
   ]);
   const flow = new Map(PENDING_STAGES.map((s) => [s, { orders: 0, amount: 0 }]));
@@ -369,7 +380,7 @@ export async function receivables(f: RegisterFilters): Promise<Register> {
 /** Closed orders in the dates, by the day they closed. */
 export async function closedOrders(r: ReportRange, f: RegisterFilters) {
   // An order is never closed after its last change, which is a column the database can search.
-  const orders = await prisma.order.findMany({ where: { ...orderWhere(f), status: { in: CLOSED_STATUSES }, updated_at: { gte: r.start } }, include: REGISTER_INCLUDE });
+  const orders = await named(await prisma.order.findMany({ where: { ...orderWhere(f), status: { in: CLOSED_STATUSES }, updated_at: { gte: r.start } }, include: REGISTER_INCLUDE }));
   return orders
     .map((o) => ({ o, on: closedOn(o) }))
     .filter(({ on }) => on >= r.start && on < r.end)

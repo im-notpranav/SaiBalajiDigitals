@@ -267,6 +267,8 @@ model User {
   paymentsFor          PaymentRequest[]      @relation("PaymentPayee")
   pay_qrs              PayQr[]               @relation("PayQrOwner")
   pay_qrs_added        PayQr[]               @relation("PayQrCreator")
+  bank                 EmployeeBank?         @relation("EmployeeBankOwner")
+  banks_updated        EmployeeBank[]        @relation("EmployeeBankUpdater")
   machineParts         OrderItemMachine[]    @relation("PartStarter")
   paymentsPaid         PaymentRequest[]      @relation("PaymentPayer")
   paymentsClosed       PaymentRequest[]      @relation("PaymentCloser")
@@ -2311,9 +2313,22 @@ model PaymentRequest {
 
 /// A UPI QR money is sent to (2026-12-30). Rows are never changed: a person's newest is in use, and
 /// the older ones stay for the requests paid on them.
+/// An employee's own bank account (owner, 2026-12-31). Optional; kept by the Admin and Cost Control.
+model EmployeeBank {
+  user_id        Int      @id
+  user           User     @relation("EmployeeBankOwner", fields: [user_id], references: [id], onDelete: Cascade)
+  account_name   String
+  account_number String
+  bank_name      String
+  ifsc           String
+  updated_by     Int?
+  updater        User?    @relation("EmployeeBankUpdater", fields: [updated_by], references: [id], onDelete: SetNull)
+  updated_at     DateTime @updatedAt
+}
+
 model PayQr {
   id          Int              @id @default(autoincrement())
-  /// The paster, helper or driver whose QR it is. Empty for someone a CSM named on one request.
+  /// The employee whose QR it is. Empty for someone a CSM named on one request.
   user_id     Int?
   user        User?            @relation("PayQrOwner", fields: [user_id], references: [id], onDelete: Restrict)
   mime        String
