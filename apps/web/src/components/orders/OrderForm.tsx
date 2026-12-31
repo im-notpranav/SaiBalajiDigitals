@@ -51,7 +51,7 @@ import { FixThis } from "@/components/uploads/FixThis";
 import { useSavedFix, useSheetFix } from "@/components/uploads/useSheetFix";
 import type { FullUploadFix } from "@/api/uploadFixes";
 import { REDO_LABEL, RECCE_REASON, isRecceItem, redoUnbilled } from "@/lib/redo";
-import { EMPTY_TRANSPORT, TRANSPORT_NOTE, TransportFields, transportAmount, transportOf, useFarLocations, type TransportText } from "./Transport";
+import { EMPTY_TRANSPORT, TRANSPORT_NOTE, TRANSPORT_PICKED_NOTE, TransportFields, transportAmount, transportOf, useFarLocations, type TransportText } from "./Transport";
 import { lineSft, sizeForSft } from "@/lib/custom-sft";
 import { parseOrderSheet, type ParsedStore, type SheetParseResult } from "@/lib/order-sheet";
 
@@ -365,7 +365,8 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
 
   /**
    * Transportation (owner, 2026-12-29): one line for the whole order once a store is Out of Base
-   * City. A saved order without it is asked only when a store is added or moved.
+   * City. A saved order without it is asked only when a store is added or moved. Any order may
+   * have it: picking it as a line item asks for the kilometres too (owner, 2026-12-31).
    */
   const savedTrip: any = useMemo(() => (defaultValues?.items ?? []).find((i: any) => i.is_transport), [defaultValues]);
   const [trip, setTrip] = useState<TransportText>(() => (savedTrip ? { km: String(savedTrip.transport_km ?? savedTrip.qty), rate: String(savedTrip.rate) } : EMPTY_TRANSPORT));
@@ -374,7 +375,29 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   const isFar = (s: StoreBlock) => far.has(s.location.trim().toLowerCase());
   const storesMoved = !defaultValues || stores.some((s) => !s.originalId || s.location !== (defaultValues.stores ?? []).find((p) => p.id === s.originalId)?.location);
   const needsTrip = stores.some(isFar) && storesMoved;
-  const showTrip = !!savedTrip || needsTrip;
+  const [tripPicked, setTripPicked] = useState(false);
+  const showTrip = !!savedTrip || needsTrip || tripPicked;
+  /** Picked by the CSM only, so it can be taken off again. */
+  const tripOptional = tripPicked && !savedTrip && !needsTrip;
+  const isTripItem = (media: string) => media.trim().toLowerCase() === (farData?.transport ?? "Transportation").trim().toLowerCase();
+  const tripRef = useRef<HTMLElement>(null);
+  const [tripAsked, setTripAsked] = useState(0);
+  // Bring the kilometres box into view, once the pick-list has closed and given its focus back.
+  useEffect(() => {
+    if (!tripAsked) return;
+    const t = setTimeout(() => {
+      tripRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      tripRef.current?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearTimeout(t);
+  }, [tripAsked]);
+  /** Transportation picked on a line: its own boxes open, and a new line picked for it goes. */
+  const pickTrip = (store: StoreBlock, line: Line) => {
+    if (savedTrip) toast.info("This order already has transportation", { description: "Change its kilometres or rate here." });
+    else setTripPicked(true);
+    if (!line.originalId) removeLine(store.id, line.id);
+    setTripAsked((n) => n + 1);
+  };
   const tripAmount = showTrip ? transportAmount(trip) : 0;
   const tripChanged = !!savedTrip && (numOf(trip.km) !== Number(savedTrip.qty) || numOf(trip.rate) !== Number(savedTrip.rate));
 
@@ -406,10 +429,11 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
     }
     if (savedTrip) kept.add(savedTrip.id);
     if (tripChanged) changedLines++;
+    if (tripOptional) newLines++;
     const removedLines = [...savedItems.keys()].filter((id) => !kept.has(id)).length;
     const clientChanged = !!defaultValues && clientName !== defaultValues.client_name;
     return { newLines, newStores, changedLines, removedLines, storeEdits, clientChanged, needsApproval: changedLines + removedLines + storeEdits + (clientChanged ? 1 : 0) };
-  }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues, savedTrip, tripChanged]);
+  }, [requestMode, stores, savedItems, savedStores, clientName, defaultValues, savedTrip, tripChanged, tripOptional]);
 
   const isAdmin = userRole === "ADMIN";
   // On a saved order only its own CSM or an admin changes who it is for.
@@ -687,10 +711,14 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
       }
     }
 
-    const newTrip = !savedTrip && needsTrip ? transportOf(trip) : null;
+    const pickedTrip = tripOptional ? transportOf(trip) : null;
+    // A saved order takes a picked one as a new line; the server puts it on the right store.
+    const pickedLine = defaultValues ? pickedTrip : null;
+    const newTrip = !savedTrip && needsTrip ? transportOf(trip) : pickedLine ? null : pickedTrip;
     if (needsTrip && !transportOf(trip)) throw new Error("One or more stores are Out of Base City. Enter the transportation kilometres and rate at the end of the form.");
-    if (savedTrip && !transportOf(trip)) throw new Error("Enter the transportation kilometres and rate.");
+    if ((savedTrip || tripOptional) && !transportOf(trip)) throw new Error("Enter the transportation kilometres and rate.");
     const tripStore = savedTrip && (stores.find((s) => s.originalId === savedTrip.order_store_id) ?? stores.find((s) => s.originalId));
+    const pickedStore = pickedLine && (stores.find((s) => s.originalId) ?? stores[0]);
 
     const payload: CreateOrderInput = {
       ...(newTrip && { transport: newTrip }),
@@ -733,6 +761,9 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
               is_transport: true,
               transport_km: numOf(trip.km),
             }]
+          : []),
+        ...(pickedLine && s === pickedStore
+          ? [{ media: farData?.transport ?? "Transportation", width_inches: 0, height_inches: 0, qty: pickedLine.km, rate: pickedLine.rate, remarks: null, remarks_other_text: null, adjustment_amount: null, is_transport: true, transport_km: pickedLine.km }]
           : [])],
       })),
       // New lines the user chose to put on the rate card (their rate differs from it).
@@ -965,9 +996,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
                           id={`media-${line.id}`}
                           value={line.media}
                           onChange={(val) => {
-                            if (farData && val.trim().toLowerCase() === farData.transport.trim().toLowerCase()) {
-                              return void toast.info("Transportation is not a line item", { description: "The form asks for it at the end when a store is Out of Base City." });
-                            }
+                            if (isTripItem(val)) return pickTrip(store, line);
                             // Take the card rate when the box is empty or still holds the old item's card rate.
                             const before = cardFor(line.media);
                             const card = cardFor(val);
@@ -1252,11 +1281,18 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
         ))}
 
         {showTrip && (
-          <section className="surface-panel p-3 sm:p-4" aria-label="Transportation">
-            <h2 className={`mb-3 ${sectionTitle}`}>Transportation</h2>
+          <section ref={tripRef} className="surface-panel p-3 sm:p-4" aria-label="Transportation">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className={sectionTitle}>Transportation</h2>
+              {tripOptional && (
+                <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="Remove transportation" onClick={() => { setTripPicked(false); setTrip(EMPTY_TRANSPORT); }}>
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </Button>
+              )}
+            </div>
             <TransportFields value={trip} onChange={setTrip} disabled={lineItemsLocked || (!!savedTrip && userRole === "CSM" && !requestMode)} />
             <p className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
-              {farData && !stores.some(isFar) ? "No store is Out of Base City now. Save, then remove the transportation on the order page if it is not wanted." : TRANSPORT_NOTE}
+              {tripOptional ? TRANSPORT_PICKED_NOTE : savedTrip && farData && !stores.some(isFar) ? "No store is Out of Base City now. Save, then remove the transportation on the order page if it is not wanted." : TRANSPORT_NOTE}
             </p>
           </section>
         )}
