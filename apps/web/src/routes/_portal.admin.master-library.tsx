@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileDown, Loader2, Upload } from "lucide-react";
+import { ChevronDown, Download, FileDown, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { EmbeddedPage, PageHeader } from "@/components/layout/PageHeader";
 import { LoadingState, errorText } from "@/components/layout/PageStates";
-import { PageTabs } from "@/components/common/PageTabs";
+import { PageIndex, PageSwitch } from "@/components/common/PageIndex";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
 import { downloadMasterExport, downloadMasterTemplate, type MissingRate } from "@/api/masterLibrary";
 import { MasterListTab, entriesQuery } from "@/components/master-library/MasterListTab";
@@ -22,8 +22,8 @@ import { useSavedFix } from "@/components/uploads/useSheetFix";
 import { MachineSetupPage } from "@/components/production/MachineSetupPage";
 import { BanksPanel } from "@/components/payments/Banks";
 import { banksQuery } from "@/api/banks";
-import { CountBubble } from "@/components/master-library/shared";
-import { LIBRARY_SECTIONS, isLibraryTab, sectionOf, type LibraryTab } from "@/components/master-library/tabs";
+import { LIBRARY_INFO, libraryGroups } from "@/components/master-library/library-index";
+import { isLibraryTab, type LibraryTab } from "@/components/master-library/tabs";
 
 // Pages of their own until 2026-12-27: each one's code loads when its tab is opened.
 const UsersPage = lazy(() => import("@/components/users/UsersPage").then((m) => ({ default: m.UsersPage })));
@@ -36,28 +36,10 @@ const FuelCardsPanel = lazy(() => import("@/components/fuel/FuelCards").then((m)
 const RateCardPage = lazy(() => import("@/components/rates/RateCardPage").then((m) => ({ default: m.RateCardPage })));
 const ImportPage = lazy(() => import("@/components/orders/BulkImportPage").then((m) => ({ default: m.ImportPage })));
 
-const TAB_LABELS: Record<LibraryTab, string> = {
-  clients: "Clients",
-  "cash-customers": "Cash Customers",
-  media: "Media",
-  "rate-cards": "Rate cards",
-  locations: "Locations",
-  requests: "Requests",
-  duplicates: "Duplicates",
-  permission: "Permission",
-  users: "Users",
-  "client-logins": "Client logins",
-  "field-staff": "Field staff",
-  "csm-codes": "CSM codes",
-  "csm-targets": "CSM targets",
-  vehicles: "Vehicles",
-  cards: "Credit cards",
-  machines: "Machines",
-  banks: "Banks",
-  holidays: "Holiday List",
-  branches: "Branches",
-  import: "Bulk import",
-};
+/** These say what they are for themselves, under the title. */
+const OWN_ABOUT = new Set<LibraryTab>(["rate-cards", "users", "client-logins", "field-staff", "permission", "csm-targets", "branches", "import"]);
+/** The three lists the Excel template and upload hold. */
+const IN_EXCEL = new Set<LibraryTab>(["clients", "media", "locations"]);
 
 export const Route = createFileRoute("/_portal/admin/master-library")({
   head: () => ({ meta: [{ title: "Master Library — SBD BMS" }] }),
@@ -76,7 +58,8 @@ export const Route = createFileRoute("/_portal/admin/master-library")({
  * The admin's official names: clients (with codes), media and locations, plus the machines
  * they are made on (moved here from the Production menu, 2026-12-25). Order forms pick from
  * these, so spellings stay the same everywhere. Users, logins, vehicles, credit cards and bulk
- * import moved in from the menu on 2026-12-27 (owner). Admin only.
+ * import moved in from the menu on 2026-12-27 (owner). It opens on a list of its parts (owner,
+ * 2026-12-31). Admin only.
  */
 function MasterLibraryPage() {
   const { user } = useAuth();
@@ -93,11 +76,10 @@ function Library() {
   const navigate = Route.useNavigate();
   const search = Route.useSearch();
   // The list of missing rates is on the line items tab, whatever the link says.
-  const asked = search.tab ?? (search.missing ? "media" : "clients");
+  const asked = search.tab ?? (search.missing ? "media" : undefined);
   // Bulk import, and the salaries behind the targets, are the super admin's alone.
-  const tab: LibraryTab = superAdmin ? asked : asked === "import" ? "machines" : asked === "csm-targets" ? "users" : asked;
-  const section = sectionOf(tab);
-  const go = (t: LibraryTab) => navigate({ search: { tab: t === "clients" ? undefined : t }, replace: true });
+  const tab: LibraryTab | undefined = superAdmin ? asked : asked === "import" ? "machines" : asked === "csm-targets" ? "users" : asked;
+  const go = (t: LibraryTab) => navigate({ search: { tab: t } });
   const [importing, setImporting] = useState(false);
   // An import opened from Drafts shows its dialog by itself.
   const savedFix = useSavedFix("MASTERS");
@@ -133,79 +115,67 @@ function Library() {
     mutationFn: (which: "template" | "export") => (which === "template" ? downloadMasterTemplate() : downloadMasterExport()),
     onError: (err) => toast.error(errorText(err, "Could not download the file")),
   });
-  /** What waits on the Admin under each tab. */
-  const waiting: Partial<Record<LibraryTab, { n: number; tone?: "warning" }>> = {
-    locations: { n: review, tone: "warning" },
-    banks: { n: (banks ?? []).filter((b) => b.status === "PENDING").length, tone: "warning" },
-    requests: { n: requests?.pending ?? 0 },
-  };
-  const sectionCounts = Object.fromEntries(
-    LIBRARY_SECTIONS.map((s) => [s.key, s.tabs.reduce((n, t) => n + (waiting[t]?.n ?? 0), 0) || undefined]),
-  );
-  const busy = (which: "template" | "export") => download.isPending && download.variables === which;
+  /** What waits on the Admin in each part. */
+  const groups = libraryGroups((t) => superAdmin || (t !== "import" && t !== "csm-targets"), {
+    locations: review,
+    banks: (banks ?? []).filter((b) => b.status === "PENDING").length,
+    requests: requests?.pending ?? 0,
+  });
 
   return (
     <>
       <PageHeader
-        title="Master Library"
+        title={tab ? LIBRARY_INFO[tab].label : "Master Library"}
+        description={!tab ? "The names, people and set-up the whole app uses." : OWN_ABOUT.has(tab) ? undefined : LIBRARY_INFO[tab].about}
+        crumbs={tab ? [{ label: "Master Library", to: "/admin/master-library" }, { label: LIBRARY_INFO[tab].label }] : []}
         actions={
-          section.key === "names" && tab !== "rate-cards" && <>
-            <Button variant="outline" className="rounded-xl" onClick={() => download.mutate("template")} disabled={busy("template")}>
-              {busy("template") ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />}
-              Template
-            </Button>
-            <Button variant="outline" className="rounded-xl" onClick={() => download.mutate("export")} disabled={busy("export")}>
-              {busy("export") ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
-              Export all
-            </Button>
-            <Button className="rounded-xl" onClick={() => setImporting(true)}>
-              <Upload className="mr-1.5 h-4 w-4" /> Import
-            </Button>
+          <>
+            {tab && <PageSwitch label="Open another part of Master Library" groups={groups} value={tab} onChange={go} />}
+            {(!tab || IN_EXCEL.has(tab)) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className="rounded-xl" disabled={download.isPending}>
+                    {download.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <FileSpreadsheet aria-hidden />} Excel <ChevronDown aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuItem onSelect={() => setImporting(true)}>
+                    <Upload aria-hidden /> Upload a filled sheet
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => download.mutate("template")}>
+                    <FileDown aria-hidden /> Download a blank sheet
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => download.mutate("export")}>
+                    <Download aria-hidden /> Download all names
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </>
         }
       />
 
-      <PageTabs
-        label="Master Library sections"
-        className="mb-3"
-        tabs={LIBRARY_SECTIONS.map((s) => ({ key: s.key, label: s.label, count: sectionCounts[s.key] }))}
-        value={section.key}
-        onChange={(key) => go(LIBRARY_SECTIONS.find((s) => s.key === key)!.tabs[0])}
-      />
-      <Tabs value={tab} onValueChange={(v) => go(v as LibraryTab)}>
-        <TabsList className="mb-3">
-          {section.tabs
-            .filter((t) => superAdmin || (t !== "import" && t !== "csm-targets"))
-            .map((t) => (
-              <TabsTrigger key={t} value={t}>
-                {TAB_LABELS[t]}
-                {waiting[t] && <CountBubble n={waiting[t].n} tone={waiting[t].tone} />}
-              </TabsTrigger>
-            ))}
-        </TabsList>
-        <TabsContent value="clients"><MasterListTab kind="CLIENT" /></TabsContent>
-        <TabsContent value="cash-customers"><CashCustomersTab /></TabsContent>
-        <TabsContent value="media"><MasterListTab kind="MEDIA" missing={search.missing} onMissing={(missing) => navigate({ search: { tab: "media", missing } })} /></TabsContent>
-        <PageTab value="rate-cards"><RateCardPage mode="admin" /></PageTab>
-        <TabsContent value="locations"><MasterListTab kind="LOCATION" /></TabsContent>
-        <TabsContent value="requests"><RequestsTab /></TabsContent>
-        <TabsContent value="duplicates"><DuplicatesTab /></TabsContent>
-        <TabsContent value="permission"><PermissionTab canEdit={superAdmin} /></TabsContent>
-        <PageTab value="users"><UsersPage /></PageTab>
-        <PageTab value="client-logins"><ClientLoginsPage /></PageTab>
-        <PageTab value="field-staff"><FieldStaffPage /></PageTab>
-        <PageTab value="csm-codes"><CsmCodesTab /></PageTab>
-        {superAdmin && <PageTab value="csm-targets"><TargetSetup /></PageTab>}
-        <PageTab value="vehicles"><VehiclesTab /></PageTab>
-        <PageTab value="cards"><FuelCardsPanel /></PageTab>
-        <TabsContent value="machines">
-          <MachineSetupPage heading={false} canEditMasters={superAdmin} canEditOperators={superAdmin} />
-        </TabsContent>
-        <TabsContent value="banks"><BanksPanel admin /></TabsContent>
-        <TabsContent value="holidays"><HolidaysTab /></TabsContent>
-        <TabsContent value="branches"><BranchesTab canEdit={superAdmin} /></TabsContent>
-        <PageTab value="import"><ImportPage /></PageTab>
-      </Tabs>
+      {!tab && <PageIndex groups={groups} searchOf={(key) => ({ tab: key })} />}
+      {tab === "clients" && <MasterListTab key="clients" kind="CLIENT" />}
+      {tab === "cash-customers" && <CashCustomersTab />}
+      {tab === "media" && <MasterListTab key="media" kind="MEDIA" missing={search.missing} onMissing={(missing) => navigate({ search: { tab: "media", missing } })} />}
+      {tab === "rate-cards" && <PageTab><RateCardPage mode="admin" /></PageTab>}
+      {tab === "locations" && <MasterListTab key="locations" kind="LOCATION" />}
+      {tab === "requests" && <RequestsTab />}
+      {tab === "duplicates" && <DuplicatesTab />}
+      {tab === "permission" && <PermissionTab canEdit={superAdmin} />}
+      {tab === "users" && <PageTab><UsersPage /></PageTab>}
+      {tab === "client-logins" && <PageTab><ClientLoginsPage /></PageTab>}
+      {tab === "field-staff" && <PageTab><FieldStaffPage /></PageTab>}
+      {tab === "csm-codes" && <PageTab><CsmCodesTab /></PageTab>}
+      {superAdmin && tab === "csm-targets" && <PageTab><TargetSetup /></PageTab>}
+      {tab === "vehicles" && <PageTab><VehiclesTab /></PageTab>}
+      {tab === "cards" && <PageTab><FuelCardsPanel /></PageTab>}
+      {tab === "machines" && <MachineSetupPage heading={false} canEditMasters={superAdmin} canEditOperators={superAdmin} />}
+      {tab === "banks" && <BanksPanel admin />}
+      {tab === "holidays" && <HolidaysTab />}
+      {tab === "branches" && <BranchesTab canEdit={superAdmin} />}
+      {tab === "import" && <PageTab><ImportPage /></PageTab>}
 
       <ImportDialog open={importing} saved={savedFix} onClose={() => setImporting(false)} />
     </>
@@ -213,12 +183,10 @@ function Library() {
 }
 
 /** A tab whose code loads when it is opened, without the page heading it had of its own. */
-function PageTab({ value, children }: { value: LibraryTab; children: ReactNode }) {
+function PageTab({ children }: { children: ReactNode }) {
   return (
-    <TabsContent value={value}>
-      <Suspense fallback={<LoadingState />}>
-        <EmbeddedPage>{children}</EmbeddedPage>
-      </Suspense>
-    </TabsContent>
+    <Suspense fallback={<LoadingState />}>
+      <EmbeddedPage>{children}</EmbeddedPage>
+    </Suspense>
   );
 }

@@ -47,6 +47,8 @@ interface PickProps {
   keepAsked?: boolean;
 }
 
+/** Where each kind of name is kept in Master Library. */
+const PART: Record<MasterKind, string> = { CLIENT: "clients", MEDIA: "media", LOCATION: "locations" };
 const pickKey = (kind: MasterKind, search: string) => ["master-pick", kind, search.trim().toLowerCase()] as const;
 
 function MasterCombobox({ keepAsked, standard, kind, value, onChange, className, id, disabled, placeholder }: PickProps & { kind: MasterKind; placeholder: string }) {
@@ -101,7 +103,7 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
   const askForIt = () => {
     if (isAdmin) {
       // A new tab, so an order half filled in is not lost.
-      window.open("/admin/master-library", "_blank", "noopener");
+      window.open(`/admin/master-library?tab=${PART[kind]}`, "_blank", "noopener");
       changeOpen(false);
       return;
     }

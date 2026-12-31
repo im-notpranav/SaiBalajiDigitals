@@ -68,6 +68,10 @@ export function ReportFilters({
     if (DAY_RE.test(f) && DAY_RE.test(t) && f <= t) onSearch({ from: f, to: t });
   };
 
+  // The two date boxes stay out of the way until the period is one of the person's own.
+  const [ownDates, setOwnDates] = useState(false);
+  const typing = ownDates || preset === "custom";
+
   const options = useQuery({
     queryKey: ["report-options"],
     queryFn: fetchReportOptions,
@@ -89,9 +93,10 @@ export function ReportFilters({
           <label className="col-span-2 grid gap-1.5 md:w-52">
             <span className="text-xs font-semibold text-muted-foreground">Period</span>
             <Select
-              value={preset}
+              value={typing ? "custom" : preset}
               onValueChange={(v) => {
                 const p = ranges.find((x) => x.key === v);
+                setOwnDates(!p);
                 if (p) onSearch({ from: p.from, to: p.to });
               }}
             >
@@ -104,12 +109,14 @@ export function ReportFilters({
                     {p.label}
                   </SelectItem>
                 ))}
-                <SelectItem value="custom" disabled>
-                  Custom dates
+                <SelectItem value="custom">
+                  Choose dates
                 </SelectItem>
               </SelectContent>
             </Select>
           </label>
+          {typing && (
+          <>
           <label className="grid gap-1.5 md:w-40">
             <span className="text-xs font-semibold text-muted-foreground">From</span>
             <Input
@@ -134,6 +141,8 @@ export function ReportFilters({
               }}
             />
           </label>
+          </>
+          )}
         </>
       )}
       {csm && (
