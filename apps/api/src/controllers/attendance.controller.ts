@@ -340,7 +340,7 @@ export const personDays = async (req: Request, res: Response) => {
   }
 };
 
-const sendExcel = (res: Response, name: string, file: Buffer) => {
+export const sendExcel = (res: Response, name: string, file: Buffer) => {
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.setHeader("Content-Disposition", contentDisposition(name, true));
   return res.status(200).end(file);

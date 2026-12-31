@@ -3,7 +3,7 @@ import { prisma } from "../utils/prisma";
 import { plainNumber } from "./bio-people";
 
 /** A finger held twice: a second punch this soon after the first is not someone leaving. */
-const REPEAT_MS = 2 * 60_000;
+export const REPEAT_MS = 2 * 60_000;
 
 /**
  * One day of the BioMax machines (owner, 2026-12-31): each person's first punch in and last punch
