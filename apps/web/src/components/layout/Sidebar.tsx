@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ChevronDown, LogOut, Menu, FileSignature, Inbox, Search, X } from "lucide-react";
+import { ChevronDown, ContactRound, LogOut, Menu, QrCode, FileSignature, Inbox, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -118,6 +118,8 @@ const PENDING_TASKS: NavItem = { to: "/pending-tasks", label: "Pending Tasks", i
 const MY_APPROVALS: NavItem = { to: "/my-approvals", label: "Approvals", icon: UserCheck };
 /** For all staff (owner, 2026-12-27). The Admin keeps the holidays in Master Library. */
 const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: CalendarDays };
+/** Everyone's bank account and payment QR; the field staff's QR alone for a CSM (owner, 2026-12-31). */
+const BANK_DETAILS: NavItem = { to: "/bank-details", label: "Employee Bank Details", icon: QrCode };
 const DAY_SHEET: NavItem = { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen };
 
 /** The person's own things, the last group of every staff menu. */
@@ -248,6 +250,7 @@ const ADMIN_DAILY: NavItem[] = [
   { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
   ...allocationPages("/admin/board"),
   { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
+  { to: "/admin/client-orders", label: "Client Orders", icon: ContactRound },
   { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
 ];
 
@@ -290,6 +293,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...inGroup("Money", [
       { to: "/employee/bill-requests", label: "Bill Requests", icon: Receipt },
       { to: "/employee/payments", label: "Payment Requests", icon: Wallet },
+      { ...BANK_DETAILS, label: "Field Staff QR" },
     ]),
     ...myDesk(
       { to: "/employee/targets", label: "My Target", icon: Target },
@@ -343,6 +347,7 @@ const NAV: Record<UserRole, NavItem[]> = {
       { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
       { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
       { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },
+      BANK_DETAILS,
     ]),
     ...inGroup("Team", [
       { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
@@ -451,6 +456,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     // Master Library (owner, 2026-12-27).
     ...inGroup("Setup", [
       { to: "/admin/master-library", label: "Master Library", icon: Library },
+      BANK_DETAILS,
       { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
       { to: "/admin/emails", label: "Emails", icon: Mail },
       { to: "/admin/settings", label: "Settings", icon: Settings },

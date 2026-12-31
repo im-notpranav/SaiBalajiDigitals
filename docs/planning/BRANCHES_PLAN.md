@@ -41,8 +41,8 @@ that decides who sees what. It is not a separate copy of the app.
 
 - Hyderabad is a branch like the other two. Head office is not a branch: it is the staff with no
   branch set, even though they sit in the same building.
-- A person has one branch. Moving someone changes what they see from then on; orders they already
-  made stay with the old branch and must be given to another CSM there.
+- A person has one branch. Moving someone changes what they see from then on. A CSM takes every order
+  they made along to the new branch (owner, 2026-12-31).
 - The Branch Head is the Operations Head role with a branch set, shown as "Branch Head". It is not a
   new role in the database, so it keeps the Operations Head's view-only rules. Pages about the whole
   company, such as bank balances, are closed to it.
@@ -150,6 +150,9 @@ Control alerts do not change.
   turns `Area.locality` into `Area.base_branch_id`. Existing clients and Base City areas become
   Hyderabad's. It removes the old columns, so back up the database first.
 - Someone moved to another branch is taken off the clients of the branch they left, by a trigger.
+- `20270218000100_csm_orders_follow_branch` moves a CSM's orders with them, by a trigger too, and
+  moves those of everyone who changed branch before it. A field job still open with a team of the old
+  branch stays with that team. Lines not started take the new branch's machines.
 
 ### How phase 5 does it
 

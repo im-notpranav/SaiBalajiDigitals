@@ -1,25 +1,42 @@
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
+  ArrowLeft,
   Bell,
   Check,
   CheckSquare,
   Clock3,
   ExternalLink,
   Lock,
+  MoreHorizontal,
+  Package,
+  Palette,
   Pin,
   Plus,
   Search,
   StickyNote,
+  Trash2,
+  Undo2,
   Users,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { NotesWindow } from "./NotesWindow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { PageTabs } from "@/components/common/PageTabs";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { cn } from "@/lib/utils";
 import { apiFetch } from "@/api/client";
 import { fetchOrders } from "@/api/orders";
 import { useAuth } from "@/lib/auth-store";
@@ -191,27 +208,11 @@ export function QuickNote() {
                       {search ? "No matching notes" : "Create a note to get started."}
                     </p>
                   ) : (
-                    [true, false].map((pinned) => {
-                      const rows = visible.filter((n) => n.pinned === pinned);
-                      if (!rows.length) return null;
-                      const Icon = pinned ? Pin : Clock3;
-                      return (
-                        <section key={String(pinned)}>
-                          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                            <Icon size={15} className="text-primary" />
-                            {pinned ? "Pinned" : "Recent"}
-                            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                              {rows.length}
-                            </span>
-                          </h2>
-                          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-3">
-                            {rows.map((note) => (
-                              <WindowCard key={note.id} note={note} open={() => setActive(note)} />
-                            ))}
-                          </div>
-                        </section>
-                      );
-                    })
+                    <NoteSections
+                      notes={visible}
+                      open={setActive}
+                      className="grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))]"
+                    />
                   )}
                 </div>
               </div>
@@ -247,47 +248,128 @@ export function QuickNote() {
   );
 }
 
-function WindowCard({ note: n, open }: { note: Note; open: () => void }) {
-  const shared = !n.mine || n.shares.length > 0;
-  const Privacy = shared ? Users : Lock;
-  const preview = n.items.length
-    ? n.items.find((item) => !item.done)?.text || "Checklist complete"
-    : n.title
-      ? n.body
-      : n.body.split("\n").slice(1).join("\n");
+/** Pinned notes first, then the rest. With nothing pinned there is one list and no heading. */
+function NoteSections({
+  notes,
+  open,
+  className,
+}: {
+  notes: Note[];
+  open: (n: Note) => void;
+  className: string;
+}) {
+  const pinned = notes.filter((n) => n.pinned);
+  const rest = notes.filter((n) => !n.pinned);
+  return (
+    <div className="space-y-5">
+      {[
+        { label: "Pinned", icon: Pin, rows: pinned },
+        { label: "Other Notes", icon: Clock3, rows: rest },
+      ].map(({ label, icon: Icon, rows }) =>
+        !rows.length ? null : (
+          <section key={label} aria-label={label}>
+            {pinned.length > 0 && (
+              <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                <Icon size={15} className="text-primary" aria-hidden />
+                {label}
+              </h2>
+            )}
+            <NoteGrid notes={rows} open={open} className={className} />
+          </section>
+        ),
+      )}
+    </div>
+  );
+}
+
+function NoteGrid({
+  notes,
+  open,
+  className,
+}: {
+  notes: Note[];
+  open: (n: Note) => void;
+  className: string;
+}) {
+  return (
+    <div className={cn("grid gap-3", className)}>
+      {notes.map((n) => (
+        <NoteCard key={n.id} note={n} open={() => open(n)} />
+      ))}
+    </div>
+  );
+}
+
+/** What the note says, and under it only what is special about it: a reminder, an order, sharing. */
+function NoteCard({ note: n, open }: { note: Note; open: () => void }) {
+  const lines = n.body.split("\n");
+  const text = (n.title ? n.body : lines.slice(1).join("\n")).trim();
+  const left = n.items.filter((i) => !i.done);
+  const due = !!n.reminder && Date.parse(n.reminder) <= Date.now();
+  const extras: ReactNode[] = [];
+  if (n.reminder)
+    extras.push(
+      <span
+        key="reminder"
+        className={cn(
+          "flex items-center gap-1",
+          due && "font-semibold text-[#b84500] dark:text-[#ffb870]",
+        )}
+      >
+        <Bell size={13} aria-hidden />
+        {due ? "Due · " : ""}
+        {reminderTime(n.reminder)}
+      </span>,
+    );
+  if (n.orderRef)
+    extras.push(
+      <span key="order" className="flex min-w-0 items-center gap-1">
+        <Package size={13} className="shrink-0" aria-hidden />
+        <span className="truncate">{n.orderRef.split(":").slice(1).join(":")}</span>
+      </span>,
+    );
+  if (!n.mine || n.shares.length)
+    extras.push(
+      <span key="shared" className="flex min-w-0 items-center gap-1">
+        <Users size={13} className="shrink-0" aria-hidden />
+        <span className="truncate">
+          {n.mine ? `Shared with ${n.shares.length}` : `From ${n.ownerName}`}
+        </span>
+      </span>,
+    );
   return (
     <button
+      type="button"
       onClick={open}
-      className={
-        colours[n.colour] +
-        " as-typed flex min-h-28 min-w-0 flex-col gap-1.5 rounded-xl border border-black/10 p-3.5 text-left shadow-sm transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset dark:border-white/15"
-      }
+      className={cn(
+        colours[n.colour],
+        "as-typed flex min-h-24 min-w-0 flex-col gap-1.5 rounded-xl border border-black/10 p-4 text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-white/15",
+      )}
     >
       <span className="w-full truncate text-sm font-semibold">
-        {n.title || n.body.split("\n")[0] || "Checklist"}
+        {n.title || lines[0] || "Checklist"}
       </span>
-      <span className="line-clamp-2 w-full break-words text-[13px] leading-5">{preview}</span>
-      <span className="mt-auto flex w-full flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs">
-        <span className="flex min-w-0 items-center gap-1">
-          <Privacy size={12} className="shrink-0" />
-          <span className="truncate">{n.mine ? (shared ? "Shared" : "Private") : n.ownerName}</span>
+      {text && (
+        <span className="line-clamp-3 w-full whitespace-pre-wrap break-words text-sm">{text}</span>
+      )}
+      {n.items.length > 0 && (
+        <span className="grid w-full gap-1 text-sm">
+          {left.slice(0, 3).map((i, k) => (
+            <span key={k} className="flex min-w-0 items-center gap-2">
+              <span className="size-3.5 shrink-0 rounded-sm border border-current opacity-60" />
+              <span className="truncate">{i.text}</span>
+            </span>
+          ))}
+          <span className="text-xs tabular-nums">
+            {n.items.length - left.length} of {n.items.length} done
+          </span>
         </span>
-        {!!n.items.length && (
-          <span className="flex items-center gap-1">
-            <CheckSquare size={12} />
-            {n.items.filter((i) => i.done).length}/{n.items.length}
-          </span>
-        )}
-        {n.reminder ? (
-          <span className="flex items-center gap-1">
-            <Bell size={12} />
-            {Date.parse(n.reminder) <= Date.now() ? "Due · " : ""}
-            {reminderTime(n.reminder)}
-          </span>
-        ) : (
-          n.orderRef && <span className="truncate">{n.orderRef.split(":")[1]}</span>
-        )}
-      </span>
+      )}
+      {extras.length > 0 && (
+        <span className="mt-auto flex w-full flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
+          {extras}
+        </span>
+      )}
     </button>
   );
 }
@@ -299,141 +381,123 @@ export function Notes() {
     <Board key={user.id + hash} reminders={hash === "reminders"} />
   ) : null;
 }
+type View = "notes" | "reminders" | "shared" | "archive" | "trash";
+/** What each list says while it is empty. */
+const EMPTY: Record<View, string> = {
+  notes: "Write down a call, a visit or a task. Only you see it.",
+  reminders: "No reminders. Open a note and press Reminder to set one.",
+  shared: "Nothing shared yet. Open a note and press Share.",
+  archive: "Nothing in the archive.",
+  trash: "The trash is empty.",
+};
+const BOARD_GRID = "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4";
+
 function Board({ reminders }: { reminders: boolean }) {
   const { data, isPending, isError, refetch } = useNotes();
-  const [filter, setFilter] = useState(reminders ? "Reminders" : "All");
+  const [view, setView] = useState<View>(reminders ? "reminders" : "notes");
   const [search, setSearch] = useState("");
   const [active, setActive] = useState<Note>();
-  const rows = (data?.notes ?? [])
-    .filter((n) => {
-      if (!matches(n, search)) return false;
-      if (n.trashed) return filter === "Trash";
-      if (filter === "Reminders") return !!n.reminder;
-      if (n.archived) return filter === "Archive";
-      return (
-        filter === "All" ||
-        (filter === "Pinned" && n.pinned) ||
-        (filter === "Shared" && (!n.mine || n.shares.length > 0))
-      );
-    })
-    .sort((a, b) =>
-      filter === "Reminders"
-        ? Date.parse(a.reminder!) - Date.parse(b.reminder!)
-        : Number(b.pinned) - Number(a.pinned),
-    );
+  const all = data?.notes ?? [];
+  const inView = (n: Note) => {
+    if (n.trashed) return view === "trash";
+    if (view === "reminders") return !!n.reminder;
+    if (n.archived) return view === "archive";
+    return view === "notes" || (view === "shared" && (!n.mine || n.shares.length > 0));
+  };
+  const rows = all.filter((n) => inView(n) && matches(n, search));
+  if (view === "reminders") rows.sort((a, b) => Date.parse(a.reminder!) - Date.parse(b.reminder!));
+  const due = all.filter(
+    (n) => !n.trashed && n.reminder && Date.parse(n.reminder) <= Date.now(),
+  ).length;
+  const away = view === "archive" || view === "trash";
   return (
-    <section className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight">Notes</h1>
-        <Button onClick={() => setActive(blank)}>
-          <Plus size={16} /> New Note
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 grow">
-          <Search className="absolute left-3 top-2.5 text-muted-foreground" size={16} />
-          <Input
-            type="search"
-            className="pl-9"
-            placeholder="Search notes, checklists or orders"
-            aria-label="Search notes"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <div className="flex max-w-full gap-1 overflow-x-auto [scrollbar-width:none]">
-          {["All", "Pinned", "Reminders", "Shared", "Archive", "Trash"].map((f) => (
-            <Button
-              key={f}
-              size="sm"
-              aria-pressed={filter === f}
-              variant={filter === f ? "secondary" : "ghost"}
-              onClick={() => setFilter(f)}
-            >
-              {f}
+    <>
+      <PageHeader
+        title="Notes"
+        description="Only you see your notes, until you share one."
+        actions={
+          <>
+            <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+              <Search
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                size={16}
+                aria-hidden
+              />
+              <Input
+                type="search"
+                className="pl-9"
+                placeholder="Search notes"
+                aria-label="Search notes"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Button onClick={() => setActive(blank)} data-key="new">
+              <Plus size={16} /> New Note
             </Button>
-          ))}
+          </>
+        }
+      />
+      {away ? (
+        <div className="mb-5 flex min-h-11 items-center gap-3 border-b">
+          <Button variant="ghost" size="sm" onClick={() => setView("notes")}>
+            <ArrowLeft aria-hidden /> Back to notes
+          </Button>
+          <h2 className="text-sm font-semibold">{view === "trash" ? "Trash" : "Archive"}</h2>
         </div>
-      </div>
+      ) : (
+        <PageTabs
+          label="Notes"
+          className="flex-row items-end justify-between"
+          tabs={[
+            { key: "notes", label: "Notes" },
+            { key: "reminders", label: "Reminders", count: due },
+            { key: "shared", label: "Shared" },
+          ]}
+          value={view}
+          onChange={(v: View) => setView(v)}
+          aside={
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm">
+                  <MoreHorizontal aria-hidden /> More
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setView("archive")}>
+                  <Archive aria-hidden /> Archive
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setView("trash")}>
+                  <Trash2 aria-hidden /> Trash
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }
+        />
+      )}
       {isError ? (
         <Button onClick={() => refetch()}>Retry loading notes</Button>
       ) : isPending ? (
         <p>Loading notes…</p>
       ) : !rows.length ? (
         <div className="py-16 text-center text-muted-foreground">
-          <StickyNote className="mx-auto mb-3" size={32} />
-          {search
-            ? "No matching notes"
-            : filter === "All"
-              ? "Start a note for your next call, visit or task."
-              : "No notes here"}
+          <StickyNote className="mx-auto mb-3" size={32} aria-hidden />
+          {search ? "No matching notes" : EMPTY[view]}
         </div>
+      ) : view === "notes" ? (
+        <NoteSections notes={rows} open={setActive} className={BOARD_GRID} />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {rows.map((n) => (
-            <button
-              key={n.id}
-              onClick={() => setActive(n)}
-              className={
-                colours[n.colour] +
-                " as-typed flex min-h-44 min-w-0 flex-col gap-3 rounded-2xl border border-black/10 p-5 text-left shadow-sm transition-shadow hover:shadow-md focus-visible:ring-2 dark:border-white/15"
-              }
-            >
-              <span className="flex w-full items-start justify-between gap-2 font-semibold">
-                <span className="truncate">{n.title || n.body.split("\n")[0] || "Checklist"}</span>
-                {n.pinned && <Pin size={16} className="shrink-0" />}
-              </span>
-              {n.body && (
-                <span className="line-clamp-4 whitespace-pre-wrap break-words text-sm">
-                  {n.title ? n.body : n.body.split("\n").slice(1).join("\n")}
-                </span>
-              )}
-              {n.items.length > 0 && (
-                <span className="grid w-full gap-1 text-sm">
-                  {n.items.slice(0, 3).map((i, k) => (
-                    <span
-                      key={k}
-                      className={"truncate " + (i.done ? "line-through opacity-70" : "")}
-                    >
-                      {i.done ? "☑" : "☐"} {i.text}
-                    </span>
-                  ))}
-                  <span className="text-xs">
-                    {n.items.filter((i) => i.done).length} of {n.items.length} done
-                  </span>
-                </span>
-              )}
-              <span className="mt-auto flex w-full flex-wrap items-center gap-2 text-xs">
-                {n.mine && !n.shares.length ? (
-                  <>
-                    <Lock size={13} />
-                    Private
-                  </>
-                ) : (
-                  <>
-                    <Users size={13} />
-                    {n.mine ? "Shared" : n.ownerName}
-                  </>
-                )}
-                {n.orderRef && <span> · {n.orderRef.split(":")[1]}</span>}
-              </span>
-              {n.reminder && (
-                <span className="flex items-center gap-1 rounded-lg bg-background/60 px-2 py-1 text-xs">
-                  <Bell size={13} />
-                  {Date.parse(n.reminder) <= Date.now() ? "Due · " : ""}
-                  {reminderTime(n.reminder)}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        <NoteGrid notes={rows} open={setActive} className={BOARD_GRID} />
       )}
       {active && (
         <Editor initial={active} people={data?.people} close={() => setActive(undefined)} />
       )}
-    </section>
+    </>
   );
 }
+
+/** The extras of a note. Each opens under the row of buttons, one at a time. */
+type Extra = "reminder" | "order" | "share" | "colour";
 
 function Editor({
   initial,
@@ -450,6 +514,7 @@ function Editor({
   const patch = (changes: Partial<Note>) => set((prev) => ({ ...prev, ...changes }));
   const user = useAuth().user!;
   const client = useQueryClient();
+  const [panel, setPanel] = useState<Extra | null>(null);
   const [order, setOrder] = useState("");
   const [query, setQuery] = useState("");
   const orders = useQuery({
@@ -464,9 +529,19 @@ function Editor({
         method: "POST",
         data: { ...value, items: value.items.filter((i) => i.text.trim()) },
       }),
-    onSuccess: () => {
+    onSuccess: (_, value) => {
       void client.invalidateQueries({ queryKey: ["notes", user.id] });
-      toast.success("Note saved");
+      toast.success(
+        value.trashed !== initial.trashed
+          ? value.trashed
+            ? "Moved to trash"
+            : "Note restored"
+          : value.archived !== initial.archived
+            ? value.archived
+              ? "Moved to archive"
+              : "Back in your notes"
+            : "Note saved",
+      );
       close();
     },
     onError: (e) => toast.error(friendlyError(e, "Could not save note.")),
@@ -488,6 +563,26 @@ function Editor({
       ? "Shared with " + n.shares.length + (n.shares.length === 1 ? " employee" : " employees")
       : "Private to you"
     : n.ownerName + (n.edit ? " · Can edit" : " · View only");
+  const orderNo = n.orderRef.split(":").slice(1).join(":");
+  // A view-only note still takes the person's own reminder; the order shows when there is one.
+  const extras: { key: Extra; label: string; icon: LucideIcon; on: boolean }[] = [
+    {
+      key: "reminder",
+      label: n.reminder ? reminderTime(n.reminder) : "Reminder",
+      icon: Bell,
+      on: !!n.reminder,
+    },
+  ];
+  if (n.edit || n.orderRef)
+    extras.push({ key: "order", label: orderNo || "Order", icon: Package, on: !!n.orderRef });
+  if (n.mine)
+    extras.push({
+      key: "share",
+      label: n.shares.length ? `Shared with ${n.shares.length}` : "Share",
+      icon: Users,
+      on: n.shares.length > 0,
+    });
+  if (n.edit) extras.push({ key: "colour", label: "Colour", icon: Palette, on: false });
   const content = (
     <div
       className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col"
@@ -499,23 +594,69 @@ function Editor({
       }}
     >
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-sm [scrollbar-width:thin]">
-        {canLeave ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            {n.mine && !n.shares.length ? <Lock size={15} /> : <Users size={15} />}
-            {description}
-          </div>
-        ) : (
-          <div className="space-y-1 pr-6">
-            <DialogTitle>{n.id ? "Note" : "New Note"}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
-          </div>
-        )}
+        <div className={cn("flex items-start gap-1", !canLeave && "pr-8")}>
+          {canLeave ? (
+            <p className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+              {n.mine && !n.shares.length ? <Lock size={15} /> : <Users size={15} />}
+              {description}
+            </p>
+          ) : (
+            <div className="min-w-0 flex-1 space-y-1">
+              <DialogTitle>{n.id ? "Note" : "New Note"}</DialogTitle>
+              <DialogDescription>{description}</DialogDescription>
+            </div>
+          )}
+          {!n.trashed && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={n.pinned}
+              className={cn(n.pinned && "bg-primary/10 text-primary")}
+              onClick={() => patch({ pinned: !n.pinned })}
+            >
+              <Pin className={cn(n.pinned && "fill-current")} aria-hidden />
+              {n.pinned ? "Pinned" : "Pin"}
+            </Button>
+          )}
+          {n.id && !n.trashed && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-9"
+                  aria-label="More"
+                  title="More"
+                >
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={!valid || save.isPending}
+                  onSelect={() => save.mutate({ ...n, archived: !n.archived })}
+                >
+                  {n.archived ? <Undo2 aria-hidden /> : <Archive aria-hidden />}
+                  {n.archived ? "Take out of archive" : "Move to archive"}
+                </DropdownMenuItem>
+                {n.mine && (
+                  <DropdownMenuItem
+                    disabled={save.isPending}
+                    onSelect={() => save.mutate({ ...n, trashed: true })}
+                  >
+                    <Trash2 aria-hidden /> Move to trash
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
         <fieldset
           disabled={!n.edit || n.trashed}
           className={colours[n.colour] + " min-w-0 space-y-2 rounded-xl border p-4"}
         >
           <input
-            className="block w-full bg-transparent text-lg font-semibold"
+            className="block w-full bg-transparent text-lg font-semibold outline-none"
             aria-label="Title"
             autoFocus
             placeholder="Title"
@@ -555,6 +696,8 @@ function Editor({
               />
               {n.edit && (
                 <button
+                  type="button"
+                  className="grid size-8 place-items-center rounded-md hover:bg-black/5"
                   aria-label="Remove item"
                   onClick={() => patch({ items: n.items.filter((_, j) => j !== i) })}
                 >
@@ -563,7 +706,7 @@ function Editor({
               )}
             </div>
           ))}
-          {n.edit && (
+          {n.edit && n.items.length > 0 && (
             <Button
               variant="ghost"
               className="px-0 hover:bg-transparent hover:underline"
@@ -571,148 +714,162 @@ function Editor({
               disabled={n.items.length >= 200}
               onClick={() => patch({ items: [...n.items, { text: "", done: false }] })}
             >
-              <CheckSquare size={15} />
+              <Plus size={15} />
               Add Item
             </Button>
           )}
         </fieldset>
         {!n.trashed && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {n.edit && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {(Object.keys(colours) as Note["colour"][]).map((c) => (
-                    <button
-                      key={c}
-                      title={c}
-                      aria-label={c}
-                      aria-pressed={n.colour === c}
-                      className={colours[c] + " grid size-8 place-items-center rounded-full border"}
-                      onClick={() => patch({ colour: c })}
-                    >
-                      {c === n.colour && <Check size={16} />}
-                    </button>
-                  ))}
-                </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Add to this note">
+              {n.edit && n.items.length === 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => patch({ items: [{ text: "", done: false }] })}
+                >
+                  <CheckSquare aria-hidden /> Checklist
+                </Button>
               )}
-              <div className="flex items-center gap-4">
-                {(["pinned", "archived"] as const).map((k) => (
-                  <label key={k} className="flex items-center gap-2">
-                    <input
-                      className="size-4 accent-primary"
-                      type="checkbox"
-                      checked={n[k]}
-                      onChange={() => patch({ [k]: !n[k] })}
-                    />
-                    {k === "pinned" ? "Pin" : "Archive"}
-                  </label>
+              {extras.map(({ key, label, icon: Icon, on }) => (
+                <Button
+                  key={key}
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={panel === key}
+                  className={cn(
+                    "max-w-full",
+                    on && "border-primary/40 text-primary",
+                    panel === key && "border-primary bg-primary/10 text-primary",
+                  )}
+                  onClick={() => setPanel(panel === key ? null : key)}
+                >
+                  <Icon aria-hidden /> <span className={cn("truncate", on && "as-typed")}>{label}</span>
+                </Button>
+              ))}
+            </div>
+            {panel === "colour" && n.edit && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border p-3">
+                {(Object.keys(colours) as Note["colour"][]).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    title={c}
+                    aria-label={c}
+                    aria-pressed={n.colour === c}
+                    className={colours[c] + " grid size-9 place-items-center rounded-full border"}
+                    onClick={() => patch({ colour: c })}
+                  >
+                    {c === n.colour && <Check size={16} />}
+                  </button>
                 ))}
               </div>
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <div className="flex flex-wrap items-center gap-2 font-medium">
-                <Bell size={15} /> My Reminder
-                <span className="text-xs font-normal text-muted-foreground">Only you</span>
-                {n.reminder && (
-                  <button
-                    className="ml-auto text-xs text-primary underline"
-                    onClick={() => patch({ reminder: null })}
-                  >
-                    Clear Reminder
-                  </button>
-                )}
+            )}
+            {panel === "reminder" && (
+              <div className="grid min-w-0 gap-2 rounded-xl border p-3">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  Remind me at
+                  <span className="text-xs font-normal text-muted-foreground">Only you get it</span>
+                  {n.reminder && (
+                    <button
+                      className="ml-auto text-xs text-primary underline"
+                      onClick={() => patch({ reminder: null })}
+                    >
+                      Clear Reminder
+                    </button>
+                  )}
+                </div>
+                <Input
+                  className="min-w-0 bg-card"
+                  aria-label="My reminder"
+                  type="datetime-local"
+                  value={n.reminder ? localInput(n.reminder) : ""}
+                  onChange={(e) =>
+                    patch({
+                      reminder: e.target.value ? new Date(e.target.value).toISOString() : null,
+                    })
+                  }
+                />
               </div>
-              <Input
-                className="min-w-0 bg-card"
-                aria-label="My reminder"
-                type="datetime-local"
-                value={n.reminder ? localInput(n.reminder) : ""}
-                onChange={(e) =>
-                  patch({
-                    reminder: e.target.value ? new Date(e.target.value).toISOString() : null,
-                  })
-                }
-              />
-            </div>
-            {n.orderRef ? (
-              <div className="flex items-center justify-between gap-2 break-all border-t pt-3">
-                {href ? (
-                  <a href={href} target="_blank" rel="noreferrer" className="underline">
-                    Order {n.orderRef.split(":")[1]}
-                  </a>
-                ) : (
-                  n.orderRef.split(":")[1]
-                )}
-                {n.edit && (
-                  <Button variant="ghost" onClick={() => patch({ orderRef: "" })}>
-                    Unlink
-                  </Button>
-                )}
-              </div>
-            ) : (
-              n.edit && (
-                <details className="border-t pt-3">
-                  <summary className="cursor-pointer font-medium">Link Order</summary>
-                  {!orderPage(user.role, "1") ? (
-                    <div className="mt-3 flex gap-2">
-                      <Input
-                        aria-label="Order reference"
-                        placeholder="Order reference"
-                        maxLength={90}
-                        value={order}
-                        onChange={(e) => setOrder(e.target.value)}
-                      />
-                      <Button
-                        disabled={!order.trim()}
-                        onClick={() => patch({ orderRef: "ref:" + order.trim() })}
-                      >
-                        Attach
-                      </Button>
-                    </div>
+            )}
+            {panel === "order" &&
+              (n.orderRef ? (
+                <div className="flex items-center justify-between gap-2 break-all rounded-xl border p-3">
+                  {href ? (
+                    <a href={href} target="_blank" rel="noreferrer" className="underline">
+                      Open order {orderNo}
+                    </a>
                   ) : (
-                    <>
+                    orderNo
+                  )}
+                  {n.edit && (
+                    <Button variant="ghost" onClick={() => patch({ orderRef: "" })}>
+                      Unlink
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                n.edit && (
+                  <div className="rounded-xl border p-3">
+                    <p className="font-medium">Link an order</p>
+                    {!orderPage(user.role, "1") ? (
                       <div className="mt-3 flex gap-2">
                         <Input
-                          aria-label="Order number"
+                          aria-label="Order reference"
+                          placeholder="Order reference"
                           maxLength={90}
-                          placeholder="Order number"
                           value={order}
                           onChange={(e) => setOrder(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") setQuery(order.trim());
-                          }}
                         />
-                        <Button variant="outline" onClick={() => setQuery(order.trim())}>
-                          Find
+                        <Button
+                          disabled={!order.trim()}
+                          onClick={() => patch({ orderRef: "ref:" + order.trim() })}
+                        >
+                          Attach
                         </Button>
                       </div>
-                      {orders.isError
-                        ? "Order search unavailable for this account."
-                        : orders.isFetching
-                          ? "Searching…"
-                          : orders.data?.orders.length === 0
-                            ? "No matching orders"
-                            : orders.data?.orders.map((o: { id: number; order_no: string }) => (
-                                <Button
-                                  key={o.id}
-                                  variant="ghost"
-                                  onClick={() => patch({ orderRef: o.id + ":" + o.order_no })}
-                                >
-                                  {o.order_no}
-                                </Button>
-                              ))}
-                    </>
-                  )}
-                </details>
-              )
-            )}
-            {n.mine && (
-              <details className="border-t pt-3">
-                <summary className="cursor-pointer font-medium">
-                  Share with Employees ({n.shares.length})
-                </summary>
+                    ) : (
+                      <>
+                        <div className="mt-3 flex gap-2">
+                          <Input
+                            aria-label="Order number"
+                            maxLength={90}
+                            placeholder="Order number"
+                            value={order}
+                            onChange={(e) => setOrder(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") setQuery(order.trim());
+                            }}
+                          />
+                          <Button variant="outline" onClick={() => setQuery(order.trim())}>
+                            Find
+                          </Button>
+                        </div>
+                        {orders.isError
+                          ? "Order search unavailable for this account."
+                          : orders.isFetching
+                            ? "Searching…"
+                            : orders.data?.orders.length === 0
+                              ? "No matching orders"
+                              : orders.data?.orders.map((o: { id: number; order_no: string }) => (
+                                  <Button
+                                    key={o.id}
+                                    variant="ghost"
+                                    onClick={() => patch({ orderRef: o.id + ":" + o.order_no })}
+                                  >
+                                    {o.order_no}
+                                  </Button>
+                                ))}
+                      </>
+                    )}
+                  </div>
+                )
+              ))}
+            {panel === "share" && n.mine && (
+              <div className="rounded-xl border p-3">
+                <p className="font-medium">Share with employees</p>
                 <p className="my-2 text-xs text-muted-foreground">
-                  Sharing includes the linked order number. Order permissions stay unchanged.
+                  They see the whole note and its order number. It does not let them open the order.
                 </p>
                 {people ? (
                   <select
@@ -769,7 +926,7 @@ function Editor({
                     </Button>
                   </div>
                 ))}
-              </details>
+              </div>
             )}
           </>
         )}
@@ -778,14 +935,13 @@ function Editor({
         className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-card px-4 py-3"
         data-dialog-footer=""
       >
-        {n.id && n.mine && (
+        {n.id && n.mine && n.trashed && (
           <Button
-            className="mr-auto px-1 text-xs"
+            className="mr-auto"
             disabled={save.isPending}
-            variant="ghost"
-            onClick={() => save.mutate({ ...n, trashed: !n.trashed })}
+            onClick={() => save.mutate({ ...n, trashed: false })}
           >
-            {n.trashed ? "Restore" : "Move to Trash"}
+            <Undo2 aria-hidden /> Restore
           </Button>
         )}
         <Button variant="outline" className="px-3" onClick={dismiss}>

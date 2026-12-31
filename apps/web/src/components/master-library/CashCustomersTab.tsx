@@ -90,7 +90,9 @@ export function CashCustomersTab() {
                     <TableCell className="whitespace-nowrap tabular-nums">{c.phone ? <a href={`tel:${c.phone}`} className="text-primary hover:underline">{c.phone}</a> : none}</TableCell>
                     <TableCell className="hidden sm:table-cell">{c.area || none}</TableCell>
                     <TableCell className="hidden text-xs md:table-cell">{c.csms.join(", ") || none}</TableCell>
-                    <TableCell className="text-right tabular-nums">{c.orders}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {c.orders > 0 ? <Link to="/admin/client-orders" search={{ who: c.client_id ? `c${c.client_id}` : `o${c.last_order!.id}` }} className="font-semibold text-primary hover:underline" aria-label={`All ${c.orders} orders of ${c.name}`}>{c.orders}</Link> : 0}
+                    </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-xs sm:table-cell">
                       {c.last_order ? (
                         <>

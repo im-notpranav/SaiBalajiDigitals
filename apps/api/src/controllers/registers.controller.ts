@@ -1,13 +1,16 @@
 import type { Request, Response } from "express";
 import { bookFile } from "../services/books-xlsx";
+import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { buildBook, isBook, type Book } from "../services/books";
 import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
-import { attendanceRegister, closedRegister, isMonth, noteOf, orderLines, orderRegister, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
+import { attendanceRegister, closedRegister, isMonth, noteOf, orderLines, orderRegister, orderWhere, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
 import { addMonths } from "../services/csm-targets";
 import { withBranchBook, withBranchSheets } from "../utils/branch-tags";
 import { fyRangeQuery } from "../utils/fy";
-import { parseRange, RangeError400, todayIst, type ReportRange } from "../utils/report-range";
+import { istDay, parseRange, rangeOf, RangeError400, todayIst, type ReportRange } from "../utils/report-range";
+import { prisma } from "../utils/prisma";
+import { whoIs } from "./client-orders.controller";
 
 /**
  * GET /api/reports/register/:name and its /export (owner, 2026-12-28). The admins see every
@@ -25,7 +28,20 @@ const filtersOf = (q: Request["query"]): RegisterFilters => {
   return { csm: Number.isInteger(csm) && csm > 0 ? csm : undefined, client: client || undefined };
 };
 
-type Made = Register & { period: string; range: ReportRange | null; month?: string; book?: Book };
+/** `?who=` on the Order Register: all the orders one client or cash customer ever made (owner, 2026-12-31). */
+async function clientsOrders(who: string, forExcel: boolean): Promise<Made> {
+  const of = await whoIs(who);
+  if (!of) throw new RangeError400("This client is no longer in the list. Go back and pick them again.");
+  const f: RegisterFilters = { client: of.client, phone: of.phone, label: of.label };
+  const span = await prisma.order.aggregate({ where: orderWhere(f), _min: { date: true }, _max: { date: true } });
+  const today = todayIst();
+  const last = span._max.date ? istDay(span._max.date) : today;
+  const range = rangeOf(span._min.date ? istDay(span._min.date) : today, last > today ? last : today);
+  return { ...(await orderRegister(range, f, forExcel)), period: of.label, range, filters: f };
+}
+const whoIn = (name: string, req: Request) => (name === "orders" && typeof req.query.who === "string" ? req.query.who.slice(0, 200) : "");
+
+type Made = Register & { /** Set where the filters are not those of the address. */ filters?: RegisterFilters; period: string; range: ReportRange | null; month?: string; book?: Book };
 /** The two reports a CSM opens too, for their own figures only (owner, 2026-12-30). */
 const OWN: readonly string[] = ["targets", "review"];
 const scopeOf = (name: string, req: Request): RegisterFilters => (OWN.includes(name) ? { csm: req.user!.role === "CSM" ? req.user!.id : filtersOf(req.query).csm } : filtersOf(req.query));
@@ -44,6 +60,8 @@ const seesCost = (req: Request) => !!req.user!.is_super_admin && !req.user!.view
 /** The register itself. Loss, Expenses and Printing are only in the owner's formats, so theirs is empty. */
 async function register(name: Name, req: Request, forExcel: boolean): Promise<Made> {
   const f = filtersOf(req.query);
+  const who = whoIn(name, req);
+  if (who) return clientsOrders(who, forExcel);
   if (name === "review") {
     // The meeting is about the month that is over.
     const month = isMonth(req.query.month) ? req.query.month : addMonths(todayIst().slice(0, 7), -1);
@@ -74,6 +92,20 @@ const KEPT: Partial<Record<string, Record<string, string>>> = {
 
 const isOpenTo = (req: Request, name: Name) => (OWN.includes(name) && req.user!.role === "CSM") || req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.view_only);
 
+/** The Excel file of a register. */
+async function fileOf(name: Name, made: Made, req: Request): Promise<{ data: Buffer; filename: string }> {
+  // A client's name goes into the file name without what a file name or a header cannot hold.
+  const filename = `${TITLE[name]} ${made.period.replace(/[^\w .()&-]+/g, " ").trim()}.xlsx`;
+  // Head office's files say which branch each order is of.
+  const headOffice = req.user!.branch_id === null;
+  const sheets = headOffice ? await withBranchSheets(made.sheets, name === "orders") : made.sheets;
+  if (!made.book || !isBook(name)) return { data: await workbook(sheets), filename };
+  const book = headOffice ? await withBranchBook(made.book, name === "orders") : made.book;
+  const note = `${made.month ? `Month: ${made.month.split("-").reverse().join("-")}    ` : ""}${await noteOf(made.filters ?? scopeOf(name, req), made.range ?? undefined)}`;
+  const kept = KEPT[name] ?? {};
+  return { data: await bookFile(name, book, note, sheets.flatMap((sheet) => (kept[sheet.name] ? [{ name: kept[sheet.name]!, sheet }] : []))), filename };
+}
+
 const send = (pick: (req: Request) => string, excel: boolean) => async (req: Request, res: Response) => {
   try {
     const name = pick(req);
@@ -86,16 +118,10 @@ const send = (pick: (req: Request) => string, excel: boolean) => async (req: Req
       const { figures, groups, extra } = made.book;
       return res.json({ period: made.period, view: req.query.view === "detailed" ? made.book.detailed : made.book.simple, figures, groups, ...extra });
     }
-    res.setHeader("Content-Disposition", `attachment; filename="${TITLE[name as Name]} ${made.period}.xlsx"`);
+    const { data, filename } = await fileOf(name as Name, made, req);
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    // Head office's files say which branch each order is of.
-    const headOffice = req.user!.branch_id === null;
-    const sheets = headOffice ? await withBranchSheets(made.sheets, name === "orders") : made.sheets;
-    if (!made.book || !isBook(name)) return res.send(await workbook(sheets));
-    const book = headOffice ? await withBranchBook(made.book, name === "orders") : made.book;
-    const note = `${made.month ? `Month: ${made.month.split("-").reverse().join("-")}    ` : ""}${await noteOf(scopeOf(name, req), made.range ?? undefined)}`;
-    const kept = KEPT[name] ?? {};
-    return res.send(await bookFile(name, book, note, sheets.flatMap((sheet) => (kept[sheet.name] ? [{ name: kept[sheet.name]!, sheet }] : []))));
+    return res.send(data);
   } catch (err) {
     if (err instanceof RangeError400) return res.status(400).json({ message: err.message });
     console.error("Register error:", err);
@@ -107,6 +133,22 @@ const send = (pick: (req: Request) => string, excel: boolean) => async (req: Req
 const openName = (req: Request) => (req.params.name === "profit" ? "" : String(req.params.name));
 export const getRegister = send(openName, false);
 export const exportRegister = send(openName, true);
+/** POST /api/reports/register/:name/email: the same file, by email. Profit & Loss is never emailed. */
+export const emailRegister = async (req: Request, res: Response) => {
+  try {
+    const name = openName(req);
+    if (!Object.prototype.hasOwnProperty.call(TITLE, name)) return res.status(404).json({ message: "No such report." });
+    if (!isOpenTo(req, name as Name)) return res.status(403).json({ message: "You don't have access to this report." });
+    const to = reportRecipient(req, res);
+    if (!to) return;
+    const made = await build(name as Name, req, true);
+    await emailReport(req, to, await fileOf(name as Name, made, req), TITLE[name as Name], made.period);
+    return res.json({ message: `Report emailed to ${to}.` });
+  } catch (err) {
+    if (err instanceof RangeError400) return res.status(400).json({ message: err.message });
+    return emailFailed(res, err);
+  }
+};
 export const getProfit = send(() => "profit", false);
 export const exportProfit = send(() => "profit", true);
 

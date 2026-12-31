@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { attendancePhoto, attendanceReport, attendanceReportExcel, dailyAttendance, dailyAttendanceExcel, dayReportExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, personDays, reviewAttendance } from "../controllers/attendance.controller";
+import { machineDay, machineSetup, saveLinks, saveList, saveMachine } from "../controllers/bio.controller";
 import { trackCode } from "../controllers/tracking.controller";
 import { recceAddress } from "../controllers/recce.controller";
 import { authenticate, authorize } from "../middlewares/auth.middleware";
@@ -27,6 +28,12 @@ router.get("/days", authorize(...OFFICE), personDays);
 router.get("/daily", authorize(...OFFICE), dailyAttendance);
 router.get("/daily/excel", authorize(...OFFICE), dailyAttendanceExcel);
 router.get("/daily/report/excel", authorize(...OFFICE), dayReportExcel);
+// Punches from the BioMax machines (owner, 2026-12-31). Cost Control and the Admin say whose number is whose.
+router.get("/machine", authorize(...OFFICE), machineDay);
+router.get("/machine/setup", authorize("COST_CONTROL_MANAGER", "ADMIN"), machineSetup);
+router.post("/machine/setup/people", authorize("COST_CONTROL_MANAGER", "ADMIN"), saveList);
+router.put("/machine/setup/links", authorize("COST_CONTROL_MANAGER", "ADMIN"), saveLinks);
+router.patch("/machine/:id", authorize("COST_CONTROL_MANAGER", "ADMIN"), saveMachine);
 router.get("/:id/photo/:kind", authorize(...FIELD_STAFF, "CSM", ...OFFICE), attendancePhoto);
 router.post("/:id/review", authorize("COST_CONTROL_MANAGER", "OPERATION_MANAGER", "ADMIN"), reviewAttendance);
 

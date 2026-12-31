@@ -3,6 +3,7 @@ import { redoSelect, storeLines } from "../utils/redo";
 import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
 import { computeTotals, LOSS_REMARKS } from "../utils/order-totals";
+import { nameCashCustomers, seesCashContact } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
 import { getSetting } from "../utils/app-settings";
 import { istDay, istMonth, mean1, monthLabel, monthsOf, round1, round2, type ReportRange } from "../utils/report-range";
@@ -89,6 +90,7 @@ export async function printingLines(r: ReportRange, f: ExtraFilters, viewer: Vie
   const starterIds = [...new Set(lines.flatMap((l) => [l.started_by, ...l.assignments.map(a => a.confirmed_by)]).filter((x): x is number => !!x))];
   const starters = new Map((await prisma.user.findMany({ where: { id: { in: starterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
 
+  await nameCashCustomers(lines, (l) => l.order, (l) => [l.orderStore], seesCashContact(viewer.role));
   const short = await shortNames();
   const rows = lines.map((l) => {
     const workers = new Map<number, string>();
@@ -250,6 +252,8 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
     shortNames(),
   ]);
 
+  await nameCashCustomers(lines, (l) => l.order, (l) => [l.orderStore]);
+  await nameCashCustomers(orders, (o) => o);
   const rows = [
     ...lines.map((l) => ({
       key: `line-${l.id}`,
@@ -369,6 +373,7 @@ export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Bu
     shortNames(),
   ]);
 
+  await nameCashCustomers(lines, (l) => l.order, (l) => [l.orderStore]);
   const rows = lines
     .map((l) => ({ ...l, at: l.remarks_set_at ?? l.order.created_at }))
     .sort((a, b) => b.at.getTime() - a.at.getTime())
@@ -463,6 +468,7 @@ export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Buil
     orderBy: { created_at: "asc" },
     take: 10_000,
   });
+  await nameCashCustomers(orders, (o) => o);
   const now = new Date();
   const rows = orders.map((o) => {
     const lines = storeLines(o.items);

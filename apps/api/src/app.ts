@@ -79,8 +79,12 @@ import productionTrackerRoutes from "./routes/production-tracker.routes";
 import daySheetsRoutes from "./routes/day-sheets.routes";
 import overdueTasksRoutes from "./routes/overdue-tasks.routes";
 import trackingRoutes, { phoneRouter } from "./routes/tracking.routes";
+import { receivePunches } from "./controllers/bio.controller";
 // Field staff's phones send their location here all day; see tracking.routes.ts for why it is first.
 app.use("/api/track", phoneRouter);
+// Punches from the office machines, passed on by the receiver on this same server. It sends a sign
+// of life every minute, so it stays ahead of the reply cache and the limiter too.
+app.post("/api/bio/punches", receivePunches);
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
 // The financial year picked in the top bar, read once for every route (change list 2026-12-12 B).
@@ -123,6 +127,7 @@ import notesRoutes from "./routes/notes.routes";
 import chatRoutes from "./routes/chat.routes";
 import paymentRequestsRoutes from "./routes/payment-requests.routes";
 import payQrRoutes from "./routes/pay-qr.routes";
+import employeeBankRoutes from "./routes/employee-bank.routes";
 import banksRoutes from "./routes/banks.routes";
 import masterLibraryRoutes from "./routes/master-library.routes";
 import allocationSheetRoutes from "./routes/allocation-sheet.routes";
@@ -166,6 +171,7 @@ app.use("/api/notes", notesRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/payment-requests", paymentRequestsRoutes);
 app.use("/api/pay-qr", payQrRoutes);
+app.use("/api/employee-bank", employeeBankRoutes);
 app.use("/api/banks", banksRoutes);
 app.use("/api/master-library", masterLibraryRoutes);
 app.use("/api/fy-archive", fyArchiveRoutes);

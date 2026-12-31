@@ -25,20 +25,20 @@ const on = (page: string, rows: [label: string, go: string, words?: string, limi
 const SUPER = { superOnly: true };
 
 const REPORTS: Record<string, [label: string, words?: string]> = {
-  orders: ["Orders report"],
-  pending: ["Pending orders report", "not billed open"],
-  outstanding: ["Outstanding report", "unpaid bills ageing due"],
-  money: ["Money report", "billing invoice"],
+  orders: ["Orders summary report"],
+  pending: ["Pending orders (older) report", "not billed open"],
+  outstanding: ["Outstanding (older) report", "unpaid bills ageing due"],
+  money: ["Billing and collection report", "money billing invoice"],
   turnover: ["Turnover report", "sales revenue"],
-  csm: ["CSMs report"],
-  production: ["Production report"],
-  printing: ["Printing report", "operator sft"],
+  csm: ["Orders by CSM report", "csms"],
+  production: ["Production work report"],
+  printing: ["Printing line by line report", "operator sft"],
   wastage: ["Printing wastage report", "reprint sample"],
-  loss: ["Loss report"],
+  loss: ["Loss (older) report"],
   delay: ["Delay report", "late stage"],
   allocation: ["Field work report", "allocation vehicle paster"],
   payments: ["Payment requests report", "expenses"],
-  masters: ["Master Library report"],
+  masters: ["Master Library usage report"],
   system: ["System report"],
 };
 const reports = (page: string, tabs: string[]) => on(page, tabs.map((t) => [REPORTS[t]![0], `?tab=${t}`, REPORTS[t]![1]]));
@@ -139,9 +139,9 @@ const FEATURES: Feature[] = [
   ...on("/employee/lump-sum", [["Ask for a lump-sum order", "?add=lump-sum", "new add create"]]),
   ...on("/admin/jobs", [["New field job", "?add=job", "add create assign work custom", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
   ...on("/admin/leave", [["Record leave", "?add=leave", "new add holiday absent", { roles: ["ADMIN", "OPERATION_MANAGER"] }]]),
-  ...on("/admin/attendance", [["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"]]),
+  ...on("/admin/attendance", [["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Machine punches", "?tab=machine", "biomax biometric face finger punch in out office staff"], ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"]]),
   ...on("/cost-control/attendance", [
-    ["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"],
+    ["Daily attendance", "?tab=daily", "absent list attendance today present leave excel download day report"], ["Machine punches", "?tab=machine", "biomax biometric face finger punch in out office staff"],
     ["Monthly attendance report", "?tab=report", "overtime ot hours half day absent register excel login logout"],
     ["Approved overtime", "?tab=overtime", "ot hours extra"],
   ]),

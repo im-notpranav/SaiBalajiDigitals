@@ -107,6 +107,7 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   PaymentRequest: payment,
   PaymentRequestEvent: via("request", payment),
   PayQr: (b) => ({ OR: [{ user: person(b) }, { requests: { some: payment(b) } }] }),
+  EmployeeBank: via("user", person),
   PaymentAttachment: via("request", payment),
   PaymentAttachmentBlob: via("attachment", via("request", payment)),
 
@@ -139,6 +140,9 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   CsmPastMonth: (b) => ({ OR: [{ user: works(b) }, ...(b === home ? [{ user_id: null }] : [])] }),
   CsmLeave: byUser,
   CsmDayRequest: byUser,
+
+  BioMachine: own,
+  BioPunch: via("machine", own),
 
   FuelFill: via("vehicle", vehicle),
   FuelFillPhoto: via("fill", via("vehicle", vehicle)),

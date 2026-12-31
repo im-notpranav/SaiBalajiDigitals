@@ -37,6 +37,18 @@ export function exportReport(tab: ReportTab, q: ReportQuery) {
   return apiDownload(`/reports/${tab}/export${qs(q)}`);
 }
 
+/** Who an emailed report goes to, and its words. */
+export interface ReportMail {
+  to: string;
+  subject: string;
+  message: string;
+}
+
+/** The same workbook, by email. */
+export function emailReport(tab: ReportTab, q: ReportQuery, mail: ReportMail) {
+  return apiFetch<{ message: string }>(`/reports/${tab}/email${qs(q)}`, { method: "POST", data: mail });
+}
+
 export function fetchReportOptions() {
   return apiFetch<ReportOptions>("/reports/options");
 }

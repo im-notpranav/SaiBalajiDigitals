@@ -132,6 +132,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
   ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
   ["POST", /^\/api\/orders\/export\/email$/],
+  ["POST", /^\/api\/reports\/(register\/)?[a-z]+\/email$/],
   // Leads (owner, 2026-12-27): they give one to a CSM, or move it, and write in its chat.
   ["POST", /^\/api\/leads\/\d+\/(assign|messages)$/],
   ["POST", /^\/api\/notes$/],
@@ -149,7 +150,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
  * opened by its number: a link to another branch's order still opens. Shared lists and pages that
  * save what they load are left whole, or a branch's CSM could be saved as Hyderabad's.
  */
-const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests)(\/|$)/;
+const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests|attendance\/machine\/setup)(\/|$)/;
 const LISTS_BY_POST = /^\/api\/orders\/export\/email$/;
 async function pickedBranch(req: Request): Promise<number | null> {
   const id = Number(req.headers["x-branch"]);

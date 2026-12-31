@@ -51,11 +51,11 @@ describe("which branch a record takes", () => {
     expect(o.branch_id).toBeNull();
   });
 
-  it("keeps an order's branch when its CSM moves", async () => {
+  it("moves an order when its CSM moves (owner, 2026-12-31)", async () => {
     const mover = await inBranch("CSM", vja);
     const { order } = await makeOrder(mover);
     await prisma.user.update({ where: { id: mover.id }, data: { branch_id: hyd } });
-    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).branch_id).toBe(vja);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).branch_id).toBe(hyd);
   });
 
   it("gives a job its order's branch, also when it is linked later", async () => {

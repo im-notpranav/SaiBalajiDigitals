@@ -2,6 +2,7 @@ import { wastageReport } from "../controllers/reports-extra";
 import { daysFrom, flat, groupBy, type Book, type Col, type Group, type Row, type View } from "./books";
 import { add, receivables, unbilledWork, type RegisterFilters } from "./registers";
 import { addMonths, billsIn, HOUSE_NAME, monthSpan, targetMonths, thisMonth, topClients, type MonthRow } from "./csm-targets";
+import { nameCashCustomers } from "../utils/cash-customer";
 import { prisma } from "../utils/prisma";
 import { parseRange, round2, todayIst, type ReportRange } from "../utils/report-range";
 
@@ -144,11 +145,12 @@ export async function reviewBook(month: string, f: RegisterFilters): Promise<Boo
     wastageReport(parseRange({ from: `${month}-01`, to: MONTH_END(month) }), { csm: f.csm } as never),
     prisma.invoice.findMany({
       where: { is_cash: false, order: { merged_into_id: null, ...scope }, OR: [{ second_copy_on: null }, { grn_needed: true, grn_received_on: null }] },
-      select: { bill_amount: true, tax_amount: true, credit_amount: true, credit_tax: true, billing_date: true, created_at: true, second_copy_on: true, grn_needed: true, grn_received_on: true, order: { select: { created_by: true, client_name: true } } },
+      select: { bill_amount: true, tax_amount: true, credit_amount: true, credit_tax: true, billing_date: true, created_at: true, second_copy_on: true, grn_needed: true, grn_received_on: true, order: { select: { id: true, created_by: true, client_name: true } } },
     }),
     clientLists(f.csm),
     topGroup(month, month, f.csm),
   ]);
+  await nameCashCustomers(papers, (p) => p.order);
   type Sheet = { rows: { order_id: number; client: string; to_receive: number; invoice_date: string; left_to_bill: number; days: number; sft: number }[] };
   const money_ = (owed.data as unknown as Sheet).rows, work = (unbilled.data as unknown as Sheet).rows, waste = (wasted.data as unknown as Sheet).rows;
   const makers = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set([...money_, ...work, ...waste].map((r) => r.order_id))] } }, select: { id: true, created_by: true } })).map((o) => [o.id, o.created_by]));

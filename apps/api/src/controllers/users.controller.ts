@@ -30,7 +30,8 @@ async function withAudit<T>(actorId: number, fn: (tx: Prisma.TransactionClient) 
     const out = await fn(tx);
     await validate();
     return out;
-  });
+    // A CSM who changes branch takes all their orders along (trigger user_moves_orders).
+  }, { timeout: 120_000 });
 }
 
 export const getUsers = async (req: Request, res: Response) => {
@@ -261,6 +262,7 @@ export async function deleteUserPermanently(actorId: number, id: number): Promis
     // his codes, so a code handed to someone new would carry the old CSM's jobs with it.
     // Switching them off keeps them out of pick-lists.
     await tx.csmCode.updateMany({ where: { user_id: id }, data: { is_active: false } });
+    await tx.employeeBank.deleteMany({ where: { user_id: id } });
     await tx.user.update({
       where: { id },
       data: {

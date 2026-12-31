@@ -299,11 +299,16 @@ export function MasterListTab({ kind, missing, onMissing }: {
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <SearchBox value={q} onChange={setQ} placeholder={`Search ${PLURAL[kind]}`} />
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* With nothing archived, every name is active and there is nothing to choose. */}
+          {(counts.archived > 0 || show !== "active") && (
+          <>
           <FilterPill active={show === "all"} onClick={() => { setShow("all"); setReviewOnly(false); }} count={data ? all.length : undefined}>All</FilterPill>
           <FilterPill active={show === "active"} onClick={() => setShow("active")} count={data ? counts.active : undefined}>Active</FilterPill>
           <FilterPill active={show === "archived"} onClick={() => { setShow("archived"); setReviewOnly(false); }} count={data ? counts.archived : undefined}>
             Archived
           </FilterPill>
+          </>
+          )}
           {isLocation && (
             <FilterPill tone="warning" active={reviewOnly} onClick={() => { setReviewOnly((v) => !v); setShow("active"); }} count={data ? counts.review : undefined}>
               Needs review

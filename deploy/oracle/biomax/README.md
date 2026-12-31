@@ -1,11 +1,14 @@
-# Punches straight from the BioMax machine
+# Punches straight from the BioMax machines
 
-`fkweb.py` receives punches from a BioMax N-series machine and saves them in its own SQLite file.
-It needs Python 3.11 or newer and nothing else. It does not touch the CRM database or payroll.
+`fkweb.py` runs on the same server as the CRM. It receives punches from the BioMax N-series
+machines, keeps each one in its own SQLite file, and hands it to the CRM until the CRM says it is
+saved. SmartOffice is not needed (owner, 2026-12-31). It needs Python 3.11 or newer and nothing else.
 
-**Status (2026-12-31): one real punch from an office machine was saved here and shown in
-SmartOffice**, in the format below (library `FKDataHS102`). Still to check: whether the machine
-resends a punch after an outage. The tests use made-up punches.
+    machine --(port 8082, plain HTTP)--> fkweb.py --(this server only)--> CRM --> Attendance > Machine punches
+
+**Status (2026-12-31):** real punches from two office machines were saved, in the format below
+(library `FKDataHS102`). Handing punches to the CRM is tested with made-up punches only. Still to
+check: whether a machine resends a punch after our server was down.
 
     python3 -B -m unittest test_fkweb
 
@@ -30,53 +33,58 @@ without running it, then confirmed with a real punch.
 | `receive_cmd` | "Any command for me?" | `ERROR_NO_CMD`, always |
 | `realtime_enroll_data`, `realtime_slog`, `send_cmd_result` | Fingerprints, settings, command results | `OK`, nothing kept |
 
-`io_mode` and `verify_mode` are saved as sent. Do not use them for in or out until real punches
-show what this machine puts there.
+`io_mode` and `verify_mode` are saved as sent, and not used: what this machine puts there for in
+and out is not known. The CRM takes the first punch of the day and the last.
 
 ## Settings
 
+In `/etc/sbd-biomax.env` (root only, mode 600):
+
 | Variable | Meaning |
 |---|---|
-| `BIO_DB` | Path of the SQLite file |
 | `BIO_DEVICES` | Cloud IDs allowed to send, separated by commas |
 | `BIO_BIND`, `BIO_PORT` | Where to listen; `127.0.0.1` and `8082` if left out |
-| `BIO_UPSTREAM` | `host:port` of SmartOffice, to pass everything on to it |
+| `BIO_CRM_URL` | `http://127.0.0.1:3001/api/bio/punches`; only this same computer is accepted |
+| `BIO_CRM_KEY` | A long random string, the same as `BIO_KEY` in the CRM's `/etc/sbd/api.env` |
+| `BIO_UPSTREAM` | `host:port` of SmartOffice, to pass everything on to it as well. Leave out for none |
 
-Keep the Cloud ID and the SmartOffice address out of this repository.
+`BIO_DB`, the path of the SQLite file, is set in `sbd-biomax.service`.
 
-## Keeping SmartOffice working
+Keep the Cloud IDs, the offices' addresses and the key out of this repository.
 
-The machine's Network screen has one ServerIP and one ServerPort, so it cannot send to two places.
-With `BIO_UPSTREAM` set, the machine sends to us, we pass the same bytes to SmartOffice, and the
-machine gets SmartOffice's own answer, commands included.
+## Setting it up
 
-- If saving here fails, SmartOffice still gets the punch. The same goes for anything the machine
-  sends that we do not know; it is noted in `journalctl -u sbd-biomax`.
-- If SmartOffice does not answer, the machine is not told `OK`. Whether this firmware then sends
-  the punch again is not known.
-- If our server is down, SmartOffice gets nothing until it is back or the old address is put back.
-- SmartOffice will see our server's address instead of the office's. If it only accepts the office
-  address, the relay will not work.
+1. Deploy the CRM with `BIO_KEY` in `/etc/sbd/api.env`.
+2. Put `fkweb.py` in `/opt/sbd-biomax/`, `sbd-biomax.service` in `/etc/systemd/system/`, and the
+   settings in place with `BIO_BIND=0.0.0.0`. Restart `sbd-biomax`. Punches saved before
+   `BIO_CRM_URL` was set go to the CRM too.
+3. Open the port in both the Oracle security list and the server's firewall, for each office's
+   public address only, and save the firewall so that a restart keeps it. The Cloud ID is the
+   machine's only proof of who it is and the traffic is not encrypted, so never open the port to
+   everyone. An office whose internet address changes is cut off until the new one is let in.
 
-## Trying it with the real machine
+## Adding a machine
 
-This changes a setting on the live machine, so do it outside punching hours with the owner's OK.
+1. Add its Cloud ID to `BIO_DEVICES` and its office's public address to both firewalls. Restart
+   `sbd-biomax`.
+2. Write down the machine's current ServerIP and ServerPort. Change them to our server's address
+   and port, and restart the machine: it keeps the old address until then.
+3. Punch once. It shows in the CRM under Attendance > Machine punches. If not, look at
+   `journalctl -u sbd-biomax`: `unknown machine` means the Cloud ID there is not in `BIO_DEVICES`.
+4. In Match employees, give the machine a name and a branch.
 
-1. Write down the machine's current ServerIP and ServerPort.
-2. On the server, put `fkweb.py` in `/opt/sbd-biomax/`, `sbd-biomax.service` in
-   `/etc/systemd/system/`, and the settings in `/etc/sbd-biomax.env` (root only, mode 600), with
-   `BIO_UPSTREAM` set to those two values and `BIO_BIND=0.0.0.0`. Start `sbd-biomax`. Never send
-   it a made-up punch: it would reach SmartOffice.
-3. Open the port in both the Oracle security list and the server's firewall, for the office's
-   public address only. The Cloud ID is the machine's only proof of who it is and the traffic is
-   not encrypted, so never open the port to everyone.
-4. Change ServerIP and ServerPort on the machine to our server, and restart the machine: it kept
-   the old address until then. If the log says `unknown machine`, add that Cloud ID to `BIO_DEVICES`.
-5. Punch once. Check that it shows in both SmartOffice and `punches`, with the right time.
-6. Stop `sbd-biomax`, punch, start it again, and see whether that punch arrives.
-7. Put the old ServerIP and ServerPort back, and check one more punch in SmartOffice.
+## Whose number it is
 
-## Not done yet
+A number means the same person on every machine. In Match employees, upload the office's list (Code,
+Employee Name, Designation). People whose code and name both agree with a CRM account are linked
+together with one button; the others are picked by hand. Someone without an account needs nothing
+more: their punches show under the name in the list. For a new employee, enter the digits of their
+SBD code on the machine, so the two agree from the first day.
 
-- Backups, and an alert when a machine goes quiet (`devices.last_seen`).
-- Matching the machine's user numbers to employees, and feeding payroll.
+## When something is down
+
+- **The CRM:** punches wait here and go when it is back. The log says so once.
+- **This receiver, or the internet:** the machine is not told `OK`. Whether it then sends the punch
+  again is not known yet: stop `sbd-biomax`, punch, start it, and see.
+- **A machine:** the CRM shows "Not heard from since", and warns when its clock looks wrong.
+- With `BIO_UPSTREAM` set, never send a made-up punch: it would reach SmartOffice.

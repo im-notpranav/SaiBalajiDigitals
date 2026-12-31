@@ -315,8 +315,8 @@ function AreasTab() {
         </span>
         {isAdmin && (
           <Button asChild size="sm" variant="outline" className="shrink-0">
-            <a href="/admin/master-library">
-              <ExternalLink className="mr-2 h-4 w-4" /> Open Master Library
+            <a href="/admin/master-library?tab=locations">
+              <ExternalLink className="mr-2 h-4 w-4" /> Open Locations
             </a>
           </Button>
         )}
