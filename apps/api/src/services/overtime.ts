@@ -5,7 +5,7 @@ import { todayIst } from "../utils/report-range";
 /**
  * Overtime by login and logout (owner, 2026-12-27).
  *
- *  - Working day: one overtime, after the normal logout.
+ *  - Working day: one overtime, after the normal logout and from 10 pm (owner, 2026-12-31).
  *  - Sunday or public holiday: overtime only, no normal login. Two are allowed: the first starts
  *    before 9 pm and stops counting at 9 pm, the second starts from 10 pm.
  *  - Each counts at most 8 hours, to the minute, on the day it started.
@@ -18,7 +18,8 @@ export const OT_MAX_MINUTES = 8 * 60;
 export const OT_MISSED_MINUTES = 60;
 export const OT_CLOSE_HOURS = 12;
 const FIRST_ENDS = 21 * 60;
-const SECOND_STARTS = 22 * 60;
+/** On a working day, and for the second overtime of a day off. */
+const NIGHT_STARTS = 22 * 60;
 
 type Tx = Prisma.TransactionClient;
 const IST_MS = 330 * 60_000;
@@ -62,7 +63,7 @@ export async function overtimeStart(tx: Tx, userId: number, now: Date): Promise<
   const isFirst = (r: Attendance) => r.day_off && istMinute(r.in_at) < FIRST_ENDS;
   const today = rows.filter((r) => r.kind === "OVERTIME" && r.day.getTime() === dateOf(day).getTime());
 
-  if (day_off && minute >= SECOND_STARTS && open?.kind === "OVERTIME" && isFirst(open) && today.includes(open)) {
+  if (day_off && minute >= NIGHT_STARTS && open?.kind === "OVERTIME" && isFirst(open) && today.includes(open)) {
     // The first one was never logged out of: it closes as a missed logout and the second starts.
     return { ok: true, day, day_off, close_first: open };
   }
@@ -70,10 +71,11 @@ export async function overtimeStart(tx: Tx, userId: number, now: Date): Promise<
   if (!day_off) {
     if (today.length) return no("You have already done overtime today. One is allowed on a working day.");
     if (!rows.some((r) => r.kind === "DUTY" && r.status === "DONE" && r.day.getTime() === dateOf(day).getTime())) return no("Overtime starts after your normal login and logout for the day.");
+    if (minute < NIGHT_STARTS) return no("Overtime starts at 10 pm.");
     return { ok: true, day, day_off };
   }
   if (minute < FIRST_ENDS) return today.length ? no("You have already done the first overtime today. The next one starts at 10 pm.") : { ok: true, day, day_off };
-  if (minute < SECOND_STARTS) return no("The next overtime starts at 10 pm.");
+  if (minute < NIGHT_STARTS) return no("The next overtime starts at 10 pm.");
   return today.some((r) => !isFirst(r)) ? no("You have already done both overtimes today.") : { ok: true, day, day_off };
 }
 

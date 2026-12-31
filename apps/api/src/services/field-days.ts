@@ -4,6 +4,7 @@ import { prisma } from "../utils/prisma";
 import { empCode } from "../utils/emp-code";
 import { FIELD_ROLES, fieldPerson } from "../utils/roles";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
+import { dutyDay } from "./duty-hours";
 
 /**
  * Each field person's days, worked out from logins, approved overtime, approved leave, Sundays and
@@ -26,8 +27,9 @@ export interface FieldDay {
   status: DayStatus | null;
   in_at: string | null;
   out_at: string | null;
-  /** 1 = full day, 0.5 = half day (no logout), 0 = no duty, null = still logged in. */
+  /** 1 = full day, 0.5 = half day (under 8 hours, or no logout), 0 = no duty, null = still logged in. */
   days: number | null;
+  /** Duty that counts: at most 10 hours a day (services/duty-hours.ts). */
   minutes: number;
   overtime: DayOvertime[];
   overtime_minutes: number;
@@ -100,6 +102,7 @@ export async function fieldDays(from: Date, to: Date, { userId, openToday = fals
       const fieldRole = (FIELD_ROLES as readonly string[]).includes(u.role);
       const days = dates.map(({ date, day, day_off }): FieldDay => {
         const duty = u.attendance.filter((a) => dayKey(a.day) === day);
+        const counts = dutyDay(day, duty);
         const overtime = u.overtime
           .filter((o) => dayKey(o.work_date) === day)
           .map((o) => ({
@@ -110,7 +113,7 @@ export async function fieldDays(from: Date, to: Date, { userId, openToday = fals
           }));
         const here = u.is_active && day <= today && u.created_at < midnight(addDays(day, 1));
         const status: DayStatus | null = duty.length
-          ? duty.every((a) => a.status === "NO_LOGOUT") ? "HALF_DAY" : "PRESENT"
+          ? counts.days === 0.5 ? "HALF_DAY" : "PRESENT"
           : overtime.length ? "OVERTIME"
           : !here ? null
           : day_off ? "DAY_OFF"
@@ -124,9 +127,8 @@ export async function fieldDays(from: Date, to: Date, { userId, openToday = fals
           in_at: duty[0]?.in_at.toISOString() ?? null,
           // Several logins on one day: the last logout, and none while one is still open.
           out_at: duty.some((a) => a.status === "OPEN") ? null : (duty.map((a) => a.out_at).filter((d) => d !== null).pop()?.toISOString() ?? null),
-          // Any proper logout makes a full day; a missed one alone, a half day.
-          days: status === "HALF_DAY" ? 0.5 : status !== "PRESENT" ? 0 : duty.some((a) => a.status === "DONE") ? 1 : null,
-          minutes: duty.reduce((sum, a) => sum + (a.minutes ?? 0), 0),
+          days: duty.length ? counts.days : 0,
+          minutes: counts.minutes,
           overtime,
           overtime_minutes: overtime.reduce((sum, o) => sum + o.minutes, 0),
         };

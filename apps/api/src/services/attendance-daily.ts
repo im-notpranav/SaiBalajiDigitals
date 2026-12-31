@@ -47,6 +47,8 @@ export const overtimeCells = (d: Pick<FieldDay, "day" | "overtime" | "overtime_m
   d.overtime.map((o) => (o.out_at ? clock(o.out_at, d.day) : "No logout")).join(" / "),
   d.overtime_minutes ? { min: d.overtime_minutes } : "",
 ];
+/** The logout time. A half day without one was never logged out of. */
+export const logoutCell = (d: Pick<FieldDay, "day" | "status" | "out_at">) => (d.status === "HALF_DAY" && !d.out_at ? "No logout" : clock(d.out_at, d.day));
 const dmy = (day: string) => day.split("-").reverse().join("-");
 
 /** Sheet 1 is the owner's Absent Detail; sheet 2 is everyone, with login and logout. */
@@ -75,7 +77,7 @@ export function dailyWorkbook(day: string, { day_off, rows }: Daily): Promise<Bu
         ROLE_LABEL[r.role] ?? r.role,
         DAY_STATUS_LABEL[r.status],
         clock(r.in_at, day),
-        r.status === "HALF_DAY" ? "No logout" : clock(r.out_at, day),
+        logoutCell(r),
         r.minutes ? formatMinutes(r.minutes) : "",
       ]),
       empty: "No field staff",
@@ -105,7 +107,7 @@ export function dayReportWorkbook(day: string, { day_off, rows }: Daily): Promis
         ROLE_LABEL[r.role] ?? r.role,
         { text: DAY_STATUS_LABEL[r.status], fill: DAY_STATUS_FILL[r.status] },
         clock(r.in_at, day),
-        r.status === "HALF_DAY" ? "No logout" : clock(r.out_at, day),
+        logoutCell(r),
         r.minutes ? { min: r.minutes } : "",
         ...overtimeCells(r),
       ]),

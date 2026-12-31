@@ -156,7 +156,7 @@ export function AttendanceReport() {
               </Table>
             </div>
             <p className="text-xs text-muted-foreground">
-              A missed logout is a half day until the logout time is entered. Only approved overtime is counted here: at most 8 hours for each one, and 1 hour when its logout was missed.
+              A day under 8 hours is a half day, and at most 10 duty hours a day are counted. A missed logout is a half day until the logout time is entered. Only approved overtime is counted here: at most 8 hours for each one, and 1 hour when its logout was missed.
             </p>
           </section>
         </div>

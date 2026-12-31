@@ -41,14 +41,14 @@ import type { UserRole } from "@sb-oms/shared-types";
 
 const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "—");
 export const hours = (min: number) => `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
-/** Duty hours only; overtime is counted apart. */
-const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.kind === "DUTY" ? (e.minutes ?? 0) : 0), 0);
+/** Duty hours that count, at most 10 a day; overtime is counted apart. */
+const countedOf = (e: AttendanceEntry) => e.counted ?? e.minutes ?? 0;
+const sum = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.kind === "DUTY" ? countedOf(e) : 0), 0);
 const overtimeOf = (rows: AttendanceEntry[]) => rows.reduce((n, e) => n + (e.overtime && e.overtime.status !== "REJECTED" ? e.overtime.minutes : 0), 0);
-/** Any proper logout makes a full day; a missed one alone, a half day (owner, 2026-12-27). */
-const isHalfDay = (rows: AttendanceEntry[]) => {
-  const duty = rows.filter((e) => e.kind === "DUTY");
-  return duty.some((e) => e.status === "NO_LOGOUT") && !duty.some((e) => e.status !== "NO_LOGOUT");
-};
+/** Under 8 hours, or no logout. The API works it out for the whole day (owner, 2026-12-31). */
+const isHalfDay = (rows: AttendanceEntry[]) => rows.some((e) => e.half_day);
+const dutyStatus = (e: AttendanceEntry) =>
+  e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout, half day" : e.half_day ? "Under 8 hours, half day" : "Complete";
 export const dayName = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
 const isSending = (t: TrackStatus | null) => t === "MOVING" || t === "STILL";
 export const thisMonth = () => format(new Date(), "yyyy-MM");
@@ -64,7 +64,8 @@ function StatusBadge({ entry: e }: { entry: AttendanceEntry }) {
       </Badge>
     );
   }
-  if (e.status === "NO_LOGOUT") return <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">No logout, half day</Badge>;
+  if (e.status === "NO_LOGOUT") return <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">{dutyStatus(e)}</Badge>;
+  if (e.half_day) return <Badge className="bg-brand-orange/15 text-brand-orange hover:bg-brand-orange/15">{dutyStatus(e)}</Badge>;
   return <Badge className="bg-success/15 text-success hover:bg-success/15">{e.out_corrected ? "Logout entered" : "Complete"}</Badge>;
 }
 
@@ -254,6 +255,7 @@ function EntryDialog({ entries, canReview, onClose }: { entries: AttendanceEntry
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <StatusBadge entry={e} />
                   {(e.overtime?.minutes ?? e.minutes) != null && <span className="font-medium tabular-nums">{hours((e.overtime?.minutes ?? e.minutes)!)}</span>}
+                  {e.kind === "DUTY" && e.minutes != null && countedOf(e) < e.minutes && <span className="text-xs text-muted-foreground">{hours(countedOf(e))} counted, 10 hours a day at most</span>}
                   {e.overtime?.missed_logout && <span className="text-xs text-brand-orange">No logout in time</span>}
                   {e.reviewed_at && <span className="text-xs text-muted-foreground">Reviewed by {e.reviewer?.name ?? "the office"}</span>}
                 </div>
@@ -331,7 +333,7 @@ function ReviewForm({ entry: e, onDone }: { entry: AttendanceEntry; onDone: () =
  * Overtime also asks what the work is. A CSM's phone is not followed after the login, so `untracked`
  * leaves the location sharing out (owner, 2026-12-30).
  */
-export function StampDialog({ way, overtime, visit, untracked, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; visit?: { id: number; name: string } | null; untracked?: boolean; onClose: () => void; onStartNeeded?: () => void }) {
+export function StampDialog({ way, overtime, fullDayAt, visit, untracked, onClose, onStartNeeded }: { way: "in" | "out" | null; overtime: boolean; fullDayAt?: string | null; visit?: { id: number; name: string } | null; untracked?: boolean; onClose: () => void; onStartNeeded?: () => void }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [place, setPlace] = useState<Fix | null>(null);
@@ -418,6 +420,12 @@ export function StampDialog({ way, overtime, visit, untracked, onClose, onStartN
           <DialogTitle>{word}{visit && `: ${visit.name}`}</DialogTitle>
           <DialogDescription>{overtime ? "Take a photo and write the work." : "Take a photo."} Your place and the time are saved with it.{way === "in" && !untracked && hasTracker() && " Your location is shared with the office until you log out."}</DialogDescription>
         </DialogHeader>
+        {way === "out" && !overtime && fullDayAt && new Date(fullDayAt) > new Date() && (
+          <p className="flex items-start gap-2 rounded-xl bg-brand-orange/10 p-3 text-sm" role="alert">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-brand-orange" aria-hidden />
+            You reach 8 hours at {time(fullDayAt)}. If you log out now, the day counts as a half day.
+          </p>
+        )}
         {way && <CameraPhoto preview={preview} onPhoto={setFile} />}
         {overtime && (
           <div className="grid gap-1.5">
@@ -516,7 +524,7 @@ export function AttendanceCard({ link }: { link?: boolean }) {
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{open ? `${onOvertime ? "On overtime since" : "Logged in at"} ${time(open.in_at)}` : done || (dayOff ? `Day off: ${dayOff}` : "Not logged in")}</div>
         <div className="text-sm text-muted-foreground">
-          {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far` : dayOff ? (data.overtime.why ?? "Only overtime today.") : today.length ? (data?.overtime.why ?? "You can start overtime.") : "Log in with a photo when you start work."}
+          {open ? `${hours(Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 60_000)))} so far${data.full_day_at && new Date(data.full_day_at) > new Date() ? `, full day at ${time(data.full_day_at)}` : ""}` : dayOff ? (data.overtime.why ?? "Only overtime today.") : today.length ? (data?.overtime.why ?? "You can start overtime.") : "Log in with a photo when you start work."}
           {link && (
             <>
               {" · "}
@@ -545,7 +553,7 @@ export function AttendanceCard({ link }: { link?: boolean }) {
         </Button>
       )}
       {tracked && open && <TrackingRow sending={isSending(data.tracking)} ended={data.tracking === "ENDED"} />}
-      <StampDialog way={stamp?.way ?? null} overtime={overtimeStamp} onClose={() => setStamp(null)} onStartNeeded={() => setStartNeeded(true)} />
+      <StampDialog way={stamp?.way ?? null} overtime={overtimeStamp} fullDayAt={data?.full_day_at} onClose={() => setStamp(null)} onStartNeeded={() => setStartNeeded(true)} />
       <StartLocationDialog open={startNeeded && !!open && !isSending(data.tracking)} onClose={() => setStartNeeded(false)} />
     </section>
   );
@@ -561,7 +569,7 @@ function MonthTotals({ entries }: { entries: AttendanceEntry[] }) {
     <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
       <span><strong className="tabular-nums">{days.size - half}</strong> full {days.size - half === 1 ? "day" : "days"}</span>
       <span><strong className="tabular-nums">{hours(sum(entries))}</strong> worked</span>
-      {half > 0 && <span className="text-destructive"><strong className="tabular-nums">{half}</strong> half {half === 1 ? "day" : "days"}, no logout</span>}
+      {half > 0 && <span className="text-destructive"><strong className="tabular-nums">{half}</strong> half {half === 1 ? "day" : "days"}</span>}
       {ot > 0 && <span className="text-brand-orange"><strong className="tabular-nums">{hours(ot)}</strong> overtime</span>}
     </div>
   );
@@ -602,8 +610,8 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
       Person: (e) => e.user.name,
       Role: (e) => roleLabel(e.user.role as UserRole),
       Date: { date: (e) => e.day },
-      Hours: { number: (e) => (e.minutes == null ? null : Math.round(e.minutes / 6) / 10) },
-      Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "Half day" : "Complete"),
+      Hours: { number: (e) => (e.minutes == null ? null : Math.round(countedOf(e) / 6) / 10) },
+      Status: (e) => (e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" || e.half_day ? "Half day" : "Complete"),
       Review: (e) => (e.reviewed_at ? "Reviewed" : "Not reviewed"),
     },
     { label: "logins", more: (e) => `${e.in_address ?? ""} ${e.out_address ?? ""}` },
@@ -631,8 +639,8 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
               "Login place": e.in_address ?? `${e.in_lat}, ${e.in_lng}`,
               Logout: time(e.out_at),
               "Logout place": e.out_address ?? (e.out_lat != null ? `${e.out_lat}, ${e.out_lng}` : ""),
-              Hours: e.minutes != null ? Math.round((e.minutes / 60) * 100) / 100 : null,
-              Status: e.status === "OPEN" ? "Logged in" : e.status === "NO_LOGOUT" ? "No logout, half day" : "Complete",
+              Hours: e.minutes != null ? Math.round((countedOf(e) / 60) * 100) / 100 : null,
+              Status: dutyStatus(e),
               Reviewed: e.reviewed_at ? "Yes" : "No",
               Note: e.review_note ?? "",
             }))).catch(() => toast.error("Could not make the Excel file"))
@@ -704,7 +712,7 @@ export function AttendanceReview({ canReview }: { canReview?: boolean }) {
                           <span className="tabular-nums">{time(e.out_at)}</span>
                           <span className="block max-w-[14rem] truncate text-muted-foreground" title={e.out_address ?? undefined}>{e.out_address}</span>
                         </TableCell>
-                        <TableCell className="text-right font-medium tabular-nums">{e.minutes != null ? hours(e.minutes) : "—"}</TableCell>
+                        <TableCell className="text-right font-medium tabular-nums">{e.minutes != null ? hours(countedOf(e)) : "—"}</TableCell>
                         <TableCell><StatusBadge entry={e} /></TableCell>
                         <TableCell className="text-xs">{e.reviewed_at ? "Reviewed" : "Not reviewed"}</TableCell>
                       </TableRow>

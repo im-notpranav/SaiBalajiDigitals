@@ -1,6 +1,6 @@
 import { ROLE_LABEL } from "../utils/roles";
 import { dayKey, todayIST } from "../utils/work-allocation";
-import { clock, code, DAY_STATUS_FILL, DAY_STATUS_LABEL, overtimeCells } from "./attendance-daily";
+import { clock, code, DAY_STATUS_FILL, DAY_STATUS_LABEL, logoutCell, overtimeCells } from "./attendance-daily";
 import { fieldDays, totalsOf, type DayStatus, type FieldMonth } from "./field-days";
 import { workbook, type Cell } from "./styled-xlsx";
 
@@ -23,7 +23,7 @@ export async function monthReport(from: Date, to: Date, userId: number | null) {
 const monthName = (from: Date) => from.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", timeZone: "UTC" });
 const MARK: Record<DayStatus, string> = { PRESENT: "P", HALF_DAY: "HD", ABSENT: "A", ON_LEAVE: "L", DAY_OFF: "OFF", OVERTIME: "OT" };
-const KEY = "P = Present   HD = Half day (no logout)   A = Absent   L = On leave   OFF = Sunday or holiday   OT = Overtime only";
+const KEY = "P = Present   HD = Half day (under 8 hours, or no logout)   A = Absent   L = On leave   OFF = Sunday or holiday   OT = Overtime only";
 
 /** Everyone's month (owner, 2026-12-28): one row per person, one column per date; overtime hours on a second sheet. */
 function registerWorkbook(month: string, people: FieldMonth[]) {
@@ -79,7 +79,7 @@ function personWorkbook(month: string, p: FieldMonth) {
           weekday(d.day),
           d.status ? { text: DAY_STATUS_LABEL[d.status], fill: DAY_STATUS_FILL[d.status] } : "",
           clock(d.in_at, d.day),
-          d.status === "HALF_DAY" ? "No logout" : clock(d.out_at, d.day),
+          logoutCell(d),
           d.minutes ? { min: d.minutes } : "",
           ...overtimeCells(d),
           d.day_off ?? "",

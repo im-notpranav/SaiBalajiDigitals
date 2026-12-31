@@ -21,7 +21,7 @@ export function AttendanceRegisterView({ data }: { data: AttendanceRegister }) {
         <Figures
           items={[
             { label: "Days worked", value: num(t.days) },
-            { label: "Half days", value: num(t.half), note: "no logout" },
+            { label: "Half days", value: num(t.half), note: "under 8 hours or no logout" },
             { label: "Days absent", value: num(t.absent) },
             { label: "Days on leave", value: num(t.leave) },
             { label: "Duty hours", value: hours(t.minutes) },

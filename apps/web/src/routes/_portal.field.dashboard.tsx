@@ -137,7 +137,11 @@ function FieldDashboard() {
               for leave or check your overtime.
             </p>
             <p>
-              <strong>Start overtime</strong> shows after your normal logout, and on Sundays and
+              Work at least <strong>8 hours</strong> before you log out: less is a half day. At most 10 hours
+              are counted.
+            </p>
+            <p>
+              <strong>Start overtime</strong> shows from 10 pm after your normal logout, and on Sundays and
               holidays. The Production Manager approves the hours after you end it.
             </p>
           </DashboardGuide>

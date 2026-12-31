@@ -17,7 +17,8 @@ import { statusOf } from "../services/tracking";
 import { closeMissedLogouts, MAX_SESSION_HOURS, tellMissedOvertime } from "../services/attendance";
 import { addOvertimeEntry, closeMissedOvertime, dayOffName, overtimeStart } from "../services/overtime";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
-import { formatMinutes } from "../utils/work-allocation";
+import { dayKey, formatMinutes } from "../utils/work-allocation";
+import { dutyDay, fullDayAt } from "../services/duty-hours";
 import { isFutureMonth, monthReport, monthWorkbook } from "../services/attendance-report";
 import { fieldDays } from "../services/field-days";
 import { dailyReport, dailyWorkbook, dayReportWorkbook } from "../services/attendance-daily";
@@ -28,7 +29,7 @@ import { dayQuery } from "../utils/validators";
  * Login and logout of pasters, helpers and drivers (owner, 2026-12-22). Each is a photo with the
  * phone's location; the time is the server's, so a wrong phone clock changes nothing. Cost Control,
  * the Production Manager or the Admin enters a missing logout; until then the day is a half day
- * (owner, 2026-12-27). Overtime is a login of its own kind, by the rules in services/overtime.ts.
+ * (owner, 2026-12-27). What the hours count is in services/duty-hours.ts. Overtime is a login of its own kind, by the rules in services/overtime.ts.
  */
 
 class HttpError extends Error {
@@ -72,6 +73,26 @@ const out = ({ photos, day, ...r }: Row) => ({
   in_photo: photos.some((p) => p.kind === "IN"),
   out_photo: photos.some((p) => p.kind === "OUT"),
 });
+
+/**
+ * Field staff's entries with what each counts of the day's duty (`counted`, at most 10 hours a day)
+ * and whether that day is a half day, so every screen agrees with the reports.
+ */
+const outCounted = (rows: Row[]) => {
+  const byDay = new Map<string, Row[]>();
+  for (const r of rows) {
+    if (r.kind !== "DUTY") continue;
+    const key = `${r.user_id} ${dayKey(r.day)}`;
+    byDay.set(key, [...(byDay.get(key) ?? []), r]);
+  }
+  const counts = new Map<number, { counted: number; half_day: boolean }>();
+  for (const logins of byDay.values()) {
+    logins.sort((a, b) => a.in_at.getTime() - b.in_at.getTime());
+    const { counted, days } = dutyDay(dayKey(logins[0].day), logins);
+    logins.forEach((l, i) => counts.set(l.id, { counted: counted[i], half_day: days === 0.5 }));
+  }
+  return rows.map((r) => ({ ...out(r), ...counts.get(r.id) }));
+};
 
 /** The place, sent in a header so it stays out of web addresses and their logs. */
 const placeSchema = z.object({
@@ -256,8 +277,12 @@ export const myAttendance = async (req: Request, res: Response) => {
       overtimeStart(prisma, req.user!.id, now),
       fieldDays(from, to, { userId: req.user!.id, openToday: true }),
     ]);
+    // The open login may be from yesterday, or outside the month asked for.
+    const openDay = open?.kind === "DUTY" ? await prisma.attendance.findMany({ where: { user_id: req.user!.id, kind: "DUTY", day: open.day }, select: { status: true, minutes: true, in_at: true }, orderBy: { in_at: "asc" } }) : [];
     // `tracking` tells the person's page whether their phone is sending its location (2026-12-24).
-    return res.json({ month, today: todayIst(), open: open && out(open), entries: rows.map(out),
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: outCounted(rows),
+      /** When the duty now open becomes a full day; a logout before it is a half day (2026-12-31). */
+      full_day_at: open && fullDayAt(dayKey(open.day), openDay),
       /** Present, absent, on leave or off, for the colours of the calendar (2026-12-28). */
       days: me?.days ?? [],
       tracking: open && statusOf(track, now, await getSetting("track_minutes")),
@@ -286,7 +311,7 @@ export const listAttendance = async (req: Request, res: Response) => {
       // From any month, so an old one is never lost.
       prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, include, orderBy: { in_at: "asc" }, take: 200 }),
     ]);
-    return res.json({ month, today: todayIst(), entries: rows.map(out), people, missed: missed.map(out) });
+    return res.json({ month, today: todayIst(), entries: outCounted(rows), people, missed: outCounted(missed) });
   } catch (err) {
     return fail(res, err, "listAttendance");
   }

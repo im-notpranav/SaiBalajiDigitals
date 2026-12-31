@@ -39,7 +39,7 @@ export async function closeMissedLogouts(now = new Date()): Promise<number> {
     await notifyRole(
       "COST_CONTROL_MANAGER",
       "Missed logout",
-      `${count} ${count === 1 ? "login has" : "logins have"} no logout and ${count === 1 ? "counts" : "count"} as a half day. Enter the logout time to make it a full day.`,
+      `${count} ${count === 1 ? "login has" : "logins have"} no logout and ${count === 1 ? "counts" : "count"} as a half day. Enter the logout time so that the hours count.`,
       "warning",
       null,
       "attendance",

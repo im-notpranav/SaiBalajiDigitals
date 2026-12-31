@@ -109,7 +109,7 @@ export function DailyAttendance() {
                     {view === "all" && (
                       <>
                         <TableCell className="tabular-nums">{clock(r.in_at, data.day)}</TableCell>
-                        <TableCell className="tabular-nums">{r.status === "HALF_DAY" ? <span className="text-destructive">No logout</span> : clock(r.out_at, data.day)}</TableCell>
+                        <TableCell className="tabular-nums">{r.status === "HALF_DAY" && !r.out_at ? <span className="text-destructive">No logout</span> : clock(r.out_at, data.day)}</TableCell>
                         <TableCell className="text-right tabular-nums">{r.minutes ? hours(r.minutes) : "—"}</TableCell>
                         <TableCell className="text-right tabular-nums">
                           {r.overtime.map((o) => <div key={o.in_at} className="text-xs text-muted-foreground">{clock(o.in_at, data.day)} to {o.out_at ? clock(o.out_at, data.day) : "no logout"}</div>)}

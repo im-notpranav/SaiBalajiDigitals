@@ -5,7 +5,7 @@ import { phoneSettings, stopTime } from "../../src/services/tracking";
 import { setSetting } from "../../src/utils/app-settings";
 import { as, makeUser, onlyActiveCcm, prisma } from "./helpers";
 
-/** Overtime by login and logout, half days, holidays, the monthly report (owner, 2026-12-27). */
+/** Overtime by login and logout, half days, holidays, the monthly report (owner, 2026-12-27); from 10 pm on a working day (2026-12-31). */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 let ccm: U, pm: U, admin: U, csm: U, head: U;
@@ -44,19 +44,22 @@ async function workday(u: U, day = 4) {
 }
 
 describe("overtime on a working day", () => {
-  it("starts after the normal logout, once, with photo, place and work details", async () => {
+  it("starts from 10 pm after the normal logout, once, with photo, place and work details", async () => {
     const p = await makeUser("PASTER");
     expect((await otIn(p)).status).toBe(409);
     await send(p, "in");
     expect((await otIn(p)).body.message).toMatch(/normal duty first/);
     at(4, "18:00");
     await send(p, "out");
+    expect((await as(p).get("/api/attendance/mine")).body.overtime).toEqual({ can_start: false, why: "Overtime starts at 10 pm." });
+    at(4, "21:59");
+    expect((await otIn(p)).body.message).toBe("Overtime starts at 10 pm.");
+    at(4, "22:00");
     expect((await as(p).get("/api/attendance/mine")).body.overtime).toEqual({ can_start: true, why: null });
 
     expect((await send(p, "overtime/in")).status).toBe(400);
     expect((await send(p, "overtime/in", "Board fixing", null)).status).toBe(400);
     expect((await send(csm, "overtime/in", "Board fixing")).status).toBe(403);
-    at(4, "19:00");
     expect((await otIn(p)).body.entry).toMatchObject({ kind: "OVERTIME", status: "OPEN", in_details: "Board fixing", in_photo: true });
     expect(await prisma.notification.count({ where: { user_id: pm.id, title: `${p.name} started overtime` } })).toBe(1);
     // Neither login nor the normal logout works while on overtime.
@@ -64,18 +67,19 @@ describe("overtime on a working day", () => {
     expect((await send(p, "out")).status).toBe(409);
     expect((await send(p, "overtime/out")).status).toBe(400);
 
-    at(4, "21:40");
+    at(4, "23:40");
     const done = await otOut(p);
-    expect(done.body.entry).toMatchObject({ status: "DONE", out_details: "Board fixed", overtime: { minutes: 160, status: "PENDING" } });
-    expect(await entryOf(p)).toMatchObject({ start_time: "19:00", end_time: "21:40", minutes: 160, remarks: "Board fixing / Board fixed" });
+    expect(done.body.entry).toMatchObject({ status: "DONE", out_details: "Board fixed", overtime: { minutes: 100, status: "PENDING" } });
+    expect(await entryOf(p)).toMatchObject({ start_time: "22:00", end_time: "23:40", minutes: 100, remarks: "Board fixing / Board fixed" });
     expect((await otIn(p)).body.message).toMatch(/One is allowed/);
   });
 
   it("two taps at once start one overtime, and make one entry", async () => {
     const p = await makeUser("PASTER");
     await workday(p);
+    at(4, "22:00");
     expect((await Promise.all([otIn(p), otIn(p)])).map((r) => r.status).sort()).toEqual([201, 409]);
-    at(4, "19:00");
+    at(4, "23:00");
     expect((await Promise.all([otOut(p), otOut(p)])).map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await prisma.overtimeEntry.count({ where: { user_id: p.id } })).toBe(1);
   });
@@ -152,24 +156,25 @@ describe("a missed overtime logout", () => {
   it("closes after 12 hours with 1 hour, and the Production Manager can enter the real time", async () => {
     const p = await makeUser("PASTER");
     await workday(p);
-    at(4, "19:00");
+    at(4, "22:00");
     await otIn(p);
-    at(5, "06:59");
+    at(5, "09:59");
     await closeMissedLogouts();
     expect(await prisma.overtimeEntry.count({ where: { user_id: p.id } })).toBe(0);
-    at(5, "07:01");
+    at(5, "10:01");
     await Promise.all([closeMissedLogouts(), closeMissedLogouts()]);
     const e = await entryOf(p);
-    expect(e).toMatchObject({ minutes: 60, missed_logout: true, status: "PENDING", end_time: "20:00" });
+    expect(e).toMatchObject({ minutes: 60, missed_logout: true, status: "PENDING", end_time: "23:00" });
     expect(await prisma.overtimeEntry.count({ where: { user_id: p.id } })).toBe(1);
     expect(await prisma.notification.count({ where: { user_id: p.id, title: "Overtime logout missed" } })).toBe(1);
 
+    at(5, "11:00");
     const edit = (u: U, b: object) => as(u).put(`/api/overtime/${e.id}`).send(b);
-    const real = "2027-01-04T22:30:00+05:30";
+    const real = "2027-01-05T01:30:00+05:30";
     expect((await edit(ccm, { out_at: real, reason: "Saw the photos" })).status).toBe(403);
     expect((await edit(pm, { out_at: real })).status).toBe(400);
     expect((await edit(pm, { minutes: 120, reason: "Saw the photos" })).status).toBe(403);
-    expect((await edit(pm, { out_at: "2027-01-05T08:00:00+05:30", reason: "Saw the photos" })).status).toBe(400);
+    expect((await edit(pm, { out_at: "2027-01-05T10:30:00+05:30", reason: "Saw the photos" })).status).toBe(400);
     const ok = await edit(pm, { out_at: real, reason: "Saw the photos" });
     expect(ok.body).toMatchObject({ minutes: 210, missed_logout: true, edit_reason: "Saw the photos", login: { status: "DONE", out_corrected: true } });
   });
@@ -180,15 +185,15 @@ describe("deciding", () => {
   beforeAll(async () => {
     p = await makeUser("PASTER");
     await workday(p);
-    at(4, "19:00");
+    at(4, "22:00");
     await otIn(p);
-    at(4, "21:00");
+    at(5, "00:00");
     await otOut(p);
     id = (await entryOf(p)).id;
   });
 
   it("Cost Control sees nothing of it, photos included, until it is approved", async () => {
-    at(4, "22:00");
+    at(5, "01:00");
     const a = (await entryOf(p)).attendance_id;
     const seen = async (u: U) => (await as(u).get("/api/overtime?from=2027-01-01&to=2027-01-31")).body.entries.some((e: any) => e.id === id);
     const report = async () => (await as(ccm).get(`/api/attendance/report?month=2027-01&user_id=${p.id}`)).body;
@@ -214,14 +219,15 @@ describe("deciding", () => {
   it("the Admin can change the hours of an approved one, up to 8", async () => {
     expect((await as(admin).put(`/api/overtime/${id}`).send({ minutes: 481, reason: "Agreed" })).status).toBe(400);
     const r = await as(admin).put(`/api/overtime/${id}`).send({ minutes: 90, reason: "Agreed" });
-    expect(r.body).toMatchObject({ minutes: 90, end_time: "20:30", status: "APPROVED", editor: { id: admin.id } });
+    expect(r.body).toMatchObject({ minutes: 90, end_time: "23:30", status: "APPROVED", editor: { id: admin.id } });
   });
 
   it("the Admin may approve as backup, and a rejection tells the person why", async () => {
     const q = await makeUser("HELPER");
     await workday(q);
+    at(4, "22:00");
     await otIn(q);
-    at(4, "19:00");
+    at(4, "23:00");
     await otOut(q);
     const e = await entryOf(q);
     expect((await decide(pm, e.id, "REJECTED")).status).toBe(400);
@@ -259,7 +265,7 @@ describe("half days and the report", () => {
     expect(await report()).toMatchObject({ rows: [{ days: 1, minutes: 540 }], totals: [{ full_days: 1, half_days: 0 }] });
   });
 
-  it("a proper logout later the same day makes it a full day", async () => {
+  it("a proper logout later the same day does not make up for under 8 hours", async () => {
     const p = await makeUser("PASTER");
     const day = new Date("2027-01-04");
     const place = { in_lat: 1, in_lng: 1 };
@@ -269,7 +275,7 @@ describe("half days and the report", () => {
         { user_id: p.id, day, status: "DONE", in_at: new Date("2027-01-04T08:30:00Z"), out_at: new Date("2027-01-04T12:30:00Z"), minutes: 240, ...place },
       ],
     });
-    expect((await as(admin).get(`/api/attendance/report?month=2027-01&user_id=${p.id}`)).body.rows).toMatchObject([{ days: 1, minutes: 240 }]);
+    expect((await as(admin).get(`/api/attendance/report?month=2027-01&user_id=${p.id}`)).body.rows).toMatchObject([{ days: 0.5, minutes: 240 }]);
     expect((await as(csm).get("/api/attendance/report")).status).toBe(403);
   });
 });
@@ -288,7 +294,7 @@ describe("tracking", () => {
   it("runs through overtime, past the 10 pm cutoff of normal duty", async () => {
     const p = await makeUser("PASTER");
     await workday(p);
-    at(4, "21:00");
+    at(4, "22:00");
     await otIn(p);
     const now = new Date();
     expect(stopTime(now, "OVERTIME").getTime() - now.getTime()).toBe(12 * 3_600_000);

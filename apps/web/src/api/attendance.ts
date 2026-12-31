@@ -26,7 +26,12 @@ export interface AttendanceEntry {
   out_lng: number | null;
   out_accuracy_m: number | null;
   out_address: string | null;
+  /** From the login to the logout. */
   minutes: number | null;
+  /** In lists of field staff's duty: the minutes that count, at most 10 hours a day (2026-12-31). */
+  counted?: number;
+  /** In the same lists: the day is a half day, being under 8 hours or without a logout. */
+  half_day?: boolean;
   reviewed_at: string | null;
   reviewer: { id: number; name: string } | null;
   review_note: string | null;
@@ -48,6 +53,8 @@ export const fetchMyAttendance = (month: string) =>
     /** "Sunday" or a holiday's name: overtime only. */
     day_off: string | null;
     overtime: { can_start: boolean; why: string | null };
+    /** When the duty now open becomes a full day; a logout before it is a half day. */
+    full_day_at: string | null;
   }>("/attendance/mine", { params: { month } });
 
 export const fetchAttendance = (month: string) =>

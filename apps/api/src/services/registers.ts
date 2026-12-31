@@ -439,7 +439,7 @@ export async function attendanceRegister(month: string): Promise<Register> {
   const due = add(rows, (x) => x.full_days + x.half_days + x.absent + x.leave);
   const totals = { people: rows.length, rate: pct(add(rows, (x) => x.days), due), days: add(rows, (x) => x.days), half: add(rows, (x) => x.half_days), absent: add(rows, (x) => x.absent), leave: add(rows, (x) => x.leave), minutes: add(rows, (x) => x.minutes), overtime_minutes: add(rows, (x) => x.overtime_minutes) };
   const t = "Sai Balaji Digitals - Attendance Register";
-  const note = `${monthLabel(month)}    P present, H half day (no logout), A absent, L leave, OT overtime only, – Sunday or holiday`;
+  const note = `${monthLabel(month)}    P present, H half day (under 8 hours, or no logout), A absent, L leave, OT overtime only, – Sunday or holiday`;
   return {
     data: { month, totals, daily, rows },
     sheets: [
