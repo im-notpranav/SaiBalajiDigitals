@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useShortClient } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -195,7 +196,7 @@ function LineRow({ l, move }: { l: MachineLine; move?: React.ReactNode }) {
         <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", ageTone(days))}>{days}D</span>
       </div>
       <div className="truncate" title={`${l.media} · ${short(l.order.client_name)}`}>
-        <span className="font-medium">{l.media}</span> <span className="whitespace-nowrap text-muted-foreground">{lineSize(l)}</span>
+        <span className="font-medium"><NameText>{l.media}</NameText></span> <span className="whitespace-nowrap text-muted-foreground">{lineSize(l)}</span>
       </div>
       <MachineParts parts={l.parts} />
       <div className="flex items-center justify-between gap-2 text-muted-foreground">

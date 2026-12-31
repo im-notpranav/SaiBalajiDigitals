@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -636,7 +637,7 @@ function RateClientPicker({
                         value === c.name ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    <span className="flex-1 truncate">{short(c.name)}</span>
+                    <span className="flex-1 truncate"><NameText>{short(c.name)}</NameText></span>
                     <span className="ml-2 shrink-0 text-xs text-muted-foreground">
                       {c.code ?? ""}
                     </span>
@@ -878,7 +879,7 @@ function UploadDialog({
               <ul className="max-h-48 overflow-y-auto rounded-lg border p-2 text-xs tabular-nums">
                 {result.rows.map((r) => (
                   <li key={r.row}>
-                    {r.client} · {r.media} · {inr(r.rate)} from {r.effective_from}
+                    {r.client} · <NameText>{r.media}</NameText> · {inr(r.rate)} from {r.effective_from}
                   </li>
                 ))}
               </ul>

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { Size } from "@/components/common/Size";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useState } from "react";
@@ -189,11 +190,11 @@ function DraftDialog({ id, orderLink, onClose }: { id: number | null; orderLink:
                             {k === 0 && (
                               <>
                                 <span className="font-medium">{s.store_name}</span>
-                                <span className="block text-xs text-muted-foreground">{s.location}</span>
+                                <span className="block text-xs text-muted-foreground"><NameText>{s.location}</NameText></span>
                               </>
                             )}
                           </TableCell>
-                          <TableCell>{it.media}</TableCell>
+                          <TableCell><NameText>{it.media}</NameText></TableCell>
                           <TableCell className="whitespace-nowrap text-right tabular-nums"><Size w={it.width_inches} h={it.height_inches} /></TableCell>
                           <TableCell className="text-right tabular-nums">{it.qty}</TableCell>
                           <TableCell className="text-right tabular-nums">{it.rate}</TableCell>

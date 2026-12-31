@@ -116,6 +116,11 @@ export function destinationFor(role: UserRole, link: string): string {
     const page = role === "TELECALLER" ? "/telecaller/leads" : role === "CSM" ? "/employee/leads" : isAdminView ? "/admin/leads" : null;
     if (page) return id(a) ? `${page}/${a}` : page;
   }
+  // An email of a quotation that did not go (2026-12-30).
+  if (kind === "quotation" && id(a)) {
+    if (isAdminView) return `/admin/quotations/${a}`;
+    if (role === "CSM") return `/employee/quotations/${a}`;
+  }
   // Client requests and complaints (owner, 2026-12-27): the client's own page, or our side's.
   if (kind === "request" || kind === "complaint") {
     const page = role === "CLIENT" ? `/client/${kind}s` : kind === "complaint" ? (role === "ADMIN" ? "/admin/complaints" : null) : role === "CSM" ? "/employee/client-requests" : isAdminView ? "/admin/client-requests" : null;

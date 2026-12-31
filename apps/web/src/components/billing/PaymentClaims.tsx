@@ -21,6 +21,7 @@ import {
   type OrderClaims,
   type PaymentClaim,
 } from "@/api/paymentClaims";
+import { receiptNote, ReceiptTick } from "@/components/billing/ReceiptTick";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -130,7 +131,7 @@ export function OrderPaymentClaims({ orderId, orderNo }: { orderId: number; orde
         </ul>
       )}
       {form && <ClaimForm key={form === "new" ? "new" : form.id} orderId={orderId} orderNo={orderNo} data={data} claim={form === "new" ? null : form} onClose={() => setForm(null)} />}
-      {open && <CheckClaim key={`${open.id}-${open.updated_at}`} claim={open} orderNo={orderNo} received={data.received} short={data.short} onClose={() => setChecking(null)} />}
+      {open && <CheckClaim key={`${open.id}-${open.updated_at}`} claim={open} orderNo={orderNo} received={data.received} short={data.short} receiptTo={data.receipt_to} onClose={() => setChecking(null)} />}
     </section>
   );
 }
@@ -263,14 +264,21 @@ function ClaimForm({ orderId, orderNo, data, claim, onClose }: { orderId: number
 }
 
 /** The photo and remarks beside what the order still owes, then approve or reject with a reason. */
-function CheckClaim({ claim: c, orderNo, client, received, short, onClose }: { claim: PaymentClaim; orderNo: string; client?: string; received: number; short: number; onClose: () => void }) {
+function CheckClaim({ claim: c, orderNo, client, received, short, receiptTo, onClose }: { claim: PaymentClaim; orderNo: string; client?: string; received: number; short: number; receiptTo: string | null; onClose: () => void }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [noPreview, setNoPreview] = useState(false);
+  const [receipt, setReceipt] = useState(true);
+  const asked = receipt && !!receiptTo;
   const decide = useMutation({
-    mutationFn: async (how: "approve" | "reject") => { await (how === "approve" ? approveClaim(c) : rejectClaim(c, reason!.trim())); },
-    onSuccess: (_, how) => {
-      toast.success(how === "approve" ? `${inr(c.amount)} recorded on ${orderNo}` : "Rejected. The CSM has been told.");
+    mutationFn: async (how: "approve" | "reject") => {
+      if (how === "approve") return (await approveClaim(c, asked)).receipt_sent;
+      await rejectClaim(c, reason!.trim());
+      return null;
+    },
+    onSuccess: (sent, how) => {
+      if (how === "approve") toast.success(`${inr(c.amount)} recorded on ${orderNo}`, { description: receiptNote(asked, sent) });
+      else toast.success("Rejected. The CSM has been told.");
       onClose();
     },
     onError: (err) => toast.error("Not saved", { description: friendlyError(err) }),
@@ -313,12 +321,15 @@ function CheckClaim({ claim: c, orderNo, client, received, short, onClose }: { c
             {c.decider && <span className="text-muted-foreground">{c.decider.name}, {day(c.decided_at)}{c.decision_note ? `: ${c.decision_note}` : ""}</span>}
           </div>
         ) : reason === null ? (
+          <>
+          <ReceiptTick to={receiptTo} checked={receipt} onChange={setReceipt} />
           <DialogFooter data-actions="" className="gap-2 sm:space-x-0">
             <Button variant="outline" disabled={busy} onClick={() => setReason("")}><X aria-hidden /> Reject</Button>
             <Button disabled={busy || c.amount > short + 0.005} onClick={() => decide.mutate("approve")}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Approve and record
             </Button>
           </DialogFooter>
+          </>
         ) : (
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 3 && !busy) decide.mutate("reject"); }}>
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why is it rejected?" aria-label="Why is it rejected?" autoFocus />
@@ -424,7 +435,7 @@ export function PaymentClaimsTable() {
           </ScrollTable>
         </div>
       )}
-      {open && <CheckClaim key={`${open.id}-${open.updated_at}`} claim={open} orderNo={open.order.order_no} client={open.order.client_name} received={open.order.received} short={open.order.short} onClose={() => setOpenId(null)} />}
+      {open && <CheckClaim key={`${open.id}-${open.updated_at}`} claim={open} orderNo={open.order.order_no} client={open.order.client_name} received={open.order.received} short={open.order.short} receiptTo={open.order.receipt_to} onClose={() => setOpenId(null)} />}
     </div>
   );
 }

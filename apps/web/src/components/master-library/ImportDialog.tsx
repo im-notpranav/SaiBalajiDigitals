@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileSpreadsheet, Loader2, Upload } from "lucide-react";
@@ -260,7 +261,7 @@ function SheetDetail({ s }: { s: ImportSheetSummary }) {
                 )}
               </td>
               <td className="px-3 py-1.5">
-                <span className="font-medium">{r.name}</span>
+                <span className="font-medium"><NameText>{r.name}</NameText></span>
                 {r.detail && <div className="text-xs text-muted-foreground sm:hidden">{r.detail}</div>}
               </td>
               <td className="hidden px-3 py-1.5 text-muted-foreground sm:table-cell">{r.detail}</td>

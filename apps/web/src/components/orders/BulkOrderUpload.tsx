@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { askConfirm } from "@/lib/title-case";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useEffect, useRef, useState } from "react";
@@ -501,9 +502,9 @@ export function BulkOrderUpload({ pickCsm, ordersLink }: { pickCsm: boolean; ord
                         {o.stores.flatMap((s) =>
                           s.items.map((it, i) => (
                             <TableRow key={`${s.store_name}-${s.location}-${i}`}>
-                              <TableCell>{s.location}</TableCell>
+                              <TableCell><NameText>{s.location}</NameText></TableCell>
                               <TableCell>{s.store_name}</TableCell>
-                              <TableCell>{it.media}</TableCell>
+                              <TableCell><NameText>{it.media}</NameText></TableCell>
                               <TableCell className="text-right">{it.width_inches || "–"}</TableCell>
                               <TableCell className="text-right">{it.height_inches || "–"}</TableCell>
                               <TableCell className="text-right">{it.qty}</TableCell>

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useLinkParam } from "@/hooks/useLinkParam";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -113,8 +114,8 @@ function MyClients() {
                 {t.rows.map((c) => (
                   <tr key={c.id} className="border-b last:border-0">
                     <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">{c.code ?? "—"}</td>
-                    <td className="px-4 py-2.5 font-medium">{c.name} {view === "all" && !c.is_active && <ArchivedBadge />}</td>
-                    <td className="px-4 py-2.5">{c.short_name ?? "—"}</td>
+                    <td className="px-4 py-2.5 font-medium"><NameText>{c.name}</NameText> {view === "all" && !c.is_active && <ArchivedBadge />}</td>
+                    <td className="px-4 py-2.5">{c.short_name ? <NameText>{c.short_name}</NameText> : "—"}</td>
                     <td className="px-4 py-2.5">
                       {c.contact_person ?? "—"}
                       <div className="text-xs text-muted-foreground">{c.contact_number}</div>

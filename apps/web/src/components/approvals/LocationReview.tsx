@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { entriesQuery } from "@/components/master-library/MasterListTab";
 import { StoredNames } from "@/components/master-library/StoredNames";
+import { StateSelect } from "@/components/master-library/StateSelect";
+import { NameText } from "@/components/common/NameText";
 import { useOpenBranches } from "@/api/branches";
 import { LOCALITY_LABELS, confirmLocations, masterKeys, type Locality } from "@/api/masterLibrary";
 import { friendlyError } from "@/lib/friendly-error";
@@ -164,9 +166,9 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
                       aria-label={`Tick ${e.name}`}
                     />
                   </td>
-                  <td className="px-3 py-1.5 font-medium">{e.name}</td>
+                  <td className="px-3 py-1.5 font-medium"><NameText>{e.name}</NameText></td>
                   <td className="px-3 py-1.5 text-muted-foreground">{e.district || "—"}</td>
-                  <td className="px-3 py-1.5 text-muted-foreground">{e.state || "—"}</td>
+                  <td className="px-3 py-1.5 text-muted-foreground">{e.state ? <span className="as-typed">{e.state}</span> : "—"}</td>
                   <td className="px-3 py-1.5 text-right text-xs tabular-nums text-muted-foreground">
                     {e.usage || "—"}
                   </td>
@@ -210,15 +212,7 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
           aria-label="District"
           maxLength={80}
         />
-        <Input
-          value={state}
-          onChange={(e) => setState(e.target.value)}
-          placeholder="State *"
-          aria-invalid={needState}
-          className="h-9 w-40"
-          aria-label="State"
-          maxLength={80}
-        />
+        <StateSelect value={state} onChange={setState} aria-invalid={needState} className="h-9 w-44" />
         {(needDistrict || needState) && (
           <p className="text-xs text-muted-foreground">
             Enter the {[needDistrict && "district", needState && "state"].filter(Boolean).join(" and ")}.

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -100,7 +101,7 @@ function RateRow({ entry, which, label, onSaved }: { entry: MasterEntry; which: 
         }}
       >
         <div className="min-w-0 flex-1 basis-48">
-          <p className="break-words font-medium">{entry.name}</p>
+          <p className="break-words font-medium"><NameText>{entry.name}</NameText></p>
           <p className="text-xs text-muted-foreground">{usageText("MEDIA", entry)}</p>
         </div>
         <span className="text-xs text-muted-foreground">₹ per {unit(!!entry.per_piece)}</span>

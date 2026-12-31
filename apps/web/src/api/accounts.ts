@@ -49,13 +49,17 @@ export interface OrderPaymentPicture {
   bills: { id: number; invoice_no: string; bill_amount: number; tax_amount: number; total: number; billing_date: string | null; is_cash: boolean; no_bill: boolean; received: number; due: number }[];
   payments: { id: number; amount: number; paid_on: string; method: string | null; reference: string | null; note: string | null; recorded_by: string | null; created_at: string }[];
   follow_ups: { id: number; note: string; created_at: string; author: { id: number; name: string } | null }[];
+  /** Where a payment's receipt is emailed; null when the client gets none. */
+  receipt_to: string | null;
+  /** Only in the answer to a payment just recorded. */
+  receipt_sent?: string | null;
 }
 
 export const fetchOrderPayments = (id: number) => apiFetch<OrderPaymentPicture>(`/orders/${id}/payments`);
 
 export const recordOrderPayment = (
   id: number,
-  data: { amount: number; paid_on: string; method: PaymentMethod | null; reference: string; note: string; seen_paid: number },
+  data: { amount: number; paid_on: string; method: PaymentMethod | null; reference: string; note: string; seen_paid: number; receipt: boolean },
 ) => apiFetch<OrderPaymentPicture>(`/orders/${id}/payments`, { method: "POST", data });
 
 export const moveOrderPayment = (id: number, data: { from_invoice_id: number; to_invoice_id: number; amount: number }) =>

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -137,7 +138,7 @@ function LineCosts({ lines, onEdit }: { lines: Line[]; onEdit: (l: Line) => void
           <li key={l.id} className="flex items-center gap-3 px-3 py-2">
             <div className="min-w-0 flex-1">
               <p className="font-medium">
-                {l.media}
+                <NameText>{l.media}</NameText>
                 {l.kind !== "Normal" && <span className="ml-2 rounded-md bg-[#ff7a00]/15 px-1.5 py-0.5 text-xs font-semibold text-[#a84300] dark:text-[#ffb870]">{l.kind}</span>}
               </p>
               <p className="text-xs tabular-nums text-muted-foreground">
@@ -175,7 +176,7 @@ function LineCostDialog({ line, onClose }: { line: Line; onClose: () => void }) 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Production cost of {line.media}</DialogTitle>
+          <DialogTitle>Production cost of <NameText>{line.media}</NameText></DialogTitle>
           <DialogDescription>
             For this line of this order only. {line.usual ? `The usual cost is ₹${num(line.usual.rate)} per ${unit(line.usual.per_piece)}${line.usual.standard_used ? ", its standard rate" : ""}.` : "This line item has no usual cost yet."}
           </DialogDescription>

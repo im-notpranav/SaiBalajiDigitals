@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { FinanceDecision } from "@/components/orders/FinanceDecision";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -346,7 +347,7 @@ function OrderDetailAccountant() {
                       <Store className="h-4 w-4 text-muted-foreground" />
                       <span className="flex-1 min-w-0">
                         <span className="font-medium">{storeRef(s)}</span>
-                        <span className="ml-2 text-muted-foreground">{s.location}</span>
+                        <span className="ml-2 text-muted-foreground"><NameText>{s.location}</NameText></span>
                         {s.po_number && <span className="ml-2 text-xs text-muted-foreground">PO {s.po_number}</span>}
                       </span>
                       <span className="font-semibold">{inr(Number(s.total_amount ?? 0))}</span>

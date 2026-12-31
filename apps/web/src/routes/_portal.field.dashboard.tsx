@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { OrderNotesButton } from "@/components/orders/OrderNotes";
 import { fetchRecces } from "@/api/recces";
@@ -124,7 +125,8 @@ function FieldDashboard() {
           <DashboardGuide title="How this page works">
             <p>
               <strong>Today</strong> shows your work for today. Tap <strong>Start job</strong> when you
-              begin and add a <strong>before</strong> photo of each store. When you finish, add an <strong>after</strong> photo and tap <strong>Mark completed</strong>. The CSM and the Production
+              begin and add a <strong>before</strong> photo of each store. When you finish, add an
+              <strong>after</strong> photo and tap <strong>Mark completed</strong>. The CSM and the Production
               Manager are told straight away.
             </p>
             <p>
@@ -340,7 +342,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
                 target="_blank"
                 rel="noreferrer"
               >
-                {job.area.name}
+                <NameText>{job.area.name}</NameText>
               </a>
             ) : (
               (jobPlace(job) ?? "Location to be confirmed")
@@ -361,7 +363,7 @@ function JobCard({ job, highlight, muted }: { job: MyJob; highlight?: boolean; m
                 <span className="min-w-0 flex-1">
                   {s.store_name}
                   {s.location ? (
-                    <span className="text-xs text-muted-foreground"> · {s.location}</span>
+                    <span className="text-xs text-muted-foreground"> · <NameText>{s.location}</NameText></span>
                   ) : null}
                   {s.address && !isLink(s.address) && (
                     <span className="block break-words text-xs text-muted-foreground">

@@ -152,6 +152,7 @@ const FEATURES: Feature[] = [
     ["WhatsApp templates", "?tab=templates", "message text"],
     ["WhatsApp people", "?tab=people", "numbers phone"],
   ]),
+  ...on("/admin/emails", [["Email log", "", "mail sent failed delivery invoice quotation client"]]),
   ...on("/admin/settings", [
     ["Approval alerts", "?focus=approval-alerts", "notification email"],
     ["Order number sequence", "?focus=order-numbers", "series next number lock"],

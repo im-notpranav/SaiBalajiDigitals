@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useMemo, useState } from "react";
 import { TableSearch } from "@/components/common/TableTools";
 import type { MasterEntry, MasterKind } from "@/api/masterLibrary";
@@ -39,7 +40,7 @@ export function StoredNames({
   const row = (e: MasterEntry, warn: boolean) => {
     const text = (
       <>
-        <span className="block break-words font-medium">{e.name}</span>
+        <span className="block break-words font-medium"><NameText>{e.name}</NameText></span>
         <span className="block text-xs text-muted-foreground">
           {[e.district, e.state, e.code, !e.is_active && "Archived"].filter(Boolean).join(", ")}
         </span>

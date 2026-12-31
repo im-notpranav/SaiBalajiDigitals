@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { askConfirm } from "@/lib/title-case";
 import { useLineRules } from "@/api/rateCards";
@@ -14,6 +15,7 @@ import {
   FileSpreadsheet,
   FileText,
   Loader2,
+  Mail,
   Pencil,
   Plus,
   Send,
@@ -45,6 +47,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { SendEmailDialog } from "@/components/common/SendEmailDialog";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
@@ -313,6 +316,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState<"pdf" | "share" | "xlsx" | null>(null);
   const [converting, setConverting] = useState(false);
+  const [emailing, setEmailing] = useState(false);
   const q = useQuery({ queryKey: ["quotation", id], queryFn: () => fetchQuotation(id) });
   const listPath = base === "/admin" ? "/admin/quotations" : "/employee/quotations";
 
@@ -431,6 +435,12 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                     {d.status === "DRAFT" ? "Edit" : "Edit for client changes"}
                   </Button>
                 )}
+                {(d.status === "DRAFT" || d.status === "SENT" || d.status === "APPROVED") && (
+                  <Button size="sm" variant={d.status === "DRAFT" ? "default" : "outline"} onClick={() => setEmailing(true)}>
+                    <Mail className="mr-1.5 h-4 w-4" />
+                    Email to client
+                  </Button>
+                )}
                 {d.status === "DRAFT" && (
                   <Button
                     size="sm"
@@ -489,10 +499,22 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
             )}
           </div>
 
+          {emailing && (
+            <SendEmailDialog
+              about={{ kind: "quotation", id }}
+              title={`Email quotation ${d.quote_no}${d.revision ? ` Rev ${d.revision}` : ""}`}
+              onClose={() => setEmailing(false)}
+              onSent={() => {
+                q.refetch();
+                qc.invalidateQueries({ queryKey: ["quotations"] });
+              }}
+            />
+          )}
+
           <div className="surface-panel grid gap-3 p-4 text-sm md:grid-cols-2">
             <div>
               <p className="text-xs text-muted-foreground">To</p>
-              <p className="font-medium">M/s. {d.client_name}</p>
+              <p className="font-medium">M/s. <NameText>{d.client_name}</NameText></p>
               <p className="whitespace-pre-line">{d.to_address || "—"}</p>
               <p>GST: {d.to_gstin || "—"}</p>
               {d.lead && (
@@ -540,7 +562,7 @@ export function QuotationDetailPage({ base, id }: { base: QuoteBase; id: number 
                       )}
                     </td>
                     <td className="px-3 py-2">{i.store_name}</td>
-                    <td className="px-3 py-2">{i.area_name}</td>
+                    <td className="px-3 py-2"><NameText>{i.area_name}</NameText></td>
                     <td className="px-3 py-2">{i.description}</td>
                     <td className="px-3 py-2 text-center">{num(i.width_in)}</td>
                     <td className="px-3 py-2 text-center">{num(i.height_in)}</td>
@@ -813,7 +835,7 @@ function MakeOrderDialog({
           <DialogTitle>Make an order from {d.quote_no}</DialogTitle>
           <DialogDescription>
             Tick the lines the client approved. Change any rate, size or qty, or add lines, before
-            making the order for {d.client_name}. Each store and area becomes a store on the order.
+            making the order for <NameText>{d.client_name}</NameText>. Each store and area becomes a store on the order.
           </DialogDescription>
         </DialogHeader>
         {forLead && (
@@ -821,7 +843,7 @@ function MakeOrderDialog({
             <Label htmlFor="order-client">Client *</Label>
             <ClientCombobox standard id="order-client" value={newClient} onChange={setNewClient} />
             <p className="text-xs text-muted-foreground">
-              {d.client_name} is a lead. Pick it from the clients, or ask for it here if it is not in the list. Making the order converts {d.lead!.lead_no}.
+              <NameText>{d.client_name}</NameText> is a lead. Pick it from the clients, or ask for it here if it is not in the list. Making the order converts {d.lead!.lead_no}.
             </p>
           </div>
         )}

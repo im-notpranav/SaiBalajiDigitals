@@ -17,7 +17,8 @@ import { notifyNameRequestDecided, notifyNameRequested } from "../services/notif
 import { refreshDrafts } from "../services/upload-drafts";
 import { purgedYearList } from "../services/fy-archive";
 import { fyOf } from "../utils/fy";
-import { sendClientWelcomeEmail } from "../services/email.service";
+import { stateOfGstin } from "../utils/states";
+import { sendClientWelcomeEmail } from "../services/email/client-mail";
 import {
   MASTER_KINDS,
   properName,
@@ -37,6 +38,7 @@ import {
   type SheetPlan,
 } from "../utils/master-workbook";
 import {
+  anyState,
   approveRequestSchema,
   clientEntrySchema,
   locationEntrySchema,
@@ -141,6 +143,7 @@ const CLIENT_SELECT = {
   contact_number: true,
   email: true,
   address: true,
+  state: true,
   gstin: true,
   is_house: true,
   is_cash: true,
@@ -175,10 +178,13 @@ async function nextClientCodes(db: Db, count: number, taken: Iterable<string> = 
   return out;
 }
 
-const CLIENT_EXTRA = ["short_name", "address", "gstin", "contact_person", "contact_number", "email", "csm_name"] as const;
+const CLIENT_EXTRA = ["short_name", "address", "state", "gstin", "contact_person", "contact_number", "email", "csm_name"] as const;
 /** The client columns a body carries (undefined when not given, so an edit leaves the rest). */
 const clientExtras = (d: Record<string, unknown>) =>
   Object.fromEntries(CLIENT_EXTRA.filter((k) => d[k] !== undefined).map((k) => [k, (d[k] as string | null) ?? null]));
+
+/** The state a new client's GSTIN gives, when none was picked. */
+const gstState = (d: { gstin?: string | null; no_bill?: boolean }) => (d.no_bill ? null : stateOfGstin(d.gstin));
 
 type CsmFields = { csm_user_id?: number | null; backup_csm_user_id?: number | null; backup_finance?: boolean; backup_conversion?: boolean };
 type BranchCsm = CsmFields & { branch_id: number };
@@ -615,6 +621,7 @@ export const createMasterEntry = async (req: Request, res: Response) => {
       const listed = await loadEntries(tx, kind);
       if (kind === "CLIENT") {
         if (d.is_cash) throw new HttpError(400, NO_OWN_CASH);
+        d.state ??= gstState(d);
         const problem = newClientProblem(d);
         if (problem) throw new HttpError(400, problem);
       }
@@ -1077,7 +1084,7 @@ export const masterExport = async (req: Request, res: Response) => {
     const [clients, media, locations] = await Promise.all([
       prisma.client.findMany({
         where: { is_cash: false },
-        select: { name: true, code: true, is_active: true, short_name: true, address: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
+        select: { name: true, code: true, is_active: true, short_name: true, address: true, state: true, gstin: true, contact_person: true, contact_number: true, email: true, csm_name: true },
       }),
       prisma.media.findMany({ select: { name: true, is_active: true, hsn_code: true, standard_rate: true, rate_varies: true, per_piece: true, defaultMachine: { select: { name: true, ...machineBranch } }, machines: { select: { machine: { select: { name: true, ...machineBranch } } }, orderBy: { machine_id: "asc" } } } }),
       prisma.area.findMany({ select: AREA_SELECT }),
@@ -1314,6 +1321,7 @@ export const createNameRequest = async (req: Request, res: Response) => {
     if (kind === "CLIENT") {
       if (details.data.is_cash) return res.status(400).json({ message: NO_OWN_CASH });
       if (details.data.no_bill) details.data.gstin = null;
+      details.data.state ??= gstState(details.data);
       const problem = newClientProblem(details.data);
       if (problem) return res.status(400).json({ message: problem });
     }
@@ -1427,6 +1435,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
         if (problem) throw new HttpError(400, problem);
         name = cashName(listed, name, about);
       }
+      const state = (pick("state") as string | null | undefined) ?? (kind === "CLIENT" ? gstState({ gstin: pick("gstin") as string | null, no_bill: pick("no_bill") === true }) : undefined);
       const match = same ?? matchOf(listed, name);
       let entry: Entry;
       if (same) {
@@ -1442,6 +1451,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           const problem = newClientProblem({
             short_name: pick("short_name") as string | null,
             address: pick("address") as string | null,
+            state,
             gstin: pick("gstin") as string | null,
             contact_person: pick("contact_person") as string | null,
             contact_number: pick("contact_number") as string | null,
@@ -1454,7 +1464,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           const problem = newLocationProblem({
             locality: pick("locality") as string | null,
             district: pick("district") as string | null,
-            state: pick("state") as string | null,
+            state,
           });
           if (problem) throw new HttpError(400, problem);
         }
@@ -1475,7 +1485,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           base_branch_id: d.base_branch_id ?? (request.requested_by ? await csmBranch(tx, request.requested_by) : undefined),
           csm_branch: request.requested_by ? await csmBranch(tx, request.requested_by) : undefined,
           district: pick("district") as string | null | undefined,
-          state: pick("state") as string | null | undefined,
+          state,
           // Requests sent before a line item could have several machines carry one id.
           default_machine_ids: machinesAsked({ ids: d.machine_ids, id: d.machine_id }) ?? machinesAsked({ ids: base.machine_ids, id: base.machine_id }),
           hsn_code: pick("hsn_code") as string | null | undefined,
@@ -1509,7 +1519,7 @@ export const approveNameRequest = async (req: Request, res: Response) => {
     // A new client with an email address gets the welcome email.
     if (!result.existed && result.request.kind === "CLIENT" && (result.entry as { email?: string | null }).email) {
       const c = result.entry as { name: string; code?: string | null; email?: string | null; contact_person?: string | null };
-      sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null).catch((e) => console.error("Welcome email failed:", e));
+      sendClientWelcomeEmail(c.email!, c.name, c.contact_person ?? null, c.code ?? null, result.entry.id).catch((e) => console.error("Welcome email failed:", e));
     }
     for (const c of result.customers) {
       if (c.added && c.requested_by) {
@@ -1627,7 +1637,7 @@ const confirmLocationsSchema = z.object({
   locality: z.enum(["LOCAL", "NON_LOCAL"]),
   base_branch_id: z.number().int().positive().nullable().optional(),
   district: z.string().trim().max(80).optional().nullable(),
-  state: z.string().trim().max(80).optional().nullable(),
+  state: anyState,
 });
 
 /**

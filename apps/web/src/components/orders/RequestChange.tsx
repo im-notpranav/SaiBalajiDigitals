@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -280,7 +281,7 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
             <SelectContent>
               {stores.map((s) => (
                 <SelectItem key={s.id} value={String(s.id)}>
-                  S{String(s.s_no).padStart(2, "0")} {s.store_name} · {s.location}
+                  S{String(s.s_no).padStart(2, "0")} {s.store_name} · <NameText>{s.location}</NameText>
                 </SelectItem>
               ))}
             </SelectContent>

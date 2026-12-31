@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
 import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
@@ -435,7 +436,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
                 <TableRow key={e.id} {...(canEdit ? rowOpen(() => setEditing(e)) : isMedia ? rowOpen(() => setLooking(e)) : { className: cn(!e.is_active && "text-muted-foreground") })}>
                   <TableCell className="py-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-foreground">{e.name}</span>
+                      <NameText className="font-medium text-foreground">{e.name}</NameText>
                       {isLocation && e.needs_confirmation && e.is_active && <ReviewBadge />}
                       {!e.is_active && <ArchivedBadge />}
                       {isClient && e.no_bill && <NoBillBadge />}
@@ -477,11 +478,11 @@ export function MasterListTab({ kind, missing, onMissing }: {
                     <TableCell className="hidden text-xs md:table-cell">
                       {e.contact_person || e.contact_number || e.email ? (
                         <>
-                          <div>{[e.short_name, e.contact_person].filter(Boolean).join(" · ") || "—"}</div>
+                          <div><NameText>{e.short_name}</NameText>{e.short_name && e.contact_person ? " · " : ""}{e.contact_person || (e.short_name ? "" : "—")}</div>
                           <div className="as-typed text-muted-foreground">{[e.contact_number, e.email].filter(Boolean).join(" · ")}</div>
                         </>
                       ) : (
-                        <span className="text-muted-foreground">{e.short_name || "—"}</span>
+                        <span className="text-muted-foreground">{e.short_name ? <NameText>{e.short_name}</NameText> : "—"}</span>
                       )}
                     </TableCell>
                   )}
@@ -513,7 +514,7 @@ export function MasterListTab({ kind, missing, onMissing }: {
                     <TableCell className="hidden sm:table-cell"><LocalityBadge locality={e.locality} code={e.base_code} review={e.needs_confirmation} /></TableCell>
                   )}
                   {isLocation && <TableCell className="hidden md:table-cell">{e.district || <span className="text-muted-foreground">—</span>}</TableCell>}
-                  {isLocation && <TableCell className="hidden md:table-cell">{e.state || <span className="text-muted-foreground">—</span>}</TableCell>}
+                  {isLocation && <TableCell className="hidden md:table-cell">{e.state ? <span className="as-typed">{e.state}</span> : <span className="text-muted-foreground">—</span>}</TableCell>}
                   <TableCell className={cn("hidden whitespace-nowrap tabular-nums sm:table-cell", !e.usage && "text-muted-foreground")}>{usageText(kind, e)}</TableCell>
                   <TableCell className="whitespace-nowrap py-1.5 text-right">
                     {canEdit && (

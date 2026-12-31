@@ -1,9 +1,10 @@
+import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
 import { useState, type FormEvent } from "react";
-import { BellRing, CheckCircle2, FileText, Loader2, Paperclip, ReceiptText, Send, X } from "lucide-react";
+import { BellRing, CheckCircle2, FileText, Loader2, Mail, Paperclip, ReceiptText, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   cancelBillRequest,
@@ -21,6 +22,7 @@ import { noPapers, OrderPapers, PickPapers, RequestPapers, sendPapers } from "@/
 import { BillTaxField, useBillTax } from "@/components/billing/BillTax";
 import { OrderDetailsButton } from "@/components/billing/OrderDetailsSheet";
 import { ClientName } from "@/components/common/ClientName";
+import { SendEmailDialog } from "@/components/common/SendEmailDialog";
 import { useTableTools } from "@/components/common/TableTools";
 import { AgingBadge, ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -153,6 +155,21 @@ export function BillFileButton({ bill }: { bill: { invoice_no: string | null; bi
   );
 }
 
+/** Emails a bill with its file to the client: Accounts and the Admin. */
+export function EmailBillButton({ bill }: { bill: { id: number; invoice_no: string | null; is_cash?: boolean; billRequest?: { file_name: string | null } | null } }) {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  if ((user?.role !== "ACCOUNTS" && user?.role !== "ADMIN") || bill.is_cash || !bill.billRequest?.file_name) return null;
+  return (
+    <>
+      <Button size="sm" variant="outline" aria-label={`Email bill ${bill.invoice_no ?? ""} to the client`} onClick={() => setOpen(true)}>
+        <Mail aria-hidden /> Email to client
+      </Button>
+      {open && <SendEmailDialog about={{ kind: "invoice", id: bill.id }} title={`Email invoice ${bill.invoice_no ?? ""}`} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 /** The order's bills, each with its file: for the CSM, Accounts, the Admin and the Operations Head. */
 export function OrderBills({ order }: { order: OrderBillState }) {
   const bills = order.invoices ?? [];
@@ -183,7 +200,7 @@ export function OrderBills({ order }: { order: OrderBillState }) {
               <span className="block text-xs tabular-nums text-muted-foreground">{formatCurrency(received)} received</span>
             </span>
             {names.length > 0 && <span className="min-w-0 max-w-xs truncate text-xs text-muted-foreground" title={names.join(", ")}>{names.join(", ")}</span>}
-            <span className="ml-auto"><BillFileButton bill={b} /></span>
+            <span className="ml-auto flex flex-wrap items-center gap-2"><EmailBillButton bill={b} /><BillFileButton bill={b} /></span>
           </li>
           );
         })}
@@ -457,8 +474,8 @@ export function BillRequestDialog({ request: r, as, onClose }: { request: BillRe
   const qc = useQueryClient();
   const accounts = as === "accounts";
   const [reason, setReason] = useState<string | null>(null);
-  const done = (message: string) => {
-    toast.success(message);
+  const done = (message: string, description?: string) => {
+    toast.success(message, { description });
     refresh(qc);
     onClose();
   };
@@ -510,7 +527,7 @@ export function BillRequestDialog({ request: r, as, onClose }: { request: BillRe
             <RequestPapers requestId={r.id} papers={r.papers} canEdit={isOpen(r) && !accounts} />
           </section>
         )}
-        {isOpen(r) && accounts && reason === null && <BillForm r={r} onDone={(no) => done(`Bill ${no} made for ${r.order_no}`)} onError={failed} onSendBack={() => setReason("")} />}
+        {isOpen(r) && accounts && reason === null && <BillForm r={r} onDone={(no) => done(`Bill ${no} made for ${r.order_no}`, "Open the order to email it to the client.")} onError={failed} onSendBack={() => setReason("")} />}
         {isOpen(r) && accounts && reason !== null && (
           <div className="grid gap-3">
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why can it not be billed yet?" aria-label="Why can it not be billed yet?" autoFocus />
@@ -576,7 +593,7 @@ function BillForm({ r, onDone, onError, onSendBack }: { r: BillRequest; onDone: 
               <label key={s.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
                 <Checkbox checked={stores.includes(s.id)} onCheckedChange={() => setStores((c) => (c.includes(s.id) ? c.filter((x) => x !== s.id) : [...c, s.id]))} />
                 <span className="min-w-0 flex-1 truncate">{s.store_name}</span>
-                <span className="text-xs text-muted-foreground">{s.location}</span>
+                <span className="text-xs text-muted-foreground"><NameText>{s.location}</NameText></span>
               </label>
             ))}
           </div>

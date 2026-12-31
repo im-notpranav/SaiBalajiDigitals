@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
 import { useShortClient } from "@/components/common/ClientName";
+import { NameText } from "@/components/common/NameText";
+import { NameInput } from "@/components/master-library/NameInput";
+import { properName } from "@/lib/proper-name";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -136,7 +139,7 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
             }}
             className={cn("w-full justify-between px-3 font-normal", className, wraps && value && "h-auto min-h-9 whitespace-normal py-1.5")}
           >
-            <span className={cn("block min-w-0 flex-1 text-left", wraps && value ? "break-words" : "truncate", !value && "text-muted-foreground")}>{value ? label(value) : placeholder}</span>
+            <span className={cn("block min-w-0 flex-1 text-left", wraps && value ? "break-words" : "truncate", !value && "text-muted-foreground")}>{value ? <NameText>{label(value)}</NameText> : placeholder}</span>
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
@@ -175,7 +178,7 @@ function MasterCombobox({ keepAsked, standard, kind, value, onChange, className,
                   {shown.map((o: PickOption) => (
                     <CommandItem key={o.name} value={o.name} onSelect={() => pick(o.name)}>
                       <Check className={cn("mr-2 h-4 w-4 shrink-0", value === o.name ? "opacity-100" : "opacity-0")} />
-                      <span className={cn("min-w-0 flex-1", wraps ? "break-words" : "truncate")} title={kind === "CLIENT" ? undefined : o.name}>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</span>
+                      <span className={cn("min-w-0 flex-1", wraps ? "break-words" : "truncate")} title={kind === "CLIENT" ? undefined : o.name}><NameText>{kind === "CLIENT" ? (o.alias ?? o.name) : o.name}</NameText></span>
                       {o.archived && <span className="ml-2 shrink-0 rounded-full bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-400">Archived</span>}
                       {o.hint && kind !== "CLIENT" && <span className="ml-2 shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
                     </CommandItem>
@@ -253,7 +256,7 @@ export function RequestNameDialog({
 
   useEffect(() => {
     if (open) {
-      setName(initialName);
+      setName(properName(initialName));
       setNote("");
       setDetails(EMPTY_DETAILS);
       setLocality("");
@@ -307,15 +310,15 @@ export function RequestNameDialog({
         >
           <div className="grid gap-2">
             <Label htmlFor={`ask-${kind}-name`}>{label} name</Label>
-            <Input
+            <NameInput
               id={`ask-${kind}-name`}
               value={name}
               maxLength={100}
               autoComplete="off"
               autoFocus
-              onChange={(e) => {
-                setName(e.target.value);
-                setRefusal(null);
+              onValue={(v) => {
+                setName(v);
+                if (v !== name) setRefusal(null);
               }}
             />
           </div>

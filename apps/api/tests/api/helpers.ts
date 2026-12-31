@@ -135,6 +135,7 @@ export const onlyActiveCcm = (keep: { id: number } | null) =>
 export const CLIENT_DETAILS = {
   short_name: "TC",
   address: "1-2-3, Ameerpet, Hyderabad 500016",
+  state: "Telangana",
   gstin: "36ABCDE1234F1Z5",
   contact_person: "Test Contact",
   contact_number: "9000000001",

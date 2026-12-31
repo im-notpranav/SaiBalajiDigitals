@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { askConfirm } from "@/lib/title-case";
 import { useShortClient } from "@/components/common/ClientName";
 import { NoMatch, useTableTools } from "@/components/common/TableTools";
@@ -372,7 +373,7 @@ function SheetTable({ sheet, role }: { sheet: Sheet; role: UserRole }) {
                     <td className={cn(TD, "tabular-nums text-muted-foreground")}>{i + 1}</td>
                     <td className={cn(TD, "whitespace-nowrap")}>{shortDay(r.day)}</td>
                     <td className={cn(TD, "whitespace-nowrap")}>{orderNo(r)}</td>
-                    <td className={TD}>{short(r.client) || "–"}</td>
+                    <td className={TD}>{short(r.client) ? <NameText>{short(r.client)}</NameText> : "–"}</td>
                     <td className={TD}>{r.area || "–"}</td>
                     <td className={cn(TD, "min-w-56 max-w-md")}>{work(r)}</td>
                     <td className={cn(TD, "whitespace-nowrap")}>{status(r)}</td>

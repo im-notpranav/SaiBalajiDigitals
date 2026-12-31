@@ -48,17 +48,11 @@ import { approverLink, notifyApprovers } from "../services/approval-alerts";
 import { kindOfRemark } from "../utils/approval-kinds";
 
 import {
-  sendOrderCreatedEmail,
   sendOrderEditEmail,
-  sendPendingInvoiceEmail,
   sendItemFlagEmail,
   sendBillingEditEmail,
-  sendStatusTransitionEmail,
   sendInvoiceReminderEmail,
   sendExcelEmail,
-  adminEmail,
-  type OrderSummary,
-  type OrderItemSummary,
   type FieldChange,
 } from "../services/email.service";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -914,32 +908,6 @@ export const createOrder = async (req: Request, res: Response) => {
     }
 
     const { total_amount, loss_amount } = computeTotals(order.items);
-
-    // Email the employee who created the order (if they have an email on file)
-    const creator = await prisma.user.findUnique({ where: { id: user.id }, select: { email: true } });
-    if (creator?.email) {
-      const summary: OrderSummary = {
-        order_no: order.order_no,
-        client_name: order.client_name,
-        store_name: storeLabelOf(order),
-        location: storeLocationOf(order),
-        po_number: order.po_number,
-        date: order.date.toLocaleDateString("en-IN"),
-        total_amount: total_amount.toFixed(2),
-        status: order.status,
-      };
-      const emailItems: OrderItemSummary[] = order.items.map((i: any) => ({
-        s_no: i.s_no,
-        media: i.media,
-        width: Number(i.width_inches).toString(),
-        height: Number(i.height_inches).toString(),
-        qty: Number(i.qty).toString(),
-        sft: Number(i.total_sft).toFixed(2),
-        rate: Number(i.rate).toFixed(2),
-        amount: Number(i.amount).toFixed(2),
-      }));
-      sendOrderCreatedEmail(creator.email, user.name, summary, emailItems);
-    }
 
     return res.status(201).json(serializeDecimals({ ...order, total_amount, loss_amount }));
 
@@ -1949,9 +1917,6 @@ const invoiceCreatedNotices = async (
   user: { name: string }
 ) => {
   const withTax = invoice.tax_amount ? ` + ₹${invoice.tax_amount} tax = ₹${billTotal(invoice)}` : "";
-  if (!isMatch) {
-    await sendPendingInvoiceEmail(order.order_no, order.client_name, value, value - leftToBill);
-  }
   if (!order.created_by) return;
   await notifyUser(
     order.created_by,
@@ -1968,19 +1933,6 @@ const invoiceCreatedNotices = async (
     [order.order_no, order.client_name, `invoice ${invoice.invoice_no} raised for ₹${billTotal(invoice)}`],
     { type: "order", id: order.id },
   );
-  const creatorUser = await prisma.user.findUnique({ where: { id: order.created_by }, select: { email: true } });
-  if (creatorUser?.email) {
-    sendStatusTransitionEmail(
-      creatorUser.email,
-      order.order_no,
-      order.client_name,
-      "Billing Completed",
-      `Invoice ${invoice.invoice_no} submitted. Bill amount: ₹${invoice.bill_amount}${withTax}. ${
-        isMatch ? "The order is now billed in full." : `₹${leftToBill} of the order's ₹${value} is still to bill.`
-      }`,
-      user.name
-    );
-  }
 };
 
 /**
@@ -2177,14 +2129,6 @@ export const announceInstalled = async (order: { id: number; order_no: string; c
     `${user.name} confirmed installation. Produced and installed; ready for invoicing.`,
     "success",
     order.id
-  );
-  sendStatusTransitionEmail(
-    adminEmail,
-    order.order_no,
-    order.client_name,
-    "Installation Confirmed",
-    `${user.name} confirmed installation. Order is now ready for billing.`,
-    user.name
   );
 };
 
@@ -2536,19 +2480,6 @@ export const recordInvoicePayment = async (req: Request, res: Response) => {
         { type: "order", id: order.id },
       );
 
-      const creatorUser = await prisma.user.findUnique({ where: { id: order.created_by }, select: { email: true } });
-      if (creatorUser?.email) {
-        sendStatusTransitionEmail(
-          creatorUser.email,
-          order.order_no,
-          order.client_name,
-          "Payment Received",
-          isFull
-            ? `Full payment of ₹${amount_received} received against invoice ${invoice.invoice_no}.`
-            : `Partial payment of ₹${amount_received} received against ₹${billed} on invoice ${invoice.invoice_no}.`,
-          user.name
-        );
-      }
     }
 
     return res.status(200).json(serializeDecimals(updated));
@@ -2998,11 +2929,10 @@ export const createFollowUp = async (req: Request, res: Response) => {
 
 /**
  * Once no item given to production (on a machine, or taken by an operator) is left to make, the employee who raised it is asked to
- * confirm installation (in-app, WhatsApp and email). Billing opens after that confirmation.
+ * confirm installation (in-app and WhatsApp). Billing opens after that confirmation.
  */
 async function tellCreatorIfProductionDone(
   order: { id: number; order_no: string; client_name: string; created_by: number | null },
-  actorName: string,
 ) {
   // Work made again on an order past this point is told line by line, not as the order's.
   if ((await prisma.order.findUnique({ where: { id: order.id }, select: { status: true } }))?.status !== "Active") return;
@@ -3031,17 +2961,6 @@ async function tellCreatorIfProductionDone(
     [order.order_no, order.client_name, "all items are produced, please confirm installation to send it for billing"],
     { type: "order", id: order.id },
   );
-  const creatorUser = await prisma.user.findUnique({ where: { id: order.created_by }, select: { email: true } });
-  if (creatorUser?.email) {
-    sendStatusTransitionEmail(
-      creatorUser.email,
-      order.order_no,
-      order.client_name,
-      "Production Complete",
-      "All assigned items have been produced. Please confirm installation to proceed with billing.",
-      actorName
-    );
-  }
 }
 
 const itemLabelOf = (i: any) =>
@@ -3135,7 +3054,7 @@ export const completeOrderItem = async (req: Request, res: Response) => {
     if (personal && production_completed) {
       const done = await finishOwnLine(user, itemId, await machineIdsOf(user.id), machine_id);
       if (!done.ok) return res.status(done.status).json({ message: done.message });
-      if (done.produced) await announceProduced(order, item, user.name);
+      if (done.produced) await announceProduced(order, item);
       const assignments = await prisma.orderItemAssignment.findMany({ where: { order_item_id: itemId, user_id: user.id }, include: { user: { select: { id: true, name: true } } } });
       return res.status(200).json({ id: itemId, production_completed: done.nowComplete, assignments });
     }
@@ -3187,7 +3106,7 @@ export const completeOrderItem = async (req: Request, res: Response) => {
 
     // When every assigned item on the order is done, prompt the employee to confirm
     // installation. Billing only opens up after that confirmation.
-    if (nowComplete) await tellCreatorIfProductionDone(order, user.name);
+    if (nowComplete) await tellCreatorIfProductionDone(order);
 
     const fresh = await prisma.orderItem.findUnique({
       where: { id: itemId },
@@ -3202,11 +3121,11 @@ export const completeOrderItem = async (req: Request, res: Response) => {
 };
 
 /** Tells the CSM a line is made, and asks them to confirm installation once the whole order is. */
-async function announceProduced(order: { id: number; order_no: string; client_name: string; created_by: number | null }, item: any, actorName: string) {
+async function announceProduced(order: { id: number; order_no: string; client_name: string; created_by: number | null }, item: any) {
   if (order.created_by) {
     await notifyUser(order.created_by, `Item produced on ${order.order_no}`, `Production finished item ${itemLabelOf(item)}.`, "success", order.id);
   }
-  await tellCreatorIfProductionDone(order, actorName);
+  await tellCreatorIfProductionDone(order);
 }
 
 /** The lines to complete; `machine_id` says which machine's part on a line that is on several. */
@@ -3249,7 +3168,7 @@ export const completeMyLines = async (req: Request, res: Response) => {
       if (order.created_by) {
         await notifyUser(order.created_by, `${n} ${n === 1 ? "item" : "items"} produced on ${order.order_no}`, `${user.name} finished ${n === 1 ? "it" : "them"}.`, "success", order.id);
       }
-      await tellCreatorIfProductionDone(order, user.name);
+      await tellCreatorIfProductionDone(order);
     }
     return res.json({ completed, skipped: lines.length - completed });
   } catch (err) {
@@ -3336,7 +3255,7 @@ export const completeProduction = async (req: Request, res: Response) => {
           order.id
         ).catch(() => {});
       }
-      await tellCreatorIfProductionDone(order, user.name).catch((e) => console.error("production-done notice failed", e));
+      await tellCreatorIfProductionDone(order).catch((e) => console.error("production-done notice failed", e));
     }
 
     return res.status(200).json(result);

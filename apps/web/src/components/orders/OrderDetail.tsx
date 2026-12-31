@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { CashContactLine } from "@/components/common/CashContact";
 import { ClientName, useTakesLinePo } from "@/components/common/ClientName";
@@ -509,13 +510,13 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
             {withStore && storeOf(item) && (
               <div className="flex min-w-0 items-center gap-2 text-xs">
                 <StoreNo store={storeOf(item)!} />
-                <span className="truncate text-muted-foreground">{storeOf(item)!.store_name}, {storeOf(item)!.location}</span>
+                <span className="truncate text-muted-foreground">{storeOf(item)!.store_name}, <NameText>{storeOf(item)!.location}</NameText></span>
               </div>
             )}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-muted-foreground">{item.s_no}. </span>
-                <span className="font-medium">{item.media}</span>
+                <span className="font-medium"><NameText>{item.media}</NameText></span>
               </div>
               {hasFinancials && (
                 <span className="shrink-0 font-semibold tabular-nums">{amountCell(item)}</span>
@@ -566,11 +567,11 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
                 {withStore && (
                   <TableCell className="min-w-32 max-w-48">
                     <span className="block truncate font-medium" title={storeOf(item)?.store_name}>{storeOf(item)?.store_name ?? "—"}</span>
-                    <span className="block truncate text-xs text-muted-foreground" title={storeOf(item)?.location}>{storeOf(item)?.location}</span>
+                    <span className="block truncate text-xs text-muted-foreground" title={storeOf(item)?.location}><NameText>{storeOf(item)?.location}</NameText></span>
                   </TableCell>
                 )}
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
-                <TableCell className="min-w-36 font-medium">{item.media}</TableCell>
+                <TableCell className="min-w-36 font-medium"><NameText>{item.media}</NameText></TableCell>
                 {showLinePo && <TableCell className="text-xs">{linePoCell(item)}</TableCell>}
                 <TableCell className="text-right">{item.is_transport ? "–" : <Size w={item.width_inches} h={item.height_inches} />}</TableCell>
                 <TableCell className="whitespace-nowrap text-right">{item.qty}{item.is_transport && " km"}</TableCell>

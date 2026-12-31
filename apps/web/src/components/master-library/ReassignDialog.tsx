@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Loader2 } from "lucide-react";
@@ -59,7 +60,7 @@ export function ReassignDialog({ entry, entries, onClose }: { entry: MasterEntry
                 onClick={() => setTo(e)}
                 className={cn("flex min-h-10 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-muted/60", to?.id === e.id && "bg-primary/10 font-medium")}
               >
-                <span>{e.name}</span>
+                <NameText>{e.name}</NameText>
                 {to?.id === e.id ? <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden /> : <span className="shrink-0 font-mono text-xs text-muted-foreground">{e.hsn_code}</span>}
               </button>
             </li>
@@ -70,7 +71,7 @@ export function ReassignDialog({ entry, entries, onClose }: { entry: MasterEntry
         {entry && to && (
           <div className="rounded-lg border border-orange-500/40 bg-orange-500/10 p-3 text-sm">
             <p className="flex flex-wrap items-center gap-2 font-medium">
-              {entry.name} <ArrowRight className="h-4 w-4 shrink-0" aria-label="becomes" /> {to.name}
+              <NameText>{entry.name}</NameText> <ArrowRight className="h-4 w-4 shrink-0" aria-label="becomes" /> <NameText>{to.name}</NameText>
             </p>
             <p className="mt-1 text-muted-foreground">
               {usageText("MEDIA", entry)}. Rates, amounts and bills stay the same. &ldquo;{entry.name}&rdquo; is archived. Moving the orders back is not possible once they are mixed with those of &ldquo;{to.name}&rdquo;.

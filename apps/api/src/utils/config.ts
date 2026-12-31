@@ -48,7 +48,8 @@ export const PROXY_SHARED_SECRET = process.env.PROXY_SHARED_SECRET || "";
 export const PORT = optional("PORT", "3001");
 export const NODE_ENV = optional("NODE_ENV", "development");
 export const CLIENT_URL = optional("CLIENT_URL", "http://localhost:5173");
-export const ADMIN_EMAIL = optional("ADMIN_EMAIL", "admin@saibalaji.com");
+/** Who gets the office alerts. Empty sends none: a made-up address could be somebody else's. */
+export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "").trim();
 
 /**
  * Domains an emailed orders export may be sent to (comma-separated, e.g. "saibalaji.com,gmail.com").
@@ -75,7 +76,7 @@ export const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
  * With SMTP: the mailbox itself, or an address it may send as; left empty, the mailbox.
  * With Brevo: a sender (or on an authenticated domain) verified in the Brevo account.
  */
-export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || (SMTP_HOST && SMTP_USER.includes("@") ? SMTP_USER : "noreply@saibalaji.com");
+export const EMAIL_FROM_ADDRESS = process.env.EMAIL_FROM_ADDRESS || (SMTP_HOST && SMTP_USER.includes("@") ? SMTP_USER : "info@saibalajidigitals.com");
 export const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || "Sai Balaji BMS";
 
 /** Whether anything can be emailed at all. */

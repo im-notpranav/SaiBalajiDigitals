@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, ExternalLink, Loader2, Plus } from "lucide-react";
@@ -167,7 +168,7 @@ export function RateItemPicker({
                           value === name ? "opacity-100" : "opacity-0",
                         )}
                       />
-                      <span className="min-w-0 flex-1 break-words">{name}</span>
+                      <span className="min-w-0 flex-1 break-words"><NameText>{name}</NameText></span>
                     </CommandItem>
                   ))}
                 </CommandGroup>

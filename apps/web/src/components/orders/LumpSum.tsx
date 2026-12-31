@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName } from "@/components/common/ClientName";
@@ -131,7 +132,7 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
       </div>
       <div className="text-sm">{r.description}</div>
       <div className="text-xs text-muted-foreground">
-        {r.store_name}, {r.location}
+        {r.store_name}, <NameText>{r.location}</NameText>
         {r.po_number ? ` · PO ${r.po_number}` : ""} · for {r.csm.name}
         {r.requester && r.requester.id !== r.csm.id ? `, asked by ${r.requester.name}` : ""} ·{" "}
         {format(new Date(r.created_at), "d MMM yyyy")}

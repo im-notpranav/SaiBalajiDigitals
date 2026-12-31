@@ -23,6 +23,7 @@ import {
   Contact,
   UserCircle,
   Workflow,
+  Mail,
   MessageCircle,
   MessagesSquare,
   CalendarDays,
@@ -447,6 +448,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...inGroup("Setup", [
       { to: "/admin/master-library", label: "Master Library", icon: Library },
       { to: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
+      { to: "/admin/emails", label: "Emails", icon: Mail },
       { to: "/admin/settings", label: "Settings", icon: Settings },
       AUDIT,
     ]),

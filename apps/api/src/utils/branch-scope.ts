@@ -147,6 +147,7 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   OperatorMachine: via("machine", machine),
 
   LumpSumRequest: via("csm", works),
+  EmailMessage: via("sender", works),
   ClientAccessRequest: (b) => ({ OR: [{ requester: works(b) }, { owner: works(b) }] }),
   CsmCode: (b) => ({ OR: [{ user_id: null }, { user: person(b) }] }),
   Quotation: quotation,
