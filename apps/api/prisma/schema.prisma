@@ -144,9 +144,11 @@ model Branch {
   office_lat      Float?
   office_lng      Float?
   office_radius_m Int     @default(300)
+  bioMachines     BioMachine[]
 }
 
 model User {
+  bioPeople BioPerson[]
   workNotes WorkNote[]
   noteAccess NoteAccess[]
   can_manage_client_logins Boolean @default(false)
@@ -3667,4 +3669,56 @@ model NoteAccess {
 
   @@id([noteId, userId])
   @@index([userId, reminder])
+}
+
+/// A BioMax punch machine on an office wall (owner, 2026-12-31). It appears by itself the first
+/// time the receiver (deploy/oracle/biomax) passes on something from it.
+model BioMachine {
+  id         Int         @id @default(autoincrement())
+  /// The machine's own Cloud ID, as on its Network screen.
+  cloud_id   String      @unique
+  name       String
+  /// The office it hangs in. Empty until the office says so: only head office sees it then.
+  branch_id  Int?
+  branch     Branch?     @relation(fields: [branch_id], references: [id], onDelete: SetNull)
+  last_seen  DateTime?
+  created_at DateTime    @default(now())
+  punches    BioPunch[]
+
+  @@index([branch_id])
+}
+
+/// Whose number it is, the same on every machine (owner, 2026-12-31). The office's Excel list fills
+/// it in. Someone without a CRM account is here by name only: attendance, and no login.
+model BioPerson {
+  id          Int     @id @default(autoincrement())
+  /// Without zeros in front.
+  number      String  @unique
+  /// As in the office's list. Empty for a number that is not in it and was given to someone by hand.
+  name        String?
+  designation String?
+  user_id     Int?
+  user        User?   @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+}
+
+/// One punch as the machine sent it. It holds the number, not the person, so a number given to
+/// someone later brings its earlier punches along.
+model BioPunch {
+  id          Int        @id @default(autoincrement())
+  machine_id  Int
+  number      String
+  /// By the machine's own clock.
+  at          DateTime
+  /// The India-time day of `at`.
+  day         DateTime   @db.Date
+  /// When the receiver got it: far from `at` means a wrong machine clock, or a late delivery.
+  received_at DateTime
+  io_mode     String?
+  verify_mode String?
+  machine     BioMachine @relation(fields: [machine_id], references: [id], onDelete: Restrict)
+
+  @@unique([machine_id, number, at])
+  @@index([day])
 }

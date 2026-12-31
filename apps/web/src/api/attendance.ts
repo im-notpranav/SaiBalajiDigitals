@@ -146,3 +146,55 @@ export const reviewAttendance = (id: number, data: { out_at?: string; note?: str
   apiFetch<{ entry: AttendanceEntry }>(`/attendance/${id}/review`, { method: "POST", data });
 
 export const attendancePhotoUrl = (id: number, kind: "in" | "out") => `${apiClient.defaults.baseURL}/attendance/${id}/photo/${kind}`;
+
+/** One day of the BioMax machines (owner, 2026-12-31). */
+export interface MachineDay {
+  day: string;
+  today: string;
+  machines: {
+    id: number;
+    name: string;
+    branch: string | null;
+    last_seen: string | null;
+    /** Minutes between its last punch arriving and the time the machine put on it. */
+    clock_off: number;
+  }[];
+  rows: {
+    user: { id: number; name: string; role: string; emp_code: string } | null;
+    /** In the office's list, without a CRM account. With no user either, the number is nobody's yet. */
+    listed: { name: string; designation: string | null } | null;
+    number: string;
+    first_at: string;
+    /** Null after a single punch. */
+    last_at: string | null;
+    minutes: number | null;
+    punches: { at: string; machine_id: number }[];
+  }[];
+}
+export const fetchMachineDay = (date: string) => apiFetch<MachineDay>("/attendance/machine", { params: { date } });
+
+export interface MachinePerson {
+  number: string;
+  /** Null for a number that punched but is not in the office's list. */
+  name: string | null;
+  designation: string | null;
+  user: { id: number; name: string } | null;
+  /**
+   * Who it may be, offered but not linked. same: code and name agree. name: the name agrees, the code
+   * does not. code: the list has no name to compare. clash: the code is someone else's in the CRM.
+   */
+  hint: { kind: "same" | "name" | "code" | "clash"; user_id: number } | null;
+  last_at: string | null;
+  last_machine_id: number | null;
+}
+export interface MachineSetup {
+  machines: { id: number; cloud_id: string; name: string; branch_id: number | null }[];
+  branches: { id: number; name: string }[];
+  people: MachinePerson[];
+  staff: { id: number; name: string; emp_code: string; role: string }[];
+}
+export const fetchMachineSetup = () => apiFetch<MachineSetup>("/attendance/machine/setup");
+export const saveMachineList = (rows: { number: string; name: string; designation: string }[]) =>
+  apiFetch<{ added: number; changed: number; unlinked: number }>("/attendance/machine/setup/people", { method: "POST", data: { rows } });
+export const linkMachineNumbers = (links: { number: string; user_id: number | null }[]) => apiFetch<{ ok: true }>("/attendance/machine/setup/links", { method: "PUT", data: { links } });
+export const saveMachine = (id: number, data: { name: string; branch_id: number | null }) => apiFetch<{ ok: true }>(`/attendance/machine/${id}`, { method: "PATCH", data });

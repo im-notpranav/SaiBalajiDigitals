@@ -539,3 +539,6 @@ CREATE TRIGGER user_moves_orders AFTER UPDATE OF role, extra_roles, branch_id ON
   WHEN (NEW.branch_id IS NOT NULL AND NEW.branch_id IS DISTINCT FROM OLD.branch_id
         AND (NEW.role::text = 'CSM' OR 'CSM' = ANY (NEW.extra_roles::text[])))
   EXECUTE FUNCTION user_moves_orders();
+
+-- 20270219000000_bio_machines
+CREATE TRIGGER trg_bio_person_audit AFTER UPDATE OR DELETE ON "BioPerson" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
