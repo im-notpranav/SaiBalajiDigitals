@@ -1,3 +1,5 @@
+import { shownName } from "@/lib/proper-name";
+import { NameText } from "@/components/common/NameText";
 import { askConfirm } from "@/lib/title-case";
 import { useAddLink } from "@/hooks/useLinkParam";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
@@ -75,7 +77,7 @@ export function ClientLoginsPage() {
             <div key={l.id} className="flex items-center gap-3 p-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
-                  {l.client?.name ?? "No client"}{" "}
+                  {l.client?.name ? <NameText>{l.client?.name}</NameText> : "No client"}{" "}
                   {!l.is_active && <span className="text-xs text-destructive">· Off</span>}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
@@ -167,8 +169,8 @@ function LoginDialog({ privileged, login, onClose }: { privileged:boolean; login
                 Pick the client
               </option>
               {opts?.clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {short(c.name)}
+                <option key={c.id} value={c.id} className="as-typed">
+                  {shownName(short(c.name))}
                 </option>
               ))}
             </select>

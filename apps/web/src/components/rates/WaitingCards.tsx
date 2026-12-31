@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { askConfirm } from "@/lib/title-case";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
@@ -300,7 +301,7 @@ export function CardReview({
                 )}
               </span>
               <div className={cn("min-w-0", !on && "opacity-50")}>
-                <div className="font-medium">{r.media}</div>
+                <div className="font-medium"><NameText>{r.media}</NameText></div>
                 <div className="text-[11px] text-muted-foreground">{r.standard != null ? `Minimum ${inr(r.standard)}` : r.has_standard ? "Below the allowed rate" : "No minimum rate set"}</div>
                 {r.note && (
                   <div className="truncate text-[11px] text-muted-foreground" title={r.note}>
@@ -572,7 +573,7 @@ export function LiveChanges({ client, onDone }: { client: string; onDone: () => 
                   </td>
                   <td className="px-3 py-1.5"><ClientName name={r.client.name} /></td>
                   <td className="px-3 py-1.5">
-                    {r.media}
+                    <NameText>{r.media}</NameText>
                     {r.note && (
                       <div
                         className="max-w-[240px] truncate text-[11px] text-muted-foreground"

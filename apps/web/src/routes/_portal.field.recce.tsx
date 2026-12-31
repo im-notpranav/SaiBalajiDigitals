@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -140,7 +141,7 @@ function FieldRecces() {
                   </div>
                   <div className="truncate font-medium">{r.store_name}</div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {r.area_name} · {r.client_label} · {r.works} works · {r.total_sft.toFixed(2)}{" "}
+                    <NameText>{r.area_name}</NameText> · {r.client_label} · {r.works} works · {r.total_sft.toFixed(2)}{" "}
                     SFT
                   </div>
                 </div>

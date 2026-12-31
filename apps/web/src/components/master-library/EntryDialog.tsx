@@ -20,6 +20,7 @@ import {
 import { byName, cleanName, clashOf, lowerKey, usageText } from "./names";
 import { LocalitySelect } from "./LocalitySelect";
 import { MediaUsage } from "./MediaUsage";
+import { NameInput } from "./NameInput";
 import { DetailFields, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, creditDaysBad, type Details } from "./DetailFields";
 
 type Form = { name: string; code: string; locality: Locality | ""; base_branch_id: number | null; district: string; details: Details };
@@ -133,7 +134,7 @@ export function EntryDialog({
         >
           <div className="grid gap-2">
             <Label htmlFor="ml-name">Name</Label>
-            <Input id="ml-name" value={form.name} onChange={(e) => set("name", e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
+            <NameInput id="ml-name" value={form.name} onValue={(v) => set("name", v)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
             {clash ? (
               <p className="flex items-start gap-1.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

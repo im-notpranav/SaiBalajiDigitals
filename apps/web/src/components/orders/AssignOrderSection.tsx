@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -371,7 +372,7 @@ export function AssignOrderSection({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <span className="text-muted-foreground">{item.s_no}. </span>
-                  <span className="font-medium">{item.media}</span>
+                  <span className="font-medium"><NameText>{item.media}</NameText></span>
                   <div className="text-xs tabular-nums text-muted-foreground">
                     <Size w={item.width_inches} h={item.height_inches} unit="in" /> · Qty {item.qty} ·{" "}
                     {(item.total_sft || 0).toFixed(2)} sft
@@ -413,7 +414,7 @@ export function AssignOrderSection({
               <TableRow key={item.id} data-state={selected.has(item.id!) ? "selected" : undefined}>
                 <TableCell>{rowCheckbox(item)}</TableCell>
                 <TableCell className="text-center text-muted-foreground">{item.s_no}</TableCell>
-                <TableCell className="font-medium">{item.media}</TableCell>
+                <TableCell className="font-medium"><NameText>{item.media}</NameText></TableCell>
                 <TableCell className="text-right">
                   <Size w={item.width_inches} h={item.height_inches} />
                 </TableCell>
@@ -584,7 +585,7 @@ function TakeBackDialog({
         <DialogHeader>
           <DialogTitle>Take this item from {names}?</DialogTitle>
           <DialogDescription>
-            Item {taking?.item.s_no}, {taking?.item.media}. It leaves {names} and waits in the {machine} queue for any
+            Item {taking?.item.s_no}, <NameText>{taking?.item.media}</NameText>. It leaves {names} and waits in the {machine} queue for any
             operator on that machine.
           </DialogDescription>
         </DialogHeader>

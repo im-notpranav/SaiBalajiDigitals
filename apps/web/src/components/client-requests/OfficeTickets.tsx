@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -116,7 +117,7 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
                     {r.late && <LateMark />}
                     {r.decline_asked && <AskMark />}
                   </div>
-                  <p className="truncate text-sm font-medium">{r.client.name}</p>
+                  <p className="truncate text-sm font-medium"><NameText>{r.client.name}</NameText></p>
                   <p className="truncate text-xs text-muted-foreground">
                     {r.complaint_label ?? r.kind_label}
                     {r.store_name && ` · ${r.store_name}`}
@@ -159,7 +160,7 @@ export function OfficeTicketsPage({ base }: { base: TicketBaseRoute }) {
                           </span>
                         </td>
                         <td className="whitespace-nowrap">{when(r.created_at)}</td>
-                        <td className="max-w-[220px] font-medium">{r.client.name}</td>
+                        <td className="max-w-[220px] font-medium"><NameText>{r.client.name}</NameText></td>
                         <td>{r.complaint_label ?? r.kind_label}</td>
                         <td>{r.store_name ?? "–"}</td>
                         <td className="whitespace-nowrap">{r.order_no ?? "–"}</td>

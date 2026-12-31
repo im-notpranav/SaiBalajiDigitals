@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { ClientName } from "@/components/common/ClientName";
 import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, fmt } from "./parts";
 import type { TabProps } from "./tabs";
@@ -48,7 +49,7 @@ export function PendingOrdersTab({ data, orderLink }: TabProps) {
             { key: "status", label: "Status", className: "whitespace-nowrap" },
             { key: "lines", label: "Lines", align: "right", render: (r) => `${r.lines} of ${r.order_lines}` },
             { key: "stores", label: "Stores", render: (r) => <span className="block max-w-56 truncate" title={r.stores}>{r.stores || "—"}</span> },
-            { key: "media", label: "Media", render: (r) => <span className="block max-w-56 truncate" title={r.media}>{r.media || "—"}</span> },
+            { key: "media", label: "Media", render: (r) => <span className="block max-w-56 truncate" title={r.media}>{r.media ? <NameText>{r.media}</NameText> : "—"}</span> },
             { key: "sft", label: "SFT", align: "right", render: (r) => fmt.n(r.sft) },
             { key: "amount", label: "Line Amount", align: "right", render: (r) => fmt.inr(r.amount) },
             { key: "since", label: "In Stage Since", className: "whitespace-nowrap", render: (r) => slashDay(r.since) },

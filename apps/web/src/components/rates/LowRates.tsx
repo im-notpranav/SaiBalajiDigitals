@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -104,7 +105,7 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
             return (
               <TableRow key={l.id}>
                 <TableCell>
-                  <span className="font-medium">{l.media}</span>
+                  <span className="font-medium"><NameText>{l.media}</NameText></span>
                   <span className="block text-xs text-muted-foreground">{l.store}, line {l.s_no}</span>
                   <span className="block text-xs text-muted-foreground sm:hidden"><Size w={l.width} h={l.height} />, qty {l.qty}</span>
                 </TableCell>

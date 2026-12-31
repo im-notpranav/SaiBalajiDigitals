@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -548,7 +549,7 @@ function RecceDialog({ l, onClose }: StepProps) {
         <div className="grid content-start gap-1.5">
           <Label htmlFor="rec-area">Area *</Label>
           <Combobox id="rec-area" value={area ?? ""} onChange={(v) => listed(v) && set("area_name")(v)} options={areas} placeholder="Pick the area" className="w-full" />
-          {!!options.data && !area && f.area_name && <p className="text-xs text-destructive">"{f.area_name}" is not in Locations. Pick one from the list.</p>}
+          {!!options.data && !area && f.area_name && <p className="text-xs text-destructive">"<NameText>{f.area_name}</NameText>" is not in Locations. Pick one from the list.</p>}
         </div>
         {text("manager_name", "Contact person", 80)}
         {text("manager_phone", "Contact number", 20)}

@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Loader2, MapPin, Pencil, Store } from "lucide-react";
@@ -73,7 +74,7 @@ export function CustomJobQueue() {
                 <li key={r.id} data-focus={r.id} role="button" {...open} className={cn("flex items-center gap-3 rounded-xl border bg-card p-3 transition-colors hover:border-brand-orange/60", open.className)}>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{r.name}</span>
-                    <span className="block truncate text-sm text-muted-foreground">{r.area.name} · {formatJobDates(r.work_date, r.work_date)}</span>
+                    <span className="block truncate text-sm text-muted-foreground"><NameText>{r.area.name}</NameText> · {formatJobDates(r.work_date, r.work_date)}</span>
                     <span className="block truncate text-xs text-muted-foreground">{r.user.name}, {FIELD_ROLE_LABELS[r.user.role]}</span>
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -155,7 +156,7 @@ export function MyCustomJobs() {
             <li key={r.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
               <span className="min-w-0">
                 <span className="block font-medium">{r.name}</span>
-                <span className="block text-xs text-muted-foreground"><MapPin className="mr-1 inline h-3 w-3" aria-hidden />{r.area.name} · {formatJobDates(r.work_date, r.work_date)}</span>
+                <span className="block text-xs text-muted-foreground"><MapPin className="mr-1 inline h-3 w-3" aria-hidden /><NameText>{r.area.name}</NameText> · {formatJobDates(r.work_date, r.work_date)}</span>
                 {r.reject_reason && <span className="block text-xs text-destructive">Reason: {r.reject_reason}</span>}
               </span>
               <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", STATUS[r.status][1])}>{STATUS[r.status][0]}</span>

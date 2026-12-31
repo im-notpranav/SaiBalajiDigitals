@@ -268,7 +268,7 @@ export const storedNames = async (req: Request, res: Response) => {
     // Only what tells one name from another: no contacts, rates or settings.
     const entries = (r.body.entries as Record<string, unknown>[]).map((e) => ({
       id: e.id, name: e.name, is_active: e.is_active, code: e.code ?? null, short_name: e.short_name ?? null, district: e.district ?? null, state: e.state ?? null, usage: 0, uses: {},
-      ...(full ? { address: e.address, gstin: e.gstin, contact_person: e.contact_person, contact_number: e.contact_number, email: e.email, csm_name: e.csm_name } : {}),
+      ...(full ? { address: e.address, state: e.state, gstin: e.gstin, contact_person: e.contact_person, contact_number: e.contact_number, email: e.email, csm_name: e.csm_name } : {}),
     }));
     return res.json({ entries });
   } catch (err) {

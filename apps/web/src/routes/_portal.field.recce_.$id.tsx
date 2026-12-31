@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { createFileRoute, Link, useBlocker } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -104,7 +105,7 @@ function RecceDone({ recce: r }: { recce: Recce }) {
               Submitted as <span className="font-mono">{r.recce_no}</span>
             </div>
             <div className="text-sm text-muted-foreground">
-              {r.store_name}, {r.area_name} · {r.client_label}
+              {r.store_name}, <NameText>{r.area_name}</NameText> · {r.client_label}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               {recceDate(r.submitted_at)} · {r.works.length}{" "}
@@ -124,7 +125,7 @@ function RecceDone({ recce: r }: { recce: Recce }) {
                 {measurementNo(r.recce_no, i)}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{w.media_name}</div>
+                <div className="truncate font-medium"><NameText>{w.media_name}</NameText></div>
                 <div className="truncate text-xs text-muted-foreground">
                   {w.placement || "No placement noted"}
                 </div>

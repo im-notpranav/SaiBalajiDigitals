@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { apiFetch } from "@/api/client";
+import { NameText } from "./NameText";
 
 /**
  * The full client name is shown only in Quotations and to Accounts (owner, 2026-12-25); every
@@ -42,5 +43,5 @@ export function useShortClient() {
 /** A client's name as this page shows it. */
 export function ClientName({ name, person, className }: { name: string | null | undefined; person?: string | null; className?: string }) {
   const short = useShortClient();
-  return <span className={className}>{short(name, person)}</span>;
+  return <NameText className={className}>{short(name, person)}</NameText>;
 }

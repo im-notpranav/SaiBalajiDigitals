@@ -1,3 +1,4 @@
+import { NameText } from "@/components/common/NameText";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -69,7 +70,7 @@ export function CsmLoginCard({ link }: { link?: boolean }) {
           {data.visits.map((v) => (
             <li key={v.id} className="flex flex-wrap items-center gap-3 text-sm">
               <MapPin className="h-5 w-5 shrink-0 text-info" aria-hidden />
-              <span className="min-w-0 flex-1"><strong>{v.client_name}</strong>, {v.area}<span className="block text-xs text-muted-foreground">{open ? "Log out first, then log in for this visit." : "Approved visit for today"}</span></span>
+              <span className="min-w-0 flex-1"><strong><NameText>{v.client_name}</NameText></strong>, {v.area}<span className="block text-xs text-muted-foreground">{open ? "Log out first, then log in for this visit." : "Approved visit for today"}</span></span>
               <Button variant="outline" className="h-11" disabled={!!open} onClick={() => begin({ id: v.id, name: v.client_name ?? "Visit" }, "in")}><LogIn aria-hidden /> Log in for visit</Button>
             </li>
           ))}

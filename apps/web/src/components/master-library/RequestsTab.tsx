@@ -33,6 +33,8 @@ import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-store";
 import { LibrarySearch } from "./LibrarySearch";
+import { NameInput } from "./NameInput";
+import { NameText } from "@/components/common/NameText";
 import { StoredNames } from "./StoredNames";
 import { CompareClient, sameClients } from "./CompareClient";
 
@@ -106,7 +108,7 @@ export function RequestsTab() {
                   <Badge variant="outline">{KIND_LABELS[r.kind]}</Badge>
                   {r.details?.is_cash === true && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Cash customer</Badge>}
                   {r.details?.no_bill === true && <NoBillBadge />}
-                  <span className="font-semibold">{r.name}</span>
+                  <NameText className="font-semibold">{r.name}</NameText>
                   {r.status === "PENDING" && r.same_as_id && <Badge className="bg-orange-500/15 text-orange-700 hover:bg-orange-500/20 dark:text-orange-300">Already a client: compare</Badge>}
                   {r.status === "APPROVED" && (
                     <Badge className="bg-success/15 text-success hover:bg-success/20">
@@ -324,7 +326,7 @@ export function ApproveDialog({
               {alike.map(({ entry, why }) => (
                 <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0">
-                    {entry.name} {entry.code && <span className="font-mono text-xs text-muted-foreground">{entry.code}</span>}
+                    <NameText>{entry.name}</NameText> {entry.code && <span className="font-mono text-xs text-muted-foreground">{entry.code}</span>}
                     <span className="block text-xs text-muted-foreground">Same {why.join(", ")}{!entry.is_active && " · archived"}</span>
                   </span>
                   {/* Only someone who may see a client's details can compare them. */}
@@ -339,7 +341,7 @@ export function ApproveDialog({
           )}
           <div className="grid gap-2">
             <Label htmlFor="rq-name">Name to add</Label>
-            <Input id="rq-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
+            <NameInput id="rq-name" value={name} onValue={setName} autoFocus maxLength={kind === "LOCATION" ? 100 : 200} />
             {cash && !existing && cash.name !== clean && (
               <p className="text-xs text-muted-foreground">Another client has this name with a different phone. This one is saved as &ldquo;{cash.name}&rdquo;.</p>
             )}

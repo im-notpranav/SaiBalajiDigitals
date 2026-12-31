@@ -1081,6 +1081,8 @@ model Client {
   credit_days         Int         @default(30)
   /// Billing address and GSTIN. Required for clients added from 2026-12-14; older ones may lack them.
   address             String?
+  /// One of utils/states.ts. Required for clients added from 2026-12-30; older ones may lack it.
+  state               String?
   gstin               String?
   /// A Sai Balaji Digitals company: every CSM may manage its rate card. Any other client
   /// without a CSM waits for the admin to assign one (rate cards stay the admin's until then).
