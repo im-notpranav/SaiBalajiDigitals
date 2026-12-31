@@ -262,7 +262,7 @@ function LineInput({ className, ...props }: React.ComponentProps<typeof Input>) 
 export interface OrderFormProps {
   defaultValues?: Order;
   /** A new order's client and first store, filled in to start with. */
-  start?: { client_name: string; store_name: string };
+  start?: { client_name: string; store_name: string; location?: string };
   onSubmit: (data: CreateOrderInput) => Promise<void>;
   isSubmitting?: boolean;
   userRole?: UserRole | string;
@@ -330,7 +330,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   const [orderRemark, setOrderRemark] = useState(defaultValues?.order_remark || "");
   const [stores, setStores] = useState<StoreBlock[]>(() => {
     const blocks = storeBlocksOf(defaultValues);
-    if (start && !defaultValues) blocks[0]!.store_name = start.store_name;
+    if (start && !defaultValues) Object.assign(blocks[0]!, { store_name: start.store_name, location: start.location ?? "" });
     if (!startWithNewLine || lineItemsLocked || !defaultValues) return blocks;
     const last = blocks[blocks.length - 1]!;
     return [...blocks.slice(0, -1), { ...last, lines: [...last.lines, { ...blankLine(), id: NEW_LINE_ID }] }];

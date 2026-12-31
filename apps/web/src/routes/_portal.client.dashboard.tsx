@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ClipboardList, IndianRupee, Loader, MessageSquareWarning, ReceiptText, Wrench } from "lucide-react";
 import { NoClient, OrderCard, plural } from "@/components/client-portal/ClientOrders";
+import { OrderFigures } from "@/components/client-portal/OrderFigures";
 import { HappeningNow } from "@/components/client-portal/HappeningNow";
 import { OpenRequests, openRequests } from "@/components/client-requests/ClientTickets";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -19,7 +20,8 @@ export const Route = createFileRoute("/_portal/client/dashboard")({
 });
 
 /**
- * The client's counts (owner, 2026-12-25), each opening its own page; the stores being worked on
+ * The client's orders in a date range, in amount and in quantity (owner, 2026-12-31); the counts as
+ * they stand now (2026-12-25), each opening its own page; the stores being worked on
  * today; and New Work: their pending orders and their open requests in two tabs (2026-12-30).
  */
 function ClientDashboard() {
@@ -43,7 +45,7 @@ function ClientDashboard() {
           data.client && (
             <>
               <Button asChild className="rounded-xl">
-                <Link to="/client/requests" search={{ add: "request" } as never}>
+                <Link to="/client/requests">
                   <Wrench className="mr-1.5 h-4 w-4" /> New request
                 </Link>
               </Button>
@@ -60,6 +62,7 @@ function ClientDashboard() {
         <NoClient />
       ) : (
         <div className="space-y-6">
+          <OrderFigures />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <KpiCard label="Pending orders" value={s.in_progress} hint="Not fully installed yet" icon={Loader} accent="info" to="/client/pending" />
             <KpiCard label="Completed orders" value={s.installed} hint={`Of ${plural(s.orders, "order")} in all`} icon={CheckCircle2} accent="success" to="/client/completed" />

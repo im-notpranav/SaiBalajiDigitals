@@ -307,8 +307,8 @@ export function QuotationEditor({
     if (!request.data || filledFromRequest.current || !options.data) return;
     filledFromRequest.current = true;
     pickClient(request.data.client.id);
-    const store = request.data.store_name;
-    if (store && !recceIds?.length) setStores((ss) => ss.map((s, i) => (i === 0 && !s.store_name ? { ...s, store_name: store } : s)));
+    const { store_name: store, area_name: area } = request.data;
+    if (store && !recceIds?.length) setStores((ss) => ss.map((s, i) => (i === 0 && !s.store_name ? { ...s, store_name: store, area_name: s.area_name || fixArea(area ?? "") } : s)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.data, options.data]);
 

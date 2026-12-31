@@ -3086,6 +3086,9 @@ model LeadEvent {
 }
 
 enum ClientTicketKind {
+  /// Recce and estimation requests since 2026-12-31.
+  RECCE
+  ESTIMATION
   REPAIR
   NEW_SIGNAGE
   BRANDING
@@ -3136,7 +3139,11 @@ model ClientTicket {
   about_order_id     Int?
   aboutOrder         Order?                @relation("TicketAbout", fields: [about_order_id], references: [id], onDelete: SetNull)
   store_name         String?
+  /// The area as the client picked or typed it, and the map point they shared (2026-12-31).
+  area_name          String?
   address            String?
+  lat                Float?
+  lng                Float?
   contact_name       String?
   contact_phone      String?
   description        String

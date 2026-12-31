@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { format } from "date-fns";
-import { Loader2, Send } from "lucide-react";
+import { Loader2, MapPin, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,12 +37,20 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
   );
 }
 
+export const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+/** The point the client shared, opened in Google Maps. */
+export const MapLink = ({ lat, lng }: { lat: number; lng: number }) => (
+  <a href={mapUrl(lat, lng)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline">
+    <MapPin className="h-3.5 w-3.5" aria-hidden /> Open in Maps
+  </a>
+);
+
 /** Label and value pairs; the empty ones are left out. */
 export function Facts({ rows }: { rows: [label: string, value: ReactNode, wide?: boolean][] }) {
   return (
     <dl className="grid gap-3 sm:grid-cols-2">
       {rows
-        .filter(([, v]) => v != null && v !== "")
+        .filter(([, v]) => v != null && v !== "" && v !== false)
         .map(([label, value, wide]) => (
           <div key={label} className={cn(wide && "sm:col-span-2")}>
             <dt className="text-xs text-muted-foreground">{label}</dt>

@@ -128,7 +128,7 @@ function NewOrder() {
       ) : leadId && !lead.data ? (
         lead.error ? <ErrorState error={lead.error} onRetry={() => lead.refetch()} /> : <LoadingState label="Loading the lead…" />
       ) : (
-      <OrderForm start={request.data && { client_name: request.data.client.name, store_name: request.data.store_name ?? "" }} onSubmit={submit} isSubmitting={saving} userRole={user?.role} />
+      <OrderForm start={request.data && { client_name: request.data.client.name, store_name: request.data.store_name ?? "", location: request.data.area_name ?? "" }} onSubmit={submit} isSubmitting={saving} userRole={user?.role} />
       )}
       <Dialog open={!!waiting} onOpenChange={(o) => !o && setWaiting(null)}>
         <DialogContent className="max-w-md">

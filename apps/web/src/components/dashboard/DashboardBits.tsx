@@ -10,7 +10,7 @@ import {
   Info,
   X,
 } from "lucide-react";
-import { differenceInCalendarDays, format, isToday, subDays } from "date-fns";
+import { differenceInCalendarDays, format, isToday, parseISO, subDays } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { DateRange as PickedRange } from "react-day-picker";
@@ -92,10 +92,11 @@ export interface DateRange {
   to: Date;
 }
 
-/** A rolling window, not the calendar month: an order dated last month can still be in flight. */
-export function useDateRange(days = 90) {
+/** A rolling window, not the calendar month: an order dated last month can still be in flight. `start` is a range a link carries (YYYY-MM-DD). */
+export function useDateRange(days = 90, start?: { from?: string; to?: string }) {
   const [range, setRange] = useState<DateRange>(() => {
     const now = new Date();
+    if (start?.from && start.to) return { from: parseISO(start.from), to: parseISO(start.to) };
     return { from: subDays(now, days), to: now };
   });
   return {

@@ -12,6 +12,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { PASSWORD_HASH_ROUNDS } from "../utils/passwords";
 import { isFinished, readPhoto } from "../services/client-order";
+import { orderStatus } from "../services/client-order-status";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { leadOverseers } from "../utils/leads";
 import { readShot } from "../utils/recce";
@@ -20,8 +21,8 @@ import { sendJpeg } from "./job-photos.controller";
 
 /**
  * The client dashboard (owner, 2026-12-16). A CLIENT login is linked to one client and sees only
- * that client's orders: stores, lines and where each line is. No rates, amounts or staff names;
- * their own bills are in client-billing.controller.ts.
+ * that client's orders: stores, lines and where each line is, and from 2026-12-31 the order's value.
+ * No rates, line amounts or staff names; their own bills are in client-billing.controller.ts.
  * auth.middleware.ts refuses a CLIENT every other route, so nothing else can leak.
  *
  * The Admin makes and manages the logins here too (the /logins routes).
@@ -215,9 +216,9 @@ export async function myOrder(req: Request, res: Response) {
   try {
     const client = await clientOf(req);
     if (!client) return fail(res, 404, "Order not found.");
-    const [o] = await loadOrders(client.id, { id });
-    if (!o) return fail(res, 404, "Order not found.");
-    res.json(view(o));
+    const [[o], status] = await Promise.all([loadOrders(client.id, { id }), orderStatus(client.id, id)]);
+    if (!o || !status) return fail(res, 404, "Order not found.");
+    res.json({ ...view(o), ...status });
   } catch (err) {
     serverError(res, "order", err);
   }

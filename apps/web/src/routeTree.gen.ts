@@ -91,6 +91,7 @@ import { Route as PortalClientCompletedRouteImport } from './routes/_portal.clie
 import { Route as PortalClientDashboardRouteImport } from './routes/_portal.client.dashboard'
 import { Route as PortalClientInProgressRouteImport } from './routes/_portal.client.in-progress'
 import { Route as PortalClientNotificationsRouteImport } from './routes/_portal.client.notifications'
+import { Route as PortalClientOrderStatusRouteImport } from './routes/_portal.client.order-status'
 import { Route as PortalClientOrdersRouteImport } from './routes/_portal.client.orders'
 import { Route as PortalClientPaymentsRouteImport } from './routes/_portal.client.payments'
 import { Route as PortalClientPendingRouteImport } from './routes/_portal.client.pending'
@@ -168,6 +169,7 @@ import { Route as PortalAdminOrdersIdRouteImport } from './routes/_portal.admin.
 import { Route as PortalAdminQuotationsIdRouteImport } from './routes/_portal.admin.quotations_.$id'
 import { Route as PortalAdminQuotationsNewRouteImport } from './routes/_portal.admin.quotations_.new'
 import { Route as PortalClientComplaintsIdRouteImport } from './routes/_portal.client.complaints_.$id'
+import { Route as PortalClientOrderStatusIdRouteImport } from './routes/_portal.client.order-status_.$id'
 import { Route as PortalClientRequestsIdRouteImport } from './routes/_portal.client.requests_.$id'
 import { Route as PortalCostControlOrdersIdRouteImport } from './routes/_portal.cost-control.orders_.$id'
 import { Route as PortalCostControlRequestsListRouteImport } from './routes/_portal.cost-control.requests.$list'
@@ -608,6 +610,11 @@ const PortalClientNotificationsRoute =
     path: '/client/notifications',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalClientOrderStatusRoute = PortalClientOrderStatusRouteImport.update({
+  id: '/client/order-status',
+  path: '/client/order-status',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalClientOrdersRoute = PortalClientOrdersRouteImport.update({
   id: '/client/orders',
   path: '/client/orders',
@@ -1025,6 +1032,12 @@ const PortalClientComplaintsIdRoute =
     path: '/client/complaints/$id',
     getParentRoute: () => PortalRoute,
   } as any)
+const PortalClientOrderStatusIdRoute =
+  PortalClientOrderStatusIdRouteImport.update({
+    id: '/client/order-status_/$id',
+    path: '/client/order-status/$id',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalClientRequestsIdRoute = PortalClientRequestsIdRouteImport.update({
   id: '/client/requests_/$id',
   path: '/client/requests/$id',
@@ -1197,6 +1210,7 @@ export interface FileRoutesByFullPath {
   '/client/dashboard': typeof PortalClientDashboardRoute
   '/client/in-progress': typeof PortalClientInProgressRoute
   '/client/notifications': typeof PortalClientNotificationsRoute
+  '/client/order-status': typeof PortalClientOrderStatusRoute
   '/client/orders': typeof PortalClientOrdersRoute
   '/client/payments': typeof PortalClientPaymentsRoute
   '/client/pending': typeof PortalClientPendingRoute
@@ -1274,6 +1288,7 @@ export interface FileRoutesByFullPath {
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
   '/client/complaints/$id': typeof PortalClientComplaintsIdRoute
+  '/client/order-status/$id': typeof PortalClientOrderStatusIdRoute
   '/client/requests/$id': typeof PortalClientRequestsIdRoute
   '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
   '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
@@ -1373,6 +1388,7 @@ export interface FileRoutesByTo {
   '/client/dashboard': typeof PortalClientDashboardRoute
   '/client/in-progress': typeof PortalClientInProgressRoute
   '/client/notifications': typeof PortalClientNotificationsRoute
+  '/client/order-status': typeof PortalClientOrderStatusRoute
   '/client/orders': typeof PortalClientOrdersRoute
   '/client/payments': typeof PortalClientPaymentsRoute
   '/client/pending': typeof PortalClientPendingRoute
@@ -1450,6 +1466,7 @@ export interface FileRoutesByTo {
   '/admin/quotations/$id': typeof PortalAdminQuotationsIdRoute
   '/admin/quotations/new': typeof PortalAdminQuotationsNewRoute
   '/client/complaints/$id': typeof PortalClientComplaintsIdRoute
+  '/client/order-status/$id': typeof PortalClientOrderStatusIdRoute
   '/client/requests/$id': typeof PortalClientRequestsIdRoute
   '/cost-control/orders/$id': typeof PortalCostControlOrdersIdRoute
   '/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
@@ -1551,6 +1568,7 @@ export interface FileRoutesById {
   '/_portal/client/dashboard': typeof PortalClientDashboardRoute
   '/_portal/client/in-progress': typeof PortalClientInProgressRoute
   '/_portal/client/notifications': typeof PortalClientNotificationsRoute
+  '/_portal/client/order-status': typeof PortalClientOrderStatusRoute
   '/_portal/client/orders': typeof PortalClientOrdersRoute
   '/_portal/client/payments': typeof PortalClientPaymentsRoute
   '/_portal/client/pending': typeof PortalClientPendingRoute
@@ -1628,6 +1646,7 @@ export interface FileRoutesById {
   '/_portal/admin/quotations_/$id': typeof PortalAdminQuotationsIdRoute
   '/_portal/admin/quotations_/new': typeof PortalAdminQuotationsNewRoute
   '/_portal/client/complaints_/$id': typeof PortalClientComplaintsIdRoute
+  '/_portal/client/order-status_/$id': typeof PortalClientOrderStatusIdRoute
   '/_portal/client/requests_/$id': typeof PortalClientRequestsIdRoute
   '/_portal/cost-control/orders_/$id': typeof PortalCostControlOrdersIdRoute
   '/_portal/cost-control/requests/$list': typeof PortalCostControlRequestsListRoute
@@ -1729,6 +1748,7 @@ export interface FileRouteTypes {
     | '/client/dashboard'
     | '/client/in-progress'
     | '/client/notifications'
+    | '/client/order-status'
     | '/client/orders'
     | '/client/payments'
     | '/client/pending'
@@ -1806,6 +1826,7 @@ export interface FileRouteTypes {
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
     | '/client/complaints/$id'
+    | '/client/order-status/$id'
     | '/client/requests/$id'
     | '/cost-control/orders/$id'
     | '/cost-control/requests/$list'
@@ -1905,6 +1926,7 @@ export interface FileRouteTypes {
     | '/client/dashboard'
     | '/client/in-progress'
     | '/client/notifications'
+    | '/client/order-status'
     | '/client/orders'
     | '/client/payments'
     | '/client/pending'
@@ -1982,6 +2004,7 @@ export interface FileRouteTypes {
     | '/admin/quotations/$id'
     | '/admin/quotations/new'
     | '/client/complaints/$id'
+    | '/client/order-status/$id'
     | '/client/requests/$id'
     | '/cost-control/orders/$id'
     | '/cost-control/requests/$list'
@@ -2082,6 +2105,7 @@ export interface FileRouteTypes {
     | '/_portal/client/dashboard'
     | '/_portal/client/in-progress'
     | '/_portal/client/notifications'
+    | '/_portal/client/order-status'
     | '/_portal/client/orders'
     | '/_portal/client/payments'
     | '/_portal/client/pending'
@@ -2159,6 +2183,7 @@ export interface FileRouteTypes {
     | '/_portal/admin/quotations_/$id'
     | '/_portal/admin/quotations_/new'
     | '/_portal/client/complaints_/$id'
+    | '/_portal/client/order-status_/$id'
     | '/_portal/client/requests_/$id'
     | '/_portal/cost-control/orders_/$id'
     | '/_portal/cost-control/requests/$list'
@@ -2760,6 +2785,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalClientNotificationsRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/client/order-status': {
+      id: '/_portal/client/order-status'
+      path: '/client/order-status'
+      fullPath: '/client/order-status'
+      preLoaderRoute: typeof PortalClientOrderStatusRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/client/orders': {
       id: '/_portal/client/orders'
       path: '/client/orders'
@@ -3299,6 +3331,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalClientComplaintsIdRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/client/order-status_/$id': {
+      id: '/_portal/client/order-status_/$id'
+      path: '/client/order-status/$id'
+      fullPath: '/client/order-status/$id'
+      preLoaderRoute: typeof PortalClientOrderStatusIdRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/client/requests_/$id': {
       id: '/_portal/client/requests_/$id'
       path: '/client/requests/$id'
@@ -3493,6 +3532,7 @@ interface PortalRouteChildren {
   PortalClientDashboardRoute: typeof PortalClientDashboardRoute
   PortalClientInProgressRoute: typeof PortalClientInProgressRoute
   PortalClientNotificationsRoute: typeof PortalClientNotificationsRoute
+  PortalClientOrderStatusRoute: typeof PortalClientOrderStatusRoute
   PortalClientOrdersRoute: typeof PortalClientOrdersRoute
   PortalClientPaymentsRoute: typeof PortalClientPaymentsRoute
   PortalClientPendingRoute: typeof PortalClientPendingRoute
@@ -3570,6 +3610,7 @@ interface PortalRouteChildren {
   PortalAdminQuotationsIdRoute: typeof PortalAdminQuotationsIdRoute
   PortalAdminQuotationsNewRoute: typeof PortalAdminQuotationsNewRoute
   PortalClientComplaintsIdRoute: typeof PortalClientComplaintsIdRoute
+  PortalClientOrderStatusIdRoute: typeof PortalClientOrderStatusIdRoute
   PortalClientRequestsIdRoute: typeof PortalClientRequestsIdRoute
   PortalCostControlOrdersIdRoute: typeof PortalCostControlOrdersIdRoute
   PortalCostControlRequestsListRoute: typeof PortalCostControlRequestsListRoute
@@ -3667,6 +3708,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalClientDashboardRoute: PortalClientDashboardRoute,
   PortalClientInProgressRoute: PortalClientInProgressRoute,
   PortalClientNotificationsRoute: PortalClientNotificationsRoute,
+  PortalClientOrderStatusRoute: PortalClientOrderStatusRoute,
   PortalClientOrdersRoute: PortalClientOrdersRoute,
   PortalClientPaymentsRoute: PortalClientPaymentsRoute,
   PortalClientPendingRoute: PortalClientPendingRoute,
@@ -3744,6 +3786,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalAdminQuotationsIdRoute: PortalAdminQuotationsIdRoute,
   PortalAdminQuotationsNewRoute: PortalAdminQuotationsNewRoute,
   PortalClientComplaintsIdRoute: PortalClientComplaintsIdRoute,
+  PortalClientOrderStatusIdRoute: PortalClientOrderStatusIdRoute,
   PortalClientRequestsIdRoute: PortalClientRequestsIdRoute,
   PortalCostControlOrdersIdRoute: PortalCostControlOrdersIdRoute,
   PortalCostControlRequestsListRoute: PortalCostControlRequestsListRoute,

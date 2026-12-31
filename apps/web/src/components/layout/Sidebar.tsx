@@ -70,6 +70,7 @@ import {
   MessageSquareWarning,
   Wrench,
   ListTodo,
+  ListChecks,
   SlidersHorizontal,
   Target,
   FileMinus2,
@@ -376,6 +377,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/client/dashboard", label: "Dashboard", icon: LayoutDashboard },
     // Owner, 2026-12-30: requests first, then the orders in two pages.
     { to: "/client/requests", label: "New Request", icon: Wrench },
+    // Every order with its amount, state and age (owner, 2026-12-31).
+    { to: "/client/order-status", label: "Order Status", icon: ListChecks },
     { to: "/client/pending", label: "Pending Orders", icon: Loader },
     { to: "/client/completed", label: "Completed Orders", icon: CheckCircle2 },
     { to: "/client/billing", label: "Billing", icon: ReceiptText },
