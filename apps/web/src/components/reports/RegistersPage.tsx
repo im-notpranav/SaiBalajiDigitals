@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, CalendarCheck2, ClipboardCheck, ClipboardList, Coins, Download, FileCheck2, Gift, LayoutGrid, Loader2, Lock, Printer, ReceiptText, Target, TrendingUp, WalletCards, type LucideIcon } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { downloadRegister, emailRegister, fetchRegister, type RegisterName, type RegisterQuery } from "@/api/registers";
+import type { ReportTab } from "@/api/reports";
+import { PageIndex, PageSwitch } from "@/components/common/PageIndex";
+import { PageTabs } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -16,24 +19,25 @@ import { BookTotals, BookView } from "./BookView";
 import { ClientDashboard, ClientsView, CustomerPage, OverdueView, PendingReport } from "./book-dashboards";
 import { ProductionCosts } from "./ProductionCosts";
 import { ProfitLossView } from "./ProfitLoss";
+import { REGISTER_INDEX, registerGroups, tabGroups } from "./report-index";
 import { ReportFilters } from "./ReportFilters";
 import { ClosedView, OrderRegisterView, ReceivablesView, UnbilledView } from "./registers";
 import type { RegisterTab, RegisterView, ReportsSearch } from "./search";
 
-/** The Reports menu (owner, 2026-12-28). The older tabs are behind "More reports". */
-const INFO: Record<RegisterTab, { label: string; about: string; icon: LucideIcon; takes: "dates" | "now" | "month" | "none"; superOnly?: boolean }> = {
-  orders: { label: "Order Register", about: "Every order made in these dates, in every case, with its status today.", icon: ClipboardList, takes: "dates" },
-  unbilled: { label: "Pending Orders", about: "Orders with a number whose bill is not made yet, or not for all of it. As of now.", icon: ReceiptText, takes: "now" },
-  receivables: { label: "Outstanding", about: "Bills made but not fully paid, by how long ago they were billed. As of now.", icon: Banknote, takes: "now" },
-  closed: { label: "Closed Orders", about: "Every order closed in these dates: paid, free of cost, reprint, warranty, merged and the rest.", icon: FileCheck2, takes: "dates" },
-  loss: { label: "Loss Orders", about: "Orders closed in these dates with work nobody paid for: free of cost, reprint, warranty, sample and the rest.", icon: Gift, takes: "dates" },
-  expenses: { label: "Expenses", about: "Money paid out on payment requests in these dates, what was spent of it, and what is audited.", icon: WalletCards, takes: "dates" },
-  printing: { label: "Printing", about: "Every line printed in these dates, on which machine and by whom.", icon: Printer, takes: "dates" },
-  targets: { label: "CSM Targets", about: "Each CSM's billing against the target in these months, and the incentive. Bills before GST, less credit notes.", icon: Target, takes: "dates" },
-  review: { label: "CSM Monthly Review", about: "Billing, credit notes and wastage of the month. Money to collect, pending work, 2nd copies and GRNs are as of today.", icon: ClipboardCheck, takes: "month" },
-  attendance: { label: "Attendance Register", about: "The field team, a month at a time.", icon: CalendarCheck2, takes: "month" },
-  profit: { label: "Profit & Loss", about: "Orders closed in these dates. Only you can open this.", icon: TrendingUp, takes: "dates", superOnly: true },
-  costs: { label: "Production costs", about: "", icon: Coins, takes: "none", superOnly: true },
+/** What each report covers, under its title, and which filter it takes. Names are in report-index. */
+const INFO: Record<RegisterTab, { about: string; takes: "dates" | "now" | "month" | "none" }> = {
+  orders: { about: "Every order made in these dates, in every case, with its status today.", takes: "dates" },
+  unbilled: { about: "Orders with a number whose bill is not made yet, or not for all of it. As of now.", takes: "now" },
+  receivables: { about: "Bills made but not fully paid, by how long ago they were billed. As of now.", takes: "now" },
+  closed: { about: "Every order closed in these dates: paid, free of cost, reprint, warranty, merged and the rest.", takes: "dates" },
+  loss: { about: "Orders closed in these dates with work nobody paid for: free of cost, reprint, warranty, sample and the rest.", takes: "dates" },
+  expenses: { about: "Money paid out on payment requests in these dates, what was spent of it, and what is audited.", takes: "dates" },
+  printing: { about: "Every line printed in these dates, on which machine and by whom.", takes: "dates" },
+  targets: { about: "Each CSM's billing against the target in these months, and the incentive. Bills before GST, less credit notes.", takes: "dates" },
+  review: { about: "Billing, credit notes and wastage of the month. Money to collect, pending work, 2nd copies and GRNs are as of today.", takes: "month" },
+  attendance: { about: "The field team, a month at a time.", takes: "month" },
+  profit: { about: "Orders closed in these dates. Only you can open this.", takes: "dates" },
+  costs: { about: "What each line item costs to make, and the fixed costs of each month. Only you can open this.", takes: "none" },
 };
 /** The ways to see each report. The first is the one it opens on. */
 const VIEWS: Partial<Record<RegisterTab, [RegisterView, string][]>> = {
@@ -57,9 +61,30 @@ const lastMonth = () => {
   return d.toISOString().slice(0, 7);
 };
 
-export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { search: ReportsSearch; onSearch: (next: ReportsSearch) => void; isSuper: boolean; seesAttendance: boolean }) {
-  const tabs = (Object.keys(INFO) as RegisterTab[]).filter((k) => (isSuper || !INFO[k].superOnly) && (seesAttendance || k !== "attendance"));
-  const tab = search.report && tabs.includes(search.report) ? search.report : "orders";
+/** The Reports menu (owner, 2026-12-28): the list of reports, or the one that is open. */
+export function RegistersPage({ search, onSearch, isSuper, seesAttendance, older }: { search: ReportsSearch; onSearch: (next: ReportsSearch) => void; isSuper: boolean; seesAttendance: boolean; older: ReportTab[] }) {
+  const groups = registerGroups((k) => (isSuper || !REGISTER_INDEX[k].onlyYou) && (seesAttendance || k !== "attendance"));
+  const open = groups.flatMap((g) => g.items).find((i) => i.key === search.report)?.key;
+  return open ? <Register key={open} tab={open} groups={groups} search={search} onSearch={onSearch} isSuper={isSuper} /> : <ReportList groups={groups} older={older} />;
+}
+
+/** Every report by name. The ones from before 2026-12-28 are folded away under them. */
+function ReportList({ groups, older }: { groups: ReturnType<typeof registerGroups>; older: ReportTab[] }) {
+  return (
+    <>
+      <PageHeader title="Reports" description="Pick a report. Each one can be downloaded as Excel." />
+      <PageIndex groups={groups} searchOf={(report) => ({ report })} />
+      <details className="mt-6 border-t pt-4">
+        <summary className="min-h-9 cursor-pointer text-sm font-semibold text-primary">More reports ({older.length})</summary>
+        <div className="mt-3">
+          <PageIndex groups={tabGroups(older)} searchOf={(tab) => ({ tab })} />
+        </div>
+      </details>
+    </>
+  );
+}
+
+function Register({ tab, groups, search, onSearch, isSuper }: { tab: RegisterTab; groups: ReturnType<typeof registerGroups>; search: ReportsSearch; onSearch: (next: ReportsSearch) => void; isSuper: boolean }) {
   const info = INFO[tab];
   const fy = useFy();
   const set = (next: Partial<ReportsSearch>) => onSearch({ ...search, ...next, tab: undefined });
@@ -69,6 +94,8 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
   const csmOnly = tab === "targets" || tab === "review";
   const month = search.month ?? (tab === "review" ? lastMonth() : thisMonth());
   const people = csmOnly || info.takes === "dates" || info.takes === "now";
+  // These views pick a CSM or a client themselves. The page's own two show only while one is set.
+  const picksItself = tab === "receivables" && (view === "dashboard" || view === "customer") && !search.csm && !search.client;
   const query: RegisterQuery = {
     ...(info.takes === "dates" ? { from: search.from ?? fy.from, to: search.to ?? fy.lastDay } : {}),
     ...(info.takes === "month" ? { month } : {}),
@@ -98,47 +125,22 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
   return (
     <>
       <PageHeader
-        title="Reports"
-        description={info.about || undefined}
+        title={REGISTER_INDEX[tab].label}
+        description={info.about}
+        crumbs={[{ label: "Reports", to: "/admin/reports" }, { label: REGISTER_INDEX[tab].label }]}
         actions={
           <>
-            <Button variant="outline" className="rounded-xl" onClick={() => onSearch({ tab: "orders" })}>
-              <LayoutGrid className="mr-2 h-4 w-4" /> More reports
-            </Button>
-            {tab !== "costs" && tab !== "profit" && <EmailExportDialog key={tab} report={info.label} send={(mail) => emailRegister(name, query, mail)} />}
+            <PageSwitch label="Open another report" groups={groups} value={tab} onChange={(report) => set({ report, view: undefined })} />
             {tab !== "costs" && (
               <Button className="rounded-xl" onClick={download} disabled={saving || isLoading}>
-                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />} Download Excel
+                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />} Excel
               </Button>
             )}
           </>
         }
       />
-      <div role="tablist" aria-label="Report" className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] md:flex-wrap">
-        {tabs.map((k) => {
-          const { icon: Icon, label, superOnly } = INFO[k];
-          const on = k === tab;
-          return (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              tabIndex={on ? 0 : -1}
-              onClick={() => set({ report: k, view: undefined })}
-              className={cn(
-                "flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                on ? "border-[#1d6ff2] bg-[#1d6ff2] text-white" : "bg-card hover:border-[#1d6ff2]",
-              )}
-            >
-              <Icon className={cn("h-4 w-4 shrink-0", !on && (superOnly ? "text-[#ff7a00]" : "text-[#1d6ff2]"))} aria-hidden />
-              {label}
-              {superOnly && <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="Only you" />}
-            </button>
-          );
-        })}
-      </div>
-      {info.takes !== "none" && (
+      {views && <PageTabs label="Ways to see this report" className="mb-4" tabs={views.map(([key, label]) => ({ key, label }))} value={view!} onChange={(v) => set({ report: tab, view: v })} />}
+      {info.takes !== "none" && !picksItself && (
         <section className="mb-4" aria-label="Filters">
           <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
             {people && <ReportFilters search={search} onSearch={set} dates={info.takes === "dates"} csm client={!csmOnly} />}
@@ -156,24 +158,6 @@ export function RegistersPage({ search, onSearch, isSuper, seesAttendance }: { s
             {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin self-center text-muted-foreground" aria-label="Updating" />}
           </div>
         </section>
-      )}
-      {views && (
-        <div role="group" aria-label="View" className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-[#1d6ff2]/[0.08] p-1">
-          {views.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={key === view}
-              onClick={() => set({ report: tab, view: key })}
-              className={cn(
-                "min-h-9 rounded-lg px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                key === view ? "bg-[#ff7a00] text-white" : "hover:bg-[#1d6ff2]/15",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
       )}
       {tab === "costs" ? (
         <ProductionCosts />

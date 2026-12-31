@@ -25,20 +25,20 @@ const on = (page: string, rows: [label: string, go: string, words?: string, limi
 const SUPER = { superOnly: true };
 
 const REPORTS: Record<string, [label: string, words?: string]> = {
-  orders: ["Orders report"],
-  pending: ["Pending orders report", "not billed open"],
-  outstanding: ["Outstanding report", "unpaid bills ageing due"],
-  money: ["Money report", "billing invoice"],
+  orders: ["Orders summary report"],
+  pending: ["Pending orders (older) report", "not billed open"],
+  outstanding: ["Outstanding (older) report", "unpaid bills ageing due"],
+  money: ["Billing and collection report", "money billing invoice"],
   turnover: ["Turnover report", "sales revenue"],
-  csm: ["CSMs report"],
-  production: ["Production report"],
-  printing: ["Printing report", "operator sft"],
+  csm: ["Orders by CSM report", "csms"],
+  production: ["Production work report"],
+  printing: ["Printing line by line report", "operator sft"],
   wastage: ["Printing wastage report", "reprint sample"],
-  loss: ["Loss report"],
+  loss: ["Loss (older) report"],
   delay: ["Delay report", "late stage"],
   allocation: ["Field work report", "allocation vehicle paster"],
   payments: ["Payment requests report", "expenses"],
-  masters: ["Master Library report"],
+  masters: ["Master Library usage report"],
   system: ["System report"],
 };
 const reports = (page: string, tabs: string[]) => on(page, tabs.map((t) => [REPORTS[t]![0], `?tab=${t}`, REPORTS[t]![1]]));

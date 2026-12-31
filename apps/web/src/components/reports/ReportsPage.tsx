@@ -1,8 +1,10 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useFy } from "@/lib/fy";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { PageIndex, PageSwitch } from "@/components/common/PageIndex";
+import { PageTabs } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -23,15 +25,15 @@ import {
   SystemTab,
   type TabProps,
 } from "./tabs";
+import { TAB_INDEX, tabGroups } from "./report-index";
 import { ReportFilters } from "./ReportFilters";
 import type { ReportsSearch } from "./search";
 import { DelayTab, LossTab, PrintingTab, TurnoverTab, WastageTab } from "./tabs-extra";
 import { OutstandingTab, PendingOrdersTab } from "./tabs-open";
 
-/** What each tab is called, what the dates mean on it, and which filters it takes. */
-const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean; client?: boolean; operator?: boolean; /** Today's position: no date range. */ now?: boolean; view: ComponentType<TabProps> }> = {
+/** What the dates mean on each tab, and which filters it takes. Names are in report-index. */
+const TAB_INFO: Record<ReportTab, { dates: string; csm?: boolean; client?: boolean; operator?: boolean; /** Today's position: no date range. */ now?: boolean; view: ComponentType<TabProps> }> = {
   pending: {
-    label: "Pending orders",
     dates: "Every open order not fully billed, as of now.",
     csm: true,
     client: true,
@@ -39,7 +41,6 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     view: PendingOrdersTab,
   },
   outstanding: {
-    label: "Outstanding",
     dates: "Every bill not fully paid, as of now. Ageing counts from the invoice date.",
     csm: true,
     client: true,
@@ -47,7 +48,6 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     view: OutstandingTab,
   },
   printing: {
-    label: "Printing",
     dates: "Lines started or finished between these dates. An operator sees only their own lines.",
     csm: true,
     client: true,
@@ -55,77 +55,65 @@ const TAB_INFO: Record<ReportTab, { label: string; dates: string; csm?: boolean;
     view: PrintingTab,
   },
   wastage: {
-    label: "Printing wastage",
     dates: "Lines marked Reprint or Sample between these dates.",
     csm: true,
     client: true,
     view: WastageTab,
   },
   loss: {
-    label: "Loss",
     dates: "Lines marked as loss between these dates, and orders closed with a loss remark.",
     csm: true,
     client: true,
     view: LossTab,
   },
   turnover: {
-    label: "Turnover",
     dates: "Orders raised, invoices billed and payments received between these dates.",
     csm: true,
     client: true,
     view: TurnoverTab,
   },
   delay: {
-    label: "Delay",
     dates: "Orders raised between these dates, with the days they spent in each stage.",
     csm: true,
     client: true,
     view: DelayTab,
   },
   orders: {
-    label: "Orders",
     dates: "Orders created, and orders closed, between these dates. Open orders and stages are as of now.",
     csm: true,
     client: true,
     view: OrdersTab,
   },
   money: {
-    label: "Money",
     dates: "Invoices billed and payments received between these dates. Outstanding and not-billed are as of now.",
     csm: true,
     client: true,
     view: MoneyTab,
   },
   csm: {
-    label: "CSMs",
     dates: "Orders each person created between these dates, and field jobs running in them.",
     client: true,
     view: CsmTab,
   },
   production: {
-    label: "Production",
     dates: "Items assigned or finished between these dates. Holds and unassigned items are as of now.",
     view: ProductionTab,
   },
   allocation: {
-    label: "Field work",
     dates: "Field jobs, leave and overtime on the days between these dates.",
     view: AllocationTab,
   },
   payments: {
-    label: "Payment requests",
     dates: "Requests raised, and requests paid, between these dates. Open requests are as of now.",
     csm: true,
     client: true,
     view: PaymentsTab,
   },
   masters: {
-    label: "Master Library",
     dates: "Usage is for all time; “in range” counts orders between these dates.",
     view: MastersTab,
   },
   system: {
-    label: "System",
     dates: "WhatsApp messages and recorded changes between these dates. Logins are as of now.",
     view: SystemTab,
   },
@@ -141,13 +129,25 @@ interface ReportsPageProps {
   title: string;
   description: string;
   crumbs: { label: string; to?: string }[];
-  /** Left of the Excel button. */
-  actions?: ReactNode;
+  /** This page's own address, for a portal with many reports: it opens on the list of them. */
+  home?: string;
   /** This portal's order page, so report rows open their order. */
   orderLink?: (id: number) => RowLinkTarget | null;
 }
 
-export function ReportsPage({ tabs, search, onSearch, title, description, crumbs, actions, orderLink }: ReportsPageProps) {
+export function ReportsPage(props: ReportsPageProps) {
+  const { tabs, search, home, title, description } = props;
+  if (home && !(search.tab && tabs.includes(search.tab)))
+    return (
+      <>
+        <PageHeader title={title} description={description} />
+        <PageIndex groups={tabGroups(tabs)} searchOf={(tab) => ({ tab })} />
+      </>
+    );
+  return <OpenReport key={search.tab ?? tabs[0]} {...props} />;
+}
+
+function OpenReport({ tabs, search, onSearch, title, description, crumbs, home, orderLink }: ReportsPageProps) {
   // With no dates named, the financial year picked in the top bar (change list 2026-12-12 B).
   const picked = useFy();
   const fy = { from: picked.from, to: picked.lastDay };
@@ -192,13 +192,13 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
   return (
     <>
       <PageHeader
-        title={title}
-        description={description}
-        crumbs={crumbs}
+        title={home ? TAB_INDEX[tab].label : title}
+        description={home ? info.dates : description}
+        crumbs={home ? [{ label: "Reports", to: home }, { label: TAB_INDEX[tab].label }] : crumbs}
         actions={
           <>
-          {actions}
-          {mayEmail && <EmailExportDialog key={tab} report={info.label} send={(mail) => emailReport(tab, query, mail)} />}
+          {home && <PageSwitch label="Open another report" groups={tabGroups(tabs)} value={tab} onChange={(t) => set({ tab: t })} />}
+          {mayEmail && <EmailExportDialog key={tab} report={TAB_INDEX[tab].label} send={(mail) => emailReport(tab, query, mail)} />}
           <Button variant="outline" className="rounded-xl shadow-soft" onClick={download} disabled={exporting || isLoading}>
             {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
             Excel
@@ -207,26 +207,8 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
         }
       />
 
-      {tabs.length > 1 && (
-        <div role="tablist" aria-label="Report" className="mb-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] md:flex-wrap">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={t === tab}
-              onClick={() => set({ tab: t })}
-              className={cn(
-                "min-h-10 shrink-0 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                t === tab
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "bg-card hover:border-primary",
-              )}
-            >
-              {TAB_INFO[t].label}
-            </button>
-          ))}
-        </div>
+      {!home && tabs.length > 1 && (
+        <PageTabs label="Report" className="mb-4" tabs={tabs.map((key) => ({ key, label: TAB_INDEX[key].label }))} value={tab} onChange={(t) => set({ tab: t })} />
       )}
 
       <section className="mb-4" aria-label="Filters">
@@ -262,7 +244,7 @@ export function ReportsPage({ tabs, search, onSearch, title, description, crumbs
           )}
           {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin self-center text-muted-foreground" aria-label="Updating" />}
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">{info.dates}</p>
+        {!home && <p className="mt-2 text-xs text-muted-foreground">{info.dates}</p>}
       </section>
 
       {isLoading ? (

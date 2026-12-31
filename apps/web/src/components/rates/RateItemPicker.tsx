@@ -73,7 +73,7 @@ export function RateItemPicker({
   const askForIt = () => {
     if (isAdmin) {
       // A new tab, so the rate half filled in is not lost.
-      window.open("/admin/master-library", "_blank", "noopener");
+      window.open("/admin/master-library?tab=media", "_blank", "noopener");
     } else {
       askingRef.current = true;
       setAsking(typed);
