@@ -201,3 +201,91 @@ describe("who may see and change it", () => {
     expect((await as(admin).patch(`/api/attendance/machine/${a}`).send({ name: "X", branch_id: 9999 })).status).toBe(400);
   });
 });
+
+describe("the month's sheet", () => {
+  const M = "2027-02";
+  const ON = "TESTMACHINEM";
+  const OFF = "TESTMACHINEN";
+  let worker: U, on: string, month: any;
+  const get = async (u: U = ccm, m = M) => (await as(u).get(`/api/attendance/machine/month?month=${m}`)).body;
+  const row = (name: string) => month.rows.find((r: any) => r.name === name);
+  const mark = (name: string, d: number) => row(name).marks[d - 1];
+  const on2 = (number: string, d: number, time: string, machine = ON) => punch(machine, number, time, { at: at(time, `${M}-${String(d).padStart(2, "0")}`), received_at: at(time, `${M}-${String(d).padStart(2, "0")}`) });
+
+  beforeAll(async () => {
+    worker = await makeUser("PASTER");
+    on = worker.name;
+    // 2027-02-07 and 14 are Sundays; the 10th is made a holiday.
+    await prisma.publicHoliday.create({ data: { day: new Date(`${M}-10`), name: "Test holiday" } });
+    await list([{ number: "8001", name: worker.name }, { number: "8002", name: "Ivan Listonly", designation: "Welder" }, { number: "8003", name: "Jaya Neverhere" }, { number: "8004", name: "Kiran Otherdoor" }]);
+    await give("8001", worker.id);
+    await prisma.leaveRecord.create({ data: { user_id: worker.id, from_date: new Date(`${M}-11`), to_date: new Date(`${M}-12`), status: "APPROVED" } });
+    await prisma.attendance.create({ data: { user_id: worker.id, day: new Date(`${M}-09`), kind: "DUTY", status: "DONE", in_at: new Date(at("09:00", `${M}-09`)), out_at: new Date(at("18:00", `${M}-09`)), minutes: 540, in_lat: 0, in_lng: 0 } as any });
+    await send([
+      // Someone else's punch on the 5th shows the machine was working.
+      ...[3, 4, 5, 8, 9, 11, 12, 13].map((d) => on2("8002", d, "09:00")),
+      on2("8002", 3, "18:00"), on2("8002", 4, "09:01"),
+      on2("8001", 4, "09:00"), on2("8001", 4, "18:00"), on2("8001", 7, "10:00"), on2("8001", 10, "10:00"),
+      on2("8004", 3, "09:00", OFF), on2("8004", 8, "09:00", OFF),
+    ]);
+    month = await get();
+  });
+
+  it("marks present, absent, Sunday, holiday and leave", () => {
+    expect(mark(on, 4)).toBe("P");
+    expect(mark(on, 5)).toBe("A");
+    expect(mark(on, 7)).toBe("WOP");
+    expect(mark(on, 10)).toBe("HP");
+    expect([mark(on, 11), mark(on, 12)]).toEqual(["L", "L"]);
+    expect(mark("Ivan Listonly", 7)).toBe("WO");
+    expect(mark("Ivan Listonly", 10)).toBe("H");
+    expect(row(on)).toMatchObject({ present: 4, leave: 2, worked_off: 2 });
+  });
+
+  it("takes a login in the app as present", () => expect(mark(on, 9)).toBe("P"));
+
+  it("leaves a day empty when nothing is known: before the first punch, or with the machine silent", () => {
+    expect(mark(on, 3)).toBeNull();
+    // Nobody punched on that machine on the 15th, nor on the other one on the 4th.
+    expect(mark("Ivan Listonly", 15)).toBeNull();
+    expect(mark("Kiran Otherdoor", 4)).toBeNull();
+    expect(row("Kiran Otherdoor").absent).toBe(0);
+  });
+
+  it("counts a day with a single punch, a second tap included", () => expect(row("Ivan Listonly").one_punch).toEqual([3, 4, 7, 8, 10, 11, 12]));
+
+  it("lists someone who never came apart, instead of absent every day", () => {
+    expect(row("Jaya Neverhere")).toBeUndefined();
+    expect(month.missing.some((p: any) => p.name === "Jaya Neverhere")).toBe(true);
+  });
+
+  it("does not call anyone absent today, or in the days to come", async () => {
+    const now = await get(ccm, DAY.slice(0, 7));
+    for (const r of now.rows) expect(r.marks.slice(1).filter((m: any) => m && m !== "P")).toEqual([]);
+    expect((await get(ccm, "2099-01")).month).toBe(DAY.slice(0, 7));
+  });
+
+  it("shows a branch only its own machine's people, and nobody else's names", async () => {
+    const mine = await get(pm);
+    expect(mine.rows).toEqual([]);
+    expect(JSON.stringify(mine.missing)).not.toContain("Neverhere");
+    expect((await as(csm).get("/api/attendance/machine/month")).status).toBe(403);
+    expect((await as(csm).get("/api/attendance/machine/month/excel")).status).toBe(403);
+  });
+
+  it("comes as Excel, of one office when asked", async () => {
+    const xlsx = await import("xlsx");
+    const book = async (q = "") => {
+      const r = await as(ccm).get(`/api/attendance/machine/month/excel?month=${M}${q}`).buffer(true).parse((res, done) => { const all: Buffer[] = []; res.on("data", (c: Buffer) => all.push(c)); res.on("end", () => done(null, Buffer.concat(all))); });
+      expect(r.status).toBe(200);
+      const wb = xlsx.read(r.body);
+      return wb.SheetNames.map((n) => JSON.stringify(xlsx.utils.sheet_to_json(wb.Sheets[n]!, { header: 1 })));
+    };
+    const [sheet, none] = await book();
+    expect(sheet).toContain("Ivan Listonly");
+    expect(none).toContain("Jaya Neverhere");
+    const [other] = await book(`&office=${encodeURIComponent(row("Kiran Otherdoor").office)}`);
+    expect(other).toContain("Kiran Otherdoor");
+    expect(other).not.toContain("Ivan Listonly");
+  });
+});

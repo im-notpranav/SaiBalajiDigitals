@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Request, Response } from "express";
 import { z } from "zod";
+import { machineMonthOf, machineMonthWorkbook } from "../services/bio-month";
 import { hintsFor, plainNumber, sharesName } from "../services/bio-people";
 import { machineDayOf } from "../services/bio-punches";
 import { BIO_KEY } from "../utils/config";
@@ -8,6 +9,7 @@ import { empCode } from "../utils/emp-code";
 import { prisma } from "../utils/prisma";
 import { todayIst } from "../utils/report-range";
 import { dayQuery } from "../utils/validators";
+import { sendExcel } from "./attendance.controller";
 
 /**
  * Punches from the BioMax machines (owner, 2026-12-31). The receiver beside this API
@@ -69,6 +71,35 @@ export const machineDay = async (req: Request, res: Response) => {
     return res.json({ day, today, ...(await machineDayOf(day)) });
   } catch (err) {
     return fail(res, err, "machineDay");
+  }
+};
+
+/** ?month=YYYY-MM, this month when it is not given or has not come yet. */
+const monthOf = (raw: unknown) => {
+  const now = todayIst().slice(0, 7);
+  const month = typeof raw === "string" && /^20\d{2}-(0[1-9]|1[0-2])$/.test(raw) && raw <= now ? raw : now;
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return { month, from: new Date(Date.UTC(y, m - 1, 1)), to: new Date(Date.UTC(y, m, 1)) };
+};
+
+/** GET /api/attendance/machine/month?month=: everyone's month, a mark for each day. */
+export const machineMonth = async (req: Request, res: Response) => {
+  try {
+    const { month, from, to } = monthOf(req.query.month);
+    return res.json({ month, today: todayIst(), ...(await machineMonthOf(from, to)) });
+  } catch (err) {
+    return fail(res, err, "machineMonth");
+  }
+};
+
+/** GET /api/attendance/machine/month/excel?month=&office= */
+export const machineMonthExcel = async (req: Request, res: Response) => {
+  try {
+    const { month, from, to } = monthOf(req.query.month);
+    const office = typeof req.query.office === "string" ? req.query.office.slice(0, 100) : null;
+    return sendExcel(res, `Machine Attendance ${month}.xlsx`, await machineMonthWorkbook(from, await machineMonthOf(from, to), office));
+  } catch (err) {
+    return fail(res, err, "machineMonthExcel");
   }
 };
 

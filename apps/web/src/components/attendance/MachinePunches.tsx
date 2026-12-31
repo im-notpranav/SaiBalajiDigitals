@@ -18,6 +18,7 @@ import { friendlyError } from "@/lib/friendly-error";
 import type { UserRole } from "@sb-oms/shared-types";
 import { dayName, hours } from "./Attendance";
 import { DayPicker } from "./DayPicker";
+import { MachineMonth } from "./MachineMonth";
 import { MachinePeople } from "./MachinePeople";
 import { clock } from "./Report";
 
@@ -33,11 +34,17 @@ const NOBODY = "0";
 export function MachinePunches() {
   const role = useAuth().user?.role;
   const canSetUp = role === "ADMIN" || role === "COST_CONTROL_MANAGER";
-  const [view, setView] = useState<"day" | "setup">("day");
+  const [view, setView] = useState<"day" | "month" | "setup">("day");
   return (
     <>
-      {canSetUp && <ViewTabs label="Machine punches" className="mb-4" views={[{ key: "day", label: "Day" }, { key: "setup", label: "Match employees" }]} value={view} onChange={setView} />}
-      {view === "setup" ? <Setup /> : <Day onMatch={canSetUp ? () => setView("setup") : undefined} />}
+      <ViewTabs
+        label="Machine punches"
+        className="mb-4"
+        views={[{ key: "day", label: "Day" }, { key: "month", label: "Month" }, ...(canSetUp ? [{ key: "setup" as const, label: "Match employees" }] : [])]}
+        value={view}
+        onChange={setView}
+      />
+      {view === "setup" ? <Setup /> : view === "month" ? <MachineMonth /> : <Day onMatch={canSetUp ? () => setView("setup") : undefined} />}
     </>
   );
 }

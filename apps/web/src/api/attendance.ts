@@ -180,6 +180,28 @@ export interface MachineDay {
 }
 export const fetchMachineDay = (date: string) => apiFetch<MachineDay>("/attendance/machine", { params: { date } });
 
+/** WOP and HP: worked on a Sunday, on a holiday. WO and H: those days off. */
+export type MachineMark = "P" | "WOP" | "HP" | "WO" | "H" | "L" | "A";
+export interface MachineMonthPerson {
+  key: string;
+  number: string;
+  name: string | null;
+  code: string;
+  job: string | null;
+  office: string;
+}
+export interface MachineMonth {
+  month: string;
+  today: string;
+  days: { day: string; off: string | null }[];
+  /** A null mark: nothing is known about that day. `one_punch` holds places in `marks`. */
+  rows: (MachineMonthPerson & { marks: (MachineMark | null)[]; one_punch: number[]; present: number; absent: number; leave: number; day_off: number; worked_off: number })[];
+  /** No punch and no login in the app the whole month. */
+  missing: MachineMonthPerson[];
+}
+export const fetchMachineMonth = (month: string) => apiFetch<MachineMonth>("/attendance/machine/month", { params: { month } });
+export const downloadMachineMonth = (month: string, office?: string) => apiDownload("/attendance/machine/month/excel", { params: { month, office } });
+
 export interface MachinePerson {
   number: string;
   /** Null for a number that punched but is not in the office's list. */
