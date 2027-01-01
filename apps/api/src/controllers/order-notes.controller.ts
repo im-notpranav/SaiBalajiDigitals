@@ -30,7 +30,8 @@ export async function canUseOrderNotes(user: { id: number; role: string }, order
     const mine = await prisma.workJobMember.count({ where: { user_id: user.id, job: { order_id: orderId } } });
     return mine > 0;
   }
-  return true;
+  // A Telecaller sees no orders, and a client reads theirs in the client portal.
+  return user.role !== "TELECALLER" && user.role !== "CLIENT";
 }
 
 /** GET /api/orders/:id/notes — the whole thread, oldest first. */

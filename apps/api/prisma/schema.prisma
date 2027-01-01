@@ -550,6 +550,7 @@ model Order {
   @@index([status])
   @@index([created_by])
   @@index([created_at])
+  @@index([date])
   @@index([branch_id])
 }
 
@@ -891,6 +892,7 @@ model Invoice {
   creditNotes          CreditNote[]
   @@unique([order_id, invoice_no])
   @@index([order_id])
+  @@index([billing_date])
 }
 
 model OrderItemAssignment {
@@ -955,6 +957,8 @@ model AuditLog {
   old_data   Json?
   new_data   Json?
   changed_at DateTime @default(now())
+
+  @@index([changed_at])
 }
 
 model Notification {

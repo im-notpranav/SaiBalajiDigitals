@@ -15,7 +15,23 @@ interface Tag {
   code: string;
 }
 
-export const manyBranches = async () => (await prisma.branch.count({ where: { is_active: true } })) > 1;
+/**
+ * Whether more than one branch is open. Every reply with an order number asks this, so the answer
+ * is kept for a minute; opening or closing a branch forgets it at once (`forgetBranchCount`).
+ */
+let branchCount: { at: number; many: Promise<boolean> } | null = null;
+export const forgetBranchCount = () => (branchCount = null);
+export function manyBranches(): Promise<boolean> {
+  const read = () => prisma.branch.count({ where: { is_active: true } }).then((n) => n > 1);
+  // The tests open and close branches straight in the database.
+  if (process.env.NODE_ENV === "test") return read();
+  if (!branchCount || Date.now() - branchCount.at > 60_000) {
+    const many = read();
+    branchCount = { at: Date.now(), many };
+    many.catch(() => (branchCount = null));
+  }
+  return branchCount.many;
+}
 
 /** The branches of these orders by order number; empty while one branch is open. */
 export async function branchesOfOrders(numbers: Iterable<string>): Promise<Map<string, Tag>> {

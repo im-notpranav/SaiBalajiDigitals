@@ -1,5 +1,6 @@
 import { ROLE_LABEL } from "./roles";
 import { BRANCH_ROLES, setHomeBranch } from "./branch-scope";
+import { manyBranches } from "./branch-tags";
 import { prisma } from "./prisma";
 
 export { BRANCH_ROLES };
@@ -77,4 +78,4 @@ export async function branchProblem(role: string, branchId: number | null | unde
 
 /** Whether this reader's orders say which branch they are of: head office's do, once a second branch is open. */
 export const tagsBranch = async (user: { branch_id: number | null; role: string }) =>
-  user.branch_id === null && user.role !== "CLIENT" && (await prisma.branch.count({ where: { is_active: true } })) > 1;
+  user.branch_id === null && user.role !== "CLIENT" && (await manyBranches());

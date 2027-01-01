@@ -6,7 +6,8 @@ import { PaymentRequestSheet } from "@/components/payments/PaymentRequestSheet";
 import { useAuth } from "@/lib/auth-store";
 import { CATEGORY_LABELS, type PaymentCategory } from "@/api/payments";
 import { remarkLabel, roleLabel } from "@/lib/constants";
-import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, TrendChart, fmt, words, type Column } from "./parts";
+import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, fmt, words, type Column } from "./parts";
+import { TrendChart } from "./TrendChart";
 
 /**
  * One component per Reports tab. Each reads the JSON its /api/reports/:tab endpoint sends.

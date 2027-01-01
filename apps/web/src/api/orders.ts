@@ -144,10 +144,6 @@ export async function updateOrder(id: number, data: CreateOrderInput) {
   return { order: res };
 }
 
-export async function deleteOrder(id: number) {
-  return apiFetch<{ ok: boolean }>(`/orders/${id}`, { method: "DELETE" });
-}
-
 /* ─── Order header and stores ─────────────────────────────────────
    Separate from updateOrder on purpose: header fields stay editable later in the
    pipeline than line items, and are not restricted to the order's creator. */
@@ -211,20 +207,10 @@ export async function addStore(orderId: number, data: { store_name: string; loca
   return apiFetch<OrderStore>(`/orders/${orderId}/stores`, { method: "POST", data });
 }
 
-export async function deleteStore(orderId: number, storeId: number) {
-  return apiFetch<{ message: string }>(`/orders/${orderId}/stores/${storeId}`, { method: "DELETE" });
-}
-
-export async function markStoreInstalled(orderId: number, storeId: number) {
-  const res = await apiFetch<Order>(`/orders/${orderId}/stores/${storeId}/install`, { method: "PUT", data: {} });
-  return { order: res };
-}
-
 /** Several stores of one order installed together; the ones not ready come back in `skipped`. */
 export const markStoresInstalled = (orderId: number, store_ids: number[]) =>
   apiFetch<{ installed: number; skipped: { store_id: number; store_name: string; reason: string }[] }>(`/orders/${orderId}/stores/install`, { method: "PUT", data: { store_ids } });
 
-/** Takes back an automatic installation (D18) while the order has no bill. */
 /** One line installed (2026-12-20); the store goes in with its last line. */
 export const markLineInstalled = (orderId: number, itemId: number) =>
   apiFetch<{ store_installed: boolean; status: string }>(`/orders/${orderId}/items/${itemId}/install`, { method: "PUT", data: {} });
@@ -232,9 +218,6 @@ export const markLineInstalled = (orderId: number, itemId: number) =>
 /** The CSM sends an installation back with a reason: one line, or the whole store. */
 export const rejectInstall = (orderId: number, storeId: number, reason: string, itemId?: number) =>
   apiFetch<{ ok: true }>(`/orders/${orderId}/stores/${storeId}/reject-install`, { method: "POST", data: { reason, item_id: itemId } });
-
-export const undoAutoInstall = (orderId: number, storeId: number) =>
-  apiFetch<{ status: string }>(`/orders/${orderId}/stores/${storeId}/undo-auto-install`, { method: "POST", data: {} });
 
 /** Mark a store direct install (no printing) or take the mark off: its CSM, the Production Manager or an admin. */
 export const setStorePrinting = (orderId: number, storeId: number, noPrinting: boolean) =>
@@ -250,32 +233,12 @@ export async function createInvoice(
   return apiFetch<Invoice & { covered_total: number }>(`/orders/${orderId}/invoices`, { method: "POST", data });
 }
 
-export async function recordInvoicePayment(
-  orderId: number,
-  invoiceId: number,
-  amount_received: number,
-  payment_date: string
-) {
-  return apiFetch<Invoice>(`/orders/${orderId}/invoices/${invoiceId}/payment`, {
-    method: "PUT",
-    data: { amount_received, payment_date },
-  });
-}
-
 export async function editInvoiceBilling(
   orderId: number,
   invoiceId: number,
   data: { invoice_no?: string; bill_amount?: number; tax_amount?: number; billing_date?: string; store_ids?: number[] }
 ) {
   return apiFetch<Invoice>(`/orders/${orderId}/invoices/${invoiceId}/billing`, { method: "PATCH", data });
-}
-
-export async function editInvoicePayment(
-  orderId: number,
-  invoiceId: number,
-  data: { amount_received?: number; payment_date?: string }
-) {
-  return apiFetch<Invoice>(`/orders/${orderId}/invoices/${invoiceId}/payment-edit`, { method: "PATCH", data });
 }
 
 export async function getFollowUps(id: number) {
@@ -401,32 +364,6 @@ export async function completeProduction(orders: { order_id: number; item_ids?: 
   return apiFetch<CompleteProductionResult>("/orders/production/complete", {
     method: "POST",
     data: { orders, confirmation_reason, unassigned_worker_id },
-  });
-}
-
-/** Production team: send back an item that was given to them by mistake. */
-export async function returnOrderItem(orderId: number, itemId: number, reason: string) {
-  return apiFetch<{ success: true }>(`/orders/${orderId}/items/${itemId}/return`, {
-    method: "POST",
-    data: { reason },
-  });
-}
-
-export interface InvoiceReminderResult {
-  reminded: number;
-  skipped_recent: number;
-  skipped_no_csm: number;
-  not_found: number;
-  csms: number;
-  /** How many of those CSMs have an email address and were emailed too. */
-  emailed: number;
-}
-
-/** Accounts: remind each order's CSM to send its invoice details (in-app and email). */
-export async function remindInvoiceDetails(orderIds: number[]) {
-  return apiFetch<InvoiceReminderResult>("/orders/invoice-reminders", {
-    method: "POST",
-    data: { order_ids: orderIds },
   });
 }
 

@@ -114,4 +114,7 @@ export async function apiDownload(url: string, options?: any): Promise<void> {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  // The file stays in memory until its link is let go; a minute is ample for the save to start.
+  const href = link.href;
+  setTimeout(() => window.URL.revokeObjectURL(href), 60_000);
 }

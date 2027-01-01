@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, Cog } from "lucide-react";
-import type { OrderItem, OrderItemPart } from "@sb-oms/shared-types";
+import type { OrderItemPart } from "@sb-oms/shared-types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -16,10 +16,6 @@ export const machineIdsOf = (line: OnMachines): number[] =>
     : line.machine_id && !line.returned_at
       ? [line.machine_id]
       : [];
-
-/** The names of a line's machines, "CNC + UV Machine". */
-export const machineNames = (item: Pick<OrderItem, "machine" | "parts">) =>
-  item.parts?.length ? item.parts.map((p) => p.machine.name).join(" + ") : (item.machine?.name ?? "");
 
 /**
  * Pick the machine a line is made on, or several that work on it together (owner, 2026-12-23).

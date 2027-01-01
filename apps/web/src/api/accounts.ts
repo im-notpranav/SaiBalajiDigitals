@@ -65,9 +65,6 @@ export const recordOrderPayment = (
 export const moveOrderPayment = (id: number, data: { from_invoice_id: number; to_invoice_id: number; amount: number }) =>
   apiFetch<OrderPaymentPicture>(`/orders/${id}/payments/move`, { method: "POST", data });
 
-export const correctOrderPayment = (id: number, data: { amount: number; reason: string }) =>
-  apiFetch<OrderPaymentPicture>(`/orders/${id}/payments/correct`, { method: "POST", data });
-
 /* ------------------------------------------------------------- bill requests */
 
 export type BillRequestStatus = "REQUESTED" | "SUBMITTED" | "RETURNED" | "CONFIRMED" | "CANCELLED";

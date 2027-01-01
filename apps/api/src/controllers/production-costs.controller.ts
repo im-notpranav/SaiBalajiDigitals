@@ -180,7 +180,7 @@ export const previewCosts = async (req: Request, res: Response) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) return bad(res, "No file received.");
     let grid: unknown[][];
     try {
-      const wb = xlsx.read(req.body, { type: "buffer" });
+      const wb = xlsx.read(req.body, { type: "buffer", sheetRows: 10_000, cellFormula: false, cellHTML: false });
       grid = xlsx.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]!]!, { header: 1, defval: "", raw: true, blankrows: true });
     } catch {
       return bad(res, "This file could not be read. Upload the Excel sheet downloaded from this page.");

@@ -84,7 +84,18 @@ import { receivePunches } from "./controllers/bio.controller";
 app.use("/api/track", phoneRouter);
 // Punches from the office machines, passed on by the receiver on this same server. It sends a sign
 // of life every minute, so it stays ahead of the reply cache and the limiter too.
-app.post("/api/bio/punches", receivePunches);
+// A call that fails (a wrong key above all) is counted, a saved batch never: the receiver is not
+// slowed, guessing the key is.
+const bioGuessLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  skip: () => NODE_ENV === "test",
+  message: { message: "Too many requests. Please slow down." },
+});
+app.post("/api/bio/punches", bioGuessLimit, receivePunches);
 // Any successful change clears the short-lived reply cache (utils/response-cache.ts).
 app.use("/api", invalidateOnWrite);
 // The financial year picked in the top bar, read once for every route (change list 2026-12-12 B).

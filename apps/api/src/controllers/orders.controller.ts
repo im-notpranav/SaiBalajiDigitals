@@ -443,7 +443,7 @@ export const getOrder = async (req: Request, res: Response) => {
     const id = parseInt(req.params.id as string, 10);
     // Production never sees a line given to others (owner, 2026-12-25).
     const forProduction = ["PRODUCTION", "PRODUCTION_MANAGER"].includes(req.user!.role) ? { where: { NOT: OTHERS_LINE, is_transport: false } } : {};
-    const order = await prisma.order.findUnique({
+    const found = await prisma.order.findUnique({
       where: { id },
       include: {
         // The flat item list stays: the export, dashboards and production queue all read it.
@@ -452,13 +452,8 @@ export const getOrder = async (req: Request, res: Response) => {
           include: { assignments: { include: { user: { select: { id: true, name: true } } } }, ...machineInclude },
           orderBy: [{ order_store_id: "asc" }, { s_no: "asc" }, { id: "asc" }],
         },
-        stores: {
-          include: {
-            items: { ...forProduction, include: { assignments: { include: { user: { select: { id: true, name: true } } } }, ...machineInclude }, orderBy: { s_no: "asc" } },
-            installer: { select: { id: true, name: true } },
-          },
-          orderBy: { s_no: "asc" },
-        },
+        // Each store's lines are shared out from the list above, so every line is read once.
+        stores: { include: { installer: { select: { id: true, name: true } } }, orderBy: { s_no: "asc" } },
         // Each bill with the file Accounts attached when the CSM asked for it (2026-12-24).
         invoices: { orderBy: { id: "asc" }, include: { billRequest: { select: { id: true, file_name: true } } } },
         payments: {
@@ -490,7 +485,14 @@ export const getOrder = async (req: Request, res: Response) => {
       },
     });
 
-    if (!order) return res.status(404).json({ message: "Order not found" });
+    if (!found) return res.status(404).json({ message: "Order not found" });
+    const linesOf = new Map<number, typeof found.items>();
+    for (const i of found.items) {
+      const lines = linesOf.get(i.order_store_id);
+      if (lines) lines.push(i);
+      else linesOf.set(i.order_store_id, [i]);
+    }
+    const order = { ...found, stores: found.stores.map((s) => ({ ...s, items: linesOf.get(s.id) ?? [] })) };
     const notes_count = order._count.notes;
 
     // A CSM may open any order, not just their own: header fields (store, location, PO)

@@ -7,7 +7,8 @@ import { ViewTabs } from "@/components/common/ViewTabs";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { BarList, Panel, TrendChart } from "./parts";
+import { BarList, Panel } from "./parts";
+import { TrendChart } from "./TrendChart";
 import { RegisterTable, type RegisterColumn } from "./RegisterTable";
 import { BLUE, Cases, day, Figures, Hero, num, ORANGE, OrderNo, plural, Rs, rs, Sub, TablePanel, Tag, Who } from "./register-parts";
 

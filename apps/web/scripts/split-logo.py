@@ -55,5 +55,6 @@ def split(name, white_bg, prefix):
         out[..., 3] = alpha
         Image.fromarray(out.astype(np.uint8), "RGBA").save(f"{PUB}/logo-parts/{prefix}-{key}.webp", quality=86, method=6)
 
-split("logo.png", True, "light")
+# The full-size source sits beside this script, not in public/: nothing on the site shows it.
+split("../scripts/logo.png", True, "light")
 split("logo-dark.webp", False, "dark")

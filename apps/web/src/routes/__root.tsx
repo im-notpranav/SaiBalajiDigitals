@@ -4,6 +4,7 @@ import {
   createRootRouteWithContext,
   useLocation,
   useRouter,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
@@ -12,14 +13,9 @@ import { LowRateReasonDialog } from "@/components/rates/LowRateReasonDialog";
 import { useDockOpen } from "@/lib/chat-dock";
 import { NotFoundPage } from "@/components/NotFoundPage";
 
-import { reportLovableError } from "../lib/lovable-error-reporting";
-
 function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -56,10 +52,31 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+/** The tab's own title, as index.html gives it: pages without one of their own go back to it. */
+const BASE_TITLE = typeof document === "undefined" ? "" : document.title;
+
+/** Each page names itself in its route's `head`; this puts that name on the tab and in the history. */
+function PageTitle() {
+  const title = useRouterState({
+    select: (s) => {
+      for (let i = s.matches.length - 1; i >= 0; i--) {
+        const own = s.matches[i]?.meta?.find((m) => (m as { title?: string } | undefined)?.title) as { title?: string } | undefined;
+        if (own?.title) return own.title;
+      }
+      return null;
+    },
+  });
+  useEffect(() => {
+    document.title = title ?? BASE_TITLE;
+  }, [title]);
+  return null;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
+      <PageTitle />
       <Outlet />
       {/* Bottom-right and short-lived, so a toast never sits over the account menu (Sign out). */}
       <Toasts />

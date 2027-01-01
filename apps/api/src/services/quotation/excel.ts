@@ -135,7 +135,7 @@ const ALIASES: Record<Field, string[]> = {
 export function readLines(buf: Buffer, byPiece: (name: string) => boolean = () => false): { lines: UploadedLine[]; problems: string[]; errors?: RowProblem[] } {
   let wb: xlsx.WorkBook;
   try {
-    wb = xlsx.read(buf, { type: "buffer" });
+    wb = xlsx.read(buf, { type: "buffer", sheetRows: 10_000, cellFormula: false, cellHTML: false });
   } catch {
     return { lines: [], problems: ["The file could not be read. Upload the .xlsx sheet."] };
   }

@@ -757,7 +757,7 @@ export const importRateCards = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "No file received." });
     let rows: unknown[][];
     try {
-      const wb = xlsx.read(buf, { type: "buffer" });
+      const wb = xlsx.read(buf, { type: "buffer", sheetRows: 10_000, cellFormula: false, cellHTML: false });
       const first = wb.Sheets[wb.SheetNames[0]!];
       rows = first
         ? (xlsx.utils.sheet_to_json(first, {

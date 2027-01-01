@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import type { Prisma, Role } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { forgetBranchCount } from "../utils/branch-tags";
 import { OPEN_STATUSES } from "../utils/order-status";
 import { branchSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -115,6 +116,7 @@ export const setBranchOpen = (is_active: boolean) => async (req: Request, res: R
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
       return tx.branch.update({ where: { id }, data: { is_active }, include });
     });
+    forgetBranchCount();
     return res.json({ branch: { ...out(saved), needs: is_active && !saved.is_default ? await needsOf(id) : [] } });
   } catch (err) {
     console.error("setBranchOpen", err);

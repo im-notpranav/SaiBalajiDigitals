@@ -81,18 +81,6 @@ export const fetchRateCards = (params: { client?: string; status?: RateCardStatu
 export const fetchRateCardClients = () =>
   apiFetch<{ clients: RateCardClient[] }>(`${BASE}/clients`);
 
-export const approveRateBatch = (batch: string) =>
-  apiFetch<{ ok: true; rates: number; replaced: number }>(
-    `${BASE}/batches/${encodeURIComponent(batch)}/approve`,
-    { method: "POST", data: {} },
-  );
-
-export const rejectRateBatch = (batch: string, note: string) =>
-  apiFetch<{ ok: true; rates: number }>(`${BASE}/batches/${encodeURIComponent(batch)}/reject`, {
-    method: "POST",
-    data: { note },
-  });
-
 /** The minimum rate per line item (its figure for the Super Admin only), and the items charged job by job. */
 export const fetchRateStandards = () =>
   apiFetch<{ items: { media: string; standard: number | null; has_standard: boolean; varies: boolean; per_piece?: boolean }[] }>(`${BASE}/standards`);
@@ -168,12 +156,6 @@ export const updateRateCard = (
 
 export const deleteRateCard = (id: number) =>
   apiFetch<{ ok: true }>(`${BASE}/${id}`, { method: "DELETE" });
-
-export const approveRateCard = (id: number, data: { rate?: number; note?: string | null } = {}) =>
-  apiFetch<{ rate: RateCard }>(`${BASE}/${id}/approve`, { method: "POST", data });
-
-export const rejectRateCard = (id: number, note: string) =>
-  apiFetch<{ rate: RateCard }>(`${BASE}/${id}/reject`, { method: "POST", data: { note } });
 
 /** One client's sheet: every line item with its rate today, the most used first. Blank: the bulk sheet. */
 export const downloadRateTemplate = (client?: string) =>

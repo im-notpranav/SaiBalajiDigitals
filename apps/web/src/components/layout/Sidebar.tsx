@@ -2,6 +2,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { LucideIcon } from "lucide-react";
 import { ChevronDown, ContactRound, LogOut, Menu, QrCode, FileSignature, Inbox, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -711,8 +712,13 @@ function SidebarBody({
 
   const handleLogout = async () => {
     onNavigate?.();
-    await logout();
-    navigate({ to: "/login" });
+    try {
+      await logout();
+      navigate({ to: "/login" });
+    } catch {
+      // On a bad signal the server never hears it, and this phone would stay signed in unnoticed.
+      toast.error("Could not sign out", { description: "Check the connection and try again." });
+    }
   };
 
   /** `onTop` is a copy above the usual menu: its marker does not slide, as the item's own one does. */

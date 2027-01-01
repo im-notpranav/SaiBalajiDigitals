@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/logo-dark.webp" />
-    <img src="apps/web/public/logo.png" alt="Sai Balaji Digitals" height="64" />
+    <img src="apps/web/scripts/logo.png" alt="Sai Balaji Digitals" height="64" />
   </picture>
 </p>
 

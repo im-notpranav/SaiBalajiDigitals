@@ -78,9 +78,9 @@ function remember(key: string, body: unknown, until: number) {
  */
 export function invalidateOnWrite(req: Request, res: Response, next: NextFunction) {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
-  // Chat messages and a person's own menu are on no cached page, and are sent far too often to
-  // empty the cache each time.
-  if (/^\/api\/(chat\/(rooms|direct)|nav)(\/|$)/.test(req.originalUrl.split("?")[0]!)) return next();
+  // Chat messages, a person's own menu, their notes and the alerts they mark read are on no cached
+  // page, and are sent far too often to empty the cache each time.
+  if (/^\/api\/(chat\/(rooms|direct)|nav|notifications|notes)(\/|$)/.test(req.originalUrl.split("?")[0]!)) return next();
   res.on("finish", () => {
     if (res.statusCode < 400) bumpResponseCache();
   });

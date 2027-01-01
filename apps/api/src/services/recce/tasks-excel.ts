@@ -98,7 +98,7 @@ export const MAX_TASK_ROWS = 300;
 export function readTasks(buf: Buffer): { rows: TaskRow[]; problem?: string } {
   let wb: xlsx.WorkBook;
   try {
-    wb = xlsx.read(buf, { type: "buffer" });
+    wb = xlsx.read(buf, { type: "buffer", sheetRows: 10_000, cellFormula: false, cellHTML: false });
   } catch {
     return { rows: [], problem: "The file could not be read. Upload the .xlsx sheet." };
   }

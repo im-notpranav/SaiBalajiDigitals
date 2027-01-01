@@ -287,20 +287,22 @@ export interface OverdueBill {
  * passed, most overdue first. Bills on orders closed by hand are written off, so left out.
  */
 export async function overdueBills(now = new Date()): Promise<OverdueBill[]> {
-  const invoices = await prisma.invoice.findMany({
-    where: { billing_date: { not: null }, order: { status: { not: "Completed" } } },
-    select: {
-      id: true,
-      invoice_no: true,
-      bill_amount: true,
-      tax_amount: true,
-      ...CREDIT_FIELDS,
-      amount_received: true,
-      billing_date: true,
-      order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
-    },
-  });
-  const clients = await prisma.client.findMany({ select: { name: true, credit_days: true } });
+  const [invoices, clients] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { billing_date: { not: null }, order: { status: { not: "Completed" } } },
+      select: {
+        id: true,
+        invoice_no: true,
+        bill_amount: true,
+        tax_amount: true,
+        ...CREDIT_FIELDS,
+        amount_received: true,
+        billing_date: true,
+        order: { select: { id: true, order_no: true, client_name: true, creator_name: true } },
+      },
+    }),
+    prisma.client.findMany({ select: { name: true, credit_days: true } }),
+  ]);
   const creditOf = new Map(clients.map((c) => [c.name.toLowerCase(), c.credit_days]));
   const today = istDay(now);
   const out: OverdueBill[] = [];

@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchOrderLines, type ClosedRegister, type CloseKind, type OrderRegister, type OrderRow, type Receivables, type Stage, type UnbilledWork } from "@/api/registers";
 import { Size } from "@/components/common/Size";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
-import { BarList, Panel, TrendChart } from "./parts";
+import { BarList, Panel } from "./parts";
+import { TrendChart } from "./TrendChart";
 import { RegisterTable, type RegisterColumn } from "./RegisterTable";
 import { AgeLadder, BLUE, Cases, day, days, Figures, Hero, num, ORANGE, OrderNo, PARTS, Pipeline, plural, Rs, rs, SplitBar, Sub, TablePanel, Tag, Who, type Tone } from "./register-parts";
 

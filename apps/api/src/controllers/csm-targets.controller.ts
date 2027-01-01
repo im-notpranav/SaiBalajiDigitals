@@ -281,7 +281,7 @@ function monthOfCell(v: unknown): string | null {
 export function readPast(file: Buffer): PastRow[] {
   let wb: xlsx.WorkBook;
   try {
-    wb = xlsx.read(file, { type: "buffer" });
+    wb = xlsx.read(file, { type: "buffer", sheetRows: 10_000, cellFormula: false, cellHTML: false });
   } catch {
     throw new HttpError(400, "This file could not be read. Upload the Excel file (.xlsx).");
   }

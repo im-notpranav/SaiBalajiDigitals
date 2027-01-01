@@ -80,7 +80,8 @@ function OrderDetailAccountant() {
 
   const refetchAll = () => {
     queryClient.invalidateQueries({ queryKey: ["order", id] });
-    queryClient.invalidateQueries({ queryKey: ["orders"] });
+    // The lists this order is on too, so going back shows it moved at once.
+    for (const key of ["orders", "bill-requests", "billing-to-bill", "billing-bills", "billing-overdue", "accountant-dashboard"]) queryClient.invalidateQueries({ queryKey: [key] });
   };
 
   const remind = useRemindCsms(refetchAll);

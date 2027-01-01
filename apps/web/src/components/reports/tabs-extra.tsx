@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ClientName } from "@/components/common/ClientName";
-import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, TrendChart, fmt, words } from "./parts";
+import { BarList, COLORS, DataTable, Panel, Pill, StatGrid, fmt, words } from "./parts";
+import { TrendChart } from "./TrendChart";
 import type { TabProps } from "./tabs";
 
 /**

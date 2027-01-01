@@ -107,8 +107,13 @@ export function TopHeader() {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate({ to: "/login" });
+    try {
+      await logout();
+      navigate({ to: "/login" });
+    } catch {
+      // On a bad signal the server never hears it, and this phone would stay signed in unnoticed.
+      toast.error("Could not sign out", { description: "Check the connection and try again." });
+    }
   };
 
   const handleSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
