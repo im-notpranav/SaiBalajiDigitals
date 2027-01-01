@@ -9,18 +9,22 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { objectStore } from "../utils/object-store";
 import { detectFileType } from "../utils/payment-files";
+import { askedMonth } from "../utils/attendance-month";
 import { todayIst } from "../utils/report-range";
 import { getSetting } from "../utils/app-settings";
-import { holdsRole, ROLE_LABEL } from "../utils/roles";
+import { holdsRole } from "../utils/roles";
 import { findAddress } from "../services/recce/geocode";
 import { statusOf } from "../services/tracking";
-import { closeMissedLogouts, MAX_SESSION_HOURS, tellMissedOvertime } from "../services/attendance";
+import { closeMissedLogouts, tellMissedOvertime } from "../services/attendance";
 import { addOvertimeEntry, closeMissedOvertime, dayOffName, overtimeStart } from "../services/overtime";
-import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { notifyRole, sentence } from "../services/notifications.service";
 import { dayKey, formatMinutes } from "../utils/work-allocation";
-import { dutyDay, fullDayAt } from "../services/duty-hours";
-import { isFutureMonth, monthReport, monthWorkbook } from "../services/attendance-report";
-import { fieldDays } from "../services/field-days";
+import { dutyDay, FULL_DAY_MINUTES, fullDayAt } from "../services/duty-hours";
+import { isFutureMonth, monthReport, monthWorkbook, peopleOf } from "../services/attendance-report";
+import { plainNumber } from "../services/bio-people";
+import { daysToFix, unknownNumbers } from "../services/attendance-fixes";
+import { blankDays } from "../services/payroll-month";
+import { staffDays, type StaffDay, type StaffMonth } from "../services/staff-days";
 import { dailyReport, dailyWorkbook, dayReportWorkbook } from "../services/attendance-daily";
 import { contentDisposition } from "../utils/payment-files";
 import { dayQuery } from "../utils/validators";
@@ -28,8 +32,8 @@ import { dayQuery } from "../utils/validators";
 /**
  * Login and logout of pasters, helpers and drivers (owner, 2026-12-22). Each is a photo with the
  * phone's location; the time is the server's, so a wrong phone clock changes nothing. Cost Control,
- * the Production Manager or the Admin enters a missing logout; until then the day is a half day
- * (owner, 2026-12-27). What the hours count is in services/duty-hours.ts. Overtime is a login of its own kind, by the rules in services/overtime.ts.
+ * the Production Manager or the Admin looks at them. A missing logout is a half day until the Admin
+ * approves the right time (owner, 2027-01-01). What the hours count is in services/duty-hours.ts. Overtime is a login of its own kind, by the rules in services/overtime.ts.
  */
 
 class HttpError extends Error {
@@ -53,11 +57,11 @@ const isOffice = (u: { role: string; extra_roles?: readonly string[] | null }) =
 /** A field person logs in for themselves, so an office role held as well does not matter here. */
 export const FIELD_STAFF = ["PASTER", "HELPER", "DRIVER"] as const;
 
-const monthOf = (raw: unknown) => {
-  const m = typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : todayIst().slice(0, 7);
-  const [y, mo] = m.split("-").map(Number);
-  return { month: m, from: new Date(Date.UTC(y, mo - 1, 1)), to: new Date(Date.UTC(y, mo, 1)) };
-};
+/** CSMs' attendance is for the Admin and Cost Control only (owner, 2026-12-30). */
+const csms = (req: Request) => req.user!.role === "ADMIN" || req.user!.role === "COST_CONTROL_MANAGER";
+/** Whose month is asked for: ?user_id= for a CRM account, ?number= for someone without one, or everyone's. */
+const whoOf = (req: Request) =>
+  req.query.user_id ? `u${idOf(req.query.user_id)}` : typeof req.query.number === "string" && req.query.number ? plainNumber(req.query.number) : null;
 
 const include = {
   user: { select: { id: true, name: true, role: true } },
@@ -74,11 +78,15 @@ const out = ({ photos, day, ...r }: Row) => ({
   out_photo: photos.some((p) => p.kind === "OUT"),
 });
 
+/** Each person's day by "user day", to look one up for a login. */
+const byUserDay = (people: StaffMonth[]) => new Map(people.flatMap((p) => p.days.map((d): [string, StaffDay] => [`${p.user_id} ${d.day}`, d])));
+
 /**
  * Field staff's entries with what each counts of the day's duty (`counted`, at most 10 hours a day)
- * and whether that day is a half day, so every screen agrees with the reports.
+ * and whether that day is a half day, so every screen agrees with the reports. The day itself also
+ * has the punches on the office machine, so it has the last word.
  */
-const outCounted = (rows: Row[]) => {
+const outCounted = (rows: Row[], known: Map<string, StaffDay>) => {
   const byDay = new Map<string, Row[]>();
   for (const r of rows) {
     if (r.kind !== "DUTY") continue;
@@ -86,10 +94,11 @@ const outCounted = (rows: Row[]) => {
     byDay.set(key, [...(byDay.get(key) ?? []), r]);
   }
   const counts = new Map<number, { counted: number; half_day: boolean }>();
-  for (const logins of byDay.values()) {
+  for (const [key, logins] of byDay) {
     logins.sort((a, b) => a.in_at.getTime() - b.in_at.getTime());
     const { counted, days } = dutyDay(dayKey(logins[0].day), logins);
-    logins.forEach((l, i) => counts.set(l.id, { counted: counted[i], half_day: days === 0.5 }));
+    const half_day = (known.get(key)?.days ?? days) === 0.5;
+    logins.forEach((l, i) => counts.set(l.id, { counted: counted[i], half_day }));
   }
   return rows.map((r) => ({ ...out(r), ...counts.get(r.id) }));
 };
@@ -259,7 +268,7 @@ export const overtimeOut = stamp("OUT", "OVERTIME");
 export const myAttendance = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
-    const { month, from, to } = monthOf(req.query.month);
+    const { month, from, to } = askedMonth(req.query.month);
     const now = new Date();
     if (req.user!.role === "CSM") {
       const today = new Date(`${todayIst(now)}T00:00:00Z`);
@@ -275,14 +284,17 @@ export const myAttendance = async (req: Request, res: Response) => {
       prisma.attendance.findMany({ where: { user_id: req.user!.id, day: { gte: from, lt: to } }, include, orderBy: { in_at: "asc" } }),
       prisma.trackSession.findFirst({ where: { attendance: { user_id: req.user!.id, status: "OPEN" } } }),
       overtimeStart(prisma, req.user!.id, now),
-      fieldDays(from, to, { userId: req.user!.id, openToday: true }),
+      staffDays(from, to, { userIds: [req.user!.id], openToday: true, csms: true }),
     ]);
     // The open login may be from yesterday, or outside the month asked for.
     const openDay = open?.kind === "DUTY" ? await prisma.attendance.findMany({ where: { user_id: req.user!.id, kind: "DUTY", day: open.day }, select: { status: true, minutes: true, in_at: true }, orderBy: { in_at: "asc" } }) : [];
+    // A punch on the office machine before the login began the day earlier.
+    const now_open = me?.days.find((d) => open && d.day === dayKey(open.day));
+    const punched = now_open?.source === "BOTH" && open?.kind === "DUTY" ? new Date(new Date(now_open.in_at!).getTime() + FULL_DAY_MINUTES * 60_000) : null;
     // `tracking` tells the person's page whether their phone is sending its location (2026-12-24).
-    return res.json({ month, today: todayIst(), open: open && out(open), entries: outCounted(rows),
+    return res.json({ month, today: todayIst(), open: open && out(open), entries: outCounted(rows, byUserDay(me ? [me] : [])),
       /** When the duty now open becomes a full day; a logout before it is a half day (2026-12-31). */
-      full_day_at: open && fullDayAt(dayKey(open.day), openDay),
+      full_day_at: punched ?? (open && fullDayAt(dayKey(open.day), openDay)),
       /** Present, absent, on leave or off, for the colours of the calendar (2026-12-28). */
       days: me?.days ?? [],
       tracking: open && statusOf(track, now, await getSetting("track_minutes")),
@@ -299,19 +311,15 @@ export const myAttendance = async (req: Request, res: Response) => {
 export const listAttendance = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
-    const { month, from, to } = monthOf(req.query.month);
-    const [rows, people, missed] = await Promise.all([
+    const { month, from, to } = askedMonth(req.query.month);
+    const [rows, days] = await Promise.all([
       // Overtime is on its own page: Cost Control may see it only once approved.
       prisma.attendance.findMany({ where: { kind: "DUTY", day: { gte: from, lt: to }, user: { NOT: CSM_STAFF } }, include, orderBy: { in_at: "desc" } }),
-      prisma.user.findMany({
-        where: { is_active: true, OR: [{ role: { in: [...FIELD_STAFF] } }, { extra_roles: { hasSome: [...FIELD_STAFF] } }] },
-        select: { id: true, name: true, role: true },
-        orderBy: { name: "asc" },
-      }),
-      // From any month, so an old one is never lost.
-      prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, include, orderBy: { in_at: "asc" }, take: 200 }),
+      staffDays(from, to, { openToday: true, csms: false }),
     ]);
-    return res.json({ month, today: todayIst(), entries: outCounted(rows), people, missed: outCounted(missed) });
+    const people = days.map(({ key, user_id, name, role }) => ({ key, user_id, name, role })).sort((a, b) => a.name.localeCompare(b.name));
+    const known = byUserDay(days);
+    return res.json({ month, today: todayIst(), entries: outCounted(rows, known), people });
   } catch (err) {
     return fail(res, err, "listAttendance");
   }
@@ -321,19 +329,35 @@ export const listAttendance = async (req: Request, res: Response) => {
 export const attendanceReport = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
-    const { month, from, to } = monthOf(req.query.month);
-    return res.json({ month, ...(await monthReport(from, to, req.query.user_id ? idOf(req.query.user_id) : null)) });
+    const { month, from, to } = askedMonth(req.query.month);
+    return res.json({ month, today: todayIst(), ...(await monthReport(from, to, whoOf(req), csms(req))) });
   } catch (err) {
     return fail(res, err, "attendanceReport");
   }
 };
 
-/** GET /api/attendance/days?month=&user_id=: one person's every date, for their calendar in the office. */
+/**
+ * GET /api/attendance/to-fix: days without a time out, numbers on the machine that are nobody's, and
+ * for those who see everyone, the working days that say nothing and hold back payroll (owner, 2027-01-01).
+ */
+export const attendanceToFix = async (req: Request, res: Response) => {
+  try {
+    await closeMissedLogouts();
+    const [days, unknown, blanks] = await Promise.all([daysToFix(csms(req)), unknownNumbers(), csms(req) ? blankDays() : []]);
+    return res.json({ today: todayIst(), days, unknown, blanks });
+  } catch (err) {
+    return fail(res, err, "attendanceToFix");
+  }
+};
+
+/** GET /api/attendance/days?month=&user_id= or &number=: one person's every date, for their calendar in the office. */
 export const personDays = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
-    const { month, from, to } = monthOf(req.query.month);
-    const [person] = await fieldDays(from, to, { userId: idOf(req.query.user_id), openToday: true });
+    const { month, from, to } = askedMonth(req.query.month);
+    const who = whoOf(req);
+    if (!who) throw new HttpError(400, "Pick a person.");
+    const [person] = await peopleOf(from, to, who, csms(req));
     return res.json({ month, days: person?.days ?? [] });
   } catch (err) {
     return fail(res, err, "personDays");
@@ -349,10 +373,10 @@ export const sendExcel = (res: Response, name: string, file: Buffer) => {
 /** GET /api/attendance/report/excel?month=&user_id=: everyone's month, or one person's when user_id is given (2026-12-28). */
 export const attendanceReportExcel = async (req: Request, res: Response) => {
   try {
-    const { from, to } = monthOf(req.query.month);
-    if (isFutureMonth(from)) throw new HttpError(400, "That month has not come yet.");
+    const { month } = askedMonth(req.query.month);
+    if (isFutureMonth(month)) throw new HttpError(400, "That month has not come yet.");
     await closeMissedLogouts();
-    const made = await monthWorkbook(from, to, req.query.user_id ? idOf(req.query.user_id) : null);
+    const made = await monthWorkbook(month, whoOf(req), csms(req));
     if (!made) throw new HttpError(404, "Person not found.");
     return sendExcel(res, made.name, made.file);
   } catch (err) {
@@ -370,12 +394,12 @@ const pastDay = (raw: unknown) => {
   return d.data;
 };
 
-/** GET /api/attendance/daily?date=: every field person that day, with who is absent or on leave (2026-12-28). */
+/** GET /api/attendance/daily?date=: everyone that day, with who is absent or on leave (2026-12-28). */
 export const dailyAttendance = async (req: Request, res: Response) => {
   try {
     const day = pastDay(req.query.date);
     await closeMissedLogouts();
-    return res.json({ day, today: todayIst(), ...(await dailyReport(day)) });
+    return res.json({ day, today: todayIst(), ...(await dailyReport(day, csms(req))) });
   } catch (err) {
     return fail(res, err, "dailyAttendance");
   }
@@ -386,74 +410,55 @@ export const dailyAttendanceExcel = async (req: Request, res: Response) => {
   try {
     const day = pastDay(req.query.date);
     await closeMissedLogouts();
-    return sendExcel(res, `Absent Detail ${day.split("-").reverse().join("-")}.xlsx`, await dailyWorkbook(day, await dailyReport(day)));
+    return sendExcel(res, `Absent Detail ${day.split("-").reverse().join("-")}.xlsx`, await dailyWorkbook(day, await dailyReport(day, csms(req))));
   } catch (err) {
     return fail(res, err, "dailyAttendanceExcel");
   }
 };
 
-/** GET /api/attendance/daily/report/excel?date=: every field person that day, with overtime and the day's counts. */
+/** GET /api/attendance/daily/report/excel?date=: everyone that day, with overtime and the day's counts. */
 export const dayReportExcel = async (req: Request, res: Response) => {
   try {
     const day = pastDay(req.query.date);
     await closeMissedLogouts();
-    return sendExcel(res, `Attendance All Staff ${day.split("-").reverse().join("-")}.xlsx`, await dayReportWorkbook(day, await dailyReport(day)));
+    return sendExcel(res, `Attendance All Staff ${day.split("-").reverse().join("-")}.xlsx`, await dayReportWorkbook(day, await dailyReport(day, csms(req))));
   } catch (err) {
     return fail(res, err, "dayReportExcel");
   }
 };
 
 const reviewBody = z.object({
-  /** Needed when there is no logout; otherwise only to correct one. */
-  out_at: z.coerce.date().optional(),
+  /** Times are corrected by a request, which only the Admin approves (attendance-requests.controller.ts). */
+  out_at: z.undefined({ invalid_type_error: "Open the day and correct its times there. The Admin approves it." }),
   note: z.string().trim().max(300).optional(),
 });
 
-/** POST /api/attendance/:id/review: looked at, or the logout time entered with a reason. */
+/** POST /api/attendance/:id/review: the photos and places were looked at. */
 export const reviewAttendance = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const id = idOf(req.params.id);
     const b = reviewBody.safeParse(req.body);
     if (!b.success) throw new HttpError(400, b.error.issues[0]?.message ?? "Check the details.");
-    const { out_at, note } = b.data;
+    const { note } = b.data;
     const row = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(user.id)}, true)`;
       const e = await tx.attendance.findUnique({ where: { id }, include: { user: { select: { role: true, extra_roles: true } } } });
       if (!e || e.kind !== "DUTY") throw new HttpError(404, "Entry not found.");
-      // A CSM's days are for the Admin and Cost Control to correct (owner, 2026-12-30).
-      if (isCsmStaff(e.user) && user.role !== "ADMIN" && user.role !== "COST_CONTROL_MANAGER") throw new HttpError(403, "The Admin or Cost Control corrects a CSM's attendance.");
+      // A CSM's days are for the Admin and Cost Control only (owner, 2026-12-30).
+      if (isCsmStaff(e.user) && user.role !== "ADMIN" && user.role !== "COST_CONTROL_MANAGER") throw new HttpError(403, "The Admin or Cost Control reviews a CSM's attendance.");
       if (e.user_id === user.id) throw new HttpError(403, "Someone else must review your own login.");
       if (e.status === "OPEN") throw new HttpError(409, "This person is still logged in.");
-      if (e.status === "NO_LOGOUT" && !out_at) throw new HttpError(400, "Enter the logout time.");
-      if (out_at) {
-        if (!note) throw new HttpError(400, "Give the reason for the logout time.");
-        const gap = out_at.getTime() - e.in_at.getTime();
-        if (gap <= 0) throw new HttpError(400, "The logout must be after the login.");
-        if (gap > MAX_SESSION_HOURS * 3_600_000) throw new HttpError(400, `The logout must be within ${MAX_SESSION_HOURS} hours of the login.`);
-        if (out_at.getTime() > Date.now()) throw new HttpError(400, "The logout cannot be in the future.");
-      }
       return tx.attendance.update({
         where: { id },
         data: {
           reviewed_at: new Date(),
           reviewed_by: user.id,
           review_note: note || null,
-          ...(out_at && { status: "DONE", out_at, out_corrected: true, minutes: Math.round((out_at.getTime() - e.in_at.getTime()) / 60_000) }),
         },
         include,
       });
     });
-    if (out_at) {
-      await notifyUser(
-        row.user_id,
-        "Logout time entered",
-        `${ROLE_LABEL[user.role] ?? "The office"} entered your logout for ${row.day.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })}. Reason: ${note}`,
-        "info",
-        null,
-        "attendance",
-      ).catch(() => {});
-    }
     return res.json({ entry: out(row) });
   } catch (err) {
     return fail(res, err, "reviewAttendance");

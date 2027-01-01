@@ -128,6 +128,9 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   // Their own menu (owner, 2026-12-29).
   ["PUT", /^\/api\/nav$/],
   ["POST", /^\/api\/nav\/use$/],
+  // Their own pay (owner, 2026-12-30): ask for an advance, and ask about a payslip.
+  ["POST", /^\/api\/my-pay\/(advances|messages)$/],
+  ["POST", /^\/api\/my-pay\/advances\/\d+\/cancel$/],
   ["POST", /^\/api\/orders\/\d+\/notes$/],
   ["POST", /^\/api\/recces\/export\/(pdf|pptx|xlsx)$/],
   ["POST", /^\/api\/work-jobs\/\d+\/remarks$/],
@@ -139,6 +142,8 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["DELETE", /^\/api\/notes\/\d+$/],
   // Their own ask, sent back to correct (owner, 2027-01-01): a chat group, for one.
   ["POST", /^\/api\/my-requests\/returns\/\d+\/(again|drop)$/],
+  // Their own day, for the Admin to correct (owner, 2027-01-01).
+  ["POST", /^\/api\/attendance-requests(\/\d+\/cancel)?$/],
   // Staff chat (owner, 2026-12-27): they write and run their groups like anyone else.
   ["POST", /^\/api\/chat\/(rooms|direct|groups)(\/|$)/],
   ["PUT", /^\/api\/chat\/groups\/\d+(\/owner)?$/],
@@ -153,7 +158,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
  * opened by its number: a link to another branch's order still opens. Shared lists and pages that
  * save what they load are left whole, or a branch's CSM could be saved as Hyderabad's.
  */
-const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests|attendance\/machine\/setup)(\/|$)/;
+const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests|payroll|my-pay|attendance-requests\/mine|attendance\/machine\/setup)(\/|$)/;
 const LISTS_BY_POST = /^\/api\/orders\/export\/email$/;
 async function pickedBranch(req: Request): Promise<number | null> {
   const id = Number(req.headers["x-branch"]);
@@ -167,7 +172,7 @@ async function pickedBranch(req: Request): Promise<number | null> {
 const WHOLE_COMPANY = /^\/api\/(banks|admin\/audit-log)(\/|$)/i;
 
 /** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
-const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|pending-tasks|nav|notes|chat)(\/|$)/;
+const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|my-pay|pending-tasks|nav|notes|chat)(\/|$)/;
 
 export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 

@@ -27,6 +27,8 @@ export interface SentBackAsk {
   csm_day: { kind: "VISIT" | "NO_UNIFORM"; day: string; reason: string; client_name: string; area: string };
   csm_leave: { from: string; to: string; reason: string; urgent: boolean; cover_id: number | null };
   leave: { from: string; to: string; reason: string };
+  /** `name`, with `user_id` or `number`, when it was asked for someone else. */
+  attendance: { kind: "TIMES" | "FULL_DAY" | "LEAVE"; day: string; to_day: string; in_time: string; out_time: string; reason: string; name: string | null; user_id: number | null; number: string | null };
   overtime: { start_time: string; end_time: string; remarks: string };
   custom_job: { name: string; area_name: string; work_details: string; work_date: string };
   chat_group: { name: string; members: { id: number; name: string }[]; auto_roles: string[] };

@@ -1,12 +1,13 @@
 import { ROLE_LABEL } from "../utils/roles";
 import { addDays, formatMinutes, parseDay } from "../utils/work-allocation";
-import { fieldDays, type DayStatus, type FieldDay } from "./field-days";
+import { staffDays, type DayStatus, type StaffDay } from "./staff-days";
 import { workbook, type Cell, type Fill } from "./styled-xlsx";
 
 /**
- * One day's attendance of field staff, the Absent Detail sheet Cost Control sends out, and the full
- * day report (owner, 2026-12-28). Nobody types it in: no login that day is Absent, approved leave is
- * On leave, and Sundays and public holidays make nobody absent.
+ * One day's attendance of everyone, the Absent Detail sheet Cost Control sends out, and the full
+ * day report (owner, 2026-12-28; office staff since 2027-01-01). Nobody types it in: no punch and no
+ * login that day is Absent, approved leave is On leave, and Sundays and public holidays make nobody
+ * absent.
  */
 export const DAY_STATUS_LABEL: Record<DayStatus, string> = {
   PRESENT: "Present",
@@ -26,8 +27,8 @@ export const DAY_STATUS_FILL: Record<DayStatus, Fill> = {
   OVERTIME: "blue",
 };
 
-export async function dailyReport(day: string) {
-  const people = await fieldDays(parseDay(day), parseDay(addDays(day, 1)));
+export async function dailyReport(day: string, csms: boolean) {
+  const people = await staffDays(parseDay(day), parseDay(addDays(day, 1)), { csms });
   const rows = people.flatMap(({ days: [d], ...person }) => (d.status ? [{ ...person, ...d, status: d.status }] : []));
   return { day_off: people[0]?.days[0].day_off ?? null, rows };
 }
@@ -42,13 +43,17 @@ export const clock = (iso: string | null, day: string) => {
 /** Codes such as 106 are numbers in the sheet; "007" or "A12" stay as written. */
 export const code = (c: string): Cell => (/^[1-9]\d{0,8}$/.test(c) ? Number(c) : c);
 /** Overtime in, out and hours. Two on one day share the cells. */
-export const overtimeCells = (d: Pick<FieldDay, "day" | "overtime" | "overtime_minutes">): Cell[] => [
+export const overtimeCells = (d: Pick<StaffDay, "day" | "overtime" | "overtime_minutes">): Cell[] => [
   d.overtime.map((o) => clock(o.in_at, d.day)).join(" / "),
   d.overtime.map((o) => (o.out_at ? clock(o.out_at, d.day) : "No logout")).join(" / "),
   d.overtime_minutes ? { min: d.overtime_minutes } : "",
 ];
-/** The logout time. A half day without one was never logged out of. */
-export const logoutCell = (d: Pick<FieldDay, "day" | "status" | "out_at">) => (d.status === "HALF_DAY" && !d.out_at ? "No logout" : clock(d.out_at, d.day));
+/** The time out. A half day without one has a single punch, or was never logged out of. */
+export const logoutCell = (d: Pick<StaffDay, "day" | "status" | "out_at" | "source">) =>
+  d.status === "HALF_DAY" && !d.out_at ? (d.source === "MACHINE" ? "No punch out" : "No logout") : clock(d.out_at, d.day);
+/** Late, left early, and the third of them in a month, which makes the day a half day. */
+export const lateCell = (d: Pick<StaffDay, "late" | "early" | "cut">) =>
+  [d.late && "Late", d.early && "Left early", d.cut === "LEFT_EARLY" && "Left before 4 pm", d.cut === "LATES" && "3rd in the month"].filter(Boolean).join(", ");
 const dmy = (day: string) => day.split("-").reverse().join("-");
 
 /** Sheet 1 is the owner's Absent Detail; sheet 2 is everyone, with login and logout. */
@@ -67,8 +72,8 @@ export function dailyWorkbook(day: string, { day_off, rows }: Daily): Promise<Bu
     {
       name: "All staff",
       title: `${dmy(day)} - Attendance${day_off ? ` (${day_off})` : ""}`,
-      head: ["S.No", "Name of Emp", "Code", "Role", "Status", "Login", "Logout", "Hours"],
-      widths: [8, 32, 12, 12, 14, 14, 16, 12],
+      head: ["S.No", "Name of Emp", "Code", "Role", "Status", "Login", "Logout", "Hours", "Late"],
+      widths: [8, 32, 12, 18, 14, 14, 16, 12, 26],
       left: [1],
       rows: rows.map((r, i) => [
         i + 1,
@@ -79,25 +84,27 @@ export function dailyWorkbook(day: string, { day_off, rows }: Daily): Promise<Bu
         clock(r.in_at, day),
         logoutCell(r),
         r.minutes ? formatMinutes(r.minutes) : "",
+        lateCell(r),
       ]),
-      empty: "No field staff",
+      empty: "Nobody",
     },
   ]);
 }
 
-/** The full day report: every field person, with overtime, and the day's counts on top. */
+/** The full day report: everyone, with overtime, and the day's counts on top. */
 export function dayReportWorkbook(day: string, { day_off, rows }: Daily): Promise<Buffer> {
   const count = (s: DayStatus) => rows.filter((r) => r.status === s).length;
   const counts = (["PRESENT", "HALF_DAY", "ABSENT", "ON_LEAVE", "DAY_OFF"] as const).map((s) => `${DAY_STATUS_LABEL[s]} ${count(s)}`);
   // Someone who was present may have done overtime as well.
+  counts.push(`Late or left early ${rows.filter((r) => r.late || r.early).length}`);
   counts.push(`Overtime ${rows.filter((r) => r.overtime.length).length}`);
   return workbook([
     {
       name: "Day report",
-      title: `${dmy(day)} - Attendance of all field staff${day_off ? ` (${day_off})` : ""}`,
+      title: `${dmy(day)} - Attendance of all staff${day_off ? ` (${day_off})` : ""}`,
       note: counts.join("   "),
-      head: ["S.No", "Name of Emp", "Code", "Role", "Status", "Login", "Logout", "Duty hours", "Overtime in", "Overtime out", "Overtime hours"],
-      widths: [8, 32, 12, 12, 14, 14, 16, 12, 22, 22, 15],
+      head: ["S.No", "Name of Emp", "Code", "Role", "Status", "Login", "Logout", "Duty hours", "Overtime in", "Overtime out", "Overtime hours", "Late"],
+      widths: [8, 32, 12, 18, 14, 14, 16, 12, 22, 22, 15, 26],
       left: [1],
       landscape: true,
       rows: rows.map((r, i) => [
@@ -110,8 +117,9 @@ export function dayReportWorkbook(day: string, { day_off, rows }: Daily): Promis
         logoutCell(r),
         r.minutes ? { min: r.minutes } : "",
         ...overtimeCells(r),
+        lateCell(r),
       ]),
-      empty: "No field staff",
+      empty: "Nobody",
     },
   ]);
 }

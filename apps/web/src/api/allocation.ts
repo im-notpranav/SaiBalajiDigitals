@@ -1,3 +1,4 @@
+import type { UserRole } from "@sb-oms/shared-types";
 import type { AttendanceEntry } from "./attendance";
 import { apiFetch } from "./client";
 import { friendlyError } from "@/lib/friendly-error";
@@ -693,7 +694,10 @@ export interface OvertimeEntry {
   id: number;
   /** Rejected to be corrected and sent again. */
   sent_back?: boolean;
-  user: { id: number; name: string; role: FieldRole; emp_code: string | null };
+  /** Someone without a CRM account has no id and no role, only the job in the office's list. */
+  user: { id: number | null; name: string; role: UserRole | null; emp_code: string | null; job: string | null };
+  /** Worked out from the office machine after the day was over. */
+  from_punches: boolean;
   work_date: string;
   start_time: string;
   end_time: string;

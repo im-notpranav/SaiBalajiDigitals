@@ -8,7 +8,10 @@ import { fieldPerson } from "../utils/roles";
 import { markReturned, recordReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { notifyUser, sentence } from "../services/notifications.service";
 import { closeMissedLogouts } from "../services/attendance";
+import { attendancePersonName, listedPeople } from "../services/attendance-people";
 import { countedMinutes, entryTimes, OT_CLOSE_HOURS } from "../services/overtime";
+import { refusePaidDays } from "../services/payroll-month";
+import { PayError } from "../utils/pay-error";
 import {
   addDays,
   dayKey,
@@ -20,8 +23,9 @@ import {
 } from "../utils/work-allocation";
 
 /**
- * Overtime register. Each entry is made by a person's overtime logout (services/overtime.ts) and
- * waits here for the Production Manager, with the Admin as backup (owner, 2026-12-27). Cost Control
+ * Overtime register. Each entry is made by a person's overtime logout (services/overtime.ts), or
+ * from the punches once the day is over (services/overtime-punches.ts), and waits here for the
+ * Production Manager, with the Admin as backup (owner, 2026-12-27 and 2027-01-01). Cost Control
  * reads approved entries only. Entries typed in by a manager before that stay as history.
  */
 
@@ -33,6 +37,7 @@ class HttpError extends Error {
 
 function sendError(res: Response, err: any) {
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.body });
+  if (err instanceof PayError) return res.status(err.status).json({ message: err.message });
   if (isOvertimeOverlapViolation(err)) {
     return res.status(409).json({ message: "This person already has overtime logged for part of that time. Reload and try again." });
   }
@@ -72,11 +77,17 @@ const otInclude = {
 
 type OtRow = Prisma.OvertimeEntryGetPayload<{ include: typeof otInclude }>;
 
-export function serializeOvertime(o: OtRow) {
+type Listed = Awaited<ReturnType<typeof listedPeople>>;
+
+function serializeOvertime(o: OtRow, listed: Listed) {
   const { photos, track, ...login } = o.attendance ?? {};
+  const p = listed.get(o.number ?? "");
+  const person = o.user && fieldPerson(o.user);
   return {
     id: o.id,
-    user: withEmpCode(fieldPerson(o.user)),
+    /** Someone without a CRM account has no id or role, only the job in the office's list. */
+    user: person ? { ...withEmpCode(person), role: person.role ?? o.user!.role, job: null } : { id: null, name: p?.name ?? o.number!, role: null, emp_code: o.number, job: p?.designation ?? null },
+    from_punches: o.from_punches,
     work_date: dayKey(o.work_date),
     start_time: o.start_time,
     end_time: o.end_time,
@@ -106,6 +117,11 @@ export function serializeOvertime(o: OtRow) {
     created_at: o.created_at,
   };
 }
+
+const serializeAll = async (rows: OtRow[]) => {
+  const listed = await listedPeople(rows);
+  return rows.map((o) => serializeOvertime(o, listed));
+};
 
 const fmtDay = (d: string) => parseDay(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -139,7 +155,7 @@ export const listOvertime = async (req: Request, res: Response) => {
         approved_minutes: sum("APPROVED"),
         pending_minutes: sum("PENDING"),
       },
-      entries: await markReturned("overtime", rows.map(serializeOvertime)),
+      entries: await markReturned("overtime", await serializeAll(rows)),
     });
   } catch (err) {
     return sendError(res, err);
@@ -165,6 +181,7 @@ export const editOvertime = async (req: Request, res: Response) => {
       if (!current) throw new HttpError(404, "Overtime entry not found");
       if (current.user_id === me.id) throw new HttpError(403, "Someone else must change your own overtime.");
       if (current.status === "REJECTED") throw new HttpError(400, "A rejected entry cannot be changed.");
+      await refusePaidDays(tx, dayKey(current.work_date));
       const edited = { edited_by: me.id, edited_at: new Date(), edit_reason: reason };
       if (minutes !== undefined) {
         const end = new Date(current.start_minute * 60_000 + minutes * 60_000).toISOString().slice(11, 16);
@@ -186,8 +203,8 @@ export const editOvertime = async (req: Request, res: Response) => {
         include: otInclude,
       });
     });
-    await notifyUser(entry.user_id, "Overtime hours changed", `Your overtime on ${fmtDay(dayKey(entry.work_date))} now counts ${formatMinutes(entry.minutes)}. Reason: ${sentence(reason)}`, "info", null, `overtime/${id}`).catch(() => {});
-    return res.status(200).json(serializeOvertime(entry));
+    if (entry.user_id) await notifyUser(entry.user_id, "Overtime hours changed", `Your overtime on ${fmtDay(dayKey(entry.work_date))} now counts ${formatMinutes(entry.minutes)}. Reason: ${sentence(reason)}`, "info", null, `overtime/${id}`).catch(() => {});
+    return res.status(200).json((await serializeAll([entry]))[0]);
   } catch (err) {
     return sendError(res, err);
   }
@@ -207,10 +224,13 @@ export const decideOvertime = async (req: Request, res: Response) => {
       const rows = await tx.overtimeEntry.findMany({ where: { id: { in: ids } } });
       if (rows.some((r) => r.user_id === req.user!.id)) throw new HttpError(403, "Someone else must decide your own overtime.");
       // Rows typed by a manager before 2026-12-27 were always the Admin's to approve.
-      if (req.user!.role !== "ADMIN" && rows.some((r) => !r.attendance_id)) throw new HttpError(403, "The Admin decides overtime that was typed in by hand.");
+      if (req.user!.role !== "ADMIN" && rows.some((r) => !r.attendance_id && !r.from_punches)) throw new HttpError(403, "The Admin decides overtime that was typed in by hand.");
       if (rows.length !== new Set(ids).size) throw new HttpError(404, "Some of these entries no longer exist. Reload and try again.");
       const decided = rows.filter((r) => r.status !== "PENDING");
       if (decided.length) throw new HttpError(400, `${decided.length} of these entries ${decided.length === 1 ? "has" : "have"} already been decided. Reload and try again.`);
+      if (status === "APPROVED") for (const day of new Set(rows.map((r) => dayKey(r.work_date)))) await refusePaidDays(tx, day);
+      const nobody = status === "REJECTED" && sendsBack(req) ? rows.find((r) => !r.user_id) : undefined;
+      if (nobody) throw new HttpError(400, `${await attendancePersonName(nobody)} has no CRM account, so it cannot be sent back. Approve or reject it.`);
       await tx.overtimeEntry.updateMany({
         where: { id: { in: ids } },
         data: { status, decided_by: req.user!.id, decided_at: new Date(), reject_reason: status === "REJECTED" ? reason : null },
@@ -222,7 +242,7 @@ export const decideOvertime = async (req: Request, res: Response) => {
     });
     await Promise.all(
       entries.map((o) =>
-        backs.has(o.id) ? tellSentBack(backs.get(o.id)!, req.user!, `overtime on ${fmtDay(dayKey(o.work_date))}`) : notifyUser(
+        !o.user_id ? null : backs.has(o.id) ? tellSentBack(backs.get(o.id)!, req.user!, `overtime on ${fmtDay(dayKey(o.work_date))}`) : notifyUser(
           o.user_id,
           status === "APPROVED" ? "Overtime approved" : "Overtime rejected",
           `Your overtime on ${fmtDay(dayKey(o.work_date))}, ${o.start_time}–${o.end_time} (${formatMinutes(o.minutes)}), was ${status === "APPROVED" ? "approved." : `rejected. Reason: ${sentence(reason!)}`}`,
@@ -232,7 +252,7 @@ export const decideOvertime = async (req: Request, res: Response) => {
         ).catch(() => {}),
       ),
     );
-    return res.status(200).json({ entries: entries.map(serializeOvertime) });
+    return res.status(200).json({ entries: await serializeAll(entries) });
   } catch (err) {
     if (returnFailed(res, err)) return;
     return sendError(res, err);
@@ -258,7 +278,7 @@ export const myOvertime = async (req: Request, res: Response) => {
       month_approved_minutes: thisMonth.filter((r) => r.status === "APPROVED").reduce((n, r) => n + r.minutes, 0),
       month_pending_minutes: thisMonth.filter((r) => r.status === "PENDING").reduce((n, r) => n + r.minutes, 0),
       entries: await markReturned("overtime", rows.map((o) => {
-        const s = serializeOvertime(o);
+        const s = serializeOvertime(o, new Map());
         return {
           id: s.id,
           work_date: s.work_date,
@@ -272,6 +292,7 @@ export const myOvertime = async (req: Request, res: Response) => {
           status: s.status,
           reject_reason: s.reject_reason,
           missed_logout: s.missed_logout,
+          from_punches: s.from_punches,
           edit_reason: s.edit_reason,
         };
       })),

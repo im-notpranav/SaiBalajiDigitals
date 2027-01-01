@@ -141,6 +141,8 @@ import clientTicketsRoutes from "./routes/client-tickets.routes";
 import clientPortalRoutes from "./routes/client-portal.routes";
 import clientAccessRoutes from "./routes/client-access.routes";
 import attendanceRoutes from "./routes/attendance.routes";
+import attendanceRequestsRoutes from "./routes/attendance-requests.routes";
+import payrollRoutes, { myPayRoutes } from "./routes/payroll.routes";
 import draftsRoutes from "./routes/drafts.routes";
 import uploadFixesRoutes from "./routes/upload-fixes.routes";
 import fuelRoutes from "./routes/fuel.routes";
@@ -210,6 +212,9 @@ app.use("/api/my-requests", myRequestsRoutes);
 app.use("/api/approvals-history", approvalsHistoryRoutes);
 app.use("/api/pending-tasks", pendingTasksRoutes);
 app.use("/api/attendance", attendanceRoutes);
+app.use("/api/attendance-requests", attendanceRequestsRoutes);
+app.use("/api/payroll", payrollRoutes);
+app.use("/api/my-pay", myPayRoutes);
 app.use("/api/tracking", trackingRoutes);
 app.use("/api/drafts", draftsRoutes);
 // A Recce PDF/PPT by a signed share link, no sign-in (owner, 2026-12-14; utils/recce-share.ts).

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as xlsx from "xlsx";
 import { as, makeUser, prisma, uniq } from "./helpers";
 
-/** The day report, one employee's month, everyone's month, and the calendar's days (owner, 2026-12-28). */
+/** The month is 21 December to 20 January, so 1 January is the 12th date. The day report, one employee's month, everyone's month, and the calendar's days (owner, 2026-12-28). */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 let ccm: U, csm: U, p: U, never: U, joined: U, office: U;
@@ -12,6 +12,8 @@ const person = async (emp_code: string | null, created_at = new Date("2026-06-01
   return prisma.user.update({ where: { id: u.id }, data: { emp_code, created_at } });
 };
 const at = (day: number, hm: string) => new Date(`2027-01-${String(day).padStart(2, "0")}T${hm}:00+05:30`);
+/** 31 December of the same month is day 0, the 30th is -1, and so on. */
+const place = (day: number) => day + 10;
 const date = (day: number) => new Date(`2027-01-${String(day).padStart(2, "0")}`);
 const login = (u: U, day: number, status: "DONE" | "NO_LOGOUT" | "OPEN" = "DONE", kind: "DUTY" | "OVERTIME" = "DUTY") =>
   prisma.attendance.create({
@@ -74,11 +76,11 @@ describe("attendance reports", () => {
     expect(f.name).toContain("Attendance All Staff January 2027.xlsx");
     expect(f.sheets).toEqual(["Attendance", "Overtime Hours"]);
     const [, , head, ...rows] = f.rows("Attendance");
-    expect(head).toHaveLength(4 + 31 + 8);
-    const mark = (u: U, day: number) => rows.find((r) => r[1] === u.name)![3 + day];
+    expect(head).toHaveLength(4 + 31 + 9);
+    const mark = (u: U, day: number) => rows.find((r) => r[1] === u.name)![4 + place(day)];
     expect([3, 4, 5, 6, 7, 8, 10, 17, 18, 19].map((d) => mark(p, d))).toEqual(["OFF", "P", "HD", "L", "L", "A", "OT", "OFF", "", ""]);
-    // 17 days gone: 3 Sundays, so 14 working days.
-    expect(rows.find((r) => r[1] === never.name)!.slice(35)).toEqual([0, 0, 14, 0, 3, 0, 0, 0]);
+    // 28 days gone: 4 Sundays, so 24 working days.
+    expect(rows.find((r) => r[1] === never.name)!.slice(35)).toEqual([0, 0, 24, 0, 4, 0, 0, 0, 0]);
     expect([11, 12, 13].map((d) => mark(joined, d))).toEqual(["", "A", "A"]);
     expect([5, 6, 7].map((d) => mark(office, d))).toEqual(["", "P", ""]);
     const [, , ...ot] = f.rows("Overtime Hours");
@@ -92,28 +94,30 @@ describe("attendance reports", () => {
     expect(title[0]).toContain(p.name);
     expect(note[0]).toContain("Present 1   Half Days 1");
     expect(rows).toHaveLength(32);
-    expect(rows[4].slice(0, 5)).toEqual(["05-01-2027", "Tue", "Half day", expect.stringMatching(/^9:00/), "No logout"]);
-    expect(rows[2]).toEqual(["03-01-2027", "Sun", "Day off", "", "", "", "", "", "", "Sunday"]);
+    expect(rows[place(5)].slice(0, 5)).toEqual(["05-01-2027", "Tue", "Half day", expect.stringMatching(/^9:00/), "No logout"]);
+    expect(rows[0][0]).toBe("21-12-2026");
+    expect(rows[place(3)]).toEqual(["03-01-2027", "Sun", "Day off", "", "", "", "", "", "", "Sunday", ""]);
     expect(rows[31][0]).toBe("Total");
     expect(rows[31][8]).toBeCloseTo(240 / 1440);
   });
 
   it("the screen's totals include someone who never came", async () => {
     const { totals } = (await as(ccm).get("/api/attendance/report?month=2027-01")).body;
-    expect(totals.find((t: any) => t.user_id === never.id)).toMatchObject({ full_days: 0, absent: 14, leave: 0 });
+    expect(totals.find((t: any) => t.user_id === never.id)).toMatchObject({ full_days: 0, absent: 24, leave: 0 });
     expect(totals.find((t: any) => t.user_id === p.id)).toMatchObject({ full_days: 1, half_days: 1, days: 1.5, leave: 2, overtime_minutes: 240 });
   });
 
   it("the employee's calendar has the same days, and so has the office's", async () => {
     const mine = (await as(p).get("/api/attendance/mine?month=2027-01")).body.days;
     expect(mine).toHaveLength(31);
-    expect([3, 4, 5, 6, 8, 10, 18, 19].map((d) => mine[d - 1].status)).toEqual(["DAY_OFF", "PRESENT", "HALF_DAY", "ON_LEAVE", "ABSENT", "OVERTIME", null, null]);
+    expect([3, 4, 5, 6, 8, 10, 18, 19].map((d) => mine[place(d)].status)).toEqual(["DAY_OFF", "PRESENT", "HALF_DAY", "ON_LEAVE", "ABSENT", "OVERTIME", null, null]);
     expect((await as(ccm).get(`/api/attendance/days?month=2027-01&user_id=${p.id}`)).body.days).toEqual(mine);
   });
 
   it("refuses a month to come, an unknown person, and anyone outside the office", async () => {
     expect((await as(ccm).get("/api/attendance/report/excel?month=2027-02")).status).toBe(400);
-    expect((await as(ccm).get(`/api/attendance/report/excel?month=2027-01&user_id=${csm.id}`)).status).toBe(404);
+    expect((await as(ccm).get("/api/attendance/report/excel?month=2027-01&user_id=99999999")).status).toBe(404);
+    expect((await as(ccm).get("/api/attendance/report/excel?month=2027-01&number=99999999")).status).toBe(404);
     for (const u of [csm, p]) for (const path of ["report/excel", "daily/report/excel?date=2027-01-04", `days?user_id=${p.id}`]) expect((await as(u).get(`/api/attendance/${path}`)).status).toBe(403);
   });
 });

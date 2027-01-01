@@ -42,6 +42,15 @@ export const SETTINGS = {
   },
   /** Minutes between the location points of a phone on duty or overtime (owner, 2026-12-27). */
   track_minutes: { default: 1 as number, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 60 },
+  /** The first month payroll covers, as 2027-01 (owner, 2026-12-30). Nothing before it is worked out. */
+  payroll_start_month: { default: "2027-01" as string, valid: (v: unknown) => typeof v === "string" && /^20\d{2}-(0[1-9]|1[0-2])$/.test(v) },
+  /** Days of casual leave paid in each month. One not used is lost. */
+  payroll_paid_leave: { default: 1 as number, valid: (v: unknown) => typeof v === "number" && v >= 0 && v <= 5 && Number.isInteger(v * 2) },
+  /** Rupees an hour of approved overtime, by role, and for everyone else. 0: not set yet. */
+  payroll_ot_rates: {
+    default: { PASTER: 0, HELPER: 0, DRIVER: 0, OTHER: 0 } as Record<"PASTER" | "HELPER" | "DRIVER" | "OTHER", number>,
+    valid: (v: unknown) => !!v && typeof v === "object" && (["PASTER", "HELPER", "DRIVER", "OTHER"] as const).every((k) => typeof (v as any)[k] === "number" && (v as any)[k] >= 0 && (v as any)[k] <= 5000),
+  },
   /** Where leads come from: the "Lead from" list. */
   lead_sources: {
     default: ["Meta Ads", "Google Ads", "Instagram", "Website", "WhatsApp", "IndiaMART", "Justdial", "Reference", "Walk-in", "Other"] as string[],

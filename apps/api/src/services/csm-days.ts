@@ -1,27 +1,19 @@
 import { prisma } from "../utils/prisma";
 import { CSM_STAFF, csmDailyLogin } from "../utils/csm-requests";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
+import { staffDays, type DayStatus, type StaffDay } from "./staff-days";
 
 /**
- * Each CSM's days, worked out from their logins, approved visits, leave, Sundays and public
- * holidays (owner, 2026-12-30). A login and a logout, each with a photo, make a day present; a
- * missed logout makes it a half day until the Admin enters the time. A punch on the office machine
- * counts as well, but is not known here, so a day with no login is never called absent. While the
- * app login is only for visits, such a day is left blank.
+ * Each CSM's days with their approved visits, cover and no-uniform days (owner, 2026-12-30). What a
+ * day counts comes from services/staff-days.ts, as for everyone: punches on the office machine, or
+ * a login and a logout with a photo for an approved visit. A day with neither is absent once the
+ * CSM's number punches on a machine, and is left blank before that.
  */
-export type CsmDayStatus = "PRESENT" | "HALF_DAY" | "ON_LEAVE" | "DAY_OFF" | "NO_LOGIN";
+export type CsmDayStatus = DayStatus | "NO_LOGIN";
 
-export interface CsmDay {
-  day: string;
-  /** "Sunday", a holiday's name, or null. */
-  day_off: string | null;
+export interface CsmDay extends Pick<StaffDay, "day" | "day_off" | "days" | "cut" | "late" | "early" | "source" | "minutes" | "in_at" | "out_at" | "corrected" | "asked"> {
   /** Null when nothing can be said yet, or before the person joined. */
   status: CsmDayStatus | null;
-  /** 1, 0.5, 0, or null while still logged in. */
-  days: number | null;
-  minutes: number;
-  in_at: Date | null;
-  out_at: Date | null;
   /** Logged in away from the office with no approved visit. */
   away: boolean;
   no_uniform: boolean;
@@ -42,18 +34,16 @@ export interface CsmMonth {
 /** `from` up to, not including, `to`. */
 export async function csmDays(from: Date, to: Date, userId?: number): Promise<CsmMonth[]> {
   const range = { gte: from, lt: to };
-  const [people, holidays] = await Promise.all([
-    prisma.user.findMany({
-      where: userId
-        ? { id: userId }
-        : { AND: [CSM_STAFF, { OR: [{ is_active: true, created_at: { lt: new Date(`${dayKey(to)}T00:00:00+05:30`) } }, { attendance: { some: { day: range } } }] }] },
-      select: { id: true, name: true, is_active: true, created_at: true },
-      orderBy: { name: "asc" },
-    }),
-    prisma.publicHoliday.findMany({ where: { day: range } }),
-  ]);
+  const people = await prisma.user.findMany({
+    where: userId
+      ? { id: userId }
+      : { AND: [CSM_STAFF, { OR: [{ is_active: true, created_at: { lt: new Date(`${dayKey(to)}T00:00:00+05:30`) } }, { attendance: { some: { day: range } } }] }] },
+    select: { id: true, name: true, is_active: true, created_at: true },
+    orderBy: { name: "asc" },
+  });
   const ids = people.map((p) => p.id);
-  const [logins, asks, leaves] = await Promise.all([
+  const [staff, logins, asks, leaves] = await Promise.all([
+    staffDays(from, to, { userIds: ids, openToday: true, csms: true }),
     prisma.attendance.findMany({ where: { user_id: { in: ids }, kind: "DUTY", day: range }, orderBy: { in_at: "asc" } }),
     prisma.csmDayRequest.findMany({ where: { user_id: { in: ids }, status: "APPROVED", day: range }, orderBy: { id: "asc" } }),
     prisma.csmLeave.findMany({
@@ -61,37 +51,24 @@ export async function csmDays(from: Date, to: Date, userId?: number): Promise<Cs
       select: { user_id: true, from_date: true, to_date: true, cover: { select: { name: true } } },
     }),
   ]);
-  const holiday = new Map(holidays.map((h) => [dayKey(h.day), h.name]));
+  const daysOf = new Map(staff.map((p) => [p.user_id, p.days]));
   const today = todayIST();
   const daily = csmDailyLogin();
-  const dates: string[] = [];
-  for (let d = dayKey(from); d < dayKey(to); d = addDays(d, 1)) dates.push(d);
 
   return people.map((u) => ({
     user_id: u.id,
     name: u.name,
-    days: dates.map((day): CsmDay => {
-      const day_off = holiday.get(day) ?? (new Date(`${day}T00:00:00Z`).getUTCDay() === 0 ? "Sunday" : null);
+    days: (daysOf.get(u.id) ?? []).map(({ overtime: _, overtime_minutes: __, ...d }): CsmDay => {
+      const { day, day_off } = d;
       const duty = logins.filter((a) => a.user_id === u.id && dayKey(a.day) === day);
       const own = asks.filter((r) => r.user_id === u.id && dayKey(r.day) === day);
       const leave = leaves.find((l) => l.user_id === u.id && dayKey(l.from_date) <= day && dayKey(l.to_date) >= day);
       const here = u.is_active && u.created_at < new Date(`${addDays(day, 1)}T00:00:00+05:30`);
-      const status: CsmDayStatus | null = duty.length
-        ? duty.every((a) => a.status === "NO_LOGOUT") ? "HALF_DAY" : "PRESENT"
-        : !here ? null
-        : leave && !day_off ? "ON_LEAVE"
-        : day > today ? null
-        : day_off ? "DAY_OFF"
-        : day === today || !daily ? null
-        : "NO_LOGIN";
+      const status: CsmDayStatus | null =
+        d.status ?? (!here || day_off ? null : leave ? "ON_LEAVE" : daily && day < today ? "NO_LOGIN" : null);
       return {
-        day,
-        day_off,
+        ...d,
         status,
-        days: status === "HALF_DAY" ? 0.5 : status !== "PRESENT" ? 0 : duty.some((a) => a.status === "DONE") ? 1 : null,
-        minutes: duty.reduce((s, a) => s + (a.minutes ?? 0), 0),
-        in_at: duty[0]?.in_at ?? null,
-        out_at: duty.some((a) => a.status === "OPEN") ? null : (duty.map((a) => a.out_at).filter((d) => d !== null).pop() ?? null),
         away: duty.some((a) => a.away),
         no_uniform: own.some((r) => r.kind === "NO_UNIFORM"),
         cover: leave?.cover?.name ?? null,
@@ -117,6 +94,8 @@ export function csmTotals({ days, ...p }: CsmMonth) {
     present,
     half_days,
     days: present + half_days / 2,
+    absent: count((d) => d.status === "ABSENT"),
+    lates: count((d) => d.late || d.early),
     leave: count((d) => d.status === "ON_LEAVE"),
     no_login: count((d) => d.status === "NO_LOGIN"),
     away: count((d) => d.away),

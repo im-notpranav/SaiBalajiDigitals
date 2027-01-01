@@ -14,7 +14,7 @@ function OvertimePage() {
     <>
       <PageHeader
         title="Overtime"
-        description={viewOnly ? "Overtime of field staff. View only." : "Field staff log their own overtime in and out. Open one to check it, then approve or reject it."}
+        description={viewOnly ? "Overtime of all staff. View only." : "Overtime logged on the phone, and late or day-off work from the office machine. Open one to check it, then approve or reject it."}
         crumbs={[{ label: "Work Allocation" }, { label: "Overtime" }]}
       />
       <OvertimeRegister />

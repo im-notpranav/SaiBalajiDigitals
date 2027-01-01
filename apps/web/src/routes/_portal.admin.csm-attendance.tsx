@@ -1,13 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { CsmAttendancePage } from "@/components/csm/CsmAttendancePage";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** CSMs are on the one attendance page since 2027-01-01. Saved links still come here. */
 export const Route = createFileRoute("/_portal/admin/csm-attendance")({
-  head: () => ({ meta: [{ title: "CSM Attendance — SBD BMS" }] }),
-  component: () => (
-    <>
-      <PageHeader title="CSM Attendance" description="Visits, logins and leave. Press a CSM to see their calendar." crumbs={[{ label: "CSM Attendance" }]} />
-      <CsmAttendancePage />
-    </>
-  ),
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/attendance", search: { tab: "month" }, replace: true });
+  },
 });

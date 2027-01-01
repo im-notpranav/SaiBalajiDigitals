@@ -80,7 +80,7 @@ const HELP: Record<Key, string> = {
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
   credit_notes: "Credit notes CSMs asked for. After you approve one, Accounts issues it with its number and date.",
-  other: "CSM leave with the CSM who covers it, site and client visits, and no-uniform days.",
+  other: "Attendance corrections and leave, CSM leave with the CSM who covers it, site and client visits, and no-uniform days.",
   chat_groups: "Staff asking for a chat group. You see who is in it, not its messages.",
   client_payments: "Payments CSMs say their clients made. Accounts checks them; you can when they are away. They are not counted as waiting for you.",
   leave: "Field staff leave. The Production Manager decides it; you can when they are away. It is not counted as waiting for you.",
@@ -185,7 +185,7 @@ function ApprovalsPage() {
     );
 
   const by = new Map((data?.waiting ?? []).map((w) => [w.key, w]));
-  // CSM leave, visits and no-uniform days are counted as one kind (owner, 2026-12-30).
+  // Attendance corrections, leave, visits and no-uniform days are counted as one kind (owner, 2026-12-30).
   const entry = (k: Key) => by.get(k === "other" ? "csm_requests" : k);
   const count = (k: Key) => entry(k)?.count ?? 0;
   const total = KEYS.reduce((s, k) => s + count(k), 0);

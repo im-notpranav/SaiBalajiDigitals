@@ -4,6 +4,7 @@ import { Check, Inbox, Loader2, MapPin, Shirt, UserRoundX, X } from "lucide-reac
 import { toast } from "sonner";
 import { decideDay, fetchCsmLeaves, fetchDayRequests, type CsmLeave, type DayRequest } from "@/api/csmRequests";
 import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { useWaitingAttendance, WaitingAttendance } from "@/components/attendance/Requests";
 import { ClientName } from "@/components/common/ClientName";
 import { ReviewDialog } from "@/components/common/ReviewDialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { between, LeavePill, shortDay } from "./bits";
 import { CoverPicker, useMoveLeave } from "./Leaves";
 
-/** CSM leave, visits and no-uniform days for the Admin to decide (owner, 2026-12-30). */
+/** Attendance corrections and leave, CSM leave, visits and no-uniform days for the Admin to decide (owner, 2026-12-30). */
 const CARD = "surface-panel flex flex-col gap-3 p-3 hover:border-primary/40 hover:bg-primary/[0.03] sm:flex-row sm:items-center sm:p-4";
 const taken = (r: DayRequest) => `${r.taken_this_month ?? 0} no-uniform ${r.taken_this_month === 1 ? "day" : "days"} allowed already in that month`;
 const canApprove = (l: CsmLeave) => l.status === "WITH_ADMIN" || (l.urgent && (l.status === "WITH_COVER" || l.status === "COVER_REFUSED"));
@@ -24,6 +25,7 @@ export function OtherApprovals() {
   const qc = useQueryClient();
   const days = useQuery({ queryKey: ["csm-days", "waiting"], queryFn: () => fetchDayRequests({ view: "waiting" }), refetchInterval: 60_000 });
   const leaves = useQuery({ queryKey: ["csm-leaves", "waiting"], queryFn: () => fetchCsmLeaves("waiting"), refetchInterval: 60_000 });
+  const attendance = useWaitingAttendance();
   const [day, setDay] = useState<{ r: DayRequest; how?: Answer } | null>(null);
   const [leave, setLeave] = useState<{ l: CsmLeave; how?: Answer } | null>(null);
   const decide = useMutation({
@@ -36,9 +38,9 @@ export function OtherApprovals() {
     onSettled: () => ["csm-days", "csm-attendance", "admin-waiting", "approvals"].forEach((key) => void qc.invalidateQueries({ queryKey: [key] })),
   });
   const move = useMoveLeave(() => setLeave(null));
-  if (days.isPending || leaves.isPending) return <LoadingState />;
-  if (!days.data || !leaves.data) return <ErrorState error={days.error ?? leaves.error} onRetry={() => { void days.refetch(); void leaves.refetch(); }} />;
-  if (!days.data.requests.length && !leaves.data.leaves.length) return <EmptyState icon={Inbox} title="Nothing waiting" description="CSM leave, visits and no-uniform days show here." />;
+  if (days.isPending || leaves.isPending || attendance.isPending) return <LoadingState />;
+  if (!days.data || !leaves.data || !attendance.data) return <ErrorState error={days.error ?? leaves.error ?? attendance.error} onRetry={() => { void days.refetch(); void leaves.refetch(); void attendance.refetch(); }} />;
+  if (!days.data.requests.length && !leaves.data.leaves.length && !attendance.data.requests.length) return <EmptyState icon={Inbox} title="Nothing waiting" description="Attendance corrections, leave, visits and no-uniform days show here." />;
   const buttons = (yes: () => void, no: (how: Answer) => void) => (
     <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
       <Button size="sm" variant="outline" className="flex-1 sm:flex-none" disabled={decide.isPending || move.isPending} onClick={() => no("reject")}><X aria-hidden /> Reject</Button>
@@ -47,7 +49,8 @@ export function OtherApprovals() {
     </div>
   );
   return (
-    <>
+    <div className="grid gap-2">
+      <WaitingAttendance rows={attendance.data.requests} />
       <ul className="grid gap-2">
         {leaves.data.leaves.map((l) => {
           const { className, ...opens } = rowOpen(() => setLeave({ l }));
@@ -94,7 +97,7 @@ export function OtherApprovals() {
       {day?.how && <AnswerDialog how={day.how} what="this request" who={day.r.user.name} busy={decide.isPending} onClose={() => setDay(null)} onSend={(note) => decide.mutate({ r: day.r, note, how: day.how })} />}
       {leave && !leave.how && <ApproveLeave key={leave.l.id} l={leave.l} busy={move.isPending} onAnswer={(how) => setLeave({ l: leave.l, how })} onClose={() => setLeave(null)} onApprove={(cover_id) => move.mutate({ id: leave.l.id, how: "approve", cover_id })} />}
       {leave?.how && <AnswerDialog how={leave.how} what="this leave" who={leave.l.user.name} busy={move.isPending} onClose={() => setLeave(null)} onSend={(note) => move.mutate({ id: leave.l.id, how: leave.how!, note })} />}
-    </>
+    </div>
   );
 }
 

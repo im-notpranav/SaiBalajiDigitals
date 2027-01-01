@@ -4,8 +4,10 @@ import { prisma } from "../utils/prisma";
 import { leaveSchema, leaveCancelSchema, leaveRequestSchema, leaveDecisionSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { withEmpCode } from "../utils/emp-code";
+import { PayError } from "../utils/pay-error";
 import { fieldPerson, withRole } from "../utils/roles";
 import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
+import { refusePaidDays } from "../services/payroll-month";
 import { queueWhatsAppAfter } from "../services/whatsapp/outbox";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { addDays, dayKey, daysBetween, findLeaveClashes, isLeaveOverlapViolation, lockPeople, lockRows, parseDay, todayIST } from "../utils/work-allocation";
@@ -38,6 +40,7 @@ class HttpError extends Error {
 function sendError(res: Response, err: any) {
   if (returnFailed(res, err)) return;
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.body });
+  if (err instanceof PayError) return res.status(err.status).json({ message: err.message });
   if (isLeaveOverlapViolation(err)) {
     return res.status(409).json({ message: "This person already has leave on some of these days. Reload and try again." });
   }
@@ -214,6 +217,7 @@ export const createLeave = async (req: Request, res: Response) => {
   try {
     const leave = await withAudit(req.user!.id, async (tx) => {
       const r = await resolveLeaveInput(tx, req.body);
+      await refusePaidDays(tx, r.from, r.to);
       return tx.leaveRecord.create({
         data: {
           user_id: r.person.id,
@@ -247,6 +251,8 @@ export const updateLeave = async (req: Request, res: Response) => {
       if (current.status === "REJECTED") throw new HttpError(400, "Rejected leave cannot be edited. Record new leave instead.");
       const r = await resolveLeaveInput(tx, req.body, id);
       if (r.person.id !== current.user_id) throw new HttpError(400, "Leave cannot be moved to another person. Cancel it and record new leave.");
+      await refusePaidDays(tx, dayKey(current.from_date), dayKey(current.to_date));
+      await refusePaidDays(tx, r.from, r.to);
       return tx.leaveRecord.update({
         where: { id },
         data: { from_date: parseDay(r.from), to_date: parseDay(r.to), reason: r.reason },
@@ -276,6 +282,7 @@ export const decideLeave = async (req: Request, res: Response) => {
       if (current.status !== "PENDING") throw new HttpError(400, `This request has already been ${current.status.toLowerCase()}. Reload to see the latest.`);
       if (status === "APPROVED") {
         await lockPeople(tx, [current.user_id]);
+        await refusePaidDays(tx, dayKey(current.from_date), dayKey(current.to_date));
         if (!acknowledge_jobs) await refuseJobClashes(tx, current.user, dayKey(current.from_date), dayKey(current.to_date), "approve");
       }
       const leave = await tx.leaveRecord.update({
@@ -310,6 +317,7 @@ export const cancelLeave = async (req: Request, res: Response) => {
       if (!current) throw new HttpError(404, "Leave record not found");
       if (current.cancelled_at) throw new HttpError(400, "This leave is already cancelled.");
       if (current.status === "REJECTED") throw new HttpError(400, "Rejected leave has nothing to cancel.");
+      if (current.status === "APPROVED") await refusePaidDays(tx, dayKey(current.from_date), dayKey(current.to_date));
       return tx.leaveRecord.update({
         where: { id },
         data: { cancelled_at: new Date(), cancelled_by: req.user!.id, cancel_reason: parsed.data.reason },

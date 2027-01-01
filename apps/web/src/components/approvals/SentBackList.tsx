@@ -8,6 +8,7 @@ import { LowRatesAgain, RateCardAgain, WordsAgain } from "./SentBackForms";
 import { SentBackNote } from "./SentBackNote";
 import { RequestDialog } from "@/components/allocation/CustomJobs";
 import { RequestLeaveDialog } from "@/components/allocation/FieldTimeOff";
+import { AttendanceAgain } from "@/components/attendance/Requests";
 import { CreditNoteAgain } from "@/components/billing/CreditNotes";
 import { ClaimAgain } from "@/components/billing/PaymentClaims";
 import { NewGroupDialog } from "@/components/chat/GroupDialogs";
@@ -61,6 +62,8 @@ function AgainForm({ back, onClose }: { back: Again; onClose: () => void }) {
       return <AskLeave back={back} onClose={onClose} />;
     case "leave":
       return <RequestLeaveDialog open back={back} onClose={onClose} />;
+    case "attendance":
+      return <AttendanceAgain back={back} onClose={onClose} />;
     case "custom_job":
       return <RequestDialog open back={back} onClose={onClose} />;
     case "chat_group":

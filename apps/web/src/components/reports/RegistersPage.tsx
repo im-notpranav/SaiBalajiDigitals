@@ -11,6 +11,7 @@ import { EmailExportDialog } from "@/components/orders/EmailExportDialog";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { monthSpanLabel, thisAttendanceMonth } from "@/lib/attendance-month";
 import { friendlyError } from "@/lib/friendly-error";
 import { useFy } from "@/lib/fy";
 import { cn } from "@/lib/utils";
@@ -35,7 +36,7 @@ const INFO: Record<RegisterTab, { about: string; takes: "dates" | "now" | "month
   printing: { about: "Every line printed in these dates, on which machine and by whom.", takes: "dates" },
   targets: { about: "Each CSM's billing against the target in these months, and the incentive. Bills before GST, less credit notes.", takes: "dates" },
   review: { about: "Billing, credit notes and wastage of the month. Money to collect, pending work, 2nd copies and GRNs are as of today.", takes: "month" },
-  attendance: { about: "The field team, a month at a time.", takes: "month" },
+  attendance: { about: "Everyone, a month at a time, from the 21st to the 20th.", takes: "month" },
   profit: { about: "Orders closed in these dates. Only you can open this.", takes: "dates" },
   costs: { about: "What each line item costs to make, and the fixed costs of each month. Only you can open this.", takes: "none" },
 };
@@ -92,7 +93,9 @@ function Register({ tab, groups, search, onSearch, isSuper }: { tab: RegisterTab
   const view = views?.find(([v]) => v === search.view)?.[0] ?? views?.[0][0];
   // These two are about CSMs: a client filter would have nothing to narrow.
   const csmOnly = tab === "targets" || tab === "review";
-  const month = search.month ?? (tab === "review" ? lastMonth() : thisMonth());
+  // Attendance has months of its own, from the 21st to the 20th.
+  const now = tab === "attendance" ? thisAttendanceMonth() : thisMonth();
+  const month = search.month ?? (tab === "review" ? lastMonth() : now);
   const people = csmOnly || info.takes === "dates" || info.takes === "now";
   // These views pick a CSM or a client themselves. The page's own two show only while one is set.
   const picksItself = tab === "receivables" && (view === "dashboard" || view === "customer") && !search.csm && !search.client;
@@ -146,8 +149,8 @@ function Register({ tab, groups, search, onSearch, isSuper }: { tab: RegisterTab
             {people && <ReportFilters search={search} onSearch={set} dates={info.takes === "dates"} csm client={!csmOnly} />}
             {info.takes === "month" && (
               <label className="col-span-2 grid gap-1.5 md:w-52">
-                <span className="text-xs font-semibold text-muted-foreground">Month</span>
-                <Input type="month" value={month} max={thisMonth()} onChange={(e) => e.target.value && set({ month: e.target.value })} />
+                <span className="text-xs font-semibold text-muted-foreground">Month{tab === "attendance" && `, ${monthSpanLabel(month)}`}</span>
+                <Input type="month" value={month} max={now} onChange={(e) => e.target.value && set({ month: e.target.value })} />
               </label>
             )}
             {(search.csm || search.client || search.from || search.to || search.month) && (

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { attendancePhoto, attendanceReport, attendanceReportExcel, dailyAttendance, dailyAttendanceExcel, dayReportExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, personDays, reviewAttendance } from "../controllers/attendance.controller";
+import { attendancePhoto, attendanceReport, attendanceReportExcel, attendanceToFix, dailyAttendance, dailyAttendanceExcel, dayReportExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, personDays, reviewAttendance } from "../controllers/attendance.controller";
 import { machineDay, machineMonth, machineMonthExcel, machineSetup, saveLinks, saveList, saveMachine } from "../controllers/bio.controller";
 import { trackCode } from "../controllers/tracking.controller";
 import { recceAddress } from "../controllers/recce.controller";
@@ -24,6 +24,7 @@ router.post("/track/code", authorize(...FIELD_STAFF), trackCode);
 router.get("/", authorize(...OFFICE), listAttendance);
 router.get("/report", authorize(...OFFICE), attendanceReport);
 router.get("/report/excel", authorize(...OFFICE), attendanceReportExcel);
+router.get("/to-fix", authorize(...OFFICE), attendanceToFix);
 router.get("/days", authorize(...OFFICE), personDays);
 router.get("/daily", authorize(...OFFICE), dailyAttendance);
 router.get("/daily/excel", authorize(...OFFICE), dailyAttendanceExcel);

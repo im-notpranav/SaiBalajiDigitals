@@ -8,6 +8,8 @@ import { lineAsAsked } from "../utils/order-returns";
 import { prisma } from "../utils/prisma";
 import { dayKey } from "../utils/work-allocation";
 import { leaveDates } from "./csm-leave";
+import { attendancePersonName } from "./attendance-people";
+import { ATTENDANCE_REQUEST_NAME, attendanceRequestWords } from "../utils/attendance-requests";
 import type { ReturnSource } from "./approval-returns";
 
 /**
@@ -46,7 +48,7 @@ const ofOrder = (o: Order) => ({ title: o.order_no, client: o.client_name, order
 const LABEL: Record<ReturnSource, string> = {
   change: "Order change", adjustment: "Order amount", line_remark: "Line remark", low_rate: "Rate below the allowed rate", rate_card: "Rate card", name: "New name",
   client_access: "Borrow a client", order_block: "Client on hold", close_short: "Close short", lump_sum: "Lump-sum order", credit_note: "Credit note", payment_claim: "Client payment",
-  csm_day: "Visit or no-uniform day", csm_leave: "Leave", leave: "Leave", overtime: "Overtime", custom_job: "Custom job", chat_group: "Chat group", bank: "Bank",
+  csm_day: "Visit or no-uniform day", csm_leave: "Leave", leave: "Leave", overtime: "Overtime", custom_job: "Custom job", chat_group: "Chat group", bank: "Bank", attendance: "Attendance",
 };
 
 async function lineRemark(itemId: number, returnedAt: Date): Promise<Found | null> {
@@ -174,6 +176,16 @@ export async function askedFor(r: Pick<ApprovalReturn, "source" | "ref_id" | "us
       const g = await prisma.chatRoom.findUnique({ where, include: { members: { where: { left_at: null, user: { is_active: true } }, select: { user: { select: { id: true, name: true } } } } } });
       const others = g?.members.map((m) => m.user).filter((u) => u.id !== g.owner_id) ?? [];
       return g && { label: LABEL.chat_group, title: g.name ?? "Chat group", asked: `${others.length + 1} people`, ask: { name: g.name ?? "", members: others, auto_roles: g.auto_roles } };
+    }
+    case "attendance": {
+      const a = await prisma.attendanceRequest.findUnique({ where, include: { user: { select: { name: true } } } });
+      if (!a) return null;
+      const other = a.user_id !== a.asked_by ? await attendancePersonName(a) : null;
+      const clock = (d: Date | null) => (d ? new Date(d.getTime() + 330 * 60_000).toISOString().slice(11, 16) : "");
+      return {
+        label: ATTENDANCE_REQUEST_NAME[a.kind], title: words(other, attendanceRequestWords(a)), asked: a.reason,
+        ask: { kind: a.kind, day: dayKey(a.day), to_day: dayKey(a.to_day), in_time: clock(a.in_at), out_time: clock(a.out_at), reason: a.reason, name: other, user_id: other ? a.user_id : null, number: a.number },
+      };
     }
     case "bank": {
       const b = await prisma.bankAccount.findUnique({ where });

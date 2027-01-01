@@ -7,18 +7,23 @@ import { currentStage } from "../utils/order-stage";
 import { NOT_CANCELLED, OPEN_STATUSES } from "../utils/order-status";
 import { storeLabelOf, storeLocationOf } from "../utils/order-derive";
 
+/** Pay is between the person, the Admin, Cost Control and the Accountant: the Operations Head does not see it. */
+const PAY_TABLES = ["SalaryRate", "SalaryAdvance", "LoanEntry", "PayAdjustment", "Payslip"];
+
 export const getAuditLog = async (req: Request, res: Response) => {
   try {
     const page = Math.max(1, Number(req.query.page ?? 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50)));
 
+    const where = req.user!.view_only ? { table_name: { notIn: PAY_TABLES } } : {};
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({
+        where,
         orderBy: { changed_at: "desc" },
         skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.auditLog.count(),
+      prisma.auditLog.count({ where }),
     ]);
 
     return res.status(200).json({

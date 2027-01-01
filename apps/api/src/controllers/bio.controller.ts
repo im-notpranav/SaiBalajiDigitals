@@ -1,9 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Request, Response } from "express";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { machineMonthOf, machineMonthWorkbook } from "../services/bio-month";
 import { hintsFor, plainNumber, sharesName } from "../services/bio-people";
 import { machineDayOf } from "../services/bio-punches";
+import { askedMonth, attendanceMonth } from "../utils/attendance-month";
+import { acrossBranches } from "../utils/branch-scope";
 import { BIO_KEY } from "../utils/config";
 import { empCode } from "../utils/emp-code";
 import { prisma } from "../utils/prisma";
@@ -76,10 +79,8 @@ export const machineDay = async (req: Request, res: Response) => {
 
 /** ?month=YYYY-MM, this month when it is not given or has not come yet. */
 const monthOf = (raw: unknown) => {
-  const now = todayIst().slice(0, 7);
-  const month = typeof raw === "string" && /^20\d{2}-(0[1-9]|1[0-2])$/.test(raw) && raw <= now ? raw : now;
-  const [y, m] = month.split("-").map(Number) as [number, number];
-  return { month, from: new Date(Date.UTC(y, m - 1, 1)), to: new Date(Date.UTC(y, m, 1)) };
+  const asked = askedMonth(raw);
+  return asked.month <= attendanceMonth(todayIst()) ? asked : askedMonth(undefined);
 };
 
 /** GET /api/attendance/machine/month?month=: everyone's month, a mark for each day. */
@@ -179,6 +180,31 @@ export const saveList = async (req: Request, res: Response) => {
   }
 };
 
+/**
+ * What was asked or worked out under these numbers, and for the accounts they had, follows a change
+ * of link. Overtime that still waits is dropped, as the timer makes it again for the right person.
+ */
+async function moveWithLinks(tx: Prisma.TransactionClient, links: { number: string; user_id: number | null }[]) {
+  const before = await tx.bioPerson.findMany({ where: { number: { in: links.map((l) => l.number) } }, select: { number: true, user_id: true } });
+  const was = new Map(before.map((p) => [p.number, p.user_id]));
+  const changed = links.filter((l) => (was.get(l.number) ?? null) !== l.user_id);
+  if (!changed.length) return;
+  await tx.overtimeEntry.deleteMany({
+    where: { from_punches: true, status: "PENDING", edited_at: null, OR: [{ number: { in: changed.map((l) => l.number) } }, { user_id: { in: changed.flatMap((l) => was.get(l.number) ?? []) } }] },
+  });
+  for (const { number, user_id } of changed) {
+    if (!user_id) continue;
+    await tx.attendanceRequest.updateMany({ where: { number }, data: { number: null, user_id } });
+    // Not where the account has the same hours already: the database would refuse the whole change.
+    await tx.$executeRaw`
+      UPDATE "OvertimeEntry" o SET "user_id" = ${user_id}, "number" = NULL, "branch_id" = NULL
+      WHERE o."number" = ${number} AND NOT EXISTS (
+        SELECT 1 FROM "OvertimeEntry" x WHERE x."user_id" = ${user_id}
+          AND (x."work_date" = o."work_date" AND x."from_punches"
+            OR x."status" <> 'REJECTED' AND int4range(x."start_minute", x."start_minute" + x."minutes") && int4range(o."start_minute", o."start_minute" + o."minutes")))`;
+  }
+}
+
 const linkBody = z.object({ links: z.array(z.object({ number, user_id: z.number().int().positive().nullable() })).min(1).max(2000) });
 
 /** PUT /api/attendance/machine/setup/links: which CRM account each number is; null for none. */
@@ -198,14 +224,16 @@ export const saveLinks = async (req: Request, res: Response) => {
     const strange = links.find((l) => !known.has(l.number));
     if (strange) return res.status(404).json({ message: `Number ${strange.number} is not on the list and has never punched.` });
     if (staff !== ids.length) return res.status(400).json({ message: "Pick someone who works here now." });
-    await prisma.$transaction(async (tx) => {
+    // Someone without an account is in no branch of their own.
+    await acrossBranches(() => prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(req.user!.id)}, true)`;
+      await moveWithLinks(tx, links);
       for (const { number, user_id } of links) {
         // Without a name of its own, a number that is nobody's is not in the list at all.
         if (user_id === null && !names.get(number)) await tx.bioPerson.deleteMany({ where: { number } });
         else await tx.bioPerson.upsert({ where: { number }, create: { number, user_id }, update: { user_id } });
       }
-    }, { timeout: 30_000 });
+    }, { timeout: 30_000 }));
     return res.json({ ok: true });
   } catch (err) {
     return fail(res, err, "saveLinks");

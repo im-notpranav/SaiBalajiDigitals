@@ -73,6 +73,7 @@ import {
   SlidersHorizontal,
   Target,
   FileMinus2,
+  Banknote,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
 import { fetchRateCardCount } from "@/api/rateCards";
@@ -120,8 +121,15 @@ const HOLIDAYS: NavItem = { to: "/holidays", label: "Holiday List", icon: Calend
 const BANK_DETAILS: NavItem = { to: "/bank-details", label: "Employee Bank Details", icon: QrCode };
 const DAY_SHEET: NavItem = { to: "/day-sheet", label: "Day Sheet", icon: NotebookPen };
 
+/** Office and production staff's own days (owner, 2027-01-01). Field staff and CSMs have their own page for it. */
+const MY_ATTENDANCE: NavItem = { to: "/my-attendance", label: "My Attendance", icon: UserCheck };
+/** Payroll (owner, 2026-12-30). Everyone has My Pay; the Operations Head does not see other people's. */
+const PAYROLL: NavItem = { to: "/payroll", label: "Payroll", icon: Banknote };
+const MY_PAY: NavItem = { to: "/my-pay", label: "My Pay", icon: IndianRupee };
+
 /** The person's own things, the last group of every staff menu. */
-const myDesk = (...first: NavItem[]) => inGroup("My Desk", [...first, DAY_SHEET, HOLIDAYS, MY_APPROVALS]);
+const myDesk = (...first: NavItem[]) => inGroup("My Desk", [...first, MY_PAY, DAY_SHEET, HOLIDAYS, MY_APPROVALS]);
+const officeDesk = () => myDesk(MY_ATTENDANCE);
 
 /**
  * In the top bar on every page, on phones too, so the menu leaves them out (owner, 2026-12-30).
@@ -147,7 +155,6 @@ const WORK_ALLOCATION: NavItem[] = (
     { to: "/admin/leave", label: "Leave", icon: CalendarOff },
     { to: "/admin/overtime", label: "Overtime", icon: Clock },
     { to: "/admin/attendance", label: "Attendance", icon: UserCheck },
-    { to: "/admin/csm-attendance", label: "CSM Attendance", icon: UserCheck },
     { to: "/admin/live-map", label: "Live Map", icon: Navigation },
     { to: "/admin/field-staff", label: "Field Staff", icon: HardHat },
     { to: "/admin/fuel", label: "Fuel Refill", icon: Fuel },
@@ -230,7 +237,7 @@ const ADMIN_ALLOCATION = inGroup(
 );
 const ADMIN_DAY_SHEETS: NavItem = { ...DAY_SHEET, label: "Day Sheets" };
 const ADMIN_TEAM = inGroup("Team", [
-  ...allocationPages("/admin/attendance", "/admin/csm-attendance", "/admin/leave", "/admin/overtime"),
+  ...allocationPages("/admin/attendance", "/admin/leave", "/admin/overtime"),
   ADMIN_DAY_SHEETS,
 ]);
 const ADMIN_MONEY = inGroup("Money", [
@@ -304,7 +311,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/production/queue", label: "My Queue", icon: Workflow },
     { to: "/production/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/production/report", label: "My Report", icon: FileBarChart2 },
-    ...myDesk(),
+    ...officeDesk(),
   ],
   ACCOUNTS: [
     { to: "/accountant/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -318,7 +325,8 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/accountant/orders", label: "All Orders", icon: Boxes },
     { to: "/accountant/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
-    ...myDesk(),
+    PAYROLL,
+    ...officeDesk(),
   ],
   PRODUCTION_MANAGER: [
     { to: "/prod-manager/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -328,7 +336,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/prod-manager/machines", label: "Machines", icon: Cog },
     { to: "/prod-manager/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
-    ...myDesk(),
+    ...officeDesk(),
   ],
   COST_CONTROL_MANAGER: [
     { to: "/cost-control/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -337,6 +345,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/cost-control/requests/to-pay", label: "To Pay", icon: IndianRupee },
     { to: "/cost-control/requests/to-close", label: "To Close", icon: Lock },
     { to: "/cost-control/requests/overdue", label: "Overdue", icon: AlarmClock },
+    PAYROLL,
     { to: "/cost-control/banks", label: "Banks", icon: Landmark },
     { to: "/cost-control/reports", label: "Reports", icon: FileBarChart2 },
     ...inGroup("Money", [
@@ -347,11 +356,10 @@ const NAV: Record<UserRole, NavItem[]> = {
     ]),
     ...inGroup("Team", [
       { to: "/cost-control/attendance", label: "Attendance", icon: UserCheck },
-      { to: "/cost-control/csm-attendance", label: "CSM Attendance", icon: UserCheck },
       { to: "/cost-control/live-map", label: "Live Map", icon: Navigation },
       { to: "/sheet", label: "GS-WAS", icon: FileSpreadsheet, was: "GS" },
     ]),
-    ...myDesk(),
+    ...officeDesk(),
   ],
   // Optional role (owner, 2026-12-22): puts the design files' location on each order.
   DESIGNER: [
@@ -359,14 +367,14 @@ const NAV: Record<UserRole, NavItem[]> = {
     PENDING_TASKS,
     { to: "/designer/orders", label: "Orders", icon: Boxes },
     { to: "/designer/completed", label: "Completed", icon: CheckCircle2 },
-    ...myDesk(),
+    ...officeDesk(),
   ],
   // Adds enquiries and gives them to a CSM (owner, 2026-12-27).
   TELECALLER: [
     { to: "/telecaller/dashboard", label: "Dashboard", icon: LayoutDashboard },
     PENDING_TASKS,
     { to: "/telecaller/leads", label: "Leads", icon: Contact },
-    ...myDesk(),
+    ...officeDesk(),
   ],
   // A client's own login (2026-12-16): their orders and, from 2026-12-25, their own bills.
   CLIENT: [
@@ -405,11 +413,12 @@ const NAV: Record<UserRole, NavItem[]> = {
       { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
     ]),
     ...inGroup("Work Allocation", allocationPages("/admin/board", "/admin/sheet", "/admin/jobs", "/admin/route-plan")),
-    // Attendance since 2026-12-27: this role enters missed logouts too.
     ...inGroup("Team", [...allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime", "/admin/attendance"), ADMIN_DAY_SHEETS]),
     ...inGroup("More", [
       { to: "/admin/general-expenses", label: "General Expenses", icon: Receipt },
       ...allocationPages("/admin/fuel", "/admin/masters"),
+      MY_ATTENDANCE,
+      MY_PAY,
       HOLIDAYS,
       MY_APPROVALS,
     ]),
@@ -433,7 +442,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...inGroup("Team", [...allocationPages("/admin/field-staff"), { to: "/admin/users", label: "Users", icon: Users }, HOLIDAYS]),
     ...inGroup("Money", ADMIN_DAILY.filter((i) => i.to === "/admin/payments")),
     ...ADMIN_MONEY,
-    ...inGroup("More", [AUDIT]),
+    ...inGroup("More", [MY_ATTENDANCE, MY_PAY, AUDIT]),
   ],
   ADMIN: [
     ADMIN_DASHBOARD,
@@ -446,7 +455,9 @@ const NAV: Record<UserRole, NavItem[]> = {
     // Field staff and the allocation masters are in Master Library for the Admin.
     ...ADMIN_ALLOCATION,
     ...ADMIN_TEAM,
+    ...inGroup("Team", [MY_ATTENDANCE, MY_PAY]),
     ...ADMIN_MONEY,
+    ...inGroup("Money", [PAYROLL]),
     // Users, client logins, field staff, vehicles, credit cards and bulk import are tabs of
     // Master Library (owner, 2026-12-27).
     ...inGroup("Setup", [

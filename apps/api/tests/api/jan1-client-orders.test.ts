@@ -128,10 +128,11 @@ describe("late client payments on the dashboard", () => {
 describe("the Approvals count of the menu", () => {
   it("has change requests in it once, for the Admin and the Operations Head", async () => {
     const total = async (u: U) => ((await as(u).get("/api/dashboard/admin-waiting")).body.waiting as { key: string; count: number }[]).reduce((n, w) => n + w.count, 0);
-    const before = await total(admin);
+    // The Operations Head is not told of pay, so the two totals can differ.
+    const [before, headBefore] = [await total(admin), await total(opsHead)];
     const o = await order(uniq("Asked "));
     await prisma.changeRequest.create({ data: { order_id: o.id, kind: "OTHER", reason: "Please call the client", summary: "Other", requested_by: csm.id } });
     expect(await total(admin)).toBe(before + 1);
-    expect(await total(opsHead)).toBe(before + 1);
+    expect(await total(opsHead)).toBe(headBefore + 1);
   });
 });

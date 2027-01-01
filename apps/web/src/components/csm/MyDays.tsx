@@ -6,7 +6,9 @@ import { format } from "date-fns";
 import { CalendarPlus, Clock, Loader2, LogIn, LogOut, MapPin, Shirt } from "lucide-react";
 import { toast } from "sonner";
 import { askDay, decideDay, fetchDayRequests, fetchMyCsmDays, type DayRequest } from "@/api/csmRequests";
-import { hours, MonthPicker, StampDialog, thisMonth } from "@/components/attendance/Attendance";
+import { fetchMyAttendanceRequests } from "@/api/attendanceRequests";
+import { hours, MonthPicker, StampDialog } from "@/components/attendance/Attendance";
+import { MyAttendanceRequests } from "@/components/attendance/Requests";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { ClientCombobox } from "@/components/orders/AutocompleteComboboxes";
 import { Panel } from "@/components/reports/parts";
@@ -17,6 +19,7 @@ import { SentBackNote } from "@/components/approvals/SentBackNote";
 import type { Again } from "@/api/sentBack";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { attendanceMonthOf, thisAttendanceMonth } from "@/lib/attendance-month";
 import { friendlyError } from "@/lib/friendly-error";
 import { askConfirm } from "@/lib/title-case";
 import { cn } from "@/lib/utils";
@@ -32,7 +35,7 @@ const mine = (month: string) => ({ queryKey: ["attendance", "mine-csm", month], 
  * only for visits, nothing shows on a day without one.
  */
 export function CsmLoginCard({ link }: { link?: boolean }) {
-  const { data } = useQuery(mine(thisMonth()));
+  const { data } = useQuery(mine(thisAttendanceMonth()));
   const [way, setWay] = useState<"in" | "out" | null>(null);
   const [visit, setVisit] = useState<{ id: number; name: string } | null>(null);
   const [, tick] = useState(0);
@@ -83,9 +86,10 @@ export function CsmLoginCard({ link }: { link?: boolean }) {
   );
 }
 
-export function MyDays() {
+export function MyDays({ openDay }: { openDay?: string }) {
   const qc = useQueryClient();
-  const [month, setMonth] = useState(thisMonth);
+  const [month, setMonth] = useState(() => (openDay ? attendanceMonthOf(openDay) : thisAttendanceMonth()));
+  const { data: fixes } = useQuery({ queryKey: ["attendance", "requests", "mine", month], queryFn: () => fetchMyAttendanceRequests(month) });
   const [asking, setAsking] = useState<"VISIT" | "NO_UNIFORM" | null>(null);
   const { data, isLoading, error, refetch } = useQuery(mine(month));
   const { data: asked } = useQuery({ queryKey: ["csm-days", month], queryFn: () => fetchDayRequests({ month }) });
@@ -103,7 +107,7 @@ export function MyDays() {
     <>
       <CsmLoginCard />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <MonthPicker month={month} onChange={setMonth} />
+        <MonthPicker attendance month={month} onChange={setMonth} />
         <div className="ml-auto flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setAsking("NO_UNIFORM")}><Shirt aria-hidden /> No-uniform day</Button>
           <Button onClick={() => setAsking("VISIT")}><CalendarPlus aria-hidden /> Ask for a visit</Button>
@@ -115,8 +119,9 @@ export function MyDays() {
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
         <div className="grid gap-4">
-          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, ...(data.daily_login ? [{ label: "No login", value: String(t.no_login) }] : []), { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
-          <CsmCalendar month={month} today={data.today} days={data.days} name={t?.name ?? "My day"} dailyLogin={data.daily_login} />
+          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, ...(data.daily_login ? [{ label: "No login", value: String(t.no_login) }] : []), { label: "Absent", value: String(t.absent) }, { label: "Late or left early", value: String(t.lates), note: "every third is absent" }, { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
+          <CsmCalendar today={data.today} days={data.days} name={t?.name ?? "My day"} openDay={openDay} dailyLogin={data.daily_login} />
+          {fixes && <MyAttendanceRequests rows={fixes.requests} today={fixes.today} />}
           <Panel title="My requests" description="Visits and no-uniform days of this month. The Admin approves them." className="[&_h3]:text-base">
             {!asked?.requests.length ? (
               <p className="py-4 text-center text-sm text-muted-foreground">Nothing asked for this month.</p>

@@ -229,14 +229,19 @@ export const listOverheads = async (req: Request, res: Response) => {
   try {
     const from = req.fy ? `${req.fy.start_year}-04-01` : fyStartOf(todayIst());
     const r = parseRange({ from, to: `${Number(from.slice(0, 4)) + 1}-03-31` });
-    const [rows, salaries] = await Promise.all([
+    const paidThen = { gte: r.start, lt: r.end };
+    const [rows, salaries, payslips, advances] = await Promise.all([
       prisma.overheadCost.findMany({ where: { month: { gte: r.dateFrom, lte: r.dateTo } }, orderBy: [{ amount: "desc" }, { id: "asc" }], include: { branch: { select: { name: true } } } }),
       prisma.paymentRequest.findMany({ where: { status: { in: ["PAID", "CLOSED"] }, category: { in: ["SALARY_ADVANCE", "SALARY_AMOUNT"] }, paid_at: { gte: r.start, lt: r.end } }, select: { paid_at: true, paid_amount: true, amount: true } }),
+      // Payroll's own (2026-12-30): an advance when it was paid, and the rest of the salary with the payslip.
+      prisma.payslip.findMany({ where: { paid_at: paidThen }, select: { paid_at: true, net: true } }),
+      prisma.salaryAdvance.findMany({ where: { status: "PAID", paid_at: paidThen }, select: { paid_at: true, amount: true } }),
     ]);
     const months = monthsOf(r).map((month) => {
       const own = rows.filter((x) => dayOf(x.month).startsWith(month)).map((x) => ({ id: x.id, label: x.label, amount: Number(x.amount), note: x.note, branch_id: x.branch_id, branch: x.branch?.name ?? null }));
-      const paid = salaries.filter((s) => new Date(s.paid_at!.getTime() + 330 * 60_000).toISOString().startsWith(month));
-      return { month, total: round2(own.reduce((s, x) => s + x.amount, 0)), rows: own, salary_paid: round2(paid.reduce((s, x) => s + Number(x.paid_amount ?? x.amount), 0)) };
+      const paid = [...salaries.map((s) => ({ at: s.paid_at!, amount: s.paid_amount ?? s.amount })), ...payslips.map((s) => ({ at: s.paid_at!, amount: s.net })), ...advances.map((s) => ({ at: s.paid_at!, amount: s.amount }))]
+        .filter((s) => new Date(s.at.getTime() + 330 * 60_000).toISOString().startsWith(month));
+      return { month, total: round2(own.reduce((s, x) => s + x.amount, 0)), rows: own, salary_paid: round2(paid.reduce((s, x) => s + Number(x.amount), 0)) };
     });
     return res.json({ months });
   } catch (err) {

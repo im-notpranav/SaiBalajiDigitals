@@ -95,6 +95,9 @@ function PortalLayout() {
       telecaller: ["TELECALLER"],
       field: ["PASTER", "HELPER", "DRIVER"],
       client: ["CLIENT"],
+      // Payroll (owner, 2026-12-30): one page each for the roles that share it.
+      payroll: ["ADMIN", "COST_CONTROL_MANAGER", "ACCOUNTS"],
+      "my-pay": (Object.keys(roleHome) as UserRole[]).filter((r) => r !== "CLIENT"),
     };
     const allowedRoles = seg ? pathRoleMap[seg] : undefined;
 

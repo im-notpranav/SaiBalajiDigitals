@@ -97,7 +97,7 @@ describe("whose number it is", () => {
     await give("600", csm.id, admin);
     expect((await give("600", null)).status).toBe(200);
     expect(await prisma.bioPerson.count({ where: { number: "600" } })).toBe(0);
-    const log = await prisma.auditLog.findMany({ where: { table_name: "BioPerson" }, orderBy: { id: "asc" } });
+    const log = await prisma.auditLog.findMany({ where: { table_name: "BioPerson", changed_by: { in: [admin.id, ccm.id] } }, orderBy: { id: "asc" } });
     expect(log.map((l) => [l.action, l.changed_by])).toEqual([["UPDATE", admin.id], ["DELETE", ccm.id]]);
   });
 
@@ -203,13 +203,14 @@ describe("who may see and change it", () => {
 });
 
 describe("the month's sheet", () => {
+  // 21 January to 20 February: 1 February is the 12th date.
   const M = "2027-02";
   const ON = "TESTMACHINEM";
   const OFF = "TESTMACHINEN";
   let worker: U, on: string, month: any;
   const get = async (u: U = ccm, m = M) => (await as(u).get(`/api/attendance/machine/month?month=${m}`)).body;
   const row = (name: string) => month.rows.find((r: any) => r.name === name);
-  const mark = (name: string, d: number) => row(name).marks[d - 1];
+  const mark = (name: string, d: number) => row(name).marks[d + 10];
   const on2 = (number: string, d: number, time: string, machine = ON) => punch(machine, number, time, { at: at(time, `${M}-${String(d).padStart(2, "0")}`), received_at: at(time, `${M}-${String(d).padStart(2, "0")}`) });
 
   beforeAll(async () => {
@@ -245,14 +246,20 @@ describe("the month's sheet", () => {
   it("takes a login in the app as present", () => expect(mark(on, 9)).toBe("P"));
 
   it("leaves a day empty when nothing is known: before the first punch, or with the machine silent", () => {
-    expect(mark(on, 3)).toBeNull();
+    // Field staff could have logged in on the phone, so they are absent also before their first punch.
+    expect(mark(on, 3)).toBe("A");
+    expect(mark("Ivan Listonly", 2)).toBeNull();
     // Nobody punched on that machine on the 15th, nor on the other one on the 4th.
     expect(mark("Ivan Listonly", 15)).toBeNull();
     expect(mark("Kiran Otherdoor", 4)).toBeNull();
     expect(row("Kiran Otherdoor").absent).toBe(0);
   });
 
-  it("counts a day with a single punch, a second tap included", () => expect(row("Ivan Listonly").one_punch).toEqual([3, 4, 7, 8, 10, 11, 12]));
+  it("makes a day with a single punch a half day, a second tap included", () => {
+    expect(row("Ivan Listonly").one_punch).toEqual([14, 15, 18, 19, 21, 22, 23]);
+    expect([3, 4, 5].map((d) => mark("Ivan Listonly", d))).toEqual(["P", "HD", "HD"]);
+    expect(row("Ivan Listonly").half).toBe(7);
+  });
 
   it("lists someone who never came apart, instead of absent every day", () => {
     expect(row("Jaya Neverhere")).toBeUndefined();
@@ -260,8 +267,9 @@ describe("the month's sheet", () => {
   });
 
   it("does not call anyone absent today, or in the days to come", async () => {
+    // From 21 February, so DAY is the 10th date.
     const now = await get(ccm, DAY.slice(0, 7));
-    for (const r of now.rows) expect(r.marks.slice(1).filter((m: any) => m && m !== "P")).toEqual([]);
+    for (const r of now.rows) expect(r.marks.slice(9).filter((m: any) => m && m !== "P")).toEqual([]);
     expect((await get(ccm, "2099-01")).month).toBe(DAY.slice(0, 7));
   });
 

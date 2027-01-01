@@ -13,7 +13,7 @@ export const shortDay = (d: string) => format(new Date(`${d}T00:00:00`), "EEE, d
 export const between = (l: { from_date: string; to_date: string; days: number }) =>
   l.from_date === l.to_date ? shortDay(l.from_date) : `${format(new Date(`${l.from_date}T00:00:00`), "dd MMM")} to ${format(new Date(`${l.to_date}T00:00:00`), "dd MMM yyyy")}, ${l.days} days`;
 
-/** "No login" reads better than "Absent" for a CSM: the office punch may still count the day. */
+/** "No login" is a day nobody can call absent yet: the CSM's number has never punched on a machine. */
 export const csmKind = (s: CsmDayStatus) => (s === "NO_LOGIN" ? { label: "No login", fill: "bg-red-400 text-red-950" } : kindOf(s));
 
 const PILL = "whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium";

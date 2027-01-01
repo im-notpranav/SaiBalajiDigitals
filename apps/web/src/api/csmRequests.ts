@@ -1,5 +1,5 @@
 import { apiFetch } from "./client";
-import type { AttendanceEntry } from "./attendance";
+import type { AttendanceEntry, DayStatus, StaffDay } from "./attendance";
 
 /** A CSM's own days: attendance, visits, no-uniform days and leave with a cover (owner, 2026-12-30). */
 
@@ -51,7 +51,7 @@ export interface CsmLeave {
   can_cancel: boolean;
 }
 
-export type CsmDayStatus = "PRESENT" | "HALF_DAY" | "ON_LEAVE" | "DAY_OFF" | "NO_LOGIN";
+export type CsmDayStatus = DayStatus | "NO_LOGIN";
 export interface CsmLogin {
   id: number;
   status: AttendanceEntry["status"];
@@ -69,14 +69,8 @@ export interface CsmLogin {
   out_corrected: boolean;
   review_note: string | null;
 }
-export interface CsmDay {
-  day: string;
-  day_off: string | null;
+export interface CsmDay extends Omit<StaffDay, "status" | "overtime" | "overtime_minutes"> {
   status: CsmDayStatus | null;
-  days: number | null;
-  minutes: number;
-  in_at: string | null;
-  out_at: string | null;
   away: boolean;
   no_uniform: boolean;
   cover: string | null;
@@ -89,6 +83,9 @@ export interface CsmTotals {
   present: number;
   half_days: number;
   days: number;
+  absent: number;
+  /** Days late or left early. */
+  lates: number;
   leave: number;
   no_login: number;
   away: number;
@@ -112,7 +109,6 @@ export interface CsmAttendance {
   /** False while the app login is only for approved visits. */
   daily_login: boolean;
   people: (CsmTotals & { calendar: CsmDay[] })[];
-  missed: { id: number; day: string; in_at: string; in_address: string | null; user: Person }[];
   no_office: string[];
 }
 

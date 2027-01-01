@@ -102,6 +102,6 @@ describe("the daily absent list", () => {
     expect(rows.find((r) => r[1] === leave.name)?.[3]).toBe("On leave");
     expect(rows.some((r) => r[1] === present.name)).toBe(false);
     const all = xlsx.utils.sheet_to_json<any[]>(wb.Sheets["All Staff"], { header: 1 });
-    expect(all.find((r) => r[1] === present.name)?.slice(3)).toEqual(["Paster", "Present", expect.stringMatching(/^9:00/), expect.stringMatching(/^6:00/), expect.any(String)]);
+    expect(all.find((r) => r[1] === present.name)?.slice(3)).toEqual(["Paster", "Present", expect.stringMatching(/^9:00/), expect.stringMatching(/^6:00/), expect.any(String), ""]);
   });
 });

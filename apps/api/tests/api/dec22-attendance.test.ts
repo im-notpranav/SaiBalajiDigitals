@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { as, makeUser, onlyActiveCcm, prisma } from "./helpers";
+import { todayIst } from "../../src/utils/report-range";
 
 /** Login and logout of field staff (change list 2026-12-22): photo, place, time, hours, review. */
 
@@ -56,25 +57,27 @@ describe("login and logout", () => {
 });
 
 describe("review by Cost Control", () => {
-  it("a missed logout counts no hours until Cost Control enters the time with a reason", async () => {
+  it("a missed logout counts no hours, and only the times the Admin approves make up for it", async () => {
     const { body } = await send(paster, "in");
     const id = body.entry.id;
     expect((await as(ccm).post(`/api/attendance/${id}/review`).send({})).status).toBe(409);
     await prisma.attendance.update({ where: { id }, data: { in_at: hoursAgo(21) } });
 
-    const list = await as(ccm).get("/api/attendance");
-    expect(list.body.missed.map((e: any) => e.id)).toContain(id);
+    const day = todayIst(hoursAgo(21));
+    await prisma.attendance.update({ where: { id }, data: { day: new Date(day) } });
+    const toFix = async () => (await as(ccm).get("/api/attendance/to-fix")).body.days.filter((d: any) => d.user_id === paster.id).map((d: any) => d.day.day);
+    expect(await toFix()).toEqual([day]);
     expect(await prisma.attendance.findUnique({ where: { id } })).toMatchObject({ status: "NO_LOGOUT", minutes: null });
-    expect(await prisma.notification.count({ where: { user_id: ccm.id, link: "attendance" } })).toBe(1);
+    // Only the employee hears of it, the next morning (jan01-attendance-alerts.test.ts).
+    expect(await prisma.notification.count({ where: { user_id: ccm.id, link: "attendance" } })).toBe(0);
 
     const review = (b: object, u = ccm) => as(u).post(`/api/attendance/${id}/review`).send(b);
-    expect((await review({ note: "Forgot" })).status).toBe(400);
-    expect((await review({ out_at: hoursAgo(12) })).status).toBe(400);
-    expect((await review({ out_at: hoursAgo(22), note: "Forgot" })).status).toBe(400);
-    expect((await review({ out_at: hoursAgo(12), note: "Forgot" }, paster)).status).toBe(403);
-    const ok = await review({ out_at: hoursAgo(12), note: "Forgot" });
-    expect(ok.body.entry).toMatchObject({ status: "DONE", minutes: 540, out_corrected: true, review_note: "Forgot" });
-    expect(await prisma.notification.count({ where: { user_id: paster.id, link: "attendance" } })).toBe(1);
+    expect((await review({ out_at: hoursAgo(12), note: "Forgot" })).status).toBe(400);
+    expect((await review({ note: "Seen" }, paster)).status).toBe(403);
+    expect((await review({ note: "Seen" })).body.entry).toMatchObject({ status: "NO_LOGOUT", review_note: "Seen" });
+    // The login stays as it was; what counts is beside it.
+    await prisma.attendanceRequest.create({ data: { user_id: paster.id, kind: "TIMES", day: new Date(day), to_day: new Date(day), in_at: hoursAgo(21), out_at: hoursAgo(12), reason: "Forgot", status: "APPROVED", asked_by: paster.id, decided_by: admin.id, decided_at: new Date() } });
+    expect(await toFix()).toEqual([]);
     // The missed one no longer blocks the next login.
     expect((await send(paster, "in")).status).toBe(201);
     expect((await send(paster, "out")).status).toBe(201);

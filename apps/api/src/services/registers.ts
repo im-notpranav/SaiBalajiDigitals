@@ -15,7 +15,8 @@ import { ageBucket, bucketLabels, calendarDays, istDay, mean1, monthLabel, month
 import { ROLE_LABEL } from "../utils/roles";
 import { addDays, dayKey } from "../utils/work-allocation";
 import { DAY_STATUS_FILL } from "./attendance-daily";
-import { fieldDays, totalsOf, type DayStatus } from "./field-days";
+import { monthSpan } from "../utils/attendance-month";
+import { staffDays, totalsOf, type DayStatus } from "./staff-days";
 import type { Cell, Fill, Sheet } from "./styled-xlsx";
 
 /**
@@ -434,11 +435,10 @@ export async function closedRegister(r: ReportRange, f: RegisterFilters): Promis
 
 const MARK: Record<DayStatus, string> = { PRESENT: "P", HALF_DAY: "H", ABSENT: "A", ON_LEAVE: "L", DAY_OFF: "–", OVERTIME: "OT" };
 
-/** A month of the field staff: everyone's days, and how each day went. */
+/** An attendance month: everyone's days, and how each day went. */
 export async function attendanceRegister(month: string): Promise<Register> {
-  const from = new Date(`${month}-01T00:00:00Z`);
-  const to = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
-  const people = await fieldDays(from, to, { openToday: true });
+  const { from, to } = monthSpan(month);
+  const people = await staffDays(from, to, { openToday: true, csms: true });
   const rows = people.map((p) => {
     const t = totalsOf(p);
     const due = t.full_days + t.half_days + t.absent + t.leave;
@@ -452,11 +452,11 @@ export async function attendanceRegister(month: string): Promise<Register> {
   const due = add(rows, (x) => x.full_days + x.half_days + x.absent + x.leave);
   const totals = { people: rows.length, rate: pct(add(rows, (x) => x.days), due), days: add(rows, (x) => x.days), half: add(rows, (x) => x.half_days), absent: add(rows, (x) => x.absent), leave: add(rows, (x) => x.leave), minutes: add(rows, (x) => x.minutes), overtime_minutes: add(rows, (x) => x.overtime_minutes) };
   const t = "Sai Balaji Digitals - Attendance Register";
-  const note = `${monthLabel(month)}    P present, H half day (under 8 hours, or no logout), A absent, L leave, OT overtime only, – Sunday or holiday`;
+  const note = `${monthLabel(month)}    P present, H half day, A absent, L leave, OT overtime only, – Sunday or holiday`;
   return {
     data: { month, totals, daily, rows },
     sheets: [
-      summary(t, note, [["Field staff", totals.people], ["Attendance", totals.rate == null ? "" : `${totals.rate}%`], ["Days worked", totals.days], ["Half days", totals.half], ["Days absent", totals.absent], ["Days on leave", totals.leave], ["Duty hours", { min: totals.minutes }], ["Approved overtime hours", { min: totals.overtime_minutes }]]),
+      summary(t, note, [["People", totals.people], ["Attendance", totals.rate == null ? "" : `${totals.rate}%`], ["Days worked", totals.days], ["Half days", totals.half], ["Days absent", totals.absent], ["Days on leave", totals.leave], ["Duty hours", { min: totals.minutes }], ["Approved overtime hours", { min: totals.overtime_minutes }]]),
       { ...table("Totals per person", t, note, [["Name", 28, true], ["Code", 10], ["Role", 12], ["Full days", 10], ["Half days", 10], ["Days worked", 10], ["Absent", 10], ["On leave", 10], ["Attendance", 11], ["Duty hours", 12], ["Overtime hours", 12]],
         rows.map((x) => [x.name, x.emp_code, x.role, x.full_days, x.half_days, x.days, x.absent, x.leave, x.rate == null ? "" : `${x.rate}%`, { min: x.minutes }, { min: x.overtime_minutes }]), [3, 4, 5, 6, 7]) },
       { ...table("Day by day", t, note, [["Name", 28, true], ["Role", 11], ...dates.map((d): [string, number] => [String(Number(d.slice(8))), 5])], rows.map((x) => [x.name, x.role, ...x.marks.map((m): Cell => (m.status ? { text: MARK[m.status], fill: DAY_STATUS_FILL[m.status] } : ""))])), total: undefined },

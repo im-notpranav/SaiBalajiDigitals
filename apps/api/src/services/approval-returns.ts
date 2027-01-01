@@ -17,7 +17,7 @@ type Decider = { id: number; name: string; role: string; acting_role?: string };
 /** The tables a request lives in, as the approvals name them. */
 export const RETURN_SOURCES = [
   "change", "adjustment", "line_remark", "low_rate", "rate_card", "name", "client_access", "order_block", "close_short",
-  "lump_sum", "credit_note", "payment_claim", "csm_day", "csm_leave", "leave", "overtime", "custom_job", "chat_group", "bank",
+  "lump_sum", "credit_note", "payment_claim", "csm_day", "csm_leave", "leave", "overtime", "custom_job", "chat_group", "bank", "attendance",
 ] as const;
 export type ReturnSource = (typeof RETURN_SOURCES)[number];
 

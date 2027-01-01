@@ -86,6 +86,9 @@ const KINDS: Record<string, [Heading, LucideIcon]> = {
   bills_overdue: ["Payments", AlarmClock],
   credit_notes: ["Payments", FileText],
   banks: ["Payments", Landmark],
+  salary_advances: ["Payments", Banknote],
+  payroll: ["Payments", Banknote],
+  pay_questions: ["Payments", MessageSquareText],
 
   leads: ["Clients", PhoneCall],
   client_requests: ["Clients", MessageSquareText],
@@ -99,6 +102,8 @@ const KINDS: Record<string, [Heading, LucideIcon]> = {
   missed_logouts: ["Staff", LogOut],
   csm_days: ["Staff", CalendarDays],
   csm_leave: ["Staff", CalendarDays],
+  attendance_requests: ["Staff", Clock],
+  attendance_gaps: ["Staff", CalendarDays],
   chat_groups: ["Staff", MessagesSquare],
 
   names: ["Names and rates", Building2],

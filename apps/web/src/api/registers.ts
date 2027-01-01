@@ -145,10 +145,11 @@ export interface AttendanceRegister extends Period {
   totals: { people: number; rate: number | null; days: number; half: number; absent: number; leave: number; minutes: number; overtime_minutes: number };
   daily: { day: string; off: string | null; present: number; half: number; absent: number; leave: number; overtime: number }[];
   rows: {
-    user_id: number;
+    key: string;
     name: string;
     emp_code: string | null;
     role: string;
+    lates: number;
     full_days: number;
     half_days: number;
     days: number;

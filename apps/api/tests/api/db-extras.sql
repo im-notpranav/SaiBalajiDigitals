@@ -103,6 +103,9 @@ ALTER TABLE "OvertimeEntry" ADD CONSTRAINT "OvertimeEntry_times_check"
 ALTER TABLE "OvertimeEntry" ADD CONSTRAINT "OvertimeEntry_no_overlap"
     EXCLUDE USING gist ("user_id" WITH =, int4range("start_minute", "start_minute" + "minutes") WITH &&)
     WHERE ("status" <> 'REJECTED');
+-- 20270222000000_punch_overtime
+ALTER TABLE "OvertimeEntry" ADD CONSTRAINT "OvertimeEntry_person_check" CHECK (("user_id" IS NULL) <> ("number" IS NULL) AND ("number" IS NULL OR "from_punches"));
+CREATE UNIQUE INDEX "OvertimeEntry_from_punches_key" ON "OvertimeEntry" ("work_date", COALESCE('u' || "user_id", "number")) WHERE "from_punches";
 
 -- 20261024000000_add_payment_requests, 20261106000000_payment_reference_optional
 ALTER TABLE "PaymentRequest" ADD CONSTRAINT "PaymentRequest_amount_check" CHECK ("amount" > 0);
@@ -542,3 +545,14 @@ CREATE TRIGGER user_moves_orders AFTER UPDATE OF role, extra_roles, branch_id ON
 
 -- 20270219000000_bio_machines
 CREATE TRIGGER trg_bio_person_audit AFTER UPDATE OR DELETE ON "BioPerson" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+
+-- 20270221000000_attendance_requests
+ALTER TABLE "AttendanceRequest" ADD CONSTRAINT "AttendanceRequest_person_check" CHECK (("user_id" IS NULL) <> ("number" IS NULL) AND "to_day" >= "day");
+CREATE TRIGGER trg_attendance_request_audit AFTER UPDATE OR DELETE ON "AttendanceRequest" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+
+-- 20270223000000_payroll
+CREATE TRIGGER trg_salary_rate_audit AFTER UPDATE OR DELETE ON "SalaryRate" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_salary_advance_audit AFTER UPDATE OR DELETE ON "SalaryAdvance" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_loan_entry_audit AFTER UPDATE OR DELETE ON "LoanEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_pay_adjustment_audit AFTER UPDATE OR DELETE ON "PayAdjustment" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_payslip_audit AFTER UPDATE OR DELETE ON "Payslip" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();

@@ -1,6 +1,7 @@
 import { REDO_LABEL } from "../utils/order-redo";
 import { redoUnbilled } from "../utils/redo";
 import { writeBook } from "../utils/title-book";
+import { listedPeople } from "./attendance-people";
 import { shortNames } from "../utils/client-short-names";
 import { payeeName } from "../utils/payment-payees";
 import { expenseLabel } from "../utils/expense-labels";
@@ -400,7 +401,7 @@ export async function buildFyWorkbook(fy: Fy) {
     }),
     prisma.overtimeEntry.findMany({
       where: { work_date: { gte: firstDay(fy), lte: lastDay(fy) } },
-      select: { work_date: true, start_time: true, end_time: true, minutes: true, status: true, remarks: true, user: { select: { name: true } } },
+      select: { work_date: true, start_time: true, end_time: true, minutes: true, status: true, remarks: true, number: true, user: { select: { name: true } } },
       orderBy: { work_date: "asc" },
     }),
     prisma.daySheetEntry.findMany({
@@ -410,6 +411,7 @@ export async function buildFyWorkbook(fy: Fy) {
     }),
   ]);
 
+  const listed = await listedPeople(overtime);
   const short = await shortNames();
   const wb = xlsx.utils.book_new();
   const counts = {
@@ -591,7 +593,7 @@ export async function buildFyWorkbook(fy: Fy) {
     wb,
     "Overtime",
     overtime.map((o) => ({
-      Person: o.user.name,
+      Person: o.user?.name ?? listed.get(o.number!)?.name ?? o.number!,
       Date: day(o.work_date),
       Start: o.start_time,
       End: o.end_time,

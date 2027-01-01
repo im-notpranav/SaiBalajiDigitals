@@ -189,6 +189,15 @@ model User {
   branch_id Int?
   branch    Branch? @relation(fields: [branch_id], references: [id], onDelete: Restrict)
   orderPayments        OrderPayment[]        @relation("OrderPaymentRecorder")
+  /// Payroll (owner, 2026-12-30).
+  payProfile           PayProfile?
+  salaryRates          SalaryRate[]
+  salaryAdvances       SalaryAdvance[]
+  loanEntries          LoanEntry[]
+  payAdjustments       PayAdjustment[]
+  payMessages          PayMessage[]          @relation("PayMessageEmployee")
+  payMessagesSent      PayMessage[]          @relation("PayMessageSender")
+  payslips             Payslip[]
   billsAsked           BillRequest[]         @relation("BillRequestAsker")
   billsToSend          BillRequest[]         @relation("BillRequestCsm")
   banksAdded           BankAccount[]         @relation("BankCreator")
@@ -334,6 +343,9 @@ model User {
   csmLeavesDecided         CsmLeave[]            @relation("CsmLeaveDecider")
   csmDayRequests           CsmDayRequest[]       @relation("CsmDayPerson")
   csmDayRequestsDecided    CsmDayRequest[]       @relation("CsmDayDecider")
+  attendanceRequests        AttendanceRequest[]   @relation("AttendanceRequestPerson")
+  attendanceRequestsAsked   AttendanceRequest[]   @relation("AttendanceRequestAsker")
+  attendanceRequestsDecided AttendanceRequest[]   @relation("AttendanceRequestDecider")
 
   @@index([client_id])
   @@index([branch_id])
@@ -1856,8 +1868,14 @@ model ChatVoice {
 /// `minutes` is what counts: at most 8 hours, and 1 hour when the logout was missed.
 model OvertimeEntry {
   id            Int            @id @default(autoincrement())
-  user_id       Int
-  user          User           @relation("OvertimePerson", fields: [user_id], references: [id], onDelete: Restrict)
+  /// Whose it is: a CRM account, or the number on the machine of someone without one.
+  user_id       Int?
+  user          User?          @relation("OvertimePerson", fields: [user_id], references: [id], onDelete: Restrict)
+  number        String?
+  /// Only for someone without an account: the office of the machine they use.
+  branch_id     Int?
+  /// Worked out from the punches after the day was over (owner, 2027-01-01). One per person and day.
+  from_punches  Boolean        @default(false)
   /// The day the overtime started (India time).
   work_date     DateTime       @db.Date
   /// "HH:MM", 24-hour, India time.
@@ -1892,6 +1910,7 @@ model OvertimeEntry {
   updated_at    DateTime       @updatedAt
 
   @@index([user_id, work_date])
+  @@index([number, work_date])
   @@index([work_date])
   @@index([status])
 }
@@ -1996,6 +2015,9 @@ model BankAccount {
   balance_set_by Int?
   balanceSetter  User?             @relation("BankBalanceSetter", fields: [balance_set_by], references: [id], onDelete: SetNull)
   entries        BankEntry[]
+  advances       SalaryAdvance[]
+  payslips       Payslip[]
+  loanEntries    LoanEntry[]
 
   @@index([status])
 }
@@ -3603,6 +3625,54 @@ model CsmDayRequest {
   @@index([status])
 }
 
+enum AttendanceRequestKind {
+  /// The right time in and out, for a forgotten punch or login.
+  TIMES
+  /// A half day or an absent day that should count as a full one.
+  FULL_DAY
+  /// Leave of office staff. Field staff and CSMs have their own (LeaveRecord, CsmLeave).
+  LEAVE
+}
+
+enum AttendanceRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A correction of a day, or leave, that only the Admin approves (owner, 2027-01-01). The punches
+/// and logins themselves are never changed: services/staff-days.ts reads the approved rows beside them.
+model AttendanceRequest {
+  id            Int                     @id @default(autoincrement())
+  /// Whose day it is: a CRM account, or the number on the machine of someone without one.
+  user_id       Int?
+  user          User?                   @relation("AttendanceRequestPerson", fields: [user_id], references: [id], onDelete: Cascade)
+  number        String?
+  kind          AttendanceRequestKind
+  day           DateTime                @db.Date
+  /// The last day of leave, else the same as `day`.
+  to_day        DateTime                @db.Date
+  /// For TIMES: the whole day as it should be, both times.
+  in_at         DateTime?
+  out_at        DateTime?
+  reason        String
+  status        AttendanceRequestStatus @default(PENDING)
+  /// The person themself, or Cost Control or the Admin for them.
+  asked_by      Int?
+  asker         User?                   @relation("AttendanceRequestAsker", fields: [asked_by], references: [id], onDelete: SetNull)
+  decided_by    Int?
+  decider       User?                   @relation("AttendanceRequestDecider", fields: [decided_by], references: [id], onDelete: SetNull)
+  decided_at    DateTime?
+  decision_note String?
+  created_at    DateTime                @default(now())
+  updated_at    DateTime                @updatedAt
+
+  @@index([user_id, day])
+  @@index([number, day])
+  @@index([status])
+}
+
 /// A statement of unpaid bills sent to a client (owner, 2026-12-30): one row per client and period,
 /// written before anything is sent, so it goes once however often the timer runs.
 model ClientStatement {
@@ -3793,4 +3863,173 @@ model BioPunch {
 
   @@unique([machine_id, number, at])
   @@index([day])
+}
+
+// ----------------------------------------------------------------------------------------
+// Payroll (owner, 2026-12-30; docs/planning/PAYROLL_PLAN.md)
+// ----------------------------------------------------------------------------------------
+
+/// What payroll needs to know of a person. No row means the defaults: on payroll, except a Super Admin.
+model PayProfile {
+  user_id      Int      @id
+  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  on_payroll   Boolean  @default(true)
+  /// Empty: the day the account was made.
+  joined_on    DateTime? @db.Date
+  /// Their last working day.
+  left_on      DateTime? @db.Date
+  /// Rupees an hour of overtime for this person alone; empty takes their role's rate.
+  ot_rate      Decimal? @db.Decimal(8, 2)
+  updated_at   DateTime @updatedAt
+}
+
+/// A monthly salary and the month it starts from, so an old payslip keeps the old salary.
+model SalaryRate {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  /// The first of a month.
+  from_month DateTime @db.Date
+  amount     Decimal  @db.Decimal(10, 2)
+  set_by     Int?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([user_id, from_month])
+}
+
+enum SalaryAdvanceStatus {
+  PENDING
+  /// The Admin said yes; Cost Control pays it.
+  APPROVED
+  REJECTED
+  CANCELLED
+  PAID
+}
+
+/// Salary taken early. Cut in full from the next salary approved after it is paid.
+model SalaryAdvance {
+  id            Int                 @id @default(autoincrement())
+  user_id       Int
+  user          User                @relation(fields: [user_id], references: [id], onDelete: Restrict)
+  amount        Decimal             @db.Decimal(10, 2)
+  reason        String
+  status        SalaryAdvanceStatus @default(PENDING)
+  decided_by    Int?
+  decided_at    DateTime?
+  decision_note String?
+  bank_id       Int?
+  bank          BankAccount?        @relation(fields: [bank_id], references: [id], onDelete: Restrict)
+  paid_at       DateTime?
+  paid_by       Int?
+  reference     String?
+  /// The payslip it was cut on. Empty: still to be cut.
+  payslip_id    Int?
+  payslip       Payslip?            @relation(fields: [payslip_id], references: [id], onDelete: SetNull)
+  created_at    DateTime            @default(now())
+  updated_at    DateTime            @updatedAt
+
+  @@index([user_id, status])
+  @@index([status])
+}
+
+enum LoanEntryKind {
+  /// Money the person owes, typed in by Cost Control.
+  GIVEN
+  /// The monthly cut from salary.
+  CUT
+  /// Money the person gave back outside the salary.
+  REPAID
+  /// An advance bigger than the salary left: the rest became a loan.
+  ADVANCE_LEFT
+}
+
+/// What a person owes the company is the sum of these: above zero adds, below zero takes off.
+model LoanEntry {
+  id         Int           @id @default(autoincrement())
+  user_id    Int
+  user       User          @relation(fields: [user_id], references: [id], onDelete: Restrict)
+  kind       LoanEntryKind
+  amount     Decimal       @db.Decimal(10, 2)
+  day        DateTime      @db.Date
+  note       String?
+  /// Set when the money left or entered a company bank with this entry.
+  bank_id    Int?
+  bank       BankAccount?  @relation(fields: [bank_id], references: [id], onDelete: Restrict)
+  payslip_id Int?
+  payslip    Payslip?      @relation(fields: [payslip_id], references: [id], onDelete: Cascade)
+  created_by Int?
+  created_at DateTime      @default(now())
+
+  @@index([user_id, day])
+}
+
+/// A change the Admin made to one month's pay, with the reason.
+model PayAdjustment {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  month      DateTime @db.Date
+  /// Above zero adds to the pay, below zero takes off.
+  amount     Decimal  @db.Decimal(10, 2)
+  reason     String
+  created_by Int?
+  created_at DateTime @default(now())
+
+  @@index([month, user_id])
+}
+
+/// The talk about one month's pay between an employee and the Admin.
+model PayMessage {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation("PayMessageEmployee", fields: [user_id], references: [id], onDelete: Cascade)
+  month      DateTime @db.Date
+  sender_id  Int
+  sender     User     @relation("PayMessageSender", fields: [sender_id], references: [id], onDelete: Cascade)
+  body       String
+  created_at DateTime @default(now())
+
+  @@index([month, user_id])
+}
+
+enum PayrollStatus {
+  /// Sent to the Admin; every employee sees their draft payslip. The figures still follow the records.
+  REVIEW
+  /// Payslips are made and nothing in the month changes any more.
+  APPROVED
+}
+
+/// A month's payroll. No row: Cost Control is still preparing it.
+model PayrollMonth {
+  month       DateTime      @id @db.Date
+  status      PayrollStatus
+  sent_by     Int?
+  sent_at     DateTime?
+  approved_by Int?
+  approved_at DateTime?
+  payslips    Payslip[]
+}
+
+/// Made when the Admin approves the month. It keeps its own copy of every figure.
+model Payslip {
+  id             Int             @id @default(autoincrement())
+  month          DateTime        @db.Date
+  payroll        PayrollMonth    @relation(fields: [month], references: [month], onDelete: Cascade)
+  user_id        Int
+  user           User            @relation(fields: [user_id], references: [id], onDelete: Restrict)
+  /// Every figure on the slip, as services/payroll.ts works it out (type PayLine).
+  line           Json
+  net            Decimal         @db.Decimal(10, 2)
+  bank_id        Int?
+  bank           BankAccount?    @relation(fields: [bank_id], references: [id], onDelete: Restrict)
+  paid_at        DateTime?
+  paid_by        Int?
+  reference      String?
+  advances       SalaryAdvance[]
+  loanEntries    LoanEntry[]
+  created_at     DateTime        @default(now())
+
+  @@unique([month, user_id])
+  @@index([user_id])
 }

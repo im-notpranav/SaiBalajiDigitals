@@ -65,7 +65,7 @@ describe.each(["PASTER", "HELPER", "DRIVER"] as const)("a %s", (role) => {
 
     const own = await mine(p);
     expect(own.full_day_at).toBeNull();
-    expect([4, 5, 6].map((d) => own.days[d - 1].status)).toEqual(["HALF_DAY", "PRESENT", "PRESENT"]);
+    expect([4, 5, 6].map((d) => own.days[d + 10].status)).toEqual(["HALF_DAY", "PRESENT", "PRESENT"]);
     // The real minutes stay on the entry beside what counts.
     expect(own.entries.map((e: any) => [e.minutes, e.counted, e.half_day])).toEqual([[240, 240, true], [690, 600, false], [480, 480, false]]);
     const office = (await as(ccm).get("/api/attendance?month=2027-01")).body.entries.filter((e: any) => e.user_id === p.id);
@@ -85,16 +85,15 @@ describe.each(["PASTER", "HELPER", "DRIVER"] as const)("a %s", (role) => {
 });
 
 it("a corrected logout under 8 hours stays a half day", async () => {
-  const p = await makeUser("PASTER");
+  const [p, boss] = [await makeUser("PASTER"), await makeUser("ADMIN")];
   at(7, "09:00");
   await stamp(p, "in");
   at(8, "06:00");
   const fix = async (hhmm: string) => {
-    const { id } = await prisma.attendance.findFirstOrThrow({ where: { user_id: p.id } });
-    expect((await as(ccm).post(`/api/attendance/${id}/review`).send({ out_at: iso(7, hhmm).toISOString(), note: "Seen on site" })).status).toBe(200);
-    return (await mine(p)).days[6].status;
+    expect((await as(boss).post("/api/attendance-requests").send({ kind: "TIMES", day: "2027-01-07", out_time: hhmm, reason: "Seen on site", user_id: p.id })).status).toBe(201);
+    return (await mine(p)).days[17].status;
   };
-  expect((await mine(p)).days[6].status).toBe("HALF_DAY");
+  expect((await mine(p)).days[17].status).toBe("HALF_DAY");
   expect(await fix("15:00")).toBe("HALF_DAY");
   expect(await fix("17:00")).toBe("PRESENT");
 });

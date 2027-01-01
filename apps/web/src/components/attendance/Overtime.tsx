@@ -4,7 +4,6 @@ import { format } from "date-fns";
 import { Check, Loader2, Moon, X } from "lucide-react";
 import { toast } from "sonner";
 import {
-  FIELD_ROLE_LABELS,
   OT_STATUS_LABELS,
   addDays,
   apiErrorMessage,
@@ -30,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { rowOpen } from "@/hooks/useRowLink";
 import { useAuth } from "@/lib/auth-store";
+import { roleLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Side, dayName } from "./Attendance";
 
@@ -42,6 +42,8 @@ const statusStyles: Record<OvertimeStatus, string> = {
 };
 const pill = "inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium";
 
+const jobOf = (e: OvertimeEntry) => (e.user.role ? roleLabel(e.user.role) : (e.user.job ?? "Not in the CRM"));
+
 /** What the approver should notice about an entry before deciding it. */
 function Flags({ entry: e }: { entry: OvertimeEntry }) {
   const flags = [
@@ -49,7 +51,8 @@ function Flags({ entry: e }: { entry: OvertimeEntry }) {
     e.login && !e.login.tracked && "Not tracked",
     e.login?.day_off && "Day off",
     e.edited_at && !e.login?.out_corrected && "Hours changed",
-    !e.login && "Typed in",
+    e.from_punches && "Office machine",
+    !e.login && !e.from_punches && "Typed in",
   ].filter(Boolean) as string[];
   return (
     <span className="flex flex-wrap gap-1">
@@ -63,8 +66,8 @@ function Flags({ entry: e }: { entry: OvertimeEntry }) {
 }
 
 /**
- * Overtime made by field staff's own overtime login and logout (owner, 2026-12-27). The Production
- * Manager approves it, with the Admin as backup; Cost Control sees approved entries only. A row
+ * Overtime made by field staff's own overtime login and logout (owner, 2026-12-27), or by anyone's
+ * punches on the office machine (2027-01-01). The Production Manager approves it, with the Admin as backup; Cost Control sees approved entries only. A row
  * opens the photos, places and work details.
  */
 export function OvertimeRegister() {
@@ -80,7 +83,7 @@ export function OvertimeRegister() {
   const qc = useQueryClient();
 
   /** Typed-in entries from before stay the Admin's to decide. */
-  const mayDecide = (e: OvertimeEntry) => e.status === "PENDING" && (role === "ADMIN" || (role === "OPERATION_MANAGER" && !!e.login));
+  const mayDecide = (e: OvertimeEntry) => e.status === "PENDING" && (role === "ADMIN" || (role === "OPERATION_MANAGER" && (!!e.login || e.from_punches)));
 
   const filters = { from, to, status: status === ALL ? undefined : status, user_id: person ? String(person) : undefined };
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["overtime", "list", filters], queryFn: () => fetchOvertime(filters), refetchInterval: 60_000 });
@@ -89,7 +92,7 @@ export function OvertimeRegister() {
     {
       Date: { date: (e) => e.work_date },
       Person: (e) => e.user.name,
-      Role: (e) => FIELD_ROLE_LABELS[e.user.role],
+      Role: jobOf,
       Status: (e) => (e.sent_back ? SENT_BACK.label : OT_STATUS_LABELS[e.status]),
     },
     { more: (e) => `${e.user.emp_code} ${e.remarks ?? ""}`, placeholder: "Search person, code or work" },
@@ -177,7 +180,7 @@ export function OvertimeRegister() {
               )}
               <TableHead>Date{t.filter("Date")}</TableHead>
               <TableHead>Person{t.filter("Person")}{t.filter("Role")}</TableHead>
-              <TableHead>Login and logout</TableHead>
+              <TableHead>In and out</TableHead>
               <TableHead>Counts</TableHead>
               <TableHead>Work done</TableHead>
               <TableHead>Status{t.filter("Status")}</TableHead>
@@ -208,7 +211,7 @@ export function OvertimeRegister() {
                   <TableCell className="whitespace-nowrap">{dayName(e.work_date)}</TableCell>
                   <TableCell>
                     <div className="font-medium">{e.user.name}</div>
-                    <div className="text-xs text-muted-foreground">{FIELD_ROLE_LABELS[e.user.role]} · {e.user.emp_code}</div>
+                    <div className="text-xs text-muted-foreground">{jobOf(e)} · {e.user.emp_code}</div>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-sm tabular-nums">
                     {e.login ? `${format(new Date(e.login.in_at), "h:mm a")} – ${e.login.out_at ? format(new Date(e.login.out_at), "h:mm a") : "no logout"}` : `${e.start_time} – ${e.end_time}`}
@@ -306,14 +309,14 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
         <div className="grid gap-3 sm:grid-cols-2">
           {(["in", "out"] as const).map((kind) => (
             <div key={kind} className="grid content-start gap-2">
-              <Side entry={{ ...e.login!, user: e.user }} kind={kind} />
+              <Side entry={{ ...e.login!, user: { name: e.user.name } }} kind={kind} />
               <p className="rounded-lg bg-muted/40 p-3 text-sm">{(kind === "in" ? e.login!.in_details : e.login!.out_details) ?? "No work details"}</p>
             </div>
           ))}
         </div>
       ) : (
         <p className="rounded-lg bg-muted/40 p-3 text-sm">
-          Typed in by a manager: {e.start_time} to {e.end_time}. {e.remarks}
+          {e.from_punches ? "From the office machine" : "Typed in by a manager"}: {e.start_time} to {e.end_time}. {e.remarks}
         </p>
       )}
       {e.missed_logout && !e.login?.out_corrected && <p className="text-sm text-brand-orange">No logout within 12 hours, so 1 hour is counted.</p>}
@@ -372,7 +375,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
                 <Button variant="outline" disabled={busy} onClick={() => setAnswering("reject")}>
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>
-                <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />
+                {e.user.id && <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />}
                 <Button disabled={busy} onClick={() => decide.mutate(undefined)}>
                   {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Check className="mr-1.5 h-4 w-4" aria-hidden />} Approve
                 </Button>

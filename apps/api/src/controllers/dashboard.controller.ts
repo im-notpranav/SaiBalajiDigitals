@@ -715,9 +715,21 @@ function istMonthStart(now = new Date()) {
  * 2026-12-11): every approval waiting on the Admin, then the money. Not cached, so a decision
  * taken elsewhere shows at once.
  */
-export const getAdminWaiting = async (_req: Request, res: Response) => {
+export const getAdminWaiting = async (req: Request, res: Response) => {
   try {
-    return res.json(await adminWaitingData());
+    const data = await adminWaitingData();
+    // Pay is the Admin's to answer; the Operations Head does not see pay (owner, 2026-12-30).
+    if (!req.user!.view_only) {
+      const [advances, payroll] = await Promise.all([
+        prisma.salaryAdvance.count({ where: { status: "PENDING" } }),
+        prisma.payrollMonth.count({ where: { status: "REVIEW" } }),
+      ]);
+      data.waiting.push(
+        { key: "salary_advances", label: "Salary advances", count: advances, to: "/payroll?tab=advances" },
+        { key: "payroll", label: "Payroll to approve", count: payroll, to: "/payroll" },
+      );
+    }
+    return res.json(data);
   } catch (err) {
     console.error("getAdminWaiting", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -727,7 +739,7 @@ export const getAdminWaiting = async (_req: Request, res: Response) => {
 /** Every approval waiting on the Admin, then this month's money. Shared with the Operations Head. */
 async function adminWaitingData() {
   const monthStart = istMonthStart();
-  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups, lowRates, creditNotes, csmDays, csmLeaves] =
+  const [changes, adjustments, lossRemarks, rateCardClients, blocks, lumpSums, payments, closeShort, billed, collected, overdue, names, locations, clientAsks, chatGroups, lowRates, creditNotes, csmDays, csmLeaves, attendanceAsks] =
     await Promise.all([
     prisma.changeRequest.count({ where: { status: "PENDING" } }),
     prisma.orderAdjustment.count({ where: { status: "Requested" } }),
@@ -758,6 +770,7 @@ async function adminWaitingData() {
     prisma.creditNote.count({ where: { status: "REQUESTED" } }),
     prisma.csmDayRequest.count({ where: { status: "PENDING" } }),
     prisma.csmLeave.count({ where: CSM_LEAVE_WAITING }),
+    prisma.attendanceRequest.count({ where: { status: "PENDING" } }),
   ]);
   const rateCards = rateCardClients.length;
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -770,7 +783,7 @@ async function adminWaitingData() {
       { key: "client_access", label: "Client access asks", count: clientAsks, to: "/admin/approvals?tab=client_access" },
       { key: "lump_sums", label: "Lump-sum orders", count: lumpSums, to: "/admin/lump-sum" },
       { key: "credit_notes", label: "Credit notes", count: creditNotes, to: "/admin/approvals?tab=credit_notes" },
-      { key: "csm_requests", label: "CSM leave, visits and no-uniform days", count: csmDays + csmLeaves, to: "/admin/approvals?tab=other" },
+      { key: "csm_requests", label: "Attendance, leave, visits and no-uniform days", count: csmDays + csmLeaves + attendanceAsks, to: "/admin/approvals?tab=other" },
       { key: "payments", label: "Payment requests", count: payments, to: "/admin/payments" },
       { key: "close_short", label: "Close-short requests", count: closeShort, to: "/admin/orders" },
       { key: "names", label: "New names", count: names, to: "/admin/master-library?tab=requests" },

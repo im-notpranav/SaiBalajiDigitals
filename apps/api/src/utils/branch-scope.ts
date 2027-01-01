@@ -126,11 +126,19 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
 
   LeaveRecord: byUser,
   CustomJobRequest: byUser,
-  OvertimeEntry: byUser,
+  // Someone without an account is in the office of the machine they use, or in the default one.
+  OvertimeEntry: (b) => ({ OR: [{ user: works(b) }, { user_id: null, branch_id: b }, ...(b === home ? [{ user_id: null, branch_id: null }] : [])] }),
   Attendance: attendance,
   AttendancePhoto: via("attendance", attendance),
   TrackSession: via("attendance", attendance),
   TrackPoint: via("session", via("attendance", attendance)),
+  PayProfile: byUser,
+  SalaryRate: byUser,
+  SalaryAdvance: byUser,
+  LoanEntry: byUser,
+  PayAdjustment: byUser,
+  PayMessage: byUser,
+  Payslip: byUser,
   DaySheetEntry: byUser,
   DaySheetRemark: byUser,
   MonthlyJob: byUser,
@@ -140,6 +148,8 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   CsmPastMonth: (b) => ({ OR: [{ user: works(b) }, ...(b === home ? [{ user_id: null }] : [])] }),
   CsmLeave: byUser,
   CsmDayRequest: byUser,
+  // Someone without an account is in no branch, so whoever asked for them tells it.
+  AttendanceRequest: (b) => ({ OR: [{ user: works(b) }, { user_id: null, asker: works(b) }] }),
 
   BioMachine: own,
   BioPunch: via("machine", own),
@@ -171,6 +181,9 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
  * Needed when head office or a timer acts on a branch's record, where nothing is narrowed.
  */
 export const peopleOf = (branch: number | null | undefined): Prisma.UserWhereInput => (branch == null ? {} : { AND: [person(branch)] });
+
+/** Who works in a branch, without head office: narrower than what a query on people gives by itself. */
+export const workersOf = (branch: number): Prisma.UserWhereInput => works(branch);
 
 /** The condition a branch puts on a model, or null for one every branch shares. */
 export const branchWhere = (model: string, b: number): Where | null => RULES[model as Prisma.ModelName]?.(b) ?? null;

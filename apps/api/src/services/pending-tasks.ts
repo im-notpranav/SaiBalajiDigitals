@@ -1,4 +1,7 @@
 import { csmFilter } from "../utils/csm-cover";
+import { ATTENDANCE_REQUEST_NAME, attendanceRequestWords } from "../utils/attendance-requests";
+import { daysToFix } from "./attendance-fixes";
+import { listedPeople } from "./attendance-people";
 import { CSM_DAY_NAME, CSM_LEAVE_WAITING, CSM_STAFF } from "../utils/csm-requests";
 import { backedBy, ownedBy } from "../utils/client-owner";
 import { Prisma, type PaymentRequestStatus } from "@prisma/client";
@@ -17,7 +20,8 @@ import { operatorTodo } from "../utils/operator-lines";
 import { prisma } from "../utils/prisma";
 import { STORE_LINE, WORKABLE } from "../utils/redo";
 import { FIELD_ROLES, ROLE_LABEL } from "../utils/roles";
-import { parseDay, todayIST } from "../utils/work-allocation";
+import { dayKey, parseDay, todayIST } from "../utils/work-allocation";
+import { blankDays, monthKey, monthName } from "./payroll-month";
 
 /**
  * What is waiting on a person in the role they act in (owner, 2026-12-29). Nothing is stored: each
@@ -78,6 +82,27 @@ const time = (d: Task["since"]) => (d ? new Date(d).getTime() : Infinity);
 const oldestFirst = (rows: Task[]) => [...rows].sort((a, b) => time(a.since) - time(b.since));
 
 /* ------------------------------------------------------------------ pieces several roles use */
+
+const dmy = (d: Date) => dayKey(d).split("-").reverse().join("/");
+/** Payroll (owner, 2026-12-30). No amounts: this list shows no money. */
+const advances = (label: string, status: "PENDING" | "APPROVED"): Kind => ({
+  key: "salary_advances", label, to: "/payroll?tab=advances",
+  count: () => prisma.salaryAdvance.count({ where: { status } }),
+  list: async () =>
+    (await prisma.salaryAdvance.findMany({ where: { status }, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, created_at: true, decided_at: true, user: { select: { name: true } } } })).map((a) => ({
+      id: `advance${a.id}`, title: a.user.name, detail: a.reason, since: a.decided_at ?? a.created_at, link: `salary-advances/${a.id}`,
+    })),
+});
+const payrollKinds = (): Kind[] => [
+  fromRows("payroll", "Payroll to approve", "/payroll", async () =>
+    (await prisma.payrollMonth.findMany({ where: { status: "REVIEW" } })).map((m) => ({ id: monthKey(m.month), title: monthName(monthKey(m.month)), since: m.sent_at, link: `payroll/${monthKey(m.month)}` })),
+  ),
+  // The employee wrote last, so the answer is still to come.
+  fromRows("pay_questions", "Questions about pay", "/payroll", async () => {
+    const last = await prisma.payMessage.findMany({ distinct: ["user_id", "month"], orderBy: [{ user_id: "asc" }, { month: "asc" }, { id: "desc" }], include: { user: { select: { name: true } } } });
+    return last.filter((m) => m.sender_id === m.user_id).map((m) => ({ id: `pay${m.id}`, title: m.user.name, detail: words(monthName(monthKey(m.month)), m.body), since: m.created_at, link: `payroll/${monthKey(m.month)}/${m.user_id}` }));
+  }),
+];
 
 const payments = (key: string, label: string, to: string, where: Prisma.PaymentRequestWhereInput): Kind => ({
   key, label, to,
@@ -278,22 +303,19 @@ const manager = (): Kind[] => {
     {
       key: "overtime", label: "Overtime to decide", to: "/admin/overtime",
       count: () => prisma.overtimeEntry.count({ where: { status: "PENDING" } }),
-      list: async () =>
-        (await prisma.overtimeEntry.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, start_time: true, end_time: true, remarks: true, created_at: true, user: person } })).map((o) => ({
-          id: `ot${o.id}`, title: o.user.name, detail: words(`${o.start_time} to ${o.end_time}`, o.remarks), since: o.created_at, link: `overtime/${o.id}`,
-        })),
+      list: async () => {
+        const rows = await prisma.overtimeEntry.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, start_time: true, end_time: true, remarks: true, created_at: true, number: true, user: person } });
+        const listed = await listedPeople(rows);
+        return rows.map((o) => ({
+          id: `ot${o.id}`, title: o.user?.name ?? listed.get(o.number!)?.name ?? o.number!, detail: words(`${o.start_time} to ${o.end_time}`, o.remarks), since: o.created_at, link: `overtime/${o.id}`,
+        }));
+      },
     },
     {
       key: "custom_jobs", label: "Custom jobs to decide", to: "/admin/jobs",
       count: () => prisma.customJobRequest.count({ where: { status: "PENDING" } }),
       list: async () =>
         (await prisma.customJobRequest.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, name: true, created_at: true, user: person } })).map((j) => ({ id: `job${j.id}`, title: j.name, detail: j.user.name, since: j.created_at, link: `custom-jobs/${j.id}` })),
-    },
-    {
-      key: "missed_logouts", label: "Missed logouts to fix", to: "/admin/attendance",
-      count: () => prisma.attendance.count({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } } }),
-      list: async () =>
-        (await prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: { NOT: CSM_STAFF } }, orderBy: { in_at: "asc" }, take, select: { id: true, in_at: true, user: person } })).map((a) => ({ id: `att${a.id}`, title: a.user.name, detail: "No logout", since: a.in_at, link: "attendance" })),
     },
     payments("general_expenses", "General expenses to approve", "/admin/general-expenses", { status: "ADMIN_REVIEW", order: { is_general: true } }),
   ];
@@ -347,6 +369,21 @@ const costControl = (): Kind[] => [
   paymentsAt("to_approve", "Payments to approve", "/cost-control/requests/to-approve", "CCM_REVIEW"),
   paymentsAt("to_pay", "Payments to pay", "/cost-control/requests/to-pay", "PAYMENT_PENDING"),
   paymentsAt("to_close", "Payments to close", "/cost-control/requests/to-close", "PAID"),
+  // Only the Admin approves the right time; Cost Control asks for whoever does not (owner, 2027-01-01).
+  {
+    key: "missed_logouts", label: "Days without a time out", to: "/cost-control/attendance?tab=fix",
+    count: async () => (await daysToFix(true)).length,
+    list: async () =>
+      (await daysToFix(true)).slice(0, take).map((p) => ({ id: `fix${p.key}-${p.day.day}`, title: p.name, detail: p.day.source === "MACHINE" ? "No punch out" : "No logout", since: new Date(p.day.in_at!), link: "attendance/fix" })),
+  },
+  // Payroll cannot be sent while a working day of anyone says nothing.
+  {
+    key: "attendance_gaps", label: "People with nothing recorded on some days", to: "/cost-control/attendance?tab=fix",
+    count: async () => (await blankDays()).length,
+    list: async () =>
+      (await blankDays()).slice(0, take).map((p) => ({ id: `gap${p.user_id}`, title: p.name, detail: `${p.days.length} ${p.days.length === 1 ? "day" : "days"}`, since: parseDay(p.days[0]!), link: "attendance/fix" })),
+  },
+  advances("Salary advances to pay", "APPROVED"),
 ];
 
 const field = (user: AuthUser): Kind[] => {
@@ -455,6 +492,13 @@ function admin(user: AuthUser): Kind[] {
       (await prisma.csmDayRequest.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, select: { id: true, kind: true, reason: true, created_at: true, user: person } })).map((r) => ({ id: `day${r.id}`, title: r.user.name, detail: words(CSM_DAY_NAME[r.kind], r.reason), since: r.created_at, link: `approvals/other/day-${r.id}` }))),
     simple("csm_leave", "CSM leave", "/admin/approvals?tab=other", () => prisma.csmLeave.count({ where: CSM_LEAVE_WAITING }), async () =>
       (await prisma.csmLeave.findMany({ where: CSM_LEAVE_WAITING, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, urgent: true, created_at: true, user: person } })).map((r) => ({ id: `csmleave${r.id}`, title: r.user.name, detail: words(r.urgent ? "Urgent" : null, r.reason), since: r.created_at, link: `approvals/other/leave-${r.id}` }))),
+    simple("attendance_requests", "Attendance corrections and leave", "/admin/approvals?tab=other", () => prisma.attendanceRequest.count({ where: { status: "PENDING" } }), async () => {
+      const asks = await prisma.attendanceRequest.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take, include: { user: person } });
+      const listed = await listedPeople(asks);
+      return asks.map((r) => ({ id: `attreq${r.id}`, title: r.user?.name ?? listed.get(r.number!)?.name ?? r.number!, detail: words(ATTENDANCE_REQUEST_NAME[r.kind], attendanceRequestWords(r), r.reason), since: r.created_at, link: `approvals/other/att-${r.id}` }));
+    }),
+    advances("Salary advances", "PENDING"),
+    ...payrollKinds(),
     simple("names", "New names", "/admin/approvals?tab=names", () => prisma.masterNameRequest.count({ where: name }), async () =>
       (await prisma.masterNameRequest.findMany({ where: name, orderBy: { created_at: "asc" }, take, select: { id: true, name: true, note: true, created_at: true, requester: person } })).map((r) => ({ id: `name${r.id}`, title: r.name, detail: words(r.requester?.name, r.note), since: r.created_at, link: `library/requests/${r.id}` }))),
     simple("locations", "Locations to confirm", "/admin/approvals?tab=locations", () => prisma.area.count({ where: area }), async () =>
@@ -486,7 +530,11 @@ const TODO: Record<string, string> = {
   my_lines: "Make each line, then mark it complete in My Queue.",
   to_assign: "Give each line a machine or an operator.",
   ready_stores: "The material is ready. Book a team to install it.",
-  missed_logouts: "They did not log out. Put in the right time.",
+  missed_logouts: "There is no time out. Ask the Admin to put in the right time.",
+  attendance_gaps: "Nothing says if they worked. Ask the Admin to count the days as work or leave.",
+  salary_advances: "Approved. Pay it, then mark it paid.",
+  payroll: "Check the salaries, then approve the month or send it back.",
+  pay_questions: "Open the payslip and answer the question.",
   bill_requests: "A CSM asked for the bill. Make it and send it.",
   credit_notes: "The credit note is approved. Issue it to the client.",
   payment_claims: "Check that the money came in.",
@@ -501,6 +549,7 @@ const TODO: Record<string, string> = {
   missing_production: "Open the list and fill in the rates.",
   "ADMIN:client_access": DECIDE,
   "ADMIN:credit_notes": DECIDE,
+  "ADMIN:salary_advances": DECIDE,
   "ADMIN:locations": "Check that the place is right, then confirm it.",
   "TELECALLER:leads": "Pick a CSM for each lead.",
 };

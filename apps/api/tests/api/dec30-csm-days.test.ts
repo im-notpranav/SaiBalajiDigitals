@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
+import { attendanceMonth } from "../../src/utils/attendance-month";
 import { addDays, parseDay, todayIST } from "../../src/utils/work-allocation";
 import { sendDaySheetReminders } from "../../src/services/day-sheet";
 import { closeMissedLogouts } from "../../src/services/attendance";
@@ -39,38 +40,46 @@ describe("login and logout on every working day, when it is switched on", () => 
     expect((await stamp(u, "in", OFFICE)).status).toBe(201);
     expect((await stamp(u, "in", OFFICE)).status).toBe(409);
     expect((await stamp(u, "out", OFFICE)).status).toBe(201);
-    const mine = (await as(u).get("/api/attendance/mine")).body;
-    expect(mine.days.find((d: any) => d.day === today)).toMatchObject({ status: "PRESENT", days: 1, away: false });
+    const own = async () => (await as(u).get("/api/attendance/mine")).body.days.find((d: any) => d.day === today);
+    // In and out at once is not a day's work.
+    expect(await own()).toMatchObject({ days: 0.5, cut: "SHORT", away: false });
+    await prisma.attendance.updateMany({ where: { user_id: u.id }, data: { in_at: new Date(`${today}T09:30:00+05:30`), out_at: new Date(`${today}T18:30:00+05:30`), minutes: 540 } });
+    expect(await own()).toMatchObject({ status: "PRESENT", days: 1, late: false });
 
     const far = await makeUser("CSM");
     await stamp(far, "in", FAR);
     const page = (await as(boss).get("/api/csm-requests/attendance")).body;
     expect(page.people.find((p: any) => p.user_id === far.id)).toMatchObject({ away: 1 });
     expect(page.no_office).not.toContain("Hyderabad");
-    // Not on the field staff's page or report.
+    // On the report of the Admin and Cost Control, and of nobody else; the page of logins is the field staff's.
     const field = (await as(boss).get("/api/attendance")).body;
     expect(field.entries.some((e: any) => [u.id, far.id].includes(e.user_id))).toBe(false);
-    expect(JSON.stringify((await as(boss).get("/api/attendance/report")).body)).not.toContain(far.name);
+    expect(JSON.stringify((await as(boss).get("/api/attendance/report")).body)).toContain(far.name);
+    expect(JSON.stringify((await as(await makeUser("OPERATION_MANAGER")).get("/api/attendance/report")).body)).not.toContain(far.name);
     expect((await as(sita).get("/api/csm-requests/attendance")).status).toBe(403);
   });
 
-  it("counts a missed logout as half a day until the Admin or Cost Control enters the time", async () => {
+  it("counts a missed logout as half a day until the Admin approves the right time", async () => {
     const u = await makeUser("CSM");
     const cost = await makeUser("COST_CONTROL_MANAGER");
     const { body } = await stamp(u, "in", OFFICE);
-    const early = new Date(Date.now() - 21 * 3_600_000);
-    await prisma.attendance.update({ where: { id: body.entry.id }, data: { in_at: early } });
+    const before = addDays(today, -2);
+    const early = new Date(`${before}T09:30:00+05:30`);
+    await prisma.attendance.update({ where: { id: body.entry.id }, data: { in_at: early, day: parseDay(before) } });
     await closeMissedLogouts();
-    const day = async () => (await as(boss).get("/api/csm-requests/attendance")).body.people.find((p: any) => p.user_id === u.id);
+    const day = async () => (await as(boss).get(`/api/csm-requests/attendance?month=${attendanceMonth(before)}`)).body.people.find((p: any) => p.user_id === u.id);
     expect(await day()).toMatchObject({ half_days: 1, days: 0.5 });
     const manager = await makeUser("OPERATION_MANAGER");
-    const fix = { out_at: new Date(early.getTime() + 9 * 3_600_000).toISOString(), note: "Forgot" };
-    expect((await as(manager).post(`/api/attendance/${body.entry.id}/review`).send(fix)).status).toBe(403);
+    const fix = { kind: "TIMES", day: before, out_time: "18:30", reason: "Forgot", user_id: u.id };
+    expect((await as(manager).post(`/api/attendance/${body.entry.id}/review`).send({ note: "Seen" })).status).toBe(403);
+    expect((await as(manager).post("/api/attendance-requests").send(fix)).status).toBe(403);
     expect((await as(manager).get("/api/csm-requests/attendance")).status).toBe(403);
     expect((await as(manager).get(`/api/attendance/${body.entry.id}/photo/in`)).status).toBe(404);
     expect((await as(cost).get("/api/csm-requests/attendance")).status).toBe(200);
     expect((await as(cost).get(`/api/attendance/${body.entry.id}/photo/in`)).status).toBe(200);
-    expect((await as(cost).post(`/api/attendance/${body.entry.id}/review`).send(fix)).status).toBe(200);
+    const asked = await as(cost).post("/api/attendance-requests").send(fix);
+    expect((await as(cost).post(`/api/attendance-requests/${asked.body.request.id}/approve`).send({})).status).toBe(403);
+    expect((await as(boss).post(`/api/attendance-requests/${asked.body.request.id}/approve`).send({})).status).toBe(200);
     expect(await day()).toMatchObject({ present: 1, days: 1 });
   });
 });

@@ -63,7 +63,7 @@ export function destinationFor(role: UserRole, link: string): string {
     const tab = { rate_card: "rate_cards", order_block: "order_blocks", client_access: "client_access", close_short: "close_short", lump_sum: "lump_sums", low_rate: "low_rates", credit_note: "credit_notes", credit_notes: "credit_notes", csm_day: "other", csm_leave: "other", other: "other" }[a ?? ""];
     // "day-12" and "leave-7" name one request among the other approvals.
     const one = a === "csm_day" ? `day-${b}` : a === "csm_leave" ? `leave-${b}` : a === "other" || tab === "credit_notes" ? b : null;
-    return tab ? `/admin/approvals?tab=${tab}${one && /^(day-|leave-)?\d+$/.test(one) ? `&focus=${one}` : ""}` : "/admin/approvals";
+    return tab ? `/admin/approvals?tab=${tab}${one && /^(day-|leave-|att-)?\d+$/.test(one) ? `&focus=${one}` : ""}` : "/admin/approvals";
   }
   // A CSM's request waiting for the admin: that request's compare page.
   if (
@@ -143,6 +143,8 @@ export function destinationFor(role: UserRole, link: string): string {
   if (kind === "overtime") {
     if (isManager) return `/admin/overtime${focus(a)}`;
     if (isField) return id(a) ? `/field/leave?focus=ot${a}` : "/field/leave";
+    // Office staff and CSMs work it out of their punches, and see it on their own calendar.
+    return role === "CSM" ? "/employee/attendance" : "/my-attendance";
   }
   // A custom job asked for, or refused (2026-12-27).
   if (kind === "custom-jobs") {
@@ -183,12 +185,16 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "CSM") return `/employee/drafts${focus(a)}`;
     if (role === "ADMIN") return `/admin/drafts${focus(a)}`;
   }
-  // A missed logout, or one Cost Control entered (2026-12-22).
-  if (kind === "attendance") {
-    if (isField) return "/field/attendance";
-    if (role === "COST_CONTROL_MANAGER") return "/cost-control/attendance";
-    if (isManager) return "/admin/attendance";
+  // The office's attendance page: To Fix, the machines, a day ("today/2027-01-04"), or a person's
+  // month ("u12/2027-01-04"). Anyone else gets their own calendar.
+  if (kind === "attendance" && (role === "COST_CONTROL_MANAGER" || isManager)) {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(b ?? "") ? b : null;
+    const at = a === "fix" || a === "machine" ? `?tab=${a}` : a === "today" && date ? `?tab=today&day=${date}` : date ? `?tab=month&who=${a}&day=${date}` : "";
+    return `${role === "COST_CONTROL_MANAGER" ? "/cost-control" : "/admin"}/attendance${at}`;
   }
+  // A person's own day to correct ("my-attendance/2027-01-04"), or their request ("my-attendance/12").
+  if ((kind === "attendance" || kind === "my-attendance") && role !== "CLIENT")
+    return `${isField ? "/field/attendance" : role === "CSM" ? "/employee/attendance" : "/my-attendance"}${id(a) ? `?focus=att-${a}` : /^\d{4}-\d{2}-\d{2}$/.test(a ?? "") ? `?day=${a}` : ""}`;
   // A fuel refill with low mileage, and its month (2026-12-28).
   if (kind === "fuel") {
     if (isManager) return `/admin/fuel${focus(a)}${id(a) && /^\d{4}-\d{2}$/.test(b ?? "") ? `&month=${b}` : ""}`;
@@ -218,12 +224,18 @@ export function destinationFor(role: UserRole, link: string): string {
   }
   // A new client or cash customer, opened at their orders (2026-12-31).
   if (kind === "client-orders" && isAdminView) return `/admin/client-orders${/^[co]\d+$/.test(a ?? "") ? `?who=${a}` : ""}`;
-  if (kind === "csm-attendance" && isAdminView) return "/admin/csm-attendance";
-  if (kind === "csm-attendance" && role === "COST_CONTROL_MANAGER") return "/cost-control/csm-attendance";
+  if (kind === "csm-attendance" && isAdminView) return "/admin/attendance?tab=month";
+  if (kind === "csm-attendance" && role === "COST_CONTROL_MANAGER") return "/cost-control/attendance?tab=month";
   // A CSM's ask to borrow a client for one order (2026-12-20).
   if (kind === "client-access") {
     if (role === "CSM") return `/employee/client-access${focus(a)}`;
     if (isAdminView) return `/admin/approvals?tab=client_access${focus(a, "&")}`;
+  }
+  // Payroll (owner, 2026-12-30): the month, one person in it, an advance, or their own pay.
+  if (kind === "my-pay" && role !== "CLIENT") return "/my-pay";
+  if (role === "ADMIN" || role === "COST_CONTROL_MANAGER" || role === "ACCOUNTS") {
+    if (kind === "payroll") return /^\d{4}-\d{2}$/.test(a ?? "") ? `/payroll?month=${a}${id(b) ? `&open=${b}` : ""}` : "/payroll";
+    if (kind === "salary-advances") return `/payroll?tab=advances${focus(a, "&")}`;
   }
   // A push alert with nowhere more particular to go opens the person's notifications.
   if (kind === "notifications") return notificationsPath(role);
@@ -308,7 +320,7 @@ export function notificationLinkLabel(
   if (kind === "leave") return "Open leave →";
   if (kind === "credit-notes") return "Open credit notes →";
   if (kind === "targets") return "Open targets →";
-  if (kind === "my-days" || kind === "csm-attendance") return "Open attendance →";
+  if (kind === "my-days" || kind === "csm-attendance" || kind === "attendance" || kind === "my-attendance") return "Open attendance →";
   if (kind === "csm-leave") return "Open leave →";
   if (kind === "chat") return "Open chat →";
   if (kind === "chat-groups") return "Review request →";

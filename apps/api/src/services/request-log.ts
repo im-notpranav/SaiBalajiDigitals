@@ -24,6 +24,7 @@ const EXTRA_KINDS = [
   { key: "CUSTOM_JOB", label: "Custom job" },
   { key: "CHAT_GROUP", label: "Chat group" },
   { key: "BANK", label: "Bank" },
+  { key: "ATTENDANCE", label: "Attendance" },
 ] as const;
 
 export const LOG_KINDS: { key: string; label: string }[] = [
@@ -208,6 +209,12 @@ const entries = (asker?: number) => join([
   sql`SELECT 'chat_group', id, 'CHAT_GROUP', ${noInt}, name, owner_id, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, reject_reason, ${none}, ${noSum}
     FROM "ChatRoom" WHERE kind = 'GROUP' AND (status <> 'ACTIVE' OR decided_by IS NOT NULL)`,
   sql`SELECT 'bank', id, 'BANK', ${noInt}, short_name, created_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, reject_reason, ${none}, ${noSum} FROM "BankAccount" WHERE status <> 'ARCHIVED'`,
+  sql`SELECT 'attendance', q.id, 'ATTENDANCE', ${noInt}, ${none}, q.asked_by, q.decided_by, ${none}, ${state(sql`q.status`)}, q.created_at, q.decided_at, q.decision_note,
+      concat_ws(' · ', CASE WHEN q.user_id IS DISTINCT FROM q.asked_by THEN coalesce(u.name, p.name, q.number) END,
+        CASE q.kind::text WHEN 'TIMES' THEN 'Time correction' WHEN 'FULL_DAY' THEN 'Count as a full day' ELSE 'Leave' END,
+        to_char(q.day, 'DD Mon YYYY') || CASE WHEN q.to_day > q.day THEN ' to ' || to_char(q.to_day, 'DD Mon YYYY') ELSE '' END,
+        to_char(q.in_at + interval '330 minutes', 'HH12:MI am') || ' to ' || to_char(q.out_at + interval '330 minutes', 'HH12:MI am'), q.reason), ${noSum}
+    FROM "AttendanceRequest" q LEFT JOIN "User" u ON u.id = q.user_id LEFT JOIN "BioPerson" p ON p.number = q.number`,
 ], " UNION ALL ");
 
 /**
@@ -240,6 +247,7 @@ const linkOf = (r: Raw, mine: boolean): string | null => {
     case "custom_job": return `custom-jobs/${r.id}`;
     case "client_access": return `client-access/${r.id}`;
     case "lump_sum": return `lump-sum/${r.id}`;
+    case "attendance": return mine ? `my-attendance/${r.id}` : "attendance";
     case "bank": return `banks/${r.id}`;
     case "chat_group": return r.status === "APPROVED" ? `chat/${r.id}` : null;
     default: return null;

@@ -3,6 +3,7 @@ import { bookFile } from "../services/books-xlsx";
 import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { buildBook, isBook, type Book } from "../services/books";
 import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
+import { attendanceMonth } from "../utils/attendance-month";
 import { attendanceRegister, closedRegister, isMonth, noteOf, orderLines, orderRegister, orderWhere, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
 import { addMonths } from "../services/csm-targets";
@@ -69,8 +70,9 @@ async function register(name: Name, req: Request, forExcel: boolean): Promise<Ma
     return { data: {}, sheets: [], period: month, range: null, month };
   }
   if (name === "attendance") {
-    const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
-    if (month > todayIst().slice(0, 7)) throw new RangeError400("Pick this month or an earlier one.");
+    const now = attendanceMonth(todayIst());
+    const month = isMonth(req.query.month) ? req.query.month : now;
+    if (month > now) throw new RangeError400("Pick this month or an earlier one.");
     return { ...(await attendanceRegister(month)), period: month, range: null };
   }
   if (name === "unbilled") return { ...(await unbilledWork(f)), period: todayIst(), range: null };

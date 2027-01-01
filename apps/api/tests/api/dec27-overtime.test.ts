@@ -258,10 +258,12 @@ describe("half days and the report", () => {
     at(5, "05:01");
     const report = async () => (await as(ccm).get(`/api/attendance/report?month=2027-01&user_id=${p.id}`)).body;
     expect(await report()).toMatchObject({ rows: [{ days: 0.5, out_at: null }], totals: [{ half_days: 1, full_days: 0, days: 0.5 }] });
-    const id = (await prisma.attendance.findFirstOrThrow({ where: { user_id: p.id } })).id;
-    const fix = { out_at: "2027-01-04T18:00:00+05:30", note: "Seen on site" };
-    expect((await as(csm).post(`/api/attendance/${id}/review`).send(fix)).status).toBe(403);
-    expect((await as(pm).post(`/api/attendance/${id}/review`).send(fix)).status).toBe(200);
+    const fix = { kind: "TIMES", day: "2027-01-04", out_time: "18:00", reason: "Seen on site", user_id: p.id };
+    for (const u of [csm, pm]) expect((await as(u).post("/api/attendance-requests").send(fix)).status).toBe(403);
+    const asked = await as(ccm).post("/api/attendance-requests").send(fix);
+    expect(asked.status).toBe(201);
+    expect(await report()).toMatchObject({ totals: [{ half_days: 1 }] });
+    expect((await as(admin).post(`/api/attendance-requests/${asked.body.request.id}/approve`).send({})).status).toBe(200);
     expect(await report()).toMatchObject({ rows: [{ days: 1, minutes: 540 }], totals: [{ full_days: 1, half_days: 0 }] });
   });
 

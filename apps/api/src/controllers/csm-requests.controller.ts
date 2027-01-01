@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
+import { askedMonth } from "../utils/attendance-month";
 import { withRole } from "../utils/roles";
 import { csmBranch } from "../utils/branches";
 import { deciderSays } from "../utils/approval-kinds";
@@ -51,11 +52,6 @@ const asUser = <T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${String(userId)}, true)`;
     return fn(tx);
   });
-const monthRange = (raw: unknown) => {
-  const month = typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : todayIST().slice(0, 7);
-  const [y, m] = month.split("-").map(Number) as [number, number];
-  return { month, from: new Date(Date.UTC(y, m - 1, 1)), to: new Date(Date.UTC(y, m, 1)) };
-};
 const quiet = (what: string) => (err: unknown) => console.error(`[csm] ${what}:`, err);
 const person = { select: { id: true, name: true } } as const;
 const noteBody = z.object({ note: z.string().trim().max(500, "A note can be up to 500 letters.").optional().nullable() });
@@ -134,7 +130,7 @@ export const askDay = async (req: Request, res: Response) => {
 export const listDays = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const { month, from, to } = monthRange(req.query.month);
+    const { month, from, to } = askedMonth(req.query.month);
     const mine = user.role === "CSM" ? { user_id: user.id } : {};
     const waiting = req.query.view === "waiting";
     const rows = await prisma.csmDayRequest.findMany({
@@ -481,10 +477,9 @@ export const covering = async (req: Request, res: Response) => {
 export const csmAttendance = async (req: Request, res: Response) => {
   try {
     await closeMissedLogouts();
-    const { month, from, to } = monthRange(req.query.month);
-    const [people, missed, office] = await Promise.all([
+    const { month, from, to } = askedMonth(req.query.month);
+    const [people, office] = await Promise.all([
       csmDays(from, to),
-      prisma.attendance.findMany({ where: { kind: "DUTY", status: "NO_LOGOUT", user: CSM_STAFF }, orderBy: { in_at: "asc" }, take: 200, select: { id: true, day: true, in_at: true, in_address: true, user: person } }),
       prisma.branch.findMany({ where: { is_active: true, OR: [{ office_lat: null }, { office_lng: null }] }, select: { name: true } }),
     ]);
     return res.json({
@@ -492,7 +487,6 @@ export const csmAttendance = async (req: Request, res: Response) => {
       today: todayIST(),
       daily_login: csmDailyLogin(),
       people: people.map((p) => ({ ...csmTotals(p), calendar: p.days })),
-      missed: missed.map((m) => ({ ...m, day: dayKey(m.day) })),
       /** Branches with no office location, where "Away from office" cannot be told. */
       no_office: office.map((b) => b.name),
     });

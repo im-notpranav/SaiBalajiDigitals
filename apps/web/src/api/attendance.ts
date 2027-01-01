@@ -47,7 +47,7 @@ export const fetchMyAttendance = (month: string) =>
     open: AttendanceEntry | null;
     entries: AttendanceEntry[];
     /** Every date of the month with its status, for the calendar's colours. */
-    days: FieldDay[];
+    days: StaffDay[];
     /** Whether the phone is sending its location; null when not logged in. */
     tracking: TrackStatus | null;
     /** "Sunday" or a holiday's name: overtime only. */
@@ -62,9 +62,8 @@ export const fetchAttendance = (month: string) =>
     month: string;
     today: string;
     entries: AttendanceEntry[];
-    people: { id: number; name: string; role: string }[];
-    /** Every login still without a logout, from any month, oldest first. */
-    missed: AttendanceEntry[];
+    /** Everyone with a calendar this month, by name. */
+    people: StaffPerson[];
   }>("/attendance", { params: { month } });
 
 /** `work` is set for overtime: what is being done, or was done. `visit` is the approved visit a CSM logs in for. */
@@ -75,14 +74,45 @@ export const stampAttendance = (way: "in" | "out", photo: Blob, place: { lat: nu
     headers: { "Content-Type": photo.type || "image/jpeg", "X-Place": JSON.stringify(place), ...(work && { "X-Work-Details": encodeURIComponent(work) }), ...(visit && { "X-Visit": String(visit) }) },
   });
 
-/** One date of one field person. */
-export interface FieldDay {
+/** `user_id` is null for someone in the office's list without a CRM account; `key` is then their number. */
+export interface StaffPerson {
+  key: string;
+  user_id: number | null;
+  name: string;
+  role: string;
+}
+const whoIs = (p: Pick<StaffPerson, "key" | "user_id">) => (p.user_id ? { user_id: p.user_id } : { number: p.key });
+
+/** One date of one person. */
+export interface StaffDay {
   day: string;
   day_off: string | null;
   /** Null for a day to come, or one that nothing can be said about. */
   status: DayStatus | null;
+  /** The first time in and the last time out, from the office machine or the phone. */
+  in_at: string | null;
+  out_at: string | null;
+  /** 1 full, 0.5 half, 0 no duty, null while the day is not over. */
+  days: number | null;
+  minutes: number;
+  late: boolean;
+  early: boolean;
+  /** Why the day counts less than a full one. */
+  cut: "SHORT" | "LEFT_EARLY" | "ONE_PUNCH" | "LATES" | null;
+  source: "MACHINE" | "PHONE" | "BOTH" | "REQUEST" | null;
+  /** The Admin approved other times for it, or that it counts as a full day (2027-01-01). */
+  corrected: "TIMES" | "FULL_DAY" | null;
+  /** A correction or leave for it waits for the Admin. */
+  asked: boolean;
+  /** On the staff that day: joined, and not left. */
+  employed: boolean;
+  /** After 6:30 pm and before 10 pm, for office staff and CSMs: only shown, never paid. */
+  extra_minutes: number;
   /** Approved overtime only. */
   overtime: DayOvertime[];
+  overtime_minutes: number;
+  /** Overtime waiting for approval. */
+  overtime_waiting: number;
 }
 export interface DayOvertime {
   in_at: string;
@@ -92,51 +122,46 @@ export interface DayOvertime {
 }
 
 /** One person's every date of a month, for their calendar in the office. */
-export const fetchPersonDays = (month: string, user_id: number) =>
-  apiFetch<{ month: string; days: FieldDay[] }>("/attendance/days", { params: { month, user_id } });
+export const fetchPersonDays = (month: string, who: Pick<StaffPerson, "key" | "user_id">) =>
+  apiFetch<{ month: string; days: StaffDay[] }>("/attendance/days", { params: { month, ...whoIs(who) } });
 
-export interface ReportRow {
-  user_id: number;
-  name: string;
+export interface ReportRow extends StaffPerson, StaffDay {
   emp_code: string | null;
-  role: string;
-  day: string;
-  day_off: string | null;
-  in_at: string | null;
-  out_at: string | null;
-  /** 1 full, 0.5 half, 0 overtime only, null while logged in. */
-  days: number | null;
+}
+/** Everyone is here, also one who never came. */
+export interface MonthPerson extends StaffPerson {
+  emp_code: string | null;
+  office: string;
+  full_days: number;
+  half_days: number;
+  days: number;
+  lates: number;
+  absent: number;
+  leave: number;
   minutes: number;
-  overtime: DayOvertime[];
+  overtimes: number;
   overtime_minutes: number;
+  calendar: StaffDay[];
 }
 
 export const fetchAttendanceReport = (month: string) =>
   apiFetch<{
     month: string;
+    today: string;
     rows: ReportRow[];
-    /** Every field person, also one who never came. */
-    totals: { user_id: number; name: string; emp_code: string | null; role: string; full_days: number; half_days: number; days: number; absent: number; leave: number; minutes: number; overtimes: number; overtime_minutes: number }[];
+    totals: MonthPerson[];
   }>("/attendance/report", { params: { month } });
 
 /** The month in Excel: everyone's register, or every date of one person. */
-export const downloadMonthAttendance = (month: string, user_id?: number) => apiDownload("/attendance/report/excel", { params: { month, user_id } });
+export const downloadMonthAttendance = (month: string, who?: Pick<StaffPerson, "key" | "user_id">) => apiDownload("/attendance/report/excel", { params: { month, ...(who && whoIs(who)) } });
 
 export type DayStatus = "PRESENT" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "DAY_OFF" | "OVERTIME";
-export interface DailyRow {
-  user_id: number;
-  name: string;
+export interface DailyRow extends StaffPerson, Omit<StaffDay, "status"> {
   emp_code: string | null;
-  role: string;
   status: DayStatus;
-  in_at: string | null;
-  out_at: string | null;
-  minutes: number;
-  overtime: DayOvertime[];
-  overtime_minutes: number;
 }
 
-/** Every field person on one day, in employee code order. */
+/** Everyone on one day, in employee code order. */
 export const fetchDailyAttendance = (date: string) =>
   apiFetch<{ day: string; today: string; day_off: string | null; rows: DailyRow[] }>("/attendance/daily", { params: { date } });
 
@@ -149,7 +174,17 @@ export const downloadDayReport = (date: string) => apiDownload("/attendance/dail
 export const attendanceAddress = (lat: number, lng: number) =>
   apiFetch<{ address: string | null; area: string | null }>("/attendance/address", { params: { lat, lng } });
 
-export const reviewAttendance = (id: number, data: { out_at?: string; note?: string }) =>
+/** Days without a time out that nobody asked about yet, and numbers on the machine that are nobody's. */
+export interface ToFix {
+  today: string;
+  days: (StaffPerson & { emp_code: string | null; day: StaffDay })[];
+  unknown: { number: string; last_at: string; punches: number }[];
+  /** Working days that say nothing, in runs; payroll waits for them. Empty for the Production Manager. */
+  blanks: (StaffPerson & { emp_code: string | null; days: string[]; ranges: { from: string; to: string; days: number }[] })[];
+}
+export const fetchToFix = () => apiFetch<ToFix>("/attendance/to-fix");
+
+export const reviewAttendance = (id: number, data: { note?: string }) =>
   apiFetch<{ entry: AttendanceEntry }>(`/attendance/${id}/review`, { method: "POST", data });
 
 export const attendancePhotoUrl = (id: number, kind: "in" | "out") => `${apiClient.defaults.baseURL}/attendance/${id}/photo/${kind}`;
@@ -180,27 +215,8 @@ export interface MachineDay {
 }
 export const fetchMachineDay = (date: string) => apiFetch<MachineDay>("/attendance/machine", { params: { date } });
 
-/** WOP and HP: worked on a Sunday, on a holiday. WO and H: those days off. */
-export type MachineMark = "P" | "WOP" | "HP" | "WO" | "H" | "L" | "A";
-export interface MachineMonthPerson {
-  key: string;
-  number: string;
-  name: string | null;
-  code: string;
-  job: string | null;
-  office: string;
-}
-export interface MachineMonth {
-  month: string;
-  today: string;
-  days: { day: string; off: string | null }[];
-  /** A null mark: nothing is known about that day. `one_punch` holds places in `marks`. */
-  rows: (MachineMonthPerson & { marks: (MachineMark | null)[]; one_punch: number[]; present: number; absent: number; leave: number; day_off: number; worked_off: number })[];
-  /** No punch and no login in the app the whole month. */
-  missing: MachineMonthPerson[];
-}
-export const fetchMachineMonth = (month: string) => apiFetch<MachineMonth>("/attendance/machine/month", { params: { month } });
-export const downloadMachineMonth = (month: string, office?: string) => apiDownload("/attendance/machine/month/excel", { params: { month, office } });
+/** The month as SmartOffice's own monthly sheet has it, from the machines. */
+export const downloadMachineMonth = (month: string) => apiDownload("/attendance/machine/month/excel", { params: { month } });
 
 export interface MachinePerson {
   number: string;
