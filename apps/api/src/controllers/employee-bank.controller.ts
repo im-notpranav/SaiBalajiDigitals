@@ -17,14 +17,20 @@ const fail = (res: Response, err: unknown) => {
   return res.status(500).json({ message: "Internal server error" });
 };
 
-const bankSelect = { account_name: true, account_number: true, bank_name: true, ifsc: true, updated_at: true, updater: { select: { id: true, name: true } } } as const;
+const bankSelect = { account_name: true, account_number: true, bank_name: true, ifsc: true, upi_number: true, updated_at: true, updater: { select: { id: true, name: true } } } as const;
 const seesBank = (role: string) => role !== "CSM";
 /** The Operations Head reads as an Admin; people's bank accounts are not part of that. */
 const barred = (req: Request) => !!req.user!.view_only;
 const ending = (n: string) => `ending ${n.slice(-4)}`;
-/** "Test Bank account ending 1234", or less when the bank or the number was left out. */
-const named = (b: { bank_name: string; account_number: string }) =>
-  b.account_number ? [b.bank_name, "account", ending(b.account_number)].filter(Boolean).join(" ") : ["bank details", b.bank_name && `(${b.bank_name})`].filter(Boolean).join(" ");
+const ACCOUNT = ["account_name", "account_number", "bank_name", "ifsc"] as const;
+type Details = Record<(typeof ACCOUNT)[number] | "upi_number", string>;
+/** "Test Bank account ending 1234 and UPI number ending 3210", or less when parts were left out. */
+const named = (b: Details) => {
+  const account = b.account_number
+    ? [b.bank_name, "account", ending(b.account_number)].filter(Boolean).join(" ")
+    : ACCOUNT.some((k) => b[k]) && ["bank details", b.bank_name && `(${b.bank_name})`].filter(Boolean).join(" ");
+  return [account, b.upi_number && `UPI number ${ending(b.upi_number)}`].filter(Boolean).join(" and ");
+};
 
 /** GET / : everyone this person keeps the details of. */
 export const listEmployeeBanks = async (req: Request, res: Response) => {
@@ -66,7 +72,7 @@ export const getEmployeeBank = async (req: Request, res: Response) => {
   }
 };
 
-/** PUT /:userId: any of the four details. `{ bank: null }`, or all of them blank, removes them. */
+/** PUT /:userId: any of the details, a UPI number alone included. `{ bank: null }`, or all of them blank, removes them. */
 export const saveEmployeeBank = async (req: Request, res: Response) => {
   try {
     const person = await employeeOf(req, res);
@@ -75,14 +81,16 @@ export const saveEmployeeBank = async (req: Request, res: Response) => {
     const removing = req.body?.bank === null;
     const parsed = removing ? null : employeeBankSchema.safeParse(req.body?.bank);
     if (parsed && !parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input", errors: sanitizeZodErrors(parsed.error) });
-    const next = parsed && Object.values(parsed.data).some(Boolean) ? parsed.data : null;
     const before = person.bank;
-    const same = (["account_name", "account_number", "bank_name", "ifsc"] as const).every((k) => before?.[k] === next?.[k]);
+    // A page opened before the UPI number existed does not send one, and must not wipe it.
+    const sent: Details | null = parsed && { ...parsed.data, upi_number: parsed.data.upi_number ?? before?.upi_number ?? "" };
+    const next = sent && Object.values(sent).some(Boolean) ? sent : null;
+    const same = ([...ACCOUNT, "upi_number"] as const).every((k) => before?.[k] === next?.[k]);
     if (same) return res.json({ bank: before });
 
     const bank = await prisma.$transaction(async (tx) => {
       // The log names the account by its last digits only: more people read it than may see the number.
-      const masked = (b: { bank_name: string; account_number: string } | null) => (b ? { bank: b.bank_name, account: b.account_number && ending(b.account_number) } : {});
+      const masked = (b: Details | null) => (b ? { bank: b.bank_name, account: b.account_number && ending(b.account_number), upi: b.upi_number && ending(b.upi_number) } : {});
       await tx.auditLog.create({
         data: { table_name: "EmployeeBank", record_id: person.id, action: !before ? "INSERT" : next ? "UPDATE" : "DELETE", changed_by: actor.id, user_name: actor.name, old_data: { name: person.name, ...masked(before) }, new_data: { name: person.name, ...masked(next) } },
       });
@@ -98,7 +106,7 @@ export const saveEmployeeBank = async (req: Request, res: Response) => {
       await notifyUser(
         person.id,
         next ? "Your bank details were updated" : "Your bank details were removed",
-        next ? `${actor.name} saved your ${named(next)}. Tell the Admin if it is not yours.` : `${actor.name} removed your bank account from SBD BMS.`,
+        next ? `${actor.name} saved your ${named(next)}. Tell the Admin if it is not yours.` : `${actor.name} removed your bank details from SBD BMS.`,
         "info",
       ).catch((err) => console.error("[employee-bank] notify:", err));
     return res.json({ bank });

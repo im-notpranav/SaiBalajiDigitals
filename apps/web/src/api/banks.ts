@@ -13,6 +13,8 @@ export interface BankInput {
 
 export interface Bank extends Partial<Omit<BankInput, "short_name">> {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   short_name: string;
   status: BankStatus;
   reject_reason: string | null;
@@ -31,11 +33,11 @@ export const banksQuery = {
   queryFn: () => apiFetch<{ banks: Bank[] }>("/banks").then((r) => r.banks),
 };
 
-export const saveBank = (data: BankInput, id?: number) =>
+export const saveBank = (data: BankInput & { return_id?: number }, id?: number) =>
   apiFetch<{ bank: Bank }>(id ? `/banks/${id}` : "/banks", { method: id ? "PATCH" : "POST", data });
 
-export const decideBank = (id: number, action: "approve" | "reject" | "archive" | "restore", reason?: string) =>
-  apiFetch<{ bank: Bank }>(`/banks/${id}/${action}`, { method: "POST", data: { reason } });
+export const decideBank = (id: number, action: "approve" | "reject" | "archive" | "restore", reason?: string, send_back = false) =>
+  apiFetch<{ bank: Bank }>(`/banks/${id}/${action}`, { method: "POST", data: { reason, send_back } });
 
 /** What is in each bank now. All are saved, or none. */
 export const saveBalances = (balances: { bank_id: number; balance: number }[]) =>

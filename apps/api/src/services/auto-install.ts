@@ -77,9 +77,12 @@ export async function autoInstallDue(now = new Date()): Promise<number> {
   for (const [orderId, list] of byOrder) {
     const status = await prisma.$transaction(async (tx) => {
       await lockFinance(tx, orderId);
+      // Cancelled between the list above and the lock: nothing to install.
+      if (await tx.order.count({ where: { id: orderId, cancelled_at: { not: null } } })) return null;
       for (const s of list) if (await installLines(tx, s.id, null, null, { auto: true, at: now })) marked += 1;
       return recomputeOrderStatus(tx, orderId);
     });
+    if (!status) continue;
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, order_no: true, created_by: true } });
     if (!order) continue;
     const names = list.map((s) => s.store_name).join(", ");

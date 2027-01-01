@@ -16,6 +16,7 @@ import {
   type OvertimeEntry,
   type OvertimeStatus,
 } from "@/api/allocation";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { StaffSelect } from "@/components/allocation/StaffSelect";
 import { useTableTools } from "@/components/common/TableTools";
 import { TableStateRow } from "@/components/layout/PageStates";
@@ -89,7 +90,7 @@ export function OvertimeRegister() {
       Date: { date: (e) => e.work_date },
       Person: (e) => e.user.name,
       Role: (e) => FIELD_ROLE_LABELS[e.user.role],
-      Status: (e) => OT_STATUS_LABELS[e.status],
+      Status: (e) => (e.sent_back ? SENT_BACK.label : OT_STATUS_LABELS[e.status]),
     },
     { more: (e) => `${e.user.emp_code} ${e.remarks ?? ""}`, placeholder: "Search person, code or work" },
   );
@@ -221,10 +222,10 @@ export function OvertimeRegister() {
                   <TableCell className="whitespace-nowrap font-semibold tabular-nums">{e.duration}</TableCell>
                   <TableCell className="max-w-[16rem]">
                     <div className="line-clamp-2 text-sm">{e.remarks || "—"}</div>
-                    {e.reject_reason && <div className="text-xs text-destructive">Rejected: {e.reject_reason}</div>}
+                    {e.reject_reason && <div className="text-xs text-destructive">{e.sent_back ? SENT_BACK.label : "Rejected"}: {e.reject_reason}</div>}
                   </TableCell>
                   <TableCell>
-                    <span className={cn(pill, statusStyles[e.status])}>{OT_STATUS_LABELS[e.status]}</span>
+                    <span className={cn(pill, e.sent_back ? SENT_BACK.cls : statusStyles[e.status])}>{e.sent_back ? SENT_BACK.label : OT_STATUS_LABELS[e.status]}</span>
                     {e.decider && <div className="mt-0.5 text-xs text-muted-foreground">by {e.decider.name}</div>}
                   </TableCell>
                 </TableRow>
@@ -238,7 +239,7 @@ export function OvertimeRegister() {
   );
 }
 
-type Mode = "reject" | "logout" | "hours" | null;
+type Mode = "logout" | "hours" | null;
 
 /** One overtime with its photos, places and work, and what this person may do with it. */
 function OvertimeDialog({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry | null; mayDecide: (e: OvertimeEntry) => boolean; onClose: () => void }) {
@@ -255,6 +256,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
   const isAdmin = useAuth().user?.role === "ADMIN";
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode>(null);
+  const [answering, setAnswering] = useState<Answer | null>(null);
   const [reason, setReason] = useState("");
   const [outAt, setOutAt] = useState(e.login ? format(new Date(e.login.out_at ?? new Date(e.login.in_at).getTime() + 3_600_000), "yyyy-MM-dd'T'HH:mm") : "");
   const [h, setH] = useState(String(Math.floor(e.minutes / 60)));
@@ -267,9 +269,9 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
     toast.success(text);
   };
   const decide = useMutation({
-    mutationFn: (status: "APPROVED" | "REJECTED") => decideOvertime([e.id], status, status === "REJECTED" ? reason.trim() : undefined),
-    onSuccess: (_, s) => {
-      done(s === "APPROVED" ? "Overtime approved" : `Overtime rejected. ${e.user.name} is told why.`);
+    mutationFn: (no?: string) => decideOvertime([e.id], no ? "REJECTED" : "APPROVED", no, answering === "back"),
+    onSuccess: (_, no) => {
+      done(no ? answered(answering!, e.user.name) : "Overtime approved");
       onClose();
     },
     onError: (err) => toast.error(apiErrorMessage(err, "Could not save the decision")),
@@ -286,7 +288,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
   const busy = decide.isPending || edit.isPending;
   const canLogout = mayDecide && !!e.login && e.missed_logout;
   const canHours = isAdmin && e.status !== "REJECTED";
-  const valid = reason.trim().length >= 3 && (mode === "reject" || (mode === "logout" ? !!outAt : /^\d*$/.test(h + m) && Number(m || 0) < 60 && minutes >= 1 && minutes <= 480));
+  const valid = reason.trim().length >= 3 && (mode === "logout" ? !!outAt : /^\d*$/.test(h + m) && Number(m || 0) < 60 && minutes >= 1 && minutes <= 480);
 
   return (
     <>
@@ -297,7 +299,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
         </DialogDescription>
       </DialogHeader>
       <div className="flex flex-wrap items-center gap-2">
-        <span className={cn(pill, statusStyles[e.status])}>{OT_STATUS_LABELS[e.status]}{e.decider ? ` by ${e.decider.name}` : ""}</span>
+        <span className={cn(pill, e.sent_back ? SENT_BACK.cls : statusStyles[e.status])}>{e.sent_back ? SENT_BACK.label : OT_STATUS_LABELS[e.status]}{e.decider ? ` by ${e.decider.name}` : ""}</span>
         <Flags entry={e} />
       </div>
       {e.login ? (
@@ -316,7 +318,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
       )}
       {e.missed_logout && !e.login?.out_corrected && <p className="text-sm text-brand-orange">No logout within 12 hours, so 1 hour is counted.</p>}
       {e.edit_reason && <p className="text-sm text-muted-foreground">Changed by {e.editor?.name ?? "a manager"}: {e.edit_reason}</p>}
-      {e.reject_reason && <p className="text-sm text-destructive">Rejected: {e.reject_reason}</p>}
+      {e.reject_reason && <p className="text-sm text-destructive">{e.sent_back ? SENT_BACK.label : "Rejected"}: {e.reject_reason}</p>}
 
       {mode && (
         <form
@@ -324,9 +326,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
           className="grid gap-3 rounded-xl border bg-muted/20 p-3"
           onSubmit={(ev) => {
             ev.preventDefault();
-            if (!valid || busy) return;
-            if (mode === "reject") decide.mutate("REJECTED");
-            else edit.mutate();
+            if (valid && !busy) edit.mutate();
           }}
         >
           {mode === "logout" && (
@@ -358,9 +358,9 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
         {mode ? (
           <>
             <Button variant="outline" disabled={busy} onClick={() => setMode(null)}>Back</Button>
-            <Button type="submit" form="ot-form" variant={mode === "reject" ? "destructive" : "default"} disabled={!valid || busy}>
+            <Button type="submit" form="ot-form" disabled={!valid || busy}>
               {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />}
-              {mode === "reject" ? "Reject" : "Save"}
+              Save
             </Button>
           </>
         ) : (
@@ -369,10 +369,11 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
             {canHours && <Button variant="ghost" onClick={() => setMode("hours")}>Change the hours</Button>}
             {mayDecide && (
               <>
-                <Button variant="outline" disabled={busy} onClick={() => setMode("reject")}>
+                <Button variant="outline" disabled={busy} onClick={() => setAnswering("reject")}>
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>
-                <Button disabled={busy} onClick={() => decide.mutate("APPROVED")}>
+                <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />
+                <Button disabled={busy} onClick={() => decide.mutate(undefined)}>
                   {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Check className="mr-1.5 h-4 w-4" aria-hidden />} Approve
                 </Button>
               </>
@@ -380,6 +381,7 @@ function OvertimeDetail({ entry: e, mayDecide, onClose }: { entry: OvertimeEntry
           </>
         )}
       </DialogFooter>
+      {answering && <AnswerDialog how={answering} what="this overtime" who={e.user.name} busy={busy} onSend={(note) => decide.mutate(note)} onClose={() => setAnswering(null)} />}
     </>
   );
 }

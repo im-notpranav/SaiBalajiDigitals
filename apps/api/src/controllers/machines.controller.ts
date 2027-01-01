@@ -227,7 +227,7 @@ const lineSelect = {
   production_completed: true,
   installed_at: true,
   orderStore: { select: { s_no: true, store_name: true, location: true, no_printing: true } },
-  order: { select: { id: true, order_no: true, branch_id: true, status: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
+  order: { select: { id: true, order_no: true, branch_id: true, status: true, cancelled_at: true, client_name: true, date: true, created_by: true, creator_name: true, design_path: true } },
   assignments: { select: { user_id: true, completed: true, assigned_at: true, user: { select: { id: true, name: true } } } },
   /** Every machine when the line needs more than one; empty for one machine. */
   parts: { select: partSelect, orderBy: { machine_id: "asc" } },
@@ -257,7 +257,7 @@ export const myQueue = async (req: Request, res: Response) => {
     ]);
     const ids = machines.map((m) => m.id);
     const lines = found.sort(urgentThenOldest).flatMap((l) =>
-      machinesToFinish(l, { status: l.order.status, no_printing: l.orderStore.no_printing }, me, ids).map((machine_id) => {
+      machinesToFinish(l, { status: l.order.status, cancelled_at: l.order.cancelled_at, no_printing: l.orderStore.no_printing }, me, ids).map((machine_id) => {
         const part = l.parts.find((p) => p.machine_id === machine_id);
         const mine = l.assignments.find((a) => a.user_id === me);
         return {
@@ -324,11 +324,11 @@ export const myMachineQueue = async (req: Request, res: Response) => {
  * machine's part, and `asked` says which.
  */
 async function takeLine(user: { id: number }, id: number, myMachines: number[], asked?: number): Promise<{ status: number; body: Record<string, unknown> }> {
-  const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true } } } });
+  const line = await prisma.orderItem.findUnique({ where: { id }, select: { ...lineSelect, order: { select: { id: true, order_no: true, status: true, cancelled_at: true } } } });
   if (!line) return { status: 404, body: { message: "Line not found." } };
   if (line.production_completed || line.installed_at) return { status: 400, body: { message: "This line is already made." } };
   if (!isPrintable(line)) return { status: 400, body: { message: "This line waits for the admin's approval." } };
-  if (!isOpenWork(line.order.status, line)) return { status: 400, body: { message: "This order is closed." } };
+  if (!isOpenWork(line.order, line)) return { status: 400, body: { message: line.order.cancelled_at ? "This order is cancelled." : "This order is closed." } };
 
   if (line.parts.length > 0) {
     const running = line.parts.some((p) => p.started_by === user.id && !p.completed_at && (!asked || p.machine_id === asked));

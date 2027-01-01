@@ -12,6 +12,7 @@ import { checkCoverage, currentFinance, lockFinance } from "../utils/finance-gua
 import { billPayable, EPSILON } from "../utils/order-billing";
 import { isNoBill } from "../utils/cash-bill";
 import { notifyApprovers } from "../services/approval-alerts";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { fail, HttpError, idOf, inr, money, read, round2, setActor } from "./accounts.controller";
 
@@ -79,13 +80,15 @@ export const askCreditNote = async (req: Request, res: Response) => {
       if (b.amount > room.amount + EPSILON)
         throw new HttpError(400, room.amount < EPSILON ? `Bill ${bill.invoice_no} already has credit notes for its full amount.` : `Only ${inr(room.amount)} before tax is left to credit on bill ${bill.invoice_no}.`);
       await setActor(tx, user.id);
-      return tx.creditNote.create({
+      const made = await tx.creditNote.create({
         data: {
           invoice_id: bill.id, kind: b.kind, amount: b.amount, tax_amount: creditTax(bill, room, b.amount), reason: b.reason, asked_by: user.id,
           ...(self ? { status: "APPROVED" as const, decided_by: user.id, decided_at: new Date() } : {}),
         },
         include: noteInclude,
       });
+      await resolveReturn(tx, req, "credit_note", made.id);
+      return made;
     });
     const { order } = note.invoice;
     const short = await shortNames();
@@ -98,6 +101,7 @@ export const askCreditNote = async (req: Request, res: Response) => {
       }).catch(() => {});
     return res.status(201).json(noteOut(note, user));
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return fail(res, err, "askCreditNote");
   }
 };
@@ -145,22 +149,26 @@ export const approveCreditNote = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/billing/credit-notes/:id/reject {reason}: the Admin on a request, or the Accountant sending an approved one back. */
+/** POST /api/billing/credit-notes/:id/reject {reason, send_back?}: the Admin on a request, or the Accountant on an approved one. */
 export const rejectCreditNote = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const b = read(decisionBody, req.body);
     const reason = b.reason || b.note || "";
     if (reason.length < 3) throw new HttpError(400, "Say why it is rejected.");
-    const row = await prisma.$transaction(async (tx) => {
+    const { row, back } = await prisma.$transaction(async (tx) => {
       const n = await locked(tx, idOf(req.params.id));
       if (n.status !== (user.role === "ACCOUNTS" ? "APPROVED" : "REQUESTED")) throw settled(n);
       await setActor(tx, user.id);
-      return tx.creditNote.update({ where: { id: n.id }, data: { status: "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: reason }, include: noteInclude });
+      const row = await tx.creditNote.update({ where: { id: n.id }, data: { status: "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: reason }, include: noteInclude });
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "credit_note", ref_id: n.id, note: reason, returned_by: user.id, user_id: n.asked_by }) : null;
+      return { row, back };
     });
-    await tellCsm(row, user, `Credit note rejected: ${row.invoice.order.order_no}`, `${user.name} rejected the credit note on bill ${row.invoice.invoice_no}: ${reason}`, "warning");
+    if (back) await tellSentBack(back, user, `credit note on bill ${row.invoice.invoice_no}`, row.invoice.order.id);
+    else await tellCsm(row, user, `Credit note rejected: ${row.invoice.order.order_no}`, `${user.name} rejected the credit note on bill ${row.invoice.invoice_no}: ${reason}`, "warning");
     return res.json(noteOut(row, user));
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return fail(res, err, "rejectCreditNote");
   }
 };
@@ -253,7 +261,7 @@ export const listCreditNotes = async (req: Request, res: Response) => {
       prisma.creditNote.findMany({ where: of(view), include: noteInclude, orderBy: view === "done" ? { updated_at: "desc" } : { created_at: "asc" }, take: 300 }),
       prisma.creditNote.count({ where: of("waiting") }), prisma.creditNote.count({ where: of("issue") }), prisma.creditNote.count({ where: of("done") }),
     ]);
-    return res.json({ view, counts: { waiting, issue, done }, notes: rows.map((n) => noteOut(n, user)) });
+    return res.json({ view, counts: { waiting, issue, done }, notes: await markReturned("credit_note", rows.map((n) => noteOut(n, user))) });
   } catch (err) {
     return fail(res, err, "listCreditNotes");
   }
@@ -271,6 +279,7 @@ export const orderCreditNotes = async (req: Request, res: Response) => {
     });
     if (!order) throw new HttpError(404, "Order not found.");
     if (user.role === "CSM" && !(await answersFor(order, user.id))) throw new HttpError(403, "Only the order's CSM can see its credit notes.");
+    const notes = await markReturned("credit_note", order.invoices.flatMap((i) => i.creditNotes.map((n) => noteOut(n, user))));
     const asks = (user.role === "CSM" || user.role === "ADMIN") && !user.view_only;
     return res.json({
       bills: order.invoices.map((i) => {
@@ -279,7 +288,7 @@ export const orderCreditNotes = async (req: Request, res: Response) => {
           id: i.id, invoice_no: i.invoice_no, bill_amount: Number(i.bill_amount), tax_amount: Number(i.tax_amount), credited: round2(Number(i.credit_amount) + Number(i.credit_tax)), payable: billPayable(i),
           room: room.amount, can_ask: asks && !i.is_cash && !isNoBill(i) && room.amount >= EPSILON,
           second_copy_on: iso(i.second_copy_on), grn_needed: i.grn_needed, grn_no: i.grn_no, grn_received_on: iso(i.grn_received_on),
-          notes: i.creditNotes.map((n) => noteOut(n, user)),
+          notes: notes.filter((n) => i.creditNotes.some((c) => c.id === n.id)),
         };
       }),
       can_rebill: order.status !== "Completed",

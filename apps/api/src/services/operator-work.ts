@@ -30,7 +30,7 @@ export async function finishOwnLine(user: { id: number }, itemId: number, myMach
     const line = await tx.orderItem.findUnique({
       where: { id: itemId },
       include: {
-        order: { select: { status: true } },
+        order: { select: { status: true, cancelled_at: true } },
         orderStore: { select: { no_printing: true } },
         assignments: { include: { user: { select: { name: true } } } },
         parts: { select: partSelect, orderBy: { machine_id: "asc" } },
@@ -39,7 +39,7 @@ export async function finishOwnLine(user: { id: number }, itemId: number, myMach
     if (!line) return no(404, "Line item not found");
 
     const mine = line.assignments.find((a) => a.user_id === user.id);
-    const todo = machinesToFinish(line, { status: line.order.status, no_printing: line.orderStore.no_printing }, user.id, myMachines);
+    const todo = machinesToFinish(line, { ...line.order, no_printing: line.orderStore.no_printing }, user.id, myMachines);
     const picked = machineId ? todo.filter((m) => m === machineId) : todo;
 
     if (picked.length === 0) {
@@ -51,7 +51,7 @@ export async function finishOwnLine(user: { id: number }, itemId: number, myMach
       const other = part?.starter?.name ?? line.assignments.map((a) => a.user.name).join(", ");
       if (part?.completed_at || line.production_completed || line.installed_at) return no(409, `${other || "Another operator"} already completed this line.`);
       if (!isPrintable(line)) return no(400, line.redo_state === "PENDING" ? "This line waits for the admin's approval." : "This line is not to be printed.");
-      if (!isOpenWork(line.order.status, line)) return no(400, "This order is closed.");
+      if (!isOpenWork(line.order, line)) return no(400, line.order.cancelled_at ? "This order is cancelled." : "This order is closed.");
       if (part?.returned_at || line.returned_at) return no(409, "This line was sent to the Production Executive.");
       if (other) return no(409, `${other} has this line.`);
       return no(400, "There is nothing to complete on this line.");

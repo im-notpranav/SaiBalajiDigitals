@@ -483,6 +483,8 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
       order_no: true,
       client_name: true,
       date: true,
+      cancelled_at: true,
+      cancel_reason: true,
       branch: { select: { name: true } },
       items: {
         select: {
@@ -513,7 +515,7 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
   const short = await shortNames();
   let serial = 0;
   const rows = orders.flatMap((order) =>
-    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Branch": order.branch?.name, "Client Name": short(order.client_name), "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}) }] : order.items.map((item) => ({
+    order.items.length === 0 ? [{ "S.No": ++serial, "Order No": order.order_no, "Branch": order.branch?.name, "Client Name": short(order.client_name), "Date": order.date.toLocaleDateString("en-IN", {timeZone:"Asia/Kolkata"}), ...(order.cancelled_at ? { "Remark": "Order cancelled", "Reason": order.cancel_reason } : {}) }] : order.items.map((item) => ({
       "S.No": ++serial,
       "Date": order.date.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
       "Client Name": short(order.client_name),
@@ -526,17 +528,19 @@ export async function buildOrdersExport(where: Prisma.OrderWhereInput, operation
       "Qty": Number(item.qty),
       "Total SFT": Number(item.total_sft),
       "Rate": Number(item.rate),
-      "Amount": Number(item.amount),
+      "Amount": order.cancelled_at ? 0 : Number(item.amount),
       // A line made again says so while it waits, and when it was turned down: it bills nothing.
       // A CSM's unconfirmed proposal is marked, and is billed at the plain amount.
-      "Remark": redoUnbilled(item)
+      "Remark": order.cancelled_at
+        ? "Order cancelled"
+        : redoUnbilled(item)
         ? `${REDO_LABEL[item.redo_kind!]} (${item.redo_state === "PENDING" ? "waiting for approval" : "rejected, wasted"})`
         : item.remarks
         ? `${EXPORT_REMARK_LABELS[item.remarks] ?? item.remarks}${item.remarks_confirmed ? "" : " (proposed)"}`
         : "",
-      "Reason": item.remarks_other_text ?? "",
+      "Reason": (order.cancelled_at ? order.cancel_reason : item.remarks_other_text) ?? "",
       "Adjustment": itemAdjustment(item) || "",
-      "Billed Amount": itemBillable(item),
+      "Billed Amount": order.cancelled_at ? 0 : itemBillable(item),
       "Branch": order.branch?.name,
     })),
   );

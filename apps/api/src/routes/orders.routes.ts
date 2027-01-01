@@ -22,6 +22,7 @@ import {
   exportOrders,
   forceCloseOrder,
   reopenClosedOrder,
+  cancelOrderNow,
   farLocations,
   flagOrderItem,
   setItemLossRemark,
@@ -155,6 +156,8 @@ router.post("/invoice-reminders", authorize("ACCOUNTS", "ADMIN"), remindInvoiceD
 router.post("/:id/follow-ups", authorize("CSM", "ACCOUNTS", "ADMIN"), createFollowUp);
 router.put("/:id/close", authorize("ADMIN"), closeOrder);
 router.put("/:id/force-close", authorize("ADMIN"), requireSuperAdmin, forceCloseOrder);
+// Any Admin, at once (owner, 2027-01-01). A CSM asks with a change request.
+router.post("/:id/cancel", authorize("ADMIN"), cancelOrderNow);
 router.post("/:id/reopen", authorize("ADMIN"), reopenClosedOrder);
 // Accounts asks to close a billed order short; the admin decides under /api/billing (D14 b).
 router.post("/:id/close-requests", authorize("ACCOUNTS", "ADMIN"), requestCloseShort);

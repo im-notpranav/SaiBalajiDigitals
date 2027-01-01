@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Inbox, Loader2, MapPin, Shirt, UserRoundX, X } from "lucide-react";
 import { toast } from "sonner";
 import { decideDay, fetchCsmLeaves, fetchDayRequests, type CsmLeave, type DayRequest } from "@/api/csmRequests";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { ClientName } from "@/components/common/ClientName";
 import { ReviewDialog } from "@/components/common/ReviewDialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -11,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
-import { between, LeavePill, ReasonDialog, shortDay } from "./bits";
+import { between, LeavePill, shortDay } from "./bits";
 import { CoverPicker, useMoveLeave } from "./Leaves";
 
 /** CSM leave, visits and no-uniform days for the Admin to decide (owner, 2026-12-30). */
@@ -23,12 +24,12 @@ export function OtherApprovals() {
   const qc = useQueryClient();
   const days = useQuery({ queryKey: ["csm-days", "waiting"], queryFn: () => fetchDayRequests({ view: "waiting" }), refetchInterval: 60_000 });
   const leaves = useQuery({ queryKey: ["csm-leaves", "waiting"], queryFn: () => fetchCsmLeaves("waiting"), refetchInterval: 60_000 });
-  const [day, setDay] = useState<{ r: DayRequest; reject: boolean } | null>(null);
-  const [leave, setLeave] = useState<{ l: CsmLeave; reject: boolean } | null>(null);
+  const [day, setDay] = useState<{ r: DayRequest; how?: Answer } | null>(null);
+  const [leave, setLeave] = useState<{ l: CsmLeave; how?: Answer } | null>(null);
   const decide = useMutation({
-    mutationFn: (v: { r: DayRequest; note?: string; yes: boolean }) => decideDay(v.r.id, v.yes ? "approve" : "reject", v.note),
+    mutationFn: (v: { r: DayRequest; note?: string; how?: Answer }) => decideDay(v.r.id, v.how ?? "approve", v.note),
     onSuccess: (_, v) => {
-      toast.success(v.yes ? "Approved" : "Rejected", { description: `${v.r.user.name} has been told.` });
+      toast.success(v.how ? answered(v.how, v.r.user.name) : `Approved. ${v.r.user.name} has been told.`);
       setDay(null);
     },
     onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
@@ -38,9 +39,10 @@ export function OtherApprovals() {
   if (days.isPending || leaves.isPending) return <LoadingState />;
   if (!days.data || !leaves.data) return <ErrorState error={days.error ?? leaves.error} onRetry={() => { void days.refetch(); void leaves.refetch(); }} />;
   if (!days.data.requests.length && !leaves.data.leaves.length) return <EmptyState icon={Inbox} title="Nothing waiting" description="CSM leave, visits and no-uniform days show here." />;
-  const buttons = (yes: () => void, no: () => void) => (
-    <div data-actions="" className="flex shrink-0 gap-2">
-      <Button size="sm" variant="outline" className="flex-1 sm:flex-none" disabled={decide.isPending || move.isPending} onClick={no}><X aria-hidden /> Reject</Button>
+  const buttons = (yes: () => void, no: (how: Answer) => void) => (
+    <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
+      <Button size="sm" variant="outline" className="flex-1 sm:flex-none" disabled={decide.isPending || move.isPending} onClick={() => no("reject")}><X aria-hidden /> Reject</Button>
+      <SendBackButton size="sm" className="flex-1 sm:flex-none" disabled={decide.isPending || move.isPending} onClick={() => no("back")} />
       <Button size="sm" className="flex-1 sm:flex-none" disabled={decide.isPending || move.isPending} onClick={yes}><Check aria-hidden /> Approve</Button>
     </div>
   );
@@ -48,21 +50,21 @@ export function OtherApprovals() {
     <>
       <ul className="grid gap-2">
         {leaves.data.leaves.map((l) => {
-          const { className, ...opens } = rowOpen(() => setLeave({ l, reject: false }));
+          const { className, ...opens } = rowOpen(() => setLeave({ l }));
           return (
             <li key={`l${l.id}`} data-row="" data-focus={`leave-${l.id}`} {...opens} className={cn(CARD, className)}>
               <UserRoundX className="h-5 w-5 shrink-0 text-violet-600 dark:text-violet-300" aria-hidden />
               <div className="min-w-0 flex-1 text-sm">
-                <p className="flex flex-wrap items-center gap-2"><strong>Leave: {l.user.name}</strong>{l.urgent && <span className="rounded bg-orange-600 px-1.5 py-0.5 text-xs text-white">Urgent</span>}<LeavePill s={l.status} /></p>
+                <p className="flex flex-wrap items-center gap-2"><strong>Leave: {l.user.name}</strong>{l.urgent && <span className="rounded bg-orange-600 px-1.5 py-0.5 text-xs text-white">Urgent</span>}<LeavePill of={l} /></p>
                 <p>{between(l)}. {l.status === "WITH_ADMIN" ? `${l.cover?.name} accepted to cover.` : l.status === "COVER_REFUSED" ? `${l.cover?.name} cannot cover it.` : `${l.cover?.name} has not answered yet.`}</p>
                 <p className="as-typed break-words text-xs text-muted-foreground">{l.reason}</p>
               </div>
-              {buttons(() => setLeave({ l, reject: false }), () => setLeave({ l, reject: true }))}
+              {buttons(() => setLeave({ l }), (how) => setLeave({ l, how }))}
             </li>
           );
         })}
         {days.data.requests.map((r) => {
-          const { className, ...opens } = rowOpen(() => setDay({ r, reject: false }));
+          const { className, ...opens } = rowOpen(() => setDay({ r }));
           const Icon = r.kind === "VISIT" ? MapPin : Shirt;
           return (
             <li key={`d${r.id}`} data-row="" data-focus={`day-${r.id}`} {...opens} className={cn(CARD, className)}>
@@ -72,31 +74,32 @@ export function OtherApprovals() {
                 <p>{shortDay(r.day)}. {r.kind === "VISIT" ? <><ClientName name={r.client_name ?? ""} />, {r.area}</> : `${taken(r)}.`}</p>
                 <p className="as-typed break-words text-xs text-muted-foreground">{r.reason}</p>
               </div>
-              {buttons(() => decide.mutate({ r, yes: true }), () => setDay({ r, reject: true }))}
+              {buttons(() => decide.mutate({ r }), (how) => setDay({ r, how }))}
             </li>
           );
         })}
       </ul>
-      {day && !day.reject && (
+      {day && !day.how && (
         <ReviewDialog
           open
           title={`${day.r.kind_name}: ${day.r.user.name}`}
           facts={[["Date", shortDay(day.r.day)], ["Client", day.r.client_name], ["Area", day.r.area], ["This month", day.r.kind === "NO_UNIFORM" && taken(day.r)], ["Reason", <span className="as-typed">{day.r.reason}</span>]]}
           busy={decide.isPending}
-          onApprove={() => decide.mutate({ r: day.r, yes: true })}
-          onReject={() => setDay({ r: day.r, reject: true })}
+          onApprove={() => decide.mutate({ r: day.r })}
+          onReject={() => setDay({ r: day.r, how: "reject" })}
+          onSendBack={() => setDay({ r: day.r, how: "back" })}
           onClose={() => setDay(null)}
         />
       )}
-      {day?.reject && <ReasonDialog title={`Reject the request of ${day.r.user.name}?`} button="Reject" busy={decide.isPending} onClose={() => setDay(null)} onSend={(note) => decide.mutate({ r: day.r, note, yes: false })} />}
-      {leave && !leave.reject && <ApproveLeave key={leave.l.id} l={leave.l} busy={move.isPending} onReject={() => setLeave({ l: leave.l, reject: true })} onClose={() => setLeave(null)} onApprove={(cover_id) => move.mutate({ id: leave.l.id, how: "approve", cover_id })} />}
-      {leave?.reject && <ReasonDialog title={`Reject the leave of ${leave.l.user.name}?`} button="Reject" busy={move.isPending} onClose={() => setLeave(null)} onSend={(note) => move.mutate({ id: leave.l.id, how: "reject", note })} />}
+      {day?.how && <AnswerDialog how={day.how} what="this request" who={day.r.user.name} busy={decide.isPending} onClose={() => setDay(null)} onSend={(note) => decide.mutate({ r: day.r, note, how: day.how })} />}
+      {leave && !leave.how && <ApproveLeave key={leave.l.id} l={leave.l} busy={move.isPending} onAnswer={(how) => setLeave({ l: leave.l, how })} onClose={() => setLeave(null)} onApprove={(cover_id) => move.mutate({ id: leave.l.id, how: "approve", cover_id })} />}
+      {leave?.how && <AnswerDialog how={leave.how} what="this leave" who={leave.l.user.name} busy={move.isPending} onClose={() => setLeave(null)} onSend={(note) => move.mutate({ id: leave.l.id, how: leave.how!, note })} />}
     </>
   );
 }
 
 /** The cover can be changed here, and has to be when the first CSM refused. */
-function ApproveLeave({ l, busy, onApprove, onReject, onClose }: { l: CsmLeave; busy: boolean; onApprove: (cover?: number) => void; onReject: () => void; onClose: () => void }) {
+function ApproveLeave({ l, busy, onApprove, onAnswer, onClose }: { l: CsmLeave; busy: boolean; onApprove: (cover?: number) => void; onAnswer: (how: Answer) => void; onClose: () => void }) {
   const pick = l.status !== "WITH_ADMIN";
   const [cover, setCover] = useState<number | null>(l.status === "COVER_REFUSED" ? null : l.cover_id);
   return (
@@ -116,7 +119,8 @@ function ApproveLeave({ l, busy, onApprove, onReject, onClose }: { l: CsmLeave; 
           <p className="text-sm"><strong>{l.cover?.name}</strong> accepted to cover. They get this CSM's orders and clients on these days only.</p>
         )}
         <DialogFooter className="gap-2 sm:space-x-0">
-          <Button variant="outline" disabled={busy} onClick={onReject}><X aria-hidden /> Reject</Button>
+          <Button variant="outline" disabled={busy} onClick={() => onAnswer("reject")}><X aria-hidden /> Reject</Button>
+          <SendBackButton disabled={busy} onClick={() => onAnswer("back")} />
           <Button disabled={busy || !canApprove(l) || (pick && !cover)} onClick={() => onApprove(pick ? cover! : undefined)}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />} Approve</Button>
         </DialogFooter>
       </DialogContent>

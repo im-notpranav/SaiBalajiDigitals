@@ -45,7 +45,7 @@ type TimerDef = Omit<PaymentTimer, "since" | "days" | "overdue">;
 const STATUS_TIMERS: Partial<Record<PaymentRequestStatus, TimerDef>> = {
   ADMIN_REVIEW: { kind: "ADMIN_REVIEW", owner: "ADMIN", label: "Waiting for Admin approval", short: "Admin approval" },
   CCM_REVIEW: { kind: "CCM_REVIEW", owner: "COST_CONTROL_MANAGER", label: "Waiting for Cost Control review", short: "Cost Control review" },
-  INFO_REQUESTED: { kind: "REPLY", owner: "REQUESTER", label: "Returned, waiting for the requester", short: "Requester's reply" },
+  INFO_REQUESTED: { kind: "REPLY", owner: "REQUESTER", label: "Sent back, waiting for the requester", short: "Requester's reply" },
   PAYMENT_PENDING: { kind: "PAYMENT", owner: "COST_CONTROL_MANAGER", label: "Approved, waiting to be paid", short: "Payment" },
   PAID: { kind: "CLOSE", owner: "COST_CONTROL_MANAGER", label: "Paid, waiting to be closed", short: "Closing" },
 };

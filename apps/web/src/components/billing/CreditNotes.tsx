@@ -15,6 +15,9 @@ import {
   type CreditStatus,
   type CreditView,
 } from "@/api/creditNotes";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
@@ -49,8 +52,8 @@ const STATUS: Record<CreditStatus, { label: string; cls: string }> = {
   CANCELLED: { label: "Cancelled", cls: "border-muted bg-muted text-muted-foreground" },
 };
 const day = (iso: string | null) => (iso ? format(new Date(iso), "dd MMM yyyy") : "–");
-const Status = ({ status }: { status: CreditStatus }) => (
-  <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[status].cls)}>{STATUS[status].label}</span>
+const Status = ({ status, back }: { status: CreditStatus; back?: boolean }) => (
+  <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", back ? SENT_BACK.cls : STATUS[status].cls)}>{back ? SENT_BACK.label : STATUS[status].label}</span>
 );
 export const refreshCredits = (qc: QueryClient) => {
   for (const key of ["order-credits", "credit-notes", "order", "orders", "admin-waiting", "billing-bills", "billing-to-bill", "accountant-dashboard", "csm-targets", "top-clients", "register"])
@@ -104,7 +107,7 @@ export function OrderCreditNotes({ orderId, orderNo }: { orderId: number; orderN
                     <span className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
                       {n.note_no ? `${n.note_no}, ${day(n.issued_on)}. ` : ""}{KIND[n.kind].label}. <span className="as-typed">{n.reason}</span>
                     </span>
-                    <Status status={n.status} />
+                    <Status status={n.status} back={n.sent_back} />
                   </li>
                 ))}
               </ul>
@@ -119,16 +122,35 @@ export function OrderCreditNotes({ orderId, orderNo }: { orderId: number; orderN
   );
 }
 
-function AskCreditNote({ bill, orderNo, canRebill, direct, onClose }: { bill: CreditBill; orderNo: string; canRebill: boolean; direct: boolean; onClose: () => void }) {
+/** One sent back: the same form on the same bill, with what was asked for. */
+export function CreditNoteAgain({ back, onClose }: { back: Again<"credit_note">; onClose: () => void }) {
+  const { user } = useAuth();
+  const { data, error, refetch } = useQuery({ queryKey: ["order-credits", back.ask.order_id], queryFn: () => fetchOrderCredits(back.ask.order_id) });
+  const bill = data?.bills.find((b) => b.id === back.ask.invoice_id);
+  if (bill) return <AskCreditNote bill={bill} orderNo={back.title} canRebill={data!.can_rebill} direct={user?.role === "ADMIN"} back={back} onClose={onClose} />;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Credit note on bill {back.ask.invoice_no}</DialogTitle>
+          <DialogDescription>{back.title}</DialogDescription>
+        </DialogHeader>
+        {error ? <ErrorState error={error} onRetry={() => refetch()} /> : data ? <p className="text-sm">This bill is no longer on the order. Choose No Longer Needed.</p> : <LoadingState />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AskCreditNote({ bill, orderNo, canRebill, direct, back, onClose }: { bill: CreditBill; orderNo: string; canRebill: boolean; direct: boolean; back?: Again<"credit_note">; onClose: () => void }) {
   const qc = useQueryClient();
-  const [kind, setKind] = useState<CreditKind>("REDUCE");
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
+  const [kind, setKind] = useState<CreditKind>(back?.ask.kind ?? "REDUCE");
+  const [amount, setAmount] = useState(back ? String(back.ask.amount) : "");
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const value = Number(amount);
   const over = value > bill.room + 0.005;
   const ready = value > 0 && !over && reason.trim().length >= 3;
   const save = useMutation({
-    mutationFn: () => askCreditNote({ invoice_id: bill.id, kind, amount: value, reason: reason.trim() }),
+    mutationFn: () => askCreditNote({ invoice_id: bill.id, kind, amount: value, reason: reason.trim(), return_id: back?.id }),
     onSuccess: () => {
       toast.success(direct ? "Sent to Accounts to issue" : "Sent to the Admin", { description: "The bill changes once Accounts issues the credit note." });
       refreshCredits(qc);
@@ -143,6 +165,7 @@ function AskCreditNote({ bill, orderNo, canRebill, direct, onClose }: { bill: Cr
           <DialogTitle>Credit note on bill {bill.invoice_no}</DialogTitle>
           <DialogDescription>{orderNo}: up to {inr(bill.room)} before tax. The tax follows the bill.</DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} />}
         <form
           className="grid gap-4"
           onSubmit={(e: FormEvent) => {
@@ -187,16 +210,16 @@ function AskCreditNote({ bill, orderNo, canRebill, direct, onClose }: { bill: Cr
 function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () => void }) {
   const qc = useQueryClient();
   const today = format(new Date(), "yyyy-MM-dd");
-  const [saying, setSaying] = useState<"reject" | "cancel" | null>(null);
+  const [saying, setSaying] = useState<Answer | "cancel" | null>(null);
   const [reason, setReason] = useState("");
   const [no, setNo] = useState("");
   const [on, setOn] = useState(today);
   const [tax, setTax] = useState(String(n.tax_amount));
   const act = useMutation({
-    mutationFn: (how: "approve" | "reject" | "cancel" | "issue") =>
-      how === "issue" ? issueCreditNote(n.id, { note_no: no.trim(), issued_on: on, tax_amount: Number(tax || 0) }) : decideCreditNote(n.id, how, reason.trim()),
-    onSuccess: (_, how) => {
-      toast.success({ approve: "Approved. Accounts has been told to issue it.", reject: "Rejected. The CSM has been told.", cancel: "Credit note cancelled", issue: `Credit note ${no.trim()} issued` }[how]);
+    mutationFn: ({ how, text }: { how: "approve" | Answer | "cancel" | "issue"; text?: string }) =>
+      how === "issue" ? issueCreditNote(n.id, { note_no: no.trim(), issued_on: on, tax_amount: Number(tax || 0) }) : decideCreditNote(n.id, how, text),
+    onSuccess: (_, { how }) => {
+      toast.success(how === "reject" || how === "back" ? answered(how, n.asked_by?.name) : { approve: "Approved. Accounts has been told to issue it.", cancel: "Credit note cancelled", issue: `Credit note ${no.trim()} issued` }[how]);
       refreshCredits(qc);
       onClose();
     },
@@ -204,7 +227,7 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
   });
   const busy = act.isPending;
   // Whoever asked may take it back without a reason; the Admin gives one.
-  const needsReason = saying === "reject" || n.status !== "REQUESTED";
+  const needsReason = n.status !== "REQUESTED";
   const facts: [string, string | null][] = [
     ["Order", n.order.order_no],
     ["CSM", n.order.csm_name],
@@ -221,7 +244,7 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">Credit note of {inr(n.total)} <Status status={n.status} /></DialogTitle>
+          <DialogTitle className="flex flex-wrap items-center gap-2">Credit note of {inr(n.total)} <Status status={n.status} back={n.sent_back} /></DialogTitle>
           <DialogDescription><ClientName name={n.order.client_name} /></DialogDescription>
         </DialogHeader>
         <p className="as-typed break-words rounded-lg bg-muted/50 px-3 py-2 text-sm">{n.reason}</p>
@@ -234,24 +257,25 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
           ))}
         </dl>
         {n.decision_note && <p className="as-typed break-words text-sm text-muted-foreground">{n.decision_note}</p>}
-        {saying ? (
-          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (!busy && (!needsReason || reason.trim().length >= 3)) act.mutate(saying); }}>
+        {saying === "cancel" ? (
+          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (!busy && (!needsReason || reason.trim().length >= 3)) act.mutate({ how: "cancel", text: reason.trim() }); }}>
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder={needsReason ? "Write the reason" : "Reason (optional)"} aria-label="Reason" autoFocus />
-            {saying === "cancel" && n.status === "ISSUED" && <p className="text-xs text-muted-foreground">The bill goes back to its full amount. This is refused when the work is already on another bill.</p>}
+            {n.status === "ISSUED" && <p className="text-xs text-muted-foreground">The bill goes back to its full amount. This is refused when the work is already on another bill.</p>}
             <DialogFooter className="gap-2 sm:space-x-0">
               <Button type="button" variant="ghost" disabled={busy} onClick={() => setSaying(null)}>Back</Button>
-              <Button type="submit" variant="destructive" disabled={busy || (needsReason && reason.trim().length < 3)}>{saying === "reject" ? "Reject credit note" : "Cancel credit note"}</Button>
+              <Button type="submit" variant="destructive" disabled={busy || (needsReason && reason.trim().length < 3)}>Cancel credit note</Button>
             </DialogFooter>
           </form>
         ) : n.can_issue ? (
-          <form className="grid gap-3 rounded-xl border p-3" onSubmit={(e) => { e.preventDefault(); if (no.trim() && on && !busy) act.mutate("issue"); }}>
+          <form className="grid gap-3 rounded-xl border p-3" onSubmit={(e) => { e.preventDefault(); if (no.trim() && on && !busy) act.mutate({ how: "issue" }); }}>
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="grid gap-1 text-xs font-medium">Credit note number<Input value={no} maxLength={50} onChange={(e) => setNo(e.target.value)} required autoFocus /></label>
               <label className="grid gap-1 text-xs font-medium">Date<Input type="date" max={today} value={on} onChange={(e) => setOn(e.target.value)} required /></label>
               <label className="grid gap-1 text-xs font-medium">Tax (₹)<Input type="number" inputMode="decimal" min="0" step="0.01" value={tax} onChange={(e) => setTax(e.target.value)} /></label>
             </div>
             <DialogFooter data-actions="" className="gap-2 sm:space-x-0">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => setSaying("reject")}><X aria-hidden /> Send back</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setSaying("reject")}><X aria-hidden /> Reject</Button>
+              <SendBackButton disabled={busy} onClick={() => setSaying("back")} />
               <Button type="submit" disabled={busy || !no.trim() || !on}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Issue {inr(n.amount + Number(tax || 0))}</Button>
             </DialogFooter>
           </form>
@@ -259,9 +283,11 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
           <DialogFooter data-actions="" className="gap-2 sm:space-x-0">
             {n.can_cancel && <Button variant="outline" disabled={busy} onClick={() => setSaying("cancel")}>Cancel credit note</Button>}
             {n.can_decide && <Button variant="outline" disabled={busy} onClick={() => setSaying("reject")}><X aria-hidden /> Reject</Button>}
-            {n.can_decide && <Button disabled={busy} onClick={() => act.mutate("approve")}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Approve</Button>}
+            {n.can_decide && <SendBackButton disabled={busy} onClick={() => setSaying("back")} />}
+            {n.can_decide && <Button disabled={busy} onClick={() => act.mutate({ how: "approve" })}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Approve</Button>}
           </DialogFooter>
         )}
+        {(saying === "reject" || saying === "back") && <AnswerDialog how={saying} what="this credit note" who={n.asked_by?.name} busy={busy} onSend={(text) => act.mutate({ how: saying, text })} onClose={() => setSaying(null)} />}
       </DialogContent>
     </Dialog>
   );
@@ -292,7 +318,7 @@ export function CreditNotesTable({ views = ["issue", "waiting", "done"] }: { vie
       Amount: { number: (r) => r.total, unit: "₹" },
       Asked: { date: (r) => r.created_at },
       "Credit note": (r) => r.note_no ?? "Not issued",
-      Status: (r) => STATUS[r.status].label,
+      Status: (r) => (r.sent_back ? SENT_BACK : STATUS[r.status]).label,
     },
     { more: (r) => r.reason, placeholder: "Search order, client, bill or credit note" },
   );
@@ -341,7 +367,7 @@ export function CreditNotesTable({ views = ["issue", "waiting", "done"] }: { vie
                     <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.created_at)}</td>
                     {view === "done" && <td className="whitespace-nowrap px-4 py-2.5 text-xs">{r.note_no ? <>{r.note_no}<span className="block text-muted-foreground">{day(r.issued_on)}</span></> : "–"}</td>}
                     <td className="px-4 py-2.5 text-right">
-                      {view === "done" ? <Status status={r.status} /> : <Button size="sm" variant={deciding(r) ? "default" : "outline"} onClick={() => setOpenId(r.id)}>{r.can_issue ? "Issue" : r.can_decide ? "Check" : "Open"}</Button>}
+                      {view === "done" ? <Status status={r.status} back={r.sent_back} /> : <Button size="sm" variant={deciding(r) ? "default" : "outline"} onClick={() => setOpenId(r.id)}>{r.can_issue ? "Issue" : r.can_decide ? "Check" : "Open"}</Button>}
                     </td>
                   </tr>
                 ))}

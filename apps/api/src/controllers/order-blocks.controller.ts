@@ -6,6 +6,7 @@ import { safely } from "../middlewares/errors";
 import { dbId } from "../utils/db-id";
 import { notifyUser, sentence } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { activeRelease, blockStateFor, EXCEPTION_DAYS } from "../utils/order-blocks";
 
 /**
@@ -44,8 +45,12 @@ export const requestException = async (req: Request, res: Response) => {
     if (!state.blocked) return res.status(400).json({ message: `${client.name} is not on hold. You can open the order.` });
     if (state.exception) return res.status(409).json({ message: "You already have an approved exception for this client. Open the order." });
     if (state.pending_request) return res.status(409).json({ message: "Your request for this client is already with the admin." });
-    const created = await prisma.orderBlockException.create({
-      data: { client_name: client.name, reason: parsed.data.reason, requested_by: user.id },
+    const created = await prisma.$transaction(async (tx) => {
+      const made = await tx.orderBlockException.create({
+        data: { client_name: client.name, reason: parsed.data.reason, requested_by: user.id },
+      });
+      await resolveReturn(tx, req, "order_block", made.id);
+      return made;
     });
     await notifyApprovers({
       kinds: ["CLIENT_HOLD"],
@@ -57,6 +62,7 @@ export const requestException = async (req: Request, res: Response) => {
     }).catch(() => {});
     return res.status(201).json({ exception: created });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("requestException", err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -98,7 +104,7 @@ export const listExceptions = async (req: Request, res: Response) => {
             : undefined,
       })),
     );
-    return res.json({ exceptions });
+    return res.json({ exceptions: await markReturned("order_block", exceptions) });
   } catch (err) {
     console.error("listExceptions", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -122,13 +128,20 @@ async function decide(req: Request, res: Response, approve: boolean) {
   if (!approve && !note) return res.status(400).json({ message: "Say why the exception is refused." });
   const admin = req.user!;
   try {
-    const r = await prisma.orderBlockException.updateMany({
-      where: { id, status: "PENDING" },
-      data: { status: approve ? "APPROVED" : "REJECTED", decided_by: admin.id, decided_at: new Date(), decision_note: note },
+    const done = await prisma.$transaction(async (tx) => {
+      const r = await tx.orderBlockException.updateMany({
+        where: { id, status: "PENDING" },
+        data: { status: approve ? "APPROVED" : "REJECTED", decided_by: admin.id, decided_at: new Date(), decision_note: note },
+      });
+      if (r.count === 0) return null;
+      const row = await tx.orderBlockException.findUniqueOrThrow({ where: { id } });
+      const back = !approve && sendsBack(req) ? await recordReturn(tx, { source: "order_block", ref_id: id, note: note!, returned_by: admin.id, user_id: row.requested_by }) : null;
+      return { row, back };
     });
-    if (r.count === 0) return res.status(409).json({ message: "This request was already decided or withdrawn." });
-    const row = await prisma.orderBlockException.findUniqueOrThrow({ where: { id } });
-    if (row.requested_by)
+    if (!done) return res.status(409).json({ message: "This request was already decided or withdrawn." });
+    const { row, back } = done;
+    if (back) await tellSentBack(back, admin, `a new order for ${row.client_name}`);
+    else if (row.requested_by)
       await notifyUser(
         row.requested_by,
         approve ? `Exception allowed for ${row.client_name}` : `Exception refused for ${row.client_name}`,
@@ -141,6 +154,7 @@ async function decide(req: Request, res: Response, approve: boolean) {
       ).catch(() => {});
     return res.json({ exception: row });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("decideException", err);
     return res.status(500).json({ message: "Internal server error" });
   }

@@ -14,7 +14,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { fetchEmployeePay, type EmployeePay } from "@/api/employeeBank";
 import { rowOpen } from "@/hooks/useRowLink";
 import { roleLabel } from "@/lib/constants";
+import { spacedMobile } from "@/lib/upi";
 import { BankFields, NO_BANK, applyBankDraft, bankProblem } from "./BankDetails";
+
+/** Something of the account itself is saved, and not the UPI number alone. */
+const hasAccount = ({ bank: b }: EmployeePay) => !!b && !!(b.account_name || b.account_number || b.bank_name || b.ifsc);
 
 /**
  * Bank details and payment QR of every employee, for the Admin and Cost Control; the field staff's
@@ -27,11 +31,12 @@ export function EmployeeBankPage({ qrOnly }: { qrOnly: boolean }) {
   const { data, isPending, error, refetch } = useQuery({ queryKey: ["employee-bank", "all"], queryFn: fetchEmployeePay });
   const words = q.trim().toLowerCase();
   const rolesOf = (p: EmployeePay) => p.roles.map((r) => roleLabel(r));
-  const found = (data?.people ?? []).filter((p) => !words || `${p.name} ${p.username} ${rolesOf(p).join(" ")} ${p.bank?.bank_name ?? ""} ${p.bank?.account_number ?? ""}`.toLowerCase().includes(words));
+  const found = (data?.people ?? []).filter((p) => !words || `${p.name} ${p.username} ${rolesOf(p).join(" ")} ${p.bank?.bank_name ?? ""} ${p.bank?.account_number ?? ""} ${p.bank?.upi_number ?? ""}`.toLowerCase().includes(words));
   const t = useTableTools(found, {
     Employee: (p) => p.name,
     Role: rolesOf,
-    "Bank Details": (p) => (p.bank ? "Added" : "Not Added"),
+    "Bank Details": (p) => (hasAccount(p) ? "Added" : "Not Added"),
+    UPI: (p) => (p.bank?.upi_number ? "Added" : "Not Added"),
     QR: (p) => (p.qr ? "Added" : "Not Added"),
   });
   const close = () => {
@@ -42,7 +47,7 @@ export function EmployeeBankPage({ qrOnly }: { qrOnly: boolean }) {
     <>
       <PageHeader
         title={qrOnly ? "Field Staff QR" : "Employee Bank Details"}
-        description={qrOnly ? "Add or replace the payment QR of pasters, helpers and drivers." : "The bank account and payment QR of every employee."}
+        description={qrOnly ? "Add or replace the payment QR of pasters, helpers and drivers." : "The bank account, UPI number and payment QR of every employee."}
         crumbs={[{ label: qrOnly ? "Field Staff QR" : "Employee Bank Details" }]}
       />
       <div className="surface-panel mb-4 p-3">
@@ -65,6 +70,7 @@ export function EmployeeBankPage({ qrOnly }: { qrOnly: boolean }) {
                 <TableHead>Employee{t.filter("Employee")}</TableHead>
                 <TableHead>Role{t.filter("Role")}</TableHead>
                 {!qrOnly && <TableHead>Bank Details{t.filter("Bank Details")}</TableHead>}
+                {!qrOnly && <TableHead>UPI Number{t.filter("UPI")}</TableHead>}
                 <TableHead>Payment QR{t.filter("QR")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -78,7 +84,7 @@ export function EmployeeBankPage({ qrOnly }: { qrOnly: boolean }) {
                   <TableCell>{rolesOf(p).join(", ")}</TableCell>
                   {!qrOnly && (
                     <TableCell>
-                      {p.bank ? (
+                      {p.bank && hasAccount(p) ? (
                         <>
                           <div>{p.bank.bank_name || p.bank.account_name}</div>
                           <div className="text-xs tabular-nums text-muted-foreground">{[p.bank.account_number, p.bank.ifsc].filter(Boolean).join(" · ")}</div>
@@ -88,6 +94,7 @@ export function EmployeeBankPage({ qrOnly }: { qrOnly: boolean }) {
                       )}
                     </TableCell>
                   )}
+                  {!qrOnly && <TableCell className="whitespace-nowrap tabular-nums">{p.bank?.upi_number ? spacedMobile(p.bank.upi_number) : <span className="text-muted-foreground">Not Added</span>}</TableCell>}
                   <TableCell>{p.qr ? <Badge className="bg-success/15 text-success hover:bg-success/20">Added</Badge> : <span className="text-muted-foreground">Not Added</span>}</TableCell>
                 </TableRow>
               ))}

@@ -75,15 +75,15 @@ describe("payments on the order", () => {
     expect(seen.body.figures).toMatchObject({ received: 450, advance: 0 });
   });
 
-  it("finds any order by number, keeps the lists to installed work, and hides money from others", async () => {
+  it("finds any order by number in both lists, and hides money from others", async () => {
     const { order } = await makeOrder(csm);
     const found = await as(accounts).get(`/api/billing/payment-orders?q=${order.order_no}`);
     expect(found.body.orders).toHaveLength(1);
     expect(found.body.orders[0]).toMatchObject({ value: 1000, paid: 0, state: "none" });
-    expect((await as(accounts).get(`/api/orders?q=${order.order_no}`)).body.total).toBe(0);
-    await pay(order.id, 100);
+    // All Orders has every order, with or without work done on it (owner, 2027-01-01).
     expect((await as(accounts).get(`/api/orders?q=${order.order_no}`)).body.total).toBe(1);
 
+    await pay(order.id, 100);
     expect((await as(pm).get(`/api/orders/${order.id}`)).body.payments).toEqual([]);
     for (const u of [csm, pm]) expect((await as(u).get(`/api/orders/${order.id}/payments`)).status).toBe(403);
   });

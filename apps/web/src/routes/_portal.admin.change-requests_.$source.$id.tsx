@@ -11,8 +11,9 @@ import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { CsmTag } from "@/components/orders/CsmTag";
-import { CHANGE_STATUS_STYLE } from "@/components/orders/RequestChange";
-import { DecideDialog } from "@/components/change-requests/DecideDialog";
+import { CHANGE_STATUS_STYLE, changeStatusLabel } from "@/components/orders/RequestChange";
+import { SendBackButton } from "@/components/approvals/AnswerDialog";
+import { canSendBack, DecideDialog, type DecideAction } from "@/components/change-requests/DecideDialog";
 import { fetchChangeRequestView, type LineEditPayload, type QueueRow, type RateChangePayload } from "@/api/changeRequests";
 import { fetchOrder } from "@/api/orders";
 import { useAuth } from "@/lib/auth-store";
@@ -224,7 +225,7 @@ function ComparePage() {
   const { source, id } = Route.useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
+  const [deciding, setDeciding] = useState<DecideAction | null>(null);
   const [onlyChanges, setOnlyChanges] = useState(false);
 
   const view = useQuery({ queryKey: ["change-requests", "view", source, id], queryFn: () => fetchChangeRequestView(source, Number(id)) });
@@ -252,13 +253,13 @@ function ComparePage() {
       <PageHeader
         title={`${row.label} · ${row.order.order_no}`}
         description={`${short(row.order.client_name)} · asked by ${row.requester?.name ?? "—"} on ${format(new Date(row.created_at), "dd MMM yyyy, h:mm a")}`}
-        crumbs={[{ label: "Orders" }, { label: "Change Requests", to: "/admin/change-requests" }, { label: row.order.order_no }]}
+        crumbs={[{ label: "Approvals", to: "/admin/approvals" }, { label: row.order.order_no }]}
         actions={
           <>
             <LibrarySearch />
             <Button variant="ghost" asChild>
-              <Link to="/admin/change-requests">
-                <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden /> Queue
+              <Link to="/admin/approvals" search={{ tab: "change_requests" }}>
+                <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden /> Approvals
               </Link>
             </Button>
             <Button variant="outline" asChild>
@@ -271,6 +272,7 @@ function ComparePage() {
                 <Button variant="outline" onClick={() => setDeciding("reject")}>
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>
+                {canSendBack(row) && <SendBackButton onClick={() => setDeciding("back")} />}
                 <Button onClick={() => setDeciding("approve")}>
                   <Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve
                 </Button>
@@ -285,7 +287,7 @@ function ComparePage() {
           {/* What was asked, in words. */}
           <section className="surface-panel space-y-2 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", CHANGE_STATUS_STYLE[row.status])}>{row.status.toLowerCase()}</span>
+              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", CHANGE_STATUS_STYLE[row.status])}>{changeStatusLabel(row.status)}</span>
               <CsmTag id={row.order.created_by} name={row.order.creator_name} compact />
               {model.clientAfter && (
                 <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">
@@ -301,8 +303,8 @@ function ComparePage() {
             )}
             {row.decided_at && (
               <p className="text-xs text-muted-foreground">
-                {row.status.toLowerCase()} by {row.decider?.name ?? "admin"} on {format(new Date(row.decided_at), "dd MMM yyyy, h:mm a")}
-                {row.decision_note && ` · ${row.decision_note}`}
+                {changeStatusLabel(row.status)} by {row.decider?.name ?? "admin"} on {format(new Date(row.decided_at), "dd MMM yyyy, h:mm a")}
+                {row.decision_note && <> · <span className="as-typed">{row.decision_note}</span></>}
               </p>
             )}
           </section>
@@ -376,7 +378,8 @@ function ComparePage() {
                 <Button variant="outline" onClick={() => setDeciding("reject")}>
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>
-                <Button onClick={() => setDeciding("approve")}>
+                {canSendBack(row) && <SendBackButton onClick={() => setDeciding("back")} />}
+                <Button className="col-span-2" onClick={() => setDeciding("approve")}>
                   <Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve
                 </Button>
               </div>
@@ -392,7 +395,7 @@ function ComparePage() {
       </div>
 
       {deciding && (
-        <DecideDialog row={row} action={deciding} onClose={() => setDeciding(null)} onDecided={() => navigate({ to: "/admin/change-requests" })} />
+        <DecideDialog row={row} action={deciding} onClose={() => setDeciding(null)} onDecided={() => navigate({ to: "/admin/approvals", search: { tab: "change_requests" } })} />
       )}
     </>
   );

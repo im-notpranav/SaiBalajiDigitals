@@ -23,6 +23,20 @@ export type LowRateColumns = {
   low_rate_reason: string | null;
 };
 
+/** The rate of a line item for one client on one day: its standard, and the lowest that needs no approval. Null without a standard. */
+export async function allowedRates(clientName: string, on: Date | string = new Date()): Promise<(media: string) => { standard: number; allowed: number } | null> {
+  const [media, card] = await Promise.all([
+    prisma.media.findMany({ where: { standard_rate: { not: null }, rate_varies: false, is_transport: false }, select: { name: true, standard_rate: true } }),
+    cardRatesFor(clientName, on),
+  ]);
+  const standards = new Map(media.map((m) => [nameKey(m.name), Number(m.standard_rate)]));
+  const cards = new Map([...card.values()].map((c) => [nameKey(c.media), c.rate]));
+  return (name) => {
+    const standard = standards.get(nameKey(name));
+    return standard == null ? null : { standard, allowed: Math.min(standard, cards.get(nameKey(name)) ?? standard) };
+  };
+}
+
 /** Judges a CSM's rates for one client on one day. An admin's rate is never held. */
 export async function lowRateCheck(
   user: { id: number; role: string },
@@ -31,19 +45,12 @@ export async function lowRateCheck(
   reason?: string | null,
 ): Promise<(media: string, rate: number) => Partial<LowRateColumns>> {
   if (user.role === "ADMIN") return () => ({});
-  const [media, card] = await Promise.all([
-    prisma.media.findMany({ where: { standard_rate: { not: null }, rate_varies: false, is_transport: false }, select: { name: true, standard_rate: true } }),
-    cardRatesFor(clientName, on),
-  ]);
-  const standards = new Map(media.map((m) => [nameKey(m.name), Number(m.standard_rate)]));
-  const cards = new Map([...card.values()].map((c) => [nameKey(c.media), c.rate]));
+  const of = await allowedRates(clientName, on);
   const at = new Date();
   return (name, rate) => {
-    const standard = standards.get(nameKey(name));
-    if (standard == null) return {};
-    const floor = Math.min(standard, cards.get(nameKey(name)) ?? standard);
-    if (atLeast(rate, floor)) return {};
-    return { low_rate_state: "PENDING", low_rate_asked: rate, low_rate_standard: standard, low_rate_by: user.id, low_rate_at: at, low_rate_reason: reason || null };
+    const known = of(name);
+    if (!known || atLeast(rate, known.allowed)) return {};
+    return { low_rate_state: "PENDING", low_rate_asked: rate, low_rate_standard: known.standard, low_rate_by: user.id, low_rate_at: at, low_rate_reason: reason || null };
   };
 }
 

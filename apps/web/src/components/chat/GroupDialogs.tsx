@@ -15,6 +15,8 @@ import {
   setChatOwner,
   updateChatGroup,
 } from "@/api/chat";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,20 +70,23 @@ export function NewMessageDialog({
 }
 
 export function NewGroupDialog({
+  back,
   onClose,
   onMade,
 }: {
+  /** One sent back: the form opens as it was filled in. */
+  back?: Again<"chat_group">;
   onClose: () => void;
   onMade: (room: number) => void;
 }) {
   const qc = useQueryClient();
   const isAdmin = useAuth().user?.role === "ADMIN";
-  const [name, setName] = useState("");
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [roles, setRoles] = useState<string[]>([]);
+  const [name, setName] = useState(back?.ask.name ?? "");
+  const [picked, setPicked] = useState<Set<number>>(new Set(back?.ask.members.map((m) => m.id)));
+  const [roles, setRoles] = useState<string[]>(back?.ask.auto_roles ?? []);
   const make = useMutation({
     mutationFn: () =>
-      createChatGroup({ name: name.trim(), member_ids: [...picked], auto_roles: roles }),
+      createChatGroup({ name: name.trim(), member_ids: [...picked], auto_roles: roles, return_id: back?.id }),
     onSuccess: (r) => {
       toast.success(r.status === "ACTIVE" ? "Group created" : "Sent to the Admin for approval");
       void qc.invalidateQueries({ queryKey: ["chat"] });
@@ -101,6 +106,7 @@ export function NewGroupDialog({
               : "The Admin approves it first. After that you add and remove its members yourself."}
           </DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} />}
         <div className="grid gap-1.5">
           <Label htmlFor="group-name">Group name</Label>
           <Input

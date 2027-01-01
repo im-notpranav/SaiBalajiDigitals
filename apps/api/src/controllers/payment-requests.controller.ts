@@ -32,6 +32,7 @@ import {
   STAGE_REVIEWER,
   STATUS_LABELS,
   availableActions,
+  stepOf,
   blockedActions,
   checkTransition,
   entryStage,
@@ -57,11 +58,11 @@ import {
   storeFor,
 } from "../utils/payment-files";
 import { moveMoney } from "../utils/bank-ledger";
-import { defaultPayTo, partiesOf, payeeAndAsker, payeeName, peopleOnOrders, fieldPeople } from "../utils/payment-payees";
+import { defaultPayTo, keepsPayDetailsOf, otherSavedNumber, partiesOf, payeeAndAsker, payeeName, peopleOnOrders, fieldPeople } from "../utils/payment-payees";
 import { discardQr, newestQr, qrProblem, qrSelect, qrView, savedQrs, storeQr, type StoredQr } from "../utils/pay-qr";
 import { generalOrderWhere, searchGeneralOrders } from "../utils/general-expenses";
 import { deriveYY } from "../utils/order-sequence";
-import { billBlockOf, blockedRequesters } from "../utils/payment-bill-block";
+import { billBlockOf, billDueBy, blockedRequesters } from "../utils/payment-bill-block";
 import { notifyUser as notifyUserNow } from "../services/notifications.service";
 
 /**
@@ -116,8 +117,8 @@ const eventRole = (a: Actor) => (a.acting_role ?? a.role) as Role;
 /* ------------------------------------------------------------------ shapes */
 
 const requestInclude = {
-  order: { select: { id: true, order_no: true, client_name: true, status: true, is_general: true, created_by: true, creator_name: true, stores: { select: { store_name: true }, orderBy: { s_no: "asc" } } } },
-  workJob: { select: { id: true, work_details: true, start_date: true, stores: { select: { orderStore: { select: { store_name: true } } } } } },
+  order: { select: { id: true, order_no: true, client_name: true, status: true, cancelled_at: true, is_general: true, created_by: true, creator_name: true, stores: { select: { store_name: true, location: true }, orderBy: { s_no: "asc" } } } },
+  workJob: { select: { id: true, work_details: true, start_date: true, route: true, area: { select: { name: true } }, stores: { select: { orderStore: { select: { store_name: true, location: true } } } } } },
   // Only the short name is ever shown on a request (owner, 2026-12-22).
   bank: { select: { id: true, short_name: true } },
   bankEntries: {
@@ -127,15 +128,16 @@ const requestInclude = {
   },
   expenseAccepter: { select: { id: true, name: true } },
   auditor: { select: { id: true, name: true } },
-  requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr } },
-  payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr } },
+  // The saved UPI number is compared on the server and taken off before a person is sent out.
+  requester: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr, bank: { select: { upi_number: true } } } },
+  payee: { select: { id: true, name: true, role: true, phone: true, emp_code: true, pay_qrs: newestQr, bank: { select: { upi_number: true } } } },
   qr: { select: qrSelect },
   payer: { select: { id: true, name: true } },
   closer: { select: { id: true, name: true } },
   // Only the kinds, for the counts and the "bill missing" flag; never the files themselves.
   attachments: { where: { deleted_at: null }, select: { kind: true } },
   // Approvals so far: who may still cancel, and whether a requester's files are frozen.
-  events: { where: { action: { in: ["APPROVE", "RESUBMIT"] } }, select: { action: true, from_status: true, actor: { select: { id: true, name: true } } }, orderBy: { id: "asc" } },
+  events: { where: { action: { in: ["APPROVE", "RESUBMIT", "RETURN"] } }, select: { action: true, from_status: true, to_status: true, actor: { select: { id: true, name: true } } }, orderBy: { id: "asc" } },
 } satisfies Prisma.PaymentRequestInclude;
 
 type RequestRow = Prisma.PaymentRequestGetPayload<{ include: typeof requestInclude }>;
@@ -152,6 +154,8 @@ interface OrderMoney {
   paid: number;
   requests: number;
   over_value: boolean;
+  /** An item on it is ticked "no order value limit" in the Master Library. */
+  no_limit: boolean;
 }
 
 /** Working days after which a waiting request turns red (Admin → Settings). */
@@ -168,10 +172,23 @@ async function reviewerRoleFor(db: Db, status: PaymentRequestStatus | null | und
   return role;
 }
 
-type ApprovalEvent = { action: string; from_status: PaymentRequestStatus | null };
-/** The approvals that still stand: a rejected request sent again starts its review afresh. */
+type ApprovalEvent = { action: string; from_status: PaymentRequestStatus | null; to_status: PaymentRequestStatus };
+const STEPS: PaymentRequestStatus[] = ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"];
+/**
+ * The approvals that still stand. A rejected request sent again starts its review afresh; one that
+ * was sent back keeps the approvals given before the step it returns to.
+ */
 const standing = <E extends ApprovalEvent>(events: E[]): E[] =>
-  events.slice(events.map((e) => e.action === "RESUBMIT" && e.from_status === "REJECTED").lastIndexOf(true) + 1);
+  events.reduce<E[]>((kept, e) => {
+    if (e.action !== "RESUBMIT") return [...kept, e];
+    return e.from_status === "REJECTED" ? [] : kept.filter((k) => STEPS.indexOf(k.from_status!) < STEPS.indexOf(e.to_status));
+  }, []);
+/**
+ * The request with the step it was sent back from, read from its history: the column has a database
+ * check that knows the two review steps only, not payment.
+ */
+const withStepLeft = <R extends { status: PaymentRequestStatus; returned_from: PaymentRequestStatus | null; events: ApprovalEvent[] }>(r: R): R =>
+  r.status === "INFO_REQUESTED" ? { ...r, returned_from: r.events.filter((e) => e.action === "RETURN").at(-1)?.from_status ?? r.returned_from } : r;
 const adminApprovedIn = (events: ApprovalEvent[]) =>
   standing(events).some((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW");
 /** The money has gone out, so more can be sent or some can come back. */
@@ -186,7 +203,7 @@ const approvedOnceOn = async (tx: Prisma.TransactionClient, id: number) =>
   approvedOnceIn(
     await tx.paymentRequestEvent.findMany({
       where: { request_id: id, action: { in: ["APPROVE", "RESUBMIT"] } },
-      select: { action: true, from_status: true },
+      select: { action: true, from_status: true, to_status: true },
       orderBy: { id: "asc" },
     }),
   );
@@ -196,15 +213,20 @@ const savedQrOf = (r: RequestRow) => (r.payee_name ? null : ((r.payee ?? r.reque
 /** The QR to pay on: the person's newest until the money is sent, then the one it was sent to. */
 const qrToPay = (r: RequestRow) =>
   r.upi_method !== "QR" || !r.qr ? null : r.qr.user_id === null || MONEY_OUT.includes(r.status) ? r.qr : (savedQrOf(r) ?? r.qr);
-const withoutQrs = <T extends { pay_qrs: unknown }>({ pay_qrs: _, ...person }: T) => person;
+/** A person as others may see them: neither their QRs nor their saved UPI number goes along. */
+const publicPerson = <T extends { pay_qrs: unknown; bank: unknown }>({ pay_qrs: _, bank: _bank, ...person }: T) => person;
+/** Cost Control and the Admin, who may see people's bank details; not someone reading or approving in an Admin's place. */
+const seesBankDetails = (a: Actor) => isReviewerRole(a.role) && !a.view_only && !a.acting_role;
 
-function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undefined, threshold: number, ccmMissing = false) {
+function serializeRequest(row: RequestRow, actor: Actor, money: OrderMoney | undefined, threshold: number, ccmMissing = false) {
+  const r = withStepLeft(row);
   const files: Record<PaymentAttachmentKind, number> = { BILL: 0, PHOTO: 0, RECEIPT: 0 };
   for (const a of r.attachments) files[a.kind]++;
   const timers = paymentTimers(r, files.BILL, threshold);
   const ctx: TransitionContext = { billCount: files.BILL, adminApproved: adminApprovedIn(r.events), noActiveCcm: ccmMissing, ...expenseCtx(r) };
   const { stores, ...order } = r.order;
-  const jobStores = (r.workJob?.stores ?? []).map((s) => s.orderStore?.store_name).filter(Boolean) as string[];
+  const jobStores = (r.workJob?.stores ?? []).flatMap((s) => s.orderStore ?? []);
+  const where = jobStores.length ? jobStores : stores;
   const reviewer = isReviewerRole(actor.role);
   const paidOut = r.paid_amount == null ? null : Number(r.paid_amount);
   const spent = r.expense_amount == null ? null : Number(r.expense_amount);
@@ -213,7 +235,9 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
   return {
     id: r.id,
     order,
-    store_names: jobStores.length ? jobStores : stores.map((s) => s.store_name),
+    store_names: where.map((s) => s.store_name),
+    /** The field job's route or area, else where the stores are. */
+    work_area: r.workJob?.route?.trim() || r.workJob?.area?.name || [...new Set(where.map((s) => s.location.trim()).filter(Boolean))].join(", ") || null,
     ...(reviewer ? { bank: r.bank } : {}),
     /** Money sent after the first payment, and money sent back. `paid_amount` already counts both. */
     money: {
@@ -247,12 +271,14 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
       can_check: actsForCcm && r.status === "PAID" && !!r.expense_sent_at && !r.expense_accepted_at,
     },
     work_job: r.workJob && { id: r.workJob.id, work_details: r.workJob.work_details, start_date: r.workJob.start_date.toISOString().slice(0, 10) },
-    requester: withoutQrs(r.requester),
+    requester: publicPerson(r.requester),
     /** Set when a CSM asked for someone else: a person on the order, or a name typed in. */
-    payee: r.payee ? withoutQrs(r.payee) : (r.payee_name ? { id: null, name: r.payee_name, role: null, phone: null, emp_code: null } : null),
+    payee: r.payee ? publicPerson(r.payee) : (r.payee_name ? { id: null, name: r.payee_name, role: null, phone: null, emp_code: null } : null),
     amount: Number(r.amount),
     upi_method: r.upi_method,
     upi_id: r.upi_id,
+    /** The person's saved UPI number, when this request is paid on another one. */
+    ...(seesBankDetails(actor) ? { saved_upi_number: otherSavedNumber(r) } : {}),
     /** The QR to pay on. `changed`: it was replaced after the request was made. */
     qr: qrToPay(r) && { ...qrView(qrToPay(r))!, changed: qrToPay(r)!.id !== r.qr_id },
     /** What the person paid has saved, for correcting the request. */
@@ -275,13 +301,15 @@ function serializeRequest(r: RequestRow, actor: Actor, money: OrderMoney | undef
     /** Shown to those who review; a requester is not told. */
     ...(reviewer ? { audited_at: r.audited_at, audited_by: r.auditor } : {}),
     is_mine: r.requested_by === actor.id,
-    fallback_reason_required: !actor.view_only && actor.role === "ADMIN" && ccmMissing && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status),
+    fallback_reason_required: !actor.view_only && actor.role === "ADMIN" && ccmMissing && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(stepOf(r)),
     actions: actor.view_only ? [] : availableActions(r, actor, ctx),
     /** Actions the viewer may take but that wait on something, with the reason. */
     blocked_actions: actor.view_only ? [] : blockedActions(r, actor, ctx),
     attachment_counts: files,
     /** Still open, raised with bill details, and no bill attached yet: it cannot close like this. */
     bill_missing: r.bill_details_required && files.BILL === 0 && OPEN_PAYMENT_STATUSES.includes(r.status),
+    /** Once paid: the day after which a missing bill holds up the person's next payment. */
+    bill_due_by: r.bill_details_required && files.BILL === 0 && r.status === "PAID" && r.paid_at ? billDueBy(r.paid_at) : null,
     attach_kinds: attachKindsFor(r, actor),
     /** What it is waiting on and for how many working days; overdue ones show red. */
     timers,
@@ -315,7 +343,7 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
   if (ids.length === 0) return out;
 
   const [orders, asked, paid, noLimit] = await Promise.all([
-    db.order.findMany({ where: { id: { in: ids }, OR: [{ is_general: true }, { is_general: false }] }, select: { id: true, is_general: true, items: true, adjustments: { where: { status: "Approved" } } } }),
+    db.order.findMany({ where: { id: { in: ids }, OR: [{ is_general: true }, { is_general: false }] }, select: { id: true, is_general: true, cancelled_at: true, items: true, adjustments: { where: { status: "Approved" } } } }),
     db.paymentRequest.groupBy({
       by: ["order_id"],
       where: { order_id: { in: ids }, status: { in: LIVE_PAYMENT_STATUSES } },
@@ -333,9 +361,11 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
   for (const o of orders) {
     const a = asked.find((x) => x.order_id === o.id);
     const p = paid.find((x) => x.order_id === o.id);
-    const order_value = computeTotals(o.items, o.adjustments).total_amount;
+    // A cancelled order is worth nothing, and has no value to go over.
+    const order_value = o.cancelled_at ? 0 : computeTotals(o.items, o.adjustments).total_amount;
     // Extra money sent later was asked for too; what came back no longer counts.
     const requested = Math.round((Number(a?._sum.amount ?? 0) + Number(a?._sum.extra_amount ?? 0) - Number(a?._sum.returned_amount ?? 0)) * 100) / 100;
+    const no_limit = !o.is_general && o.items.some((i) => freeItems.has(i.media.trim().toLowerCase()));
     out.set(o.id, {
       order_value,
       requested,
@@ -343,7 +373,8 @@ async function orderMoney(db: Db, orderIds: number[]): Promise<Map<number, Order
       requests: a?._count._all ?? 0,
       // Office expenses have no order value to go over. One line item ticked "no order value limit"
       // in Master Library (recce, rectification) lifts it for the whole order (owner, 2026-12-28).
-      over_value: !o.is_general && requested > order_value + 0.005 && !o.items.some((i) => freeItems.has(i.media.trim().toLowerCase())),
+      over_value: !o.is_general && !o.cancelled_at && requested > order_value + 0.005 && !no_limit,
+      no_limit,
     });
   }
   return out;
@@ -355,6 +386,7 @@ const kindFor: Partial<Record<WorkflowAction, string>> = {
   APPROVE: "success",
   MARK_PAID: "success",
   REJECT: "warning",
+  RETURN: "warning",
   CANCEL: "warning",
 };
 
@@ -433,6 +465,8 @@ async function notifyAfter(
     const role = await reviewerRoleFor(tx, stage);
     await notifyReviewers(tx, role, partiesOf(r), no, title, body, k, r.id, wa[0], wa[1], r.order.is_general, stage === "ADMIN_REVIEW" && !r.order.is_general ? kindOfPayment(r) : undefined);
   };
+  /** Approved and waiting to be paid, it is Cost Control who carries on. */
+  const reviewStage = (step: PaymentRequestStatus) => (step === "PAYMENT_PENDING" ? "CCM_REVIEW" : step);
   const who = [no, amount, forWhom];
   const approver = actor.acting_role && actor.name ? actor.name : "the Admin";
 
@@ -463,14 +497,17 @@ async function notifyAfter(
     case "REJECT":
       await toBoth("Payment request rejected", `${no}: ${note}`, ["PAYMENT_UPDATE", [no, amount, "rejected", note]]);
       break;
+    case "RETURN":
+      await toRequester("Payment request sent back", `${no}: ${note} Correct it and send it again.`, ["PAYMENT_UPDATE", [no, amount, "sent back to you", note]]);
+      break;
     case "RESUBMIT":
-      await toReviewers(to, "Payment request corrected and sent again", about, [
+      await toReviewers(reviewStage(to), "Payment request corrected and sent again", about, [
         "PAYMENT_TO_REVIEW",
         [...who, "Corrected and sent again"],
       ]);
       break;
     case "CANCEL":
-      await toReviewers(r.status === "INFO_REQUESTED" ? r.returned_from : r.status, "Payment request withdrawn", about, ["PAYMENT_WITHDRAWN", who]);
+      await toReviewers(reviewStage(stepOf(r)), "Payment request withdrawn", about, ["PAYMENT_WITHDRAWN", who]);
       break;
     case "MARK_PAID":
       await toBoth(
@@ -895,8 +932,9 @@ export const listRequests = async (req: Request, res: Response) => {
       prisma.paymentRequest.findMany({
         where: { AND: and },
         include: requestInclude,
-        // The newest on top, for everyone (owner, 2026-12-24).
-        orderBy: queue ? { status_changed_at: "desc" } : { created_at: "desc" },
+        // The newest on top (owner, 2026-12-24), but what waits for a decision goes oldest first
+        // (owner, 2027-01-01).
+        orderBy: queue ? { status_changed_at: "asc" } : { created_at: "desc" },
         take: 300,
       }),
       prisma.paymentRequest.groupBy({ by: ["status"], where: base, _count: { _all: true }, _sum: { amount: true } }),
@@ -949,7 +987,14 @@ export const getRequest = async (req: Request, res: Response) => {
     });
     const money = isReviewerRole(actor.role) ? (await orderMoney(prisma, [r.order_id])).get(r.order_id) : undefined;
     const approvedOnce = approvedOnceIn(r.events);
+    // The account of the person paid, for those who keep everyone's bank details.
+    const keeps = seesBankDetails(actor) && !r.payee_name ? keepsPayDetailsOf(actor) : null;
+    const payee = keeps
+      ? await prisma.user.findFirst({ where: { AND: [keeps, { id: r.payee_id ?? r.requested_by }] }, select: { bank: { select: { account_name: true, account_number: true, bank_name: true, ifsc: true } } } })
+      : null;
+    res.setHeader("Cache-Control", "no-store");
     return res.json({
+      payee_bank: payee?.bank ?? null,
       request: serializeRequest(r, actor, money, await overdueDays(), await noActiveCcm(prisma)),
       attachments: files.map((f) => serializeFile(f, r, actor, approvedOnce)),
       events: r.events.map((e) => ({
@@ -993,8 +1038,9 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
     }
 
     const updated = await withAudit(actor.id, async (tx) => {
-      const r = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
-      if (!r || !canSee(r, actor)) throw new HttpError(404, "Payment request not found");
+      const row = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
+      if (!row || !canSee(row, actor)) throw new HttpError(404, "Payment request not found");
+      const r = withStepLeft(row);
       // A permitted approver stands in for the Admin at the first check only, never at Cost Control's.
       if (actor.acting_role && r.status !== "ADMIN_REVIEW") throw new HttpError(409, "This request has already been decided at the first check.");
 
@@ -1024,7 +1070,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       if (resubmit && resubmit.upi_method !== "QR" && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number to pay.");
       const check = checkTransition(r, action, actor, note, ctx);
       if (!check.ok) throw new HttpError(check.status, check.message);
-      if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(r.status)) {
+      if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(stepOf(r))) {
         if (!note?.trim()) throw new HttpError(400, "Give a reason for acting for Cost Control.");
         await noteFallback(tx, actor, action, r.order.order_no, note, r.id);
       }
@@ -1051,9 +1097,10 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       let paid: { amount: number; reference: string | null; shortBy: number; to: string } | undefined;
       let paidFrom: number | null = null;
 
+      if (action === "RETURN") data.returned_from = r.status === "PAYMENT_PENDING" ? "CCM_REVIEW" : r.status;
       if (action === "RESUBMIT" && resubmit) {
         data.returned_from = null;
-        data.bank_id = null;
+        if (check.to !== "PAYMENT_PENDING") data.bank_id = null;
         if (Number(r.amount) !== resubmit.amount) {
           changes.push(`amount ${formatRupees(Number(r.amount))} → ${formatRupees(resubmit.amount)}`);
         }
@@ -1555,7 +1602,8 @@ export const removeAttachment = async (req: Request, res: Response) => {
         );
       }
       // "No need to submit details" stands on its bill: a new one goes on before the old comes off.
-      if (file.kind === "BILL" && !file.request.bill_details_required && file.request.status !== "REJECTED") {
+      // While the requester corrects it the bill may come off: it cannot be sent again without one.
+      if (file.kind === "BILL" && !file.request.bill_details_required && !["REJECTED", "INFO_REQUESTED"].includes(file.request.status)) {
         const others = await tx.paymentAttachment.count({ where: { request_id: id, kind: "BILL", deleted_at: null, id: { not: fileId } } });
         if (others === 0) throw new HttpError(409, "This request needs its bill. Add the new one first, then remove this.");
       }

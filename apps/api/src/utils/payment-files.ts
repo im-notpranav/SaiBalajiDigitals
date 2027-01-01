@@ -77,7 +77,8 @@ export function attachKindsFor(r: FileRequest, a: Actor): PaymentAttachmentKind[
 /**
  * A reviewer may remove a file while the request is open. Whoever added a file may remove
  * it too, but a requester only until the request is first approved: the approval rested on
- * those files (GAP-F04). They can still add more.
+ * those files (GAP-F04). They can still add more. Sent back to them, it is theirs to correct,
+ * files included (owner, 2027-01-01).
  */
 export function canRemoveFile(
   r: FileRequest,
@@ -87,7 +88,7 @@ export function canRemoveFile(
 ): boolean {
   if (FROZEN.includes(r.status)) return false;
   if (isReviewerRole(String(a.role))) return r.status !== "REJECTED";
-  return file.uploaded_by === a.id && !opts.approvedOnce;
+  return file.uploaded_by === a.id && (!opts.approvedOnce || r.status === "INFO_REQUESTED");
 }
 
 /* ------------------------------------------------------------------ storage */

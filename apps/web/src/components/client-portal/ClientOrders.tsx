@@ -16,7 +16,7 @@ const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 
 export const day = (d: string) =>
   new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const done = (stage: string) => stage === "Installed" || stage === "Completed";
+const done = (stage: string) => stage === "Installed" || stage === "Completed" || stage === "Cancelled";
 
 export const NoClient = () => (
   <EmptyState
@@ -166,7 +166,9 @@ export function OrderCard({ order: o, startOpen = false }: { order: ClientOrder;
             <span
               className={cn(
                 "rounded-full px-2 py-0.5 text-xs font-medium",
-                done(o.stage)
+                o.stage === "Cancelled"
+                  ? "bg-destructive/10 text-destructive"
+                  : done(o.stage)
                   ? "bg-emerald-500/15 text-emerald-700"
                   : "bg-amber-500/15 text-amber-700",
               )}

@@ -8,6 +8,7 @@ import { QrPicture, QrPickButton, useFileSrc } from "@/components/payments/PayQr
 import { apiErrorMessage } from "@/api/allocation";
 import { fetchEmployeeBank, saveEmployeeBank, type BankForm } from "@/api/employeeBank";
 import { fetchSavedQr, fileUrl, saveQr } from "@/api/payments";
+import { mobileDigits, mobileProblem } from "@/lib/upi";
 import { cn } from "@/lib/utils";
 
 /** Bank details and payment QR of an employee (owner, 2026-12-31): optional, and folded away until opened. */
@@ -18,9 +19,9 @@ export interface BankDraft {
   qr: File | null;
 }
 export const NO_BANK: BankDraft = { form: null, qr: null };
-const BLANK: BankForm = { account_name: "", account_number: "", bank_name: "", ifsc: "" };
+const BLANK: BankForm = { account_name: "", account_number: "", bank_name: "", ifsc: "", upi_number: "" };
 
-const clean = (f: BankForm): BankForm => ({ account_name: f.account_name.trim(), account_number: f.account_number.replace(/\s/g, ""), bank_name: f.bank_name.trim(), ifsc: f.ifsc.trim().toUpperCase() });
+const clean = (f: BankForm): BankForm => ({ account_name: f.account_name.trim(), account_number: f.account_number.replace(/\s/g, ""), bank_name: f.bank_name.trim(), ifsc: f.ifsc.trim().toUpperCase(), upi_number: mobileDigits(f.upi_number) });
 const isEmpty = (f: BankForm) => Object.values(clean(f)).every((v) => !v);
 
 /** Why the details can't be saved yet, or null. Each one may be left empty; only what is typed is checked. */
@@ -30,7 +31,8 @@ export function bankProblem(draft: BankDraft): string | null {
   if (f.account_name.length === 1) return "Enter the account holder's full name.";
   if (f.bank_name.length === 1) return "Enter the bank's full name.";
   if (f.account_number && !/^\d{6,18}$/.test(f.account_number)) return "An account number is 6 to 18 digits.";
-  return !f.ifsc || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(f.ifsc) ? null : "An IFSC code looks like ABCD0123456.";
+  if (f.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(f.ifsc)) return "An IFSC code looks like ABCD0123456.";
+  return f.upi_number ? mobileProblem(f.upi_number) : null;
 }
 
 /**
@@ -50,19 +52,21 @@ export async function applyBankDraft(userId: number, draft: BankDraft, qc: Query
   if (draft.qr) await attempt("QR", () => saveQr(draft.qr!, userId));
   if (draft.form || draft.qr) {
     qc.invalidateQueries({ queryKey: ["employee-bank"] });
+    // Their requests fill in, and are checked against, what is saved here.
+    qc.invalidateQueries({ queryKey: ["payment-requests"] });
     qc.invalidateQueries({ queryKey: ["pay-qr", userId] });
   }
   return problems.length ? problems.join(" ") : null;
 }
 
-/** The four boxes and the QR. With `userId`, what is saved already is filled in. */
+/** The boxes and the QR. With `userId`, what is saved already is filled in. */
 export function BankFields({ name, userId, draft, onChange, disabled }: { name: string; userId?: number; draft: BankDraft; onChange: (d: BankDraft) => void; disabled?: boolean }) {
   const bank = useQuery({ queryKey: ["employee-bank", userId], queryFn: () => fetchEmployeeBank(userId!), enabled: !!userId, staleTime: 0 });
   const qr = useQuery({ queryKey: ["pay-qr", userId], queryFn: () => fetchSavedQr(userId), enabled: !!userId });
   const picked = useFileSrc(draft.qr);
   const src = picked ?? (qr.data?.qr ? fileUrl(qr.data.qr.url) : null);
   const saved = bank.data?.bank;
-  const form = draft.form ?? (saved ? { account_name: saved.account_name, account_number: saved.account_number, bank_name: saved.bank_name, ifsc: saved.ifsc } : BLANK);
+  const form = draft.form ?? (saved ? { account_name: saved.account_name, account_number: saved.account_number, bank_name: saved.bank_name, ifsc: saved.ifsc, upi_number: saved.upi_number } : BLANK);
   const set = (part: Partial<BankForm>) => onChange({ ...draft, form: { ...form, ...part } });
   const id = `bank-${userId ?? "new"}`;
   const problem = bankProblem(draft);
@@ -93,6 +97,11 @@ export function BankFields({ name, userId, draft, onChange, disabled }: { name: 
         <div className="grid gap-1.5">
           <Label htmlFor={`${id}-ifsc`}>IFSC Code</Label>
           <Input id={`${id}-ifsc`} value={form.ifsc} maxLength={11} disabled={disabled} autoComplete="off" autoCapitalize="characters" spellCheck={false} onChange={(e) => set({ ifsc: e.target.value.toUpperCase() })} />
+        </div>
+        <div className="grid gap-1.5 sm:col-span-2">
+          <Label htmlFor={`${id}-upi`}>UPI Number</Label>
+          <Input id={`${id}-upi`} type="tel" inputMode="numeric" value={form.upi_number} maxLength={16} disabled={disabled} autoComplete="off" className="tabular-nums" placeholder="98765 43210" aria-describedby={`${id}-upi-hint`} onChange={(e) => set({ upi_number: e.target.value.replace(/[^\d\s+()-]/g, "") })} />
+          <p id={`${id}-upi-hint`} className="text-xs text-muted-foreground">The mobile number for UPI. It fills itself in on their payment requests.</p>
         </div>
       </div>
       {problem && <p role="status" className="text-xs text-destructive">{problem}</p>}

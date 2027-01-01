@@ -7,6 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
+import { NOT_CANCELLED } from "../utils/order-status";
 import { STORE_LINE } from "../utils/redo";
 import { dayKey } from "../utils/work-allocation";
 import { tellOrderClient } from "./client-order";
@@ -27,7 +28,7 @@ export async function sendClientStageAlerts(now = new Date()): Promise<number> {
   const hour = new Date(+now + 5.5 * HOUR).getUTCHours();
   const daytime = hour >= 8 && hour < 21;
   const order: Prisma.OrderWhereInput = {
-    merged_into_id: null, is_general: false, is_lump_sum: false,
+    merged_into_id: null, ...NOT_CANCELLED, is_general: false, is_lump_sum: false,
     linkedClient: { logins: { some: { role: "CLIENT", is_active: true, deleted_at: null } } },
   };
   const fresh = { gte: new Date(+now - FRESH_MS), lte: now };

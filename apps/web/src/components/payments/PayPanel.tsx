@@ -1,21 +1,22 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Copy, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { apiErrorMessage } from "@/api/allocation";
 import { fileUrl, formatRupees, payeeName, paymentAction, type PaymentRequest } from "@/api/payments";
 import { BankSelect } from "./Banks";
-import { MobileField, UPI_METHOD_LABELS, payeeText, readMobile } from "./PaymentBits";
-import { QrPicture, qrWhen } from "./PayQr";
+import { CopyButton, MobileField, SEND_BACK, UPI_METHOD_LABELS, payeeText, readMobile } from "./PaymentBits";
+import { QrPicture } from "./PayQr";
 
 /**
- * The payment screen (owner, 2026-12-23): shown on the request as soon as it is approved, with the
- * number or QR to pay, an optional UTR and one button to finish.
+ * Paying (owner, 2026-12-23): at the foot of the request as soon as it is approved, with the number
+ * or QR to pay, an optional UTR and one button to finish.
  */
-export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentRequest; onPaid: () => void; onReject?: () => void }) {
+export function PayPanel({ request: r, onPaid, onReject, onReturn }: { request: PaymentRequest; onPaid: () => void; onReject?: () => void; onReturn?: () => void }) {
   const qc = useQueryClient();
   const [mobile, setMobile] = useState("");
   /** Given by name with neither a number nor a QR: the number paid is entered here. */
@@ -64,75 +65,65 @@ export function PayPanel({ request: r, onPaid, onReject }: { request: PaymentReq
   };
 
   return (
-    <section className="grid gap-3 rounded-xl border-2 border-primary/40 bg-primary/5 p-3 sm:p-4" aria-label="Pay">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">Pay {payeeName(r)}</div>
-          {r.upi_id && <div className="as-typed break-all font-mono text-xl font-bold tabular-nums">{payeeText(r)}</div>}
-        </div>
-        {r.upi_id && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void navigator.clipboard?.writeText(r.upi_id!);
-              toast.success(`${UPI_METHOD_LABELS[r.upi_method]} copied`);
-            }}
-          >
-            <Copy className="mr-1.5 h-4 w-4" aria-hidden /> Copy
-          </Button>
-        )}
-      </div>
+    <section className="flex flex-wrap gap-4 sm:flex-nowrap" aria-label="Pay">
       {r.qr && (
-        <div className="flex flex-wrap items-center gap-3">
-          <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="h-40 w-40" />
-          <div className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
-            <p>Scan with a UPI app to pay. Check the name it shows before sending.</p>
-            {!r.qr.changed && <p className="mt-1">{qrWhen(r.qr)}</p>}
+        <div className="grid shrink-0 justify-items-center gap-1 max-sm:w-full">
+          <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="h-32 w-32" />
+          <span className="text-xs text-muted-foreground">Scan To Pay</span>
+        </div>
+      )}
+      <div className="grid min-w-0 flex-1 content-between gap-2">
+        <div className={cn("grid gap-3", asksNumber ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3")}>
+          {asksNumber && <MobileField value={mobile} onChange={setMobile} />}
+          <div className="grid content-start gap-1.5">
+            <Label htmlFor="pay-amount">Amount Paid (₹)</Label>
+            <Input id="pay-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
           </div>
-          {r.qr.changed && (
-            <p role="alert" className="flex w-full items-start gap-1.5 rounded-xl border border-orange-400/60 bg-orange-500/10 px-3 py-2 text-sm">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden />
-              <span>This QR was changed after the request was made. {qrWhen(r.qr)}. Check with {payeeName(r)} before you pay.</span>
-            </p>
-          )}
+          <div className="grid content-start gap-1.5">
+            <Label htmlFor="pay-bank">Pay From</Label>
+            <BankSelect id="pay-bank" value={bank} onChange={setBank} paying={Number.isFinite(paid) ? paid : 0} />
+          </div>
+          <div className="grid content-start gap-1.5">
+            <Label htmlFor="pay-ref">
+              UTR <span className="font-normal text-muted-foreground">(Optional)</span>
+            </Label>
+            <Input id="pay-ref" value={reference} maxLength={64} onChange={(e) => setReference(e.target.value)} />
+          </div>
         </div>
-      )}
-      {asksNumber && <MobileField value={mobile} onChange={setMobile} />}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="grid gap-1.5">
-          <Label htmlFor="pay-amount">Amount Paid (₹)</Label>
-          <Input id="pay-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="pay-ref">
-            UTR <span className="font-normal text-muted-foreground">(Optional)</span>
-          </Label>
-          <Input id="pay-ref" value={reference} maxLength={64} onChange={(e) => setReference(e.target.value)} />
-        </div>
-      </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor="pay-bank">Pay From</Label>
-        <BankSelect id="pay-bank" value={bank} onChange={setBank} paying={Number.isFinite(paid) ? paid : 0} />
-      </div>
-      {needsNote && (
-        <div className="grid gap-1.5">
-          <Label htmlFor="pay-note">{short ? `Why ${formatRupees(r.amount - paid)} less is paid` : "Reason for covering Cost Control"}</Label>
-          <Input id="pay-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-        </div>
-      )}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        {onReject && (
-          <Button variant="outline" className="text-destructive hover:text-destructive" disabled={run.isPending} onClick={onReject}>
-            Reject
-          </Button>
+        {needsNote && (
+          <div className="grid items-center gap-1.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3">
+            <Label htmlFor="pay-note">{short ? `Why ${formatRupees(r.amount - paid)} less is paid` : "Reason for covering Cost Control"}</Label>
+            <Input id="pay-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          </div>
         )}
-        <Button onClick={submit} disabled={run.isPending}>
-          {run.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden />}
-          Mark As Paid
-        </Button>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+            Pay {payeeName(r)}
+            {r.upi_id && (
+              <>
+                <span className="as-typed break-all font-semibold tabular-nums">{payeeText(r)}</span>
+                <CopyButton value={r.upi_id} what={UPI_METHOD_LABELS[r.upi_method]} />
+              </>
+            )}
+          </p>
+          <div data-dialog-footer="" className="ml-auto flex flex-wrap justify-end gap-2">
+            {onReject && (
+              <Button variant="outline" className="text-destructive hover:text-destructive" disabled={run.isPending} onClick={onReject}>
+                Reject
+              </Button>
+            )}
+            {onReturn && (
+              <Button variant="outline" className={SEND_BACK} disabled={run.isPending} onClick={onReturn}>
+                Send Back
+              </Button>
+            )}
+            <Button onClick={submit} disabled={run.isPending}>
+              {run.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden />}
+              Mark As Paid
+            </Button>
+          </div>
+        </div>
       </div>
     </section>
   );

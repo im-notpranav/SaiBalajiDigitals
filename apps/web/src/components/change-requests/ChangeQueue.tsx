@@ -9,8 +9,9 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CsmTag } from "@/components/orders/CsmTag";
-import { CHANGE_STATUS_STYLE } from "@/components/orders/RequestChange";
-import { DecideDialog } from "@/components/change-requests/DecideDialog";
+import { CHANGE_STATUS_STYLE, changeStatusLabel } from "@/components/orders/RequestChange";
+import { SendBackButton } from "@/components/approvals/AnswerDialog";
+import { canSendBack, DecideDialog, type DecideAction } from "@/components/change-requests/DecideDialog";
 import { fetchChangeQueue, type QueueRow } from "@/api/changeRequests";
 import { useAuth } from "@/lib/auth-store";
 import { useRowLink } from "@/hooks/useRowLink";
@@ -22,7 +23,7 @@ type Tab = "pending" | "decided";
  * Everything a CSM has asked to change, in one queue: Change Request edits and combines,
  * whole-order Extra / Less Amounts, and line remarks (Reprint, Sample, Under Warranty, Free of Cost).
  * A click anywhere on a request opens it beside the order, to compare before deciding. Shown on
- * the Change Requests page and in the Approvals inbox.
+ * the Approvals page.
  */
 export function ChangeQueue() {
   const { user } = useAuth();
@@ -30,9 +31,7 @@ export function ChangeQueue() {
   const [tab, setTab] = useState<Tab>("pending");
   const [kind, setKind] = useState<string>("all");
   const [q, setQ] = useState("");
-  const [deciding, setDeciding] = useState<{ row: QueueRow; action: "approve" | "reject" } | null>(
-    null,
-  );
+  const [deciding, setDeciding] = useState<{ row: QueueRow; action: DecideAction } | null>(null);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["change-requests", "queue", tab],
     queryFn: () => fetchChangeQueue(tab),
@@ -44,7 +43,7 @@ export function ChangeQueue() {
   // one, else only that order's requests show.
   const navigate = useNavigate();
   const onlyOrder = Number(useRouterState({ select: (s) => new URLSearchParams(s.location.searchStr).get("order") })) || null;
-  const clearOrder = () => navigate({ to: "/admin/change-requests", replace: true });
+  const clearOrder = () => navigate({ to: "/admin/approvals", search: { tab: "change_requests" }, replace: true });
   useEffect(() => {
     if (!onlyOrder || !data) return;
     const hits = data.requests.filter((r) => r.order.id === onlyOrder);
@@ -166,7 +165,7 @@ export function ChangeQueue() {
               ? "Clear the search or pick another type."
               : tab === "pending"
                 ? "New requests from CSMs show here."
-                : "Approved and rejected requests show here."
+                : "Requests already answered show here."
           }
         />
       ) : (
@@ -207,7 +206,7 @@ export function ChangeQueue() {
                         CHANGE_STATUS_STYLE[r.status],
                       )}
                     >
-                      {r.status.toLowerCase()}
+                      {changeStatusLabel(r.status)}
                     </span>
                     {r.redo?.begun && <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-destructive">Printing has begun</span>}
                   </div>
@@ -221,16 +220,17 @@ export function ChangeQueue() {
                       {formatDistanceToNowStrict(new Date(r.created_at), { addSuffix: true })}
                     </span>
                     {r.decided_at &&
-                      ` · ${r.status.toLowerCase()} by ${r.decider?.name ?? "admin"} ${format(new Date(r.decided_at), "dd MMM")}`}
-                    {r.decision_note && ` · ${r.decision_note}`}
+                      ` · ${changeStatusLabel(r.status).toLowerCase()} by ${r.decider?.name ?? "admin"} ${format(new Date(r.decided_at), "dd MMM")}`}
+                    {r.decision_note && <> · <span className="as-typed">{r.decision_note}</span></>}
                   </p>
                 </div>
-                <div data-actions={canDecide && r.status === "PENDING" ? "" : undefined} className="flex items-center gap-2 sm:flex-col sm:items-stretch">
+                <div data-actions={canDecide && r.status === "PENDING" ? "" : undefined} className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
                   {canDecide && r.status === "PENDING" && (
                     <>
                       <Button size="sm" onClick={() => setDeciding({ row: r, action: "approve" })}>
                         <Check className="mr-1 h-4 w-4" /> Approve
                       </Button>
+                      {canSendBack(r) && <SendBackButton size="sm" onClick={() => setDeciding({ row: r, action: "back" })} />}
                       <Button
                         size="sm"
                         variant="outline"

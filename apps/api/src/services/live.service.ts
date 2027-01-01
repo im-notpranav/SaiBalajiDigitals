@@ -4,8 +4,8 @@ import { prisma } from "../utils/prisma";
 /**
  * The live line to every open page (owner, 2026-12-27: the bell updates at once, also where alerts
  * are off). The page keeps one request open (Server-Sent Events) and the server writes "bell" on it
- * when that person has a new notification; the page then loads its list as usual. Nothing private
- * goes over the line. One API process, so the open lines are simply kept here.
+ * when that person has a new notification, or "chat" when something came in a chat; the page then
+ * loads its list as usual. Nothing private goes over the line. One API process, so the open lines are simply kept here.
  */
 const lines = new Map<number, Set<Response>>();
 /** More pages than anyone keeps open; the oldest line is closed when there is one more. */
@@ -42,19 +42,24 @@ export function openLine(req: Request, res: Response) {
   });
 }
 
-const gathering = new Set<number>();
+const gathering = new Set<string>();
 
-/** Tells these people's open pages to load the bell again. */
-export function ringBell(userIds: number[]) {
+function ring(event: "bell" | "chat", userIds: number[]) {
   for (const id of userIds) {
-    if (!lines.has(id) || gathering.has(id)) continue;
-    gathering.add(id);
+    const key = `${event}${id}`;
+    if (!lines.has(id) || gathering.has(key)) continue;
+    gathering.add(key);
     setTimeout(() => {
-      gathering.delete(id);
-      for (const res of lines.get(id) ?? []) res.write("event: bell\ndata: 1\n\n");
+      gathering.delete(key);
+      for (const res of lines.get(id) ?? []) res.write(`event: ${event}\ndata: 1\n\n`);
     }, GATHER_MS);
   }
 }
+
+/** Tells these people's open pages to load the bell again. */
+export const ringBell = (userIds: number[]) => ring("bell", userIds);
+/** The same for the count on the Chat button. */
+export const ringChat = (userIds: number[]) => ring("chat", userIds);
 
 /** Looks this long after the write, one wait after the other: about 16 seconds in all. */
 const LOOK_MS = [0, 200, 500, 1_500, 4_000, 10_000];

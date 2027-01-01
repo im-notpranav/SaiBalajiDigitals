@@ -76,7 +76,8 @@ const lineKind = (i: RegisterOrder["items"][number]) =>
   redoUnbilled(i) ? `${REDO_LABEL[i.redo_kind!]}, ${i.redo_state === "PENDING" ? "waiting for approval" : "rejected"}` : isConfirmedLoss(i) ? FREE_LABEL[i.remarks!]! : i.is_transport ? "Transportation" : NORMAL;
 
 /** The kinds of work in an order: billed, free for one reason or another, or both. */
-export function casesOf(o: Pick<RegisterOrder, "items" | "remarks" | "merged_into_id" | "is_lump_sum">): string[] {
+export function casesOf(o: Pick<RegisterOrder, "items" | "remarks" | "merged_into_id" | "is_lump_sum" | "cancelled_at">): string[] {
+  if (o.cancelled_at) return ["Cancelled"];
   const free = new Set(o.items.filter(isConfirmedLoss).map((i) => FREE_LABEL[i.remarks!]!));
   // An order closed with a remark of its own. A merged order carries one the system wrote.
   if (o.remarks && LOSS_REMARKS.has(o.remarks) && !o.merged_into_id) free.add(FREE_LABEL[o.remarks]!);
@@ -102,9 +103,9 @@ export function stageOf(o: RegisterOrder): { stage: Stage; days: number | null }
   return at ? { stage: STAGE_OF[at.stage]!, days: calendarDays(at.since) } : { stage: "Closed", days: null };
 }
 
-export const CLOSE_KINDS = ["Paid in full", "Closed by admin", "Nothing to bill", "Merged"] as const;
-export const closeKind = (o: Pick<RegisterOrder, "status" | "merged_into_id" | "closed_auto">): (typeof CLOSE_KINDS)[number] =>
-  o.merged_into_id ? "Merged" : o.status === "PaymentReceived" ? "Paid in full" : o.closed_auto ? "Nothing to bill" : "Closed by admin";
+export const CLOSE_KINDS = ["Paid in full", "Closed by admin", "Nothing to bill", "Merged", "Cancelled"] as const;
+export const closeKind = (o: Pick<RegisterOrder, "status" | "merged_into_id" | "closed_auto" | "cancelled_at">): (typeof CLOSE_KINDS)[number] =>
+  o.cancelled_at ? "Cancelled" : o.merged_into_id ? "Merged" : o.status === "PaymentReceived" ? "Paid in full" : o.closed_auto ? "Nothing to bill" : "Closed by admin";
 /** When a closed order closed: the moment kept on it, or its last payment. */
 export const closedOn = (o: RegisterOrder): Date => o.closed_at ?? closedAt(o);
 
@@ -126,12 +127,13 @@ export function baseRow(o: RegisterOrder, short: (n: string) => string) {
     // What the client ordered: work made again is not counted twice.
     sft: add(storeLines(o.items), (i) => Number(i.total_sft)),
     cases: casesOf(o),
-    value: m.value,
+    // A cancelled order is no sale (owner, 2027-01-01).
+    value: o.cancelled_at ? 0 : m.value,
     billed: m.billed,
     tax: m.tax,
     received: m.received,
     to_collect: o.status === "Completed" ? 0 : m.outstanding,
-    left_to_bill: m.left_to_bill,
+    left_to_bill: o.cancelled_at ? 0 : m.left_to_bill,
   };
 }
 type Base = ReturnType<typeof baseRow>;
@@ -234,7 +236,7 @@ export async function orderRegister(r: ReportRange, f: RegisterFilters, forExcel
       table("Line items", t, note, [["Order No", 14], ["Order date", 13], ["Client", 30, true], ["Store", 30, true], ["Location", 18, true], ["Line item", 30, true], ["Width (in)", 10], ["Height (in)", 10], ["Qty", 8], ["SFT", 11], ["Charged by", 11], ["Rate", 13], ["Billable amount", 17], ["Kind of work", 18], ["Printed", 9], ["Installed", 10]],
         orders.flatMap((o) => o.items.map((i): Cell[] => {
           const s = storeOf.get(i.order_store_id)!;
-          return [o.order_no, day(istDay(o.date)), o.client_name, s.store_name, s.location, i.media, Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.total_sft), i.per_piece ? "Piece" : "Sq ft", inr(Number(i.rate)), inr(itemBillable(i)), lineKind(i), i.is_transport ? "" : i.production_completed ? "Yes" : "No", i.is_transport ? "" : lineFitted(i, s) ? "Yes" : "No"];
+          return [o.order_no, day(istDay(o.date)), o.client_name, s.store_name, s.location, i.media, Number(i.width_inches), Number(i.height_inches), Number(i.qty), Number(i.total_sft), i.per_piece ? "Piece" : "Sq ft", inr(Number(i.rate)), inr(o.cancelled_at ? 0 : itemBillable(i)), o.cancelled_at ? "Cancelled" : lineKind(i), i.is_transport ? "" : i.production_completed ? "Yes" : "No", i.is_transport ? "" : lineFitted(i, s) ? "Yes" : "No"];
         })), [8, 9, 12]),
       table("By CSM", t, note, [["CSM", 26, true], ["Orders", 10], ["Order value", 18]], by_csm.map((c) => [c.name, c.orders, inr(c.amount)]), [1, 2]),
       table("By month", t, note, [["Month", 14], ["Orders", 10], ["Order value", 18]], by_month.map((m) => [m.label, m.orders, inr(m.value)]), [1, 2]),
@@ -398,8 +400,8 @@ export async function closedRegister(r: ReportRange, f: RegisterFilters): Promis
     written_off: round2(Number(o.write_off_amount ?? 0)),
     days: calendarDays(o.date, on),
   }));
-  const own = rows.filter((x) => x.how !== "Merged");
-  const totals = { orders: rows.length, value: add(rows, (x) => x.value), received: add(rows, (x) => x.received), written_off: add(rows, (x) => x.written_off), written_off_orders: rows.filter((x) => x.written_off > 0).length, avg_days: mean1(own.map((x) => x.days)), free: rows.filter((x) => !x.cases.includes(NORMAL) && !x.cases.includes("Lump sum") && x.how !== "Merged").length };
+  const own = rows.filter((x) => x.how !== "Merged" && x.how !== "Cancelled");
+  const totals = { orders: rows.length, value: add(rows, (x) => x.value), received: add(rows, (x) => x.received), written_off: add(rows, (x) => x.written_off), written_off_orders: rows.filter((x) => x.written_off > 0).length, avg_days: mean1(own.map((x) => x.days)), free: own.filter((x) => !x.cases.includes(NORMAL) && !x.cases.includes("Lump sum")).length };
   const by_how = CLOSE_KINDS.map((how) => {
     const xs = rows.filter((x) => x.how === how);
     return { how, orders: xs.length, value: add(xs, (x) => x.value), share: pct(xs.length, rows.length) };

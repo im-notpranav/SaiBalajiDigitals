@@ -29,12 +29,15 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
   const branches = useOpenBranches();
   const several = branches.length > 1;
   const [base, setBase] = useState<number | null>(null);
-  const baseBranch = several ? (branches.find((b) => b.id === base) ?? branches.find((b) => b.is_default) ?? branches[0]!) : null;
-  /** What a tick means: Base City of a branch, or Out of Base City. */
-  const choices = several
-    ? [...branches.map((b) => ({ key: `b${b.id}`, l: "LOCAL" as const, id: b.id, label: `Base City of ${b.name}` })), { key: "out", l: "NON_LOCAL" as const, id: null, label: LOCALITY_LABELS.NON_LOCAL }]
-    : (["LOCAL", "NON_LOCAL"] as const).map((l) => ({ key: l as string, l, id: null as number | null, label: LOCALITY_LABELS[l] }));
-  const chosen = locality === "LOCAL" && baseBranch ? `Base City of ${baseBranch.name}` : LOCALITY_LABELS[locality];
+  const baseBranch = several && locality === "LOCAL" ? branches.find((b) => b.id === base) : undefined;
+  /** What a tick means: Base City, of the place's own branch or of one picked here, or Out of Base City. */
+  const plain = (l: Locality) => ({ key: l as string, l, id: null as number | null, label: LOCALITY_LABELS[l] });
+  const choices = [
+    plain("LOCAL"),
+    ...(several ? branches.map((b) => ({ key: `b${b.id}`, l: "LOCAL" as const, id: b.id, label: `Base City of ${b.name}` })) : []),
+    plain("NON_LOCAL"),
+  ];
+  const chosen = baseBranch ? `Base City of ${baseBranch.name}` : LOCALITY_LABELS[locality];
   const [district, setDistrict] = useState("");
   const [state, setState] = useState("");
 
@@ -74,7 +77,8 @@ export function LocationReview({ onDone }: { onDone?: () => void }) {
       confirmLocations({
         ids: [...ticked],
         locality,
-        ...(locality === "LOCAL" && baseBranch ? { base_branch_id: baseBranch.id } : {}),
+        // Only a branch picked by hand: otherwise a branch's own city goes to that branch by itself.
+        ...(baseBranch ? { base_branch_id: baseBranch.id } : {}),
         district: district.trim() || null,
         state: state.trim() || null,
       }),

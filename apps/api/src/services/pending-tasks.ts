@@ -5,6 +5,8 @@ import { Prisma, type PaymentRequestStatus } from "@prisma/client";
 import type { AuthUser } from "../middlewares/auth.middleware";
 import { approvalQueue, myApprovals } from "../controllers/approvals.controller";
 import { acrossBranches } from "../utils/branch-scope";
+import { returnLink } from "./approval-returns";
+import { listSentBack } from "./sent-back-list";
 import { csmBillScope, overdueBills, toBillRows } from "../controllers/billing.controller";
 import { OPEN_TICKET, ticketScope } from "../utils/client-tickets";
 import { OTHERS_LINE } from "../utils/install";
@@ -22,7 +24,8 @@ import { parseDay, todayIST } from "../utils/work-allocation";
  * kind is a count and a short list, worked out from the records as they stand. No figures of money,
  * so the same list serves every role. Leave is never among the Admin's: the Production Manager
  * decides it, and the Admin only as backup. A refused request is an answer, not a task: it stays
- * under My Requests and never shows here (owner, 2026-12-30).
+ * under My Requests and never shows here (owner, 2026-12-30). One sent back to be corrected is a
+ * task, and does (owner, 2027-01-01).
  */
 
 /** How many of a kind the page lists; the count is always the whole. */
@@ -144,6 +147,19 @@ function sharedOverdue() {
   }
   return overdueRead.rows;
 }
+
+/**
+ * What an approver sent back to them to correct (owner, 2027-01-01), in every role: a request is the
+ * person's, whichever role they asked in. Payments sent back stay in payments_back.
+ */
+const sentBack = (user: AuthUser): Kind => ({
+  key: "sent_back", label: "Sent back to you", to: requestsPage(user),
+  count: () => prisma.approvalReturn.count({ where: { user_id: user.id, resolved_at: null } }),
+  list: async () =>
+    (await listSentBack(user.id, take)).map((r) => ({ id: `back${r.id}`, title: r.title === r.label ? r.label : `${r.label}: ${r.title}`, client: r.client === r.title ? null : r.client, detail: words(r.returned_by, r.note), since: r.returned_at, link: returnLink(r.id) })),
+});
+/** Where a person reads their own requests. */
+const requestsPage = (user: AuthUser) => `${user.role === "ADMIN" ? "/admin/approvals" : "/my-approvals"}?view=requests`;
 
 /** Leave another CSM asks this one to cover, and their own that needs a new cover (owner, 2026-12-30). */
 function csmAsks(userId: number): Kind[] {
@@ -412,18 +428,18 @@ function admin(user: AuthUser): Kind[] {
       )
     : [];
   return [
-    simple("changes", "Change requests", "/admin/change-requests", () => prisma.changeRequest.count({ where: change }), async () =>
+    simple("changes", "Change requests", "/admin/approvals?tab=change_requests", () => prisma.changeRequest.count({ where: change }), async () =>
       (await prisma.changeRequest.findMany({ where: change, orderBy: { created_at: "asc" }, take, select: { id: true, summary: true, created_at: true, requester: person, order } })).map((r) => ofOrder("change", r.id, r.order, words(r.requester?.name, r.summary), r.created_at, `review/change/${r.id}`))),
-    simple("amounts", "Extra and less amounts", "/admin/change-requests", () => prisma.orderAdjustment.count({ where: adjust }), async () =>
+    simple("amounts", "Extra and less amounts", "/admin/approvals?tab=change_requests", () => prisma.orderAdjustment.count({ where: adjust }), async () =>
       (await prisma.orderAdjustment.findMany({ where: adjust, orderBy: { created_at: "asc" }, take, select: { id: true, reason: true, created_at: true, requester: person, order } })).map((r) => ofOrder("adjustment", r.id, r.order, words(r.requester?.name, r.reason), r.created_at, `review/adjustment/${r.id}`))),
-    simple("remarks", "Line remarks", "/admin/change-requests", () => prisma.orderItem.count({ where: remark }), async () =>
+    simple("remarks", "Line remarks", "/admin/approvals?tab=change_requests", () => prisma.orderItem.count({ where: remark }), async () =>
       (await prisma.orderItem.findMany({ where: remark, orderBy: { remarks_set_at: "asc" }, take, select: { id: true, media: true, remarks_other_text: true, remarks_set_at: true, remarksSetter: person, order } })).map((r) => ofOrder("remark", r.id, r.order, words(r.remarksSetter?.name, r.media, r.remarks_other_text), r.remarks_set_at, `review/line_remark/${r.id}`))),
-    simple("redos", "Reprints and warranty jobs", "/admin/change-requests", () => prisma.orderItem.count({ where: redo }), async () =>
+    simple("redos", "Reprints and warranty jobs", "/admin/approvals?tab=change_requests", () => prisma.orderItem.count({ where: redo }), async () =>
       (await prisma.orderItem.findMany({ where: redo, orderBy: { redo_at: "asc" }, take, select: { id: true, media: true, redo_kind: true, redo_reason: true, redo_at: true, order } })).map((r) => ofOrder("redo", r.id, r.order, words(r.redo_kind === "URGENT_REPRINT" ? "Urgent" : null, r.media, r.redo_reason), r.redo_at, `review/order/${r.order.id}`))),
     fromRows("rate_cards", "Rate cards", "/admin/rate-cards?view=waiting", async () =>
       (await prisma.rateCard.findMany({ where: { status: "PENDING" }, distinct: ["client_id"], orderBy: { created_at: "asc" }, select: { created_at: true, creator: person, client: { select: { id: true, name: true } } } })).map((r) => ({ id: `card${r.client.id}`, title: "Rate card", client: r.client.name, detail: r.creator?.name, since: r.created_at, link: `rates/waiting/${encodeURIComponent(r.client.name)}` }))),
     fromRows("low_rates", "Rates below the allowed rate", "/admin/approvals?tab=low_rates", async () =>
-      (await prisma.orderItem.findMany({ where: { low_rate_state: "PENDING" }, distinct: ["order_id"], orderBy: { low_rate_at: "asc" }, select: { low_rate_at: true, low_rate_reason: true, order } })).map((r) => ofOrder("low", r.order.id, r.order, r.low_rate_reason ?? "", r.low_rate_at, "rates/low"))),
+      (await prisma.orderItem.findMany({ where: { low_rate_state: "PENDING", order: { cancelled_at: null } }, distinct: ["order_id"], orderBy: { low_rate_at: "asc" }, select: { low_rate_at: true, low_rate_reason: true, order } })).map((r) => ofOrder("low", r.order.id, r.order, r.low_rate_reason ?? "", r.low_rate_at, "rates/low"))),
     simple("holds", "Clients on hold", "/admin/order-blocks", () => prisma.orderBlockException.count({ where: { status: "PENDING" } }), async () =>
       (await prisma.orderBlockException.findMany({ where: { status: "PENDING" }, orderBy: { created_at: "asc" }, take })).map((r) => ({ id: `hold${r.id}`, title: "One new order", client: r.client_name, detail: r.reason, since: r.created_at, link: `holds/${r.id}` }))),
     simple("client_access", "Client access", "/admin/approvals?tab=client_access", () => prisma.clientAccessRequest.count({ where: access }), async () =>
@@ -453,9 +469,10 @@ function admin(user: AuthUser): Kind[] {
 
 /* --------------------------------------------------------------------- what to do about them */
 
-const DECIDE = "Open each one, then approve or reject it.";
+const DECIDE = "Open each one, then approve it, send it back or reject it.";
 /** By kind, or by role and kind where one key means different work. Kinds not here wait for a decision. */
 const TODO: Record<string, string> = {
+  sent_back: "Read what to correct, then send it again.",
   payments_back: "Add the missing details and send it again.",
   photos: "Check the photos so the client can see them.",
   bill_to_ask: "The work is installed. Ask Accounts to make the bill.",
@@ -490,7 +507,9 @@ const TODO: Record<string, string> = {
 const todoFor = (user: AuthUser, key: string) =>
   TODO[`${user.role}:${key}`] ?? (key === "recces" && user.role !== "CSM" ? "You started this recce. Finish it and send it." : TODO[key] ?? DECIDE);
 
-function kindsFor(user: AuthUser): Kind[] {
+const kindsFor = (user: AuthUser): Kind[] => [sentBack(user), ...roleKinds(user)];
+
+function roleKinds(user: AuthUser): Kind[] {
   if ((FIELD_ROLES as readonly string[]).includes(user.role)) return field(user);
   switch (user.role) {
     case "ADMIN": return admin(user);

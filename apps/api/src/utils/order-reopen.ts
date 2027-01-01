@@ -16,7 +16,8 @@ export function reopenProblem(order: ReopenOrder): string | null {
   if (order.status === "PaymentReceived") return "A fully paid order stays closed.";
   if (order.status !== "Completed") return "This order is not closed.";
   // Closed by hand after every rupee came in: reopening would only close it again as paid.
-  if (deriveStatus({ ...order, status: "Active" }) === "PaymentReceived") return "A fully paid order stays closed.";
+  // Not a cancelled one: its bill was credited in full, and it may be wanted after all.
+  if (!order.cancelled_at && deriveStatus({ ...order, status: "Active" }) === "PaymentReceived") return "A fully paid order stays closed.";
   return null;
 }
 
@@ -40,7 +41,7 @@ export async function reopenOrder(tx: Prisma.TransactionClient, id: number, byUs
 
 /** An approved price-changing reprint may also reopen a paid order. Ordinary reopen checks stay above. */
 export async function clearClosure(
-  tx: Prisma.TransactionClient, order: { id: number; status: OrderStatus }, byUserId: number,
+  tx: Prisma.TransactionClient, order: { id: number; status: OrderStatus; cancelled_at: Date | null }, byUserId: number,
   reason: string, status: OrderStatus, holdAutoClose = false,
 ) {
   const { count } = await tx.order.updateMany({
@@ -54,11 +55,14 @@ export async function clearClosure(
       write_off_amount: null,
       closed_auto: false,
       hold_auto_close: holdAutoClose,
+      cancelled_at: null,
+      cancelled_by: null,
+      cancel_reason: null,
     },
   });
   if (!count) return false;
   await tx.orderChangeLog.create({
-    data: { order_id: order.id, changed_by: byUserId, field_changed: "Reopened", old_value: order.status === "PaymentReceived" ? "Paid" : "Closed", new_value: reason.slice(0, 500) },
+    data: { order_id: order.id, changed_by: byUserId, field_changed: "Reopened", old_value: order.status === "PaymentReceived" ? "Paid" : order.cancelled_at ? "Cancelled" : "Closed", new_value: reason.slice(0, 500) },
   });
   return true;
 }

@@ -163,7 +163,8 @@ describe("groups", () => {
     expect((await say(client, room, "Hello all")).status).toBe(201);
     expect((await say(designer, room, "Welcome")).status).toBe(201);
     expect(await texts(client, room)).toEqual(["Hello all", "Welcome"]);
-    expect(await prisma.notification.count({ where: { user_id: client.id, link: `chat/${room}` } })).toBe(1);
+    // Being added is not in the bell (owner, 2027-01-01).
+    expect(await prisma.notification.count({ where: { user_id: client.id, link: `chat/${room}` } })).toBe(0);
     // Together in a group is not a way into a private chat.
     expect((await direct(client, designer)).status).toBe(404);
     expect((await direct(designer, client)).status).toBe(404);
@@ -227,8 +228,7 @@ it("a client replies, reacts, tags, edits and deletes its own, and sends a voice
   expect((await as(client).post(`${at}/${m}/react`).send({ emoji: "👍" })).status).toBe(200);
   const sent = await as(client).post(at).send({ body: `10x4 @${designer.name}`, key: uniq("key-long-"), reply_to: m });
   expect(sent.body).toMatchObject({ reply: { id: m }, tags: [`@${designer.name}`] });
-  // The alert goes out after the answer to the sender.
-  await expect.poll(() => prisma.notification.count({ where: { user_id: designer.id, link: `chat/${room}/${sent.body.id}` } })).toBe(1);
+  expect((await listed(designer, room)).tagged).toBe(true);
   expect((await as(client).post(`${at}/${sent.body.id}/edit`).send({ body: "12x4" })).body.edited).toBe(true);
   expect((await as(client).get(`${at}/${sent.body.id}/info`)).status).toBe(200);
   expect((await as(client).post(`${at}/${m}/edit`).send({ body: "mine now" })).status).toBe(403);

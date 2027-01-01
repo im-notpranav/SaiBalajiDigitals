@@ -32,6 +32,8 @@ export interface ChatRoomRow {
   has_client: boolean;
   /** Someone tagged this person in a message they have not read. */
   tagged: boolean;
+  /** Someone added this person to the group and they have not opened it yet. */
+  added: boolean;
   muted_until: string | null;
   last: { body: string; system: boolean; mine: boolean; sender: string | null } | null;
   unread: number;
@@ -182,11 +184,11 @@ export const searchChat = async (room: number, q: string) =>
   (await apiFetch<{ messages: ChatMessage[] }>(`/chat/rooms/${room}/search`, { params: { q } }))
     .messages;
 export const findChatOrder = (no: string) => apiFetch<{ id: number }>(`/chat/orders/${no}`);
-export const createChatGroup = (d: { name: string; member_ids: number[]; auto_roles: string[] }) =>
+export const createChatGroup = (d: { name: string; member_ids: number[]; auto_roles: string[]; return_id?: number }) =>
   post<{ id: number; status: string }>("/groups", d);
 export const approveChatGroup = (id: number) => post(`/groups/${id}/approve`);
-export const rejectChatGroup = (id: number, reason: string) =>
-  post(`/groups/${id}/reject`, { reason });
+export const rejectChatGroup = (id: number, reason: string, send_back = false) =>
+  post(`/groups/${id}/reject`, { reason, send_back });
 export const updateChatGroup = (id: number, d: { name?: string; auto_roles?: string[] }) =>
   put(`/groups/${id}`, d);
 export const setChatOwner = (id: number, user_id: number) =>
@@ -274,13 +276,13 @@ export async function loadBackTo(qc: QueryClient, room: number, id: number) {
   return !!held()?.messages.some((m) => m.id === id);
 }
 
-/** Chats with something unread, for the badges. */
+/** Chats with something unread, and how many of them tag this person, for the badges. */
 export function useUnreadChats(role?: UserRole) {
   const { data } = useQuery({
     queryKey: chatKeys.unread,
-    queryFn: () => apiFetch<{ chats: number }>("/chat/unread"),
+    queryFn: () => apiFetch<{ chats: number; tagged: number }>("/chat/unread"),
     enabled: !!role,
     refetchInterval: 30_000,
   });
-  return data?.chats ?? 0;
+  return { chats: data?.chats ?? 0, tagged: data?.tagged ?? 0 };
 }

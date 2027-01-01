@@ -312,6 +312,10 @@ export const fetchFarLocations = (locations: string[]) =>
 /** Takes the transportation line off an order with no store Out of Base City. */
 export const removeTransport = (id: number) => apiFetch<unknown>(`/orders/${id}/transport`, { method: "DELETE" });
 
+/** Admin only, at once. An order's CSM asks for it with a change request. */
+export const cancelOrder = (id: number, reason: string) =>
+  apiFetch<{ status: string }>(`/orders/${id}/cancel`, { method: "POST", data: { reason } });
+
 /** Admin only: a closed order that is not fully paid goes back to where it stands. */
 export const reopenOrder = (id: number, reason: string) =>
   apiFetch<{ status: string }>(`/orders/${id}/reopen`, { method: "POST", data: { reason } });

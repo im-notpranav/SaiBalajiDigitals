@@ -5,6 +5,7 @@ import { withEmpCode } from "../utils/emp-code";
 import { overtimeDecisionSchema, overtimeEditSchema, dayQuery } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { fieldPerson } from "../utils/roles";
+import { markReturned, recordReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { notifyUser, sentence } from "../services/notifications.service";
 import { closeMissedLogouts } from "../services/attendance";
 import { countedMinutes, entryTimes, OT_CLOSE_HOURS } from "../services/overtime";
@@ -138,7 +139,7 @@ export const listOvertime = async (req: Request, res: Response) => {
         approved_minutes: sum("APPROVED"),
         pending_minutes: sum("PENDING"),
       },
-      entries: rows.map(serializeOvertime),
+      entries: await markReturned("overtime", rows.map(serializeOvertime)),
     });
   } catch (err) {
     return sendError(res, err);
@@ -192,13 +193,16 @@ export const editOvertime = async (req: Request, res: Response) => {
   }
 };
 
-/** The Production Manager, or the Admin as backup, approves or rejects pending entries, one or many at a time. */
+/**
+ * The Production Manager, or the Admin as backup, approves or rejects pending entries, one or many at
+ * a time. With send_back the rejected ones go back to their people, to add remarks and send again.
+ */
 export const decideOvertime = async (req: Request, res: Response) => {
   try {
     const parsed = overtimeDecisionSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const { ids, status, reason } = parsed.data;
-    const entries = await withAudit(req.user!.id, async (tx) => {
+    const { entries, backs } = await withAudit(req.user!.id, async (tx) => {
       await lockRows(tx, "OvertimeEntry", ids);
       const rows = await tx.overtimeEntry.findMany({ where: { id: { in: ids } } });
       if (rows.some((r) => r.user_id === req.user!.id)) throw new HttpError(403, "Someone else must decide your own overtime.");
@@ -211,11 +215,14 @@ export const decideOvertime = async (req: Request, res: Response) => {
         where: { id: { in: ids } },
         data: { status, decided_by: req.user!.id, decided_at: new Date(), reject_reason: status === "REJECTED" ? reason : null },
       });
-      return tx.overtimeEntry.findMany({ where: { id: { in: ids } }, include: otInclude });
+      const backs = new Map<number, Awaited<ReturnType<typeof recordReturn>>>();
+      if (status === "REJECTED" && sendsBack(req))
+        for (const r of rows) backs.set(r.id, await recordReturn(tx, { source: "overtime", ref_id: r.id, note: reason!, returned_by: req.user!.id, user_id: r.user_id }));
+      return { entries: await tx.overtimeEntry.findMany({ where: { id: { in: ids } }, include: otInclude }), backs };
     });
     await Promise.all(
       entries.map((o) =>
-        notifyUser(
+        backs.has(o.id) ? tellSentBack(backs.get(o.id)!, req.user!, `overtime on ${fmtDay(dayKey(o.work_date))}`) : notifyUser(
           o.user_id,
           status === "APPROVED" ? "Overtime approved" : "Overtime rejected",
           `Your overtime on ${fmtDay(dayKey(o.work_date))}, ${o.start_time}–${o.end_time} (${formatMinutes(o.minutes)}), was ${status === "APPROVED" ? "approved." : `rejected. Reason: ${sentence(reason!)}`}`,
@@ -227,6 +234,7 @@ export const decideOvertime = async (req: Request, res: Response) => {
     );
     return res.status(200).json({ entries: entries.map(serializeOvertime) });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return sendError(res, err);
   }
 };
@@ -249,7 +257,7 @@ export const myOvertime = async (req: Request, res: Response) => {
       month: today.slice(0, 7),
       month_approved_minutes: thisMonth.filter((r) => r.status === "APPROVED").reduce((n, r) => n + r.minutes, 0),
       month_pending_minutes: thisMonth.filter((r) => r.status === "PENDING").reduce((n, r) => n + r.minutes, 0),
-      entries: rows.map((o) => {
+      entries: await markReturned("overtime", rows.map((o) => {
         const s = serializeOvertime(o);
         return {
           id: s.id,
@@ -266,7 +274,7 @@ export const myOvertime = async (req: Request, res: Response) => {
           missed_logout: s.missed_logout,
           edit_reason: s.edit_reason,
         };
-      }),
+      })),
     });
   } catch (err) {
     return sendError(res, err);

@@ -6,17 +6,20 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { apiFetch } from "@/api/client";
+import { ViewTabs } from "@/components/common/ViewTabs";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useRowLink } from "@/hooks/useRowLink";
+import { rowOpen, useRowLink } from "@/hooks/useRowLink";
+import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { STAGE_ORDER, STAGE_STYLES, type StageKey } from "@/lib/order-stage";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "./DashboardBits";
 
 /**
- * The Operation Manager's view of open work: every open order in one table, aged from the
+ * The Admin's view of open work: every open order in one table, aged from the
  * order date (0–5 days green, 6–10 orange, 11+ red), with where it is stuck, filters, search
- * and sorting; and today's field jobs as dense sheet-style rows (BMS-WAS).
+ * and sorting. Simple is one line for each CSM; Detailed is the whole table (owner, 2027-01-01).
  */
 
 interface PendingRow {
@@ -48,6 +51,36 @@ const TONE_TEXT: Record<Tone, string> = { green: "text-success", orange: "text-w
 const TONE_DOT: Record<Tone, string> = { green: "bg-success", orange: "bg-warning", red: "bg-destructive" };
 const TONE_LABEL: Record<Tone, string> = { green: "0–5 days", orange: "6–10 days", red: "11+ days" };
 const PAGE = 40;
+/** What has to be done next at each stage. */
+const NEXT_STEP: Record<StageKey, string> = {
+  unassigned: "Give it to production",
+  production: "Finish making it",
+  installation: "Install it",
+  billing: "Make the bill",
+  payment: "Collect the payment",
+  completed: "",
+};
+
+/** Simple or Detailed, remembered for this person on this device. */
+function useBoardView() {
+  const key = `sb-pending-view:${useAuth().user?.id ?? "anyone"}`;
+  const [view, setView] = useState<"simple" | "detailed">(() => {
+    try {
+      return localStorage.getItem(key) === "detailed" ? "detailed" : "simple";
+    } catch {
+      return "simple";
+    }
+  });
+  const choose = (v: "simple" | "detailed") => {
+    setView(v);
+    try {
+      localStorage.setItem(key, v);
+    } catch {
+      /* it still changes for now */
+    }
+  };
+  return [view, choose] as const;
+}
 
 export function OmPendingBoard() {
   const { data, isLoading } = useQuery({
@@ -57,6 +90,7 @@ export function OmPendingBoard() {
   });
   const link = useRowLink();
   const short = useShortClient();
+  const [view, setView] = useBoardView();
   const [q, setQ] = useState("");
   const [tone, setTone] = useState<Tone | "all">("all");
   const [area, setArea] = useState<"all" | "local" | "non_local">("all");
@@ -145,8 +179,25 @@ export function OmPendingBoard() {
         <h2 id="pending-orders" className="text-base font-semibold">
           Pending orders
         </h2>
-        <p className="text-xs text-muted-foreground">Aged from the order date · refreshes every 2 minutes</p>
+        <ViewTabs
+          label="Pending orders view"
+          views={[{ key: "simple", label: "Simple" }, { key: "detailed", label: "Detailed" }]}
+          value={view}
+          onChange={setView}
+        />
+        <p className="w-full text-[13px] text-muted-foreground">Every open order, whatever its date. Aged from the order date · refreshes every 2 minutes</p>
       </div>
+      {view === "simple" ? (
+        <ByCsm
+          csms={data.csms}
+          onOpen={(key) => {
+            clear();
+            setCsm(key);
+            setView("detailed");
+          }}
+        />
+      ) : (
+        <>
 
       {/* Tiles: each one is also a filter. */}
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -234,7 +285,7 @@ export function OmPendingBoard() {
           {rows.length === 0 ? "No open orders." : "No open order matches these filters."}
         </p>
       ) : (
-        // On a phone only Order, Client, Stage and Age show, so the table fits without
+        // On a phone only Order, Client, Stage and Age with the amount show, so the table fits without
         // sideways scrolling; a tap on the row opens the order (Assign is there too).
         <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
           <table className="w-full text-xs sm:min-w-[52rem]">
@@ -245,7 +296,8 @@ export function OmPendingBoard() {
                 <SortTh label="CSM" k="csm" sort={sort} onSort={sortBy} className="hidden sm:table-cell" filter={cols.filter("csm", "CSM")} />
                 <th className="hidden px-2 py-2 font-medium sm:table-cell">Area{cols.filter("area", "Area")}</th>
                 <SortTh label="Stage" k="stage" sort={sort} onSort={sortBy} filter={cols.filter("stage", "Stage")} />
-                <SortTh label="Value" k="value" sort={sort} onSort={sortBy} align="right" className="hidden sm:table-cell" filter={cols.filter("value", "Value")} />
+                <th className="hidden px-2 py-2 font-medium sm:table-cell">Next step</th>
+                <SortTh label="Amount" k="value" sort={sort} onSort={sortBy} align="right" className="hidden sm:table-cell" filter={cols.filter("value", "Amount")} />
                 <SortTh label="Age" k="days" sort={sort} onSort={sortBy} align="right" filter={cols.filter("days", "Age")} />
                 <th className="hidden px-3 py-2 sm:table-cell">
                   <span className="sr-only">Assign</span>
@@ -271,9 +323,11 @@ export function OmPendingBoard() {
                         {STAGE_STYLES[r.stage]?.label ?? r.status}
                       </span>
                     </td>
+                    <td className="hidden whitespace-nowrap px-2 py-1.5 sm:table-cell">{NEXT_STEP[r.stage]}</td>
                     <td className="hidden whitespace-nowrap px-2 py-1.5 text-right tabular-nums sm:table-cell">{inr(r.value)}</td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right" title={`Ordered ${format(new Date(r.date), "dd MMM yyyy")}`}>
                       <span className={cn("font-semibold tabular-nums", TONE_TEXT[r.tone])}>{r.days}D</span>
+                      <span className="block tabular-nums sm:hidden">{formatCurrency(r.value)}</span>
                     </td>
                     <td className="hidden py-1.5 pl-2 pr-3 text-right sm:table-cell">
                       <Link
@@ -300,7 +354,62 @@ export function OmPendingBoard() {
           </button>
         </div>
       )}
+        </>
+      )}
     </section>
+  );
+}
+
+/** One line for each CSM, the oldest order first. A line opens that CSM's orders in the detailed view. */
+function ByCsm({ csms, onOpen }: { csms: PendingGroup[]; onOpen: (key: string) => void }) {
+  const rows = csms.map((g) => ({
+    key: String(g.csm_id ?? g.csm),
+    csm: g.csm,
+    total: g.total,
+    late: g.tones.red,
+    oldest: g.oldest,
+    value: [...g.local, ...g.non_local].reduce((n, r) => n + r.value, 0),
+  }));
+  if (rows.length === 0) return <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">No open orders.</p>;
+  const sum = (of: (r: (typeof rows)[number]) => number) => rows.reduce((n, r) => n + of(r), 0);
+  const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+  const cell = "px-2 py-2.5 text-right tabular-nums sm:px-3";
+  return (
+    <div className="-mx-3 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
+      <table className="w-full text-sm sm:text-base">
+        <caption className="sr-only">Pending orders of each CSM, the oldest first</caption>
+        <thead className="bg-muted/40 text-sm text-muted-foreground">
+          <tr>
+            <th scope="col" className="px-3 py-2 text-left font-medium">CSM</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium sm:px-3">Orders</th>
+            <th scope="col" className="px-2 py-2 text-right font-medium sm:px-3">Amount</th>
+            <th scope="col" className="px-2 py-2 pr-3 text-right font-medium sm:px-3">Oldest</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const { className, ...handlers } = rowOpen(() => onOpen(r.key));
+            return (
+              <tr key={r.key} {...handlers} title={`See the orders of ${r.csm}`} className={cn("border-t transition-colors hover:bg-muted/40", className)}>
+                <td className="px-3 py-2.5 font-semibold">{r.csm}</td>
+                <td className={cn(cell, "font-bold text-primary")}>{r.total}</td>
+                <td className={cell}>{formatCurrency(r.value)}</td>
+                <td className={cn(cell, "whitespace-nowrap pr-3 font-semibold", r.late > 0 && "text-orange-700 dark:text-brand-orange")}>{days(r.oldest)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 bg-muted/30 font-bold">
+            <td className="px-3 py-2.5">Total</td>
+            <td className={cell}>{sum((r) => r.total)}</td>
+            <td className={cell}>{formatCurrency(sum((r) => r.value))}</td>
+            <td className={cn(cell, "whitespace-nowrap pr-3")}>{days(Math.max(...rows.map((r) => r.oldest)))}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <p className="px-3 py-2 text-[13px] text-muted-foreground">Press a CSM to see their orders. Orange means an order over 10 days old. Amounts are without tax.</p>
+    </div>
   );
 }
 

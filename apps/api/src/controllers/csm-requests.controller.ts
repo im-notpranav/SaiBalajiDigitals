@@ -13,6 +13,7 @@ import { closeMissedLogouts } from "../services/attendance";
 import { csmDays, csmTotals } from "../services/csm-days";
 import { addLeaveCalls, dropLeaveCalls, leaveDates } from "../services/csm-leave";
 import { notifyApprovers } from "../services/approval-alerts";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 
 /**
@@ -26,6 +27,7 @@ class HttpError extends Error {
   }
 }
 const fail = (res: Response, err: unknown, what: string) => {
+  if (returnFailed(res, err)) return;
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
   const text = String((err as Error)?.message ?? "");
   // Two requests at the same moment: the database keeps one.
@@ -106,10 +108,12 @@ export const askDay = async (req: Request, res: Response) => {
         where: { user_id: user.id, kind: d.kind, day, status: { in: ["PENDING", "APPROVED"] }, ...(d.kind === "VISIT" ? { client_name: { equals: d.client_name, mode: "insensitive" }, area: { equals: d.area, mode: "insensitive" } } : {}) },
       });
       if (same) throw new HttpError(409, d.kind === "VISIT" ? "You already asked for this visit." : "You already asked for this day.");
-      return tx.csmDayRequest.create({
+      const made = await tx.csmDayRequest.create({
         data: { user_id: user.id, kind: d.kind, day, reason: d.reason, ...(d.kind === "VISIT" ? { client_name: d.client_name, area: d.area } : {}) },
         include: dayInclude,
       });
+      await resolveReturn(tx, req, "csm_day", made.id);
+      return made;
     });
     await notifyApprovers({
       kinds: [row.kind === "VISIT" ? "CSM_VISIT" : "NO_UNIFORM"],
@@ -141,7 +145,7 @@ export const listDays = async (req: Request, res: Response) => {
       take: 500,
     });
     const taken = await uniformsTaken(rows);
-    return res.json({ month, today: todayIST(), requests: rows.map((r) => dayOut(r, taken.get(r.id))) });
+    return res.json({ month, today: todayIST(), requests: await markReturned("csm_day", rows.map((r) => dayOut(r, taken.get(r.id)))) });
   } catch (err) {
     return fail(res, err, "listDays");
   }
@@ -153,17 +157,19 @@ const decideDay = (approve: boolean) => async (req: Request, res: Response) => {
     const id = idOf(req.params.id);
     const note = read(noteBody, req.body).note || null;
     if (!approve && (note?.length ?? 0) < 3) throw new HttpError(400, "Say why you are rejecting it.");
-    const row = await asUser(user.id, async (tx) => {
+    const { row, back } = await asUser(user.id, async (tx) => {
       const r = await tx.csmDayRequest.findUnique({ where: { id } });
       if (!r) throw new HttpError(404, "Request not found.");
       if (r.user_id === user.id) throw new HttpError(403, "Someone else must decide your own request.");
       if (approve && dayKey(r.day) < todayIST()) throw new HttpError(409, "This day is over. Reject it, or let the CSM withdraw it.");
       const { count } = await tx.csmDayRequest.updateMany({ where: { id, status: "PENDING" }, data: { status: approve ? "APPROVED" : "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: note } });
       if (!count) throw new HttpError(409, "This request is already decided.");
-      return tx.csmDayRequest.findUniqueOrThrow({ where: { id }, include: dayInclude });
+      const back = !approve && sendsBack(req) ? await recordReturn(tx, { source: "csm_day", ref_id: id, note: note!, returned_by: user.id, user_id: r.user_id }) : null;
+      return { row: await tx.csmDayRequest.findUniqueOrThrow({ where: { id }, include: dayInclude }), back };
     });
     const what = CSM_DAY_NAME[row.kind];
-    await notifyUser(
+    if (back) await tellSentBack(back, user, `${what} on ${dayText(row.day)}`);
+    else await notifyUser(
       row.user_id,
       `${what} ${approve ? "approved" : "rejected"}: ${dayText(row.day)}`,
       `${deciderSays(user)} ${approve ? "approved" : "rejected"} it.${approve && row.kind === "VISIT" ? " Log in with a photo when you reach, and log out when you finish." : ""}${note ? ` Note: ${sentence(note)}` : ""}`,
@@ -281,7 +287,9 @@ export const askLeave = async (req: Request, res: Response) => {
       const covering = await tx.csmLeave.findFirst({ where: { ...over, cover_id: user.id, OR: [{ status: "APPROVED" }, { status: "WITH_ADMIN" }] }, include: { user: person } });
       if (covering) throw new HttpError(409, `You cover ${covering.user.name}'s work on ${leaveDates(covering)}. Ask the Admin to change that first.`);
       await coverOr400(tx, user.id, d.cover_id, from, to);
-      return tx.csmLeave.create({ data: { user_id: user.id, from_date: from, to_date: to, reason: d.reason, urgent: d.urgent, cover_id: d.cover_id }, include: leaveInclude });
+      const made = await tx.csmLeave.create({ data: { user_id: user.id, from_date: from, to_date: to, reason: d.reason, urgent: d.urgent, cover_id: d.cover_id }, include: leaveInclude });
+      await resolveReturn(tx, req, "csm_leave", made.id);
+      return made;
     });
     await askCover(row);
     if (row.urgent) await tellAdmin(row, `${sentence(row.reason)} ${row.cover?.name} has not answered yet. You may approve it with them or pick another CSM.`);
@@ -297,7 +305,7 @@ export const listLeaves = async (req: Request, res: Response) => {
     const user = req.user!;
     const where: Prisma.CsmLeaveWhereInput = user.role === "CSM" ? { OR: [{ user_id: user.id }, { cover_id: user.id }] } : req.query.view === "waiting" ? CSM_LEAVE_WAITING : {};
     const rows = await prisma.csmLeave.findMany({ where, include: leaveInclude, orderBy: req.query.view === "waiting" ? { created_at: "asc" } : [{ from_date: "desc" }, { id: "desc" }], take: 300 });
-    return res.json({ today: todayIST(), leaves: rows.map((l) => leaveOut(l, user.id)) });
+    return res.json({ today: todayIST(), leaves: await markReturned("csm_leave", rows.map((l) => leaveOut(l, user.id))) });
   } catch (err) {
     return fail(res, err, "listLeaves");
   }
@@ -407,12 +415,19 @@ export const rejectLeave = async (req: Request, res: Response) => {
     const id = idOf(req.params.id);
     const note = read(noteBody, req.body).note || "";
     if (note.length < 3) throw new HttpError(400, "Say why you are rejecting it.");
-    const row = await asUser(user.id, async (tx) => {
+    const { row, back } = await asUser(user.id, async (tx) => {
       const l = await tx.csmLeave.findUnique({ where: { id } });
       if (!l) throw new HttpError(404, "Request not found.");
       if (l.user_id === user.id) throw new HttpError(403, "Someone else must decide your own leave.");
-      return move(tx, id, ["WITH_COVER", "COVER_REFUSED", "WITH_ADMIN"], { status: "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: note });
+      const row = await move(tx, id, ["WITH_COVER", "COVER_REFUSED", "WITH_ADMIN"], { status: "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: note });
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "csm_leave", ref_id: id, note, returned_by: user.id, user_id: l.user_id }) : null;
+      return { row, back };
     });
+    if (back) {
+      await tellSentBack(back, user, `leave on ${leaveDates(row)}`);
+      if (row.accepted_at && row.cover_id) await notifyUser(row.cover_id, `Leave sent back: ${row.user.name}`, `Their leave on ${leaveDates(row)} must be corrected. You will be asked again if they still need you to cover it.`, "info", null, `csm-leave/${id}`).catch(quiet("notify"));
+      return res.json({ leave: leaveOut(row, user.id) });
+    }
     await notifyUser(row.user_id, `Leave rejected: ${leaveDates(row)}`, `${deciderSays(user)} rejected it. ${sentence(note)}`, "warning", null, `csm-leave/${id}`).catch(quiet("notify"));
     if (row.accepted_at && row.cover_id) await notifyUser(row.cover_id, `No cover needed: ${row.user.name}`, `Their leave on ${leaveDates(row)} was not approved.`, "info", null, `csm-leave/${id}`).catch(quiet("notify"));
     return res.json({ leave: leaveOut(row, user.id) });

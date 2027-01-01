@@ -11,16 +11,19 @@ import { holdsRole, withRole } from "../utils/roles";
 import { clientsOnHold } from "../utils/order-blocks";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { baseColumn, withLocality, type Locality } from "../utils/base-city";
+import { cityBranchId } from "../utils/branch-city";
 import { csmBranch, defaultBranchId } from "../utils/branches";
 import { clientCsms, matchCsm, openIn, withCsms } from "../utils/client-owner";
 import { machineBranch, machineLabel, machinesAsked, machinesExist, mediaMachinesSelect, setMediaMachines, withDefaultMachines } from "../utils/media-machines";
 import { notifyNameRequestDecided, notifyNameRequested } from "../services/notifications.service";
 import { refreshDrafts } from "../services/upload-drafts";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { purgedYearList } from "../services/fy-archive";
 import { fyOf } from "../utils/fy";
 import { stateOfGstin } from "../utils/states";
 import { sendClientWelcomeEmail } from "../services/email/client-mail";
 import {
+  KIND_LABELS,
   MASTER_KINDS,
   properName,
   findDuplicateGroups,
@@ -73,6 +76,7 @@ class HttpError extends Error {
 }
 
 function fail(res: Response, err: unknown) {
+  if (returnFailed(res, err)) return;
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.extra });
   const code = (err as { code?: string })?.code;
   if (code === "P2002") return res.status(409).json({ message: "That name or code is already in the list. Reload and try again." });
@@ -589,7 +593,7 @@ async function createEntry(tx: Db, kind: MasterKind, d: EntryInput & { name: str
   const made = await tx.area.create({
     data: {
       name: d.name,
-      ...(await baseColumn(tx, { locality: d.locality ?? "LOCAL", base_branch_id: d.base_branch_id })),
+      ...(await baseColumn(tx, { name: d.name, district: d.district, locality: d.locality ?? "LOCAL", base_branch_id: d.base_branch_id })),
       district: d.district ?? null,
       state: d.state ?? null,
       // No locality given (a request approved without one): keep the placeholder flagged.
@@ -720,7 +724,7 @@ export const updateMasterEntry = async (req: Request, res: Response) => {
           where: { id },
           data: {
             name: d.name,
-            ...(await baseColumn(tx, d, current as unknown as { base_branch_id: number | null })),
+            ...(await baseColumn(tx, d, current as unknown as { name: string; district: string | null; base_branch_id: number | null })),
             district: d.district,
             state: d.state,
             is_active: d.is_active,
@@ -869,7 +873,7 @@ export const mediaUsage = async (req: Request, res: Response) => {
       prisma.$queryRaw<{ lines: number; orders: number }[]>`
         SELECT count(*)::int AS lines, count(DISTINCT order_id)::int AS orders FROM "OrderItem" WHERE ${normalised("media")} = ${key}`,
       prisma.$queryRaw<{ order_id: number; order_no: string; client: string; date: Date; status: string; lines: number; qty: number }[]>`
-        SELECT o.id AS order_id, o.order_no, o.client_name AS client, o.date, o.status::text AS status, u.lines, u.qty
+        SELECT o.id AS order_id, o.order_no, o.client_name AS client, o.date, CASE WHEN o.cancelled_at IS NOT NULL THEN 'Cancelled' ELSE o.status::text END AS status, u.lines, u.qty
         FROM (SELECT order_id, count(*)::int AS lines, sum(qty)::float8 AS qty FROM "OrderItem" WHERE ${normalised("media")} = ${key} GROUP BY order_id) u
         JOIN "Order" o ON o.id = u.order_id
         ORDER BY o.date DESC, o.id DESC LIMIT ${USAGE_PAGE} OFFSET ${(page - 1) * USAGE_PAGE}`,
@@ -1039,6 +1043,7 @@ export const mergeEntries = async (req: Request, res: Response) => {
         const district = keep.district || gone.find((g) => g.district)?.district || null;
         const data: Prisma.AreaUncheckedUpdateInput = {};
         if (keep.needs_confirmation && reviewed) Object.assign(data, { base_branch_id: (reviewed as unknown as AreaRow).base_branch_id, needs_confirmation: false });
+        Object.assign(data, await baseColumn(tx, { district }, { ...(keep as unknown as AreaRow), ...(data as Pick<AreaRow, "base_branch_id">) }));
         if (district !== (keep.district ?? null)) data.district = district;
         if (Object.keys(data).length) await tx.area.update({ where: { id: keep.id }, data });
       }
@@ -1205,6 +1210,7 @@ export const applyMasterImport = async (req: Request, res: Response) => {
           await tx.area.createMany({
             data: adds.map((a) => ({
               name: a.name,
+              // The plan has already worked out the city of each (utils/master-workbook.ts).
               base_branch_id: a.locality === "NON_LOCAL" ? null : (a.base_branch_id ?? main),
               district: a.district ?? null,
               state: a.state ?? null,
@@ -1222,7 +1228,8 @@ export const applyMasterImport = async (req: Request, res: Response) => {
           }
           else {
             const { locality, base_branch_id, ...rest } = u.data;
-            await tx.area.update({ where: { id: u.id }, data: { ...rest, ...(await baseColumn(tx, { locality, base_branch_id })) } });
+            const was = await tx.area.findUniqueOrThrow({ where: { id: u.id }, select: { name: true, district: true, base_branch_id: true } });
+            await tx.area.update({ where: { id: u.id }, data: { ...rest, ...(await baseColumn(tx, { district: rest.district, locality, base_branch_id }, was)) } });
           }
         }
         if (kind === "MEDIA") await retireVaryingRates(tx, p.updates.filter((u) => u.data.rate_varies).map((u) => u.id), user.id);
@@ -1306,6 +1313,22 @@ async function releaseCustomers(tx: Db, user: { id: number; username: string }, 
   return out;
 }
 
+/** Turns down the customers that waited for an area that is not to be added. */
+export async function turnDownCustomers(tx: Db, areaRequestId: number, userId: number, reason = AREA_DROPPED) {
+  const customers = await tx.masterNameRequest.findMany({ where: { waits_for_id: areaRequestId, status: "PENDING" }, select: { id: true, name: true, kind: true, requested_by: true } });
+  if (customers.length) await tx.masterNameRequest.updateMany({ where: { id: { in: customers.map((c) => c.id) } }, data: { status: "REJECTED", decided_by: userId, decided_at: new Date(), reject_reason: reason } });
+  return customers;
+}
+const AREA_DROPPED = "Its area is no longer asked for.";
+
+/** Tells whoever asked for a name that was turned down, except the person who did it. */
+export async function tellTurnedDown(names: { name: string; kind: string; requested_by: number | null }[], except: number | null, reason = AREA_DROPPED): Promise<void> {
+  for (const r of names) {
+    if (!r.requested_by || r.requested_by === except) continue;
+    await notifyNameRequestDecided(r.requested_by, { approved: false, kind: r.kind as MasterKind, asked: r.name, reason }).catch((e) => console.error("Name request notification failed:", e));
+  }
+}
+
 /**
  * POST /api/master-library/requests {kind, name, note?} — a CSM, Operation Manager or Admin asks
  * for a name missing from a pick-list. Refused when the name is already there (the reply carries
@@ -1350,16 +1373,26 @@ export const createNameRequest = async (req: Request, res: Response) => {
       });
     }
 
-    const request = await prisma.masterNameRequest.create({
-      data: {
-        kind,
-        name,
-        note: note ?? null,
-        requested_by: user.id,
-        same_as_id: kind === "CLIENT" ? (match?.id ?? null) : null,
-        details: Object.keys(details.data).length ? (details.data as Prisma.InputJsonValue) : Prisma.DbNull,
-      },
-      include: requestInclude,
+    const request = await prisma.$transaction(async (tx) => {
+      const made = await tx.masterNameRequest.create({
+        data: {
+          kind,
+          name,
+          note: note ?? null,
+          requested_by: user.id,
+          same_as_id: kind === "CLIENT" ? (match?.id ?? null) : null,
+          details: Object.keys(details.data).length ? (details.data as Prisma.InputJsonValue) : Prisma.DbNull,
+        },
+        include: requestInclude,
+      });
+      await resolveReturn(tx, req, "name", made.id);
+      const back = req.body?.return_id != null ? await tx.approvalReturn.findFirst({ where: { source: "name", new_ref_id: made.id }, select: { ref_id: true } }) : null;
+      if (back) {
+        // The customers that waited for the area sent back wait for this one.
+        const { count } = await tx.masterNameRequest.updateMany({ where: { waits_for_id: back.ref_id, status: "PENDING" }, data: { waits_for_id: made.id } });
+        if (count && kind !== "LOCATION") throw new HttpError(400, "Customers wait for this area. Send it again as an area.");
+      }
+      return made;
     });
     await notifyNameRequested({ id: request.id, kind, name, by: user.name, by_id: user.id, details: details.data, note }).catch((e) => console.error("Name request notification failed:", e));
     // Drafts show the name as asked for.
@@ -1389,7 +1422,7 @@ export const listNameRequests = async (req: Request, res: Response) => {
     const customers = open.length
       ? await prisma.masterNameRequest.findMany({ where: { waits_for_id: { in: open }, status: "PENDING", ...(user.role === "ADMIN" ? {} : { requested_by: user.id }) }, select: { name: true, waits_for_id: true } })
       : [];
-    return res.status(200).json({ requests: requests.map((r) => ({ ...r, customers: customers.filter((c) => c.waits_for_id === r.id).map((c) => c.name) })), pending });
+    return res.status(200).json({ requests: await markReturned("name", requests.map((r) => ({ ...r, customers: customers.filter((c) => c.waits_for_id === r.id).map((c) => c.name) }))), pending });
   } catch (err) {
     return fail(res, err);
   }
@@ -1485,7 +1518,8 @@ export const approveNameRequest = async (req: Request, res: Response) => {
           ...(asker ? { csm_user_id: asker } : {}),
           locality: pick("locality") as Locality | undefined,
           // What a branch's CSM asks for is about that branch: its Base City, and its CSM for the client.
-          base_branch_id: d.base_branch_id ?? (request.requested_by ? await csmBranch(tx, request.requested_by) : undefined),
+          // A place in a branch's own city is that branch's, whoever asked (owner, 2027-01-01).
+          base_branch_id: d.base_branch_id ?? (kind === "LOCATION" ? await cityBranchId(tx, { name, district: pick("district") as string | null | undefined }) : null) ?? (request.requested_by ? await csmBranch(tx, request.requested_by) : undefined),
           csm_branch: request.requested_by ? await csmBranch(tx, request.requested_by) : undefined,
           district: pick("district") as string | null | undefined,
           state,
@@ -1609,27 +1643,20 @@ export const rejectNameRequest = async (req: Request, res: Response) => {
     if (!parsed.success) return badInput(res, parsed.error);
     const user = req.user!;
 
-    const { request, customers } = await prisma.$transaction(async (tx) => {
+    const { request, customers, back } = await prisma.$transaction(async (tx) => {
       await oneAtATime(tx);
       await pendingRequest(tx, id);
       const decided = { status: "REJECTED" as const, decided_by: user.id, decided_at: new Date(), reject_reason: parsed.data.reason };
       const request = await tx.masterNameRequest.update({ where: { id }, data: decided, include: requestInclude });
-      // The customers that waited for this area are turned down with it, for the same reason.
-      const customers = await tx.masterNameRequest.findMany({ where: { waits_for_id: id, status: "PENDING" }, select: { id: true, name: true, kind: true, requested_by: true } });
-      if (customers.length) await tx.masterNameRequest.updateMany({ where: { id: { in: customers.map((c) => c.id) } }, data: decided });
-      return { request, customers };
+      // The customers that waited for this area are turned down with it, for the same reason. Sent back,
+      // they go on waiting, for the corrected area.
+      const customers = sendsBack(req) ? [] : await turnDownCustomers(tx, id, user.id, parsed.data.reason);
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "name", ref_id: id, note: parsed.data.reason, returned_by: user.id, user_id: request.requested_by }) : null;
+      return { request, customers, back };
     });
+    if (back) await tellSentBack(back, user, `${KIND_LABELS[request.kind as MasterKind]} ${request.name}`);
     // The CSM hears of the customer, not of its area as well.
-    const told = [...customers, ...(customers.some((c) => c.requested_by === request.requested_by) ? [] : [request])];
-    for (const r of told) {
-      if (!r.requested_by) continue;
-      await notifyNameRequestDecided(r.requested_by, {
-        approved: false,
-        kind: r.kind as MasterKind,
-        asked: r.name,
-        reason: parsed.data.reason,
-      }).catch((e) => console.error("Name request notification failed:", e));
-    }
+    await tellTurnedDown([...customers, ...(back || customers.some((c) => c.requested_by === request.requested_by) ? [] : [request])], null, parsed.data.reason);
     await refreshDrafts();
     return res.status(200).json({ request });
   } catch (err) {
@@ -1663,7 +1690,7 @@ export const confirmLocations = async (req: Request, res: Response) => {
       const bare = rows.find((a) => !(district || a.district) || !(state || a.state));
       if (bare) throw new HttpError(400, `Enter the district and state for ${bare.name}.`);
       for (const a of rows) {
-        const data = { ...(await baseColumn(tx, { locality, base_branch_id }, a)), needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
+        const data = { ...(await baseColumn(tx, { locality, base_branch_id, district: district || undefined }, a)), needs_confirmation: false, ...(district ? { district } : {}), ...(state ? { state } : {}) };
         await tx.area.update({ where: { id: a.id }, data });
         await audit(tx, user, "LOCATION", a.id, "UPDATE", { base_branch_id: a.base_branch_id, district: a.district, state: a.state, needs_confirmation: true }, data);
       }

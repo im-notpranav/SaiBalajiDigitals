@@ -1,7 +1,8 @@
 import { apiFetch } from "./client";
 
-export type ChangeRequestKind = "LINE_EDIT" | "COMBINE_ORDERS" | "RATE_CHANGE" | "REOPEN" | "OTHER";
-export type ChangeRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+export type ChangeRequestKind = "LINE_EDIT" | "COMBINE_ORDERS" | "RATE_CHANGE" | "REOPEN" | "CANCEL_ORDER" | "OTHER";
+/** RETURNED: refused to be corrected and sent again. */
+export type ChangeRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "RETURNED" | "CANCELLED";
 
 export interface ChangeRequest {
   id: number;
@@ -74,9 +75,10 @@ export type NewChangeRequest =
   | { kind: "LINE_EDIT"; reason: string; payload: LineEditPayload }
   | { kind: "COMBINE_ORDERS"; reason: string; other_order_id: number }
   | { kind: "REOPEN"; reason: string }
+  | { kind: "CANCEL_ORDER"; reason: string }
   | { kind: "OTHER"; reason: string };
 
-export const createChangeRequest = (orderId: number, data: NewChangeRequest) =>
+export const createChangeRequest = (orderId: number, data: NewChangeRequest & { return_id?: number }) =>
   apiFetch<{ request: ChangeRequest }>(`/orders/${orderId}/change-requests`, { method: "POST", data });
 
 export const fetchOrderChangeRequests = (orderId: number) =>
@@ -94,13 +96,15 @@ export const fetchChangeQueue = (status: "pending" | "decided") =>
 export const fetchChangeRequestView = (source: string, id: number) =>
   apiFetch<{ request: QueueRow }>(`/change-requests/view/${source}/${id}`);
 
-export const fetchChangeQueueCount = () => apiFetch<{ pending: number }>("/change-requests/count");
-
 export const approveChangeRequest = (id: number, note?: string) =>
   apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/approve`, { method: "POST", data: { note: note || null } });
 
-export const rejectChangeRequest = (id: number, note: string) =>
-  apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/reject`, { method: "POST", data: { note } });
+export const rejectChangeRequest = (id: number, note: string, send_back = false) =>
+  apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/reject`, { method: "POST", data: { note, send_back } });
+
+/** An amount, a line remark or a close short, back to whoever asked to correct it. */
+export const sendBackOrderAsk = (source: "adjustment" | "line_remark" | "close_short", id: number, note: string) =>
+  apiFetch<{ ok: true }>(`/change-requests/${source}/${id}/send-back`, { method: "POST", data: { note } });
 
 export const cancelChangeRequest = (id: number) =>
   apiFetch<{ request: ChangeRequest }>(`/change-requests/${id}/cancel`, { method: "POST" });

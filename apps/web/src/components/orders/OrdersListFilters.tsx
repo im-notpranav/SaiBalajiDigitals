@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDebounce } from "@/hooks/use-debounce";
+import { seesAsAdmin, useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import type { OrdersSearch, OrdersSection } from "./orders-search";
 
@@ -100,6 +101,9 @@ export function OrdersFilterBar({
   waiting?: { label: string; count?: number };
 }) {
   const navigate = useNavigate();
+  const role = useAuth().user?.role;
+  // The other roles are not shown PO numbers, so their search does not read them.
+  const readsPo = seesAsAdmin(role) || role === "CSM" || role === "ACCOUNTS";
   const { search, section, completed, q, setQ, field, setField, debouncedQ, page, setWaiting } = filters;
   const clear = (keys: (keyof OrdersSearch)[]) =>
     navigate({
@@ -141,7 +145,7 @@ export function OrdersFilterBar({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Search orders"
-              placeholder={PLACEHOLDER[field]}
+              placeholder={field === "any" && readsPo ? "Search by order number, client, store or PO..." : PLACEHOLDER[field]}
               className="pl-9"
             />
           </div>

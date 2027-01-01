@@ -139,6 +139,9 @@ export interface LowRateOrder {
 export const fetchLowRates = () => apiFetch<{ orders: LowRateOrder[] }>(`${BASE}/low-rates`);
 export const decideLowRates = (orderId: number, data: { rates: { id: number; rate: number }[]; note?: string | null }) =>
   apiFetch<{ approved: number; changed: number }>(`${BASE}/low-rates/${orderId}/approve`, { method: "POST", data });
+/** Every waiting line takes the allowed rate, for good or until the CSM corrects it and asks again. */
+export const rejectLowRates = (orderId: number, note: string, send_back: boolean) =>
+  apiFetch<unknown>(`${BASE}/low-rates/${orderId}/reject`, { method: "POST", data: { note, send_back } });
 
 export const fetchRateCardCount = () => apiFetch<{ pending: number }>(`${BASE}/count`);
 
@@ -243,10 +246,10 @@ export const approveWaitingCard = (
     { method: "POST", data },
   );
 
-export const rejectWaitingCard = (clientId: number, note: string) =>
+export const rejectWaitingCard = (clientId: number, note: string, send_back = false) =>
   apiFetch<{ rejected: number }>(`${BASE}/clients/${clientId}/reject`, {
     method: "POST",
-    data: { note },
+    data: { note, send_back },
   });
 
 export const fetchLiveChanges = (days = 7) =>

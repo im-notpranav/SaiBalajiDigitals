@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState } from "react";
+import { LatePayments } from "@/components/dashboard/LatePayments";
 import { OmPendingBoard } from "@/components/dashboard/OmPendingBoard";
 import {
-  AlertTriangle,
   ArrowRight,
   CalendarIcon,
   Clock,
@@ -26,7 +26,6 @@ import { LiveBalances } from "@/components/payments/BankBalances";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { fetchAdminDashboard, fetchCsmDashboard, fetchOverdueReport } from "@/api/dashboard";
@@ -36,7 +35,7 @@ import { useAuth } from "@/lib/auth-store";
 import { PaymentOverviewCard } from "@/components/payments/PaymentDashboard";
 import { AllocationOverviewCard } from "@/components/allocation/AllocationOverview";
 import { TopClientsPanel } from "@/components/csm/TopClients";
-import { AdminMoneyCards, AdminWaitingStrip } from "@/components/dashboard/AdminWaiting";
+import { AdminMoneyCards, AdminWaitingStrip, useWaitingCount } from "@/components/dashboard/AdminWaiting";
 import {
   AgingLegend,
   AttentionList,
@@ -51,7 +50,6 @@ import {
 } from "@/components/dashboard/DashboardBits";
 import {
   FiguresSwitch,
-  OrderRowsTable,
   PipelineStages,
   type OrderRoutes,
   type StageKey,
@@ -78,12 +76,12 @@ function rupeeTick(v: number) {
 
 const dayLabel = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM");
 
-const TABS = ["overview", "orders", "money", "team"] as const;
+const TABS = ["orders", "money", "overview", "team"] as const;
 
 /**
- * The Admin's home (role review D4, 2026-12-11): what waits on the Admin first, then the money.
- * Orders, money and the team in full are tabs (owner, 2026-12-30). Active users and per-CSM
- * performance live in Reports now.
+ * The Admin's home, in tabs (owner, 2026-12-30). Orders opens first: the pending ones, then all of
+ * them, then the payments clients owe (owner, 2027-01-01). What waits on the Admin is in Overview,
+ * with its count on the tab. Active users and per-CSM performance live in Reports.
  */
 function AdminDashboard() {
   const { user } = useAuth();
@@ -111,6 +109,7 @@ function AdminDashboard() {
 function AdminDashboardBody() {
   const { user } = useAuth();
   const [tab, setTab] = usePageTab(TABS);
+  const waitingOnMe = useWaitingCount();
   const { range, setRange, from, to, widen } = useDateRange();
   const [viewMode, setViewMode] = useState<ViewMode>("amount");
   const [expanded, setExpanded] = useState<StageKey | null>(null);
@@ -128,10 +127,8 @@ function AdminDashboardBody() {
   const stageOrders = dash?.stage_orders;
 
   const overduePayments = useMemo(
-    () =>
-      (stageOrders?.payment ?? [])
-        .filter((o) => o.days_in_stage > STAGE_AGING.severe)
-        .sort((a, b) => b.days_in_stage - a.days_in_stage),
+    // One whose bills are all paid, with more still to bill, owes nothing now.
+    () => (stageOrders?.payment ?? []).filter((o) => o.days_in_stage > STAGE_AGING.severe && o.due !== 0),
     [stageOrders?.payment],
   );
 
@@ -194,12 +191,8 @@ function AdminDashboardBody() {
   const trend = adminDash?.revenueTrend ?? [];
   const trendTotal = trend.reduce((sum, p) => sum + p.revenue, 0);
 
-  const chooser = tab === "orders" && (
-    <>
-      <FiguresSwitch value={viewMode} onChange={setViewMode} />
-      <DateRangeControl range={range} onChange={setRange} />
-    </>
-  );
+  const dates = `${format(range.from, "dd MMM yyyy")} to ${format(range.to, "dd MMM yyyy")}`;
+  const unpaid = dash?.stages.payment;
 
   return (
     <>
@@ -208,16 +201,28 @@ function AdminDashboardBody() {
         help={
           <DashboardGuide>
             <p>
+              <strong>Orders, pending first:</strong> every open order, whatever its date. Simple is one line for each
+              CSM; click it to see the orders. Detailed lists every order, with search, filters and its next step.
+            </p>
+            <p>
+              <strong>All orders:</strong> covers orders dated in the range you choose. Every order sits in one of six
+              stages. “Not assigned” means nobody has been given any of its production work yet; Accounts can bill those
+              straight away. Click a stage to see its orders, then click an order to open it. Amount / Quantity switches
+              these figures between rupees and pieces. It changes no data.
+            </p>
+            <p>
+              <strong>Client payments pending:</strong> the clients who are late to pay, the oldest first, for orders in
+              the same dates. Click a client to see the orders and bills.
+            </p>
+            <p>
+              <strong>Money:</strong> bank balances, payment requests, what was invoiced in the last 7 days, and the top clients.
+            </p>
+            <p>
               <strong>Overview:</strong> every approval that needs your decision, with the money below it. Click a
               number to act on it.
             </p>
             <p>
-              <strong>Orders:</strong> covers orders dated in the range you choose. Every order sits in one of six
-              stages. “Not assigned” means nobody has been given any of its production work yet; Accounts can bill those
-              straight away. Click a stage to see its orders, then click an order to open it.
-            </p>
-            <p>
-              <strong>Amount / Quantity:</strong> switches the figures between rupees and pieces. It changes no data.
+              <strong>Team:</strong> today’s field work and people.
             </p>
             <p>
               <strong>Active users and CSM performance</strong> are in Reports.
@@ -229,124 +234,120 @@ function AdminDashboardBody() {
       <PageTabs
         label="Dashboard"
         tabs={[
-          { key: "overview", label: "Overview" },
           { key: "orders", label: "Orders" },
           { key: "money", label: "Money" },
+          { key: "overview", label: "Overview", count: waitingOnMe },
           { key: "team", label: "Team" },
         ]}
         value={tab}
         onChange={setTab}
-        aside={chooser}
       />
 
-      {tab === "overview" && (
-        <div className="grid gap-5">
-          <AdminWaitingStrip />
-          <AttentionList items={attention} />
-          <AdminMoneyCards />
-        </div>
-      )}
-
-      {tab === "orders" &&
-        (isLoading ? (
-          <LoadingState label="Loading dashboard…" />
-        ) : !dash ? (
-          <ErrorState title="Couldn't load the dashboard" error={error} onRetry={() => refetch()} />
-        ) : (
-          <div className="grid gap-6">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <KpiCard
-                label="Total Orders"
-                value={dash.summary.total_orders}
-                icon={Factory}
-                accent="primary"
-                hint="Dated in this range"
-                cta="Open the list"
-                to="/admin/orders"
-                search={{ section: "all", from, to }}
-              />
-              <KpiCard
-                label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
-                value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
-                icon={viewMode === "amount" ? IndianRupee : Hash}
-                accent="success"
-                hint={viewMode === "amount" ? "Order value of those orders" : "Pieces across those orders"}
-                cta="Open reports"
-                to="/admin/reports"
-              />
-              <KpiCard
-                label="Open Orders"
-                value={dash.summary.total_orders - (dash.stages.completed?.count ?? 0)}
-                icon={Clock}
-                accent="warning"
-                hint="Not yet paid or closed"
-                cta="Open the list"
-                to="/admin/orders"
-                search={{ section: "active", from, to }}
-              />
-              <KpiCard
-                label="Avg cycle time"
-                value={
-                  adminDash?.avg_cycle_days == null
-                    ? "—"
-                    : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
-                }
-                icon={TrendingUp}
-                accent="orange"
-                hint="Working days to close"
-                cta="See by stage"
-                onClick={() => openStage("completed")}
-              />
-            </div>
-            {dash.summary.total_orders === 0 ? (
-              <EmptyState
-                icon={CalendarIcon}
-                title="No orders dated in this range"
-                description={`Showing ${format(range.from, "dd MMM yyyy")} to ${format(range.to, "dd MMM yyyy")}. Counted by order date.`}
-                action={
-                  <Button variant="outline" size="sm" onClick={widen}>
-                    Widen to the last 12 months
-                  </Button>
-                }
-              />
-            ) : (
-              <PipelineStages
-                data={dash}
-                viewMode={viewMode}
-                routes={routes}
-                expanded={expanded}
-                onExpand={setExpanded}
-              />
-            )}
-            {overduePayments.length > 0 && (
-              <section id={OVERDUE_SECTION} className="scroll-mt-20" aria-labelledby="client-payment-heading">
-                <div className="overflow-hidden rounded-xl border border-red-500/20">
-                  <div className="flex flex-wrap items-center gap-2 bg-red-500/10 px-4 py-3">
-                    <AlertTriangle className="h-4 w-4 text-red-500" aria-hidden />
-                    <h2 id="client-payment-heading" className="text-sm font-semibold text-red-700 dark:text-red-400">
-                      Late client payments
-                    </h2>
-                    <Badge variant="destructive" className="ml-auto text-xs">
-                      {overduePayments.length} {overduePayments.length === 1 ? "order" : "orders"}
-                    </Badge>
+      {tab === "orders" && (
+        <div className="grid gap-6">
+          <OmPendingBoard />
+          {isLoading ? (
+            <LoadingState label="Loading all orders…" />
+          ) : !dash ? (
+            <ErrorState title="Couldn't load all orders" error={error} onRetry={() => refetch()} />
+          ) : (
+            <>
+              <section aria-labelledby="all-orders-heading">
+                <SectionHeading
+                  id="all-orders-heading"
+                  title="All orders"
+                  description={`Orders dated ${dates}.`}
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FiguresSwitch value={viewMode} onChange={setViewMode} />
+                      <DateRangeControl range={range} onChange={setRange} />
+                    </div>
+                  }
+                />
+                <div className="grid gap-6">
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <KpiCard
+                      label="Total Orders"
+                      value={dash.summary.total_orders}
+                      icon={Factory}
+                      accent="primary"
+                      hint={dash.summary.cancelled_orders ? `Dated in this range, ${dash.summary.cancelled_orders} cancelled` : "Dated in this range"}
+                      cta="Open the list"
+                      to="/admin/orders"
+                      search={{ section: "all", from, to }}
+                    />
+                    <KpiCard
+                      label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
+                      value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
+                      icon={viewMode === "amount" ? IndianRupee : Hash}
+                      accent="success"
+                      hint={viewMode === "amount" ? "Order value, without cancelled orders" : "Pieces, without cancelled orders"}
+                      cta="Open reports"
+                      to="/admin/reports"
+                    />
+                    <KpiCard
+                      label="Open Orders"
+                      value={dash.summary.total_orders - dash.summary.cancelled_orders - (dash.stages.completed?.count ?? 0)}
+                      icon={Clock}
+                      accent="warning"
+                      hint="Not yet paid or closed"
+                      cta="Open the list"
+                      to="/admin/orders"
+                      search={{ section: "active", from, to }}
+                    />
+                    <KpiCard
+                      label="Avg cycle time"
+                      value={
+                        adminDash?.avg_cycle_days == null
+                          ? "—"
+                          : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
+                      }
+                      icon={TrendingUp}
+                      accent="orange"
+                      hint="Working days to close"
+                      cta="See by stage"
+                      onClick={() => openStage("completed")}
+                    />
                   </div>
-                  <p className="border-b px-4 py-2 text-xs text-muted-foreground">
-                    Invoiced more than {STAGE_AGING.severe} working days ago and not paid yet.
-                  </p>
-                  <OrderRowsTable
-                    label="Late client payments"
-                    orders={overduePayments}
-                    viewMode={viewMode}
-                    orderRoute={routes.order}
-                    daysLabel="Waiting"
-                  />
+                  {dash.summary.total_orders === 0 ? (
+                    <EmptyState
+                      icon={CalendarIcon}
+                      title="No orders dated in this range"
+                      description={`Showing ${format(range.from, "dd MMM yyyy")} to ${format(range.to, "dd MMM yyyy")}. Counted by order date.`}
+                      action={
+                        <Button variant="outline" size="sm" onClick={widen}>
+                          Widen to the last 12 months
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <PipelineStages
+                      data={dash}
+                      viewMode={viewMode}
+                      routes={routes}
+                      expanded={expanded}
+                      onExpand={setExpanded}
+                    />
+                  )}
                 </div>
               </section>
-            )}
-            {/* Open orders by CSM with aging. */}
-            <OmPendingBoard />
-          </div>
-        ))}
+              <section aria-labelledby="payments-pending-heading">
+                <SectionHeading
+                  id="payments-pending-heading"
+                  title="Client payments pending"
+                  description={`${unpaid?.count ?? 0} ${unpaid?.count === 1 ? "order is" : "orders are"} billed and waiting for payment, worth ${formatCurrency(unpaid?.amount ?? 0)} without tax. Orders dated ${dates}.`}
+                  action={
+                    <Link to="/admin/overdue-bills" className="flex items-center gap-1 py-1 text-sm font-medium text-primary hover:underline">
+                      Overdue bills of every date <ArrowRight className="h-4 w-4" aria-hidden />
+                    </Link>
+                  }
+                />
+                <LatePayments id={OVERDUE_SECTION} orders={overduePayments} />
+              </section>
+            </>
+          )}
+        </div>
+      )}
 
       {tab === "money" && (
         <div className="grid gap-6">
@@ -407,6 +408,14 @@ function AdminDashboardBody() {
             )}
           </section>
           <TopClientsPanel />
+        </div>
+      )}
+
+      {tab === "overview" && (
+        <div className="grid gap-5">
+          <AdminWaitingStrip />
+          <AttentionList items={attention} />
+          <AdminMoneyCards />
         </div>
       )}
 

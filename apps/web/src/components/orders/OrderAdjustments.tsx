@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { sendBackOrderAsk } from "@/api/changeRequests";
 import { inr } from "@/lib/format";
 import { remarkLabel } from "@/lib/constants";
 import { createOrderAdjustment, decideOrderAdjustment } from "@/api/orders";
@@ -243,16 +245,20 @@ function DecideAdjustmentDialog({ orderId, adjustment }: { orderId: number; adju
   const [value, setValue] = useState(String(adjustment.amount));
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [answering, setAnswering] = useState<Answer | null>(null);
   const isRequest = adjustment.status === "Requested";
+  const who = adjustment.requester?.name;
 
-  const decide = async (action: "approve" | "reject") => {
+  const decide = async (action: "approve" | Answer, why = note.trim()) => {
     const amount = Number(value);
     if (action === "approve" && !(amount > 0)) return toast.error("Enter the amount.");
-    if (action === "reject" && !note.trim()) return toast.error("Give a reason for rejecting.");
+    if (action === "reject" && !why) return toast.error("Give a reason for removing it.");
     setBusy(true);
     try {
-      await decideOrderAdjustment(orderId, adjustment.id, { action, amount: action === "approve" ? amount : undefined, note: note.trim() || null });
-      toast.success(action === "approve" ? "Approved" : isRequest ? "Rejected" : "Removed from the bill");
+      if (action === "back") await sendBackOrderAsk("adjustment", adjustment.id, why);
+      else await decideOrderAdjustment(orderId, adjustment.id, { action, amount: action === "approve" ? amount : undefined, note: why || null });
+      toast.success(action === "approve" ? "Approved" : isRequest ? answered(action, who) : "Removed from the bill");
+      setAnswering(null);
       qc.invalidateQueries({ queryKey: ["order", orderId.toString()] });
       qc.invalidateQueries({ queryKey: ["orders"] });
       setOpen(false);
@@ -284,18 +290,20 @@ function DecideAdjustmentDialog({ orderId, adjustment }: { orderId: number; adju
             )}
           </div>
           <div className="space-y-2">
-            <Label htmlFor={`decide-${adjustment.id}-note`}>Note {isRequest ? "(required to reject)" : "(required to remove)"}</Label>
+            <Label htmlFor={`decide-${adjustment.id}-note`}>Note {isRequest ? "(optional)" : "(required to remove)"}</Label>
             <Textarea id={`decide-${adjustment.id}-note`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sent to the CSM" />
           </div>
         </div>
-        <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
-          <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => decide("reject")}>
+        <DialogFooter className="gap-2 sm:space-x-0">
+          <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive sm:mr-auto" disabled={busy} onClick={() => (isRequest ? setAnswering("reject") : decide("reject"))}>
             <X className="mr-1 h-3.5 w-3.5" /> {isRequest ? "Reject" : "Remove"}
           </Button>
+          {isRequest && <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />}
           <Button type="button" disabled={busy} onClick={() => decide("approve")}>
             <Check className="mr-1 h-3.5 w-3.5" /> {isRequest ? "Approve" : "Save"}
           </Button>
         </DialogFooter>
+        {answering && <AnswerDialog how={answering} what={`this ${remarkLabel(adjustment.type)}`} who={who} busy={busy} onSend={(why) => void decide(answering, why)} onClose={() => setAnswering(null)} />}
       </DialogContent>
     </Dialog>
   );

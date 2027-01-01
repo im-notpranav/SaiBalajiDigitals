@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { OrderClientPanel } from "@/components/orders/OrderClientPanel";
 import { OrderDetail } from "@/components/orders/OrderDetail";
+import { CancelOrderPanel } from "@/components/orders/CancelOrder";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
 import { OrderExpensesPanel } from "@/components/orders/OrderExpenses";
@@ -59,8 +60,11 @@ function OrderDetailAdmin() {
   const canClose = data.order.status === "Pending";
   /** Writes money off, so it is the Super Admin's alone (owner, 2026-12-29). */
   const canForce = user?.role === "ADMIN" && !!user.is_super_admin && !["Completed", "PaymentReceived"].includes(data.order.status);
-  const actions = !isReadOnlyRole(user?.role) && (canClose || canForce) && (
-    <div className="space-y-4 mt-6">
+  /** Any Admin may cancel (owner, 2027-01-01); the panel itself says when an order cannot be. */
+  const canCancel = user?.role === "ADMIN" && data.order.status !== "Completed";
+  const actions = !isReadOnlyRole(user?.role) && (canClose || canForce || canCancel) && (
+    <div className="space-y-4">
+      {canCancel && <CancelOrderPanel key={data.order.id} order={data.order} />}
       {canClose && <div className="surface-panel p-4 border-warning/20 bg-warning/5">
         <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
           <Lock className="w-4 h-4 text-warning" /> Close Order

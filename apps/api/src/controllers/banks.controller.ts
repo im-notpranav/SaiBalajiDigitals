@@ -8,6 +8,7 @@ import { moveMoney, setBalance } from "../utils/bank-ledger";
 import { istDayStart } from "../services/payment-reminders";
 import { tellAdminBalances } from "../services/bank-reminders";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 
 /**
  * The company's bank accounts (owner, 2026-12-22). Cost Control picks one, by its short name,
@@ -29,6 +30,7 @@ const asUser = <T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise
 const isDuplicate = (err: unknown) => (err as { code?: string })?.code === "P2002" || String((err as Error)?.message ?? "").includes("BankAccount_short_name_live_key");
 
 function failed(res: Response, err: unknown) {
+  if (returnFailed(res, err)) return;
   if (isDuplicate(err)) return res.status(409).json({ message: "Another bank already has that short name." });
   console.error(err);
   return res.status(500).json({ message: "Internal server error" });
@@ -66,7 +68,7 @@ export const listBanks = async (req: Request, res: Response) => {
       include,
       orderBy: { short_name: "asc" },
     });
-    return res.json({ banks: banks.map(admin ? full : short) });
+    return res.json({ banks: await markReturned("bank", banks.map(admin ? full : short)) });
   } catch (err) {
     return failed(res, err);
   }
@@ -79,12 +81,14 @@ export const createBank = async (req: Request, res: Response) => {
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const actor = req.user!;
     const admin = actor.role === "ADMIN";
-    const bank = await asUser(actor.id, (tx) =>
-      tx.bankAccount.create({
+    const bank = await asUser(actor.id, async (tx) => {
+      const made = await tx.bankAccount.create({
         data: { ...parsed.data, created_by: actor.id, status: admin ? "ACTIVE" : "PENDING", ...(admin ? { decided_by: actor.id, decided_at: new Date() } : {}) },
         include,
-      }),
-    );
+      });
+      await resolveReturn(tx, req, "bank", made.id);
+      return made;
+    });
     if (!admin) await notifyRole("ADMIN", `New bank to approve: ${bank.short_name}`, `${actor.name} added the bank ${bank.short_name}. It can be used once you approve it.`, "info", null, `banks/${bank.id}`).catch(() => {});
     return res.status(201).json({ bank: admin ? full(bank) : short(bank) });
   } catch (err) {
@@ -199,12 +203,16 @@ const move = (from: BankAccount["status"][], to: BankAccount["status"]) => async
     const reason = (note.success && note.data.note) || null;
     if (to === "REJECTED" && !reason) return res.status(400).json({ message: "Give a reason." });
     const actor = req.user!;
-    const { count } = await asUser(actor.id, (tx) =>
-      tx.bankAccount.updateMany({ where: { id, status: { in: from } }, data: { status: to, decided_by: actor.id, decided_at: new Date(), reject_reason: reason } }),
-    );
+    const { count, back } = await asUser(actor.id, async (tx) => {
+      const { count } = await tx.bankAccount.updateMany({ where: { id, status: { in: from } }, data: { status: to, decided_by: actor.id, decided_at: new Date(), reject_reason: reason } });
+      if (!count || to !== "REJECTED" || !sendsBack(req)) return { count, back: null };
+      const { created_by } = await tx.bankAccount.findUniqueOrThrow({ where: { id }, select: { created_by: true } });
+      return { count, back: await recordReturn(tx, { source: "bank", ref_id: id, note: reason!, returned_by: actor.id, user_id: created_by }) };
+    });
     if (!count) return res.status(409).json({ message: "This bank was already changed. Reload and try again." });
     const bank = await prisma.bankAccount.findUniqueOrThrow({ where: { id }, include });
-    if (from.includes("PENDING") && bank.created_by && bank.created_by !== actor.id) {
+    if (back) await tellSentBack(back, actor, `bank ${bank.short_name}`);
+    else if (from.includes("PENDING") && bank.created_by && bank.created_by !== actor.id) {
       await notifyUser(
         bank.created_by,
         `Bank ${to === "ACTIVE" ? "approved" : "rejected"}: ${bank.short_name}`,

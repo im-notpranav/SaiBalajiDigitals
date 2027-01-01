@@ -219,6 +219,11 @@ export interface Order {
   /** Set when this order was combined into another; the number stays closed. */
   merged_into_id?: number | null;
   merged_into_no?: string | null;
+  /** Set when the order was cancelled: it stands with the closed ones, and its value counts nowhere. */
+  cancelled_at?: string | null;
+  cancel_reason?: string | null;
+  /** Present on detail reads. */
+  canceller?: { id: number; name: string } | null;
   created_by?: number;
   creator_name?: string;
   /** The branch it is of: sent to head office once a second branch is open. */

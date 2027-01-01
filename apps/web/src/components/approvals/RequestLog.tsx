@@ -1,6 +1,7 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, History, Inbox, Search, X } from "lucide-react";
+import { SentBackList } from "./SentBackList";
 import { ClientName } from "@/components/common/ClientName";
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from "@/components/layout/PageStates";
 import { FilterPill } from "@/components/master-library/shared";
@@ -20,7 +21,7 @@ const STATUS: Record<LogStatus, { label: string; style: string }> = {
   WAITING: { label: "Waiting", style: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400" },
   APPROVED: { label: "Approved", style: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
   REJECTED: { label: "Rejected", style: "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400" },
-  RETURNED: { label: "Sent back", style: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400" },
+  RETURNED: { label: "Sent back", style: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
   CANCELLED: { label: "Cancelled", style: "bg-muted text-muted-foreground" },
 };
 const MINE: LogStatus[] = ["WAITING", "APPROVED", "REJECTED", "RETURNED", "CANCELLED"];
@@ -66,7 +67,7 @@ function Pager({ page, more, busy, onPage }: { page: number; more: boolean; busy
 }
 
 /** Every request this person sent, of every kind, with its answer (owner, 2026-12-29). */
-export function MyRequests() {
+export function MyRequests({ open, onOpen }: { /** One sent back, to correct at once. */ open?: number; onOpen: (id?: number) => void }) {
   const role = useAuth().user?.role;
   const rowLink = useHrefRow();
   const [filter, setFilter] = useState<{ page: number; status?: LogStatus; kind?: string }>({ page: 1 });
@@ -76,6 +77,7 @@ export function MyRequests() {
 
   return (
     <section aria-label="My Requests">
+      <SentBackList open={open} onOpen={onOpen} />
       <div className="surface-panel mb-3 flex flex-wrap items-end justify-between gap-3 p-3">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status">
           <FilterPill active={!filter.status} onClick={() => narrow({ status: undefined })}>All</FilterPill>

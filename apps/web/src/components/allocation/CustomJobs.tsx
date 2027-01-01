@@ -17,9 +17,12 @@ import {
   type CustomJobRequest,
 } from "@/api/allocation";
 import { AreaNamePicker, JobDialog } from "@/components/allocation/JobDialog";
+import type { Again } from "@/api/sentBack";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import { SENT_BACK, AnswerDialog, answered, type Answer } from "@/components/approvals/AnswerDialog";
 import { ReviewDialog } from "@/components/common/ReviewDialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,13 +44,11 @@ export function CustomJobQueue() {
   const { data } = useQuery(customJobsQuery);
   const [reviewing, setReviewing] = useState<CustomJobRequest | null>(null);
   const [editing, setEditing] = useState<CustomJobRequest | null>(null);
-  const [rejecting, setRejecting] = useState<CustomJobRequest | null>(null);
-  const [reason, setReason] = useState("");
+  const [answering, setAnswering] = useState<{ r: CustomJobRequest; how: Answer } | null>(null);
   const saved = (text: string) => {
     toast.success(text);
     setReviewing(null);
-    setRejecting(null);
-    setReason("");
+    setAnswering(null);
     qc.invalidateQueries({ queryKey: ["custom-jobs"] });
     qc.invalidateQueries({ queryKey: ["work-jobs"] });
   };
@@ -56,10 +57,10 @@ export function CustomJobQueue() {
     onSuccess: (_, r) => saved(`Approved. The job is in ${r.user.name}'s My Work.`),
     onError: (e) => toast.error(apiErrorMessage(e, "Could not approve it"), { description: "Use “Edit and approve” to change the team or the date." }),
   });
-  const reject = useMutation({
-    mutationFn: (r: CustomJobRequest) => rejectCustomJob(r.id, reason.trim()),
-    onSuccess: (_, r) => saved(`Rejected. ${r.user.name} is told why.`),
-    onError: (e) => toast.error(apiErrorMessage(e, "Could not reject it")),
+  const answer = useMutation({
+    mutationFn: (v: { r: CustomJobRequest; how: Answer; note: string }) => rejectCustomJob(v.r.id, v.note, v.how === "back"),
+    onSuccess: (_, v) => saved(answered(v.how, v.r.user.name)),
+    onError: (e) => toast.error(apiErrorMessage(e, "Could not save it")),
   });
   const waiting = data?.waiting ?? [];
   return (
@@ -105,27 +106,13 @@ export function CustomJobQueue() {
         }
         busy={approve.isPending}
         onApprove={() => approve.mutate(reviewing!)}
-        onReject={() => { setRejecting(reviewing); setReviewing(null); }}
+        onReject={() => { setAnswering({ r: reviewing!, how: "reject" }); setReviewing(null); }}
+        onSendBack={() => { setAnswering({ r: reviewing!, how: "back" }); setReviewing(null); }}
         onClose={() => setReviewing(null)}
       />
-      <Dialog open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reject {rejecting?.name}?</DialogTitle>
-            <DialogDescription>{rejecting?.user.name} is told, with this reason.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-2">
-            <Label htmlFor="custom-reject">Reason</Label>
-            <Textarea id="custom-reject" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setRejecting(null)}>Cancel</Button>
-            <Button variant="destructive" disabled={reason.trim().length < 3 || reject.isPending} onClick={() => reject.mutate(rejecting!)}>
-              {reject.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />} Reject
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {answering && (
+        <AnswerDialog how={answering.how} what={answering.r.name} who={answering.r.user.name} busy={answer.isPending} onSend={(note) => answer.mutate({ ...answering, note })} onClose={() => setAnswering(null)} />
+      )}
       <JobDialog open={!!editing} request={editing} onClose={() => setEditing(null)} />
     </>
   );
@@ -159,7 +146,7 @@ export function MyCustomJobs() {
                 <span className="block text-xs text-muted-foreground"><MapPin className="mr-1 inline h-3 w-3" aria-hidden /><NameText>{r.area.name}</NameText> · {formatJobDates(r.work_date, r.work_date)}</span>
                 {r.reject_reason && <span className="block text-xs text-destructive">Reason: {r.reject_reason}</span>}
               </span>
-              <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", STATUS[r.status][1])}>{STATUS[r.status][0]}</span>
+              <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", r.sent_back ? SENT_BACK.cls : STATUS[r.status][1])}>{r.sent_back ? SENT_BACK.label : STATUS[r.status][0]}</span>
             </li>
           ))}
         </ul>
@@ -169,14 +156,14 @@ export function MyCustomJobs() {
   );
 }
 
-function RequestDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RequestDialog({ open, back, onClose }: { open: boolean; /** One sent back: the form opens as it was filled in. */ back?: Again<"custom_job">; onClose: () => void }) {
   const qc = useQueryClient();
   const today = todayIST();
   const blank = { name: "", area_name: "", work_details: "", work_date: today };
-  const [form, setForm] = useState(blank);
+  const [form, setForm] = useState(back ? { ...back.ask, work_date: back.ask.work_date < today ? today : back.ask.work_date } : blank);
   const { data: areas } = useQuery({ queryKey: ["my", "areas"], queryFn: fetchMyAreas, enabled: open, staleTime: 300_000 });
   const send = useMutation({
-    mutationFn: () => requestCustomJob({ ...form, name: form.name.trim(), work_details: form.work_details.trim() || null }),
+    mutationFn: () => requestCustomJob({ ...form, name: form.name.trim(), work_details: form.work_details.trim() || null, return_id: back?.id }),
     onSuccess: () => {
       toast.success("Sent to the Production Manager");
       qc.invalidateQueries({ queryKey: ["my", "custom-jobs"] });
@@ -193,6 +180,7 @@ function RequestDialog({ open, onClose }: { open: boolean; onClose: () => void }
           <DialogTitle>Ask for a custom job</DialogTitle>
           <DialogDescription>Work with no order number. You are told when it is approved. The job then shows in My Work.</DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} asked />}
         <form
           className="grid gap-4"
           onSubmit={(e) => {

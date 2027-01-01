@@ -7,6 +7,7 @@ import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { customJobRequestSchema } from "../utils/validators";
 import { addDays, dayKey, lockRows, parseDay, todayIST } from "../utils/work-allocation";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { announceNewJob, HttpError, listedArea, parseId, saveNewJob, sendError, serializeJob, withAudit } from "./work-jobs.controller";
 
 /**
@@ -31,7 +32,7 @@ const out = ({ user, work_date, area, ...r }: Prisma.CustomJobRequestGetPayload<
 export const myCustomJobs = async (req: Request, res: Response) => {
   try {
     const rows = await prisma.customJobRequest.findMany({ where: { user_id: req.user!.id }, include, orderBy: { id: "desc" }, take: 30 });
-    return res.json({ requests: rows.map(out) });
+    return res.json({ requests: await markReturned("custom_job", rows.map(out)) });
   } catch (err) {
     return sendError(res, err);
   }
@@ -56,13 +57,18 @@ export const requestCustomJob = async (req: Request, res: Response) => {
     if (work_date < todayIST()) throw new HttpError(400, "Pick today or a later day.");
     if (work_date > addDays(todayIST(), 60)) throw new HttpError(400, "Pick a day within the next 60 days.");
     const area = await listedArea(prisma, area_name);
-    const row = await prisma.customJobRequest.create({
-      data: { user_id: req.user!.id, name, area_id: area.id, work_details: work_details || null, work_date: parseDay(work_date) },
-      include,
+    const row = await prisma.$transaction(async (tx) => {
+      const made = await tx.customJobRequest.create({
+        data: { user_id: req.user!.id, name, area_id: area.id, work_details: work_details || null, work_date: parseDay(work_date) },
+        include,
+      });
+      await resolveReturn(tx, req, "custom_job", made.id);
+      return made;
     });
     await notifyRole("OPERATION_MANAGER", "Custom job to approve", `${row.user.name} asks for a job at ${name}, ${area.name}.${work_details ? ` ${sentence(work_details)}` : ""}`, "info", null, `custom-jobs/${row.id}`).catch(() => {});
     return res.status(201).json(out(row));
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return sendError(res, err);
   }
 };
@@ -74,7 +80,7 @@ export const listCustomJobs = async (_req: Request, res: Response) => {
       prisma.customJobRequest.findMany({ where: { status: "PENDING" }, include, orderBy: { id: "asc" } }),
       prisma.customJobRequest.findMany({ where: { status: { not: "PENDING" } }, include, orderBy: { decided_at: "desc" }, take: 50 }),
     ]);
-    return res.json({ waiting: waiting.map(out), decided: decided.map(out) });
+    return res.json({ waiting: waiting.map(out), decided: await markReturned("custom_job", decided.map(out)) });
   } catch (err) {
     return sendError(res, err);
   }
@@ -118,19 +124,23 @@ export const approveCustomJob = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/custom-jobs/:id/reject {reason} */
+/** POST /api/custom-jobs/:id/reject {reason, send_back?} */
 export const rejectCustomJob = async (req: Request, res: Response) => {
   try {
     const id = parseId(req.params.id);
     const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 300) : "";
     if (reason.length < 3) throw new HttpError(400, "Give a reason for rejecting.");
-    const row = await withAudit(req.user!.id, async (tx) => {
+    const { row, back } = await withAudit(req.user!.id, async (tx) => {
       await pending(tx, id, req.user!.id);
-      return tx.customJobRequest.update({ where: { id }, data: { status: "REJECTED", decided_by: req.user!.id, decided_at: new Date(), reject_reason: reason }, include });
+      const row = await tx.customJobRequest.update({ where: { id }, data: { status: "REJECTED", decided_by: req.user!.id, decided_at: new Date(), reject_reason: reason }, include });
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "custom_job", ref_id: id, note: reason, returned_by: req.user!.id, user_id: row.user_id }) : null;
+      return { row, back };
     });
-    await notifyUser(row.user_id, "Custom job rejected", `Your job at ${row.name} was rejected. Reason: ${sentence(reason)}`, "warning", null, "custom-jobs").catch(() => {});
+    if (back) await tellSentBack(back, req.user!, `custom job at ${row.name}`);
+    else await notifyUser(row.user_id, "Custom job rejected", `Your job at ${row.name} was rejected. Reason: ${sentence(reason)}`, "warning", null, "custom-jobs").catch(() => {});
     return res.json(out(row));
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return sendError(res, err);
   }
 };

@@ -25,7 +25,7 @@ const age = async (id: number, minutes: number) => {
   const m = await prisma.chatMessage.update({ where: { id }, data: { created_at: new Date(Date.now() - minutes * 60_000) } });
   await prisma.chatMember.updateMany({ where: { room_id: m.room_id }, data: { joined_at: new Date(Date.now() - 86_400_000) } });
 };
-const bell = (u: U) => prisma.notification.findMany({ where: { user_id: u.id, link: { startsWith: "chat/" }, title: { contains: "mentioned" } }, orderBy: { id: "asc" } });
+const bell = (u: U) => prisma.notification.findMany({ where: { user_id: u.id, link: { startsWith: "chat/" } }, orderBy: { id: "asc" } });
 
 /** A group run by an Admin, so it starts at once. */
 const group = async (members: U[]) => {
@@ -38,7 +38,9 @@ const group = async (members: U[]) => {
 const three = () => Promise.all([makeUser("CSM"), makeUser("DRIVER"), makeUser("PASTER")]);
 
 const device = (u: U) => prisma.pushSubscription.create({ data: { user_id: u.id, endpoint: `https://fcm.googleapis.com/fcm/send/${uniq("d")}`, p256dh: "k", auth: "a" } });
-const alerts = (d: { endpoint: string }) => sendNotification.mock.calls.filter((c) => c[0].endpoint === d.endpoint).map((c) => JSON.parse(c[1]));
+// The alert for being added to the group leaves after the answer, so it can land here too. It has its own tests in jan1-chat-alerts.
+const alerts = (d: { endpoint: string }) =>
+  sendNotification.mock.calls.filter((c) => c[0].endpoint === d.endpoint).map((c) => JSON.parse(c[1])).filter((a) => !a.title.startsWith("Added to the group "));
 const until = (d: { endpoint: string }, n: number) => vi.waitFor(() => expect(alerts(d)).toHaveLength(n), { timeout: 5_000 });
 
 it("finds tags: longest name first, not inside an address, picked settles a shared name", () => {
@@ -51,7 +53,7 @@ it("finds tags: longest name first, not inside an address, picked settles a shar
 });
 
 describe("tags and alerts", () => {
-  it("a tag alerts by name, is in the bell without its words, and reading the chat reads it", async () => {
+  it("a tag alerts once by name, stands out in the chat, and is never in the bell (owner, 2027-01-01)", async () => {
     const [a, b, c] = await three();
     const { room, name } = await group([a, b, c]);
     const [pb, pc] = [await device(b), await device(c)];
@@ -61,17 +63,11 @@ describe("tags and alerts", () => {
     await until(pc, 1);
     expect(alerts(pb)[0]).toMatchObject({ title: `${a.name} mentioned you in ${name}`, body: `@${b.name} print the secret banner`, url: `/go/chat/${room}/${m.id}?alert=1`, chat: room });
     expect(alerts(pc)[0]).toMatchObject({ title: name, body: `${a.name}: @${b.name} print the secret banner`, tag: `chat${room}` });
-    const rows = await bell(b);
-    expect(rows).toHaveLength(1);
-    expect(JSON.stringify(rows)).not.toContain("secret");
-    expect(rows[0]).toMatchObject({ link: `chat/${room}/${m.id}`, read: false });
-    expect(Math.abs(Date.now() - rows[0]!.created_at.getTime())).toBeLessThan(60_000);
-    expect(await bell(c)).toHaveLength(0);
+    for (const u of [b, c]) expect(await bell(u)).toHaveLength(0);
     expect(await listed(b, room)).toMatchObject({ tagged: true });
     expect(await listed(c, room)).toMatchObject({ tagged: false });
     expect((await page(b, room)).messages.at(-1).tags_me).toBe(true);
     await read(b, room, m.id);
-    expect((await bell(b))[0]!.read).toBe(true);
     expect(await listed(b, room)).toMatchObject({ tagged: false, unread: 0 });
   });
 
@@ -142,7 +138,7 @@ describe("replies", () => {
     const now = await page(b, alone, `?after=${held.messages.at(-1).id}&rev=${held.rev}`);
     expect(now.changed).toHaveLength(1);
     expect(now.changed[0].reply).toMatchObject({ deleted: true, body: "" });
-    expect(JSON.stringify(now)).not.toContain("500");
+    expect(JSON.stringify(now)).not.toContain("wrong price");
     await prisma.chatMessage.update({ where: { id: m.id }, data: { created_at: new Date(chatCutoff().getTime() - 1000) } });
     await deleteOldChat();
     expect((await page(b, alone)).messages[0]).toMatchObject({ body: "really?", reply: null });
@@ -206,15 +202,13 @@ describe("changing a message", () => {
     expect((await act(a, room, m.id, "edit", { body: "late" })).status).toBe(409);
   });
 
-  it("delete for everyone: within an hour, words, recording and bell line gone at once", async () => {
+  it("delete for everyone: within an hour, words and recording gone at once", async () => {
     const [a, b] = await three();
     const { room } = await group([a, b]);
     const m = await say(a, room, `@${b.name} hidden words`);
-    await vi.waitFor(async () => expect(await bell(b)).toHaveLength(1));
     expect((await act(b, room, m.id, "delete")).status).toBe(403);
     expect((await act(a, room, m.id, "delete")).status).toBe(200);
     expect(await prisma.chatMessage.findUnique({ where: { id: m.id } })).toMatchObject({ body: "", tags: [], mentions: [] });
-    expect(await bell(b)).toHaveLength(0);
     expect(await listed(b, room)).toMatchObject({ unread: 0, last: { body: "This message was deleted" } });
     for (const [what, data] of [["edit", { body: "back" }], ["react", { emoji: "👍" }], ["delete", {}]] as const) expect((await act(a, room, m.id, what, data)).status).toBe(404);
     const alone = await open(a, b);

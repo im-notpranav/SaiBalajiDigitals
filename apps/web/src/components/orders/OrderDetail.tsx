@@ -43,6 +43,8 @@ import { useOrderView } from "@/lib/use-order-view";
 import { MachineParts } from "@/components/production/MachinePicker";
 import { useQueryClient } from "@tanstack/react-query";
 import { friendlyError } from "@/lib/friendly-error";
+import { SendBackButton } from "@/components/approvals/AnswerDialog";
+import { sendBackOrderAsk } from "@/api/changeRequests";
 
 export interface OrderDetailProps {
   order: Order | any;
@@ -458,7 +460,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           Remove
         </Button>
       )}
-      {userRole === "ADMIN" && !order.is_lump_sum && !order.merged_into_id && !item.is_transport && item.redo_state !== "REJECTED" && !(isWarranty(item) && item.redo_state === "APPROVED") &&
+      {userRole === "ADMIN" && !order.is_lump_sum && !order.merged_into_id && !order.cancelled_at && !item.is_transport && item.redo_state !== "REJECTED" && !(isWarranty(item) && item.redo_state === "APPROVED") &&
         (order.status !== "Completed" || !item.remarks || item.remarks_confirmed) && (
         <RemarkDialog
           item={item}
@@ -705,6 +707,19 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           )}
         </div>
       )}
+      {order.cancelled_at && (
+        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <p>
+            <span className="font-semibold text-destructive">Cancelled</span> by {order.canceller?.name ?? "the admin"} on {format(new Date(order.cancelled_at), "dd MMM yyyy, h:mm a")}.{" "}
+            <span className="text-muted-foreground">No more work is done on it, and its amount is not counted anywhere.</span>
+          </p>
+          {order.cancel_reason && (
+            <p className="mt-1">
+              Reason: <span className="as-typed whitespace-pre-wrap break-words">{order.cancel_reason}</span>
+            </p>
+          )}
+        </div>
+      )}
       {order.merged_into_no && (
         <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-4 text-sm">
           <span className="font-semibold">Merged into {order.merged_into_no}.</span>{" "}
@@ -808,7 +823,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
               <div className="font-semibold">{remarkLabel(order.remarks)}</div>
             </div>
           )}
-          {order.remarks_other_text && (
+          {order.remarks_other_text && !order.cancelled_at && (
             <div className="col-span-2 lg:col-span-4">
               <div className="text-xs text-muted-foreground uppercase">Custom Remarks</div>
               <div className="font-semibold text-muted-foreground mt-1 whitespace-pre-wrap">{order.remarks_other_text}</div>
@@ -1126,6 +1141,8 @@ function FlagDialog({ item, onSave, isSubmitting }: { item: OrderItem, onSave: (
  * not offered here: it comes from editing the line's size, qty or rate.
  */
 function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem, /** A closed order takes warranty work only. */ closed: boolean, onSave: (p: ItemRemarkPayload) => void, isSubmitting: boolean }) {
+  const queryClient = useQueryClient();
+  const [sending, setSending] = useState(false);
   const [open, setOpen] = useState(false);
   const [remark, setRemark] = useState<string>(item.remarks || "none");
   const [reason, setReason] = useState(item.remarks_other_text || "");
@@ -1149,6 +1166,21 @@ function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem,
   const decideRedo = (yes: boolean) => {
     onSave({ remarks: yes ? redoRemark : null, remarks_other_text: yes ? item.redo_reason || null : null, decision_note: note.trim() || null });
     setOpen(false);
+  };
+  /** Back to the CSM to correct and ask again (owner, 2027-01-01). */
+  const sendBack = async () => {
+    if (note.trim().length < 3) return toast.error("Write in the note what to correct.");
+    setSending(true);
+    try {
+      await sendBackOrderAsk("line_remark", item.id!, note.trim());
+      toast.success("Sent back. They can correct it and send it again.");
+      setOpen(false);
+      for (const key of ["change-requests", "order", "orders", "approvals", "admin-waiting"]) void queryClient.invalidateQueries({ queryKey: [key] });
+    } catch (e) {
+      toast.error("Not sent back", { description: friendlyError(e) });
+    } finally {
+      setSending(false);
+    }
   };
   const save = (choice: string | null) => {
     const urgent = choice === "UrgentReprint";
@@ -1202,14 +1234,15 @@ function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem,
               Rejected, it is removed, or kept as wasted if printing has begun.
             </div>
             <div className="space-y-2">
-              <Label htmlFor={`redo-${item.id}-note`}>Note to the CSM (optional)</Label>
+              <Label htmlFor={`redo-${item.id}-note`}>Note to the CSM (needed to send back)</Label>
               <Input id={`redo-${item.id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Sent with your decision" />
             </div>
             <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
-              <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={isSubmitting} onClick={() => decideRedo(false)}>
+              <Button type="button" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={isSubmitting || sending} onClick={() => decideRedo(false)}>
                 Reject
               </Button>
-              <Button type="submit" disabled={isSubmitting}>Approve</Button>
+              <SendBackButton className="sm:ml-auto" disabled={isSubmitting || sending} onClick={() => void sendBack()} />
+              <Button type="submit" disabled={isSubmitting || sending}>Approve</Button>
             </DialogFooter>
           </form>
         ) : (
@@ -1264,7 +1297,7 @@ function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem,
           )}
           {isProposed && (
             <div className="space-y-2">
-              <Label htmlFor={`remark-${item.id}-note`}>Note to the CSM (optional)</Label>
+              <Label htmlFor={`remark-${item.id}-note`}>Note to the CSM (needed to send back)</Label>
               <Input id={`remark-${item.id}-note`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Sent with your decision" />
             </div>
           )}
@@ -1274,13 +1307,14 @@ function RemarkDialog({ item, closed, onSave, isSubmitting }: { item: OrderItem,
                 type="button"
                 variant="ghost"
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                disabled={isSubmitting}
+                disabled={isSubmitting || sending}
                 onClick={() => save(null)}
               >
                 Reject
               </Button>
             ) : <div />}
-            <Button type="submit" disabled={isSubmitting}>
+            {isProposed && <SendBackButton className="sm:ml-auto" disabled={isSubmitting || sending} onClick={() => void sendBack()} />}
+            <Button type="submit" disabled={isSubmitting || sending}>
               {isProposed ? (picked === item.remarks ? "Approve" : picked ? "Save changed" : "Reject") : "Save"}
             </Button>
           </DialogFooter>

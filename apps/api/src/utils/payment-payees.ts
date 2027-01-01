@@ -14,7 +14,8 @@ export interface PayTo {
 }
 
 /**
- * The mobile number each person is paid on: the one on their profile, else the last one used.
+ * The mobile number each person is paid on: the UPI number in their bank details (owner,
+ * 2027-01-01), else the one on their profile, else the last one used.
  * A UPI ID is no longer filled in (owner, 2026-12-30); a saved QR is offered beside this.
  * People with neither are left out, and the form asks.
  */
@@ -22,8 +23,12 @@ export async function defaultPayTo(db: Db, userIds: number[]): Promise<Map<numbe
   const ids = [...new Set(userIds)];
   const out = new Map<number, PayTo>();
   if (!ids.length) return out;
-  const people = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, phone: true } });
+  const people = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, phone: true, bank: { select: { upi_number: true } } } });
   for (const p of people) {
+    if (p.bank?.upi_number) {
+      out.set(p.id, { upi_method: "MOBILE", upi_id: p.bank.upi_number });
+      continue;
+    }
     const mobile = p.phone ? normaliseUpi("MOBILE", p.phone) : null;
     if (mobile?.ok) out.set(p.id, { upi_method: "MOBILE", upi_id: mobile.value });
   }
@@ -92,6 +97,22 @@ export const keepsPayDetailsOf = (actor: { id: number; role: string }): Prisma.U
   if (actor.role === "COST_CONTROL_MANAGER") return { ...employee, id: { not: actor.id } };
   return actor.role === "CSM" ? { ...employee, is_active: true, OR: [{ role: { in: FIELD } }, { extra_roles: { hasSome: FIELD } }] } : null;
 };
+
+/**
+ * The UPI number saved for the person paid, when the request is paid on another one (owner,
+ * 2027-01-01). Nobody is compared for a payee given by name, a QR, or a person with none saved.
+ */
+export function otherSavedNumber(r: {
+  upi_method: string;
+  upi_id: string | null;
+  payee_name: string | null;
+  payee: { bank: { upi_number: string } | null } | null;
+  requester: { bank: { upi_number: string } | null };
+}): string | null {
+  if (r.payee_name || r.upi_method !== "MOBILE" || !r.upi_id) return null;
+  const saved = (r.payee ?? r.requester).bank?.upi_number;
+  return saved && saved !== r.upi_id ? saved : null;
+}
 
 /** The requester and, when someone else is paid, that person: neither may approve or pay it. */
 export const partiesOf = (r: { requested_by: number; payee_id?: number | null }): number[] =>

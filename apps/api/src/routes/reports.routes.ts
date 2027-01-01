@@ -3,7 +3,7 @@ import rateLimit from "express-rate-limit";
 import { userOrIpKey } from "../utils/rate-limit";
 import { getRecentRecipients } from "../controllers/orders.controller";
 import { emailRegister, exportProfit, exportRegister, getOrderExpenses, getProfit, getProfitOrder, getRegister, getRegisterOrder } from "../controllers/registers.controller";
-import { listClientOrders } from "../controllers/client-orders.controller";
+import { listClientOrders, oneClientOrders } from "../controllers/client-orders.controller";
 import { emailReportTab, exportReport, getReport, getReportOptions } from "../controllers/reports.controller";
 import { authenticate, authorize, denyReadOnlyMutations, requireSuperAdmin } from "../middlewares/auth.middleware";
 
@@ -36,6 +36,7 @@ router.get("/register/:name/export", exportRegister);
 router.get("/register/:name", getRegister);
 
 router.get("/client-orders", listClientOrders);
+router.get("/client-orders/one", oneClientOrders);
 router.get("/options", getReportOptions);
 router.get("/:tab/export", exportReport);
 router.get("/:tab", getReport);

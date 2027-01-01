@@ -122,7 +122,7 @@ export function AttachmentsPanel({
       {attachments.length === 0 ? (
         <p className="text-sm text-muted-foreground">No files yet.</p>
       ) : (
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {attachments.map((f) => (
             <li key={f.id} className="overflow-hidden rounded-xl border bg-card">
               {isPreviewable(f.mime) ? (

@@ -1,6 +1,6 @@
 import { isWarrantyRedo, redoSelect, STORE_LINE, storeLines } from "../utils/redo";
 import { withoutLeaveNote } from "../services/day-sheet";
-import { OPEN_STATUSES } from "../utils/order-status";
+import { NOT_CANCELLED, OPEN_STATUSES } from "../utils/order-status";
 import { todayIst } from "../utils/report-range";
 import { writeBook } from "../utils/title-book";
 import type { RowProblem } from "../utils/upload-problems";
@@ -43,7 +43,8 @@ function lineStage(i: { started_at: Date | null; production_completed: boolean }
   return "Received";
 }
 
-export function orderStage(status: string, stores: { installed_at: Date | null }[]) {
+export function orderStage({ status, cancelled_at, stores }: { status: string; cancelled_at: Date | null; stores: { installed_at: Date | null }[] }) {
+  if (cancelled_at) return "Cancelled";
   if (status !== "Active" && status !== "Pending") return status === "Installed" ? "Installed" : "Completed";
   const done = stores.filter((s) => s.installed_at).length;
   if (stores.length && done === stores.length) return "Installed";
@@ -56,6 +57,7 @@ const ORDER = {
   date: true,
   po_number: true,
   status: true,
+  cancelled_at: true,
   work_details: true,
   // Our news and their rating (owner, 2026-12-30). No staff name goes with either.
   clientUpdates: { orderBy: { id: "desc" as const }, select: { id: true, body: true, created_at: true } },
@@ -99,7 +101,7 @@ function view(o: Loaded) {
     po_number: o.po_number,
     // The CSM's own words, as they are (owner, 2026-12-30).
     work_details: withoutLeaveNote(o.work_details),
-    stage: orderStage(o.status, o.stores),
+    stage: orderStage(o),
     store_count: o.stores.length,
     stores_installed: o.stores.filter((s) => s.installed_at).length,
     line_count: lines.length,
@@ -148,9 +150,10 @@ export async function myOrders(req: Request, res: Response) {
     if (q) filter.AND = [{OR:[{order_no:match},{po_number:match},{work_details:match},{items:{some:{po_number:match}}},{stores:{some:{OR:[{store_name:match},{location:match}]}}}]}];
     const [rows,total,installed,stores,matched,money] = await Promise.all([
       loadOrders(client.id,filter,(page-1)*25),
-      prisma.order.count({where:base}),
-      prisma.order.count({where:{...base,...done}}),
-      prisma.orderStore.count({where:{order:base}}),
+      // A cancelled order is listed, but is no work of ours to count.
+      prisma.order.count({where:{...base,...NOT_CANCELLED}}),
+      prisma.order.count({where:{...base,...NOT_CANCELLED,...done}}),
+      prisma.orderStore.count({where:{order:{...base,...NOT_CANCELLED}}}),
       prisma.order.count({where:{AND:[base,filter]}}),
       moneySummary(client),
     ]);
@@ -240,7 +243,7 @@ export async function rateOrder(req: Request, res: Response) {
   const comment = parsed.data.comment || null;
   try {
     const client = await clientOf(req);
-    const o = client && (await prisma.order.findFirst({ where: { id, client_id: client.id, merged_into_id: null }, select: { id: true, order_no: true, status: true, created_by: true, client_id: true, branch_id: true, stores: { select: { installed_at: true } }, feedback: true } }));
+    const o = client && (await prisma.order.findFirst({ where: { id, client_id: client.id, merged_into_id: null }, select: { id: true, order_no: true, status: true, cancelled_at: true, created_by: true, client_id: true, branch_id: true, stores: { select: { installed_at: true } }, feedback: true } }));
     if (!client || !o) return fail(res, 404, "Order not found.");
     if (!isFinished(o)) return fail(res, 409, "You can rate the work once every store is installed.");
     const same = o.feedback?.rating === rating && o.feedback.comment === comment;

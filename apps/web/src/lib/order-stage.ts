@@ -114,8 +114,9 @@ const CLOSED_LABEL: Partial<Record<RemarkType, string>> = {
  * get the written reason from the API, so "Other" has a label of its own.
  */
 export function closedHow(
-  order: Pick<Order, "status"> & Partial<Pick<Order, "remarks" | "remarks_other_text" | "merged_into_no">>,
+  order: Pick<Order, "status"> & Partial<Pick<Order, "remarks" | "remarks_other_text" | "merged_into_no" | "cancelled_at" | "cancel_reason">>,
 ): { label: string; detail: string } | null {
+  if (order.cancelled_at) return { label: "Cancelled", detail: order.cancel_reason ? `Cancelled: ${order.cancel_reason}` : "Cancelled" };
   if (order.status === "PaymentReceived") return { label: "Closed, paid", detail: "Closed: payment received" };
   if (order.status !== "Completed") return null;
   if (order.merged_into_no) return { label: `Merged into ${order.merged_into_no}`, detail: order.remarks_other_text || `Merged into ${order.merged_into_no}` };
@@ -128,6 +129,9 @@ export function closedHow(
     (mixed ? `Closed with ${mixed}` : text.startsWith("Closed short") ? text : text ? `Closed: ${text}` : "Closed, other reason");
   return { label, detail: !text || label.includes(text) ? label : `${label}. ${text}` };
 }
+
+/** A cancelled order's tag, in place of the green of a completed one. */
+export const CANCELLED_BADGE = "bg-destructive/10 text-destructive border-destructive/30 dark:text-red-300";
 
 /** The stages in the order an order moves through them, for sorting by stage. */
 export const STAGE_ORDER: StageKey[] = ["unassigned", "production", "installation", "billing", "payment", "completed"];

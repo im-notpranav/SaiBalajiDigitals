@@ -30,6 +30,8 @@ export const APPROVAL_KINDS = [
   { key: "ORDER_CHANGE", label: "Order change", hint: "Edits to a saved order, rates included", money: true },
   { key: "COMBINE_ORDERS", label: "Combine orders", hint: "Two orders of one client made one" },
   { key: "REOPEN_ORDER", label: "Reopen order", hint: "A closed order opened again" },
+  // Its own kind, not REOPEN_ORDER's or OTHER_REQUEST's: whoever was given one of those was not given this.
+  { key: "CANCEL_ORDER", label: "Cancel order", hint: "An order stopped before its bill" },
   { key: "OTHER_REQUEST", label: "Other request", hint: "Anything a CSM wrote in their own words" },
   { key: "CLIENT_HOLD", label: "Client on hold", hint: "One new order for a client on hold" },
   { key: "CLIENT_ACCESS", label: "Borrow a client", hint: "One order on another CSM's client" },
@@ -138,6 +140,7 @@ const CHANGE_KIND: Record<string, ApprovalKind> = {
   RATE_CHANGE: "ORDER_CHANGE",
   COMBINE_ORDERS: "COMBINE_ORDERS",
   REOPEN: "REOPEN_ORDER",
+  CANCEL_ORDER: "CANCEL_ORDER",
 };
 export const kindOfChange = (kind: string): ApprovalKind => CHANGE_KIND[kind] ?? "OTHER_REQUEST";
 

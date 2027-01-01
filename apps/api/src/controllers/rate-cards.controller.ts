@@ -3,10 +3,12 @@ import { writeBook } from "../utils/title-book";
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
 import * as xlsx from "xlsx";
+import type { ApprovalReturn } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
+import { resolveReturn, ReturnError, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -25,6 +27,7 @@ import {
   liveRates,
   noticeCardWaiting,
   rateGate,
+  refuseRates,
   rejectClientCard,
   supersede,
   undoLiveChange,
@@ -379,6 +382,58 @@ export const createRateCard = async (req: Request, res: Response) => {
   }
 };
 
+const againSchema = z.object({
+  rates: z.array(z.object({ media: createSchema.shape.media, rate: createSchema.shape.rate, effective_from: isoDay })).min(1, "Give at least one rate.").max(500),
+  note: createSchema.shape.note,
+});
+
+/**
+ * POST /api/my-requests/returns/:id/again for rates sent back: all of them corrected and sent again
+ * together. As in createRateCard, a rate that needs nobody goes live and the rest wait as one card.
+ */
+export const askRatesAgain = async (back: ApprovalReturn, req: Request, res: Response) => {
+  const user = req.user!;
+  const parsed = againSchema.safeParse(req.body);
+  if (!parsed.success) throw new ReturnError(400, parsed.error.issues[0]?.message ?? "Check the rates.");
+  const client = (await prisma.rateCard.findUnique({ where: { id: back.ref_id }, select: { client: { select: { id: true, name: true, is_active: true } } } }))?.client;
+  if (!client?.is_active) throw new ReturnError(409, "This client is not in use any more.");
+  if (!(await managesCard(prisma, user, client.id))) throw new ReturnError(403, `${client.name}'s rate card is managed by its CSM or the admin.`);
+  const items = new Map<number, { name: string; rate: number; from: string }>();
+  for (const r of parsed.data.rates) {
+    const { item } = await findNames(client.name, r.media);
+    if (!item) throw new ReturnError(400, `${r.media} is not an active line item in the Master Library.`);
+    if (item.rate_varies) throw new ReturnError(400, `${item.name}: ${VARIES} Type it on each order.`);
+    if (items.has(item.id)) throw new ReturnError(400, `${item.name} is there twice.`);
+    items.set(item.id, { name: item.name, rate: r.rate, from: r.effective_from ?? todayIST() });
+  }
+  const gate = await rateGate(client.id);
+  const { made, waiting, wasWaiting } = await prisma.$transaction(async (tx) => {
+    const wasWaiting = (await waitingCount(tx, client.id)) > 0;
+    await tx.rateCard.updateMany({
+      where: { client_id: client.id, media_id: { in: [...items.keys()] }, status: "PENDING", batch: null },
+      data: { status: "REJECTED", decided_at: new Date(), decision_note: "Replaced by a newer rate." },
+    });
+    const made: number[] = [];
+    let waiting = 0;
+    for (const [media_id, i] of items) {
+      const live = user.role === "ADMIN" || gate.goesLive(media_id, i.rate);
+      if (!live) waiting += 1;
+      const row = await tx.rateCard.create({
+        data: {
+          client_id: client.id, media_id, rate: i.rate, effective_from: dayOf(i.from), note: parsed.data.note || null, created_by: user.id,
+          status: live ? "ACTIVE" : "PENDING",
+          ...(!live ? {} : user.role === "ADMIN" ? { decided_by: user.id, decided_at: new Date() } : gate.standard(media_id) != null ? byStandard() : {}),
+        },
+      });
+      made.push(row.id);
+    }
+    await resolveReturn(tx, { body: { return_id: back.id }, user }, "rate_card", made[0]!);
+    return { made, waiting, wasWaiting };
+  });
+  if (waiting) await noticeCardWaiting(client, user, wasWaiting, `${user.name} corrected ${client.name}'s rate card and sent it again.`);
+  return res.status(201).json({ rates: made.length, waiting });
+};
+
 /** PATCH /api/rate-cards/:id — admin edits the figure, date or note. */
 export const updateRateCard = async (req: Request, res: Response) => {
   try {
@@ -457,25 +512,18 @@ export const approveRateCard = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/rate-cards/:id/reject — a note is required. */
+/** POST /api/rate-cards/:id/reject {note, send_back?} — a note is required. */
 export const rejectRateCard = async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     const note = typeof req.body?.note === "string" ? req.body.note.trim() : "";
     if (note.length < 3) return res.status(400).json({ message: "Say why the rate is rejected." });
-    const claimed = await prisma.rateCard.updateMany({
-      where: { id, status: "PENDING", batch: null },
-      data: {
-        status: "REJECTED",
-        decided_by: req.user!.id,
-        decided_at: new Date(),
-        decision_note: note,
-      },
-    });
-    if (claimed.count === 0)
+    const { count, back } = await refuseRates({ id, status: "PENDING", batch: null }, req.user!.id, note, sendsBack(req));
+    if (count === 0)
       return res.status(409).json({ message: "This rate is no longer waiting." });
     const r = await prisma.rateCard.findUniqueOrThrow({ where: { id }, include });
-    if (r.created_by) {
+    for (const b of back) await tellSentBack(b, req.user!, `rate of ${r.media.name} for ${r.client.name}`);
+    if (!back.length && r.created_by) {
       await notifyUser(
         r.created_by,
         `Rate rejected: ${r.media.name}`,
@@ -487,6 +535,7 @@ export const rejectRateCard = async (req: Request, res: Response) => {
     }
     return res.json({ rate: out(r) });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("rejectRateCard", err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1033,7 +1082,7 @@ export const approveRateBatch = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/rate-cards/batches/:batch/reject {note} — the old card stays. */
+/** POST /api/rate-cards/batches/:batch/reject {note, send_back?} — the old card stays. */
 export const rejectRateBatch = async (req: Request, res: Response) => {
   try {
     const batch = String(req.params.batch);
@@ -1044,18 +1093,11 @@ export const rejectRateBatch = async (req: Request, res: Response) => {
       where: { batch, status: "PENDING" },
       select: { created_by: true, client: { select: { name: true } } },
     });
-    const r = await prisma.rateCard.updateMany({
-      where: { batch, status: "PENDING" },
-      data: {
-        status: "REJECTED",
-        decided_by: req.user!.id,
-        decided_at: new Date(),
-        decision_note: note,
-      },
-    });
+    const r = await refuseRates({ batch, status: "PENDING" }, req.user!.id, note, sendsBack(req));
     if (r.count === 0 || !first)
       return res.status(409).json({ message: "This upload is no longer waiting." });
-    if (first.created_by) {
+    for (const b of r.back) await tellSentBack(b, req.user!, `rate card of ${first.client.name}`);
+    if (!r.back.length && first.created_by) {
       await notifyUser(
         first.created_by,
         `Rate card rejected: ${first.client.name}`,
@@ -1067,6 +1109,7 @@ export const rejectRateBatch = async (req: Request, res: Response) => {
     }
     return res.json({ ok: true, rates: r.count });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("rejectRateBatch", err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -1075,6 +1118,7 @@ export const rejectRateBatch = async (req: Request, res: Response) => {
 // --- One approval per client card (owner, 2026-12-20) ------------------------
 
 const cardFail = (res: Response, err: unknown, where: string) => {
+  if (returnFailed(res, err)) return;
   if (err instanceof CardError) return res.status(err.status).json({ message: err.message });
   console.error(where, err);
   return res.status(500).json({ message: "Internal server error" });
@@ -1131,7 +1175,7 @@ export const rejectCard = async (req: Request, res: Response) => {
     const note = typeof req.body?.note === "string" ? req.body.note.trim() : "";
     if (!Number.isInteger(clientId)) return res.status(400).json({ message: "Pick the client." });
     if (note.length < 3) return res.status(400).json({ message: "Say why the card is rejected." });
-    return res.json(await rejectClientCard(clientId, req.user!, note));
+    return res.json(await rejectClientCard(clientId, req.user!, note, sendsBack(req)));
   } catch (err) {
     return cardFail(res, err, "rejectCard");
   }

@@ -10,6 +10,7 @@ import { authorisedRoom, billingFigures, billPayable, billTotal, CREDIT_FIELDS, 
 import { orderMoney } from "../utils/order-payments";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { businessDaysBetween } from "../utils/order-stage";
+import { NOT_CANCELLED } from "../utils/order-status";
 import { billAskBlocker, isNotBilled, listBills } from "../utils/bill-followup";
 import { cashContactOf, cashContactsFor, notBilledNames } from "../utils/cash-customer";
 import { isNoBill } from "../utils/cash-bill";
@@ -85,6 +86,8 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
     const orders = await prisma.order.findMany({
       where: {
         merged_into_id: null,
+        // No money is due on a cancelled order. All Orders still finds it.
+        ...NOT_CANCELLED,
         // A typed search looks through every year; the bare list keeps to the one picked.
         ...(q
           ? { OR: [{ order_no: like }, { client_name: like }, { client_name: { in: byShort } }, { creator_name: like }, { stores: { some: { store_name: like } } }, { invoices: { some: { invoice_no: like } } }, { cashCustomer: { OR: [{ name: like }, { phone: like }] } }] }

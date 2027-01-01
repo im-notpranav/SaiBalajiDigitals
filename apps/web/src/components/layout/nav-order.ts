@@ -31,18 +31,39 @@ export function entriesOf<T extends Placed>(items: T[]): Entry<T>[] {
 }
 
 /**
- * The usual menu in the person's order. An address no longer in their menu is left out, and a page
- * added since they chose stays after the page it usually follows.
+ * The order without the pages that stand apart from their module: a saved menu keeps each module
+ * together, so such a page has moved into it since. Left where it stood, it would pull the whole
+ * module there.
+ */
+function together<T extends Placed>(chosen: T[]): T[] {
+  const runs: T[][] = [];
+  for (const item of chosen) {
+    const last = runs.at(-1);
+    if (last && item.group && last[0]!.group === item.group) last.push(item);
+    else runs.push([item]);
+  }
+  const main = new Map<string, T[]>();
+  for (const run of runs) {
+    const group = run[0]!.group;
+    if (group && run.length > (main.get(group)?.length ?? 0)) main.set(group, run);
+  }
+  return runs.filter((run) => !run[0]!.group || main.get(run[0]!.group) === run).flat();
+}
+
+/**
+ * The usual menu in the person's order. An address no longer in their menu is left out. A page
+ * added or moved since they chose goes to its module, or after the page it usually follows.
  */
 export function arrange<T extends Placed>(items: T[], ordered: string[]): T[] {
   if (!ordered.length) return items;
   const by = new Map(items.map((i) => [i.to, i]));
-  const chosen = new Set(ordered);
-  const out = [...chosen].flatMap((to) => by.get(to) ?? []);
+  const out = together([...new Set(ordered)].flatMap((to) => by.get(to) ?? []));
+  const placed = new Set(out);
   items.forEach((item, i) => {
-    if (chosen.has(item.to)) return;
+    if (placed.has(item)) return;
     const before = items[i - 1];
-    out.splice(before ? out.indexOf(before) + 1 : 0, 0, item);
+    const mate = item.group && before?.group !== item.group ? out.findIndex((x) => x.group === item.group) : -1;
+    out.splice(mate >= 0 ? mate : before ? out.indexOf(before) + 1 : 0, 0, item);
   });
   return entriesOf(out).flatMap((e) => e.items);
 }

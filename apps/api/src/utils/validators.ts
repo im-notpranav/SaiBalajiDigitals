@@ -262,6 +262,7 @@ const closeShape = z.object({
 export const closeOrderSchema = closeShape;
 /** Super Admin only. The order number is typed out, so the wrong order is never closed. */
 export const forceCloseOrderSchema = closeShape.extend({ confirm_order_no: z.string({ required_error: "Type the order number to confirm." }).trim().min(1, "Type the order number to confirm.").max(50) });
+export const cancelOrderSchema = z.object({ reason: z.string({ required_error: "Write why this order is cancelled." }).trim().min(3, "Write why this order is cancelled.").max(500) });
 export const reopenOrderSchema = z.object({ reason: z.string().trim().min(3, "Write why you are reopening this order.").max(500) });
 
 /**
@@ -960,9 +961,22 @@ export const employeeBankSchema = z.object({
   account_number: z.string().trim().regex(/^(\d{6,18})?$/, "An account number is 6 to 18 digits").default(""),
   bank_name: z.string().trim().max(120).regex(/^(.{2,})?$/, "Enter the bank's full name").default(""),
   ifsc: z.string().trim().toUpperCase().regex(/^([A-Z]{4}0[A-Z0-9]{6})?$/, "An IFSC code looks like ABCD0123456").default(""),
+  /** The mobile number their UPI payments go to (owner, 2027-01-01), kept as ten digits. Left out, the saved one stays. */
+  upi_number: z
+    .string()
+    .trim()
+    .max(20, "Enter a 10-digit mobile number for UPI, e.g. 98765 43210")
+    .transform((v, ctx) => {
+      if (!v) return "";
+      const r = normaliseUpi("MOBILE", v);
+      if (r.ok) return r.value;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: r.error });
+      return z.NEVER;
+    })
+    .optional(),
 });
 
-/** Sending a rejected request again: the requester may correct the details (not the route or who is paid). */
+/** Sending a rejected request, or one sent back, again: the requester may correct the details (not the route or who is paid). */
 export const paymentResubmitSchema = z.object({
   ...paymentRequestFields,
   note: z.string().trim().max(500).optional().nullable(),

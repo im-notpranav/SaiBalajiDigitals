@@ -167,13 +167,15 @@ function linesOf(orders: RegisterOrder[], pending = false): Row[] {
   const today = todayIst();
   const out: Row[] = [];
   for (const o of orders) {
-    const m = billingFigures(o);
+    const figures = billingFigures(o);
+    // A cancelled order is no sale (owner, 2027-01-01).
+    const m = o.cancelled_at ? { ...figures, value: 0, left_to_bill: 0 } : figures;
     const closed = endOf(o);
     const billed = !!closed || (o.invoices.length > 0 && m.left_to_bill < EPSILON);
     const date = istDay(o.date);
     const asof = closed ?? today;
     const base: Row = { order_id: o.id, closed, date, client: o.client_name, order_no: o.order_no, csm: o.creator_name, asof, age: daysFrom(date, asof) };
-    const whole = o.merged_into_no ? `Merged Into ${o.merged_into_no}` : o.stores.length > 0 && o.stores.every((s) => isSharedCash(s.store_name)) ? SHARED_CASH_NAME : null;
+    const whole = o.cancelled_at ? "Cancelled" : o.merged_into_no ? `Merged Into ${o.merged_into_no}` : o.stores.length > 0 && o.stores.every((s) => isSharedCash(s.store_name)) ? SHARED_CASH_NAME : null;
     const mine: Row[] = [];
     const shown = new Set<number>();
     for (const s of o.stores) {
@@ -185,8 +187,8 @@ function linesOf(orders: RegisterOrder[], pending = false): Row[] {
         mine.push({
           ...base, line_id: i.id, bill_id: s.invoice_id, store: s.store_name, location: s.location, media: i.media,
           width: Number(i.width_inches) || null, height: Number(i.height_inches) || null, qty: Number(i.qty), sft: Number(i.total_sft), rate: Number(i.rate), per: i.per_piece ? "Piece" : "Sq Ft",
-          amount: itemBillable(i), po: i.po_number || o.po_number || "", bill_no: "", bill_amount: null,
-          billing: billed || s.invoice_id ? "Done" : o.invoices.length ? "Part Billed" : "Pending",
+          amount: o.cancelled_at ? 0 : itemBillable(i), po: i.po_number || o.po_number || "", bill_no: "", bill_amount: null,
+          billing: o.cancelled_at ? "Cancelled" : billed || s.invoice_id ? "Done" : o.invoices.length ? "Part Billed" : "Pending",
           remark: joined([redo ?? free, whole]),
           remark2: joined([i.remarks_other_text, o.merged_into_id ? null : o.remarks_other_text, i.per_piece ? "Rate Per Piece" : null]),
         });
@@ -197,7 +199,7 @@ function linesOf(orders: RegisterOrder[], pending = false): Row[] {
     if (!mine.length || Math.abs(rest) >= EPSILON)
       mine.push({
         ...base, line_id: null, bill_id: null, store: mine.length ? "" : joined(o.stores.map((s) => s.store_name)), location: "", media: "", width: null, height: null, qty: null, sft: null, rate: null, per: "",
-        amount: rest, po: o.po_number ?? "", bill_no: "", bill_amount: null, billing: billed ? "Done" : o.invoices.length ? "Part Billed" : "Pending",
+        amount: rest, po: o.po_number ?? "", bill_no: "", bill_amount: null, billing: o.cancelled_at ? "Cancelled" : billed ? "Done" : o.invoices.length ? "Part Billed" : "Pending",
         remark: joined([!o.items.length ? "No Line Items Yet" : pending && m.billed > 0 ? "Billed Already / Extra Or Less" : "Extra Or Less Amount", whole]), remark2: "",
       });
     // Each bill stands on its lines by number, and its amount only on the first of them.
@@ -289,7 +291,7 @@ async function closedBook(made: Register): Promise<Book> {
   const orders = made.orders!;
   const info = new Map(orders.map((o) => {
     const m = billingFigures(o);
-    return [o.id, { closed_as: o.items.length && o.items.every((i) => freeKind(o, i)) && !o.merged_into_id ? "Free Of Cost Work" : titleCase(closeKind(o)), received: m.received } as Row];
+    return [o.id, { closed_as: o.items.length && !o.cancelled_at && o.items.every((i) => freeKind(o, i)) && !o.merged_into_id ? "Free Of Cost Work" : titleCase(closeKind(o)), received: m.received } as Row];
   }));
   const b = lineBook("Closed Orders", orders, REGISTER_BANDS, "No order closed in these dates.", {
     cols: { asof: "Closed On", age: "Days To Close" },
@@ -312,7 +314,7 @@ async function closedBook(made: Register): Promise<Book> {
 
 /** Closed orders with work nobody paid for: free of cost, reprint, warranty, sample and the rest. No ageing. */
 async function lossBook(r: ReportRange, f: RegisterFilters, full: boolean): Promise<Book> {
-  const orders = oldestFirst((await closedOrders(r, f)).map((c) => c.o)).filter((o) => o.items.some((i) => freeKind(o, i)));
+  const orders = oldestFirst((await closedOrders(r, f)).map((c) => c.o)).filter((o) => !o.cancelled_at && o.items.some((i) => freeKind(o, i)));
   const costs = full ? await lineCosts(orders) : null;
   const rows: Row[] = [];
   for (const o of orders) {

@@ -4,7 +4,7 @@ import { prisma } from "../utils/prisma";
 import { serializeDecimals } from "../utils/serialize";
 import { computeTotals, itemAdjustment, orderAdjustmentValue, LOSS_REMARKS, ADJUSTMENT_REMARKS } from "../utils/order-totals";
 import { currentStage } from "../utils/order-stage";
-import { OPEN_STATUSES } from "../utils/order-status";
+import { NOT_CANCELLED, OPEN_STATUSES } from "../utils/order-status";
 import { storeLabelOf, storeLocationOf } from "../utils/order-derive";
 
 export const getAuditLog = async (req: Request, res: Response) => {
@@ -122,17 +122,17 @@ export const getLossReport = async (req: Request, res: Response) => {
     // Only admin-confirmed remarks count; employee proposals are excluded until approved.
     const [items, adjustedItems, orderAdjustments] = await Promise.all([
       prisma.orderItem.findMany({
-        where: { remarks: { in: [...LOSS_REMARKS] as any }, remarks_confirmed: true, ...range("remarks_set_at") },
+        where: { remarks: { in: [...LOSS_REMARKS] as any }, remarks_confirmed: true, order: NOT_CANCELLED, ...range("remarks_set_at") },
         orderBy: { remarks_set_at: "desc" },
         include: { order: orderSelect },
       }),
       prisma.orderItem.findMany({
-        where: { remarks: { in: [...ADJUSTMENT_REMARKS] as any }, remarks_confirmed: true, ...range("remarks_confirmed_at") },
+        where: { remarks: { in: [...ADJUSTMENT_REMARKS] as any }, remarks_confirmed: true, order: NOT_CANCELLED, ...range("remarks_confirmed_at") },
         orderBy: { remarks_confirmed_at: "desc" },
         include: { order: orderSelect },
       }),
       prisma.orderAdjustment.findMany({
-        where: { status: "Approved", ...range("decided_at") },
+        where: { status: "Approved", order: NOT_CANCELLED, ...range("decided_at") },
         orderBy: { decided_at: "desc" },
         include: { order: orderSelect, orderStore: { select: { store_name: true } } },
       }),

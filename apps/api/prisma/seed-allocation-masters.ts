@@ -10,6 +10,7 @@
 import { PrismaClient, type AreaLocality } from "@prisma/client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { cityBranchId } from "../src/utils/branch-city";
 
 const prisma = new PrismaClient();
 
@@ -24,10 +25,11 @@ async function main() {
   const existingAreas = await prisma.area.findMany({ select: { name: true } });
   const haveArea = new Set(existingAreas.map((a) => a.name.toLowerCase()));
   const newAreas = seed.areas.filter((a) => !haveArea.has(a.name.toLowerCase()));
-  // Base City here means the default branch's.
+  // Base City here means the default branch's, but a place in a branch's own city is that branch's.
   const home = await prisma.branch.findFirstOrThrow({ where: { is_default: true }, select: { id: true } });
-  if (newAreas.length)
-    await prisma.area.createMany({ data: newAreas.map(({ locality, ...a }) => ({ ...a, base_branch_id: locality === "LOCAL" ? home.id : null })) });
+  const data = [];
+  for (const { locality, ...a } of newAreas) data.push({ ...a, base_branch_id: (await cityBranchId(prisma, a)) ?? (locality === "LOCAL" ? home.id : null) });
+  if (data.length) await prisma.area.createMany({ data });
 
   const existingCodes = await prisma.csmCode.findMany({ select: { code: true } });
   const haveCode = new Set(existingCodes.map((c) => c.code.toUpperCase()));

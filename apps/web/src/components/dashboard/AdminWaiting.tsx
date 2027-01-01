@@ -21,8 +21,12 @@ interface AdminWaiting {
 const fetchAdminWaiting = () => apiFetch<AdminWaiting>("/dashboard/admin-waiting");
 const CLOSE_SHORT_SECTION = "close-short-requests";
 
+const useAdminWaiting = () => useQuery({ queryKey: ["admin-waiting"], queryFn: fetchAdminWaiting, refetchInterval: 60_000 });
+/** How many decisions wait for the Admin, for the tab that lists them. */
+export const useWaitingCount = () => (useAdminWaiting().data?.waiting ?? []).reduce((n, w) => n + w.count, 0);
+
 export function AdminWaitingStrip() {
-  const { data } = useQuery({ queryKey: ["admin-waiting"], queryFn: fetchAdminWaiting, refetchInterval: 60_000 });
+  const { data } = useAdminWaiting();
   const { data: closeShort = [] } = useQuery({ queryKey: ["close-requests", "Requested"], queryFn: () => listCloseRequests("Requested") });
   if (!data) return null;
   const waiting = data.waiting.filter((w) => w.count > 0);
@@ -94,7 +98,7 @@ export function AdminWaitingStrip() {
 
 /** The company's money this month, and what is overdue. */
 export function AdminMoneyCards() {
-  const { data } = useQuery({ queryKey: ["admin-waiting"], queryFn: fetchAdminWaiting, refetchInterval: 60_000 });
+  const { data } = useAdminWaiting();
   if (!data) return null;
   const m = data.money;
   return (

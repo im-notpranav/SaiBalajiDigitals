@@ -63,6 +63,7 @@ import { tellLowRates } from "../services/low-rate";
 import { reactivateClient, tellAdminsReactivated, tellClientOfOrder } from "../utils/client-orders";
 import { tellAdminsNewCashCustomer } from "../services/new-client-alerts";
 import { reopenOrder } from "../utils/order-reopen";
+import { CancelError, cancelOrder, cancelProblem } from "../utils/order-cancel";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, orderCsm, useBorrowedAccess } from "../utils/client-owner";
 import { authorisedRoom, billCounts, billingFigures, billPayable, billTotal, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
@@ -171,6 +172,9 @@ const partPending = (role: string): Prisma.OrderWhereInput | null => {
   return null;
 };
 
+/** Roles whose order search also reads PO numbers: the others are not shown them. */
+const SEARCHES_PO = new Set(["ADMIN", "CSM", "ACCOUNTS"]);
+
 export async function filteredOrders(req: Request, filters: Record<string, unknown>) {
     const { section, order_no, client, store, status, q, creator, from, to, waiting, design, order_id } = filters;
     const user = req.user!;
@@ -219,6 +223,11 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
     const storeMatch = (term: string) => [
       { stores: { some: { store_name: { contains: term, mode: "insensitive" } } } },
     ];
+    // A PO may be on the order, one store or one line.
+    const poMatch = (term: string) => {
+      const po = { po_number: { contains: term, mode: "insensitive" } };
+      return [po, { stores: { some: po } }, { items: { some: po } }];
+    };
     const andClauses: any[] = [];
     if (store) andClauses.push({ OR: storeMatch(String(store)) });
     if (q) {
@@ -232,18 +241,16 @@ export async function filteredOrders(req: Request, filters: Record<string, unkno
           { cashCustomer: { name: { contains: String(q), mode: "insensitive" } } },
           ...(seesCashContact(user.role) ? [{ cashCustomer: { phone: { contains: String(q) } } }] : []),
           ...storeMatch(String(q)),
+          ...(SEARCHES_PO.has(user.role) ? poMatch(String(q)) : []),
         ],
       });
-    }
-    // Accounts works from installation on (owner, 2026-12-22): an order shows once a store is in,
-    // or once it has a bill or a payment. Payment Update still finds any order by its number.
-    if (user.role === "ACCOUNTS") {
-      andClauses.push({ OR: [{ stores: { some: { installed_at: { not: null } } } }, { invoices: { some: {} } }, { payments: { some: {} } }] });
     }
     if (part && section === "active") andClauses.push(part);
     if (part && section === "completed") andClauses.push({ NOT: part });
     // The financial year picked in the top bar (change list 2026-12-12 B).
-    if (req.fy) andClauses.push(fyOrderWhere(req.fy));
+    // The Accountant must find every order (owner, 2027-01-01), so their search reads every year, as Payment Update does.
+    const everyYear = user.role === "ACCOUNTS" && !!(q || order_no || client || store);
+    if (req.fy && !everyYear) andClauses.push(fyOrderWhere(req.fy));
     if (andClauses.length > 0) where.AND = andClauses;
 
     if (user.role === "PRODUCTION") {
@@ -332,7 +339,7 @@ export const getOrders = async (req: Request, res: Response) => {
     // Role-based field stripping for PRODUCTION — no financials, and only their own items.
     if (user.role === "PRODUCTION") {
       const myMachines = await machineIdsOf(user.id);
-      const todoOf = (o: any, i: any) => machinesToFinish(i, { status: o.status, no_printing: !!o.stores.find((s: any) => s.id === i.order_store_id)?.no_printing }, user.id, myMachines).length > 0;
+      const todoOf = (o: any, i: any) => machinesToFinish(i, { status: o.status, cancelled_at: o.cancelled_at, no_printing: !!o.stores.find((s: any) => s.id === i.order_store_id)?.no_printing }, user.id, myMachines).length > 0;
       const sanitizedOrders = orders.map((o: any) => ({
         id: o.id,
         order_no: o.order_no,
@@ -347,6 +354,7 @@ export const getOrders = async (req: Request, res: Response) => {
         created_by: o.created_by,
         creator_name: o.creator_name,
         status: o.status,
+        cancelled_at: o.cancelled_at,
         date: o.date,
         design_path: o.design_path,
         items: o.items
@@ -470,6 +478,7 @@ export const getOrder = async (req: Request, res: Response) => {
           take: 10,
         },
         closer: { select: { id: true, name: true } },
+        canceller: { select: { id: true, name: true } },
         creator: { select: { is_active: true } },
         // When the field team finished each store, for the CSM marking it installed (2026-12-22).
         workJobs: { where: { status: "COMPLETED" }, select: { completed_at: true, stores: { select: { order_store_id: true } } }, orderBy: { completed_at: "asc" } },
@@ -496,11 +505,11 @@ export const getOrder = async (req: Request, res: Response) => {
       const machineIds = await machineIdsOf(me);
       const myMachines = new Set(machineIds);
       /** What they can complete here now, machine by machine. */
-      const todo = (i: any) => machinesToFinish(i, { status: order.status, no_printing: !!order.stores.find((s) => s.id === i.order_store_id)?.no_printing }, me, machineIds);
+      const todo = (i: any) => machinesToFinish(i, { status: order.status, cancelled_at: order.cancelled_at, no_printing: !!order.stores.find((s) => s.id === i.order_store_id)?.no_printing }, me, machineIds);
       const isMine = (i: any) => i.assignments.some((a: any) => a.user_id === me);
       const onMyMachine = (i: any) => machinesOf(i).some((m) => myMachines.has(m));
       // Past production, only those who worked on it can look back at it (My Orders).
-      if (!order.items.some((i: any) => isMine(i) || (order.status === "Active" && onMyMachine(i)) || todo(i).length > 0)) {
+      if (!order.items.some((i: any) => isMine(i) || ((order.status === "Active" || order.cancelled_at) && onMyMachine(i)) || todo(i).length > 0)) {
         return res.status(403).json({ message: "This order has no line of yours or on your machines any more." });
       }
 
@@ -554,6 +563,9 @@ export const getOrder = async (req: Request, res: Response) => {
         creator_name: order.creator_name,
         notes_count,
         status: order.status,
+        cancelled_at: order.cancelled_at,
+        cancel_reason: order.cancel_reason,
+        canceller: order.canceller,
         date: order.date,
         design_path: order.design_path,
         items: lines,
@@ -600,6 +612,8 @@ export const getOrder = async (req: Request, res: Response) => {
       client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
     const detail = { ...orderOut, warranty_open: order.items.some(isOpenWarranty), stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
+      // Why it cannot be cancelled, for the people with the button (owner, 2027-01-01); null when it can.
+      cancel_problem: asks ? await cancelProblem(prisma, order.id) : undefined,
       // Who a shared cash order is for: everyone sees the name in place of "Cash Customer".
       cash_name: cashCustomer?.name ?? null,
       // A cash customer's phone, for the office staff who may open the order (owner, 2026-12-28).
@@ -615,7 +629,7 @@ export const getOrder = async (req: Request, res: Response) => {
 import { LeadRefused, convertLead, leadOrderProblem } from "../utils/leads";
 import { TicketRefused, addTicketEvent, workableRequest } from "../utils/client-tickets";
 import { tellLeadConverted } from "../services/lead-alerts";
-import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, linePosSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, paymentSchema } from "../utils/validators";
+import { startOrderSchema, createOrderSchema, updateOrderSchema, updateOrderDetailsSchema, updateStoreSchema, linePosSchema, addStoreSchema, storePrintingSchema, invoiceSchema, closeOrderSchema, forceCloseOrderSchema, reopenOrderSchema, cancelOrderSchema, paymentSchema } from "../utils/validators";
 
 /**
  * POST /api/orders/start — Allot Order: an admin opens an order with its number, client and CSM.
@@ -2181,6 +2195,10 @@ export const markStoreInstalled = async (req: Request, res: Response) => {
 
     const { status } = await prisma.$transaction(async (tx) => {
       await lockFinance(tx, orderId);
+      // Read under the lock: the order may have been cancelled, or the store installed, meanwhile.
+      const now = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, stores: { where: { id: storeId }, select: { installed_at: true } } } });
+      if (now.status !== "Active") throw new FinanceConflict("Only active orders can be marked installed.");
+      if (now.stores[0]?.installed_at !== null) throw new FinanceConflict("This store is already marked installed.");
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       await installLines(tx, storeId, null, user.id);
       return { status: await recomputeOrderStatus(tx, orderId) };
@@ -2307,7 +2325,7 @@ export const markLineInstalled = async (req: Request, res: Response) => {
       include: {
         assignments: { select: { id: true } },
         orderStore: { select: { id: true, store_name: true, no_printing: true, invoice_id: true } },
-        order: { select: { id: true, order_no: true, client_name: true, status: true, created_by: true } },
+        order: { select: { id: true, order_no: true, client_name: true, status: true, cancelled_at: true, created_by: true } },
       },
     });
     if (!item) return res.status(404).json({ message: "Line not found on this order" });
@@ -2320,12 +2338,14 @@ export const markLineInstalled = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "This line was reprinted. Mark the new line installed instead." });
     }
     // Work made again may be fitted after the order has moved on, even when it is closed.
-    if (!isWorkable(item.order.status, item)) return res.status(400).json({ message: "Only active orders can be marked installed." });
+    if (!isWorkable(item.order, item)) return res.status(400).json({ message: "Only active orders can be marked installed." });
     const blocker = lineInstallBlocker(item, item.orderStore.no_printing || installsUnmade(user, item.order));
     if (blocker) return res.status(400).json({ message: blocker });
 
     const { storeDone, status } = await prisma.$transaction(async (tx) => {
       await lockFinance(tx, orderId);
+      const now = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, cancelled_at: true } });
+      if (!isWorkable(now, item)) throw new FinanceConflict("Only active orders can be marked installed.");
       await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
       const storeDone = await installLines(tx, item.orderStore.id, [item.id], user.id);
       // Warranty work and fitting a replacement on a closed order move nothing on the order itself.
@@ -2599,6 +2619,25 @@ export const forceCloseOrder = async (req: Request, res: Response) => {
 
     return res.status(200).json(serializeDecimals(updated));
   } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** POST /api/orders/:id/cancel: at once, by any Admin (owner, 2027-01-01). A CSM asks for it with a Change Request. */
+export const cancelOrderNow = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id as string, 10);
+    const parsed = cancelOrderSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid input", errors: sanitizeZodErrors(parsed.error) });
+    if (!(await prisma.order.count({ where: { id } }))) return res.status(404).json({ message: "Order not found" });
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${req.user!.id.toString()}, true)`;
+      await cancelOrder(tx, id, req.user!.id, parsed.data.reason);
+    }, { timeout: 15_000 });
+    return res.status(200).json({ status: "Completed" });
+  } catch (err) {
+    if (err instanceof CancelError) return res.status(409).json({ message: err.message });
     console.error(err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -2995,7 +3034,7 @@ export const setItemsMachine = async (req: Request, res: Response) => {
     });
     if (items.length !== itemIds.length) return res.status(404).json({ message: "Line item not found on this order" });
     // Warranty work and reprints go on after the order is closed.
-    if (items.some((i) => !isOpenWork(order.status, i))) return res.status(400).json({ message: "Work on a closed order cannot be moved." });
+    if (items.some((i) => !isOpenWork(order, i))) return res.status(400).json({ message: "Work on a closed order cannot be moved." });
     if (items.some((i) => i.is_transport)) return res.status(400).json({ message: "Transportation goes on no machine." });
     const barred = items.find((i) => !isPrintable(i));
     if (barred) return res.status(400).json({ message: barred.redo_state === "PENDING" ? "This line waits for the admin's approval." : "A rejected line is not printed." });

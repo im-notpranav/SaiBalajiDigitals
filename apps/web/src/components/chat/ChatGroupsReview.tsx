@@ -9,18 +9,9 @@ import {
   rejectChatGroup,
   type ChatGroup,
 } from "@/api/chat";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { GroupDialog } from "./GroupDialogs";
@@ -34,16 +25,14 @@ export function ChatGroupsReview({ onDone }: { onDone: () => void }) {
     error,
     refetch,
   } = useQuery({ queryKey: chatKeys.groups, queryFn: fetchChatGroups, refetchInterval: 60_000 });
-  const [rejecting, setRejecting] = useState<ChatGroup | null>(null);
-  const [reason, setReason] = useState("");
+  const [answering, setAnswering] = useState<{ g: ChatGroup; how: Answer } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const decide = useMutation({
-    mutationFn: (d: { id: number; reason?: string }) =>
-      d.reason ? rejectChatGroup(d.id, d.reason) : approveChatGroup(d.id),
+    mutationFn: (d: { g: ChatGroup; how?: Answer; reason?: string }) =>
+      d.how ? rejectChatGroup(d.g.id, d.reason!, d.how === "back") : approveChatGroup(d.g.id),
     onSuccess: (_r, d) => {
-      toast.success(d.reason ? "Group rejected" : "Group approved");
-      setRejecting(null);
-      setReason("");
+      toast.success(d.how ? answered(d.how, d.g.owner?.name) : "Group approved");
+      setAnswering(null);
     },
     onError: (e) => toast.error(friendlyError(e)),
     onSettled: () => {
@@ -97,13 +86,14 @@ export function ChatGroupsReview({ onDone }: { onDone: () => void }) {
                 </p>
               )}
               <div className="flex flex-wrap gap-2" data-actions>
-                <Button disabled={decide.isPending} onClick={() => decide.mutate({ id: g.id })}>
+                <Button disabled={decide.isPending} onClick={() => decide.mutate({ g })}>
                   <Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve
                 </Button>
+                <SendBackButton disabled={decide.isPending} onClick={() => setAnswering({ g, how: "back" })} />
                 <Button
                   variant="outline"
                   disabled={decide.isPending}
-                  onClick={() => setRejecting(g)}
+                  onClick={() => setAnswering({ g, how: "reject" })}
                 >
                   <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
                 </Button>
@@ -140,37 +130,9 @@ export function ChatGroupsReview({ onDone }: { onDone: () => void }) {
       {open !== null && (
         <GroupDialog id={open} onClose={() => setOpen(null)} onGone={() => setOpen(null)} />
       )}
-      <Dialog open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reject {rejecting?.name}?</DialogTitle>
-            <DialogDescription>
-              {rejecting?.owner?.name ?? "The person who asked"} is told the reason.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-1.5">
-            <Label htmlFor="reject-group">Reason</Label>
-            <Textarea
-              id="reject-group"
-              maxLength={300}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setRejecting(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={reason.trim().length < 3 || decide.isPending}
-              onClick={() => decide.mutate({ id: rejecting!.id, reason: reason.trim() })}
-            >
-              Reject
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {answering && (
+        <AnswerDialog how={answering.how} what={answering.g.name} who={answering.g.owner?.name} busy={decide.isPending} onSend={(reason) => decide.mutate({ ...answering, reason })} onClose={() => setAnswering(null)} />
+      )}
     </div>
   );
 }

@@ -36,6 +36,8 @@ import { approveCreditNote, rejectCreditNote } from "./credit-notes.controller";
 import { approveDay, approveLeave, rejectDay, rejectLeave, uniformsTaken } from "./csm-requests.controller";
 import { CSM_LEAVE_WAITING } from "../utils/csm-requests";
 import { leaveDates } from "../services/csm-leave";
+import { sendsBack } from "../services/approval-returns";
+import { sendBackAdjustment, sendBackCloseShort, sendBackLineRemark } from "./send-back.controller";
 
 /**
  * Requests decided by someone other than an Admin (owner, 2026-12-27): the Operations Head, and
@@ -93,7 +95,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
   };
 
   const [changes, adjustments, lines, names, cards, payments, holds, borrows, closes, lumps, lowRates, credits, csmDays, csmLeaves] = await Promise.all([
-    has("ORDER_CHANGE", "COMBINE_ORDERS", "REOPEN_ORDER", "OTHER_REQUEST")
+    has("ORDER_CHANGE", "COMBINE_ORDERS", "REOPEN_ORDER", "CANCEL_ORDER", "OTHER_REQUEST")
       ? prisma.changeRequest.findMany({ where: { status: "PENDING" }, include: requestInclude, take: 500 })
       : none,
     has("LESS_AMOUNT", "EXTRA_AMOUNT") ? prisma.orderAdjustment.findMany({ where: { status: "Requested" }, include: adjustmentInclude, take: 500 }) : none,
@@ -413,12 +415,27 @@ function callFor(source: Source, id: number, approve: boolean, r: Waiting, sent:
   }
 }
 
+/**
+ * Send Back (owner, 2027-01-01): the reject of most kinds, told to send the request back. Three have
+ * one of their own, and a payment goes back as its own workflow has it.
+ */
+function sendBackCall(source: Source, id: number, r: Waiting, note: string | null, money: boolean): Call {
+  const params = { id: String(id) };
+  if (source === "adjustment") return { handler: sendBackAdjustment, params, body: { note } };
+  if (source === "line_remark") return { handler: sendBackLineRemark, params, body: { note } };
+  if (source === "close_short") return { handler: sendBackCloseShort, params, body: { note } };
+  if (source === "payment") return { handler: transition("RETURN"), params, body: { note } };
+  const call = callFor(source, id, false, r, {}, note, money);
+  return { ...call, body: { ...call.body, send_back: true } };
+}
+
 const noteSchema = z.string().trim().max(500).optional().nullable();
 
-/** POST /api/approvals/:source/:id/approve | /reject */
+/** POST /api/approvals/:source/:id/approve | /reject. A reject with {send_back: true} asks for a correction instead. */
 export const decide = (approve: boolean) => async (req: Request, res: Response) => {
   try {
     const user = req.user!;
+    const back = !approve && sendsBack(req);
     const id = Number(req.params.id);
     const source = req.params.source as Source;
     if (!SOURCES.includes(source) || !Number.isInteger(id)) throw new HttpError(404, "Request not found");
@@ -432,10 +449,10 @@ export const decide = (approve: boolean) => async (req: Request, res: Response) 
     if (!r || !kinds.includes(r.kind)) throw new HttpError(kinds.length ? 404 : 403, kinds.length ? "This request is not there, or it is not yours to approve." : "You do not have permission to approve requests.");
     if (r.parties.includes(user.id)) throw new HttpError(403, "You asked for this, or it is for you. Someone else must decide it.");
     if (!r.waiting) throw new HttpError(409, "Someone else has already decided this request.");
-    if (!approve && (note?.length ?? 0) < 3) throw new HttpError(400, "Say why you are rejecting it.");
+    if (!approve && (note?.length ?? 0) < 3) throw new HttpError(400, back ? "Write what they must correct." : "Say why you are rejecting it.");
 
     const money = approverSeesMoney(user.role);
-    const call = callFor(source, id, approve, r, sent, note, money);
+    const call = back ? sendBackCall(source, id, r, note, money) : callFor(source, id, approve, r, sent, note, money);
     const out = await invokeHandler(call.handler, standIn(user), { params: call.params, body: call.body });
     if (out.status >= 400) return res.status(out.status).json(out.body);
     // The handlers answer an Admin with whole records. An approver gets only the outcome.

@@ -2,12 +2,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarOff, Check, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "./AnswerDialog";
 import { JobStatusBadge } from "@/components/allocation/JobBits";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { FIELD_ROLE_LABELS, apiErrorMessage, decideLeave, fetchLeave, formatJobDates, todayIST, type LeaveJobClash, type LeaveRecord } from "@/api/allocation";
 
 /**
@@ -18,23 +17,22 @@ export function LeaveBackup() {
   const qc = useQueryClient();
   const today = todayIST();
   const { data, isPending, error, refetch } = useQuery({ queryKey: ["leave", "pending"], queryFn: () => fetchLeave({ status: "PENDING" }), refetchInterval: 60_000 });
-  const [rejecting, setRejecting] = useState<LeaveRecord | null>(null);
-  const [reason, setReason] = useState("");
+  const [answering, setAnswering] = useState<{ leave: LeaveRecord; how: Answer } | null>(null);
   const [clash, setClash] = useState<{ leave: LeaveRecord; jobs: LeaveJobClash[] } | null>(null);
 
   const decide = useMutation({
-    mutationFn: (v: { leave: LeaveRecord; reason?: string; anyway?: boolean }) =>
-      decideLeave(v.leave.id, v.reason ? { status: "REJECTED", reason: v.reason } : { status: "APPROVED", acknowledge_jobs: !!v.anyway }),
+    mutationFn: (v: { leave: LeaveRecord; how?: Answer; reason?: string; anyway?: boolean }) =>
+      decideLeave(v.leave.id, v.how ? { status: "REJECTED", reason: v.reason, send_back: v.how === "back" } : { status: "APPROVED", acknowledge_jobs: !!v.anyway }),
     onSuccess: (saved, v) => {
-      toast.success(`Leave ${v.reason ? "rejected" : "approved"} for ${saved.user.name}`);
+      toast.success(v.how ? answered(v.how, saved.user.name) : `Leave approved for ${saved.user.name}`);
       setClash(null);
-      setRejecting(null);
+      setAnswering(null);
       void qc.invalidateQueries({ queryKey: ["work-jobs"] });
     },
     onError: (err: unknown, v) => {
       const jobs = (err as { response?: { data?: { job_conflicts?: unknown } } })?.response?.data?.job_conflicts;
       if (Array.isArray(jobs)) return setClash({ leave: v.leave, jobs: jobs as LeaveJobClash[] });
-      toast.error(apiErrorMessage(err, v.reason ? "Could not reject the leave" : "Could not approve the leave"));
+      toast.error(apiErrorMessage(err, v.how ? "Could not save your answer" : "Could not approve the leave"));
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ["leave"] }),
   });
@@ -56,39 +54,20 @@ export function LeaveBackup() {
               </div>
               {l.reason && <div className="break-words text-xs text-muted-foreground">{l.reason}</div>}
             </div>
-            <div data-actions="" className="flex shrink-0 gap-2">
-              <Button size="sm" variant="outline" className="flex-1 sm:flex-none" disabled={decide.isPending} onClick={() => { setReason(""); setRejecting(l); }}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+            <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
+              <Button size="sm" variant="outline" className="flex-1 sm:flex-none" disabled={decide.isPending} onClick={() => setAnswering({ leave: l, how: "reject" })}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+              <SendBackButton size="sm" className="flex-1 sm:flex-none" disabled={decide.isPending} onClick={() => setAnswering({ leave: l, how: "back" })} />
               <Button size="sm" className="flex-1 sm:flex-none" disabled={decide.isPending} onClick={() => decide.mutate({ leave: l })}><Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve</Button>
             </div>
           </li>
         ))}
       </ul>
 
-      <Dialog open={!!rejecting} onOpenChange={(o) => !o && !decide.isPending && setRejecting(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reject this leave request?</DialogTitle>
-            <DialogDescription>{rejecting && `${rejecting.user.name}, ${formatJobDates(rejecting.from_date, rejecting.to_date)}. They are told, with this reason.`}</DialogDescription>
-          </DialogHeader>
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (reason.trim().length < 2) return void toast.error("Say why it is rejected.");
-              decide.mutate({ leave: rejecting!, reason: reason.trim() });
-            }}
-          >
-            <div className="space-y-1.5">
-              <Label htmlFor="leave-backup-reason">Why it is rejected *</Label>
-              <Textarea id="leave-backup-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={decide.isPending} onClick={() => setRejecting(null)}>Cancel</Button>
-              <Button type="submit" variant="destructive" disabled={decide.isPending}>{decide.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />} Reject</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {answering && (
+        <AnswerDialog how={answering.how} what="this leave request" who={answering.leave.user.name} busy={decide.isPending} onSend={(reason) => decide.mutate({ ...answering, reason })} onClose={() => setAnswering(null)}>
+          <p className="text-sm">{formatJobDates(answering.leave.from_date, answering.leave.to_date)}{answering.leave.reason && <>. <span className="as-typed">{answering.leave.reason}</span></>}</p>
+        </AnswerDialog>
+      )}
 
       <Dialog open={!!clash} onOpenChange={(o) => !o && !decide.isPending && setClash(null)}>
         <DialogContent>

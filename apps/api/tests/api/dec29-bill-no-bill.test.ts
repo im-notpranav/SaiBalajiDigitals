@@ -93,9 +93,8 @@ describe("the shared Cash Customer", () => {
     expect((await orderFor(csm, "Cash Customer")).body.message).toBe("Enter the customer / client name, phone and area.");
     for (const bad of [{ name: "" }, { phone: "12345" }, { phone: "1234567890" }, { area: " " }])
       expect((await orderFor(csm, "Cash Customer", { cash_customer: person(bad) })).status, JSON.stringify(bad)).toBe(400);
-    await cashOrder(csm);
-    await cashOrder(csm2);
-    expect(await prisma.client.count({ where: { name: { startsWith: "Ravi " } } })).toBe(0);
+    const made = [await cashOrder(csm), await cashOrder(csm2)];
+    expect(await prisma.client.count({ where: { name: { in: made.map((m) => m.who.name) } } })).toBe(0);
     expect(await prisma.client.findUniqueOrThrow({ where: { name: "Cash Customer" } })).toMatchObject({ code: null });
     expect((await csmsIn({ name: "Cash Customer" })).csm_user_id).toBeNull();
   });

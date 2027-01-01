@@ -11,6 +11,8 @@ import { NameText } from "@/components/common/NameText";
 import { NameInput } from "@/components/master-library/NameInput";
 import { properName } from "@/lib/proper-name";
 import { useDebounce } from "@/hooks/use-debounce";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,7 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiErrorMessage } from "@/api/allocation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, emailBad, mediaProblem, type Details } from "@/components/master-library/DetailFields";
+import { DetailFields, EMPTY_DETAILS, clientDetailsOk, clientMissing, locationMissing, detailsBody, detailsOf, emailBad, mediaProblem, type Details } from "@/components/master-library/DetailFields";
 import {
   MASTER_KIND_LABELS,
   REQUEST_SENT,
@@ -236,6 +238,7 @@ export function RequestNameDialog({
   kind,
   open,
   initialName,
+  back,
   onOpenChange,
   onUseExisting,
   onSent,
@@ -243,6 +246,8 @@ export function RequestNameDialog({
   kind: MasterKind;
   open: boolean;
   initialName: string;
+  /** One sent back: the form opens as it was filled in. */
+  back?: Again<"name">;
   onOpenChange: (open: boolean) => void;
   /** Without it, an existing name is only mentioned. */
   onUseExisting?: (name: string) => void;
@@ -259,13 +264,15 @@ export function RequestNameDialog({
   useEffect(() => {
     if (open) {
       setName(properName(initialName));
-      setNote("");
-      setDetails(EMPTY_DETAILS);
-      setLocality("");
-      setDistrict("");
+      const was = back?.ask.details;
+      setNote(back?.ask.note ?? "");
+      setDetails(was ? detailsOf(was) : EMPTY_DETAILS);
+      setLocality(was?.locality === "LOCAL" || was?.locality === "NON_LOCAL" ? was.locality : "");
+      setDistrict(typeof was?.district === "string" ? was.district : "");
       setRefusal(null);
     }
-  }, [open, initialName]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one sent back is the same for as long as it is open
+  }, [open, initialName, back?.id]);
 
   const send = useMutation({
     /** `compare`: the client is in the list, and the admin is asked to compare the details. */
@@ -275,7 +282,7 @@ export function RequestNameDialog({
         if (locality) extra.locality = locality;
         if (district.trim()) extra.district = district.trim();
       }
-      return requestMasterName({ kind, name: name.trim(), note: note.trim() || undefined, details: extra, ...(compare ? { compare } : {}) });
+      return requestMasterName({ kind, name: name.trim(), note: note.trim() || undefined, details: extra, ...(compare ? { compare } : {}), ...(back ? { return_id: back.id } : {}) });
     },
     onSuccess: (res) => {
       if (res.status === "sent") {
@@ -301,6 +308,7 @@ export function RequestNameDialog({
           <DialogTitle>Request a {label.toLowerCase()}</DialogTitle>
           <DialogDescription>{kind === "MEDIA" ? "Fill in what you know." : "Fill in every detail."} The admin checks it and adds it to Master Library; you&rsquo;ll be told when it&rsquo;s added.{kind === "CLIENT" && ` For a walk-in, pick "${SHARED_CASH_NAME}" in the list instead.`}</DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} />}
         <form
           className="grid gap-4"
           onSubmit={(e) => {

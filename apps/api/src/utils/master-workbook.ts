@@ -1,3 +1,4 @@
+import { cityBranchCode } from "./branch-city";
 import { writeBook } from "./title-book";
 import * as xlsx from "xlsx";
 import { MAX_MACHINES_PER_LINE } from "./line-machines";
@@ -345,6 +346,19 @@ export function planSheet(
   ctx: { machines?: Map<string, { id: number; name: string }>; branches?: { id: number; code: string; is_default: boolean }[] } = {},
 ): SheetPlan {
   const plan: SheetPlan = { adds: [], updates: [], unchanged: 0, errors: [...sheet.errors] };
+  /**
+   * A place in a branch's own city is that branch's Base City, whatever the sheet says, unless the
+   * sheet names a branch (owner, 2027-01-01). Filled in here, so the preview shows it. One the Admin
+   * gave to the default branch is written as plain "Base City" in the download, so that stays.
+   */
+  const main = ctx.branches?.find((b) => b.is_default)?.id;
+  const inCity = (r: SheetRow, was?: ExistingEntry): SheetRow => {
+    if (kind !== "LOCATION" || r.base) return r;
+    const code = cityBranchCode({ name: r.name, district: r.district || was?.district });
+    if (!code || !ctx.branches?.some((b) => b.code === code)) return r;
+    const moved = !was || was.base_branch_id === null || cityBranchCode(was) !== code;
+    return moved || r.locality === "NON_LOCAL" || (r.locality && was.base_branch_id !== main) ? { ...r, locality: "LOCAL", base: code } : r;
+  };
   /** Whose Base City a row says: a branch's id, undefined where the row or the caller does not say. */
   const baseOf = (r: SheetRow) =>
     r.locality === "NON_LOCAL" ? null : r.locality ? ctx.branches?.find((b) => (r.base ? b.code === r.base : b.is_default))?.id : undefined;
@@ -358,9 +372,10 @@ export function planSheet(
     if (e.code) byCode.set(e.code.toUpperCase(), e);
   }
 
-  for (const r of sheet.rows) {
+  for (const row of sheet.rows) {
+    const current = byLower.get(lowerKey(row.name));
+    const r = inCity(row, current);
     const fail = (message: string) => plan.errors.push({ row: r.row, message });
-    const current = byLower.get(lowerKey(r.name));
     if (r.base && ctx.branches && !ctx.branches.some((b) => b.code === r.base)) {
       fail(`There is no branch with the code ${r.base}.`);
       continue;

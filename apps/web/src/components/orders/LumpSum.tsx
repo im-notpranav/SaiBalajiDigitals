@@ -1,3 +1,6 @@
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { useAddLink } from "@/hooks/useLinkParam";
@@ -46,6 +49,8 @@ import { cn } from "@/lib/utils";
 type Status = "Requested" | "Approved" | "Rejected";
 interface LumpSumRequest {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   client_name: string;
   store_name: string;
   location: string;
@@ -65,10 +70,10 @@ interface LumpSumRequest {
 const fetchLumpSums = () => apiFetch<{ requests: LumpSumRequest[] }>("/lump-sum");
 const askLumpSum = (data: Record<string, unknown>) =>
   apiFetch<{ request: LumpSumRequest }>("/lump-sum", { method: "POST", data });
-const decide = (id: number, action: "approve" | "reject", note?: string) =>
-  apiFetch<{ request: LumpSumRequest }>(`/lump-sum/${id}/${action}`, {
+const decide = (id: number, how: "approve" | Answer, note?: string) =>
+  apiFetch<{ request: LumpSumRequest }>(`/lump-sum/${id}/${how === "approve" ? "approve" : "reject"}`, {
     method: "POST",
-    data: { note: note || null },
+    data: { note: note || null, send_back: how === "back" },
   });
 
 const STATUS_STYLE: Record<Status, string> = {
@@ -79,14 +84,14 @@ const STATUS_STYLE: Record<Status, string> = {
 const STATUS_LABEL: Record<Status, string> = {
   Requested: "Waiting for admin",
   Approved: "Approved",
-  Rejected: "Refused",
+  Rejected: "Rejected",
 };
 
 export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewOnly?: boolean }) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   useAddLink("lump-sum", !viewOnly, () => setAsking(true));
-  const [refusing, setRefusing] = useState<LumpSumRequest | null>(null);
+  const [answering, setAnswering] = useState<{ r: LumpSumRequest; how: Answer } | null>(null);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["lump-sum"],
     queryFn: fetchLumpSums,
@@ -114,9 +119,9 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold"><ClientName name={r.client_name} /></span>
           <span
-            className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLE[r.status])}
+            className={cn("rounded-full px-2 py-0.5 text-xs font-medium", r.sent_back ? SENT_BACK.cls : STATUS_STYLE[r.status])}
           >
-            {STATUS_LABEL[r.status]}
+            {r.sent_back ? SENT_BACK.label : STATUS_LABEL[r.status]}
           </span>
           {r.order && (
             <Link
@@ -141,7 +146,7 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
         <div className="text-xs text-destructive">Admin: {r.decision_note}</div>
       )}
       {admin && !viewOnly && r.status === "Requested" && (
-        <div className="mt-2 flex gap-2">
+        <div data-actions="" className="mt-2 flex flex-wrap gap-2">
           <Button
             size="sm"
             className="rounded-lg"
@@ -150,8 +155,9 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
           >
             Approve and make order
           </Button>
-          <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setRefusing(r)}>
-            Refuse
+          <SendBackButton size="sm" className="rounded-lg" onClick={() => setAnswering({ r, how: "back" })} />
+          <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setAnswering({ r, how: "reject" })}>
+            Reject
           </Button>
         </div>
       )}
@@ -209,29 +215,33 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
         </div>
       )}
       <AskDialog open={asking} onClose={() => setAsking(false)} admin={admin} />
-      <RefuseDialog request={refusing} onClose={() => setRefusing(null)} />
+      {answering && <AnswerLumpSum {...answering} onClose={() => setAnswering(null)} />}
     </>
   );
 }
 
-function AskDialog({
+export function AskDialog({
   open,
   onClose,
   admin,
+  back,
 }: {
   open: boolean;
   onClose: () => void;
   admin: boolean;
+  /** One sent back: the form opens as it was filled in. */
+  back?: Again<"lump_sum">;
 }) {
   const qc = useQueryClient();
+  const was = back?.ask;
   const [reason, setReason] = useState("");
-  const [client, setClient] = useState("");
-  const [csmId, setCsmId] = useState("");
-  const [store, setStore] = useState("");
-  const [location, setLocation] = useState("");
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [po, setPo] = useState("");
+  const [client, setClient] = useState(was?.client_name ?? "");
+  const [csmId, setCsmId] = useState(was?.csm_user_id ? String(was.csm_user_id) : "");
+  const [store, setStore] = useState(was?.store_name ?? "");
+  const [location, setLocation] = useState(was?.location ?? "");
+  const [description, setDescription] = useState(was?.description ?? "");
+  const [amount, setAmount] = useState(was ? String(was.amount) : "");
+  const [po, setPo] = useState(was?.po_number ?? "");
   const { data: users } = useQuery({
     queryKey: ["users"],
     queryFn: fetchUsers,
@@ -260,6 +270,7 @@ function AskDialog({
         description,
         amount: Number(amount),
         po_number: po.trim() || null,
+        return_id: back?.id,
       }),
     onSuccess: (res) => {
       toast.success(
@@ -290,6 +301,7 @@ function AskDialog({
             {admin ? "." : " once the admin approves."}
           </DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} />}
         <div className="grid gap-3">
           <div>
             {admin && <><Label htmlFor="ls-reason">Reason for direct approval</Label><Textarea id="ls-reason" maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} /></>}
@@ -384,54 +396,21 @@ function AskDialog({
   );
 }
 
-function RefuseDialog({
-  request,
-  onClose,
-}: {
-  request: LumpSumRequest | null;
-  onClose: () => void;
-}) {
+function AnswerLumpSum({ r, how, onClose }: { r: LumpSumRequest; how: Answer; onClose: () => void }) {
   const qc = useQueryClient();
-  const [note, setNote] = useState("");
-  const refuse = useMutation({
-    mutationFn: () => decide(request!.id, "reject", note.trim()),
+  const who = r.requester?.name ?? r.csm.name;
+  const send = useMutation({
+    mutationFn: (note: string) => decide(r.id, how, note),
     onSuccess: () => {
-      toast.success("Refused; the CSM is told why");
+      toast.success(answered(how, who));
       qc.invalidateQueries({ queryKey: ["lump-sum"] });
-      setNote("");
       onClose();
     },
-    onError: (err) => toast.error("Couldn't refuse it", { description: friendlyError(err) }),
+    onError: (err) => toast.error("Not saved", { description: friendlyError(err) }),
   });
   return (
-    <Dialog open={request !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Refuse this lump-sum order?</DialogTitle>
-          <DialogDescription>
-            <ClientName name={request?.client_name} />, {request ? inr(request.amount) : ""}. Say why, for the CSM.
-          </DialogDescription>
-        </DialogHeader>
-        <Textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          rows={3}
-          maxLength={500}
-          placeholder="For example: raise it as a normal order with sizes"
-        />
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={!note.trim() || refuse.isPending}
-            onClick={() => refuse.mutate()}
-          >
-            Refuse
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <AnswerDialog how={how} what="this lump-sum order" who={who} busy={send.isPending} onSend={(note) => send.mutate(note)} onClose={onClose}>
+      <p className="text-sm"><ClientName name={r.client_name} />, {inr(r.amount)}</p>
+    </AnswerDialog>
   );
 }

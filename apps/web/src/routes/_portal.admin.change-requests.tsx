@@ -1,23 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { PageHeader } from "@/components/layout/PageHeader";
-import { LibrarySearch } from "@/components/master-library/LibrarySearch";
-import { ChangeQueue } from "@/components/change-requests/ChangeQueue";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** Change requests are one of the kinds on the Approvals page (owner, 2027-01-01). Old links still open there. */
 export const Route = createFileRoute("/_portal/admin/change-requests")({
-  head: () => ({ meta: [{ title: "Change Requests — SBD BMS" }] }),
-  component: ChangeRequestsPage,
+  validateSearch: (s: Record<string, unknown>): { order?: number } => ({ order: Number(s.order) > 0 ? Number(s.order) : undefined }),
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: "/admin/approvals", search: { tab: "change_requests", order: search.order }, replace: true });
+  },
 });
-
-function ChangeRequestsPage() {
-  return (
-    <>
-      <PageHeader
-        title="Change Requests"
-        description="What CSMs have asked to change on their orders. Click a request to compare it with the order. Nothing applies until you approve it."
-        crumbs={[{ label: "Orders" }, { label: "Change Requests" }]}
-        actions={<LibrarySearch />}
-      />
-      <ChangeQueue />
-    </>
-  );
-}

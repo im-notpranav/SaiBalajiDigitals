@@ -261,6 +261,8 @@ function LineInput({ className, ...props }: React.ComponentProps<typeof Input>) 
 
 export interface OrderFormProps {
   defaultValues?: Order;
+  /** What the boxes start with when that differs from the saved order: a change sent back to correct. */
+  draft?: Order;
   /** A new order's client and first store, filled in to start with. */
   start?: { client_name: string; store_name: string; location?: string };
   onSubmit: (data: CreateOrderInput) => Promise<void>;
@@ -290,8 +292,8 @@ const savedLineChanged = (l: Line, item: any) =>
     Number(l.qty) !== Number(item.qty) ||
     numOf(l.rate) !== Number(item.rate));
 
-export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, canEditPerson = true, addLineSignal = 0 }: OrderFormProps) {
-  const [clientName, setClientName] = useState(defaultValues?.client_name || start?.client_name || "");
+export function OrderForm({ defaultValues, draft = defaultValues, start, onSubmit, isSubmitting = false, userRole, lineItemsLocked = false, startWithNewLine = false, requestMode = false, canEditPerson = true, addLineSignal = 0 }: OrderFormProps) {
+  const [clientName, setClientName] = useState(draft?.client_name || start?.client_name || "");
   /** Who the order is for, when its client is the one every CSM's cash customers share. */
   const [person, setPerson] = useState<CashPerson>(() => {
     const c = defaultValues?.cash_contact;
@@ -329,7 +331,7 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
   }, [cashArea]);
   const [orderRemark, setOrderRemark] = useState(defaultValues?.order_remark || "");
   const [stores, setStores] = useState<StoreBlock[]>(() => {
-    const blocks = storeBlocksOf(defaultValues);
+    const blocks = storeBlocksOf(draft);
     if (start && !defaultValues) Object.assign(blocks[0]!, { store_name: start.store_name, location: start.location ?? "" });
     if (!startWithNewLine || lineItemsLocked || !defaultValues) return blocks;
     const last = blocks[blocks.length - 1]!;
@@ -369,7 +371,11 @@ export function OrderForm({ defaultValues, start, onSubmit, isSubmitting = false
    * have it: picking it as a line item asks for the kilometres too (owner, 2026-12-31).
    */
   const savedTrip: any = useMemo(() => (defaultValues?.items ?? []).find((i: any) => i.is_transport), [defaultValues]);
-  const [trip, setTrip] = useState<TransportText>(() => (savedTrip ? { km: String(savedTrip.transport_km ?? savedTrip.qty), rate: String(savedTrip.rate) } : EMPTY_TRANSPORT));
+  const [trip, setTrip] = useState<TransportText>(() => {
+    // A change sent back shows the trip it asked for, on the saved line or beside it.
+    const t: any = (draft?.items ?? []).find((i: any) => i.is_transport) ?? savedTrip ?? (draft as any)?.transport;
+    return t ? { km: String(t.transport_km ?? t.qty ?? t.km), rate: String(t.rate) } : EMPTY_TRANSPORT;
+  });
   const { data: farData } = useFarLocations(stores.map((s) => s.location), !lineItemsLocked && !(defaultValues as any)?.is_lump_sum);
   const far = useMemo(() => new Set((farData?.locations ?? []).map((l) => l.trim().toLowerCase())), [farData]);
   const isFar = (s: StoreBlock) => far.has(s.location.trim().toLowerCase());

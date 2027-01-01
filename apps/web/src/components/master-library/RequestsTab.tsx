@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Inbox, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, ErrorState, errorText } from "@/components/layout/PageStates";
 import { formatWhen } from "@/api/payments";
 import {
@@ -48,7 +48,7 @@ export const requestsQuery = {
 export interface NameDecider {
   entries: (kind: MasterKind) => { queryKey: readonly unknown[]; queryFn: () => Promise<{ entries: MasterEntry[] }> };
   approve: (id: number, data: MasterEntryInput) => Promise<{ existed?: boolean; name?: string }>;
-  reject: (id: number, reason: string) => Promise<unknown>;
+  reject: (id: number, reason: string, back: boolean) => Promise<unknown>;
   /** Whether this person may set a line item's standard rate. */
   rates: boolean;
   onDone: () => void;
@@ -60,7 +60,7 @@ const STATUS_LABELS: Record<RequestStatus, string> = { PENDING: "Waiting", APPRO
 export function RequestsTab() {
   const [status, setStatus] = useState<RequestStatus | "ALL">("PENDING");
   const [approving, setApproving] = useState<NameRequest | null>(null);
-  const [rejecting, setRejecting] = useState<NameRequest | null>(null);
+  const [answering, setAnswering] = useState<{ request: NameRequest; how: Answer } | null>(null);
   const { data, isPending, error, refetch } = useQuery(requestsQuery);
 
   const all = useMemo(() => data?.requests ?? [], [data]);
@@ -115,7 +115,7 @@ export function RequestsTab() {
                       {r.final_name && r.final_name !== r.name ? `Added as "${r.final_name}"` : "Added"}
                     </Badge>
                   )}
-                  {r.status === "REJECTED" && <Badge variant="secondary">Not added</Badge>}
+                  {r.status === "REJECTED" && <Badge variant="secondary">{r.sent_back ? "Sent back" : "Not added"}</Badge>}
                 </div>
                 {r.note && <p className="mt-1 text-sm text-muted-foreground">"{r.note}"</p>}
                 {detailLine(r.details) && <p className="mt-1 text-xs text-muted-foreground">{detailLine(r.details)}</p>}
@@ -127,10 +127,11 @@ export function RequestsTab() {
                 </p>
               </div>
               {r.status === "PENDING" && (
-                <div data-actions="" className="flex shrink-0 gap-2">
-                  <Button variant="outline" size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setRejecting(r)}>
+                <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
+                  <Button variant="outline" size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setAnswering({ request: r, how: "reject" })}>
                     <X className="mr-1.5 h-4 w-4" /> Reject
                   </Button>
+                  <SendBackButton size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setAnswering({ request: r, how: "back" })} />
                   <Button size="sm" className="flex-1 rounded-xl sm:flex-none" onClick={() => setApproving(r)}>
                     <Check className="mr-1.5 h-4 w-4" /> {r.same_as_id ? "Compare" : "Add"}
                   </Button>
@@ -145,12 +146,12 @@ export function RequestsTab() {
       <ApproveDialog
         request={approving}
         onClose={() => setApproving(null)}
-        onReject={(r) => {
+        onAnswer={(request, how) => {
           setApproving(null);
-          setRejecting(r);
+          setAnswering({ request, how });
         }}
       />
-      <RejectDialog request={rejecting} onClose={() => setRejecting(null)} />
+      {answering && <AnswerNameDialog {...answering} onClose={() => setAnswering(null)} />}
     </>
   );
 }
@@ -193,13 +194,13 @@ function detailLine(d: Record<string, unknown> | null | undefined) {
 export function ApproveDialog({
   request,
   onClose,
-  onReject,
+  onAnswer,
   decider,
 }: {
   request: NameRequest | null;
   onClose: () => void;
-  /** Turn it down instead: opens the reason box. */
-  onReject: (r: NameRequest) => void;
+  /** Reject it or send it back instead: opens the box for the words. */
+  onAnswer: (r: NameRequest, how: Answer) => void;
   decider?: NameDecider;
 }) {
   const qc = useQueryClient();
@@ -307,7 +308,7 @@ export function ApproveDialog({
             client={other}
             busy={approve.isPending}
             onDifferent={() => setComparing("new")}
-            onReject={() => onReject(shown)}
+            onAnswer={(how) => onAnswer(shown, how)}
             onSave={(take) => approve.mutate({ same_as_id: other.id, take })}
           />
         ) : (
@@ -381,9 +382,10 @@ export function ApproveDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={approve.isPending}>Cancel</Button>
-            <Button type="button" variant="destructive" onClick={() => shown && onReject(shown)} disabled={approve.isPending}>
+            <Button type="button" variant="destructive" onClick={() => shown && onAnswer(shown, "reject")} disabled={approve.isPending}>
               <X className="mr-1 h-4 w-4" aria-hidden /> Reject
             </Button>
+            <SendBackButton onClick={() => shown && onAnswer(shown, "back")} disabled={approve.isPending} />
             <Button type="submit" disabled={!canAdd}>
               {approve.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Add
@@ -397,68 +399,26 @@ export function ApproveDialog({
   );
 }
 
-export function RejectDialog({ request, onClose, decider }: { request: NameRequest | null; onClose: () => void; decider?: NameDecider }) {
+/** The words that go with a reject or a send back of one name. */
+export function AnswerNameDialog({ request: r, how, onClose, decider }: { request: NameRequest; how: Answer; onClose: () => void; decider?: NameDecider }) {
   const replace = useReplaceRequest();
-  const [reason, setReason] = useState("");
-  const [openedFor, setOpenedFor] = useState<NameRequest | null>(null);
-  if (request && openedFor !== request) {
-    setOpenedFor(request);
-    setReason("");
-  } else if (!request && openedFor) {
-    setOpenedFor(null);
-  }
-  const shown = request ?? openedFor;
-
-  const reject = useMutation({
-    mutationFn: async () => {
+  const send = useMutation({
+    mutationFn: async (reason: string) => {
       if (decider) {
-        await decider.reject(shown!.id, reason.trim());
+        await decider.reject(r.id, reason, how === "back");
         decider.onDone();
-      } else replace((await rejectNameRequest(shown!.id, reason.trim())).request);
+      } else replace({ ...(await rejectNameRequest(r.id, reason, how === "back")).request, sent_back: how === "back" });
     },
     onSuccess: () => {
-      toast.success("Request rejected", { description: "The person who asked has been told why." });
+      toast.success(answered(how, r.requester?.name));
       onClose();
     },
-    onError: (err) => toast.error(errorText(err, "Could not reject it")),
+    onError: (err) => toast.error(errorText(err, "Could not save it")),
   });
-
   return (
-    <Dialog open={!!request} onOpenChange={(o) => !o && !reject.isPending && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reject "{shown?.name}"</DialogTitle>
-          <DialogDescription>Say why, so {shown?.requester?.name ?? "the person"} knows what to use instead.{!!shown?.customers?.length && ` The cash customer${shown.customers.length === 1 ? "" : "s"} waiting for it (${shown.customers.join(", ")}) will be rejected too.`}</DialogDescription>
-        </DialogHeader>
-        <form
-          className="grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (reason.trim().length >= 3) reject.mutate();
-          }}
-        >
-          <div className="grid gap-2">
-            <Label htmlFor="rq-reason">Reason</Label>
-            <Textarea
-              id="rq-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder='e.g. Use "Big C" — it is the same client.'
-              maxLength={300}
-              rows={3}
-              autoFocus
-            />
-            {!decider && <div><LibrarySearch size="sm" /></div>}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={reject.isPending}>Cancel</Button>
-            <Button type="submit" variant="destructive" disabled={reason.trim().length < 3 || reject.isPending}>
-              {reject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Reject
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <AnswerDialog how={how} what={`"${r.name}"`} who={r.requester?.name} busy={send.isPending} onSend={(reason) => send.mutate(reason)} onClose={onClose}>
+      {!!r.customers?.length && <p className="text-sm">The cash customer{r.customers.length === 1 ? "" : "s"} waiting for it ({r.customers.join(", ")}) will be rejected too.</p>}
+      {!decider && <div><LibrarySearch size="sm" /></div>}
+    </AnswerDialog>
   );
 }

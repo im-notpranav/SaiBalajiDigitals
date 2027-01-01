@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Ban, CheckCircle2, Loader2, Scale, X } from "lucide-react";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { sendBackOrderAsk } from "@/api/changeRequests";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
 import { OrderCreditNotes } from "@/components/billing/CreditNotes";
 import { Button } from "@/components/ui/button";
@@ -38,7 +40,8 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
     <>
       <OrderPaymentClaims orderId={order.id} orderNo={order.order_no} />
       <OrderCreditNotes orderId={order.id} orderNo={order.order_no} />
-      {office && <BillingFiguresPanel order={order} userRole={userRole} />}
+      {/* Nothing is billed or owed on a cancelled order. */}
+      {office && !order.cancelled_at && <BillingFiguresPanel order={order} userRole={userRole} />}
     </>
   );
 }
@@ -50,7 +53,7 @@ function BillingFiguresPanel({ order, userRole }: { order: any; userRole?: strin
   const requests: CloseRequest[] = order.closeRequests ?? [];
   const [asking, setAsking] = useState(false);
   const [settingValue, setSettingValue] = useState(false);
-  const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
+  const [deciding, setDeciding] = useState<CloseShortMode | null>(null);
 
   if (!billing) return null;
   const isAdmin = userRole === "ADMIN";
@@ -132,6 +135,7 @@ function BillingFiguresPanel({ order, userRole }: { order: any; userRole?: strin
               <Button size="sm" variant="outline" onClick={() => setDeciding("reject")}>
                 <X className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Reject
               </Button>
+              <SendBackButton size="sm" onClick={() => setDeciding("back")} />
             </div>
           ) : (
             <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400">Waiting for the admin.</p>
@@ -158,7 +162,7 @@ function BillingFiguresPanel({ order, userRole }: { order: any; userRole?: strin
         <SetValueDialog open={settingValue} onOpenChange={setSettingValue} order={order} billing={billing} onDone={refresh} />
       )}
       {isAdmin && waiting && (
-        <DecideDialog mode={deciding} onReject={() => setDeciding("reject")} onClose={() => setDeciding(null)} request={waiting} onDone={refresh} />
+        <DecideCloseShort mode={deciding} onAnswer={setDeciding} onClose={() => setDeciding(null)} request={waiting} onDone={refresh} />
       )}
     </section>
   );
@@ -230,62 +234,63 @@ function AskCloseDialog({
   );
 }
 
-function DecideDialog({
+export type CloseShortMode = "approve" | Answer;
+
+/** The Admin's answer to a close short, from the order and from Approvals. */
+export function DecideCloseShort({
   mode,
-  onReject,
+  onAnswer,
   onClose,
   request,
   onDone,
 }: {
-  mode: "approve" | "reject" | null;
-  /** Reject pressed in the approve window: ask for the note instead. */
-  onReject: () => void;
+  mode: CloseShortMode | null;
+  /** Reject or Send back pressed in the approve window: ask for the note instead. */
+  onAnswer: (how: Answer) => void;
   onClose: () => void;
   request: CloseRequest;
   onDone: () => void;
 }) {
   const [note, setNote] = useState("");
+  const who = request.requester?.name ?? "Accounts";
   const m = useMutation({
-    mutationFn: () => (mode === "approve" ? approveCloseRequest(request.id, note.trim()) : rejectCloseRequest(request.id, note.trim())),
+    mutationFn: async (text: string) => {
+      if (mode === "approve") await approveCloseRequest(request.id, text);
+      else if (mode === "back") await sendBackOrderAsk("close_short", request.id, text);
+      else await rejectCloseRequest(request.id, text);
+    },
     onSuccess: () => {
-      toast.success(mode === "approve" ? "Order closed short" : "Request rejected");
+      toast.success(mode === "approve" ? "Order closed short" : answered(mode!, who));
       setNote("");
       onClose();
       onDone();
     },
     onError: (err) => toast.error("Couldn't save", { description: friendlyError(err) }),
   });
-  const reject = mode === "reject";
+  if (mode === "reject" || mode === "back")
+    return (
+      <AnswerDialog key={mode} how={mode} what="this close short" who={who} busy={m.isPending} onSend={(text) => m.mutate(text)} onClose={onClose}>
+        <p className="text-sm">The order stays open.</p>
+      </AnswerDialog>
+    );
   return (
     <Dialog open={mode !== null} onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{reject ? "Reject the close-short request" : "Approve and close short"}</DialogTitle>
-          <DialogDescription>
-            {reject
-              ? "The order stays open. Accounts sees your note."
-              : `The order closes as Completed and ${inr(request.short_amount)} is written off.`}
-          </DialogDescription>
+          <DialogTitle>Approve and close short</DialogTitle>
+          <DialogDescription>The order closes as Completed and {inr(request.short_amount)} is written off.</DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
-          <Label htmlFor="close-decide-note">{reject ? "Note for Accounts" : "Note (optional)"}</Label>
+          <Label htmlFor="close-decide-note">Note (optional)</Label>
           <Textarea id="close-decide-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
+        <DialogFooter className="gap-2 sm:space-x-0">
+          <Button variant="outline" disabled={m.isPending} onClick={() => onAnswer("reject")}>
+            <X className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Reject
           </Button>
-          {mode === "approve" && (
-            <Button variant="destructive" onClick={onReject} disabled={m.isPending}>
-              Reject
-            </Button>
-          )}
-          <Button
-            variant={reject ? "destructive" : "default"}
-            onClick={() => m.mutate()}
-            disabled={(reject && !note.trim()) || m.isPending}
-          >
-            {m.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />} {reject ? "Reject" : "Approve and close"}
+          <SendBackButton disabled={m.isPending} onClick={() => onAnswer("back")} />
+          <Button onClick={() => m.mutate(note.trim())} disabled={m.isPending}>
+            {m.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />} Approve and close
           </Button>
         </DialogFooter>
       </DialogContent>

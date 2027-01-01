@@ -21,6 +21,9 @@ import {
   type OrderClaims,
   type PaymentClaim,
 } from "@/api/paymentClaims";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { receiptNote, ReceiptTick } from "@/components/billing/ReceiptTick";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
@@ -52,8 +55,8 @@ const STATUS: Record<ClaimStatus, { label: string; cls: string }> = {
 };
 const day = (iso: string | null) => (iso ? format(new Date(iso), "dd MMM yyyy") : "–");
 const what = (c: PaymentClaim) => (c.kind === "BILL" && c.invoice ? `Bill ${c.invoice.invoice_no}` : KIND[c.kind]);
-const Status = ({ status }: { status: ClaimStatus }) => (
-  <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[status].cls)}>{STATUS[status].label}</span>
+const Status = ({ status, back }: { status: ClaimStatus; back?: boolean }) => (
+  <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", back ? SENT_BACK.cls : STATUS[status].cls)}>{back ? SENT_BACK.label : STATUS[status].label}</span>
 );
 const refresh = (qc: QueryClient) => {
   for (const key of ["order-claims", "payment-claims", "order", "orders", "order-payments", "payment-orders", "billing-bills", "billing-to-bill", "accountant-dashboard"])
@@ -97,7 +100,7 @@ export function OrderPaymentClaims({ orderId, orderNo }: { orderId: number; orde
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold tabular-nums">{inr(c.amount)}</span>
                   <span className="text-muted-foreground">{what(c)}</span>
-                  <Status status={c.status} />
+                  <Status status={c.status} back={c.sent_back} />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Paid {day(c.paid_on)}
@@ -108,7 +111,7 @@ export function OrderPaymentClaims({ orderId, orderNo }: { orderId: number; orde
                 <p className="as-typed break-words text-xs">{c.remarks}</p>
                 {c.decider && (
                   <p className={cn("text-xs", c.status === "REJECTED" ? "text-destructive" : "text-muted-foreground")}>
-                    {STATUS[c.status].label} by {c.decider.name}, {day(c.decided_at)}{c.decision_note ? `: ${c.decision_note}` : ""}
+                    {(c.sent_back ? SENT_BACK : STATUS[c.status]).label} by {c.decider.name}, {day(c.decided_at)}{c.decision_note ? `: ${c.decision_note}` : ""}
                   </p>
                 )}
               </div>
@@ -144,7 +147,25 @@ const PhotoLink = ({ claim }: { claim: PaymentClaim }) => (
   </Button>
 );
 
-function ClaimForm({ orderId, orderNo, data, claim, onClose }: { orderId: number; orderNo: string; data: OrderClaims; claim: PaymentClaim | null; onClose: () => void }) {
+/** One sent back is corrected in place, so it is the same claim on the same form. */
+export function ClaimAgain({ back, onClose }: { back: Again<"payment_claim">; onClose: () => void }) {
+  const { data, error, refetch } = useQuery({ queryKey: ["order-claims", back.ask.order_id], queryFn: () => fetchOrderClaims(back.ask.order_id) });
+  const claim = data?.claims.find((c) => c.id === back.ask.claim_id);
+  if (data && claim?.can_edit) return <ClaimForm orderId={back.ask.order_id} orderNo={back.title} data={data} claim={claim} back={back} onClose={onClose} />;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Correct the client payment</DialogTitle>
+          <DialogDescription>{back.title}</DialogDescription>
+        </DialogHeader>
+        {error ? <ErrorState error={error} onRetry={() => refetch()} /> : data ? <p className="text-sm">This payment can no longer be changed. Choose No Longer Needed.</p> : <LoadingState />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ClaimForm({ orderId, orderNo, data, claim, back, onClose }: { orderId: number; orderNo: string; data: OrderClaims; claim: PaymentClaim | null; back?: Again<"payment_claim">; onClose: () => void }) {
   const qc = useQueryClient();
   const today = format(new Date(), "yyyy-MM-dd");
   const [kind, setKind] = useState<ClaimKind>(claim?.kind ?? (data.bills.length ? "PARTIAL" : "ADVANCE"));
@@ -188,7 +209,8 @@ function ClaimForm({ orderId, orderNo, data, claim, onClose }: { orderId: number
           <DialogTitle>{claim ? "Correct the client payment" : "Add a client payment"}</DialogTitle>
           <DialogDescription>{orderNo}: {inr(data.short)} is left to receive. Accounts checks the photo before it is counted.</DialogDescription>
         </DialogHeader>
-        {claim?.status === "REJECTED" && claim.decision_note && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">Rejected: {claim.decision_note}</p>}
+        {back && <SentBackNote back={back} />}
+        {!back && claim?.status === "REJECTED" && claim.decision_note && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{claim.sent_back ? "Sent back" : "Rejected"}: <span className="as-typed">{claim.decision_note}</span></p>}
         <form onSubmit={submit} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1 text-xs font-medium">
@@ -263,22 +285,22 @@ function ClaimForm({ orderId, orderNo, data, claim, onClose }: { orderId: number
   );
 }
 
-/** The photo and remarks beside what the order still owes, then approve or reject with a reason. */
+/** The photo and remarks beside what the order still owes, then the decision. */
 function CheckClaim({ claim: c, orderNo, client, received, short, receiptTo, onClose }: { claim: PaymentClaim; orderNo: string; client?: string; received: number; short: number; receiptTo: string | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const [reason, setReason] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<Answer | null>(null);
   const [noPreview, setNoPreview] = useState(false);
   const [receipt, setReceipt] = useState(true);
   const asked = receipt && !!receiptTo;
   const decide = useMutation({
-    mutationFn: async (how: "approve" | "reject") => {
-      if (how === "approve") return (await approveClaim(c, asked)).receipt_sent;
-      await rejectClaim(c, reason!.trim());
+    mutationFn: async (no?: string) => {
+      if (!no) return (await approveClaim(c, asked)).receipt_sent;
+      await rejectClaim(c, no, answering === "back");
       return null;
     },
-    onSuccess: (sent, how) => {
-      if (how === "approve") toast.success(`${inr(c.amount)} recorded on ${orderNo}`, { description: receiptNote(asked, sent) });
-      else toast.success("Rejected. The CSM has been told.");
+    onSuccess: (sent, no) => {
+      if (!no) toast.success(`${inr(c.amount)} recorded on ${orderNo}`, { description: receiptNote(asked, sent) });
+      else toast.success(answered(answering!, c.submitter?.name));
       onClose();
     },
     onError: (err) => toast.error("Not saved", { description: friendlyError(err) }),
@@ -299,7 +321,7 @@ function CheckClaim({ claim: c, orderNo, client, received, short, receiptTo, onC
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{inr(c.amount)} on {orderNo}</DialogTitle>
-          <DialogDescription>{client ? <ClientName name={client} /> : "Check the photo and the remarks, then approve or reject."}</DialogDescription>
+          <DialogDescription>{client ? <ClientName name={client} /> : "Check the photo and the remarks, then decide."}</DialogDescription>
         </DialogHeader>
         <a href={claimPhotoUrl(c)} target="_blank" rel="noreferrer" className="block rounded-lg border bg-muted/30 p-2 text-center text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {!noPreview && <img src={claimPhotoUrl(c)} alt="Photo of the payment" className="mx-auto max-h-72 object-contain" onError={() => setNoPreview(true)} />}
@@ -317,28 +339,22 @@ function CheckClaim({ claim: c, orderNo, client, received, short, receiptTo, onC
         {c.can_decide && c.amount > short + 0.005 && <p role="alert" className="text-xs text-destructive">This is more than is left to receive, so it cannot be approved.</p>}
         {!c.can_decide ? (
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <Status status={c.status} />
+            <Status status={c.status} back={c.sent_back} />
             {c.decider && <span className="text-muted-foreground">{c.decider.name}, {day(c.decided_at)}{c.decision_note ? `: ${c.decision_note}` : ""}</span>}
           </div>
-        ) : reason === null ? (
+        ) : (
           <>
           <ReceiptTick to={receiptTo} checked={receipt} onChange={setReceipt} />
           <DialogFooter data-actions="" className="gap-2 sm:space-x-0">
-            <Button variant="outline" disabled={busy} onClick={() => setReason("")}><X aria-hidden /> Reject</Button>
-            <Button disabled={busy || c.amount > short + 0.005} onClick={() => decide.mutate("approve")}>
+            <Button variant="outline" disabled={busy} onClick={() => setAnswering("reject")}><X aria-hidden /> Reject</Button>
+            <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />
+            <Button disabled={busy || c.amount > short + 0.005} onClick={() => decide.mutate(undefined)}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Approve and record
             </Button>
           </DialogFooter>
           </>
-        ) : (
-          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 3 && !busy) decide.mutate("reject"); }}>
-            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why is it rejected?" aria-label="Why is it rejected?" autoFocus />
-            <DialogFooter className="gap-2 sm:space-x-0">
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setReason(null)}>Back</Button>
-              <Button type="submit" variant="destructive" disabled={busy || reason.trim().length < 3}>Reject payment</Button>
-            </DialogFooter>
-          </form>
         )}
+        {answering && <AnswerDialog how={answering} what="this payment" who={c.submitter?.name} busy={busy} onSend={(note) => decide.mutate(note)} onClose={() => setAnswering(null)} />}
       </DialogContent>
     </Dialog>
   );
@@ -365,7 +381,7 @@ export function PaymentClaimsTable() {
       Amount: { number: (r) => r.amount, unit: "₹" },
       "Left to receive": { number: (r) => r.order.short, unit: "₹" },
       Entered: { date: (r) => r.created_at },
-      Status: (r) => STATUS[r.status].label,
+      Status: (r) => (r.sent_back ? SENT_BACK : STATUS[r.status]).label,
     },
     { more: (r) => `${r.reference ?? ""} ${r.remarks} ${r.invoice?.invoice_no ?? ""} ${r.amount}`, placeholder: "Search order, client, CSM or reference" },
   );
@@ -426,7 +442,7 @@ export function PaymentClaimsTable() {
                     <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.paid_on)}</td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.created_at)}</td>
                     <td className="px-4 py-2.5 text-right">
-                      {view === "done" ? <Status status={r.status} /> : <Button size="sm" onClick={() => setOpenId(r.id)}><IndianRupee aria-hidden /> Check</Button>}
+                      {view === "done" ? <Status status={r.status} back={r.sent_back} /> : <Button size="sm" onClick={() => setOpenId(r.id)}><IndianRupee aria-hidden /> Check</Button>}
                     </td>
                   </tr>
                 ))}

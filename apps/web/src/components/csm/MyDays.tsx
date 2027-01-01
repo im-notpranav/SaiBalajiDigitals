@@ -13,6 +13,8 @@ import { Panel } from "@/components/reports/parts";
 import { Figures } from "@/components/reports/register-parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { friendlyError } from "@/lib/friendly-error";
@@ -127,7 +129,7 @@ export function MyDays() {
                       <span className="as-typed block text-xs text-muted-foreground">{r.reason}</span>
                       {r.decision_note && <span className="as-typed block text-xs">{r.decider?.name}: {r.decision_note}</span>}
                     </span>
-                    <DayPill s={r.status} />
+                    <DayPill of={r} />
                     {canDrop(r) && <Button size="sm" variant="outline" disabled={withdraw.isPending} onClick={() => askConfirm("Withdraw this request?") && withdraw.mutate(r.id)}>Withdraw</Button>}
                   </li>
                 ))}
@@ -141,17 +143,17 @@ export function MyDays() {
   );
 }
 
-function AskDay({ kind, onClose }: { kind: "VISIT" | "NO_UNIFORM"; onClose: () => void }) {
+export function AskDay({ kind, back, onClose }: { kind: "VISIT" | "NO_UNIFORM"; /** One sent back: the form opens as it was filled in. */ back?: Again<"csm_day">; onClose: () => void }) {
   const qc = useQueryClient();
   const today = format(new Date(), "yyyy-MM-dd");
-  const [day, setDay] = useState(today);
-  const [client, setClient] = useState("");
-  const [area, setArea] = useState("");
-  const [reason, setReason] = useState("");
+  const [day, setDay] = useState(back && back.ask.day > today ? back.ask.day : today);
+  const [client, setClient] = useState(back?.ask.client_name ?? "");
+  const [area, setArea] = useState(back?.ask.area ?? "");
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const visit = kind === "VISIT";
   const ok = !!day && reason.trim().length >= 3 && (!visit || (client.trim().length >= 2 && area.trim().length >= 2));
   const send = useMutation({
-    mutationFn: () => askDay(visit ? { kind: "VISIT", day, reason: reason.trim(), client_name: client.trim(), area: area.trim() } : { kind: "NO_UNIFORM", day, reason: reason.trim() }),
+    mutationFn: () => askDay({ ...(visit ? { kind: "VISIT", day, reason: reason.trim(), client_name: client.trim(), area: area.trim() } : { kind: "NO_UNIFORM", day, reason: reason.trim() }), return_id: back?.id }),
     onSuccess: () => {
       toast.success("Sent to the Admin", { description: "You are told when it is decided." });
       for (const key of ["csm-days", "approvals"]) void qc.invalidateQueries({ queryKey: [key] });
@@ -166,6 +168,7 @@ function AskDay({ kind, onClose }: { kind: "VISIT" | "NO_UNIFORM"; onClose: () =
           <DialogTitle>{visit ? "Ask for a site or client visit" : "Ask for a no-uniform day"}</DialogTitle>
           <DialogDescription>{visit ? "Once the Admin approves it, log in and log out there with a photo. The day then counts as present." : "The Admin approves it."}</DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} asked />}
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok && !send.isPending) send.mutate(); }}>
           <label className="grid gap-1 text-xs font-medium">Date<Input type="date" min={today} value={day} onChange={(e) => setDay(e.target.value)} required /></label>
           {visit && (

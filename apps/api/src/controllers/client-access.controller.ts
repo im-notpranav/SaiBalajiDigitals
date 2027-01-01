@@ -6,6 +6,7 @@ import { prisma } from "../utils/prisma";
 import { holdsRole, withAnyRole } from "../utils/roles";
 import { notifyUser } from "../services/notifications.service";
 import { approverLink } from "../services/approval-alerts";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { approversOf } from "../utils/approval-kinds";
 
 /**
@@ -69,13 +70,13 @@ export const listClientAccess = async (req: Request, res: Response) => {
         prisma.clientAccessRequest.findMany({ where: { status: "PENDING" }, select: SELECT, orderBy: { id: "asc" } }),
         prisma.clientAccessRequest.findMany({ where: { status: { not: "PENDING" } }, select: SELECT, orderBy: { id: "desc" }, take: 50 }),
       ]);
-      return res.json({ asked_of_me: pending, my_asks: [], recent });
+      return res.json({ asked_of_me: pending, my_asks: [], recent: await markReturned("client_access", recent) });
     }
     const [askedOfMe, myAsks] = await Promise.all([
       prisma.clientAccessRequest.findMany({ where: { owner_id: csmFilter(user.id) }, select: SELECT, orderBy: ORDER, take: 50 }),
       prisma.clientAccessRequest.findMany({ where: { requester_id: user.id }, select: SELECT, orderBy: ORDER, take: 50 }),
     ]);
-    return res.json({ asked_of_me: askedOfMe, my_asks: myAsks, recent: [] });
+    return res.json({ asked_of_me: await markReturned("client_access", askedOfMe), my_asks: await markReturned("client_access", myAsks), recent: [] });
   } catch (err) {
     console.error("listClientAccess", err);
     return res.status(500).json({ message: "Internal server error" });
@@ -113,9 +114,13 @@ export const askClientAccess = async (req: Request, res: Response) => {
           : `You already have one order allowed on ${client.name}. Open it from New Order.`,
       });
     }
-    const row = await prisma.clientAccessRequest.create({
-      data: { client_id: client.id, requester_id: user.id, owner_id: owner.csm_user_id, reason: parsed.data.reason || null },
-      select: SELECT,
+    const row = await prisma.$transaction(async (tx) => {
+      const made = await tx.clientAccessRequest.create({
+        data: { client_id: client.id, requester_id: user.id, owner_id: owner.csm_user_id, reason: parsed.data.reason || null },
+        select: SELECT,
+      });
+      await resolveReturn(tx, req, "client_access", made.id);
+      return made;
     });
     const why = parsed.data.reason ? ` Reason: ${parsed.data.reason}` : "";
     await notifyUser(owner.csm_user_id, `${user.name} asks for one order on ${client.name}`, `Approve or reject it in Client Access.${why}`, "warning", null, `${LINK}/${row.id}`).catch(() => {});
@@ -135,6 +140,7 @@ export const askClientAccess = async (req: Request, res: Response) => {
     }
     return res.status(201).json(row);
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("askClientAccess", err);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -142,7 +148,7 @@ export const askClientAccess = async (req: Request, res: Response) => {
 
 const decideSchema = z.object({ note: z.string().trim().max(500).optional() });
 
-/** POST /api/client-access/:id/approve | /reject { note? } — the client's CSM or an admin. */
+/** POST /api/client-access/:id/approve | /reject { note?, send_back? } — the client's CSM or an admin. */
 export const decideClientAccess = (approve: boolean) => async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
@@ -159,12 +165,17 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
       return res.status(403).json({ message: "Only the client's CSM or an admin can answer this ask." });
     }
     if (!approve && !parsed.data.note) return res.status(400).json({ message: "Say why, so they know what to do instead." });
-    const { count } = await prisma.clientAccessRequest.updateMany({
-      where: { id, status: "PENDING" },
-      data: { status: approve ? "APPROVED" : "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: parsed.data.note || null },
+    const { count, back } = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.clientAccessRequest.updateMany({
+        where: { id, status: "PENDING" },
+        data: { status: approve ? "APPROVED" : "REJECTED", decided_by: user.id, decided_at: new Date(), decision_note: parsed.data.note || null },
+      });
+      const back = count && !approve && sendsBack(req) ? await recordReturn(tx, { source: "client_access", ref_id: id, note: parsed.data.note!, returned_by: user.id, user_id: row.requester_id }) : null;
+      return { count, back };
     });
     if (count === 0) return res.status(409).json({ message: "This ask was already answered or withdrawn." });
-    await notifyUser(
+    if (back) await tellSentBack(back, user, `one order on ${row.client.name}`);
+    else await notifyUser(
       row.requester_id,
       approve ? `You may open one order for ${row.client.name}` : `Your ask for ${row.client.name} was turned down`,
       approve
@@ -177,6 +188,7 @@ export const decideClientAccess = (approve: boolean) => async (req: Request, res
     const updated = await prisma.clientAccessRequest.findUniqueOrThrow({ where: { id }, select: SELECT });
     return res.json(updated);
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("decideClientAccess", err);
     return res.status(500).json({ message: "Internal server error" });
   }

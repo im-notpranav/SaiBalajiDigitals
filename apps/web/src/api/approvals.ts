@@ -74,8 +74,9 @@ export type DecisionBody = MasterEntryInput & {
   rates?: { id: number; rate: number }[];
   cover_id?: number;
 };
-export const decideApproval = (source: ApprovalSource, id: number, action: "approve" | "reject", data: DecisionBody = {}) =>
-  apiFetch<Decision>(`/approvals/${source}/${id}/${action}`, { method: "POST", data });
+/** A send back is a refusal with `send_back`: the note says what to correct. */
+export const decideApproval = (source: ApprovalSource, id: number, action: "approve" | "reject" | "back", data: DecisionBody = {}) =>
+  apiFetch<Decision>(`/approvals/${source}/${id}/${action === "approve" ? "approve" : "reject"}`, { method: "POST", data: action === "back" ? { ...data, send_back: true } : data });
 
 /** A payment's bill, opened in a new tab. The tab opens first, so a pop-up blocker lets it through. */
 export async function openApprovalFile(url: string) {

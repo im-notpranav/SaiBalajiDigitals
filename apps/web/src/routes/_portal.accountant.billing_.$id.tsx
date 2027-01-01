@@ -268,7 +268,7 @@ function OrderDetailAccountant() {
             )}
 
             {/* Stores that cannot be billed yet */}
-            {notReady.length > 0 && (
+            {notReady.length > 0 && !order.cancelled_at && (
               <div className="mb-4 rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
                 Waiting on {notReady.length} store{notReady.length === 1 ? "" : "s"}:{" "}
                 {notReady.map((s) => s.store_name).join(", ")}. Each must be marked

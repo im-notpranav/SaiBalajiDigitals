@@ -107,6 +107,8 @@ const FEATURES: Feature[] = [
     ["Leave to approve", "?tab=leave", "holiday absent field staff"],
     ["My Requests", "?view=requests", "sent asked status"],
   ]).map((f) => ({ ...f, roles: ["ADMIN" as const] })),
+  // The Operations Head has the list to read, not to decide.
+  ...on("/admin/approvals", [["Change requests", "/admin/change-requests", "edit amount remark", { roles: ["OPERATIONS_HEAD"] }]]),
   ...on("/admin/approvals", [["Approval history", "?view=history", "who approved rejected decided old"]]),
   ...on("/my-approvals", [["My Requests", "?view=requests", "sent asked status approved rejected"]]),
   ...on("/profile", [["Customise Menu", "?menu=1", "favourite star order arrange move reset"]]),

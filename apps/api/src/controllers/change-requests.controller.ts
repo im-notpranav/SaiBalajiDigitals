@@ -6,13 +6,16 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { notifyUser, sentence } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
+import { recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { kindOfChange } from "../utils/approval-kinds";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
 import { recomputeOrderStatus } from "../utils/order-derive";
+import { CancelError, cancelOrder, cancelProblem } from "../utils/order-cancel";
 import { loadForReopen, reopenOrder, reopenProblem } from "../utils/order-reopen";
 import { serializeDecimals } from "../utils/serialize";
 import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
+import { lockFinance } from "../utils/finance-guard";
 import { hidesMoney } from "../utils/money-visibility";
 import { invokeHandler } from "../utils/invoke-handler";
 import { approveRateChange, rejectRateChange as rejectRateCardChange } from "../utils/rate-card";
@@ -77,6 +80,7 @@ const createSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("LINE_EDIT"), reason: z.string().trim().min(3, "Give a reason.").max(1000), payload: lineEditPayloadSchema }),
   z.object({ kind: z.literal("COMBINE_ORDERS"), reason: z.string().trim().min(3, "Give a reason.").max(1000), other_order_id: z.number().int().positive() }),
   z.object({ kind: z.literal("REOPEN"), reason: z.string().trim().min(3, "Say why it must be reopened.").max(1000) }),
+  z.object({ kind: z.literal("CANCEL_ORDER"), reason: z.string().trim().min(3, "Say why it must be cancelled.").max(500) }),
   z.object({ kind: z.literal("OTHER"), reason: z.string().trim().min(3, "Say what you need.").max(1000) }),
 ]);
 
@@ -93,6 +97,7 @@ export class HttpError extends Error {
   }
 }
 export const fail = (res: Response, err: unknown, where: string) => {
+  if (returnFailed(res, err)) return;
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...(err.extra ?? {}) });
   console.error(`${where} error:`, err);
   return res.status(500).json({ message: "Something went wrong. Please try again." });
@@ -103,13 +108,14 @@ export const KIND_LABEL: Record<string, string> = {
   COMBINE_ORDERS: "Combine orders",
   RATE_CHANGE: "Rate change",
   REOPEN: "Reopen order",
+  CANCEL_ORDER: "Cancel order",
   OTHER: "Other request",
 };
 
 /* ------------------------------------------------------------------ helpers */
 
-const orderForRequest = (id: number) =>
-  prisma.order.findUnique({
+const orderForRequest = (id: number, db: Pick<typeof prisma, "order"> = prisma) =>
+  db.order.findUnique({
     where: { id },
     include: {
       stores: { orderBy: { s_no: "asc" } },
@@ -245,7 +251,7 @@ export const createChangeRequest = async (req: Request, res: Response) => {
     const user = req.user!;
     const order = await orderForRequest(orderId);
     if (!order) throw new HttpError(404, "Order not found");
-    if (input.kind !== "REOPEN" && order.status === "Completed") throw new HttpError(409, "This order is closed. Ask for it to be reopened first.");
+    if (input.kind !== "REOPEN" && input.kind !== "CANCEL_ORDER" && order.status === "Completed") throw new HttpError(409, "This order is closed. Ask for it to be reopened first.");
     if (user.role === "CSM" && !isTheirs(order.created_by, user.id)) throw new HttpError(403, "Only the order's CSM can request changes on it.");
 
     let summary: string;
@@ -271,21 +277,38 @@ export const createChangeRequest = async (req: Request, res: Response) => {
         throw new HttpError(409, "The admin has already been asked to reopen this order.");
       }
       summary = `Reopen ${order.order_no}. It was closed with: ${order.remarks_other_text || order.remarks || "no remark"}`;
+    } else if (input.kind === "CANCEL_ORDER") {
+      // The Admin cancels an order from its own page, so asking is the CSM's (owner, 2027-01-01).
+      if (user.role !== "CSM") throw new HttpError(403, "Only the order's CSM asks for this. The Admin cancels the order on its page.");
+      const problem = await cancelProblem(prisma, order.id);
+      if (problem) throw new HttpError(409, problem);
+      summary = `Cancel ${order.order_no}: its ${order.items.length} line${order.items.length === 1 ? "" : "s"} will not be made, installed or billed.`;
     } else {
       summary = input.reason;
     }
 
-    const created = await prisma.changeRequest.create({
-      data: {
-        order_id: order.id,
-        kind: input.kind,
-        reason: input.reason,
-        summary,
-        payload: payload ?? undefined,
-        other_order_id: otherOrderId,
-        requested_by: user.id,
-      },
-      include: requestInclude,
+    const created = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
+      if (input.kind === "CANCEL_ORDER") {
+        // The lock makes two at the same moment take turns.
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+        if (await tx.changeRequest.count({ where: { order_id: order.id, kind: "CANCEL_ORDER", status: "PENDING" } }))
+          throw new HttpError(409, "The admin has already been asked to cancel this order.");
+      }
+      const made = await tx.changeRequest.create({
+        data: {
+          order_id: order.id,
+          kind: input.kind,
+          reason: input.reason,
+          summary,
+          payload: payload ?? undefined,
+          other_order_id: otherOrderId,
+          requested_by: user.id,
+        },
+        include: requestInclude,
+      });
+      await resolveReturn(tx, req, "change", made.id);
+      return made;
     });
     await notifyApprovers({
       kinds: [kindOfChange(input.kind)],
@@ -324,7 +347,8 @@ export const listOrderChangeRequests = async (req: Request, res: Response) => {
       if(!o || (o.created_by!==req.user!.id && !await delegated(prisma,o.client_id,req.user!.id,"backup_finance"))) return res.json({requests:[]});
     }
     const requests = await prisma.changeRequest.findMany({ where: { order_id: orderId }, include: requestInclude, orderBy: { created_at: "desc" } });
-    return res.json({ requests: serializeDecimals(requests) });
+    const marked = await markSentBack(requests.map((r) => ({ ...r, source: "change", status: r.status as string })));
+    return res.json({ requests: serializeDecimals(marked.map(({ source: _, ...r }) => r)) });
   } catch (err) {
     return fail(res, err, "listOrderChangeRequests");
   }
@@ -357,7 +381,9 @@ export const cancelChangeRequest = async (req: Request, res: Response) => {
     if (!cr) throw new HttpError(404, "Request not found");
     if (cr.requested_by !== req.user!.id && req.user!.role !== "ADMIN") throw new HttpError(403, "Only whoever asked can withdraw it.");
     if (cr.status !== "PENDING") throw new HttpError(409, "This request is already decided.");
-    const updated = await prisma.changeRequest.update({ where: { id }, data: { status: "CANCELLED", decided_at: new Date() }, include: requestInclude });
+    const { count } = await prisma.changeRequest.updateMany({ where: { id, status: "PENDING", decided_at: null }, data: { status: "CANCELLED", decided_at: new Date() } });
+    if (!count) throw new HttpError(409, "This request is already being decided.");
+    const updated = await prisma.changeRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     if (cr.kind === "RATE_CHANGE") await rejectRateChange(cr.payload as any);
     await settleOrder(cr.order_id, req.user!.id);
     return res.json({ request: serializeDecimals(updated) });
@@ -471,7 +497,8 @@ export const lineRemarkRow = (i: any, figures = true) => (isRedoRow(i) ? redoRow
 /**
  * GET /api/change-requests?status=pending|decided — one queue for everything a CSM asked:
  * change requests, whole-order Extra / Less Amounts, and line remarks (Reprint, Sample,
- * Under Warranty, Free of Cost, Other) waiting for confirmation.
+ * Under Warranty, Free of Cost, Other) waiting for confirmation. Waiting ones come oldest first, the
+ * decided ones newest first.
  */
 export const changeRequestQueue = async (req: Request, res: Response) => {
   try {
@@ -480,13 +507,13 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
       prisma.changeRequest.findMany({
         where: decided ? { status: { in: ["APPROVED", "REJECTED", "CANCELLED"] } } : { status: "PENDING" },
         include: requestInclude,
-        orderBy: { created_at: "desc" },
+        orderBy: { created_at: decided ? "desc" : "asc" },
         take: decided ? 100 : 500,
       }),
       prisma.orderAdjustment.findMany({
         where: decided ? { status: { in: ["Approved", "Rejected"] }, requested_by: { not: null } } : { status: "Requested" },
         include: adjustmentInclude,
-        orderBy: { created_at: "desc" },
+        orderBy: { created_at: decided ? "desc" : "asc" },
         take: decided ? 100 : 500,
       }),
       decided
@@ -494,20 +521,29 @@ export const changeRequestQueue = async (req: Request, res: Response) => {
         : prisma.orderItem.findMany({
             where: WAITING_REMARK,
             include: lineRemarkInclude,
-            orderBy: { id: "desc" },
+            orderBy: { id: "asc" },
             take: 500,
           }).then(withAskers),
     ]);
 
     const rows = [...changes.map(changeRow), ...adjustments.map(adjustmentRow), ...(lines as any[]).map((i) => lineRemarkRow(i))].sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      (a, b) => (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * (decided ? -1 : 1),
     );
 
-    return res.json({ requests: serializeDecimals(rows) });
+    return res.json({ requests: serializeDecimals(await markSentBack(rows)) });
   } catch (err) {
     return fail(res, err, "changeRequestQueue");
   }
 };
+
+/** A request sent back stands as rejected in its own table; here it says what happened. */
+async function markSentBack<T extends { source: string; id: number; status: string }>(rows: T[]): Promise<T[]> {
+  const closed = rows.filter((r) => r.status === "REJECTED");
+  if (!closed.length) return rows;
+  const backs = await prisma.approvalReturn.findMany({ where: { OR: ["change", "adjustment"].map((source) => ({ source, ref_id: { in: closed.filter((r) => r.source === source).map((r) => r.id) } })) }, select: { source: true, ref_id: true } });
+  const known = new Set(backs.map((b) => `${b.source}-${b.ref_id}`));
+  return rows.map((r) => (r.status === "REJECTED" && known.has(`${r.source}-${r.id}`) ? { ...r, status: "RETURNED" } : r));
+}
 
 /** GET /api/change-requests/view/:source/:id — one row of the queue, for the compare page. */
 export const changeRequestView = async (req: Request, res: Response) => {
@@ -515,7 +551,7 @@ export const changeRequestView = async (req: Request, res: Response) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid id");
     const source = String(req.params.source);
-    let row: { source: string } | null = null;
+    let row: { source: string; id: number; status: string } | null = null;
     if (source === "change") {
       const c = await prisma.changeRequest.findUnique({ where: { id }, include: requestInclude });
       row = c ? changeRow(c) : null;
@@ -527,23 +563,9 @@ export const changeRequestView = async (req: Request, res: Response) => {
       row = i && (i.remarks || i.redo_state) ? lineRemarkRow((await withAskers([i]))[0]) : null;
     } else throw new HttpError(400, "Unknown request type");
     if (!row) throw new HttpError(404, "This request is no longer there. It may have been decided or withdrawn.");
-    return res.json({ request: serializeDecimals(row) });
+    return res.json({ request: serializeDecimals((await markSentBack([row]))[0]) });
   } catch (err) {
     return fail(res, err, "changeRequestView");
-  }
-};
-
-/** GET /api/change-requests/count — pending total, for the admin menu badge. */
-export const changeRequestCount = async (_req: Request, res: Response) => {
-  try {
-    const [c, a, l] = await Promise.all([
-      prisma.changeRequest.count({ where: { status: "PENDING" } }),
-      prisma.orderAdjustment.count({ where: { status: "Requested" } }),
-      prisma.orderItem.count({ where: WAITING_REMARK }),
-    ]);
-    return res.json({ pending: c + a + l });
-  } catch (err) {
-    return fail(res, err, "changeRequestCount");
   }
 };
 
@@ -577,7 +599,7 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
         const other = cr.other_order_id ? await orderForRequest(cr.other_order_id) : null;
         if (!other) throw new HttpError(409, "The other order no longer exists.");
         checkCombinable(order, other);
-        await combineOrders(order, other, admin, cr.reason);
+        await combineOrders(order.id, other.id, admin, cr.reason);
       } else if (cr.kind === "RATE_CHANGE") {
         await applyRateChange(cr.payload as any, admin);
       } else if (cr.kind === "REOPEN") {
@@ -586,6 +608,13 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
           return reopenOrder(tx, order.id, admin.id, `CSM request: ${cr.reason}`);
         });
         if ("problem" in result) throw new HttpError(409, result.problem);
+      } else if (cr.kind === "CANCEL_ORDER") {
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
+          await cancelOrder(tx, order.id, admin.id, cr.reason);
+        }, { timeout: 30_000 }).catch((err) => {
+          throw err instanceof CancelError ? new HttpError(409, err.message) : err;
+        });
       }
       // OTHER carries no automatic edit: approving records the decision.
     } catch (applyErr) {
@@ -608,7 +637,7 @@ export const approveChangeRequest = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/change-requests/:id/reject — nothing changes; the CSM is told why. */
+/** POST /api/change-requests/:id/reject {note, send_back?} — nothing changes; the CSM is told why, or what to correct. */
 export const rejectChangeRequest = async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
@@ -617,14 +646,21 @@ export const rejectChangeRequest = async (req: Request, res: Response) => {
     const cr = await prisma.changeRequest.findUnique({ where: { id }, include: { order: { select: { order_no: true } } } });
     if (!cr) throw new HttpError(404, "Request not found");
     if (cr.status !== "PENDING") throw new HttpError(409, "This request is already decided.");
-    const updated = await prisma.changeRequest.update({
-      where: { id },
-      data: { status: "REJECTED", decided_by: req.user!.id, decided_at: new Date(), decision_note: parsed.data.note },
-      include: requestInclude,
+    const { updated, back } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_user_id', ${req.user!.id.toString()}, true)`;
+      const { count } = await tx.changeRequest.updateMany({
+        // Claimed by an approval (`decided_at`), its change may be half made: that answer stands.
+        where: { id, status: "PENDING", decided_at: null },
+        data: { status: "REJECTED", decided_by: req.user!.id, decided_at: new Date(), decision_note: parsed.data.note },
+      });
+      if (!count) throw new HttpError(409, "This request is already decided.");
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "change", ref_id: id, note: parsed.data.note, returned_by: req.user!.id, user_id: cr.requested_by }) : null;
+      return { updated: await tx.changeRequest.findUniqueOrThrow({ where: { id }, include: requestInclude }), back };
     });
     if (cr.kind === "RATE_CHANGE") await rejectRateChange(cr.payload as any);
-    await settleOrder(cr.order_id, req.user!.id);
-    if (cr.requested_by) {
+    if (back) await tellSentBack(back, req.user!, `${KIND_LABEL[cr.kind]} on ${cr.order.order_no}`, cr.order_id);
+    else await settleOrder(cr.order_id, req.user!.id);
+    if (!back && cr.requested_by) {
       await notifyUser(cr.requested_by, `${KIND_LABEL[cr.kind]} rejected: ${cr.order.order_no}`, `Your request on ${cr.order.order_no} was rejected. Reason: ${sentence(parsed.data.note)}`, "warning", cr.order_id).catch(() => {});
     }
     return res.json({ request: serializeDecimals(updated) });
@@ -726,8 +762,15 @@ async function applyLineEdit(order: OrderForRequest, p: LineEditPayload, admin: 
  * Folds `other` into `target`: its stores (with their lines and adjustments), field jobs,
  * payment requests, follow-ups and notes move; `other` closes as merged, its number kept.
  */
-async function combineOrders(target: OrderForRequest, other: OrderForRequest, admin: Actor, reason: string) {
+async function combineOrders(targetId: number, otherId: number, admin: Actor, reason: string) {
   await prisma.$transaction(async (tx) => {
+    // Bills, payments and cancelling take the same locks. Read again under them: either order may have
+    // been closed, cancelled or billed since it was first looked at.
+    for (const id of [targetId, otherId].sort((a, b) => a - b)) await lockFinance(tx, id);
+    const target = await orderForRequest(targetId, tx);
+    const other = await orderForRequest(otherId, tx);
+    if (!target || !other) throw new HttpError(409, "The other order no longer exists.");
+    checkCombinable(target, other);
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${admin.id.toString()}, true)`;
     await mergeTransport(tx, target.id, other.id);
     let next = target.stores.reduce((m, s) => Math.max(m, s.s_no), 0);

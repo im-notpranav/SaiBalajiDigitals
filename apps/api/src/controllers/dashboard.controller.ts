@@ -3,7 +3,7 @@ import { countedLines, PRINTABLE, WAITING_REMARK } from "../utils/redo";
 import { computeTotals } from "../utils/order-totals";
 import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
-import { CLOSED_STATUSES, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
+import { CLOSED_STATUSES, NOT_CANCELLED, REVENUE_STATUSES, OPEN_STATUSES } from "../utils/order-status";
 import { averageCycleDays, awaitsDirectInstall, businessDaysBetween, closureFigures, lastProducedAt } from "../utils/order-stage";
 import { givenLines } from "../utils/given-lines";
 import { rollupOrder, storeLabelOf } from "../utils/order-derive";
@@ -36,7 +36,7 @@ const billedTotal = (order: { invoices?: { bill_amount: any; credit_amount: any 
 export const getDashboard = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const baseWhere: any = {};
+    const baseWhere: any = { ...NOT_CANCELLED };
     if (user.role === "PRODUCTION") {
       baseWhere.items = { some: { assignments: { some: { user_id: user.id } } } };
     }
@@ -130,7 +130,7 @@ export const getDashboard = async (req: Request, res: Response) => {
 export const getAdminDashboard = async (req: Request, res: Response) => {
   try {
     // Every figure counts the financial year picked in the top bar (change list 2026-12-12 B).
-    const scoped = (where: Parameters<typeof withFy>[0]) => withFy(where, req.fy);
+    const scoped = (where: Parameters<typeof withFy>[0]) => withFy({ ...where, ...NOT_CANCELLED }, req.fy);
     // 1. Pending Amount (₹)
     // The billable value of Pending orders: confirmed losses out, Extra / Less / Revised and
     // approved order adjustments in — the same sum the invoices are checked against.
@@ -224,7 +224,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
       dateFilter.lte = toDate;
     }
 
-    const baseWhere: any = {};
+    const baseWhere: any = { ...NOT_CANCELLED };
     if (user.role === "CSM") baseWhere.created_by = csmFilter(user.id);
     if (Object.keys(dateFilter).length) baseWhere.date = dateFilter;
     if (req.fy) baseWhere.AND = [fyOrderWhere(req.fy)];
@@ -238,6 +238,10 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
         orderBy: { s_no: "asc" as const },
       },
       invoices: true,
+      // For what the client still has to pay, and who a cash order is for (owner, 2027-01-01).
+      adjustments: { where: { status: "Approved" as const } },
+      payments: { select: { amount: true } },
+      cashCustomer: { select: { name: true, phone: true } },
     };
 
     const openOrders = await prisma.order.findMany({
@@ -260,6 +264,9 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
     };
 
     const now = new Date();
+
+    // Counted in the total, as the list behind it shows them, but with no value (owner, 2027-01-01).
+    const cancelled = await prisma.order.count({ where: { ...baseWhere, cancelled_at: { not: null } } });
 
     for (const order of openOrders) {
       const items = countedLines(order.items ?? []);
@@ -299,6 +306,7 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
       }
 
       const daysInStage = businessDaysBetween(stageSince, now);
+      const owed = stageKey === "payment" ? billingFigures(order) : null;
 
       stageMap[stageKey].push({
         id: order.id,
@@ -313,6 +321,12 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
         total_qty: totalQty,
         days_in_stage: daysInStage,
         stage_since: stageSince.toISOString(),
+        ...(owed && {
+          // Only what is on its bills: work not billed yet is not late.
+          due: Math.max(0, Math.round((owed.billed + owed.tax - owed.credited - owed.received) * 100) / 100),
+          bills: order.invoices.map((i) => i.invoice_no),
+          person: order.cashCustomer,
+        }),
       });
     }
 
@@ -369,7 +383,8 @@ export const getCsmDashboard = async (req: Request, res: Response) => {
 
     return res.status(200).json({
       summary: {
-        total_orders: allOrders.length,
+        total_orders: allOrders.length + cancelled,
+        cancelled_orders: cancelled,
         total_amount: allItems.reduce((s, i: any) => s + Number(i.amount), 0),
         total_qty: allItems.reduce((s, i: any) => s + Number(i.qty), 0),
       },
@@ -739,7 +754,7 @@ async function adminWaitingData() {
     }),
     prisma.chatRoom.count({ where: { kind: "GROUP", status: "PENDING" } }),
     // One per order (2026-12-28), not one per line.
-    prisma.orderItem.groupBy({ by: ["order_id"], where: { low_rate_state: "PENDING" } }),
+    prisma.orderItem.groupBy({ by: ["order_id"], where: { low_rate_state: "PENDING", order: NOT_CANCELLED } }),
     prisma.creditNote.count({ where: { status: "REQUESTED" } }),
     prisma.csmDayRequest.count({ where: { status: "PENDING" } }),
     prisma.csmLeave.count({ where: CSM_LEAVE_WAITING }),
@@ -748,7 +763,7 @@ async function adminWaitingData() {
   const round = (n: number) => Math.round(n * 100) / 100;
   return {
     waiting: [
-      { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/change-requests" },
+      { key: "change_requests", label: "Change requests", count: changes + adjustments + lossRemarks, to: "/admin/approvals?tab=change_requests" },
       { key: "rate_cards", label: "Rate cards", count: rateCards, to: "/admin/rate-cards?view=waiting" },
       { key: "low_rates", label: "Rates below the allowed rate", count: lowRates.length, to: "/admin/approvals?tab=low_rates" },
       { key: "order_blocks", label: "Order block exceptions", count: blocks, to: "/admin/order-blocks" },
@@ -823,7 +838,7 @@ export const getOpsHeadOverview = async (req: Request, res: Response) => {
     };
     const [admin, byStatus, jobs, people] = await Promise.all([
       adminWaitingData(),
-      prisma.order.groupBy({ by: ["status"], where: fyOrderWhere(req.fy), _count: { _all: true } }),
+      prisma.order.groupBy({ by: ["status"], where: withFy(NOT_CANCELLED, req.fy), _count: { _all: true } }),
       prisma.workJob.groupBy({ by: ["status"], where: onToday, _count: { _all: true } }),
       prisma.workJobMember.findMany({
         where: { ...onToday, job: { ...onToday, status: { in: ["ASSIGNED", "STARTED", "HOLD"] } } },

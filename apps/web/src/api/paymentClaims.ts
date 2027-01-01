@@ -8,6 +8,8 @@ export type ClaimStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 
 export interface PaymentClaim {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   order_id: number;
   invoice_id: number | null;
   kind: ClaimKind;
@@ -68,6 +70,6 @@ export const cancelClaim = (id: number) => apiFetch(`/billing/claims/${id}/cance
 /** `updated_at` says which version was on screen, so a claim changed since is not decided unseen. */
 export const approveClaim = (c: PaymentClaim, receipt: boolean) =>
   apiFetch<{ short: number; receipt_sent: string | null }>(`/billing/claims/${c.id}/approve`, { method: "POST", data: { seen_at: c.updated_at, receipt } });
-export const rejectClaim = (c: PaymentClaim, reason: string) => apiFetch(`/billing/claims/${c.id}/reject`, { method: "POST", data: { seen_at: c.updated_at, reason } });
+export const rejectClaim = (c: PaymentClaim, reason: string, send_back = false) => apiFetch(`/billing/claims/${c.id}/reject`, { method: "POST", data: { seen_at: c.updated_at, reason, send_back } });
 
 export const claimPhotoUrl = (c: Pick<PaymentClaim, "id" | "updated_at">) => fileUrl(`/billing/claims/${c.id}/photo?v=${encodeURIComponent(c.updated_at)}`);

@@ -9,8 +9,8 @@
  * Routes (decided 2026-10-20), fixed at submission by the requester's choice:
  *   No need to submit details (ADMIN_THEN_CCM): ADMIN_REVIEW → CCM_REVIEW → PAYMENT_PENDING → PAID → CLOSED
  *   Need to submit details    (CCM_ONLY):       CCM_REVIEW → PAYMENT_PENDING → PAID → CLOSED
- * Either review stage can reject (→ REJECTED) or return for information (→ INFO_REQUESTED,
- * and back to the same stage when the requester resubmits). Cost Control can still reject
+ * Either review stage can reject (→ REJECTED) or send back for a correction (→ INFO_REQUESTED,
+ * and back to the same stage when the requester resubmits). Cost Control can still do both
  * after approving, until the request is marked paid.
  *
  * Gap-review decisions (2026-10-22, the bill rule changed 2026-11-07): a bill request can be
@@ -31,6 +31,7 @@ export interface EligibilityOrder {
   status: OrderStatus;
   /** Closed by itself because there was nothing to bill. */
   closed_auto?: boolean;
+  cancelled_at?: Date | null;
   items: (GivenLine & { production_completed?: boolean | null; order_store_id?: number | null; machine?: { no_production: boolean } | null })[];
   stores?: { id?: number; no_printing?: boolean | null; invoice_id: number | null }[];
   invoices?: unknown[];
@@ -40,6 +41,8 @@ export interface Eligibility {
   eligible: boolean;
   reason: string;
 }
+
+const CANCELLED_ORDER = "This order is cancelled, so it takes no new payment requests.";
 
 /**
  * Whether an order accepts *new* payment requests.
@@ -56,6 +59,7 @@ export interface Eligibility {
 export function paymentEligibility(order: EligibilityOrder, { duringProduction = false } = {}): Eligibility {
   const invoiced =
     (order.invoices?.length ?? 0) > 0 || (order.stores ?? []).some((s) => s.invoice_id != null);
+  if (order.cancelled_at) return { eligible: false, reason: CANCELLED_ORDER };
   // A free order closes by itself at installation, which is when its paster and driver ask to be paid.
   if (order.status === "Completed" && order.closed_auto && !invoiced) {
     return { eligible: true, reason: "Nothing to bill on this order, so requests stay open." };
@@ -141,7 +145,8 @@ export interface WorkflowRequest {
   returned_from: PaymentRequestStatus | null;
   bill_details_required: boolean;
   /** A general expense (owner, 2026-12-25): no bill, one approval, then it is paid and closed. */
-  order?: { is_general: boolean };
+  order?: { is_general: boolean; cancelled_at?: Date | null };
+  paid_at?: Date | null;
 }
 
 const isGeneral = (r: WorkflowRequest) => !!r.order?.is_general;
@@ -199,6 +204,14 @@ const isStageReviewer = (r: WorkflowRequest, a: Actor, ctx: TransitionContext) =
     (r.status === "CCM_REVIEW" && actsForCcm(a, ctx)));
 const isRequester = (r: WorkflowRequest, a: Actor) => r.requested_by === a.id;
 const isParty = (r: WorkflowRequest, a: Actor) => isRequester(r, a) || (r.payee_id != null && r.payee_id === a.id);
+/** The step a request is at: for one sent back, the step it left and returns to. */
+export const stepOf = (r: Pick<WorkflowRequest, "status" | "route" | "returned_from">): PaymentRequestStatus =>
+  r.status === "INFO_REQUESTED" ? (r.returned_from ?? firstStage(r.route)) : r.status;
+/** May reject a request at its step, or send it back: its reviewer, and Cost Control until it is paid. */
+const mayRefuse = (r: WorkflowRequest, a: Actor, ctx: TransitionContext) => {
+  const at = { ...r, status: stepOf(r) };
+  return at.status === "PAYMENT_PENDING" ? !isParty(at, a) && actsForCcm(a, ctx) : isStageReviewer(at, a, ctx);
+};
 
 /**
  * Whether anyone has approved the request yet. Approval at Admin review is recorded in its
@@ -208,7 +221,6 @@ const isParty = (r: WorkflowRequest, a: Actor) => isRequester(r, a) || (r.payee_
 const approvedYet = (r: WorkflowRequest, ctx: TransitionContext) => {
   if (r.status === "ADMIN_REVIEW") return false;
   if (r.status === "CCM_REVIEW") return ctx.adminApproved ?? r.route === "ADMIN_THEN_CCM";
-  if (r.status === "INFO_REQUESTED") return ctx.adminApproved ?? r.returned_from === "CCM_REVIEW";
   return true;
 };
 
@@ -216,7 +228,7 @@ const approvedYet = (r: WorkflowRequest, ctx: TransitionContext) => {
  * Every move a payment request can make: the one table the API consults. A rule passes
  * only when the request is in a `from` status and `allowed` holds for the actor.
  */
-export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "EXTRA_PAID" | "MONEY_RETURNED">, Rule> = {
+export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "EXTRA_PAID" | "MONEY_RETURNED">, Rule> = {
   APPROVE: {
     from: ["ADMIN_REVIEW", "CCM_REVIEW"],
     allowed: isStageReviewer,
@@ -226,15 +238,24 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | 
   REJECT: {
     // Once approved for payment, Cost Control can still reject until it is marked paid.
     // After that the money has gone, and payout errors are handled outside the app (D-09).
-    from: ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"],
-    allowed: (r, a, ctx) => (r.status === "PAYMENT_PENDING" ? !isParty(r, a) && actsForCcm(a, ctx) : isStageReviewer(r, a, ctx)),
+    // One sent back can be rejected too, so it is not left waiting for a correction that never comes.
+    from: ["ADMIN_REVIEW", "CCM_REVIEW", "INFO_REQUESTED", "PAYMENT_PENDING"],
+    allowed: mayRefuse,
     to: () => "REJECTED",
     noteRequired: () => true,
     who: "the reviewer for this stage",
   },
+  RETURN: {
+    // Sent back with what to correct (owner, 2027-01-01), by whoever could reject it here. The
+    // request keeps its approvals and comes back to the step it left.
+    from: ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"],
+    allowed: mayRefuse,
+    to: () => "INFO_REQUESTED",
+    noteRequired: () => true,
+    who: "the reviewer for this stage",
+  },
   RESUBMIT: {
-    // Reviewers only accept or reject (owner, 2026-12-23), so a rejected request is corrected and
-    // sent again, from the start of its review. INFO_REQUESTED is left from before that.
+    // A rejected request is reviewed again from the start; one sent back returns to its step.
     from: ["REJECTED", "INFO_REQUESTED"],
     allowed: isRequester,
     // Asking for more, or to be paid somewhere else, is reviewed again from the start
@@ -242,14 +263,21 @@ export const PAYMENT_RULES: Record<Exclude<PaymentAction, "SUBMIT" | "RETURN" | 
     to: (r, _a, ctx) =>
       ctx.materialChange || r.status === "REJECTED" ? (ctx.entryStage ?? firstStage(r.route)) : (r.returned_from ?? firstStage(r.route)),
     who: "the requester",
-    blockedBy: (r, ctx) => (!r.bill_details_required && !isGeneral(r) && ctx.billCount === 0 ? "Add the bill photo before sending it again." : null),
+    blockedBy: (r, ctx) =>
+      // A rejected request sent again is a new ask; one sent back was already being dealt with.
+      r.status === "REJECTED" && r.order?.cancelled_at
+        ? CANCELLED_ORDER
+        : !r.bill_details_required && !isGeneral(r) && ctx.billCount === 0
+          ? "Add the bill photo before sending it again."
+          : null,
   },
   CANCEL: {
-    // The requester may withdraw before anyone has approved it. Reviewers reject instead.
+    // The requester may withdraw before anyone has approved it, or while it is sent back to them and
+    // nothing is paid. Reviewers reject instead.
     from: ["ADMIN_REVIEW", "CCM_REVIEW", "INFO_REQUESTED"],
-    allowed: (r, a, ctx) => isRequester(r, a) && !approvedYet(r, ctx),
+    allowed: (r, a, ctx) => isRequester(r, a) && (r.status === "INFO_REQUESTED" ? !r.paid_at : !approvedYet(r, ctx)),
     to: () => "CANCELLED",
-    who: "the requester, before it is approved,",
+    who: "the requester, before it is approved or while it is sent back,",
   },
   MARK_PAID: {
     from: ["PAYMENT_PENDING"],
@@ -280,7 +308,7 @@ export type WorkflowAction = keyof typeof PAYMENT_RULES;
 export const STATUS_LABELS: Record<PaymentRequestStatus, string> = {
   ADMIN_REVIEW: "Admin review",
   CCM_REVIEW: "Cost Control review",
-  INFO_REQUESTED: "Returned for info",
+  INFO_REQUESTED: "Sent back",
   PAYMENT_PENDING: "Payment pending",
   PAID: "Paid",
   CLOSED: "Closed",
@@ -304,7 +332,7 @@ export function checkTransition(
     return { ok: false, status: 403, message: `Only ${rule.who} can do that.` };
   }
   if (rule.noteRequired?.(r, a) && !note?.trim()) {
-    return { ok: false, status: 400, message: "Give a reason." };
+    return { ok: false, status: 400, message: action === "RETURN" ? "Say what needs to be corrected." : "Give a reason." };
   }
   const blocked = rule.blockedBy?.(r, ctx);
   if (blocked) return { ok: false, status: 409, message: blocked };
@@ -349,6 +377,7 @@ function pastTense(action: WorkflowAction): string {
   return {
     APPROVE: "approved",
     REJECT: "rejected",
+    RETURN: "sent back",
     RESUBMIT: "sent again",
     CANCEL: "cancelled",
     MARK_PAID: "marked paid",

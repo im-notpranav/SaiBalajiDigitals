@@ -93,13 +93,13 @@ describe("bill requests (GAP-D01) and the Admin threshold (D-07)", () => {
   });
 });
 
-/** Reviewers stopped returning requests on 2026-12-23; ones returned before that are still answered. */
-describe("resubmitting a request returned earlier (GAP-D02)", () => {
+/** Sending back stopped on 2026-12-23 and came back on 2027-01-01. */
+describe("resubmitting a request that was sent back (GAP-D02)", () => {
   async function returnedByCcm() {
     const r = await raise();
     await as(admin).post(`/api/payment-requests/${r.id}/approve`).send({});
-    expect((await as(ccm).post(`/api/payment-requests/${r.id}/return`).send({ note: "Which store?" })).status).toBe(404);
-    await prisma.paymentRequest.update({ where: { id: r.id }, data: { status: "INFO_REQUESTED", returned_from: "CCM_REVIEW" } });
+    expect((await as(ccm).post(`/api/payment-requests/${r.id}/return`).send({ note: "Which store?" })).status).toBe(200);
+    expect(await prisma.paymentRequest.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ status: "INFO_REQUESTED", returned_from: "CCM_REVIEW" });
     return r;
   }
 

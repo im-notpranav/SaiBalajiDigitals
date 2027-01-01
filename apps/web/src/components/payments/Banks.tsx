@@ -5,6 +5,9 @@ import { useState, type FormEvent } from "react";
 import { Landmark, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { banksQuery, decideBank, saveBank, type Bank, type BankInput, type BankStatus } from "@/api/banks";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { useTableTools } from "@/components/common/TableTools";
 import { BalancesPanel } from "./BankBalances";
 import { formatRupees } from "@/api/payments";
@@ -14,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 
@@ -79,7 +81,7 @@ export function BanksPanel({ admin }: { admin: boolean }) {
     data,
     {
       "Short name": (b) => b.short_name,
-      Status: (b) => STATUS[b.status].label,
+      Status: (b) => (b.sent_back ? SENT_BACK : STATUS[b.status]).label,
       ...(admin ? { "Account name": (b: Bank) => b.account_name ?? "", "Account number": (b: Bank) => b.account_number ?? "", Bank: (b: Bank) => b.bank_name ?? "", "IFSC code": (b: Bank) => b.ifsc ?? "" } : {}),
     },
     { more: (b) => `${b.short_name} ${b.account_name ?? ""} ${b.account_number ?? ""} ${b.ifsc ?? ""}`, placeholder: "Search banks" },
@@ -140,7 +142,7 @@ export function BanksPanel({ admin }: { admin: boolean }) {
                     </>
                   )}
                   <td className={TD}>
-                    <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[b.status].cls)}>{STATUS[b.status].label}</span>
+                    <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", (b.sent_back ? SENT_BACK : STATUS[b.status]).cls)}>{(b.sent_back ? SENT_BACK : STATUS[b.status]).label}</span>
                     {b.status === "REJECTED" && b.reject_reason && <span className="ml-2 text-xs text-muted-foreground">{b.reject_reason}</span>}
                   </td>
                 </tr>
@@ -162,16 +164,16 @@ const FIELDS: { key: keyof BankInput; label: string; max: number; numeric?: bool
   { key: "short_name", label: "Short name", max: 30, hint: "The only name shown when a payment is approved." },
 ];
 
-function BankDialog({ bank, admin, onClose }: { bank: Bank | null; admin: boolean; onClose: () => void }) {
+export function BankDialog({ bank, admin, back, onClose }: { bank: Bank | null; admin: boolean; /** One sent back: the form opens as it was filled in. */ back?: Again<"bank">; onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<BankInput>({
-    account_name: bank?.account_name ?? "",
-    account_number: bank?.account_number ?? "",
-    bank_name: bank?.bank_name ?? "",
-    ifsc: bank?.ifsc ?? "",
-    short_name: bank?.short_name ?? "",
+    account_name: bank?.account_name ?? back?.ask.account_name ?? "",
+    account_number: bank?.account_number ?? back?.ask.account_number ?? "",
+    bank_name: bank?.bank_name ?? back?.ask.bank_name ?? "",
+    ifsc: bank?.ifsc ?? back?.ask.ifsc ?? "",
+    short_name: bank?.short_name ?? back?.ask.short_name ?? "",
   });
-  const [reason, setReason] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<Answer | null>(null);
   const done = (message: string) => {
     toast.success(message);
     qc.invalidateQueries({ queryKey: ["banks"] });
@@ -179,13 +181,13 @@ function BankDialog({ bank, admin, onClose }: { bank: Bank | null; admin: boolea
   };
   const onError = (err: unknown) => toast.error("Not saved", { description: friendlyError(err) });
   const save = useMutation({
-    mutationFn: () => saveBank(form, bank?.id),
+    mutationFn: () => saveBank(back ? { ...form, return_id: back.id } : form, bank?.id),
     onSuccess: () => done(bank ? "Bank saved" : admin ? "Bank added" : "Sent to the Admin for approval"),
     onError,
   });
   const decide = useMutation({
-    mutationFn: (action: "approve" | "reject" | "archive" | "restore") => decideBank(bank!.id, action, reason ?? undefined),
-    onSuccess: (_r, action) => done({ approve: "Bank approved", reject: "Bank rejected", archive: "Bank taken out of use", restore: "Bank back in use" }[action]),
+    mutationFn: ({ action, reason }: { action: "approve" | "reject" | "archive" | "restore"; reason?: string }) => decideBank(bank!.id, action, reason, answering === "back"),
+    onSuccess: (_r, { action }) => done({ approve: "Bank approved", reject: answered(answering ?? "reject", bank?.created_by?.name), archive: "Bank taken out of use", restore: "Bank back in use" }[action]),
     onError,
   });
   const busy = save.isPending || decide.isPending;
@@ -204,6 +206,7 @@ function BankDialog({ bank, admin, onClose }: { bank: Bank | null; admin: boolea
             {waiting ? `Asked for by ${bank.created_by?.name ?? "Cost Control"}. Check the details before approving.` : admin ? "Payments can be made from it at once." : "The Admin approves it before it can be used."}
           </DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} />}
         <form onSubmit={submit} className="space-y-3">
           {FIELDS.map((f) => (
             <label key={f.key} className="block space-y-1 text-xs font-medium">
@@ -219,30 +222,29 @@ function BankDialog({ bank, admin, onClose }: { bank: Bank | null; admin: boolea
               {f.hint && <span className="font-normal text-muted-foreground">{f.hint}</span>}
             </label>
           ))}
-          {reason !== null && (
-            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Why is it rejected?" aria-label="Why is it rejected?" autoFocus />
-          )}
           <DialogFooter className="gap-2 sm:space-x-0">
             {waiting && (
-              <Button type="button" variant="destructive" disabled={busy || (reason !== null && reason.trim().length < 3)} onClick={() => (reason === null ? setReason("") : decide.mutate("reject"))}>
+              <Button type="button" variant="destructive" disabled={busy} onClick={() => setAnswering("reject")}>
                 Reject
               </Button>
             )}
+            {waiting && <SendBackButton disabled={busy} onClick={() => setAnswering("back")} />}
             {bank?.status === "ACTIVE" && (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => decide.mutate("archive")}>Take out of use</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => decide.mutate({ action: "archive" })}>Take out of use</Button>
             )}
             {bank?.status === "ARCHIVED" && (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => decide.mutate("restore")}>Use again</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => decide.mutate({ action: "restore" })}>Use again</Button>
             )}
             <Button type="submit" variant={waiting ? "outline" : "default"} disabled={busy}>
               {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
               {bank ? "Save changes" : admin ? "Add bank" : "Send for approval"}
             </Button>
             {waiting && (
-              <Button type="button" disabled={busy} onClick={() => decide.mutate("approve")}>Approve</Button>
+              <Button type="button" disabled={busy} onClick={() => decide.mutate({ action: "approve" })}>Approve</Button>
             )}
           </DialogFooter>
         </form>
+        {answering && <AnswerDialog how={answering} what={bank?.short_name ?? "this bank"} who={bank?.created_by?.name} busy={busy} onSend={(reason) => decide.mutate({ action: "reject", reason })} onClose={() => setAnswering(null)} />}
       </DialogContent>
     </Dialog>
   );

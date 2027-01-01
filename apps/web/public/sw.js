@@ -3,7 +3,8 @@
  *
  * It has no fetch handler on purpose: pages and files load from the network exactly as without
  * it, so a deploy is never held back by an old cached copy. The server sends one alert per in-app
- * notification (apps/api/src/services/push.service.ts) as JSON: { title, body, url, tag }.
+ * notification, and one per chat message, which is not an in-app notification
+ * (apps/api/src/services/push.service.ts), as JSON: { title, body, url, tag }.
  * In the Android app, Android shows these as the app's own notifications.
  */
 

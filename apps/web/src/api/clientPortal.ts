@@ -56,11 +56,11 @@ export interface ClientOrders {
 export const fetchClientOrders = (page:number, q:string, show:string) => apiFetch<ClientOrders>("/client-portal/orders",{params:{page,q,show}});
 
 /** Where an order is and for how long (owner, 2026-12-31). Days are working days, Sundays left out. */
-export type ClientState = "received" | "production" | "installation" | "billing" | "payment" | "completed";
+export type ClientState = "received" | "production" | "installation" | "billing" | "payment" | "completed" | "cancelled";
 export interface ClientOrderStatus {
   state: ClientState;
   state_since: string;
-  /** Null once completed. */
+  /** Null once completed or cancelled. */
   state_days: number | null;
   order_days: number;
   /** Before GST; null while the order has no lines yet. */

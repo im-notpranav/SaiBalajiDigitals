@@ -423,6 +423,11 @@ function RoomRow({
               <span className="sr-only">You are tagged</span>
             </span>
           )}
+          {r.added && !r.unread && (
+            <span className="shrink-0 rounded-full bg-primary px-2 text-[11px] font-bold leading-5 text-primary-foreground">
+              New
+            </span>
+          )}
           {r.unread > 0 && (
             <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
               {r.unread > 99 ? "99+" : r.unread}

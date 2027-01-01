@@ -28,7 +28,7 @@ function AccountantOrders() {
     <>
       <PageHeader
         title="All Orders"
-        description="Orders with a store installed, billed or paid. Any other order is in Payment Update."
+        description="Every pending order with its line items, billed or not. Search by order number, client, store or PO to find completed ones too."
         actions={
           <Button variant="outline" className="rounded-xl" onClick={() => exportOrders(params)}>
             <Download className="mr-2 h-4 w-4" /> Export

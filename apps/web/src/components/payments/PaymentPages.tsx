@@ -3,7 +3,7 @@ import { useAddLink } from "@/hooks/useLinkParam";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { ClientName } from "@/components/common/ClientName";
 import { useTableTools } from "@/components/common/TableTools";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CsmTag } from "@/components/orders/CsmTag";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Paperclip, Plus, Search, Wallet } from "lucide-react";
@@ -38,15 +38,18 @@ import { expenseText,
   nextStepFor,
   payeeName,
   roleLabel,
+  type PaymentActionName,
   type PaymentRequest,
   type PaymentStatus,
   type PaymentTimer,
 } from "@/api/payments";
-import { NewPaymentRequestDialog, PaymentStatusBadge } from "./PaymentBits";
+import { ACTION_LABELS, PaymentActionDialog } from "./PaymentActionDialog";
+import { NewPaymentRequestDialog, PaymentStatusBadge, SEND_BACK } from "./PaymentBits";
 import { MyQrPanel } from "./PayQr";
 import { PaymentDashboard } from "./PaymentDashboard";
 import { FilterChip } from "@/components/dashboard/DashboardBits";
-import { TimerChips, overdueText } from "./PaymentTimers";
+import { TimerChips, overdueText, workingDays } from "./PaymentTimers";
+import { spacedMobile } from "@/lib/upi";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
 import { MyBillBlockBanner, useMyBillBlock } from "./BillBlock";
@@ -109,8 +112,7 @@ export function MyPaymentRequests({ crumbs }: { crumbs: Crumbs }) {
       {returned > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          {returned === 1 ? "1 request was" : `${returned} requests were`} returned to you. Open it
-          to correct and resubmit.
+          {returned === 1 ? "1 request was" : `${returned} requests were`} sent back to you. Open it to correct it and send it again.
         </div>
       )}
 
@@ -213,8 +215,8 @@ const QUEUE_HINTS: Partial<Record<PaymentStatus, string>> = {
 };
 
 /**
- * The Admin's and the Cost Control Manager's view: what waits on them (oldest first) and
- * every request, with each order's value against what has been asked for on it.
+ * The Admin's view: what waits for a decision, oldest first, right under the title with its buttons
+ * on the row (owner, 2027-01-01). Every request and the figures are on tabs of their own.
  */
 export function PaymentReviewQueue({
   title,
@@ -225,11 +227,11 @@ export function PaymentReviewQueue({
   title: string;
   description: string;
   crumbs: Crumbs;
-  /** Shown under the header: how to read the page. */
+  /** Shown under the list: who is held up, and why. */
   guide?: ReactNode;
 }) {
   const [linked] = useState(listFromUrl);
-  const [tab, setTab] = useState<"queue" | "all">(linked.status || linked.overdue || linked.paidMonth ? "all" : "queue");
+  const [tab, setTab] = useState<"queue" | "all" | "figures">(linked.status || linked.overdue || linked.paidMonth ? "all" : "queue");
   const [status, setStatus] = useState<string>(linked.status ?? ALL);
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -237,17 +239,12 @@ export function PaymentReviewQueue({
   const [overdueOnly, setOverdueOnly] = useState(linked.overdue);
   /** Only requests paid out since the start of this month, as the "Paid this month" tile counts them. */
   const [paidMonth, setPaidMonth] = useState(linked.paidMonth);
-  const tableRef = useRef<HTMLDivElement>(null);
-  const scrollToTable = () => {
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    tableRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-  };
+  const [deciding, setDeciding] = useState<{ request: PaymentRequest; action: PaymentActionName } | null>(null);
   const showInTable = (next: { status?: string; overdue?: boolean; paidMonth?: boolean }) => {
     setTab("all");
     setStatus(next.status ?? ALL);
     setOverdueOnly(next.overdue ?? false);
     setPaidMonth(next.paidMonth ?? false);
-    scrollToTable();
   };
   /** What waits on this person, cleared of any other filter so the count on the tile matches. */
   const showQueue = (next?: string) => {
@@ -255,7 +252,6 @@ export function PaymentReviewQueue({
     setStatus(next ?? ALL);
     setOverdueOnly(false);
     setPaidMonth(false);
-    scrollToTable();
   };
 
   useEffect(() => {
@@ -283,299 +279,361 @@ export function PaymentReviewQueue({
     Amount: { number: (r) => r.amount, unit: "₹" },
     Bill: (r) => (r.bill_missing ? "Bill missing" : fileCount(r) > 0 ? "Files added" : "No files"),
     Status: (r) => PAYMENT_STATUS_LABELS[r.status],
+    Waiting: { number: (r) => statusTimers(r)[0]?.days ?? 0, unit: "days" },
   });
   const queueStatuses = data?.queue_statuses ?? [];
+  const waitingOnMe = queueStatuses.reduce((sum, s) => sum + (data?.counts[s] ?? 0), 0);
+  // Someone who only reads the page has nothing to press.
+  const decides = tab === "queue" && rows.some((r) => ROW_ACTIONS.some((a) => r.actions.includes(a)));
+  const columns = 7 + (decides ? 1 : 0);
+  const nothing = overdueOnly
+    ? "Nothing here is overdue."
+    : paidMonth
+      ? "Nothing has been paid out this month."
+      : tab === "queue"
+        ? "Nothing is waiting on you."
+        : "No requests match.";
 
   return (
     <>
       <PageHeader title={title} description={description} crumbs={crumbs} actions={<LibrarySearch />} />
-      {guide}
 
-      <PaymentDashboard
-        onOpen={setOpenId}
-        onStage={(s) => showInTable({ status: s })}
-        onOverdueOnly={() => showInTable({ overdue: true })}
-        onWaitingOnYou={() => showQueue()}
-        onPaid={() => showInTable({ paidMonth: true })}
-      />
-
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        {queueStatuses.map((s) => (
+      <div className="mb-3 inline-flex max-w-full overflow-x-auto rounded-xl border p-1" role="tablist" aria-label="Payment requests">
+        {(
+          [
+            ["queue", `Waiting On Me${data ? ` (${waitingOnMe})` : ""}`],
+            ["all", "All Requests"],
+            ["figures", "Figures"],
+          ] as const
+        ).map(([key, label]) => (
           <button
-            key={s}
+            key={key}
             type="button"
-            aria-pressed={tab === "queue" && status === s}
-            onClick={() => showQueue(s)}
+            role="tab"
+            aria-selected={tab === key}
+            onClick={() => {
+              setTab(key);
+              setStatus(ALL);
+              setOverdueOnly(false);
+              setPaidMonth(false);
+            }}
             className={cn(
-              "surface-panel p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              tab === "queue" && status === s && "ring-2 ring-primary/40",
+              "whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              tab === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
             )}
           >
-            <div className="text-xs text-muted-foreground">{PAYMENT_STATUS_LABELS[s]}</div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums">{data?.counts[s] ?? 0}</div>
-            <div className="text-xs text-muted-foreground">
-              {formatRupees(data?.amounts[s] ?? 0)} · {QUEUE_HINTS[s]}
-            </div>
+            {label}
           </button>
         ))}
       </div>
 
-      <div
-        ref={tableRef}
-        className="surface-panel mb-4 grid scroll-mt-4 gap-3 p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center"
-      >
-        <div className="inline-flex rounded-xl border p-1">
-          {(["queue", "all"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setTab(t);
-                setStatus(ALL);
-                setPaidMonth(false);
-              }}
-              className={cn(
-                "rounded-lg px-3 py-1 text-sm",
-                tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground",
-              )}
-            >
-              {t === "queue" ? "Waiting on me" : "All requests"}
-            </button>
-          ))}
-        </div>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            aria-label="Search payment requests"
-            placeholder="Request no, order, client, requester or purpose"
-            className="pl-9"
+      {tab === "figures" ? (
+        <>
+          <PaymentDashboard
+            onOpen={setOpenId}
+            onStage={(s) => showInTable({ status: s })}
+            onOverdueOnly={() => showInTable({ overdue: true })}
+            onWaitingOnYou={() => showQueue()}
+            onPaid={() => showInTable({ paidMonth: true })}
           />
-        </div>
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="sm:w-48" aria-label="Filter by status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>
-              {tab === "queue" ? "Everything waiting" : "All statuses"}
-            </SelectItem>
-            {tab === "all" && <SelectItem value={PAID_OR_CLOSED}>Paid or closed</SelectItem>}
-            {(tab === "queue"
-              ? queueStatuses
-              : (Object.keys(PAYMENT_STATUS_LABELS) as PaymentStatus[])
-            ).map((s) => (
-              <SelectItem key={s} value={s}>
-                {PAYMENT_STATUS_LABELS[s]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <button
-          type="button"
-          aria-pressed={overdueOnly}
-          onClick={() => setOverdueOnly((o) => !o)}
-          className={cn(
-            "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-sm",
-            overdueOnly
-              ? "border-destructive/50 bg-destructive/10 font-semibold text-destructive"
-              : "text-muted-foreground hover:bg-muted/40",
-          )}
-          title={`Only requests waiting more than ${data?.threshold ?? 10} working days`}
-        >
-          <AlertTriangle className="h-4 w-4" />
-          Overdue{data ? ` (${data.overdue_count})` : ""}
-        </button>
-        {paidMonth && (
-          <div className="sm:col-span-4">
-            <FilterChip label="Paid this month" onClear={() => setPaidMonth(false)} />
-          </div>
-        )}
-      </div>
-
-      {/* Phones: one card per request, like the requester's own list, instead of a
-          six-column table that scrolls sideways. Tapping opens the same sheet. */}
-      <div className="md:hidden">
-        {isLoading ? (
-          <LoadingState label="Loading requests…" />
-        ) : error && !data ? (
-          <ErrorState title="Couldn't load requests" error={error} onRetry={() => refetch()} />
-        ) : rows.length === 0 ? (
-          <EmptyState
-            icon={Wallet}
-            title={
-              overdueOnly
-                ? "Nothing here is overdue."
-                : paidMonth
-                  ? "Nothing has been paid out this month."
-                  : tab === "queue"
-                  ? "Nothing is waiting on you."
-                  : "No requests match."
-            }
-          />
-        ) : (
-          <div className="grid gap-3">
-            {rows.map((r) => (
+          <div className="mb-4 grid gap-3 sm:grid-cols-3">
+            {queueStatuses.map((s) => (
               <button
-                key={r.id}
+                key={s}
                 type="button"
-                onClick={() => setOpenId(r.id)}
-                className={cn(
-                  "surface-panel grid gap-1 p-4 text-left transition-colors hover:bg-muted/40",
-                  r.overdue && "border-destructive/50",
-                )}
+                onClick={() => showQueue(s)}
+                className="surface-panel p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className={cn("font-mono font-semibold", overdueText(r.overdue))}>
-                      {r.order.order_no}<BranchTag of={r.order} />
-                    </span>
-                    <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
-                    <PaymentStatusBadge status={r.status} />
-                  </div>
-                  <span className="text-lg font-semibold tabular-nums">{formatRupees(r.amount)}</span>
-                </div>
-                <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
+                <div className="text-xs text-muted-foreground">{PAYMENT_STATUS_LABELS[s]}</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums">{data?.counts[s] ?? 0}</div>
                 <div className="text-xs text-muted-foreground">
-                  {r.payee ? `${payeeName(r)} · asked by ${r.requester.name}` : `${r.requester.name} · ${roleLabel(r.requester.role)}`} · {formatWhen(r.created_at)}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {r.order_money?.over_value && (
-                    <span className="flex items-center gap-1 text-destructive">
-                      <AlertTriangle className="h-3 w-3" /> Over order value
-                    </span>
-                  )}
-                  <TimerChips timers={statusTimers(r)} />
-                  {r.bill_missing ? (
-                    <BillMissing timer={billTimer(r)} />
-                  ) : (
-                    fileCount(r) > 0 && (
-                      <span className="flex items-center gap-1">
-                        <Paperclip className="h-3 w-3" /> {fileCount(r)}
-                      </span>
-                    )
-                  )}
+                  {formatRupees(data?.amounts[s] ?? 0)} · {QUEUE_HINTS[s]}
                 </div>
               </button>
             ))}
           </div>
-        )}
-      </div>
-
-      <div className="surface-panel hidden overflow-x-auto md:block">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="whitespace-nowrap">Order{t.filter("Order")}{t.filter("Date")}</TableHead>
-              <TableHead className="whitespace-nowrap">Pay to{t.filter("Person")}</TableHead>
-              <TableHead className="whitespace-nowrap">For{t.filter("For")}</TableHead>
-              <TableHead className="whitespace-nowrap text-right">Amount{t.filter("Amount")}</TableHead>
-              <TableHead className="whitespace-nowrap">Bill{t.filter("Bill")}</TableHead>
-              <TableHead className="whitespace-nowrap">Status{t.filter("Status")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading || (error && !data) ? (
-              <TableStateRow
-                colSpan={6}
-                loading={isLoading}
-                loadingLabel="Loading requests…"
-                error={error}
-                onRetry={() => refetch()}
+        </>
+      ) : (
+        <>
+          <div className="surface-panel mb-3 grid gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                aria-label="Search payment requests"
+                placeholder="Request no, order, client, requester or purpose"
+                className="pl-9"
               />
-            ) : t.rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="p-8 text-center text-muted-foreground">
-                  {overdueOnly
-                    ? "Nothing here is overdue."
-                    : paidMonth
-                      ? "Nothing has been paid out this month."
-                      : tab === "queue"
-                      ? "Nothing is waiting on you."
-                      : "No requests match."}
-                </TableCell>
-              </TableRow>
-            ) : (
-              t.rows.map((r) => (
-                <TableRow
-                  key={r.id}
-                  {...rowOpen(() => setOpenId(r.id))}
-                  className={cn(
-                    ROW_CLASS,
-                    r.overdue && "bg-destructive/5 hover:bg-destructive/10",
-                  )}
-                  aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
-                >
-                  <TableCell>
-                    <div
-                      className={cn(
-                        "whitespace-nowrap font-mono font-semibold",
-                        overdueText(r.overdue),
-                      )}
-                    >
-                      {r.order.order_no}<BranchTag of={r.order} />
-                    </div>
-                    <CsmTag id={r.order.created_by} name={r.order.creator_name} compact className="block" />
-                    <div
-                      className="max-w-[12rem] truncate text-xs text-muted-foreground"
-                    >
-                      <ClientName name={r.order.client_name} />
-                    </div>
-                    <div className="whitespace-nowrap text-xs text-muted-foreground">
-                      {formatWhen(r.created_at)}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="whitespace-nowrap">{payeeName(r)}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {r.payee ? `Asked by ${r.requester.name}` : roleLabel(r.requester.role)}
-                    </div>
-                  </TableCell>
-                  <TableCell className="max-w-[16rem]">
-                    <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="whitespace-nowrap font-semibold tabular-nums">
-                      {formatRupees(r.amount)}
-                    </div>
-                    {r.order_money?.over_value && (
-                      <div
-                        className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-destructive"
-                        title={`Asked ${formatRupees(r.order_money.requested)} on an order worth ${formatRupees(r.order_money.order_value)}`}
-                      >
-                        <AlertTriangle className="h-3 w-3" /> Over order value
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    <div>{r.bill_details_required ? "Need to submit" : "No need"}</div>
-                    {r.bill_missing ? (
-                      <BillMissing timer={billTimer(r)} />
-                    ) : (
-                      fileCount(r) > 0 && (
-                        <div className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
-                          <Paperclip className="h-3 w-3" /> {fileCount(r)}
-                        </div>
-                      )
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <PaymentStatusBadge status={r.status} />
-                    <TimerChips timers={statusTimers(r)} className="mt-1" />
-                  </TableCell>
-                </TableRow>
-              ))
+            </div>
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger className="sm:w-48" aria-label="Filter by status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>
+                  {tab === "queue" ? "Everything waiting" : "All statuses"}
+                </SelectItem>
+                {tab === "all" && <SelectItem value={PAID_OR_CLOSED}>Paid or closed</SelectItem>}
+                {(tab === "queue"
+                  ? queueStatuses
+                  : (Object.keys(PAYMENT_STATUS_LABELS) as PaymentStatus[])
+                ).map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {PAYMENT_STATUS_LABELS[s]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <button
+              type="button"
+              aria-pressed={overdueOnly}
+              onClick={() => setOverdueOnly((o) => !o)}
+              className={cn(
+                "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-sm",
+                overdueOnly
+                  ? "border-destructive/50 bg-destructive/10 font-semibold text-destructive"
+                  : "text-muted-foreground hover:bg-muted/40",
+              )}
+              title={`Only requests waiting more than ${data?.threshold ?? 10} working days`}
+            >
+              <AlertTriangle className="h-4 w-4" />
+              Overdue{data ? ` (${data.overdue_count})` : ""}
+            </button>
+            {paidMonth && (
+              <div className="sm:col-span-3">
+                <FilterChip label="Paid this month" onClear={() => setPaidMonth(false)} />
+              </div>
             )}
-          </TableBody>
-        </Table>
-      </div>
+          </div>
 
+          {/* Phones: one card per request, like the requester's own list, instead of a
+              six-column table that scrolls sideways. Tapping opens the same sheet. */}
+          <div className="md:hidden">
+            {isLoading ? (
+              <LoadingState label="Loading requests…" />
+            ) : error && !data ? (
+              <ErrorState title="Couldn't load requests" error={error} onRetry={() => refetch()} />
+            ) : rows.length === 0 ? (
+              <EmptyState icon={Wallet} title={nothing} />
+            ) : (
+              <div className="grid gap-3">
+                {rows.map((r) => (
+                  <div
+                    key={r.id}
+                    {...rowOpen(() => setOpenId(r.id))}
+                    role="group"
+                    aria-label={`Request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
+                    className={cn(
+                      ROW_CLASS,
+                      "surface-panel grid gap-1 p-4 text-left transition-colors hover:bg-muted/40",
+                      r.overdue && "border-destructive/50",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className={cn("font-mono font-semibold", overdueText(r.overdue))}>
+                          {r.order.order_no}<BranchTag of={r.order} />
+                        </span>
+                        <CsmTag id={r.order.created_by} name={r.order.creator_name} compact />
+                        <PaymentStatusBadge status={r.status} />
+                      </div>
+                      <span className="text-lg font-semibold tabular-nums">{formatRupees(r.amount)}</span>
+                    </div>
+                    <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {r.payee ? `${payeeName(r)} · asked by ${r.requester.name}` : `${r.requester.name} · ${roleLabel(r.requester.role)}`} · {formatWhen(r.created_at)}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {r.order_money?.over_value && (
+                        <span className="flex items-center gap-1 text-destructive">
+                          <AlertTriangle className="h-3 w-3" /> Over order value
+                        </span>
+                      )}
+                      <TimerChips timers={statusTimers(r)} />
+                      {r.bill_missing ? (
+                        <BillMissing timer={billTimer(r)} />
+                      ) : (
+                        fileCount(r) > 0 && (
+                          <span className="flex items-center gap-1">
+                            <Paperclip className="h-3 w-3" /> {fileCount(r)}
+                          </span>
+                        )
+                      )}
+                    </div>
+                    <NumberDiffers request={r} />
+                    {tab === "queue" && <RowActions request={r} onPick={setDeciding} className="mt-2" />}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="surface-panel hidden overflow-x-auto md:block">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="whitespace-nowrap">Order{t.filter("Order")}{t.filter("Date")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Pay to{t.filter("Person")}</TableHead>
+                  <TableHead className="whitespace-nowrap">For{t.filter("For")}</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">Amount{t.filter("Amount")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Bill{t.filter("Bill")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Status{t.filter("Status")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Waiting{t.filter("Waiting")}</TableHead>
+                  {decides && <TableHead className="whitespace-nowrap text-right">Decide</TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {isLoading || (error && !data) ? (
+                  <TableStateRow
+                    colSpan={columns}
+                    loading={isLoading}
+                    loadingLabel="Loading requests…"
+                    error={error}
+                    onRetry={() => refetch()}
+                  />
+                ) : t.rows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={columns} className="p-8 text-center text-muted-foreground">
+                      {nothing}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  t.rows.map((r) => (
+                    <TableRow
+                      key={r.id}
+                      {...rowOpen(() => setOpenId(r.id))}
+                      className={cn(
+                        ROW_CLASS,
+                        r.overdue && "bg-destructive/5 hover:bg-destructive/10",
+                      )}
+                      aria-label={`Open request on ${r.order.order_no} for ${payeeName(r)}, ${formatRupees(r.amount)}`}
+                    >
+                      <TableCell>
+                        <div
+                          className={cn(
+                            "whitespace-nowrap font-mono font-semibold",
+                            overdueText(r.overdue),
+                          )}
+                        >
+                          {r.order.order_no}<BranchTag of={r.order} />
+                        </div>
+                        <CsmTag id={r.order.created_by} name={r.order.creator_name} compact className="block" />
+                        <div
+                          className="max-w-[12rem] truncate text-xs text-muted-foreground"
+                        >
+                          <ClientName name={r.order.client_name} />
+                        </div>
+                        <div className="whitespace-nowrap text-xs text-muted-foreground">
+                          {formatWhen(r.created_at)}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="whitespace-nowrap">{payeeName(r)}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {r.payee ? `Asked by ${r.requester.name}` : roleLabel(r.requester.role)}
+                        </div>
+                        <NumberDiffers request={r} />
+                      </TableCell>
+                      <TableCell className="max-w-[16rem]">
+                        <div className="line-clamp-2 text-sm">{expenseText(r)}</div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="whitespace-nowrap font-semibold tabular-nums">
+                          {formatRupees(r.amount)}
+                        </div>
+                        {r.order_money?.over_value && (
+                          <div
+                            className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-destructive"
+                            title={`Asked ${formatRupees(r.order_money.requested)} on an order worth ${formatRupees(r.order_money.order_value)}`}
+                          >
+                            <AlertTriangle className="h-3 w-3" /> Over order value
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        <div>{r.bill_details_required ? "Need to submit" : "No need"}</div>
+                        {r.bill_missing ? (
+                          <BillMissing timer={billTimer(r)} />
+                        ) : (
+                          fileCount(r) > 0 && (
+                            <div className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+                              <Paperclip className="h-3 w-3" /> {fileCount(r)}
+                            </div>
+                          )
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <PaymentStatusBadge status={r.status} />
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap"><Waiting timer={statusTimers(r)[0]} /></TableCell>
+                      {decides && (
+                        <TableCell>
+                          <RowActions request={r} onPick={setDeciding} className="flex-nowrap justify-end" />
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+
+          {guide && <div className="mt-4">{guide}</div>}
+        </>
+      )}
+
+      {deciding && <PaymentActionDialog request={deciding.request} action={deciding.action} onClose={() => setDeciding(null)} />}
       <PaymentRequestSheet
         requestId={openId}
         onClose={() => setOpenId(null)}
       />
     </>
+  );
+}
+
+/** What can be decided from the list itself. */
+const ROW_ACTIONS = ["APPROVE", "RETURN", "REJECT"] as const;
+
+function RowActions({ request: r, onPick, className }: { request: PaymentRequest; onPick: (d: { request: PaymentRequest; action: PaymentActionName }) => void; className?: string }) {
+  const actions = ROW_ACTIONS.filter((a) => r.actions.includes(a));
+  if (!actions.length) return null;
+  return (
+    <div data-actions="" className={cn("flex flex-wrap gap-1.5", className)}>
+      {actions.map((a) => (
+        <Button
+          key={a}
+          size="sm"
+          variant={a === "APPROVE" ? "default" : "outline"}
+          className={cn(a === "RETURN" && SEND_BACK, a === "REJECT" && "text-destructive hover:text-destructive")}
+          disabled={!!r.blocked_actions?.[a]}
+          title={r.blocked_actions?.[a]}
+          aria-label={`${ACTION_LABELS[a]} ${formatRupees(r.amount)} for ${payeeName(r)}`}
+          onClick={() => onPick({ request: r, action: a })}
+        >
+          {ACTION_LABELS[a]}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function Waiting({ timer }: { timer?: PaymentTimer }) {
+  if (!timer) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className={cn("tabular-nums", overdueText(timer.overdue))} title={`${timer.label}, since ${formatWhen(timer.since)}`}>
+      {timer.days === 0 ? "Today" : workingDays(timer.days)}
+    </span>
+  );
+}
+
+/** To be paid on another number than the one saved in the person's bank details. */
+export function NumberDiffers({ request: r }: { request: PaymentRequest }) {
+  if (!r.saved_upi_number) return null;
+  return (
+    <div className="flex items-center gap-1 text-xs font-medium text-orange-700 dark:text-orange-400" title={`Saved number: ${spacedMobile(r.saved_upi_number)}`}>
+      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden /> Different From Saved Number
+    </div>
   );
 }
 

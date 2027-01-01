@@ -208,7 +208,7 @@ function StageOrders({
 }
 
 /** One row per order: its number, client, value, how long it has waited, and a way in. */
-export function OrderRowsTable({
+function OrderRowsTable({
   label,
   orders,
   viewMode,

@@ -1,7 +1,8 @@
+import { SENT_BACK } from "@/components/approvals/AnswerDialog";
 import { useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
-import type { CsmDayStatus, DayRequest, LeaveStatus } from "@/api/csmRequests";
+import type { CsmDayStatus, CsmLeave, DayRequest, LeaveStatus } from "@/api/csmRequests";
 import { kindOf } from "@/components/attendance/day-kinds";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -34,8 +35,9 @@ const LEAVE_STATUS: Record<LeaveStatus, [string, string]> = {
   REJECTED: ["Rejected", BAD],
   CANCELLED: ["Withdrawn", OFF],
 };
-export const DayPill = ({ s }: { s: DayRequest["status"] }) => <span className={cn(PILL, DAY_STATUS[s][1])}>{DAY_STATUS[s][0]}</span>;
-export const LeavePill = ({ s }: { s: LeaveStatus }) => <span className={cn(PILL, LEAVE_STATUS[s][1])}>{LEAVE_STATUS[s][0]}</span>;
+const pill = ([label, cls]: [string, string], back?: boolean) => <span className={cn(PILL, back ? SENT_BACK.cls : cls)}>{back ? SENT_BACK.label : label}</span>;
+export const DayPill = ({ of }: { of: Pick<DayRequest, "status" | "sent_back"> }) => pill(DAY_STATUS[of.status], of.sent_back);
+export const LeavePill = ({ of }: { of: Pick<CsmLeave, "status" | "sent_back"> }) => pill(LEAVE_STATUS[of.status], of.sent_back);
 
 /** Asks for the reason of a refusal, and sends it. */
 export function ReasonDialog({ title, about, button, busy, onSend, onClose }: { title: string; about?: ReactNode; button: string; busy: boolean; onSend: (reason: string) => void; onClose: () => void }) {

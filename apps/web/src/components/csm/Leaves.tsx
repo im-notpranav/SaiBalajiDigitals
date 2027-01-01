@@ -6,6 +6,8 @@ import { CalendarOff, Check, Loader2, Plus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { askCsmLeave, fetchCovering, fetchCovers, fetchCsmLeaves, moveCsmLeave, type CsmLeave } from "@/api/csmRequests";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { Panel } from "@/components/reports/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,7 +32,7 @@ export function useMoveLeave(onDone?: () => void) {
   return useMutation({
     mutationFn: ({ id, how, ...data }: { id: number; how: Parameters<typeof moveCsmLeave>[1]; note?: string | null; cover_id?: number }) => moveCsmLeave(id, how, data),
     onSuccess: (_, { how }) => {
-      toast.success({ accept: "Accepted. It is with the Admin now.", refuse: "Refused. The CSM picks someone else.", cover: "Sent to the other CSM", approve: "Leave approved. Both CSMs are told.", reject: "Leave rejected", cancel: "Leave withdrawn" }[how]);
+      toast.success({ accept: "Accepted. It is with the Admin now.", refuse: "Refused. The CSM picks someone else.", cover: "Sent to the other CSM", approve: "Leave approved. Both CSMs are told.", reject: "Leave rejected", back: "Sent back. The CSM can correct it and send it again.", cancel: "Leave withdrawn" }[how]);
       onDone?.();
     },
     onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
@@ -97,7 +99,7 @@ function LeaveRow({ l }: { l: CsmLeave }) {
         <p className="as-typed break-words text-xs text-muted-foreground">{l.reason}</p>
         {l.decision_note && <p className="as-typed text-xs">{l.decider?.name}: {l.decision_note}</p>}
       </div>
-      <LeavePill s={l.status} />
+      <LeavePill of={l} />
       <div data-actions="" className="flex flex-wrap gap-2">
         {l.can_answer && <Button size="sm" variant="outline" disabled={move.isPending} onClick={() => setRefusing(true)}><X aria-hidden /> Refuse</Button>}
         {l.can_answer && <Button size="sm" disabled={move.isPending} onClick={() => move.mutate({ id: l.id, how: "accept" })}><Check aria-hidden /> I will cover</Button>}
@@ -118,17 +120,18 @@ function LeaveRow({ l }: { l: CsmLeave }) {
   );
 }
 
-function AskLeave({ onClose }: { onClose: () => void }) {
+export function AskLeave({ back, onClose }: { /** One sent back: its days, reason and cover, who answers afresh. */ back?: Again<"csm_leave">; onClose: () => void }) {
   const qc = useQueryClient();
   const today = format(new Date(), "yyyy-MM-dd");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [reason, setReason] = useState("");
-  const [cover, setCover] = useState<number | null>(null);
-  const [urgent, setUrgent] = useState(false);
+  const over = !!back && back.ask.to < today;
+  const [from, setFrom] = useState(!back || over ? "" : back.ask.from < today ? today : back.ask.from);
+  const [to, setTo] = useState(!back || over ? "" : back.ask.to);
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
+  const [cover, setCover] = useState<number | null>(over ? null : (back?.ask.cover_id ?? null));
+  const [urgent, setUrgent] = useState(back?.ask.urgent ?? false);
   const ok = !!from && !!to && from <= to && !!cover && reason.trim().length >= 3;
   const send = useMutation({
-    mutationFn: () => askCsmLeave({ from, to, reason: reason.trim(), cover_id: cover!, urgent }),
+    mutationFn: () => askCsmLeave({ from, to, reason: reason.trim(), cover_id: cover!, urgent, return_id: back?.id }),
     onSuccess: ({ leave }) => {
       toast.success(`Sent to ${leave.cover?.name ?? "the other CSM"}`, { description: "After they accept, the Admin approves. Your leave starts only then." });
       KEYS.forEach((key) => void qc.invalidateQueries({ queryKey: [key] }));
@@ -145,6 +148,7 @@ function AskLeave({ onClose }: { onClose: () => void }) {
           <DialogTitle>Ask for leave</DialogTitle>
           <DialogDescription>The CSM you pick accepts first, then the Admin approves.</DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} asked />}
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok && !send.isPending) send.mutate(); }}>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-xs font-medium">First day<Input type="date" min={today} value={from} onChange={(e) => days(e.target.value, !to || to < e.target.value ? e.target.value : to)} required /></label>

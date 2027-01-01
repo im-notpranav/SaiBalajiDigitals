@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { prisma } from "../utils/prisma";
 import { withFy } from "../utils/fy";
 import { billingFigures } from "../utils/order-billing";
-import { isClosed } from "../utils/order-status";
+import { isClosed, NOT_CANCELLED } from "../utils/order-status";
 import { stageOf } from "./day-sheets.controller";
 
 /**
@@ -12,7 +12,7 @@ import { stageOf } from "./day-sheets.controller";
 export const csmOrders = async (req: Request, res: Response) => {
   try {
     const orders = await prisma.order.findMany({
-      where: withFy({ merged_into_id: null }, req.fy),
+      where: withFy({ merged_into_id: null, ...NOT_CANCELLED }, req.fy),
       include: {
         items: { include: { assignments: { select: { id: true } } } },
         stores: { select: { id: true, location: true, no_printing: true, installed_at: true } },

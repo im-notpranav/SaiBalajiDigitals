@@ -4,9 +4,10 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
-import { Inbox, Loader2 } from "lucide-react";
+import { Inbox, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
-import { decideLowRates, fetchLowRates, type LowRateOrder } from "@/api/rateCards";
+import { decideLowRates, fetchLowRates, rejectLowRates, type LowRateOrder } from "@/api/rateCards";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { ClientName } from "@/components/common/ClientName";
 import { Size } from "@/components/common/Size";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
@@ -19,6 +20,7 @@ import { cn } from "@/lib/utils";
 
 type Line = LowRateOrder["lines"][number];
 type Decide = (orderId: number, body: { rates: { id: number; rate: number }[]; note: string | null }) => Promise<unknown>;
+type Refuse = (orderId: number, note: string, back: boolean) => Promise<unknown>;
 
 const amountAt = (l: Line, rate: number) => Math.round((l.per_piece ? l.qty : l.total_sft) * rate * 100) / 100;
 
@@ -33,7 +35,7 @@ export function LowRates({ onDone }: { onDone: () => void }) {
     <div className="grid gap-3">
       {data.orders.map((o) => (
         <section key={o.order.id} className="surface-panel p-3 sm:p-4">
-          <LowRateReview order={o} decide={decideLowRates} onDone={() => { void refetch(); onDone(); }} link />
+          <LowRateReview order={o} decide={decideLowRates} refuse={rejectLowRates} onDone={() => { void refetch(); onDone(); }} link />
         </section>
       ))}
     </div>
@@ -41,9 +43,11 @@ export function LowRates({ onDone }: { onDone: () => void }) {
 }
 
 /** One order's low rates: keep each typed rate or type another. The Super Admin also sees the minimum. */
-export function LowRateReview({ order: o, decide, onDone, link = false }: { order: LowRateOrder; decide: Decide; onDone: () => void; link?: boolean }) {
+export function LowRateReview({ order: o, decide, refuse, onDone, link = false }: { order: LowRateOrder; decide: Decide; refuse: Refuse; onDone: () => void; link?: boolean }) {
   const [rates, setRates] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
+  const [answering, setAnswering] = useState<Answer | null>(null);
+  const who = o.by.map((b) => b.name).join(", ") || "The CSM";
   const seesMinimum = o.lines.some((l) => l.standard != null);
   const typed = (l: Line) => rates[l.id] ?? String(l.rate);
   const valid = (l: Line) => /^\d+(\.\d{1,2})?$/.test(typed(l).trim()) && Number(typed(l)) > 0;
@@ -57,7 +61,18 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
     },
     onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
   });
+  const answer = useMutation({
+    mutationFn: (text: string) => refuse(o.order.id, text, answering === "back"),
+    onSuccess: () => {
+      toast.success(answered(answering!, who));
+      setAnswering(null);
+      onDone();
+    },
+    onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
+  });
+  const busy = save.isPending || answer.isPending;
   return (
+    <>
     <form
       className="grid gap-3"
       onSubmit={(e) => {
@@ -132,13 +147,21 @@ export function LowRateReview({ order: o, decide, onDone, link = false }: { orde
           })}
         </TableBody>
       </Table>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for the CSM (optional)" aria-label="Note for the CSM" className="flex-1" />
-        <Button type="submit" disabled={save.isPending || !o.lines.every(valid)} className={cn("shrink-0")}>
+      <div data-actions="" className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for the CSM (optional)" aria-label="Note for the CSM" className="min-w-48 flex-1" />
+        <Button type="button" variant="outline" className="shrink-0" disabled={busy} onClick={() => setAnswering("reject")}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+        <SendBackButton className="shrink-0" disabled={busy} onClick={() => setAnswering("back")} />
+        <Button type="submit" disabled={busy || !o.lines.every(valid)} className={cn("shrink-0")}>
           {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {changed.length ? `Save ${changed.length} changed rate${changed.length === 1 ? "" : "s"}` : `Approve typed rate${o.lines.length === 1 ? "" : "s"}`}
         </Button>
       </div>
     </form>
+    {answering && (
+      <AnswerDialog how={answering} what={`the rates on ${o.order.order_no}`} who={who} busy={answer.isPending} onSend={(text) => answer.mutate(text)} onClose={() => setAnswering(null)}>
+        <p className="text-sm">{answering === "back" ? "The lines take the allowed rate until the CSM sends it again." : "The lines take the allowed rate."}</p>
+      </AnswerDialog>
+    )}
+    </>
   );
 }

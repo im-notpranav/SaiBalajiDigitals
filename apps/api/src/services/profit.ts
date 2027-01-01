@@ -126,9 +126,9 @@ function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRa
     const usual = i.is_transport ? NO_COST : rateOn(rates.get(nameKey(i.media)), b.order_date);
     return {
       id: i.id, own: own.has(i.id), usual: usual && { rate: usual.rate, per_piece: usual.per_piece, ...("standard_used" in usual && usual.standard_used ? { standard_used: true } : {}) },
-      media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: incomeOf(i), kind: kindOf(i),
-      // A lump-sum order makes nothing: its costs are its payments.
-      cost: own.has(i.id) ? costAt(own.get(i.id)!, i) : o.is_lump_sum || notMade(i) ? NO_COST : costAt(usual, i),
+      media: i.media, qty: Number(i.qty), sft: Number(i.total_sft), income: o.cancelled_at ? 0 : incomeOf(i), kind: kindOf(i),
+      // A lump-sum order makes nothing: its costs are its payments. A cancelled one cost what was printed.
+      cost: o.cancelled_at && !i.production_completed ? NO_COST : own.has(i.id) ? costAt(own.get(i.id)!, i) : o.is_lump_sum || notMade(i) ? NO_COST : costAt(usual, i),
     };
   });
   const missing = [...new Set(lines.filter((l) => !l.cost).map((l) => l.media))];
@@ -136,7 +136,7 @@ function profitRow(o: RegisterOrder, short: (n: string) => string, rates: CostRa
   const m = billingFigures(o);
   const written = Math.min(m.value + m.tax - m.credited, Number(o.write_off_amount ?? 0));
   const write_off = m.value > 0 ? round2((written * m.value) / (m.value + m.tax)) : 0;
-  const income = round2(m.value - m.credited - write_off);
+  const income = o.cancelled_at ? 0 : round2(m.value - m.credited - write_off);
   const production = add(lines, (l) => l.cost?.cost ?? 0);
   const paid = add(payments.filter((p) => p.paid), (p) => p.amount);
   const expected = add(payments.filter((p) => !p.paid), (p) => p.amount);
@@ -206,9 +206,11 @@ export async function profitAndLoss(r: ReportRange, f: RegisterFilters): Promise
   ]);
   const ids = [...closed.map((c) => c.o.id), ...open.map((o) => o.id)];
   const [payments, own] = await Promise.all([paymentsOf(ids), ownCostsOf(ids)]);
-  const done = closed.map(({ o, on }) => {
+  const done = closed.flatMap(({ o, on }) => {
     const p = profitRow(o, short, rates, own, payments.get(o.id) ?? []);
-    return { ...p, row: { ...p.row, closed_on: istDay(on) } };
+    // A cancelled order earned nothing. It is here only for what was already spent on it.
+    if (o.cancelled_at && !p.row.expenses && !p.row.missing.length) return [];
+    return [{ ...p, row: { ...p.row, closed_on: istDay(on) } }];
   });
   const rows = done.map((d) => d.row);
   const running = open.map((o) => profitRow(o, short, rates, own, payments.get(o.id) ?? []).row);

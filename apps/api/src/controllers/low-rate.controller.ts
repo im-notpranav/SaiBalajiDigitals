@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { serializeDecimals } from "../utils/serialize";
+import { returnFailed, sendsBack } from "../services/approval-returns";
 import { settleLowRates, waitingLowRates } from "../services/low-rate";
 
 /** Orders with a rate below the standard, waiting for approval (owner, 2026-12-28). */
@@ -26,7 +27,7 @@ const schema = z.object({
 
 /**
  * POST /api/rate-cards/low-rates/:id/approve {rates?, note?}: each line keeps its rate, or takes
- * the one given. POST .../reject {note}: every waiting line takes the standard rate.
+ * the one given. POST .../reject {note, send_back?}: every waiting line takes the standard rate.
  */
 export const decideLowRates = (approve: boolean) => async (req: Request, res: Response) => {
   try {
@@ -37,10 +38,11 @@ export const decideLowRates = (approve: boolean) => async (req: Request, res: Re
     const { note } = parsed.data;
     if (!approve && (note?.length ?? 0) < 3) return res.status(400).json({ message: "Say why the rate is rejected." });
     const rates = new Map((parsed.data.rates ?? []).map((r) => [r.id, r.rate]));
-    const done = await settleLowRates(orderId, req.user!, (l) => (approve ? (rates.get(l.id) ?? l.rate) : l.standard), note);
+    const done = await settleLowRates(orderId, req.user!, (l) => (approve ? (rates.get(l.id) ?? l.rate) : l.standard), note, !approve && sendsBack(req));
     if (!done) return res.status(409).json({ message: "Nothing waits on this order any more. Someone may have decided it already." });
     return res.json(done);
   } catch (err) {
+    if (returnFailed(res, err)) return;
     console.error("decideLowRates", err);
     return res.status(500).json({ message: "Internal server error" });
   }

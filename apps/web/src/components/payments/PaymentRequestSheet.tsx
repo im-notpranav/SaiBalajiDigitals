@@ -1,77 +1,57 @@
-import { BranchTag } from "@/components/orders/BranchTag";
-import { useAuth } from "@/lib/auth-store";
-import { ClientName } from "@/components/common/ClientName";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardList, Copy, Loader2 } from "lucide-react";
+import { AlertTriangle, ClipboardList, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { ClientName } from "@/components/common/ClientName";
+import { BranchTag } from "@/components/orders/BranchTag";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { apiErrorMessage } from "@/api/allocation";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { apiErrorMessage, formatJobDates } from "@/api/allocation";
-import {
-  expenseText,
-  fileUrl,
   PAYMENT_STATUS_LABELS,
+  expenseText,
   fetchPaymentRequest,
+  fileUrl,
   formatRupees,
   formatWhen,
   nextStepFor,
   payeeName,
-  roleLabel,
   paymentAction,
+  roleLabel,
   type PaymentActionName,
   type PaymentEvent,
   type PaymentRequest,
+  type PaymentRequestDetail,
 } from "@/api/payments";
-import {
-  PaymentStatusBadge,
-  RequestFields,
-  UPI_METHOD_LABELS,
-  draftFrom,
-  payeeText,
-  qrOfDraft,
-  readDraft,
-  type QrChoice,
-  type RequestDraft,
-} from "./PaymentBits";
+import { useAuth } from "@/lib/auth-store";
+import { leftToPay } from "@/lib/payment-due";
+import { spacedMobile } from "@/lib/upi";
+import { cn } from "@/lib/utils";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { BankSelect } from "./Banks";
-import { OrderPeek } from "./OrderPeek";
-import { PayPanel } from "./PayPanel";
-import { QrPicture, qrWhen } from "./PayQr";
 import { ExpensePanel } from "./ExpensePanel";
 import { MoneyMoves } from "./MoneyMoves";
-import { overdueText } from "./PaymentTimers";
+import { OrderPeek } from "./OrderPeek";
+import { ACTION_LABELS, PaymentActionDialog } from "./PaymentActionDialog";
+import { CopyButton, PaymentStatusBadge, SEND_BACK, UPI_METHOD_LABELS, payeeText } from "./PaymentBits";
+import { PayPanel } from "./PayPanel";
+import { QrPicture, qrWhen } from "./PayQr";
+import { TimerChips } from "./PaymentTimers";
 
 /**
- * One payment request (simplified, owner 2026-12-22): how much, what for, who gets it and the
- * files, with the decision at the foot. Everything else is under "More details".
+ * One payment request in a single box that needs no scrolling on a laptop (owner, 2027-01-01): plain
+ * "label: value" lines, the decision always at the foot, and the files, expenses and history in tabs
+ * inside the same box.
  */
-
-const ACTION_LABELS: Record<PaymentActionName, string> = {
-  APPROVE: "Accept",
-  REJECT: "Reject",
-  RESUBMIT: "Correct and Send Again",
-  CANCEL: "Withdraw Request",
-  MARK_PAID: "Mark paid",
-  CLOSE: "Close",
-};
 
 const EVENT_LABELS: Record<PaymentEvent["action"], string> = {
   SUBMIT: "Raised",
   APPROVE: "Approved",
   REJECT: "Rejected",
-  RETURN: "Returned for info",
+  RETURN: "Sent back",
   RESUBMIT: "Sent again",
   CANCEL: "Withdrawn",
   MARK_PAID: "Marked paid",
@@ -86,45 +66,36 @@ const EVENT_LABELS: Record<PaymentEvent["action"], string> = {
 };
 
 /** Buttons in the order they read best; the first open one is the primary action. */
-const ACTION_ORDER: PaymentActionName[] = [
-  "APPROVE",
-  "MARK_PAID",
-  "CLOSE",
-  "RESUBMIT",
-  "REJECT",
-  "CANCEL",
-];
+const ACTION_ORDER: PaymentActionName[] = ["APPROVE", "MARK_PAID", "CLOSE", "RESUBMIT", "RETURN", "REJECT", "CANCEL"];
 
-export function PaymentRequestSheet({
-  requestId,
-  onClose,
-}: {
-  requestId: number | null;
-  onClose: () => void;
-}) {
+type Tab = "details" | "files" | "money" | "history";
+
+/** On a laptop the other tabs lie over the details, so the box keeps one size. */
+const OVER = "mt-0 sm:absolute sm:inset-0 sm:overflow-y-auto";
+
+export function PaymentRequestSheet({ requestId, onClose }: { requestId: number | null; onClose: () => void }) {
   const [action, setAction] = useState<PaymentActionName | null>(null);
-  const role = useAuth().user?.role;
-  const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || role === "OPERATIONS_HEAD";
   const [peek, setPeek] = useState(false);
+  const [tab, setTab] = useState<Tab>("details");
+  const [bank, setBank] = useState<number | null>(null);
+  const qc = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ["payment-requests", "detail", requestId],
     queryFn: () => fetchPaymentRequest(requestId!),
     enabled: requestId != null,
   });
   const r = data?.request;
-  const returned = [...(data?.events ?? [])].reverse().find((e) => e.action === (r?.status === "REJECTED" ? "REJECT" : "RETURN"));
   const canPay = !!r?.actions.includes("MARK_PAID") && !r.blocked_actions?.MARK_PAID;
-  // Paying has its own panel, with its own buttons.
+  // Paying has its own form, with its own buttons.
   const actions = canPay ? [] : ACTION_ORDER.filter((a) => r?.actions.includes(a));
   // Held-up actions show disabled with the reason beside them; the API refuses them too.
   const blocked = r?.blocked_actions ?? {};
-  const blockedReasons = [...new Set(actions.map((a) => blocked[a]).filter(Boolean))] as string[];
-
-  const [bank, setBank] = useState<number | null>(null);
-  const qc = useQueryClient();
+  // Correcting opens all the same when only the bill is missing: it is added in there.
+  const heldUp = (a: PaymentActionName) => !!blocked[a] && !(a === "RESUBMIT" && r?.attachment_counts.BILL === 0);
+  const reasons = [...new Set(actions.map((a) => blocked[a]).filter(Boolean))] as string[];
   /** Approving at Cost Control's stage is what sends the money out, so it names the bank. */
-  const picksBank = r?.status === "CCM_REVIEW" && actions.includes("APPROVE");
-  // The usual approval needs no second window: the bank is picked here.
+  const picksBank = r?.status === "CCM_REVIEW" && actions.includes("APPROVE") && !r.fallback_reason_required;
+
   const approve = useMutation({
     mutationFn: () => paymentAction(r!.id, "APPROVE", { bank_id: bank }),
     onSuccess: (res) => {
@@ -140,358 +111,287 @@ export function PaymentRequestSheet({
   useEffect(() => {
     setBank(null);
     setPeek(false);
+    setAction(null);
+    setTab("details");
   }, [requestId]);
   const act = (a: PaymentActionName) => (a === "APPROVE" && !r?.fallback_reason_required ? approve.mutate() : setAction(a));
 
+  const files = data?.attachments.length ?? 0;
+  const hasMoney = !!r && (r.expense.amount != null || r.expense.can_send || r.money.can_record || r.money.moves.length > 0);
+  const moneyWaits = !!r && (r.expense.can_send || r.expense.can_check);
+  const addsBill = !!r?.bill_missing && r.attach_kinds.includes("BILL");
+  const waiting = r?.timers.filter((t) => t.kind !== "BILL") ?? [];
+
   return (
     <Dialog open={requestId != null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[94dvh] max-w-xl gap-3 overflow-y-auto p-4 sm:p-5">
-        {isLoading || !r ? (
+      <DialogContent className="flex max-h-[calc(100dvh-1rem)] max-w-4xl flex-col gap-0 p-0 sm:overflow-hidden sm:p-0">
+        {isLoading || !r || !data ? (
           <>
             <DialogTitle className="sr-only">Payment request</DialogTitle>
+            <DialogDescription className="sr-only">Loading the request.</DialogDescription>
             <div className="flex h-40 items-center justify-center text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin" aria-label="Loading" />
+              {isLoading ? <Loader2 className="h-5 w-5 animate-spin" aria-label="Loading" /> : "This request could not be opened."}
             </div>
           </>
         ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle className="flex flex-wrap items-center gap-2">
-                <span className={cn("break-all font-mono", overdueText(r.overdue))}>{r.order.order_no}<BranchTag of={r.order} /></span>
+          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="flex min-h-0 flex-col max-sm:min-h-fit">
+            <div className="grid gap-2 border-b px-4 pb-2 pt-3">
+              <div className="flex flex-wrap items-center gap-2 pr-8">
+                <DialogTitle className="pr-0 text-base">Payment Request {r.id}</DialogTitle>
                 <PaymentStatusBadge status={r.status} />
-              </DialogTitle>
-              <DialogDescription>
-                <ClientName name={r.order.client_name} />
-                {r.store_names.length > 0 && ` · ${r.store_names[0]}${r.store_names.length > 1 ? ` and ${r.store_names.length - 1} more` : ""}`}
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-blue-500/5 p-3">
-              <div className="min-w-0">
-                <div className="text-3xl font-bold tabular-nums">{formatRupees(r.amount)}</div>
-                <div className="mt-0.5 text-sm">{expenseText(r)}</div>
+                <TimerChips timers={waiting} />
               </div>
-              <div className="min-w-0 text-sm sm:text-right">
-                <div className="font-medium">{payeeName(r)}</div>
-                {r.payee && <div className="text-xs text-muted-foreground">Asked by {r.requester.name}</div>}
-                {r.upi_id ? <button
-                  type="button"
-                  aria-label={`Copy ${UPI_METHOD_LABELS[r.upi_method]}`}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(r.upi_id!);
-                    toast.success(`${UPI_METHOD_LABELS[r.upi_method]} copied`);
-                  }}
-                >
-                  <span className="as-typed break-all">{payeeText(r)}</span>
-                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                </button> : r.qr && !canPay ? <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="mt-1 h-20 w-20 sm:ml-auto" /> : <div className="text-xs text-muted-foreground">{payeeText(r)}</div>}
+              <DialogDescription className="sr-only">
+                {formatRupees(r.amount)} for {payeeName(r)} on order {r.order.order_no}
+              </DialogDescription>
+              <TabsList className="justify-self-start">
+                <TabsTrigger value="details">Details</TabsTrigger>
+                <TabsTrigger value="files">
+                  Files ({files}) {r.bill_missing && <Dot label="Bill missing" />}
+                </TabsTrigger>
+                {hasMoney && (
+                  <TabsTrigger value="money">
+                    Expenses {moneyWaits && <Dot label="Waiting for you" />}
+                  </TabsTrigger>
+                )}
+                <TabsTrigger value="history">History ({data.events.length})</TabsTrigger>
+              </TabsList>
+            </div>
+
+            <div className="min-h-0 px-4 py-3 sm:overflow-y-auto">
+              <Alerts request={r} events={data.events} />
+              <div className="relative sm:min-h-64">
+                <TabsContent value="details" forceMount className="mt-0 max-sm:data-[state=inactive]:hidden sm:data-[state=inactive]:invisible">
+                  <Details request={r} bank={data.payee_bank} onPeek={() => setPeek(true)} />
+                </TabsContent>
+                <TabsContent value="files" className={OVER}>
+                  <AttachmentsPanel request={r} attachments={data.attachments} />
+                </TabsContent>
+                {hasMoney && (
+                  <TabsContent value="money" className={cn(OVER, "space-y-2")}>
+                    <ExpensePanel key={`${r.id}-${r.expense.sent_at}`} request={r} />
+                    <MoneyMoves key={`money-${r.id}`} request={r} />
+                  </TabsContent>
+                )}
+                <TabsContent value="history" className={OVER}>
+                  <ol className="ml-1.5 grid gap-2.5 border-l pl-4" aria-label="History">
+                    {data.events.map((e) => (
+                      <li key={e.id} className="relative text-sm">
+                        <span className="absolute -left-[1.3rem] top-1.5 h-2 w-2 rounded-full bg-primary/70" aria-hidden />
+                        <span className="font-medium">{EVENT_LABELS[e.action]}</span>
+                        <span className="text-muted-foreground"> · {e.actor?.name ?? "—"} · {formatWhen(e.created_at)}</span>
+                        {e.note && <div className="as-typed break-words text-muted-foreground">{e.note}</div>}
+                      </li>
+                    ))}
+                  </ol>
+                </TabsContent>
               </div>
             </div>
-            {r.qr?.changed && !canPay && (
-              <p className="flex items-start gap-1.5 rounded-xl border border-orange-400/60 bg-orange-500/10 px-3 py-2 text-sm">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden /> The QR was changed after the request was made. {qrWhen(r.qr)}.
-              </p>
-            )}
-            {reviewer && !r.order.is_general && (
-              <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setPeek(true)}>
-                <ClipboardList className="mr-1.5 h-4 w-4" aria-hidden /> View Order Details
-              </Button>
-            )}
 
-            {(r.status === "INFO_REQUESTED" || r.status === "REJECTED") && returned?.note && (
-              <p className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
-                <span className="font-medium">{returned.actor?.name ?? "A reviewer"} {r.status === "REJECTED" ? "rejected it" : "asked"}:</span> {returned.note}
-              </p>
-            )}
-            {r.order_money?.over_value && (
-              <p className="flex items-center gap-1.5 text-sm text-destructive">
-                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden /> Requests on this order add up to more than its value.
-              </p>
-            )}
-
-            <ExpensePanel key={`${r.id}-${r.expense.sent_at}`} request={r} />
-            <MoneyMoves key={`money-${r.id}`} request={r} />
-            <AttachmentsPanel request={r} attachments={data?.attachments ?? []} />
-
-            <details className="group rounded-xl border">
-              <summary className="cursor-pointer select-none rounded-xl px-4 py-2.5 text-sm font-medium hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">More details</summary>
-              <div className="grid gap-4 border-t p-4">
-                {r.order_money && <OrderMoneyPanel request={r} />}
-                <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                  {r.work_job && <Row label="Field job">{r.work_job.work_details} · {formatJobDates(r.work_job.start_date, r.work_job.start_date)}</Row>}
-                  <Row label="Requested by">{r.requester.name} · {roleLabel(r.requester.role)}{r.requester.phone ? ` · ${r.requester.phone}` : ""}</Row>
-                  <Row label="Details">{r.order.is_general ? "General expense, no bill needed" : r.bill_details_required ? "Bill and expenses needed before closing" : "Not needed, the bill came with the request"}</Row>
-                  {r.remarks && <Row label="Notes">{r.remarks}</Row>}
-                  {r.bank && <Row label="Paid from">{r.bank.short_name}</Row>}
-                  {r.paid_at && <Row label="Paid">{formatRupees(r.paid_amount)}{r.payment_reference ? ` · ref ${r.payment_reference}` : ""} · {r.payer?.name} · {formatWhen(r.paid_at)}</Row>}
-                </dl>
-                <ol className="grid gap-3 border-l pl-4" aria-label="History">
-                  {(data?.events ?? []).map((e) => (
-                    <li key={e.id} className="relative text-sm">
-                      <span className="absolute -left-[1.3rem] top-1.5 h-2 w-2 rounded-full bg-primary/70" aria-hidden />
-                      <span className="font-medium">{EVENT_LABELS[e.action]}</span>
-                      <span className="text-muted-foreground"> · {e.actor?.name ?? "—"} · {formatWhen(e.created_at)}</span>
-                      {e.note && <div className="text-muted-foreground">{e.note}</div>}
-                    </li>
+            <div className={cn("grid gap-2 border-t bg-background px-4 py-3", !canPay && "max-sm:sticky max-sm:bottom-0")}>
+              {canPay ? (
+                <PayPanel
+                  key={r.id}
+                  request={r}
+                  onPaid={onClose}
+                  onReject={r.actions.includes("REJECT") ? () => setAction("REJECT") : undefined}
+                  onReturn={r.actions.includes("RETURN") ? () => setAction("RETURN") : undefined}
+                />
+              ) : (
+                <>
+                  {reasons.map((why) => (
+                    <p key={why} className="text-xs text-muted-foreground">{why}</p>
                   ))}
-                </ol>
-              </div>
-            </details>
-
-            {canPay ? (
-              <PayPanel key={r.id} request={r} onPaid={onClose} onReject={r.actions.includes("REJECT") ? () => setAction("REJECT") : undefined} />
-            ) : actions.length > 0 ? (
-              <div className="space-y-3 border-t pt-4">
-                {picksBank && !r.fallback_reason_required && (
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="pr-bank">Pay from</Label>
-                    <BankSelect id="pr-bank" value={bank} onChange={setBank} paying={r.amount} />
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    {picksBank ? (
+                      <div className="grid w-full gap-1 sm:w-72">
+                        <Label htmlFor="pr-bank" className="text-xs">Pay From</Label>
+                        <BankSelect id="pr-bank" value={bank} onChange={setBank} paying={r.amount} />
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">{nextStepFor(r)}</p>
+                    )}
+                    <div data-dialog-footer="" className="ml-auto flex flex-wrap justify-end gap-2">
+                      {addsBill && tab !== "files" && <TabButton onClick={() => setTab("files")}>Add Bill</TabButton>}
+                      {moneyWaits && tab !== "money" && <TabButton onClick={() => setTab("money")}>{r.expense.can_check ? "Check Expenses" : "Enter Expenses"}</TabButton>}
+                      {[...actions].reverse().map((a) => (
+                        <Button
+                          key={a}
+                          variant={a === "REJECT" ? "destructive" : a === actions[0] ? "default" : "outline"}
+                          className={cn(a === "RETURN" && SEND_BACK)}
+                          disabled={heldUp(a) || approve.isPending || (a === "APPROVE" && picksBank && !bank)}
+                          title={blocked[a] ?? (a === "APPROVE" && picksBank && !bank ? "Choose the bank first" : undefined)}
+                          onClick={() => act(a)}
+                        >
+                          {ACTION_LABELS[a]}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
-                )}
-                {blockedReasons.map((why) => (
-                  <p key={why} className="text-xs text-muted-foreground">{why}</p>
-                ))}
-                <DialogFooter className="flex-row flex-wrap justify-end gap-2 sm:space-x-0">
-                  {[...actions].reverse().map((a) => (
-                    <Button
-                      key={a}
-                      variant={a === actions[0] ? "default" : a === "REJECT" ? "destructive" : "outline"}
-                      disabled={!!blocked[a] || approve.isPending || (a === "APPROVE" && picksBank && !r.fallback_reason_required && !bank)}
-                      title={blocked[a]}
-                      onClick={() => act(a)}
-                    >
-                      {ACTION_LABELS[a]}
-                    </Button>
-                  ))}
-                </DialogFooter>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">{nextStepFor(r)}</p>
-            )}
+                </>
+              )}
+            </div>
 
-            <ActionDialog
-              request={r}
-              action={action}
-              onClose={() => setAction(null)}
-              onReject={actions.includes("REJECT") && !blocked.REJECT ? () => setAction("REJECT") : undefined}
-            />
+            <PaymentActionDialog request={r} action={action} attachments={data.attachments} toCorrect={cameBack(r, data.events)?.note} onClose={() => setAction(null)} />
             <OrderPeek order={peek ? r.order : null} onClose={() => setPeek(false)} />
-          </>
+          </Tabs>
         )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function TabButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button type="button" variant="outline" className={SEND_BACK} onClick={onClick}>
+      {children}
+    </Button>
+  );
+}
+
+const Dot = ({ label }: { label: string }) => (
+  <span className="ml-1.5 h-2 w-2 rounded-full bg-orange-500" role="img" aria-label={label} title={label} />
+);
+
+/** The decision that sent it back to the requester, with its note. */
+function cameBack(r: PaymentRequest, events: PaymentEvent[]) {
+  const why = r.status === "REJECTED" ? "REJECT" : r.status === "INFO_REQUESTED" ? "RETURN" : null;
+  return why ? events.filter((e) => e.action === why).at(-1) : undefined;
+}
+
+/** What must be read before deciding: why it came back, and anything wrong with the money. */
+function Alerts({ request: r, events }: { request: PaymentRequest; events: PaymentEvent[] }) {
+  const back = cameBack(r, events);
   return (
     <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+      {back?.note && (
+        <Alert>
+          <span className="font-semibold">{back.action === "REJECT" ? "Rejected" : "Sent Back"} By {back.actor?.name ?? "The Reviewer"}:</span> <LongText text={back.note} />
+        </Alert>
+      )}
+      {r.qr?.changed && <Alert>The QR was changed after the request was made. {qrWhen(r.qr)}. Check with {payeeName(r)} before paying.</Alert>}
+      {r.order_money?.over_value && <Alert>Requests on this order add up to more than its value.</Alert>}
     </>
   );
 }
 
-function OrderMoneyPanel({ request }: { request: PaymentRequest }) {
-  const m = request.order_money!;
+function Alert({ children }: { children: ReactNode }) {
   return (
-    <div
-      className={cn(
-        "rounded-xl border p-3",
-        m.over_value && "border-destructive/40 bg-destructive/5",
-      )}
-    >
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <Stat label="Order value" value={formatRupees(m.order_value)} />
-        <Stat label={`Asked (${m.requests})`} value={formatRupees(m.requested)} />
-        <Stat label="Paid out" value={formatRupees(m.paid)} />
-      </div>
-      {m.over_value && (
-        <div className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
-          <AlertTriangle className="h-3.5 w-3.5" /> Requests on this order add up to more than its
-          value.
-        </div>
-      )}
+    <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-orange-400/60 bg-orange-500/10 px-3 py-1.5 text-sm">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+/** Typed text kept to two lines, with the rest one click away, so a long note does not stretch the box. */
+function LongText({ text }: { text: string }) {
+  if (text.length <= 90 && !text.includes("\n")) return <span className="as-typed break-words">{text}</span>;
   return (
-    <div>
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="font-semibold tabular-nums">{value}</div>
+    <span className="inline-block max-w-full align-top">
+      <span className="as-typed line-clamp-2 break-words">{text}</span>
+      <Popover>
+        <PopoverTrigger className="rounded text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Read All</PopoverTrigger>
+        <PopoverContent align="start" className="max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto text-sm">
+          <p className="as-typed whitespace-pre-wrap break-words">{text}</p>
+        </PopoverContent>
+      </Popover>
+    </span>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 py-1">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words font-medium">{children}</dd>
     </div>
   );
 }
 
-/** Confirm an action, collecting what it needs: a reason, the bank, or corrections. */
-function ActionDialog({
-  request,
-  action,
-  onClose,
-  onReject,
-}: {
-  request: PaymentRequest;
-  action: PaymentActionName | null;
-  onClose: () => void;
-  /** Set when this viewer may reject: the approve window then offers it, and asks for the reason. */
-  onReject?: () => void;
-}) {
-  const qc = useQueryClient();
-  const [note, setNote] = useState("");
-  const [bank, setBank] = useState<number | null>(null);
-  const [draft, setDraft] = useState<RequestDraft>(draftFrom(request));
-  const [error, setError] = useState<string | null>(null);
-  const me = useAuth().user?.id;
-  const byName = !!request.payee && request.payee.id == null;
-  const paidTo = request.payee ?? request.requester;
-  /** Who can be paid on a QR: someone given by name, or field staff on their saved one. */
-  const qr: QrChoice | undefined = byName
-    ? { kind: "photo", name: payeeName(request), kept: request.qr }
-    : paidTo.role !== "CSM"
-      ? { kind: "saved", name: paidTo.name, qr: request.saved_qr, own: paidTo.id === me }
-      : undefined;
+/** What the bill still needs, in a few words. */
+function billText(r: PaymentRequest): string {
+  if (r.order.is_general) return "Not needed";
+  if (!r.bill_missing) return "Given";
+  if (r.bill_due_by) return `Needed by ${new Date(r.bill_due_by).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`;
+  return r.bill_details_required ? "Needed after payment" : "Needed with the request";
+}
 
-  useEffect(() => {
-    if (!action) return;
-    setNote("");
-    setBank(null);
-    setDraft(draftFrom(request));
-    setError(null);
-    // Only when the window opens: saving a QR in it reloads the request, and must not undo what was typed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [action, request.id]);
-
-  const run = useMutation({
-    mutationFn: async (data: Record<string, unknown>) =>
-      paymentAction(request.id, action!, action === "RESUBMIT" ? { ...data, qr: await qrOfDraft(draft, qr) } : data),
-    onSuccess: (res) => {
-      toast.success(
-        `Request on ${res.request.order.order_no}: ${PAYMENT_STATUS_LABELS[res.request.status]}`,
-      );
-      qc.invalidateQueries({ queryKey: ["payment-requests"] });
-      onClose();
-    },
-    onError: (err) => setError(err instanceof Error && !("response" in err) ? err.message : apiErrorMessage(err, "That did not work")),
-  });
-
-  if (!action) return null;
-  const picksBank = action === "APPROVE" && request.status === "CCM_REVIEW";
-  /** Money left over, or overspent: closing says how it was settled. */
-  const balance = action === "CLOSE" ? (request.expense.balance ?? 0) : 0;
-  const reasonRequired = request.fallback_reason_required || balance !== 0 ||
-    action === "REJECT";
-  /** Someone given by name may still have no number: Cost Control enters it when paying. */
-  const numberOptional = byName;
-  // Asking for more, or a new payee, sends a returned request back to the start (GAP-D02).
-  const read = action === "RESUBMIT" ? readDraft(draft, qr, numberOptional) : null;
-  const restartsReview =
-    request.status !== "REJECTED" &&
-    !!read &&
-    "input" in read &&
-    (read.input.amount > request.amount + 0.005 ||
-      read.input.upi_method !== request.upi_method ||
-      read.input.upi_id !== request.upi_id ||
-      !!draft.qr_file ||
-      (read.input.upi_method === "QR" && !!request.qr?.changed));
-
-  const submit = () => {
-    setError(null);
-    if (action === "RESUBMIT" && read) {
-      if ("error" in read) return setError(read.error);
-      return run.mutate({ ...read.input, note: note.trim() || null });
-    }
-    if (picksBank && !bank) return setError("Choose the bank this is paid from.");
-    if (reasonRequired && !note.trim()) return setError(balance ? "Say how the balance was settled." : "Give a reason.");
-    run.mutate({ note: note.trim() || null, ...(picksBank ? { bank_id: bank } : {}), ...(balance ? { balance_note: note.trim() } : {}) });
-  };
-
-  const descriptions: Record<PaymentActionName, string> = {
-    APPROVE:
-      request.status === "ADMIN_REVIEW" && !request.order.is_general
-        ? "It moves on to Cost Control for their approval."
-        : "It moves to payment pending. Pay it, then mark it paid here.",
-    REJECT:
-      request.status === "PAYMENT_PENDING"
-        ? "Only do this if the money has not been sent. The requester is told why, and can correct it and send it again."
-        : "The requester is told why, and can correct it and send it again.",
-    RESUBMIT: request.status === "REJECTED"
-      ? "Correct the details and send it again. Review starts from the beginning. Files can be changed on the request itself."
-      : "Correct the details and send it back to the same reviewer. Asking for more, or changing where it is paid, starts review again from the beginning.",
-    CANCEL: "Withdraw this request. Nobody has approved it yet.",
-    MARK_PAID: `Record the payment to ${payeeText(request)}.`,
-    CLOSE: "Close the request once the payment and paperwork are settled.",
-  };
-
+function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: PaymentRequestDetail["payee_bank"]; onPeek: () => void }) {
+  const role = useAuth().user?.role;
+  const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || role === "OPERATIONS_HEAD";
+  const person = r.payee ?? r.requester;
+  const money = r.order_money;
+  const left = leftToPay(r);
+  const account = bank && [bank.bank_name, bank.account_name, bank.ifsc].filter(Boolean).join(" · ");
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {ACTION_LABELS[action]} · {request.order.order_no}
-          </DialogTitle>
-          <DialogDescription>{descriptions[action]}</DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-3">
-          {picksBank && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="pr-act-bank">Pay from</Label>
-              <BankSelect id="pr-act-bank" value={bank} onChange={setBank} paying={request.amount} />
-            </div>
+    <div className="grid text-sm sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-x-6">
+      <dl>
+        <Row label="Person">{person.name}{person.role && <span className="font-normal text-muted-foreground"> · {roleLabel(person.role)}</span>}</Row>
+        <Row label="CSM">{r.order.creator_name ?? "—"}</Row>
+        <Row label="Work">
+          <ClientName name={r.order.client_name} />
+          {r.work_job?.work_details && <> <LongText text={r.work_job.work_details} /></>}
+        </Row>
+        <Row label="Work Area">{r.work_area || r.store_names.length ? <LongText text={[r.work_area, r.store_names.join(", ")].filter(Boolean).join(" · ")} /> : "—"}</Row>
+        <Row label="Order No">
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="break-all font-mono">{r.order.order_no}<BranchTag of={r.order} /></span>
+            {reviewer && !r.order.is_general && (
+              <button type="button" onClick={onPeek} className="inline-flex items-center gap-1 rounded text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <ClipboardList className="h-3.5 w-3.5" aria-hidden /> View Order
+              </button>
+            )}
+          </span>
+        </Row>
+        <Row label="Purpose"><LongText text={expenseText(r)} /></Row>
+        <Row label="Amount"><span className="text-2xl font-bold leading-7 tabular-nums">{formatRupees(r.amount)}</span></Row>
+        <Row label="Phone Pay">
+          {r.qr ? (
+            <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="h-16 w-16" />
+          ) : (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="as-typed break-all text-base tabular-nums">{payeeText(r)}</span>
+              {r.upi_id && <CopyButton value={r.upi_id} what={UPI_METHOD_LABELS[r.upi_method]} />}
+            </span>
           )}
-          {action === "RESUBMIT" && <RequestFields draft={draft} onChange={setDraft} numberOptional={numberOptional} qr={qr} />}
-          {restartsReview && (
-            <div className="flex items-start gap-1.5 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              This asks for more or changes where it is paid, so review starts again from the
-              beginning.
-            </div>
+          {r.saved_upi_number && (
+            <span className="mt-0.5 flex items-start gap-1 text-xs font-semibold text-orange-700 dark:text-orange-400">
+              <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden /> Different From Saved Number: {spacedMobile(r.saved_upi_number)}
+            </span>
           )}
-          <div className="grid gap-1.5">
-            <Label htmlFor="pr-note">
-              {balance
-                  ? `How the ${formatRupees(Math.abs(balance))} ${balance > 0 ? "left over" : "overspent"} was settled`
-                : reasonRequired
-                  ? "Reason"
-                  : "Note (optional)"}
-            </Label>
-            <Textarea
-              id="pr-note"
-              rows={2}
-              maxLength={500}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-          {error && (
-            <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {error}
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Back
-          </Button>
-          {action === "APPROVE" && onReject && (
-            <Button variant="destructive" onClick={onReject} disabled={run.isPending}>
-              Reject
-            </Button>
-          )}
-          <Button
-            onClick={submit}
-            disabled={run.isPending}
-            variant={action === "REJECT" || action === "CANCEL" ? "destructive" : "default"}
-          >
-            {run.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {ACTION_LABELS[action]}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </Row>
+        {bank && (bank.account_number || account) && (
+          <Row label="Bank Details">
+            {bank.account_number && (
+              <span className="inline-flex items-center gap-1.5 tabular-nums">
+                {bank.account_number} <CopyButton value={bank.account_number} what="Account number" />
+              </span>
+            )}
+            {account && <span className="as-typed block text-xs font-normal text-muted-foreground">{account}</span>}
+          </Row>
+        )}
+        <Row label="Remarks">{r.remarks ? <LongText text={r.remarks} /> : "—"}</Row>
+      </dl>
+      <dl className="max-sm:mt-2 max-sm:border-t max-sm:pt-2 sm:border-l sm:pl-6">
+        <Row label="Client"><ClientName name={r.order.client_name} /></Row>
+        <Row label="Requested By">{r.requester.name}<span className="font-normal text-muted-foreground"> · {roleLabel(r.requester.role)}{r.requester.phone ? ` · ${r.requester.phone}` : ""}</span></Row>
+        <Row label="Requested On">{formatWhen(r.created_at)}</Row>
+        <Row label="Already Paid">{formatRupees(r.paid_amount ?? 0)}</Row>
+        {left != null && <Row label="Left To Pay">{formatRupees(left)}</Row>}
+        {money && (
+          <>
+            <Row label="Order Value">
+              {formatRupees(money.order_value)}
+              {money.no_limit && <span className="ml-2 rounded-full bg-blue-500/10 px-2 py-0.5 text-xs text-blue-700 dark:text-blue-300">No Limit</span>}
+            </Row>
+            <Row label="On This Order">{formatRupees(money.requested)} asked ({money.requests}) · {formatRupees(money.paid)} paid</Row>
+          </>
+        )}
+        <Row label="Bill"><span className={cn(r.bill_missing && "text-orange-700 dark:text-orange-400")}>{billText(r)}</span></Row>
+        {r.bank && <Row label="Paid From">{r.bank.short_name}</Row>}
+        {r.paid_at && <Row label="Paid By">{r.payer?.name ?? "—"}<span className="font-normal text-muted-foreground"> · {formatWhen(r.paid_at)}{r.payment_reference ? <> · ref <span className="as-typed">{r.payment_reference}</span></> : ""}</span></Row>}
+      </dl>
+    </div>
   );
 }

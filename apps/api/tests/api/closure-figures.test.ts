@@ -1,18 +1,18 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { CLOSED_STATUSES } from "../../src/utils/order-status";
+import { CLOSED_STATUSES, NOT_CANCELLED } from "../../src/utils/order-status";
 import { closureFigures } from "../../src/utils/order-stage";
 import { as, makeOrder, makeUser, prisma } from "./helpers";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let csm: Awaited<ReturnType<typeof makeUser>>;
 
-/** The figures the orders in the shared test database should give right now. */
+/** The figures the orders in the shared test database should give right now. A cancelled order is in none of them (owner, 2027-01-01). */
 async function expectedFigures() {
   const closed = await prisma.order.findMany({
-    where: { status: { in: CLOSED_STATUSES } },
+    where: { status: { in: CLOSED_STATUSES }, ...NOT_CANCELLED },
     select: { status: true, created_at: true, updated_at: true, invoices: true },
   });
-  return { closedCount: closed.length, ...closureFigures(await prisma.order.count(), closed) };
+  return { closedCount: closed.length, ...closureFigures(await prisma.order.count({ where: NOT_CANCELLED }), closed) };
 }
 
 beforeAll(async () => {

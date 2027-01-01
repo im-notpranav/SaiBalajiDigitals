@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { APPROVAL_KINDS } from "../utils/approval-kinds";
 import { shortenClients } from "../utils/client-short-names";
+import { returnLink } from "./approval-returns";
 import { dayWindow } from "./day-sheet";
 
 /**
@@ -152,7 +153,7 @@ const paymentsAnswered = sql`
 
 /** source, id, kind, order_id, ref, asker, decider, decider_role, status, asked, decided, note, detail, amount */
 const entries = (asker?: number) => join([
-  sql`SELECT 'change', id, CASE kind::text WHEN 'LINE_EDIT' THEN 'ORDER_CHANGE' WHEN 'RATE_CHANGE' THEN 'ORDER_CHANGE' WHEN 'COMBINE_ORDERS' THEN 'COMBINE_ORDERS' WHEN 'REOPEN' THEN 'REOPEN_ORDER' ELSE 'OTHER_REQUEST' END,
+  sql`SELECT 'change', id, CASE kind::text WHEN 'LINE_EDIT' THEN 'ORDER_CHANGE' WHEN 'RATE_CHANGE' THEN 'ORDER_CHANGE' WHEN 'COMBINE_ORDERS' THEN 'COMBINE_ORDERS' WHEN 'REOPEN' THEN 'REOPEN_ORDER' WHEN 'CANCEL_ORDER' THEN 'CANCEL_ORDER' ELSE 'OTHER_REQUEST' END,
       order_id, ${none}, requested_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, concat_ws(' · ', nullif(summary, ''), reason), ${noSum} FROM "ChangeRequest"`,
   sql`SELECT 'adjustment', id, ${remarkKind(sql`type::text`)}, order_id, ${none}, requested_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, decision_note, reason, amount FROM "OrderAdjustment"`,
   // A reprint or warranty line speaks for itself below, and so for the old line it made a loss.
@@ -209,14 +210,25 @@ const entries = (asker?: number) => join([
   sql`SELECT 'bank', id, 'BANK', ${noInt}, short_name, created_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, reject_reason, ${none}, ${noSum} FROM "BankAccount" WHERE status <> 'ARCHIVED'`,
 ], " UNION ALL ");
 
+/**
+ * A request sent back is closed in its own table as a refusal is; the row beside it says what really
+ * happened (services/approval-returns). A line can be asked about more than once, so the two must be
+ * of the same moment. A rate sent back was lowered to the allowed one meanwhile, which reads as approved.
+ */
+const sentBack = sql`LEFT JOIN "ApprovalReturn" b ON b.source = CASE WHEN r.source IN ('line_remark_past', 'redo', 'redo_past') THEN 'line_remark' ELSE r.source END
+  AND b.ref_id = r.id AND (r.status = 'REJECTED' OR (r.source = 'low_rate' AND r.status = 'APPROVED')) AND abs(extract(epoch FROM b.returned_at - r.decided)) < 60`;
+
 interface Raw {
   source: string; id: number; kind: string; order_id: number | null; ref: string | null; status: LogStatus;
   asked: Date; decided: Date | null; note: string | null; detail: string | null; amount: Prisma.Decimal | null;
   order_no: string | null; client: string | null; is_general: boolean | null;
+  /** Still to be corrected by whoever asked. */
+  back_id: number | null;
   asker: number | null; asker_name: string | null; decider: number | null; decider_name: string | null; decider_role: string | null;
 }
 
-const linkOf = (r: Raw): string | null => {
+const linkOf = (r: Raw, mine: boolean): string | null => {
+  if (mine && r.back_id) return returnLink(r.back_id);
   if (r.source === "payment") return `pr/${r.id}`;
   if (r.order_id && !r.is_general) return `order/${r.order_id}`;
   switch (r.source) {
@@ -266,8 +278,10 @@ export async function requestLog(f: LogFilter): Promise<{ rows: LogRow[]; more: 
   ];
 
   const raw = await prisma.$queryRaw<Raw[]>`
-    WITH e(source, id, kind, order_id, ref, asker, decider, decider_role, status, asked, decided, note, detail, amount) AS (${entries(mine)})
-    SELECT e.source, e.id, e.kind, e.order_id, e.ref, e.status, e.asked, e.decided, e.note, e.detail, e.amount,
+    WITH r(source, id, kind, order_id, ref, asker, decider, decider_role, status, asked, decided, note, detail, amount) AS (${entries(mine)}),
+    e AS (SELECT r.source, r.id, r.kind, r.order_id, r.ref, r.asker, r.decider, r.decider_role, CASE WHEN b.id IS NULL THEN r.status ELSE 'RETURNED' END AS status,
+      r.asked, r.decided, coalesce(b.note, r.note) AS note, r.detail, r.amount, CASE WHEN b.resolved_at IS NULL THEN b.id END AS back_id FROM r ${sentBack})
+    SELECT e.source, e.id, e.kind, e.order_id, e.ref, e.status, e.asked, e.decided, e.note, e.detail, e.amount, e.back_id,
       o.order_no, o.client_name AS client, o.is_general, e.asker, a.name AS asker_name, e.decider, d.name AS decider_name, coalesce(e.decider_role, d.role::text) AS decider_role
     FROM e LEFT JOIN "Order" o ON o.id = e.order_id LEFT JOIN "User" a ON a.id = e.asker LEFT JOIN "User" d ON d.id = e.decider
     WHERE ${join(where, " AND ")}
@@ -297,7 +311,7 @@ export async function requestLog(f: LogFilter): Promise<{ rows: LogRow[]; more: 
       note: texts[i * 2] || null,
       detail: f.money || r.source !== "change" ? texts[i * 2 + 1] || null : null,
       amount: f.money && r.amount != null ? Number(r.amount) : null,
-      link: linkOf(r),
+      link: linkOf(r, !!mine),
     };
   });
   return { rows, more: raw.length > LOG_PAGE };

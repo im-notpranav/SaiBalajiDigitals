@@ -167,4 +167,74 @@ router.post("/", async (req, res, next) => {
     next(e);
   }
 });
+
+const ID = /^\d{1,9}$/;
+router.param("id", (_req, res, next, value) => {
+  if (ID.test(value)) next();
+  else res.status(404).json({ message: "Note not found." });
+});
+const GONE = { message: "This note is no longer there." };
+/** What this person has to do with the note: null when it is not theirs to see. */
+const seat = async (noteId: number, userId: number) => {
+  const row = await prisma.noteAccess.findUnique({
+    where: { noteId_userId: { noteId, userId } },
+    include: { note: { select: { ownerId: true, trashed: true, owner: { select: { name: true } } } } },
+  });
+  if (!row) return null;
+  const mine = row.note.ownerId === userId;
+  return row.note.trashed && !mine ? null : { mine, trashed: row.note.trashed, owner: row.note.owner.name };
+};
+
+/** To the trash and back (owner, 2027-01-01). It leaves everyone's list, so only its writer may. */
+router.post("/:id/trash", async (req, res, next) => {
+  try {
+    const noteId = Number(req.params.id);
+    const userId = req.user!.id;
+    const parsed = z.object({ trashed: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ message: "Say if the note goes to the trash or comes back." });
+    const at = await seat(noteId, userId);
+    if (!at) return void res.status(404).json(GONE);
+    if (!at.mine) return void res.status(403).json({ message: `Only ${at.owner} can move this note to the trash. You can remove it from your own list.` });
+    // Someone with the note open is told that it changed, and does not save over this.
+    await prisma.workNote.updateMany({ where: { id: noteId, ownerId: userId, trashed: !parsed.data.trashed }, data: { trashed: parsed.data.trashed, version: { increment: 1 } } });
+    res.json({ message: parsed.data.trashed ? "Moved to trash" : "Note restored" });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** A note someone shared leaves this person's list alone; its writer and the others keep it. */
+router.post("/:id/leave", async (req, res, next) => {
+  try {
+    const noteId = Number(req.params.id);
+    const userId = req.user!.id;
+    const at = await seat(noteId, userId);
+    if (!at) return void res.status(404).json(GONE);
+    if (at.mine) return void res.status(409).json({ message: "This is your own note. Move it to the trash instead." });
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.noteAccess.deleteMany({ where: { noteId, userId, note: { ownerId: { not: userId } } } });
+      // A copy the writer has open still lists this person: saving it must not bring the note back here.
+      if (count) await tx.workNote.update({ where: { id: noteId }, data: { version: { increment: 1 } } });
+    });
+    res.json({ message: "Removed from your notes" });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** For good, and only from the trash. */
+router.delete("/:id", async (req, res, next) => {
+  try {
+    const noteId = Number(req.params.id);
+    const userId = req.user!.id;
+    const at = await seat(noteId, userId);
+    if (!at) return void res.status(404).json(GONE);
+    if (!at.mine) return void res.status(403).json({ message: `Only ${at.owner} can delete this note.` });
+    const { count } = await prisma.workNote.deleteMany({ where: { id: noteId, ownerId: userId, trashed: true } });
+    if (!count) return void res.status(409).json({ message: "Move the note to the trash first." });
+    res.json({ message: "Deleted for good" });
+  } catch (e) {
+    next(e);
+  }
+});
 export default router;

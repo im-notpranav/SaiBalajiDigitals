@@ -29,10 +29,13 @@ export function PushBridge() {
     if (user?.id) void syncPush();
   }, [user?.id]);
 
-  // The bell updates at once also where alerts are off.
+  // The bell and the count on Chat update at once also where alerts are off.
   useEffect(() => {
     if (!user?.id) return;
-    return listenForBell(() => void queryClient.invalidateQueries({ queryKey: ["notifications"] }));
+    return listenForBell(
+      () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+      () => void queryClient.invalidateQueries({ queryKey: ["chat"] }),
+    );
   }, [user?.id, queryClient]);
 
   useEffect(() => {
@@ -42,8 +45,8 @@ export function PushBridge() {
       if (msg?.type === "sb-push") {
         // The worker shows no alert for a chat that is on screen (public/sw.js).
         e.ports[0]?.postMessage(!!msg.chat && chatOnScreen(msg.chat));
-        void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-        void queryClient.invalidateQueries({ queryKey: ["chat"] });
+        // A chat message is not in the bell (owner, 2027-01-01).
+        void queryClient.invalidateQueries({ queryKey: [msg.chat ? "chat" : "notifications"] });
       }
       if (msg?.type === "sb-open" && msg.url) {
         const url = new URL(msg.url, window.location.origin);

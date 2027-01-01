@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { ringBell } from "./live.service";
+import { ringChat } from "./live.service";
 import { pushNotifications } from "./push.service";
 
 /**
@@ -105,8 +105,9 @@ export interface Alerted {
 /**
  * Push alerts to the others in the chat, saying who wrote, where and what. Everyone is sent one:
  * only the device knows if the chat is on its screen (public/sw.js). Someone tagged or answered
- * gets an alert of its own that a later message does not replace, also from a muted chat. A tag
- * is listed in the bell too, without the message's words: those must be gone after 15 days.
+ * gets an alert of its own that a later message does not replace, also from a muted chat. Chat is
+ * never listed in the bell (owner, 2027-01-01): the count on the Chat button and this one alert
+ * are all a message gives.
  */
 export async function alertMembers(room: { id: number; kind: string; name: string | null }, sender: { id: number; name: string }, m: Alerted, only?: number[]) {
   const members = await prisma.$queryRaw<{ user_id: number; muted: boolean; unread: number }[]>`
@@ -125,15 +126,7 @@ export async function alertMembers(room: { id: number; kind: string; name: strin
 
   const link = `chat/${room.id}/${m.id}`;
   const title = (id: number) => (m.mentions.includes(id) ? `${sender.name} mentioned you in ${name}` : `${sender.name} mentioned everyone in ${name}`);
-  const forBell = people.filter((x) => tagged(x.user_id));
-  if (forBell.length) {
-    // Written directly, so the push that follows every notification is not sent as well as the one below.
-    await prisma.$executeRaw`
-      INSERT INTO "Notification" ("user_id", "title", "body", "kind", "link", "created_at")
-      SELECT t.user_id, t.title, 'Open the chat to read and answer it.', 'info', ${link}, now() AT TIME ZONE 'UTC'
-        FROM unnest(${forBell.map((x) => x.user_id)}::int[], ${forBell.map((x) => title(x.user_id))}::text[]) AS t(user_id, title)`;
-    ringBell(forBell.map((x) => x.user_id));
-  }
+  ringChat(people.map((x) => x.user_id));
 
   await pushNotifications(
     people.flatMap((x) => {
@@ -154,3 +147,40 @@ export async function alertMembers(room: { id: number; kind: string; name: strin
     }),
   );
 }
+
+/** Tells people they were added to a group: the Chat button and one alert, not the bell. */
+export async function alertAdded(room: { id: number; name: string | null }, ids: number[], by: string) {
+  if (!ids.length) return;
+  ringChat(ids);
+  await pushNotifications(
+    ids.map((user_id) => ({
+      user_id,
+      title: `Added to the group ${room.name}`,
+      body: `${by} added you. Open Chat to read and write in it.`,
+      link: `chat/${room.id}`,
+      tag: `chat${room.id}`,
+      chat: room.id,
+    })),
+  );
+}
+
+/**
+ * Tags and "Added to the group" were listed in the bell until 2027-01-01. Those rows are left as
+ * they are and not shown any more. A group that was approved or refused is a decision: that stays.
+ */
+export const NOT_CHAT_NEWS: Prisma.NotificationWhereInput = {
+  // Named apart, as a comparison with an empty link is neither true nor false in SQL.
+  OR: [
+    { link: null },
+    { NOT: { link: { startsWith: "chat/" } } },
+    {
+      NOT: {
+        OR: [
+          { title: { startsWith: "Added to the group " } },
+          { title: { contains: " mentioned you in " } },
+          { title: { contains: " mentioned everyone in " } },
+        ],
+      },
+    },
+  ],
+};

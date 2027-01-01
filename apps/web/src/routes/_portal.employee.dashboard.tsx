@@ -96,9 +96,9 @@ function EmployeeDashboard() {
     attention.push({
       key: "returned",
       tone: "danger",
-      title: `${returnedRequests} payment ${plural(returnedRequests, "request was", "requests were")} returned to you`,
+      title: `${returnedRequests} payment ${plural(returnedRequests, "request was", "requests were")} sent back to you`,
       detail: "Cost Control or the Admin needs more information before paying.",
-      cta: "Fix and resubmit",
+      cta: "Correct and send again",
       to: "/employee/payments",
     });
   }
@@ -168,7 +168,7 @@ function EmployeeDashboard() {
               value={dash.summary.total_orders}
               icon={Factory}
               accent="primary"
-              hint="Dated in this range"
+              hint={dash.summary.cancelled_orders ? `Dated in this range, ${dash.summary.cancelled_orders} cancelled` : "Dated in this range"}
               cta="Open the list"
               to="/employee/orders"
               search={{ section: "all", from, to }}
@@ -178,14 +178,14 @@ function EmployeeDashboard() {
               value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
               icon={viewMode === "amount" ? IndianRupee : Hash}
               accent="success"
-              hint={viewMode === "amount" ? "Order value of those orders" : "Pieces across those orders"}
+              hint={viewMode === "amount" ? "Order value, without cancelled orders" : "Pieces, without cancelled orders"}
               cta="Open the list"
               to="/employee/orders"
               search={{ section: "all", from, to }}
             />
             <KpiCard
               label="Open Orders"
-              value={dash.summary.total_orders - (dash.stages.completed?.count ?? 0)}
+              value={dash.summary.total_orders - dash.summary.cancelled_orders - (dash.stages.completed?.count ?? 0)}
               icon={Clock}
               accent="warning"
               hint="Not yet paid or closed"

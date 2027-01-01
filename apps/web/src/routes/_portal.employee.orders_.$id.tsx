@@ -17,6 +17,7 @@ import { billingRollup, installedAt } from "@/lib/stores";
 import { friendlyError } from "@/lib/friendly-error";
 import { RequestChangeButton } from "@/components/orders/RequestChange";
 import { reprintableLines } from "@/lib/redo";
+import { CancelOrderPanel } from "@/components/orders/CancelOrder";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 
 /** Statuses the edit page opens for: line items can be added until the order is closed (owner, 2026-12-30). */
@@ -213,7 +214,7 @@ function OrderDetailEmployee() {
             <div className="flex flex-wrap gap-2">
               {reprintableLines(order).length > 0 && <RequestChangeButton order={order} only="Reprint" />}
               {/* Warranty work goes on a closed order, which stays closed (owner, 2026-12-29). */}
-              {!needsStores && !order.merged_into_no && !(order as any).is_lump_sum && <RequestChangeButton order={order} only="UnderWarranty" />}
+              {!needsStores && !order.merged_into_no && !order.cancelled_at && !(order as any).is_lump_sum && <RequestChangeButton order={order} only="UnderWarranty" />}
               <ReopenOrderButton order={order as any} ask />
             </div>
           ) : undefined
@@ -236,7 +237,7 @@ function OrderDetailEmployee() {
           </Button>
         </div>
       )}
-      <OrderDetail order={order} userRole={user?.role} currentUserId={user?.id} related={<OrderClientPanel key={order.id} orderId={order.id} />} actions={<>{actions}{followUpSection}</>} />
+      <OrderDetail order={order} userRole={user?.role} currentUserId={user?.id} related={<OrderClientPanel key={order.id} orderId={order.id} />} actions={<>{actions}{followUpSection}{order.created_by === user?.id && <CancelOrderPanel key={order.id} order={order} ask />}</>} />
     </>
   );
 }

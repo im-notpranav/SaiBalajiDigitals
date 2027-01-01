@@ -17,6 +17,7 @@ import { reviewPriorCashBills, issueCashBill } from "./cash-bill";
 import { applyAdvance } from "./order-payments";
 import { billCounts, billPayable } from "./order-billing";
 import { installOthers } from "./install";
+import { requestsToCome } from "./order-returns";
 import { isWarrantyRedo, redoUnbilled } from "./redo";
 
 /** Money comparisons are on 2-decimal values; tolerate float noise below half a paisa. */
@@ -97,16 +98,11 @@ const REMARK_NAME: Record<string, string> = {
 
 /**
  * An installed order with nothing to bill closes by itself (owner, 2026-12-23): once the work is
- * done, or at the approval if the work was done before it. Money on the order, an open request, or
- * an admin's reopening holds it open.
+ * done, or at the approval if the work was done before it. Money on the order, an open request, one
+ * sent back to be corrected, or an admin's reopening holds it open.
  */
 async function closeIfFree(tx: any, order: any): Promise<boolean> {
-  const [payments, changes, amounts] = await Promise.all([
-    tx.orderPayment.count({ where: { order_id: order.id } }),
-    tx.changeRequest.count({ where: { order_id: order.id, status: "PENDING" } }),
-    tx.orderAdjustment.count({ where: { order_id: order.id, status: "Requested" } }),
-  ]);
-  if (payments + changes + amounts > 0) return false;
+  if ((await tx.orderPayment.count({ where: { order_id: order.id } })) || (await requestsToCome(tx, order.id))) return false;
   const kinds = [...new Set(ownLines(order).map((i: any) => i.remarks as string))] as string[];
   const names = kinds.map((k) => REMARK_NAME[k] ?? k).join(", ");
   const { count } = await tx.order.updateMany({
@@ -173,7 +169,12 @@ export async function recomputeOrderStatus(tx: any, orderId: number): Promise<Or
   // A reopened free order is held open only until something on it changes.
   const release = order.hold_auto_close && !free && next !== "Completed";
   if (next !== order.status || release) {
-    await tx.order.update({ where: { id: orderId }, data: { status: next, ...(release ? { hold_auto_close: false } : {}) } });
+    // An order closed or cancelled since it was read above stays closed. Reopening clears that first.
+    const { count } = await tx.order.updateMany({
+      where: { id: orderId, status: { not: "Completed" } },
+      data: { status: next, ...(release ? { hold_auto_close: false } : {}) },
+    });
+    if (!count) return "Completed";
   }
   return next;
 }

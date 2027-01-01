@@ -87,7 +87,7 @@ export const createArea = async (req: Request, res: Response) => {
     const area = await withAudit(req.user!.id, async (tx) => {
       await assertAreaNameFree(tx, parsed.data.name);
       const { locality, ...rest } = parsed.data;
-      return withLocality(await tx.area.create({ data: { ...rest, name: properName(rest.name), ...(await baseColumn(tx, { locality })) } }));
+      return withLocality(await tx.area.create({ data: { ...rest, name: properName(rest.name), ...(await baseColumn(tx, { ...rest, locality })) } }));
     });
     return res.status(201).json(area);
   } catch (err) {
@@ -104,12 +104,12 @@ export const updateArea = async (req: Request, res: Response) => {
     const area = await withAudit(req.user!.id, async (tx) => {
       if (parsed.data.name) await assertAreaNameFree(tx, parsed.data.name, id);
       const { locality, ...data } = parsed.data;
-      const current = await tx.area.findUnique({ where: { id }, select: { name: true, base_branch_id: true } });
+      const current = await tx.area.findUnique({ where: { id }, select: { name: true, district: true, base_branch_id: true } });
       // Only a changed name is respelt; saving anything else leaves it as it is.
       if (data.name) {
         if (current && data.name !== current.name) data.name = properName(data.name);
       }
-      return withLocality(await tx.area.update({ where: { id }, data: { ...data, ...(await baseColumn(tx, { locality }, current)) } }));
+      return withLocality(await tx.area.update({ where: { id }, data: { ...data, ...(await baseColumn(tx, { ...data, locality }, current)) } }));
     });
     return res.status(200).json(area);
   } catch (err) {

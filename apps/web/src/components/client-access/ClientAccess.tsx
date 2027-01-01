@@ -7,9 +7,6 @@ import { toast } from "sonner";
 import { Check, KeyRound, Loader2, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { ClientName, useShortClient } from "@/components/common/ClientName";
 import {
@@ -23,6 +20,7 @@ import {
   type ClientAccessStatus,
 } from "@/api/clientAccess";
 import { friendlyError } from "@/lib/friendly-error";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { ReviewDialog } from "@/components/common/ReviewDialog";
 import { rowOpen } from "@/hooks/useRowLink";
 import { cn } from "@/lib/utils";
@@ -31,14 +29,15 @@ const STATUS: Record<ClientAccessStatus, { label: string; cls: string }> = {
   PENDING: { label: "Waiting", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
   APPROVED: { label: "Approved, not used yet", cls: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400" },
   USED: { label: "Used", cls: "border-success/30 bg-success/10 text-success" },
-  REJECTED: { label: "Turned down", cls: "border-destructive/30 bg-destructive/10 text-destructive" },
+  REJECTED: { label: "Rejected", cls: "border-destructive/30 bg-destructive/10 text-destructive" },
   CANCELLED: { label: "Withdrawn", cls: "border-muted bg-muted text-muted-foreground" },
 };
 
 const KEY = ["client-access"];
 
-function StatusTag({ s }: { s: ClientAccessStatus }) {
-  return <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS[s].cls)}>{STATUS[s].label}</span>;
+function StatusTag({ of }: { of: ClientAccessAsk }) {
+  const s = of.sent_back ? SENT_BACK : STATUS[of.status];
+  return <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", s.cls)}>{s.label}</span>;
 }
 
 /** One ask, with the buttons the viewer may use on it. */
@@ -46,8 +45,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
   const short = useShortClient();
   const qc = useQueryClient();
   const self = a.requester.id === useAuth().user?.id;
-  const [rejecting, setRejecting] = useState(false);
-  const [note, setNote] = useState("");
+  const [answering, setAnswering] = useState<Answer | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const done = () => {
     qc.invalidateQueries({ queryKey: KEY });
@@ -59,9 +57,9 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
     onError: (e) => toast.error("Could not approve", { description: friendlyError(e) }),
   });
   const reject = useMutation({
-    mutationFn: () => rejectClientAccess(a.id, note.trim()),
-    onSuccess: () => { toast.success("Turned down. They have been told why."); setRejecting(false); done(); },
-    onError: (e) => toast.error("Could not turn it down", { description: friendlyError(e) }),
+    mutationFn: (note: string) => rejectClientAccess(a.id, note, answering === "back"),
+    onSuccess: () => { toast.success(answered(answering!, a.requester.name)); setAnswering(null); done(); },
+    onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
   });
   const cancel = useMutation({
     mutationFn: () => cancelClientAccess(a.id),
@@ -77,7 +75,7 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm font-medium">
           <ClientName name={a.client.name} />
-          <span className="ml-2 align-middle"><StatusTag s={a.status} /></span>
+          <span className="ml-2 align-middle"><StatusTag of={a} /></span>
         </p>
         <p className="text-xs text-muted-foreground">
           {side === "mine" ? <>Asked of {a.owner?.name ?? "its CSM"}</> : <>{a.requester.name} asks{a.owner && side === "history" ? ` ${a.owner.name}` : ""}</>}
@@ -92,13 +90,14 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
           </p>
         )}
       </div>
-      <div data-actions={side === "decide" ? "" : undefined} className="flex shrink-0 items-center gap-2">
+      <div data-actions={side === "decide" ? "" : undefined} className="flex shrink-0 flex-wrap items-center gap-2">
         {side === "decide" && self && <span>Waiting for another reviewer</span>}
         {side === "decide" && !self && a.status === "PENDING" && (
           <>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(true)}>
-              <X className="mr-1 h-3.5 w-3.5" aria-hidden /> Turn down
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAnswering("reject")}>
+              <X className="mr-1 h-3.5 w-3.5" aria-hidden /> Reject
             </Button>
+            <SendBackButton size="sm" disabled={busy} onClick={() => setAnswering("back")} />
             <Button size="sm" disabled={busy} onClick={() => approve.mutate()}>
               {approve.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden /> : <Check className="mr-1 h-3.5 w-3.5" aria-hidden />}
               Allow one order
@@ -126,32 +125,19 @@ function AskRow({ a, side }: { a: ClientAccessAsk; side: "decide" | "mine" | "hi
           ["Reason", a.reason],
         ]}
         approveLabel="Allow one order"
-        rejectLabel="Turn down"
         busy={busy}
         onApprove={() => approve.mutate(undefined, { onSettled: () => setReviewing(false) })}
         onReject={() => {
           setReviewing(false);
-          setRejecting(true);
+          setAnswering("reject");
+        }}
+        onSendBack={() => {
+          setReviewing(false);
+          setAnswering("back");
         }}
         onClose={() => setReviewing(false)}
       />
-      <Dialog open={rejecting} onOpenChange={setRejecting}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Turn down {a.requester.name}&rsquo;s ask</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor={`why-${a.id}`}>Why? They see this.</Label>
-            <Textarea id={`why-${a.id}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. I will raise it myself tomorrow" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRejecting(false)}>Cancel</Button>
-            <Button disabled={!note.trim() || reject.isPending} onClick={() => reject.mutate()}>
-              {reject.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />} Turn down
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {answering && <AnswerDialog how={answering} what="this ask" who={a.requester.name} busy={reject.isPending} onSend={(note) => reject.mutate(note)} onClose={() => setAnswering(null)} />}
     </li>
   );
 }

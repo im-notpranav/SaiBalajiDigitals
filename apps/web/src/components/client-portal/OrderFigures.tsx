@@ -7,7 +7,7 @@ import { DateRangeControl, formatCurrency, useDateRange } from "@/components/das
 import { FiguresSwitch, type ViewMode } from "@/components/dashboard/PipelineStages";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
-import { CLIENT_STATES, clientState } from "@/lib/client-state";
+import { clientState, statesShown } from "@/lib/client-state";
 import { cn } from "@/lib/utils";
 
 const count = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -47,7 +47,7 @@ export function OrderFigures() {
             </div>
           </div>
           <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Where these orders are">
-            {CLIENT_STATES.map((key) => {
+            {statesShown(data.states).map((key) => {
               const s = clientState(key);
               const f = data.states[key];
               return (

@@ -20,6 +20,12 @@ export const OPEN_STATUSES: OrderStatus[] = ["Active", "Pending", "Installed", "
 /** Statuses whose value counts as realised revenue. */
 export const REVENUE_STATUSES: OrderStatus[] = ["PaymentReceived", "Completed"];
 
+/**
+ * A cancelled order is `Completed` with `cancelled_at` set (owner, 2027-01-01): it is listed with the closed
+ * ones, but is no sale, no finished work and nothing to bill. Put this on every query that counts those.
+ */
+export const NOT_CANCELLED = { cancelled_at: null } as const;
+
 export const isClosed = (status: string) => (CLOSED_STATUSES as string[]).includes(status);
 
 /** Statuses where billing has started. */

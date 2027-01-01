@@ -5,6 +5,7 @@ import { useState } from "react";
 import { format, formatDistanceToNowStrict } from "date-fns";
 import { Check, CircleDollarSign, Clock, Loader2, Lock, X } from "lucide-react";
 import { toast } from "sonner";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,7 +45,7 @@ const STATUS_STYLE: Record<string, string> = {
 /** CSMs' requests to open one order for a client on hold. On Order Blocks and in the Approvals inbox. */
 export function BlockExceptions({ decided }: { decided: boolean }) {
   const viewOnly = isViewOnly(useAuth().user?.role);
-  const [deciding, setDeciding] = useState<{ row: BlockException; approve: boolean } | null>(null);
+  const [deciding, setDeciding] = useState<{ row: BlockException; how: Answer | "approve" } | null>(null);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["order-blocks", "exceptions", decided ? "decided" : "pending"],
     queryFn: () => fetchBlockExceptions(decided ? undefined : "PENDING"),
@@ -67,7 +68,7 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
   return (
     <div className="grid gap-3">
       {rows.map((r) => {
-        const { className: openClass, ...open } = rowOpen(!viewOnly && r.status === "PENDING" && (() => setDeciding({ row: r, approve: true })));
+        const { className: openClass, ...open } = rowOpen(!viewOnly && r.status === "PENDING" && (() => setDeciding({ row: r, how: "approve" })));
         return (
         <div key={r.id} data-focus={r.id} data-row="" {...open} className={cn("surface-panel border-l-4 p-4 transition-colors", CARD_EDGE[r.status], openClass && "hover:bg-primary/[0.03]", openClass)}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -79,7 +80,7 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
                 <span
                   className={cn(
                     "rounded px-1.5 py-0.5 text-xs font-medium",
-                    STATUS_STYLE[r.status],
+                    r.sent_back ? SENT_BACK.cls : STATUS_STYLE[r.status],
                   )}
                 >
                   {r.status === "APPROVED"
@@ -89,7 +90,7 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
                         ? "Allowed, expired unused"
                         : "Allowed"
                     : r.status === "REJECTED"
-                      ? "Rejected"
+                      ? r.sent_back ? SENT_BACK.label : "Rejected"
                       : "Waiting"}
                 </span>
               </div>
@@ -140,15 +141,16 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
               </p>
             </div>
             {!viewOnly && r.status === "PENDING" && (
-              <div data-actions="" className="flex shrink-0 gap-2">
+              <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setDeciding({ row: r, approve: false })}
+                  onClick={() => setDeciding({ row: r, how: "reject" })}
                 >
                   <X className="mr-1.5 h-4 w-4" /> Reject
                 </Button>
-                <Button size="sm" onClick={() => setDeciding({ row: r, approve: true })}>
+                <SendBackButton size="sm" onClick={() => setDeciding({ row: r, how: "back" })} />
+                <Button size="sm" onClick={() => setDeciding({ row: r, how: "approve" })}>
                   <Check className="mr-1.5 h-4 w-4" /> Allow one order
                 </Button>
               </div>
@@ -157,62 +159,59 @@ export function BlockExceptions({ decided }: { decided: boolean }) {
         </div>
         );
       })}
-      <DecideDialog
-        deciding={deciding}
-        onClose={() => setDeciding(null)}
-        onReject={(row) => setDeciding({ row, approve: false })}
-      />
+      {deciding && (
+        <DecideDialog
+          key={`${deciding.row.id}-${deciding.how}`}
+          {...deciding}
+          onClose={() => setDeciding(null)}
+          onAnswer={(how) => setDeciding({ row: deciding.row, how })}
+        />
+      )}
     </div>
   );
 }
 
 function DecideDialog({
-  deciding,
+  row,
+  how,
   onClose,
-  onReject,
+  onAnswer,
 }: {
-  deciding: { row: BlockException; approve: boolean } | null;
+  row: BlockException;
+  how: Answer | "approve";
   onClose: () => void;
-  /** Reject pressed in the allow window: ask for the reason instead. */
-  onReject: (row: BlockException) => void;
+  /** Reject or Send back pressed in the allow window: ask for the words instead. */
+  onAnswer: (how: Answer) => void;
 }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
   const short = useShortClient();
-  const [openedFor, setOpenedFor] = useState<typeof deciding>(null);
-  if (deciding && openedFor !== deciding) {
-    setOpenedFor(deciding);
-    setNote("");
-  }
-  const shown = deciding ?? openedFor;
+  const who = row.requester?.name ?? "The CSM";
   const go = useMutation({
-    mutationFn: () =>
-      shown!.approve
-        ? approveBlockException(shown!.row.id, note.trim())
-        : rejectBlockException(shown!.row.id, note.trim()),
+    mutationFn: (text: string) =>
+      how === "approve" ? approveBlockException(row.id, text) : rejectBlockException(row.id, text, how === "back"),
     onSuccess: () => {
-      toast.success(
-        shown!.approve ? "Allowed. The CSM has been told." : "Rejected. The CSM has been told.",
-      );
+      toast.success(how === "approve" ? `Allowed. ${who} has been told.` : answered(how, who));
       qc.invalidateQueries({ queryKey: ["order-blocks"] });
       onClose();
     },
     onError: (err) => toast.error(friendlyError(err, "Could not save")),
   });
-  const needNote = !!shown && !shown.approve;
+  if (how !== "approve")
+    return (
+      <AnswerDialog how={how} what="this request" who={who} busy={go.isPending} onSend={(text) => go.mutate(text)} onClose={onClose}>
+        <p className="text-sm">{short(row.client_name)} stays on hold for now.</p>
+      </AnswerDialog>
+    );
   return (
-    <Dialog open={!!deciding} onOpenChange={(o) => !o && !go.isPending && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !go.isPending && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{shown?.approve ? "Allow one order" : "Reject the exception"}</DialogTitle>
-          <DialogDescription>
-            {shown?.approve
-              ? `${shown.row.requester?.name ?? "The CSM"} may open one order for ${short(shown.row.client_name)} within 7 days.`
-              : `${short(shown?.row.client_name)} stays on hold for ${shown?.row.requester?.name ?? "the CSM"}.`}
-          </DialogDescription>
+          <DialogTitle>Allow one order</DialogTitle>
+          <DialogDescription>{who} may open one order for {short(row.client_name)} within 7 days.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">
-          <Label htmlFor="ob-note">{needNote ? "Reason" : "Note (optional)"}</Label>
+          <Label htmlFor="ob-note">Note (optional)</Label>
           <Textarea
             id="ob-note"
             value={note}
@@ -222,18 +221,13 @@ function DecideDialog({
             autoFocus
           />
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={go.isPending}>
-            Cancel
+        <DialogFooter className="gap-2 sm:space-x-0">
+          <Button variant="outline" disabled={go.isPending} onClick={() => onAnswer("reject")}>
+            <X className="mr-1.5 h-4 w-4" aria-hidden /> Reject
           </Button>
-          {shown?.approve && (
-            <Button variant="destructive" disabled={go.isPending} onClick={() => onReject(shown.row)}>
-              Reject
-            </Button>
-          )}
-          <Button disabled={go.isPending || (needNote && !note.trim())} onClick={() => go.mutate()}>
-            {go.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {shown?.approve ? "Allow" : "Reject"}
+          <SendBackButton disabled={go.isPending} onClick={() => onAnswer("back")} />
+          <Button disabled={go.isPending} onClick={() => go.mutate(note.trim())}>
+            {go.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />} Allow
           </Button>
         </DialogFooter>
       </DialogContent>

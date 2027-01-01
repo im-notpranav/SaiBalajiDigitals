@@ -40,6 +40,8 @@ export type ExceptionStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface BlockException {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   client_name: string;
   reason: string;
   status: ExceptionStatus;
@@ -70,8 +72,8 @@ const BASE = "/order-blocks";
 
 export const checkOrderBlock = (client: string) => apiFetch<BlockState>(`${BASE}/check?client=${encodeURIComponent(client)}`);
 
-export const requestBlockException = (client_name: string, reason: string) =>
-  apiFetch<{ exception: BlockException }>(`${BASE}/exceptions`, { method: "POST", data: { client_name, reason } });
+export const requestBlockException = (client_name: string, reason: string, return_id?: number) =>
+  apiFetch<{ exception: BlockException }>(`${BASE}/exceptions`, { method: "POST", data: { client_name, reason, return_id } });
 
 export const withdrawBlockException = (id: number) => apiFetch<{ ok: true }>(`${BASE}/exceptions/${id}`, { method: "DELETE" });
 
@@ -83,8 +85,8 @@ export const fetchBlockExceptionCount = () => apiFetch<{ pending: number }>(`${B
 export const approveBlockException = (id: number, note?: string) =>
   apiFetch<{ exception: BlockException }>(`${BASE}/exceptions/${id}/approve`, { method: "POST", data: { note: note || null } });
 
-export const rejectBlockException = (id: number, note: string) =>
-  apiFetch<{ exception: BlockException }>(`${BASE}/exceptions/${id}/reject`, { method: "POST", data: { note } });
+export const rejectBlockException = (id: number, note: string, send_back = false) =>
+  apiFetch<{ exception: BlockException }>(`${BASE}/exceptions/${id}/reject`, { method: "POST", data: { note, send_back } });
 
 export const fetchClientBlockSettings = () => apiFetch<{ clients: ClientBlockSettings[] }>(`${BASE}/clients`);
 

@@ -9,7 +9,7 @@ import { fyOrderWhere, inFy, type Fy } from "../utils/fy";
 import { authorisedRoom, billingFigures, billPayable, CREDIT_FIELDS, installedValue, stampBillingComplete, systemBills } from "../utils/order-billing";
 import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
-import { isClosed } from "../utils/order-status";
+import { isClosed, NOT_CANCELLED } from "../utils/order-status";
 import { creditDaysOf, isNoBill } from "../utils/cash-bill";
 import { cashContactsFor, notBilledNames, unbilledCashOrders, type CashContact } from "../utils/cash-customer";
 import { serializeDecimals } from "../utils/serialize";
@@ -448,7 +448,7 @@ export async function csmBillScope(userId: number): Promise<Prisma.OrderWhereInp
 export async function toBillRows(fy: Fy | null | undefined, now = new Date(), only: Prisma.OrderWhereInput = {}): Promise<ToBillRow[]> {
   const orders = await prisma.order.findMany({
     where: {
-      AND: [only, ...(fy ? [fyOrderWhere(fy)] : [])],
+      AND: [only, NOT_CANCELLED, ...(fy ? [fyOrderWhere(fy)] : [])],
       OR: [
         { cash_review_at: { not: null }, cash_reviewed_by: null },
         { status: { notIn: ["Completed", "PaymentReceived"] },

@@ -21,7 +21,7 @@ import {
   itemAdjustment,
   orderAdjustmentValue,
 } from "../utils/order-totals";
-import { CLOSED_STATUSES, OPEN_STATUSES } from "../utils/order-status";
+import { CLOSED_STATUSES, NOT_CANCELLED, OPEN_STATUSES } from "../utils/order-status";
 import { billPayable, CREDIT_FIELDS } from "../utils/order-billing";
 import { averageCycleDays, businessDaysBetween, closedAt, currentStage } from "../utils/order-stage";
 import { OPEN_PAYMENT_STATUSES } from "../utils/payment-workflow";
@@ -149,7 +149,7 @@ const ORDER_INCLUDE = {
 const isWaiting = (o: { stores: unknown[]; items: unknown[] }) => o.stores.length === 0 && o.items.length === 0;
 
 async function ordersReport(r: ReportRange, f: Filters): Promise<Built> {
-  const base = orderWhere(f);
+  const base = { ...orderWhere(f), ...NOT_CANCELLED };
   const [created, open, closedRecent] = await Promise.all([
     prisma.order.findMany({ where: { ...base, created_at: { gte: r.start, lt: r.end } }, include: ORDER_INCLUDE }),
     prisma.order.findMany({ where: { ...base, status: { in: OPEN_STATUSES } }, include: ORDER_INCLUDE }),
@@ -368,6 +368,8 @@ async function ordersReport(r: ReportRange, f: Filters): Promise<Built> {
 
 async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
   const base = orderWhere(f);
+  // A cancelled order is no sale, so nothing was lost on it. What staff were paid on it stays below.
+  const sold = { ...base, ...NOT_CANCELLED };
   const orderSelect = { select: { id: true, order_no: true, client_name: true, creator_name: true, status: true } };
   const [invoices, unbilledStores, pendingOrders, lossItems, adjustedItems, orderAdjustments, paidOut, received] = await Promise.all([
     prisma.invoice.findMany({ where: { order: base }, include: { order: orderSelect } }),
@@ -381,7 +383,7 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
         remarks: { in: [...LOSS_REMARKS] as any },
         remarks_confirmed: true,
         remarks_set_at: { gte: r.start, lt: r.end },
-        order: base,
+        order: sold,
       },
       select: { remarks: true, amount: true },
     }),
@@ -390,10 +392,10 @@ async function moneyReport(r: ReportRange, f: Filters): Promise<Built> {
         remarks: { in: [...ADJUSTMENT_REMARKS] as any },
         remarks_confirmed: true,
         remarks_confirmed_at: { gte: r.start, lt: r.end },
-        order: base,
+        order: sold,
       },
     }),
-    prisma.orderAdjustment.findMany({ where: { status: "Approved", decided_at: { gte: r.start, lt: r.end }, order: base } }),
+    prisma.orderAdjustment.findMany({ where: { status: "Approved", decided_at: { gte: r.start, lt: r.end }, order: sold } }),
     prisma.paymentRequest.findMany({
       where: { status: { in: ["PAID", "CLOSED"] }, paid_at: { gte: r.start, lt: r.end }, order: base },
       select: { amount: true, paid_amount: true },
@@ -619,7 +621,7 @@ async function csmReport(r: ReportRange, f: Filters): Promise<Built> {
   const clientOnly = f.client ? { client_name: f.client } : {};
   const [csms, created, open, invoices, jobs, requests] = await Promise.all([
     prisma.user.findMany({ where: { role: "CSM" }, select: { id: true, name: true, role: true, is_active: true, deleted_at: true } }),
-    prisma.order.findMany({ where: { ...clientOnly, created_at: { gte: r.start, lt: r.end } }, include: ORDER_INCLUDE }),
+    prisma.order.findMany({ where: { ...clientOnly, ...NOT_CANCELLED, created_at: { gte: r.start, lt: r.end } }, include: ORDER_INCLUDE }),
     prisma.order.findMany({ where: { ...clientOnly, status: { in: OPEN_STATUSES } }, include: ORDER_INCLUDE }),
     prisma.invoice.findMany({
       where: { order: { ...clientOnly, status: { not: "Completed" } } },
@@ -1264,7 +1266,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
   const topOrders = rank([...orders.values()], "paid", 20);
   if (topOrders.length) {
     const full = await prisma.order.findMany({
-      where: { id: { in: topOrders.map((o) => o.order_id) } },
+      where: { id: { in: topOrders.map((o) => o.order_id) }, ...NOT_CANCELLED },
       select: { id: true, items: true, adjustments: { where: { status: "Approved" } } },
     });
     const values = new Map(full.map((o) => [o.id, computeTotals(o.items, o.adjustments).total_amount]));

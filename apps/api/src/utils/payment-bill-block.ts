@@ -16,6 +16,9 @@ export const BILL_BLOCK_ORDERS = 2;
 export const BILL_BLOCK_DAYS = 21;
 const DAY_MS = 86_400_000;
 
+/** The last day a bill may come in without holding up the next payment. */
+export const billDueBy = (paidAt: Date) => new Date(paidAt.getTime() + BILL_BLOCK_DAYS * DAY_MS);
+
 export interface WaitingBill {
   id: number;
   order_no: string;

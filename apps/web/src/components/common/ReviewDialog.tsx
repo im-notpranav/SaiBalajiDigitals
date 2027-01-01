@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { Check, Loader2, X } from "lucide-react";
+import { SendBackButton } from "@/components/approvals/AnswerDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /**
- * One request opened from its card or row, with both decisions at the foot. For requests with no
+ * One request opened from its card or row, with the decisions at the foot. For requests with no
  * page or form of their own (owner, 2026-12-22: a click anywhere on the box opens it).
  */
 export function ReviewDialog({
@@ -18,6 +19,7 @@ export function ReviewDialog({
   busy,
   onApprove,
   onReject,
+  onSendBack,
   onClose,
 }: {
   open: boolean;
@@ -27,11 +29,12 @@ export function ReviewDialog({
   facts: [label: string, value: ReactNode][];
   approveLabel?: string;
   rejectLabel?: string;
-  /** One more action, before the two decisions. */
+  /** One more action, before the decisions. */
   extra?: ReactNode;
   busy?: boolean;
   onApprove: () => void;
   onReject: () => void;
+  onSendBack: () => void;
   onClose: () => void;
 }) {
   return (
@@ -39,7 +42,7 @@ export function ReviewDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description ?? "Approve or reject it below."}</DialogDescription>
+          <DialogDescription>{description ?? "Approve it, send it back to be corrected, or reject it."}</DialogDescription>
         </DialogHeader>
         <dl className="divide-y rounded-xl border text-sm">
           {facts.map(([label, value]) =>
@@ -51,11 +54,12 @@ export function ReviewDialog({
             ) : null,
           )}
         </dl>
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2 sm:space-x-0">
           {extra}
           <Button variant="outline" disabled={busy} onClick={onReject}>
             <X className="mr-1.5 h-4 w-4" aria-hidden /> {rejectLabel}
           </Button>
+          <SendBackButton disabled={busy} onClick={onSendBack} />
           <Button disabled={busy} onClick={onApprove}>
             {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Check className="mr-1.5 h-4 w-4" aria-hidden />} {approveLabel}
           </Button>

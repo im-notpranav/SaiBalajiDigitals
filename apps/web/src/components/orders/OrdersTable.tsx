@@ -58,8 +58,8 @@ const created = (o: Order) =>
   o.created_at ? formatDistanceToNow(new Date(o.created_at), { addSuffix: true }) : "—";
 
 /** Allotted by an admin and not filled yet: no stores and no items (the API's ?waiting=1). */
-const isWaitingForCsm = (o: Pick<Order, "store_count" | "stores" | "items">) =>
-  (o.store_count ?? o.stores?.length ?? 0) === 0 && (o.items?.length ?? 0) === 0;
+const isWaitingForCsm = (o: Pick<Order, "store_count" | "stores" | "items" | "cancelled_at">) =>
+  !o.cancelled_at && (o.store_count ?? o.stores?.length ?? 0) === 0 && (o.items?.length ?? 0) === 0;
 
 /** A green notes marker beside the order number when the order's notes thread has entries. */
 /** "FY 25-26" on an open order carried in from an earlier financial year (change list 2026-12-12, B4). */
@@ -122,7 +122,7 @@ export function OrdersTable({
     creator_name: (o) => o.creator_name ?? "",
     items: { number: (o) => o.items.length },
     total_amount: { number: (o) => Number(o.total_amount ?? 0), unit: "₹" },
-    status: (o) => STAGE_STYLES[orderStage(o)]?.label ?? o.status,
+    status: (o) => (o.cancelled_at ? "Cancelled" : STAGE_STYLES[orderStage(o)]?.label ?? o.status),
     created_at: { date: (o) => o.created_at },
   }, { sortable: false });
   const filterFor = (key: string, label: string) => (columnFilters ? cols.filter(key, label) : null);

@@ -1,5 +1,7 @@
 import { BranchTag } from "@/components/orders/BranchTag";
 import { useState } from "react";
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
+import { useSentBack } from "@/api/sentBack";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, formatDistanceToNowStrict } from "date-fns";
@@ -12,7 +14,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { CoverPicker } from "@/components/csm/Leaves";
 import { FilterPill } from "@/components/master-library/shared";
-import { ApproveDialog, RejectDialog, type NameDecider } from "@/components/master-library/RequestsTab";
+import { AnswerNameDialog, ApproveDialog, type NameDecider } from "@/components/master-library/RequestsTab";
 import { CardReview, type CardDecider } from "@/components/rates/WaitingCards";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,8 +34,10 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_portal/my-approvals")({
   head: () => ({ meta: [{ title: "Approvals — SBD BMS" }] }),
-  validateSearch: (s: Record<string, unknown>): { view?: "requests"; kind?: string; open?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { view?: "requests"; kind?: string; open?: string; return?: number } => ({
     view: s.view === "requests" ? "requests" : undefined,
+    // One of their own, sent back to correct.
+    return: Number(s.return) > 0 ? Number(s.return) : undefined,
     kind: typeof s.kind === "string" ? s.kind : undefined,
     open: typeof s.open === "string" ? s.open : undefined,
   }),
@@ -47,7 +51,7 @@ const cardDecider: CardDecider = {
     const r = await decideApproval("rate_card", id, "approve", data);
     return { approved: r.approved ?? 0, left_out: r.left_out ?? 0 };
   },
-  reject: (id, note) => decideApproval("rate_card", id, "reject", { note }),
+  reject: (id, note, back) => decideApproval("rate_card", id, back ? "back" : "reject", { note }),
 };
 
 /**
@@ -57,11 +61,12 @@ const cardDecider: CardDecider = {
 function MyApprovalsPage() {
   const { user } = useAuth();
   const navigate = Route.useNavigate();
-  const { view } = Route.useSearch();
+  const { view, return: returned } = Route.useSearch();
+  const { data: sentBack } = useSentBack();
   // The Admin's own approvals are on their own page.
   const { data, isLoading } = useMyApprovals(user?.role);
   const approver = !!data?.kinds.length;
-  const mine = !approver || view === "requests";
+  const mine = !approver || view === "requests" || !!returned;
 
   return (
     <>
@@ -80,11 +85,11 @@ function MyApprovalsPage() {
               className="mb-3"
               views={[{ key: "approve", label: "To Approve" }, { key: "requests", label: "My Requests" }]}
               value={mine ? "requests" : "approve"}
-              counts={{ approve: data?.total }}
+              counts={{ approve: data?.total, requests: sentBack?.returns.length || undefined }}
               onChange={(v) => navigate({ search: v === "requests" ? { view: v } : {}, replace: true })}
             />
           )}
-          {mine ? <MyRequests /> : <ToApprove />}
+          {mine ? <MyRequests open={returned} onOpen={(id) => navigate({ search: { view: "requests", return: id }, replace: true })} /> : <ToApprove />}
         </>
       )}
     </>
@@ -101,10 +106,10 @@ function ToApprove() {
   const navigate = Route.useNavigate();
   const { kind, open } = Route.useSearch();
   const { data, isPending, error, refetch } = useQuery({ queryKey: approvalKeys.queue, queryFn: fetchApprovalQueue, refetchInterval: 60_000 });
-  const [rejecting, setRejecting] = useState(false);
+  const [how, setHow] = useState<"approve" | Answer>("approve");
 
-  const show = (r: ApprovalRow | null, reject = false) => {
-    setRejecting(reject);
+  const show = (r: ApprovalRow | null, answer: typeof how = "approve") => {
+    setHow(answer);
     navigate({ search: { kind, open: r ? keyOf(r) : undefined }, replace: true });
   };
   const done = () => {
@@ -127,7 +132,7 @@ function ToApprove() {
   const nameDecider: NameDecider = {
     entries: (k) => ({ queryKey: ["approvals", "names", k], queryFn: () => fetchStoredNames(k) }),
     approve: (id, body) => decideApproval("name", id, "approve", body),
-    reject: (id, note) => decideApproval("name", id, "reject", { note }),
+    reject: (id, note, back) => decideApproval("name", id, back ? "back" : "reject", { note }),
     rates: data.sees_money,
     onDone: () => void qc.invalidateQueries({ queryKey: ["approvals"] }),
   };
@@ -167,12 +172,13 @@ function ToApprove() {
                   </p>
                 </div>
                 {!r.mine && (
-                  <div data-actions="" className="flex shrink-0 gap-2">
+                  <div data-actions="" className="flex shrink-0 flex-wrap gap-2">
                     {r.source === "rate_card" || r.source === "low_rate" ? (
                       <Button size="sm" className="flex-1 sm:flex-none" onClick={() => show(r)}>Review rates</Button>
                     ) : (
                       <>
-                        <Button variant="outline" size="sm" className="flex-1 sm:flex-none" onClick={() => show(r, true)}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+                        <Button variant="outline" size="sm" className="flex-1 sm:flex-none" onClick={() => show(r, "reject")}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+                        <SendBackButton size="sm" className="flex-1 sm:flex-none" onClick={() => show(r, "back")} />
                         <Button size="sm" className="flex-1 sm:flex-none" onClick={() => show(r)}><Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve</Button>
                       </>
                     )}
@@ -184,8 +190,8 @@ function ToApprove() {
         </div>
       )}
 
-      <ApproveDialog request={rejecting ? null : name} onClose={() => show(null)} onReject={() => setRejecting(true)} decider={nameDecider} />
-      <RejectDialog request={rejecting ? name : null} onClose={() => show(null)} decider={nameDecider} />
+      <ApproveDialog request={how === "approve" ? name : null} onClose={() => show(null)} onAnswer={(_, answer) => setHow(answer)} decider={nameDecider} />
+      {name && how !== "approve" && <AnswerNameDialog request={name} how={how} onClose={() => show(null)} decider={nameDecider} />}
       {card && (
         <Dialog open onOpenChange={(o) => !o && show(null)}>
           <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
@@ -204,12 +210,12 @@ function ToApprove() {
               <DialogTitle>Rates below the allowed rate</DialogTitle>
               <DialogDescription>Keep a typed rate to approve it, or set another. The amount follows the rate.</DialogDescription>
             </DialogHeader>
-            <LowRateReview order={low} decide={(id, body) => decideApproval("low_rate", id, "approve", body)} onDone={done} />
+            <LowRateReview order={low} decide={(id, body) => decideApproval("low_rate", id, "approve", body)} refuse={(id, note, back) => decideApproval("low_rate", id, back ? "back" : "reject", { note })} onDone={done} />
           </DialogContent>
         </Dialog>
       )}
       {deciding && !name && !card && !low && (
-        <DecideBox key={keyOf(deciding)} row={deciding} rejecting={rejecting} setRejecting={setRejecting} compare={seesAsAdmin(user?.role)} onClose={() => show(null)} onDone={done} />
+        <DecideBox key={keyOf(deciding)} row={deciding} how={how} setHow={setHow} compare={seesAsAdmin(user?.role)} onClose={() => show(null)} onDone={done} />
       )}
     </>
   );
@@ -217,15 +223,15 @@ function ToApprove() {
 
 function DecideBox({
   row,
-  rejecting,
-  setRejecting,
+  how,
+  setHow,
   compare,
   onClose,
   onDone,
 }: {
   row: ApprovalRow;
-  rejecting: boolean;
-  setRejecting: (v: boolean) => void;
+  how: "approve" | Answer;
+  setHow: (v: Answer) => void;
   /** May open the page that compares the request with its order. */
   compare: boolean;
   onClose: () => void;
@@ -234,25 +240,33 @@ function DecideBox({
   const [note, setNote] = useState("");
   const [amount, setAmount] = useState(row.amount != null ? String(row.amount) : "");
   // Only a whole-order amount can be approved at another figure.
-  const editable = !rejecting && row.source === "adjustment";
+  const editable = row.source === "adjustment";
   const leave = row.source === "csm_leave" ? (row.data as LeaveData) : null;
   const [cover, setCover] = useState<number | null>(null);
-  const pick = !rejecting && !!leave?.needs_cover;
+  const pick = !!leave?.needs_cover;
   const files = row.source === "payment" ? (row.data as PaymentData).files : [];
   const decide = useMutation({
-    mutationFn: () => decideApproval(row.source, row.id, rejecting ? "reject" : "approve", { note: note.trim() || null, ...(editable ? { amount: Number(amount) } : {}), ...(pick && cover ? { cover_id: cover } : {}) }),
+    mutationFn: (text: string) => decideApproval(row.source, row.id, how, { note: text.trim() || null, ...(how === "approve" && editable ? { amount: Number(amount) } : {}), ...(how === "approve" && pick && cover ? { cover_id: cover } : {}) }),
     onSuccess: () => {
-      toast.success(rejecting ? "Rejected" : "Approved", { description: `${row.requester?.name ?? "The person who asked"} has been told.` });
+      toast.success(how === "approve" ? `Approved. ${row.requester?.name ?? "The person who asked"} has been told.` : answered(how, row.requester?.name));
       onDone();
     },
-    onError: (e) => toast.error(rejecting ? "Not rejected" : "Not approved", { description: friendlyError(e) }),
+    onError: (e) => toast.error(how === "approve" ? "Not approved" : "Not saved", { description: friendlyError(e) }),
   });
+
+  if (how !== "approve")
+    return (
+      <AnswerDialog key={how} how={how} what={<>{row.label} · {row.title}</>} who={row.requester?.name} busy={decide.isPending} onSend={(text) => decide.mutate(text)} onClose={onClose}>
+        {row.summary && <p className="line-clamp-4 whitespace-pre-wrap text-sm">{row.summary}</p>}
+        {row.reason && <p className="whitespace-pre-wrap text-sm text-muted-foreground">Reason: {row.reason}</p>}
+      </AnswerDialog>
+    );
 
   return (
     <Dialog open onOpenChange={(o) => !o && !decide.isPending && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{rejecting ? "Reject" : "Approve"} {row.label} · {row.title}</DialogTitle>
+          <DialogTitle>Approve {row.label} · {row.title}</DialogTitle>
           <DialogDescription className="whitespace-pre-wrap">{row.summary}</DialogDescription>
         </DialogHeader>
         {row.amount != null && !editable && <p className="text-lg font-semibold tabular-nums">{inr(row.amount)}</p>}
@@ -277,10 +291,9 @@ function DecideBox({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (rejecting && note.trim().length < 3) return void toast.error("Say why it is rejected.");
             if (editable && !(Number(amount) > 0)) return void toast.error("Enter the amount.");
             if (pick && !cover) return void toast.error("Pick the CSM who covers the work.");
-            decide.mutate();
+            decide.mutate(note);
           }}
         >
           {editable && (
@@ -292,15 +305,15 @@ function DecideBox({
           )}
           {pick && <CoverPicker from={leave!.from} to={leave!.to} userId={leave!.user_id} value={cover} onChange={setCover} />}
           <div className="space-y-1.5">
-            <Label htmlFor="my-note">{rejecting ? "Why it is rejected *" : "Note (optional)"}</Label>
-            <Textarea id="my-note" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} autoFocus={rejecting} />
+            <Label htmlFor="my-note">Note (optional)</Label>
+            <Textarea id="my-note" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={decide.isPending}>Cancel</Button>
-            {!rejecting && <Button type="button" variant="destructive" onClick={() => setRejecting(true)} disabled={decide.isPending}>Reject</Button>}
-            <Button type="submit" variant={rejecting ? "destructive" : "default"} disabled={decide.isPending}>
+          <DialogFooter className="gap-2 sm:space-x-0">
+            <Button type="button" variant="outline" onClick={() => setHow("reject")} disabled={decide.isPending}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+            <SendBackButton onClick={() => setHow("back")} disabled={decide.isPending} />
+            <Button type="submit" disabled={decide.isPending}>
               {decide.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {rejecting ? "Reject" : "Approve"}
+              Approve
             </Button>
           </DialogFooter>
         </form>

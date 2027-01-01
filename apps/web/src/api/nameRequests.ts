@@ -67,7 +67,7 @@ export type NameRequestResult =
   | { status: "refused"; message: string; existing?: string; canCompare?: boolean };
 
 /** POST /master-library/requests. A 409 is an answer, not a failure, so it comes back as one. */
-export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown>; compare?: boolean }): Promise<NameRequestResult> {
+export async function requestMasterName(data: { kind: MasterKind; name: string; note?: string; details?: Record<string, unknown>; compare?: boolean; return_id?: number }): Promise<NameRequestResult> {
   try {
     const res = await apiFetch<{ request?: { name: string } }>("/master-library/requests", { method: "POST", data });
     return { status: "sent", name: res.request?.name ?? data.name };

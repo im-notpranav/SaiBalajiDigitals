@@ -29,7 +29,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { createOrderAdjustment } from "@/api/orders";
+import { createOrderAdjustment, fetchOrder } from "@/api/orders";
+import { sendAgain, type Again } from "@/api/sentBack";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
 import type { Order, OrderItem } from "@sb-oms/shared-types";
 import { lookupRates, useLineRules } from "@/api/rateCards";
 import { lineBillable } from "@/lib/constants";
@@ -240,12 +242,42 @@ function SendButton({ pending, label = "Send for approval" }: { pending: boolean
   );
 }
 
-function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" | "LessAmount"; onDone: () => void }) {
+/** One sent back: the form it was asked on, filled in, with what to correct above it (owner, 2027-01-01). */
+export function ChangeAgain({ back, onClose }: { back: Again<"change" | "adjustment" | "line_remark">; onClose: () => void }) {
+  const { data, error } = useQuery({ queryKey: ["order", String(back.ask.order_id)], queryFn: () => fetchOrder(back.ask.order_id) });
+  const order = data?.order;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{back.label} · {back.title}</DialogTitle>
+          <DialogDescription>Correct it and send it again.</DialogDescription>
+        </DialogHeader>
+        <SentBackNote back={back} asked />
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">{friendlyError(error)}</p>
+        ) : !order ? (
+          <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+        ) : back.source === "adjustment" ? (
+          <AmountForm order={order} type={back.ask.type} back={back} onDone={onClose} />
+        ) : back.source === "change" ? (
+          back.ask.kind === "COMBINE_ORDERS" ? <CombineForm order={order} back={back} onDone={onClose} /> : <OtherForm order={order} back={back} onDone={onClose} />
+        ) : back.ask.type === "Reprint" ? (
+          <ReprintForm order={order} initialId={back.ask.item_id} urgent={back.ask.urgent} back={back} onDone={onClose} />
+        ) : (
+          <LineRemarkForm order={order} type={back.ask.type} back={back} onDone={onClose} />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AmountForm({ order, type, back, onDone }: { order: any; type: "ExtraAmount" | "LessAmount"; back?: Again<"adjustment">; onDone: () => void }) {
   const stores: any[] = order.stores ?? [];
-  const [storeId, setStoreId] = useState(String(stores[0]?.id ?? ""));
+  const [storeId, setStoreId] = useState(String((stores.find((s) => s.id === back?.ask.order_store_id) ?? stores[0])?.id ?? ""));
   const [mode, setMode] = useState<"amount" | "newTotal">("amount");
-  const [value, setValue] = useState("");
-  const [reason, setReason] = useState("");
+  const [value, setValue] = useState(back ? String(back.ask.amount) : "");
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const orderTotal = Number(order.total_amount) || 0;
   const store = stores.find((s) => String(s.id) === storeId);
   const storeTotal = Number(store?.total_amount ?? orderTotal) || 0;
@@ -255,8 +287,10 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
   const tooMuch = type === "LessAmount" && figure > storeTotal;
   const done = useDone(order.id, onDone, `${type === "ExtraAmount" ? "Extra" : "Less"} Amount sent for approval`);
   const send = useMutation({
-    mutationFn: () =>
-      createOrderAdjustment(order.id, { order_store_id: Number(storeId), type, amount: Number(figure.toFixed(2)), reason: reason.trim() }),
+    mutationFn: (): Promise<unknown> => {
+      const ask = { order_store_id: Number(storeId), type, amount: Number(figure.toFixed(2)), reason: reason.trim() };
+      return back ? sendAgain(back, ask) : createOrderAdjustment(order.id, ask);
+    },
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -335,10 +369,10 @@ function AmountForm({ order, type, onDone }: { order: any; type: "ExtraAmount" |
   );
 }
 
-export function ReprintForm({ order, initialId, urgent = false, onDone }: {
-  order: Order; initialId?: number; urgent?: boolean; onDone: () => void;
+export function ReprintForm({ order, initialId, urgent = false, back, onDone }: {
+  order: Order; initialId?: number; urgent?: boolean; /** One sent back stays on its own line. */ back?: Again<"line_remark">; onDone: () => void;
 }) {
-  const lines = reprintableLines(order);
+  const lines = reprintableLines(order).filter((i) => !back || i.id === back.ask.item_id);
   const [id, setId] = useState(initialId ?? lines[0]?.id);
   const original = lines.find((i) => i.id === id);
   if (!lines.length) return <p className="text-sm text-muted-foreground">No billable line is available for reprint.</p>;
@@ -346,7 +380,7 @@ export function ReprintForm({ order, initialId, urgent = false, onDone }: {
     <div className="space-y-4">
       <div className="space-y-1.5">
         <Label>Original line</Label>
-        <Select value={original ? String(id) : ""} onValueChange={(v) => setId(Number(v))}>
+        <Select value={original ? String(id) : ""} disabled={!!back} onValueChange={(v) => setId(Number(v))}>
           <SelectTrigger aria-label="Original line"><SelectValue placeholder="Choose a line" /></SelectTrigger>
           <SelectContent>
             {lines.map((i) => {
@@ -361,17 +395,20 @@ export function ReprintForm({ order, initialId, urgent = false, onDone }: {
           </SelectContent>
         </Select>
       </div>
-      {original && <ReplacementLine key={original.id} order={order} original={original} urgent={urgent} onDone={onDone} />}
+      {original && <ReplacementLine key={original.id} order={order} original={original} urgent={urgent} back={back} onDone={onDone} />}
     </div>
   );
 }
 
-function ReplacementLine({ order, original, urgent, onDone }: {
-  order: Order; original: OrderItem; urgent: boolean; onDone: () => void;
+function ReplacementLine({ order, original, urgent, back, onDone }: {
+  order: Order; original: OrderItem; urgent: boolean; back?: Again<"line_remark">; onDone: () => void;
 }) {
-  const [draft, setDraft] = useState({ media: "", width: "", height: "", qty: "1", rate: "" });
+  const was = back?.ask.reprint_item;
+  const [draft, setDraft] = useState(
+    was ? { media: was.media, width: String(was.width_inches || ""), height: String(was.height_inches || ""), qty: String(was.qty), rate: String(was.rate) } : { media: "", width: "", height: "", qty: "1", rate: "" },
+  );
   const [rush, setRush] = useState(urgent);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const rules = useLineRules();
   const day = order.date?.slice(0, 10);
   const { data } = useQuery({
@@ -388,10 +425,10 @@ function ReplacementLine({ order, original, urgent, onDone }: {
   const closed = order.status === "Completed" || order.status === "PaymentReceived";
   const done = useDone(order.id, onDone, rush ? "Urgent reprint requested" : "Reprint requested");
   const send = useMutation({
-    mutationFn: () => requestLineRemark(order.id, original.id!, {
-      type: "Reprint", urgent: rush, reason: reason.trim(),
-      reprint_item: { media: draft.media, width_inches: width, height_inches: height, qty, rate },
-    }),
+    mutationFn: (): Promise<unknown> => {
+      const ask = { type: "Reprint" as const, urgent: rush, reason: reason.trim(), reprint_item: { media: draft.media, width_inches: width, height_inches: height, qty, rate } };
+      return back ? sendAgain(back, ask) : requestLineRemark(order.id, original.id!, ask);
+    },
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -450,31 +487,31 @@ function ReplacementLine({ order, original, urgent, onDone }: {
   );
 }
 
-function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarranty" | "Sample" | "FreeOfCost" | "Recce"; onDone: () => void }) {
+function LineRemarkForm({ order, type, back, onDone }: { order: any; type: string; /** One sent back stays on its own line. */ back?: Again<"line_remark">; onDone: () => void }) {
   const lines = useMemo(() => {
     const stores: any[] = order.stores ?? [];
     return (order.items ?? [])
       // One request on a line at a time. Warranty work is redone only as warranty work.
-      .filter((i: any) => !i.remarks && !i.is_transport && i.redo_state !== "PENDING" && i.redo_state !== "REJECTED" && !(order.items ?? []).some((r: any) => r.redo_of_id === i.id && r.redo_state === "PENDING"))
+      .filter((i: any) => back ? i.id === back.ask.item_id : !i.remarks && !i.is_transport && i.redo_state !== "PENDING" && i.redo_state !== "REJECTED" && !(order.items ?? []).some((r: any) => r.redo_of_id === i.id && r.redo_state === "PENDING"))
       .map((i: any) => {
         const s = stores.find((x) => x.id === i.order_store_id);
         const where = s ? `S${String(s.s_no).padStart(2, "0")} · ` : "";
         return { id: i.id as number, label: `${where}${i.s_no}. ${i.media} ${Number(i.width_inches) ? `${i.width_inches}×${i.height_inches} ` : ""}×${i.qty} — ${inr(Number(i.amount) || 0)}` };
       });
-  }, [order]);
+  }, [order, back]);
   const effect = type === "UnderWarranty"
     ? "A new line is made at once and waits for approval. It is printed and fitted free, and this order's bill does not change."
     : "Once approved, this line is not billed.";
   const [itemId, setItemId] = useState(String(lines[0]?.id ?? ""));
-  const [reason, setReason] = useState("");
-  const label = CHOICES.find((c) => c.key === type)!.label;
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
+  const label = CHOICES.find((c) => c.key === type)?.label ?? "Remark";
   const done = useDone(order.id, onDone, `${label} sent for approval`);
   const send = useMutation({
-    mutationFn: () => requestLineRemark(order.id, Number(itemId), { type, reason: reason.trim() }),
+    mutationFn: (): Promise<unknown> => (back ? sendAgain(back, { type, reason: reason.trim() }) : requestLineRemark(order.id, Number(itemId), { type: type as "Sample", reason: reason.trim() })),
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
-  if (lines.length === 0) return <p className="text-sm text-muted-foreground">Every line already has a remark or a request on it.</p>;
+  if (lines.length === 0) return <p className="text-sm text-muted-foreground">{back ? "That line is no longer on the order." : "Every line already has a remark or a request on it."}</p>;
   return (
     <form
       className="space-y-4"
@@ -486,7 +523,7 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
     >
       <div className="space-y-1.5">
         <Label>Line item</Label>
-        <Select value={itemId} onValueChange={setItemId}>
+        <Select value={itemId} disabled={!!back} onValueChange={setItemId}>
           <SelectTrigger aria-label="Line item">
             <SelectValue />
           </SelectTrigger>
@@ -506,15 +543,15 @@ function LineRemarkForm({ order, type, onDone }: { order: any; type: "UnderWarra
   );
 }
 
-function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
+function CombineForm({ order, back, onDone }: { order: any; back?: Again<"change">; onDone: () => void }) {
   const short = useShortClient();
   const { data, isLoading } = useQuery({ queryKey: ["combine-options", order.id], queryFn: () => fetchCombineOptions(order.id) });
   const options = data?.orders ?? [];
-  const [other, setOther] = useState("");
-  const [reason, setReason] = useState("");
+  const [other, setOther] = useState(back?.ask.other_order ? String(back.ask.other_order.id) : "");
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const done = useDone(order.id, onDone, "Combine request sent");
   const send = useMutation({
-    mutationFn: () => createChangeRequest(order.id, { kind: "COMBINE_ORDERS", other_order_id: Number(other), reason: reason.trim() }),
+    mutationFn: () => createChangeRequest(order.id, { kind: "COMBINE_ORDERS", other_order_id: Number(other), reason: reason.trim(), return_id: back?.id }),
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -525,7 +562,7 @@ function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!other) return void toast.error("Pick the order to combine.");
+        if (!options.some((o) => String(o.id) === other)) return void toast.error("Pick the order to combine.");
         if (reason.trim().length < 3) return void toast.error("Give a reason.");
         send.mutate();
       }}
@@ -555,11 +592,11 @@ function CombineForm({ order, onDone }: { order: any; onDone: () => void }) {
   );
 }
 
-function OtherForm({ order, onDone }: { order: any; onDone: () => void }) {
-  const [reason, setReason] = useState("");
+function OtherForm({ order, back, onDone }: { order: any; back?: Again<"change">; onDone: () => void }) {
+  const [reason, setReason] = useState(back?.ask.reason ?? "");
   const done = useDone(order.id, onDone, "Request sent");
   const send = useMutation({
-    mutationFn: () => createChangeRequest(order.id, { kind: "OTHER", reason: reason.trim() }),
+    mutationFn: () => createChangeRequest(order.id, { kind: "OTHER", reason: reason.trim(), return_id: back?.id }),
     onSuccess: done,
     onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
   });
@@ -585,14 +622,18 @@ export const CHANGE_STATUS_STYLE: Record<string, string> = {
   Approved: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   REJECTED: "bg-destructive/10 text-destructive",
   Rejected: "bg-destructive/10 text-destructive",
+  RETURNED: "bg-orange-500/15 text-orange-700 dark:text-orange-300",
   CANCELLED: "bg-muted text-muted-foreground",
 };
+/** RETURNED is how the system names one sent back. */
+export const changeStatusLabel = (status: string) => (status === "RETURNED" ? "Sent back" : status.charAt(0) + status.slice(1).toLowerCase());
 
 export const CHANGE_KIND_LABEL: Record<string, string> = {
   LINE_EDIT: "Order change",
   COMBINE_ORDERS: "Combine orders",
   RATE_CHANGE: "Rate change",
   REOPEN: "Reopen order",
+  CANCEL_ORDER: "Cancel order",
   OTHER: "Other request",
 };
 
@@ -620,7 +661,7 @@ export function ChangeRequestsPanel({ orderId, currentUserId }: { orderId: numbe
           <li key={r.id} className="grid gap-1 p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{CHANGE_KIND_LABEL[r.kind] ?? r.kind}</span>
-              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", CHANGE_STATUS_STYLE[r.status])}>{r.status.toLowerCase()}</span>
+              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase", CHANGE_STATUS_STYLE[r.status])}>{changeStatusLabel(r.status)}</span>
               <span className="text-xs text-muted-foreground">
                 {r.requester?.name} · {format(new Date(r.created_at), "dd MMM, h:mm a")}
               </span>

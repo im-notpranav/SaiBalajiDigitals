@@ -10,6 +10,8 @@ export interface DayRequest {
   kind: "VISIT" | "NO_UNIFORM";
   kind_name: string;
   status: AskStatus;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   day: string;
   reason: string;
   client_name: string | null;
@@ -25,6 +27,8 @@ export interface DayRequest {
 export type LeaveStatus = "WITH_COVER" | "COVER_REFUSED" | "WITH_ADMIN" | "APPROVED" | "REJECTED" | "CANCELLED";
 export interface CsmLeave {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   user_id: number;
   cover_id: number | null;
   from_date: string;
@@ -117,13 +121,14 @@ export const fetchMyCsmDays = (month: string) => apiFetch<MyCsmDays>("/attendanc
 export const fetchCsmAttendance = (month: string) => apiFetch<CsmAttendance>(`${BASE}/attendance`, { params: { month } });
 
 export const fetchDayRequests = (q: { month?: string; view?: "waiting" }) => apiFetch<{ today: string; requests: DayRequest[] }>(`${BASE}/days`, { params: q });
-export const askDay = (data: { kind: "VISIT"; day: string; reason: string; client_name: string; area: string } | { kind: "NO_UNIFORM"; day: string; reason: string }) =>
+export const askDay = (data: ({ kind: "VISIT"; day: string; reason: string; client_name: string; area: string } | { kind: "NO_UNIFORM"; day: string; reason: string }) & { return_id?: number }) =>
   apiFetch<{ request: DayRequest }>(`${BASE}/days`, { method: "POST", data });
-export const decideDay = (id: number, how: "approve" | "reject" | "cancel", note?: string) => apiFetch<{ request: DayRequest }>(`${BASE}/days/${id}/${how}`, { method: "POST", data: { note: note || null } });
+export const decideDay = (id: number, how: "approve" | "reject" | "back" | "cancel", note?: string) =>
+  apiFetch<{ request: DayRequest }>(`${BASE}/days/${id}/${how === "back" ? "reject" : how}`, { method: "POST", data: { note: note || null, send_back: how === "back" } });
 
 export const fetchCsmLeaves = (view?: "waiting") => apiFetch<{ today: string; leaves: CsmLeave[] }>(`${BASE}/leaves`, { params: { view } });
 export const fetchCovers = (from: string, to: string, user_id?: number) => apiFetch<{ people: Person[] }>(`${BASE}/leaves/covers`, { params: { from, to, user_id } });
-export const askCsmLeave = (data: { from: string; to: string; reason: string; cover_id: number; urgent: boolean }) => apiFetch<{ leave: CsmLeave }>(`${BASE}/leaves`, { method: "POST", data });
-export const moveCsmLeave = (id: number, how: "accept" | "refuse" | "cover" | "approve" | "reject" | "cancel", data: { note?: string | null; cover_id?: number } = {}) =>
-  apiFetch<{ leave: CsmLeave }>(`${BASE}/leaves/${id}/${how}`, { method: "POST", data });
+export const askCsmLeave = (data: { from: string; to: string; reason: string; cover_id: number; urgent: boolean; return_id?: number }) => apiFetch<{ leave: CsmLeave }>(`${BASE}/leaves`, { method: "POST", data });
+export const moveCsmLeave = (id: number, how: "accept" | "refuse" | "cover" | "approve" | "reject" | "back" | "cancel", data: { note?: string | null; cover_id?: number } = {}) =>
+  apiFetch<{ leave: CsmLeave }>(`${BASE}/leaves/${id}/${how === "back" ? "reject" : how}`, { method: "POST", data: how === "back" ? { ...data, send_back: true } : data });
 export const fetchCovering = () => apiFetch<{ covering: { id: number; name: string }[] }>(`${BASE}/covering`);

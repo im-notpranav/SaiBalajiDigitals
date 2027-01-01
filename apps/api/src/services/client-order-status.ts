@@ -13,7 +13,7 @@ import { storeLines } from "../utils/redo";
 import { round2, type ReportRange } from "../utils/report-range";
 
 /** The states an order passes through, in order. The words the client reads are in the web app. */
-export const CLIENT_STATES = ["received", "production", "installation", "billing", "payment", "completed"] as const;
+export const CLIENT_STATES = ["received", "production", "installation", "billing", "payment", "completed", "cancelled"] as const;
 export type ClientState = (typeof CLIENT_STATES)[number];
 
 const STATE_OF: Record<string, ClientState> = {
@@ -39,15 +39,15 @@ export function statusOf(o: Loaded, now = new Date()) {
   // An order entered late counts from its own date; one dated ahead, from the day it was entered.
   const start = o.date < o.created_at ? o.date : o.created_at;
   return {
-    state: (stage ? STATE_OF[stage.stage] : "completed") ?? "received",
-    /** When it came to this state; for a completed order, when it was completed. */
-    state_since: stage ? stage.since : closedAt(o),
+    state: o.cancelled_at ? ("cancelled" as const) : (stage ? STATE_OF[stage.stage] : "completed") ?? "received",
+    /** When it came to this state; for a completed or cancelled order, when it was. */
+    state_since: stage ? stage.since : (o.cancelled_at ?? closedAt(o)),
     /** Working days in this state; null once completed. */
     state_days: stage ? stage.days_in_stage : null,
     /** Working days from the order to today, or to its completion. */
-    order_days: businessDaysBetween(start, stage ? now : closedAt(o)),
-    /** Before GST; null while the order has no lines yet. */
-    order_amount: o.items.length ? computeTotals(o.items, o.adjustments).total_amount : null,
+    order_days: businessDaysBetween(start, stage ? now : (o.cancelled_at ?? closedAt(o))),
+    /** Before GST; null while the order has no lines yet, and for a cancelled one. */
+    order_amount: o.items.length && !o.cancelled_at ? computeTotals(o.items, o.adjustments).total_amount : null,
     order_qty: round2(lines.reduce((t, i) => t + Number(i.qty), 0)),
   };
 }
@@ -78,14 +78,14 @@ export async function statusRows(clientId: number, range: Pick<ReportRange, "sta
 }
 export type StatusRow = Awaited<ReturnType<typeof statusRows>>[number];
 
-/** Orders, value and pieces, in all and in each state. */
+/** Orders, value and pieces, in all and in each state. A cancelled order is only under its own. */
 export function figuresOf(rows: Pick<StatusRow, "state" | "order_amount" | "order_qty">[]) {
   const sum = (list: typeof rows) => ({
     orders: list.length,
     amount: round2(list.reduce((t, r) => t + (r.order_amount ?? 0), 0)),
     qty: round2(list.reduce((t, r) => t + r.order_qty, 0)),
   });
-  return { total: sum(rows), states: Object.fromEntries(CLIENT_STATES.map((s) => [s, sum(rows.filter((r) => r.state === s))])) as Record<ClientState, ReturnType<typeof sum>> };
+  return { total: sum(rows.filter((r) => r.state !== "cancelled")), states: Object.fromEntries(CLIENT_STATES.map((s) => [s, sum(rows.filter((r) => r.state === s))])) as Record<ClientState, ReturnType<typeof sum>> };
 }
 
 /** Open orders dated before the range, so that none is missed because of the dates picked. */

@@ -26,18 +26,28 @@ const qs = (q: RegisterQuery) => {
 const base = (name: RegisterName) => (name === "profit" ? "/reports/profit" : `/reports/register/${name}`);
 
 /** A client or cash customer with how many orders they made. */
-export interface ClientOrdersRow {
+/** How many orders and their value without tax. Closed is all less open; a cancelled order's value counts nowhere. */
+export interface OrderCounts {
+  orders: number;
+  open: number;
+  /** Among the closed ones. */
+  cancelled: number;
+  amount: number;
+  open_amount: number;
+}
+export interface ClientOrdersRow extends OrderCounts {
   key: string;
   name: string;
   code: string | null;
   is_cash: boolean;
   phone: string | null;
   area: string | null;
-  orders: number;
-  open: number;
   last: string | null;
+  /** The shared cash client: every cash customer in the list is counted in it too. */
+  all_cash: boolean;
 }
 export const fetchClientOrders = () => apiFetch<{ clients: ClientOrdersRow[] }>("/reports/client-orders");
+export const fetchOneClientOrders = (who: string) => apiFetch<{ counts: OrderCounts; cancelled_ids: number[] }>("/reports/client-orders/one", { params: { who } });
 
 export const fetchRegister = <T>(name: RegisterName, q: RegisterQuery) => apiFetch<T>(`${base(name)}${qs(q)}`);
 export const emailRegister = (name: RegisterName, q: RegisterQuery, mail: ReportMail) => apiFetch<{ message: string }>(`${base(name)}/email${qs(q)}`, { method: "POST", data: mail });
@@ -120,7 +130,7 @@ export interface Receivables extends Period {
   }[];
 }
 
-export type CloseKind = "Paid in full" | "Closed by admin" | "Nothing to bill" | "Merged";
+export type CloseKind = "Paid in full" | "Closed by admin" | "Nothing to bill" | "Merged" | "Cancelled";
 export interface ClosedRegister extends Period {
   totals: { orders: number; value: number; received: number; written_off: number; written_off_orders: number; avg_days: number | null; free: number };
   by_how: { how: CloseKind; orders: number; value: number; share: number | null }[];

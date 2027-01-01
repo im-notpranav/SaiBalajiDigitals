@@ -167,6 +167,8 @@ export interface NameRequest {
   decided_at: string | null;
   reject_reason: string | null;
   final_name: string | null;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   /** The client already in the list that this request is about: the admin compares the two. */
   same_as_id?: number | null;
   /** A cash customer that is added by itself once this area request is approved. */
@@ -309,8 +311,8 @@ export const approveNameRequest = (
   data: { name?: string; code?: string | null; locality?: Locality; district?: string | null } & Record<string, unknown>,
 ) => apiFetch<{ request: NameRequest; entry: Omit<MasterEntry, "usage" | "uses">; existed: boolean; customers?: { name: string; added: string | null }[] }>(`${BASE}/requests/${id}/approve`, { method: "POST", data });
 
-export const rejectNameRequest = (id: number, reason: string) =>
-  apiFetch<{ request: NameRequest }>(`${BASE}/requests/${id}/reject`, { method: "POST", data: { reason } });
+export const rejectNameRequest = (id: number, reason: string, send_back = false) =>
+  apiFetch<{ request: NameRequest }>(`${BASE}/requests/${id}/reject`, { method: "POST", data: { reason, send_back } });
 
 /** React Query keys, so the page and the order forms refresh together. */
 export const masterKeys = {

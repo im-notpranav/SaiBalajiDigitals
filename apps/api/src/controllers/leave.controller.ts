@@ -5,6 +5,7 @@ import { leaveSchema, leaveCancelSchema, leaveRequestSchema, leaveDecisionSchema
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { withEmpCode } from "../utils/emp-code";
 import { fieldPerson, withRole } from "../utils/roles";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { queueWhatsAppAfter } from "../services/whatsapp/outbox";
 import { notifyRole, notifyUser, sentence } from "../services/notifications.service";
 import { addDays, dayKey, daysBetween, findLeaveClashes, isLeaveOverlapViolation, lockPeople, lockRows, parseDay, todayIST } from "../utils/work-allocation";
@@ -35,6 +36,7 @@ class HttpError extends Error {
 }
 
 function sendError(res: Response, err: any) {
+  if (returnFailed(res, err)) return;
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message, ...err.body });
   if (isLeaveOverlapViolation(err)) {
     return res.status(409).json({ message: "This person already has leave on some of these days. Reload and try again." });
@@ -202,7 +204,7 @@ export const listLeave = async (req: Request, res: Response) => {
       if (!statuses) where.status = { not: "REJECTED" };
     }
     const rows = await prisma.leaveRecord.findMany({ where, include: leaveInclude, orderBy: [{ from_date: "desc" }, { id: "desc" }], take: 500 });
-    return res.status(200).json({ from, to, leave: rows.map((l) => serializeLeave(l, today)) });
+    return res.status(200).json({ from, to, leave: await markReturned("leave", rows.map((l) => serializeLeave(l, today))) });
   } catch (err) {
     return sendError(res, err);
   }
@@ -266,7 +268,7 @@ export const decideLeave = async (req: Request, res: Response) => {
     const parsed = leaveDecisionSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parsed.error) });
     const { status, reason, acknowledge_jobs } = parsed.data;
-    const leave = await withAudit(req.user!.id, async (tx) => {
+    const { leave, back } = await withAudit(req.user!.id, async (tx) => {
       await lockRows(tx, "LeaveRecord", [id]);
       const current = await tx.leaveRecord.findUnique({ where: { id }, include: { user: { select: { id: true, name: true } } } });
       if (!current) throw new HttpError(404, "Leave request not found");
@@ -276,15 +278,18 @@ export const decideLeave = async (req: Request, res: Response) => {
         await lockPeople(tx, [current.user_id]);
         if (!acknowledge_jobs) await refuseJobClashes(tx, current.user, dayKey(current.from_date), dayKey(current.to_date), "approve");
       }
-      return tx.leaveRecord.update({
+      const leave = await tx.leaveRecord.update({
         where: { id },
         data: { status, decided_by: req.user!.id, decided_at: new Date(), reject_reason: status === "REJECTED" ? reason : null },
         include: leaveInclude,
       });
+      const back = status === "REJECTED" && sendsBack(req) ? await recordReturn(tx, { source: "leave", ref_id: id, note: reason!, returned_by: req.user!.id, user_id: leave.user_id }) : null;
+      return { leave, back };
     });
     const s = serializeLeave(leave);
     const range = fmtRange(s.from_date, s.to_date);
-    await (status === "APPROVED"
+    if (back) await tellSentBack(back, req.user!, `leave for ${range}`);
+    else await (status === "APPROVED"
       ? notifyUser(leave.user_id, "Leave approved", `Your leave for ${range} was approved.`, "success", null, `leave/${leave.id}`)
       : notifyUser(leave.user_id, "Leave rejected", `Your leave for ${range} was rejected. Reason: ${sentence(reason!)}`, "warning", null, `leave/${leave.id}`)
     ).catch(() => {});
@@ -333,7 +338,7 @@ export const myLeave = async (req: Request, res: Response) => {
     });
     return res.status(200).json({
       today,
-      leave: rows.map((l) => {
+      leave: await markReturned("leave", rows.map((l) => {
         const s = serializeLeave(l, today);
         return {
           id: s.id,
@@ -345,7 +350,7 @@ export const myLeave = async (req: Request, res: Response) => {
           state: s.state,
           reject_reason: s.reject_reason,
         };
-      }),
+      })),
     });
   } catch (err) {
     return sendError(res, err);
@@ -368,10 +373,12 @@ export const requestMyLeave = async (req: Request, res: Response) => {
       if (!person) throw new HttpError(404, "Your account was not found.");
       await lockPeople(tx, [person.id]);
       await checkOwnLeave(tx, person, from, to, undefined, true);
-      return tx.leaveRecord.create({
+      const made = await tx.leaveRecord.create({
         data: { user_id: person.id, from_date: parseDay(from), to_date: parseDay(to), reason: parsed.data.reason, status: "PENDING", created_by: person.id },
         include: leaveInclude,
       });
+      await resolveReturn(tx, req, "leave", made.id);
+      return made;
     });
     const s = serializeLeave(leave);
     const dates = fmtRange(s.from_date, s.to_date);

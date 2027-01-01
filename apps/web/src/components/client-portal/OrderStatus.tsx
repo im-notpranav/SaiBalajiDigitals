@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { useRowLink } from "@/hooks/useRowLink";
-import { CLIENT_STATES, clientState } from "@/lib/client-state";
+import { CLIENT_STATES, CLIENT_STEPS, clientState, statesShown } from "@/lib/client-state";
 import { cn } from "@/lib/utils";
 import { day, NoClient, OrderBody, plural } from "./ClientOrders";
 
@@ -92,9 +92,9 @@ export function OrderStatusPage({ start }: { start: { state?: ClientState; from?
           </div>
           <ViewTabs
             label="State"
-            views={[{ key: "all" as const, label: "All" }, ...CLIENT_STATES.map((key) => ({ key, label: clientState(key).label }))]}
+            views={[{ key: "all" as const, label: "All" }, ...(state === "cancelled" ? CLIENT_STATES : statesShown(data.figures.states)).map((key) => ({ key, label: clientState(key).label }))]}
             value={state}
-            counts={{ all: data.figures.total.orders, ...Object.fromEntries(CLIENT_STATES.map((k) => [k, data.figures.states[k].orders])) }}
+            counts={{ all: data.figures.total.orders + data.figures.states.cancelled.orders, ...Object.fromEntries(CLIENT_STATES.map((k) => [k, data.figures.states[k].orders])) }}
             onChange={(k) => {
               setState(k);
               setPage(1);
@@ -201,10 +201,10 @@ export function OrderStatusPage({ start }: { start: { state?: ClientState; from?
 
 /** The six states in a row, with the one the order is in marked. */
 function StateSteps({ state }: { state: ClientState }) {
-  const at = CLIENT_STATES.indexOf(state);
+  const at = CLIENT_STEPS.indexOf(state);
   return (
     <ol className="grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-6" aria-label="Progress of the order">
-      {CLIENT_STATES.map((key, i) => (
+      {CLIENT_STEPS.map((key, i) => (
         <li key={key} aria-current={i === at ? "step" : undefined} className="space-y-1.5">
           <span className={cn("block h-1.5 rounded-full", i < at || state === "completed" ? "bg-primary" : i === at ? "bg-brand-orange" : "bg-muted")} aria-hidden />
           <span className={cn("block text-xs", i === at ? "font-semibold" : "text-muted-foreground")}>{clientState(key).label}</span>
@@ -232,15 +232,17 @@ export function OrderDetailsPage({ id }: { id: number }) {
         crumbs={[{ label: "Order Status", to: "/client/order-status" }, { label: o.order_no }]}
       />
       <div className="space-y-5">
-        <Panel title="Progress">
-          <StateSteps state={o.state} />
-        </Panel>
+        {o.state !== "cancelled" && (
+          <Panel title="Progress">
+            <StateSteps state={o.state} />
+          </Panel>
+        )}
         <Panel title="Order details">
           <Facts
             rows={[
               ["Amount (before GST)", amountOf(o)],
               ["Order date", day(o.date)],
-              ["Order age", o.state === "completed" ? `Completed in ${plural(o.order_days, "working day")}` : plural(o.order_days, "working day")],
+              o.state === "cancelled" ? ["Cancelled on", day(o.state_since)] : ["Order age", o.state === "completed" ? `Completed in ${plural(o.order_days, "working day")}` : plural(o.order_days, "working day")],
               ["Current state age", o.state_days == null ? null : `${plural(o.state_days, "working day")}, since ${day(o.state_since)}`],
               ["PO number", o.po_number],
               ["Stores installed", `${o.stores_installed} of ${o.store_count}`],

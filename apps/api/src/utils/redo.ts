@@ -70,14 +70,14 @@ export const WAITING_REMARK: Prisma.OrderItemWhereInput = {
 export const redoSelect = { id: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true } as const;
 
 /** The same rule for a line in hand, once its order's status is known. */
-export const isWorkable = (orderStatus: string, i: RedoLine) =>
-  isPrintable(i) && (orderStatus === "Active" || !!i.redo_state);
+export const isWorkable = (order: { status: string; cancelled_at: Date | null }, i: RedoLine) =>
+  isPrintable(i) && (order.status === "Active" || (!!i.redo_state && !order.cancelled_at));
 
 /** Warranty work approved and not fitted yet: the order shows "Warranty Work Open". */
 export const isOpenWarranty = (i: RedoLine & { installed_at?: Date | string | null }) =>
   isWarrantyRedo(i) && i.redo_state === "APPROVED" && !i.installed_at;
 
-/** Approved reprints, urgent reprints and warranty work can still be made on a closed order. */
+/** Approved reprints, urgent reprints and warranty work can still be made on a closed order, unless it was cancelled. */
 export const WORKABLE: Prisma.OrderItemWhereInput = {
-  AND: [PRINTABLE, { OR: [{ order: { status: "Active" } }, { redo_state: { not: null } }] }],
+  AND: [PRINTABLE, { OR: [{ order: { status: "Active" } }, { redo_state: { not: null }, order: { cancelled_at: null } }] }],
 };

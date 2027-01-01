@@ -3,6 +3,8 @@ import { csmFilter } from "../utils/csm-cover";
 import { currentBranch } from "../utils/branch-scope";
 import { defaultBranchId } from "../utils/branches";
 import { localityOf } from "../utils/base-city";
+import { cityBranchId } from "../utils/branch-city";
+import { passRouteHold } from "../utils/route-hold";
 import { withEmpCode } from "../utils/emp-code";
 import { isRedoToFit, redoSelect, STORE_LINE } from "../utils/redo";
 import { clientsByShortName } from "../utils/client-short-names";
@@ -147,6 +149,13 @@ async function assertOrderCanChange(tx: Prisma.TransactionClient, jobId: number,
   if (requests) throw new HttpError(400, "This job has payment requests on its order, so it cannot move to another order.");
 }
 
+/** Refuses a field job for a cancelled order (owner, 2027-01-01). The lock waits for a cancel already running. */
+async function assertNotCancelled(tx: Prisma.TransactionClient, orderId: number | null) {
+  if (!orderId) return;
+  const [row] = await tx.$queryRaw<{ order_no: string; cancelled_at: Date | null }[]>`SELECT order_no, cancelled_at FROM "Order" WHERE id = ${orderId} FOR SHARE`;
+  if (row?.cancelled_at) throw new HttpError(400, `Order ${row.order_no} is cancelled, so no field job can be booked on it.`);
+}
+
 /**
  * The active area with this name, whatever its case. The admin owns area names in the Master
  * Library (Q25), so a job may only pick from that list: an unknown or archived name is refused,
@@ -198,6 +207,8 @@ async function resolveJobInput(
     ? await tx.order.findUnique({ where: { id: input.order_id }, select: { id: true, order_no: true, client_name: true, created_by: true, branch_id: true } })
     : null;
   if (input.order_id && !order) throw new HttpError(400, "That order does not exist.");
+  // A job already on the order was stopped with it, so only a new link is checked.
+  if (order && order.id !== current?.orderId) await assertNotCancelled(tx, order.id);
 
   if (input.store_ids.length) {
     if (!order) throw new HttpError(400, "Pick the order before choosing its stores.");
@@ -214,7 +225,13 @@ async function resolveJobInput(
     : order
       ? await areaFromStores(tx, order.id, input.store_ids)
       : null;
-  if (area && !input.locality) input.locality = localityOf(area, order?.branch_id ?? currentBranch());
+  // Taken from the area when not picked. In the branch's own city it is never Out of Base City, whatever
+  // was picked (owner, 2027-01-01); in its other Base City places the pick stands.
+  if (area) {
+    const branch = order?.branch_id ?? currentBranch();
+    const where = localityOf(area, branch);
+    if (!input.locality || (where === "LOCAL" && branch !== null && (await cityBranchId(tx, area)) === branch)) input.locality = where;
+  }
   // New jobs must say where they are; an older job is only asked when someone edits it to add one.
   if (!current) {
     if (!input.locality) throw new HttpError(400, "Choose Base City or Out of Base City for this job.");
@@ -419,31 +436,6 @@ export async function announceNewJob(job: JobRow, title = `New job${onOrder(job)
       jobRef(job),
     );
   }
-}
-
-/**
- * When the stop holding a route plan's calendar is cancelled, the next live stop takes the hold,
- * so the team's day still blocks other work. Skipped if that would clash with something.
- */
-async function passRouteHold(tx: Prisma.TransactionClient, planId: number, cancelledId: number) {
-  const next = await tx.workJob.findFirst({
-    where: { route_plan_id: planId, id: { not: cancelledId }, status: { not: "CANCELLED" } },
-    orderBy: { route_seq: "asc" },
-    include: { members: { select: { user_id: true } } },
-  });
-  if (!next || !next.allow_double_booking) return;
-  const conflicts = await findConflicts(tx, {
-    userIds: next.members.map((m) => m.user_id),
-    start: dayKey(next.start_date),
-    end: dayKey(next.end_date),
-    excludeJobId: next.id,
-  });
-  if (conflicts.length) return;
-  await tx.workJob.update({ where: { id: next.id }, data: { allow_double_booking: false } });
-  await tx.workJobMember.updateMany({
-    where: { job_id: next.id },
-    data: { blocks_calendar: blocksCalendar({ status: next.status, allow_double_booking: false }) },
-  });
 }
 
 /**
@@ -712,6 +704,7 @@ export const setJobStatus = async (req: Request, res: Response) => {
       if (!STATUS_TRANSITIONS[current.status].includes(status)) {
         throw new HttpError(400, `A job that is ${current.status.toLowerCase()} cannot be moved to ${status.toLowerCase()}.`);
       }
+      if (current.status === "COMPLETED") await assertNotCancelled(tx, current.order_id);
       const now = new Date();
       // A manager's decision settles whatever the team asked for.
       const data: Prisma.WorkJobUncheckedUpdateInput = { status, field_flag: null, field_flag_reason: null, field_flag_at: null, field_flag_by: null };
@@ -786,6 +779,7 @@ export const orderOptions = async (req: Request, res: Response) => {
     const orders = await prisma.order.findMany({
       where: q
         ? {
+            cancelled_at: null,
             OR: [
               { order_no: { contains: q, mode: "insensitive" } },
               { client_name: { contains: q, mode: "insensitive" } },
@@ -793,7 +787,7 @@ export const orderOptions = async (req: Request, res: Response) => {
               { stores: { some: { store_name: { contains: q, mode: "insensitive" } } } },
             ],
           }
-        : {},
+        : { cancelled_at: null },
       select: {
         id: true,
         order_no: true,
@@ -1409,6 +1403,7 @@ export const csmOrderOptions = async (req: Request, res: Response) => {
     const orders = await prisma.order.findMany({
       where: {
         created_by: req.user!.id,
+        cancelled_at: null,
         ...(q ? { OR: [{ order_no: { contains: q, mode: "insensitive" } }, { client_name: { contains: q, mode: "insensitive" } }, { client_name: { in: await clientsByShortName(q) } }] } : {}),
       },
       select: { id: true, order_no: true, client_name: true },
@@ -1446,6 +1441,7 @@ export const updateCsmJob = async (req: Request, res: Response) => {
       if (order_id !== undefined && order_id !== current.order_id) {
         const order = await tx.order.findFirst({ where: { id: order_id, created_by: csmFilter(me) }, select: { id: true } });
         if (!order) throw new HttpError(400, "Pick one of your own orders.");
+        await assertNotCancelled(tx, order.id);
         await assertOrderCanChange(tx, id, current.order_id, order.id);
         data.order_id = order.id;
         // The stores covered belonged to the old order.
@@ -1488,6 +1484,7 @@ export const sendBackJob = async (req: Request, res: Response) => {
       if (!current) throw new HttpError(404, "Job not found");
       if (user.role === "CSM" && !isCsmsJob(current as any, user.id)) throw new HttpError(403, "Only the job's CSM can send the team back.");
       if (current.status !== "COMPLETED") throw new HttpError(400, "Only a completed job can be sent back.");
+      await assertNotCancelled(tx, current.order_id);
       const members = current.members.map((m) => m.user_id);
       if (!current.allow_double_booking && members.length) {
         const conflicts = await findConflicts(tx, { userIds: members, start: day, end: day, excludeJobId: id });

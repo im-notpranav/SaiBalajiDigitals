@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Inbox } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Inbox, X } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { LibrarySearch } from "@/components/master-library/LibrarySearch";
 import { EmptyState, LoadingState } from "@/components/layout/PageStates";
 import { ClientName } from "@/components/common/ClientName";
 import { ViewTabs } from "@/components/common/ViewTabs";
+import { SendBackButton } from "@/components/approvals/AnswerDialog";
+import { DecideCloseShort, type CloseShortMode } from "@/components/orders/OrderBillingPanel";
+import { useRowLink } from "@/hooks/useRowLink";
 import { LeaveBackup } from "@/components/approvals/LeaveBackup";
 import { PaymentClaimsTable } from "@/components/billing/PaymentClaims";
 import { CreditNotesTable } from "@/components/billing/CreditNotes";
@@ -22,7 +25,7 @@ import { ChatGroupsReview } from "@/components/chat/ChatGroupsReview";
 import { AdminClientAccess } from "@/components/client-access/ClientAccess";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/api/client";
-import { listCloseRequests } from "@/api/billing";
+import { listCloseRequests, type CloseRequest } from "@/api/billing";
 import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -64,7 +67,7 @@ const BACKUP: Partial<Record<Key, string>> = { client_payments: "Client Payments
 
 const HELP: Record<Key, string> = {
   change_requests:
-    "Edits, extra or less amounts and line remarks CSMs asked for. Click one to compare it with the order.",
+    "Everything CSMs asked to change on their orders: edits, extra or less amounts, line remarks, reopening and cancelling. Click one to compare it with the order. Nothing applies until you approve it.",
   order_blocks: "CSMs asking to open one order for a client on hold.",
   client_access:
     "A CSM asking for one order on another CSM's client. That CSM answers; you step in when they are away or have not answered in a day.",
@@ -73,7 +76,7 @@ const HELP: Record<Key, string> = {
   rate_cards: "A client's first rate card, or a whole new uploaded card. One item per client.",
   names: "New client, line item or location names asked for from order forms.",
   locations: "Locations not yet marked Base City or Out of Base City. Confirm many at once.",
-  close_short: "Accounts asking to close an order below its value. Open the order to decide.",
+  close_short: "Accounts asking to close an order below its value. Click one to open the order.",
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
   credit_notes: "Credit notes CSMs asked for. After you approve one, Accounts issues it with its number and date.",
@@ -97,41 +100,56 @@ interface Waiting {
 
 export const Route = createFileRoute("/_portal/admin/approvals")({
   head: () => ({ meta: [{ title: "Approvals — SBD BMS" }] }),
-  validateSearch: (s: Record<string, unknown>): { view?: View; tab?: Key; client?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { view?: View; tab?: Key; client?: string; order?: number; return?: number } => ({
     view: s.view === "history" || s.view === "requests" ? s.view : undefined,
     tab: KEYS.includes(s.tab as Key) ? (s.tab as Key) : undefined,
     client: typeof s.client === "string" ? s.client : undefined,
+    // The change requests on one order.
+    order: Number(s.order) > 0 ? Number(s.order) : undefined,
+    // One of the Admin's own requests, sent back to correct.
+    return: Number(s.return) > 0 ? Number(s.return) : undefined,
   }),
   component: ApprovalsPage,
 });
+
+/** The kinds of the oversight list that have a compare page. */
+const CHANGE_SOURCE: Record<string, string> = { "Order change": "change", Adjustment: "adjustment", "Line remark": "line_remark" };
 
 /**
  * Everything waiting on the admin in one place (change list 2026-12-20 E): the kinds with their
  * counts in a strip on top, the chosen kind's own screen below at full width.
  */
 function OversightInbox() {
+  const rowLink = useRowLink();
   const navigate = Route.useNavigate();
-  const history = Route.useSearch().view === "history";
+  const { view, tab } = Route.useSearch();
+  const history = view === "history";
+  // What CSMs asked to change, each beside its order, as the Admin sees it but without the buttons.
+  const changes = !history && tab === "change_requests";
   const [picked,setPicked]=useState("waiting");
-  const section = history ? "history" : picked;
+  const section = history ? "history" : changes ? "changes" : picked;
   const [page,setPage]=useState(1);
   type Entry={kind:string;id:number;reference:string;status:string;opened:string|null;decided:string|null;detail:string;actor:string|null};
-  const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,enabled:!history,
+  const q=useQuery({queryKey:["oversight",section,page],refetchInterval:60000,enabled:!history&&!changes,
     queryFn:()=>apiFetch<{rows:Entry[];more:boolean}>(`/dashboard/oversight?section=${section}&page=${page}`)});
   return <div className="space-y-4">
     <PageHeader title="Approval Oversight" description="Read-only review of requests and direct decisions." crumbs={[{label:"Approvals"}]} actions={<Button asChild><Link to="/my-approvals">Open Approvals</Link></Button>} />
-    <div className="flex flex-wrap gap-2">{["waiting","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);if(k!=="history")setPicked(k);navigate({search:k==="history"?{view:"history"}:{},replace:true});}} className="capitalize">{k}</Button>)}</div>
-    {history ? <ApprovalHistory /> : <>
+    <div className="flex flex-wrap gap-2">{["waiting","changes","history","exceptions"].map(k=><Button key={k} variant={section===k?"default":"outline"} onClick={()=>{setPage(1);if(k==="waiting"||k==="exceptions")setPicked(k);navigate({search:k==="history"?{view:"history"}:k==="changes"?{tab:"change_requests"}:{},replace:true});}} className="capitalize">{k==="changes"?"Change requests":k}</Button>)}</div>
+    {history ? <ApprovalHistory /> : changes ? <ChangeQueue /> : <>
     {q.isLoading && <LoadingState/>}
     {q.isError && <p role="alert">Unable to open the review. <button onClick={()=>q.refetch()}>Retry</button></p>}
     {!q.data?.rows.length && q.isSuccess && <p>No records in this view.</p>}
-    {q.data?.rows.map(r=><article key={r.kind+r.id} className="rounded-xl border bg-card p-4 space-y-1">
+    {q.data?.rows.map(r=>{
+      // A CSM's change opens beside its order, to read (owner, 2027-01-01).
+      const source=CHANGE_SOURCE[r.kind];
+      const {className,...open}=source?rowLink({to:"/admin/change-requests/$source/$id",params:{source,id:String(r.id)}}):{className:undefined};
+      return <article key={r.kind+r.id} {...open} className={cn("rounded-xl border bg-card p-4 space-y-1",source&&"hover:border-primary/40 hover:bg-primary/[0.03]",className)}>
       <p className="text-sm text-muted-foreground">{r.kind} #{r.id} · {r.status}</p>
       <h3 className="font-semibold">{r.reference}</h3>
       <p className="text-sm break-words">{r.detail}</p>
       <p className="text-xs text-muted-foreground">{r.actor} {r.decided ? new Date(r.decided).toLocaleString() : r.opened ? new Date(r.opened).toLocaleString() : ""}
         {section==="waiting" && r.opened && " · Waiting "+Math.max(0,Math.floor((Date.now()-Date.parse(r.opened))/3600000))+" h"}</p>
-    </article>)}
+    </article>;})}
     <div className="flex items-center gap-3"><Button disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>Page {page}<Button disabled={!q.data?.more} onClick={()=>setPage(page+1)}>Next</Button></div>
     </>}
   </div>;
@@ -203,7 +221,7 @@ function ApprovalsPage() {
       {search.view === "history" ? (
         <ApprovalHistory />
       ) : search.view === "requests" ? (
-        <MyRequests />
+        <MyRequests open={search.return} onOpen={(id) => navigate({ search: { view: "requests", return: id }, replace: true })} />
       ) : isLoading ? (
         <LoadingState />
       ) : (
@@ -297,7 +315,7 @@ function ApprovalsPage() {
             {tab === "low_rates" && <LowRates onDone={refresh} />}
             {tab === "names" && <RequestsTab />}
             {tab === "locations" && <LocationReview onDone={refresh} />}
-            {tab === "close_short" && <CloseShortList />}
+            {tab === "close_short" && <CloseShortList onDone={refresh} />}
             {tab === "lump_sums" && (
               <OpenPage n={count("lump_sums")} to="/admin/lump-sum" label="Open Lump-Sum Orders" />
             )}
@@ -338,7 +356,10 @@ function OpenPage({ n, to, label }: { n: number; to: string; label: string }) {
   );
 }
 
-function CloseShortList() {
+function CloseShortList({ onDone }: { onDone: () => void }) {
+  const qc = useQueryClient();
+  const rowLink = useRowLink();
+  const [deciding, setDeciding] = useState<{ request: CloseRequest; mode: CloseShortMode } | null>(null);
   const { data = [], isLoading } = useQuery({
     queryKey: ["close-requests", "Requested"],
     queryFn: () => listCloseRequests("Requested"),
@@ -354,18 +375,16 @@ function CloseShortList() {
     );
   }
   return (
+    <>
     <ul className="grid gap-2">
-      {data.map((r) => (
-        <li key={r.id}>
-          <Link
-            to="/admin/orders/$id"
-            params={{ id: String(r.order_id) }}
-            className="surface-panel flex flex-wrap items-center justify-between gap-2 p-3 text-sm hover:border-primary/40"
-          >
-            <span className="min-w-0">
-              <span className="font-mono font-semibold">
+      {data.map((r) => {
+        const { className, ...open } = rowLink({ to: "/admin/orders/$id", params: { id: String(r.order_id) } });
+        return (
+        <li key={r.id} {...open} className={cn("surface-panel flex flex-wrap items-center justify-between gap-3 p-3 text-sm hover:border-primary/40", className)}>
+            <span className="min-w-0 flex-1 basis-60">
+              <Link to="/admin/orders/$id" params={{ id: String(r.order_id) }} className="font-mono font-semibold text-primary underline-offset-2 hover:underline">
                 {r.order?.order_no ?? `Order ${r.order_id}`}
-              </span>
+              </Link>
               <span className="ml-2 text-muted-foreground">
                 <ClientName name={r.order?.client_name} />
               </span>
@@ -376,9 +395,26 @@ function CloseShortList() {
             <span className="whitespace-nowrap font-semibold text-destructive">
               {inr(r.short_amount)} short
             </span>
-          </Link>
+            <div data-actions="" className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => setDeciding({ request: r, mode: "reject" })}><X className="mr-1.5 h-4 w-4" aria-hidden /> Reject</Button>
+              <SendBackButton size="sm" onClick={() => setDeciding({ request: r, mode: "back" })} />
+              <Button size="sm" onClick={() => setDeciding({ request: r, mode: "approve" })}><Check className="mr-1.5 h-4 w-4" aria-hidden /> Approve</Button>
+            </div>
         </li>
-      ))}
+        );
+      })}
     </ul>
+    {deciding && (
+      <DecideCloseShort
+        {...deciding}
+        onAnswer={(mode) => setDeciding({ ...deciding, mode })}
+        onClose={() => setDeciding(null)}
+        onDone={() => {
+          for (const key of ["close-requests", "orders", "order"]) void qc.invalidateQueries({ queryKey: [key] });
+          onDone();
+        }}
+      />
+    )}
+    </>
   );
 }

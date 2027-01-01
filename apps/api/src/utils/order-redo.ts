@@ -76,8 +76,9 @@ export async function askRedo(tx: Tx, itemId: number, kind: RedoKind, reason: st
   await lockFinance(tx, head.order_id);
   const line = await tx.orderItem.findUniqueOrThrow({
     where: { id: itemId },
-    include: { parts: true, redos: { select: { redo_kind: true, redo_state: true, s_no: true } }, order: { select: { status: true, is_lump_sum: true, is_general: true, merged_into_id: true } } },
+    include: { parts: true, redos: { select: { redo_kind: true, redo_state: true, s_no: true } }, order: { select: { status: true, is_lump_sum: true, is_general: true, merged_into_id: true, cancelled_at: true } } },
   });
+  if (line.order.cancelled_at) throw new RedoRefused(400, "This order is cancelled.");
   if (line.is_transport) throw new RedoRefused(400, "Transportation is not printed, so it cannot be made again.");
   if (line.order.is_general || line.order.is_lump_sum) throw new RedoRefused(400, "This order has no lines to make again.");
   if (line.order.merged_into_id) throw new RedoRefused(400, "This order was merged into another one. Ask on that order.");

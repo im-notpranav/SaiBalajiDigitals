@@ -135,7 +135,10 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
   ["POST", /^\/api\/reports\/(register\/)?[a-z]+\/email$/],
   // Leads (owner, 2026-12-27): they give one to a CSM, or move it, and write in its chat.
   ["POST", /^\/api\/leads\/\d+\/(assign|messages)$/],
-  ["POST", /^\/api\/notes$/],
+  ["POST", /^\/api\/notes(\/\d+\/(trash|leave))?$/],
+  ["DELETE", /^\/api\/notes\/\d+$/],
+  // Their own ask, sent back to correct (owner, 2027-01-01): a chat group, for one.
+  ["POST", /^\/api\/my-requests\/returns\/\d+\/(again|drop)$/],
   // Staff chat (owner, 2026-12-27): they write and run their groups like anyone else.
   ["POST", /^\/api\/chat\/(rooms|direct|groups)(\/|$)/],
   ["PUT", /^\/api\/chat\/groups\/\d+(\/owner)?$/],

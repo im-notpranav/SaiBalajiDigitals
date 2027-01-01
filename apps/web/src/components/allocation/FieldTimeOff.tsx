@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarOff, CalendarPlus, ChevronRight, Clock, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { SENT_BACK } from "@/components/approvals/AnswerDialog";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
+import type { Again } from "@/api/sentBack";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -211,10 +214,10 @@ export function MyLeave() {
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 text-xs font-medium",
-                      leaveStateStyle[l.state],
+                      l.sent_back ? SENT_BACK.cls : leaveStateStyle[l.state],
                     )}
                   >
-                    {leaveStateLabel[l.state]}
+                    {l.sent_back ? SENT_BACK.label : leaveStateLabel[l.state]}
                   </span>
                   {l.state === "PENDING" && (
                     <button
@@ -237,7 +240,7 @@ export function MyLeave() {
 }
 
 /** Ask for leave. It shows as waiting until the Operations Manager approves or rejects it. */
-export function RequestLeaveDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RequestLeaveDialog({ open, back, onClose }: { open: boolean; /** One sent back: the form opens as it was filled in. */ back?: Again<"leave">; onClose: () => void }) {
   const qc = useQueryClient();
   const today = todayIST();
   const [from, setFrom] = useState(today);
@@ -246,14 +249,14 @@ export function RequestLeaveDialog({ open, onClose }: { open: boolean; onClose: 
 
   useEffect(() => {
     if (!open) return;
-    setFrom(today);
-    setTo(today);
-    setReason("");
+    setFrom(back && back.ask.from > today ? back.ask.from : today);
+    setTo(back && back.ask.to > today ? back.ask.to : today);
+    setReason(back?.ask.reason ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog opens
   }, [open]);
 
   const save = useMutation({
-    mutationFn: () => requestMyLeave({ from_date: from, to_date: to, reason: reason.trim() }),
+    mutationFn: () => requestMyLeave({ from_date: from, to_date: to, reason: reason.trim(), return_id: back?.id }),
     onSuccess: () => {
       toast.success("Leave requested. The Production Manager will approve or reject it.");
       qc.invalidateQueries({ queryKey: ["my", "leave"] });
@@ -274,6 +277,7 @@ export function RequestLeaveDialog({ open, onClose }: { open: boolean; onClose: 
             notification either way.
           </DialogDescription>
         </DialogHeader>
+        {back && <SentBackNote back={back} asked />}
         <form
           id="my-leave-form"
           className="grid gap-4 py-1"
@@ -392,15 +396,15 @@ export function MyOvertime() {
                     <div className="text-xs text-muted-foreground">Hours changed: {o.edit_reason}</div>
                   )}
                   {o.reject_reason && (
-                    <div className="text-xs text-destructive">Rejected: {o.reject_reason}</div>
+                    <div className="text-xs text-destructive">{o.sent_back ? SENT_BACK.label : "Rejected"}: {o.reject_reason}</div>
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="text-sm font-semibold tabular-nums">{o.duration}</span>
                   <span
-                    className={cn("rounded-full px-2 py-0.5 text-xs font-medium", otStyles[o.status])}
+                    className={cn("rounded-full px-2 py-0.5 text-xs font-medium", o.sent_back ? SENT_BACK.cls : otStyles[o.status])}
                   >
-                    {OT_STATUS_LABELS[o.status]}
+                    {o.sent_back ? SENT_BACK.label : OT_STATUS_LABELS[o.status]}
                   </span>
                 </div>
               </li>

@@ -17,12 +17,12 @@ export type PaymentCategory =
   // On older requests only.
   | "TRAVEL" | "MATERIAL" | "LABOUR" | "FOOD" | "ADVANCE";
 export type PaymentActionName =
-  "APPROVE" | "REJECT" | "RESUBMIT" | "CANCEL" | "MARK_PAID" | "CLOSE";
+  "APPROVE" | "REJECT" | "RETURN" | "RESUBMIT" | "CANCEL" | "MARK_PAID" | "CLOSE";
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   ADMIN_REVIEW: "Admin review",
   CCM_REVIEW: "Cost Control review",
-  INFO_REQUESTED: "Returned for info",
+  INFO_REQUESTED: "Sent back",
   PAYMENT_PENDING: "Payment pending",
   PAID: "Paid",
   CLOSED: "Closed",
@@ -77,6 +77,8 @@ export interface OrderMoney {
   paid: number;
   requests: number;
   over_value: boolean;
+  /** An item on it has no order value limit (Master Library). */
+  no_limit: boolean;
 }
 
 /** Where the money goes: a UPI-linked mobile number or a QR. UPI_ID is on older requests only. */
@@ -109,6 +111,8 @@ export interface PaymentRequest {
   upi_method: UpiMethod;
   /** The UPI ID or the 10-digit mobile number, per upi_method. Null with a QR, or until Cost Control enters it. */
   upi_id: string | null;
+  /** The person's saved UPI number when this request names another. Cost Control and the Admin only. */
+  saved_upi_number?: string | null;
   /** The QR to pay on, or the one it was paid on. `changed`: replaced after the request was made. */
   qr: (PayQr & { changed: boolean }) | null;
   /** The QR the person paid has saved now. */
@@ -130,6 +134,8 @@ export interface PaymentRequest {
   created_at: string;
   /** The stores of the field job, or of the order when no job is named. */
   store_names: string[];
+  /** The field job's route or area, or where the stores are. */
+  work_area: string | null;
   /** The account it is paid from, by short name. Reviewers only. */
   bank?: { id: number; short_name: string } | null;
   /** Who approved it for payment. */
@@ -172,6 +178,8 @@ export interface PaymentRequest {
   attachment_counts: Record<AttachmentKind, number>;
   /** Raised with bill details but no bill attached: it cannot be closed yet. */
   bill_missing: boolean;
+  /** Once paid and still without its bill: the last day for it. */
+  bill_due_by: string | null;
   /** The kinds of file you may add now. */
   attach_kinds: AttachmentKind[];
   /** What it is waiting on and for how many working days. */
@@ -229,7 +237,7 @@ export interface PaymentAttachment {
 
 export interface PaymentEvent {
   id: number;
-  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "RETURN" | "EXTRA_PAID" | "MONEY_RETURNED" | PaymentActionName;
+  action: "SUBMIT" | "ATTACH" | "DETACH" | "EXPENSE_SENT" | "EXPENSE_ACCEPTED" | "EXPENSE_RETURNED" | "EXTRA_PAID" | "MONEY_RETURNED" | PaymentActionName;
   from_status: PaymentStatus | null;
   to_status: PaymentStatus;
   actor: { id: number; name: string } | null;
@@ -346,10 +354,15 @@ export const updatePaymentSettings = (data: Partial<PaymentSettings>) =>
     data,
   });
 
-export const fetchPaymentRequest = (id: number) =>
-  apiFetch<{ request: PaymentRequest; attachments: PaymentAttachment[]; events: PaymentEvent[] }>(
-    `/payment-requests/${id}`,
-  );
+export interface PaymentRequestDetail {
+  request: PaymentRequest;
+  attachments: PaymentAttachment[];
+  events: PaymentEvent[];
+  /** The saved bank account of the person paid, for those who keep everyone's. */
+  payee_bank: { account_name: string; account_number: string; bank_name: string; ifsc: string } | null;
+}
+
+export const fetchPaymentRequest = (id: number) => apiFetch<PaymentRequestDetail>(`/payment-requests/${id}`);
 
 /** One of the 20 office expense numbers (ORD{YY}0001 to 0020). `name` is blank until the Admin names it. */
 export interface GeneralExpense {
@@ -403,6 +416,7 @@ export const createPaymentRequest = (
 const ACTION_PATHS: Record<PaymentActionName, string> = {
   APPROVE: "approve",
   REJECT: "reject",
+  RETURN: "return",
   RESUBMIT: "resubmit",
   CANCEL: "cancel",
   MARK_PAID: "mark-paid",
@@ -454,7 +468,7 @@ export function nextStepFor(r: Pick<PaymentRequest, "status" | "route"> & { is_m
     case "CCM_REVIEW":
       return "Waiting for Cost Control to approve";
     case "INFO_REQUESTED":
-      return "Returned to you: correct it and resubmit";
+      return r.is_mine === false ? "Sent back to the requester to correct" : "Sent back to you: correct it and send it again";
     case "PAYMENT_PENDING":
       return "Approved, waiting to be paid";
     case "PAID":

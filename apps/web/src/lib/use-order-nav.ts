@@ -74,8 +74,11 @@ export function destinationFor(role: UserRole, link: string): string {
   ) {
     return `/admin/change-requests/${a}/${b}`;
   }
-  if (kind === "review" && a === "order" && id(b) && isAdminView) return `/admin/change-requests?order=${b}`;
-  if ((kind === "review" || kind === "reviews") && isAdminView) return "/admin/change-requests";
+  if (kind === "review" && a === "order" && id(b) && isAdminView) return `/admin/approvals?tab=change_requests&order=${b}`;
+  if ((kind === "review" || kind === "reviews") && isAdminView) return "/admin/approvals?tab=change_requests";
+  // Their own request, sent back to correct and send again (owner, 2027-01-01).
+  if (kind === "sent-back" && role !== "CLIENT")
+    return `${role === "ADMIN" ? "/admin/approvals" : "/my-approvals"}?view=requests${id(a) ? `&return=${a}` : ""}`;
   // Rate cards: the admin's waiting list for that client; the CSM's card for that client.
   if (kind === "rates") {
     // The client's name may itself hold a "/" once decoded, so take the rest of the link.
@@ -312,13 +315,14 @@ export function notificationLinkLabel(
   if (kind === "overtime") return "Open overtime →";
   if (kind === "library") return href.includes("/new-order") ? "Open New Order →" : "Open requests →";
   if (kind === "client-access") return "Open client access →";
+  if (kind === "sent-back") return "Correct it →";
   if (kind === "review")
-    return href.includes("/change-requests") ? "Review request →" : "View order →";
+    return href.includes("change-requests") || href.includes("change_requests") ? "Review request →" : "View order →";
   if (kind === "lump-sum") return "Open lump-sum →";
   if (kind === "holds") return "Open holds →";
   if (kind === "approvals") return "Review request →";
   if (kind === "reviews")
-    return href.includes("/change-requests") ? "Open requests →" : "View order →";
+    return href.includes("change_requests") ? "Open requests →" : "View order →";
   if (kind === "rates")
     return href.includes("view=waiting")
       ? "Review rate card →"

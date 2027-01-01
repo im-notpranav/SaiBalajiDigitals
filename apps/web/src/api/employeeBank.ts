@@ -8,6 +8,8 @@ export interface BankForm {
   account_number: string;
   bank_name: string;
   ifsc: string;
+  /** Their UPI mobile number (owner, 2027-01-01). */
+  upi_number: string;
 }
 export type EmployeeBank = BankForm & { updated_at: string; updater: { id: number; name: string } | null };
 

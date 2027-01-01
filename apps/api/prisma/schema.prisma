@@ -72,6 +72,8 @@ enum ChangeRequestKind {
   OTHER
   /// Open a closed order again (2026-12-23). Approving it reopens the order.
   REOPEN
+  /// Cancel the order (owner, 2027-01-01). Approving it closes the order as cancelled.
+  CANCEL_ORDER
 }
 
 enum ChangeRequestStatus {
@@ -290,6 +292,11 @@ model User {
   installPhotos        RecceWork[]
   daySheetRemarks      DaySheetRemark[]
   monthlyJobs MonthlyJob[]
+  ordersCancelled    Order[]          @relation("OrderCanceller")
+  daySheetJobsGiven  DaySheetEntry[]  @relation("DaySheetGiver")
+  repeatJobsGiven    MonthlyJob[]     @relation("RepeatJobGiver")
+  approvalsSentBack  ApprovalReturn[] @relation("ApprovalReturner")
+  approvalsToCorrect ApprovalReturn[] @relation("ApprovalReturnedTo")
   quotationsMade       Quotation[]           @relation("QuotationCreator")
   approvalPermissions  ApprovalPermission[]  @relation("ApprovalPermissionHolder")
   approvalPermissionsSet ApprovalPermission[] @relation("ApprovalPermissionSetter")
@@ -490,6 +497,12 @@ model Order {
   write_off_amount    Decimal?          @db.Decimal(10, 2)
   /// Closed by the system because nothing on it is billed (2026-12-23). closed_by is then empty.
   closed_auto         Boolean           @default(false)
+  /// Cancelled before any bill or client payment (owner, 2027-01-01). The status is then Completed, so it
+  /// stands with the closed orders, and its value counts nowhere. Empty for every other order.
+  cancelled_at        DateTime?
+  cancelled_by        Int?
+  canceller           User?             @relation("OrderCanceller", fields: [cancelled_by], references: [id], onDelete: SetNull)
+  cancel_reason       String?
   /// Set when an admin reopens the order: it is not closed by itself again until something
   /// on it needs billing or installing once more.
   hold_auto_close     Boolean           @default(false)
@@ -2323,6 +2336,8 @@ model EmployeeBank {
   account_number String
   bank_name      String
   ifsc           String
+  /// The mobile number their UPI payments go to, ten digits (owner, 2027-01-01). Blank when not given.
+  upi_number     String   @default("")
   updated_by     Int?
   updater        User?    @relation("EmployeeBankUpdater", fields: [updated_by], references: [id], onDelete: SetNull)
   updated_at     DateTime @updatedAt
@@ -2555,13 +2570,32 @@ model DaySheetEntry {
   /// The CSM leave this call belongs to; removed with it when the leave is cancelled.
   csm_leave_id Int?
   csmLeave     CsmLeave? @relation(fields: [csm_leave_id], references: [id], onDelete: SetNull)
+  /// The Admin who gave the job (owner, 2027-01-01); empty for one's own.
+  given_by     Int?
+  giver        User?     @relation("DaySheetGiver", fields: [given_by], references: [id], onDelete: SetNull)
+  /// The same on every person's copy of one job given to several people at once.
+  batch        String?
 
   @@index([user_id, day])
   @@index([remind_at])
   @@index([monthly_id])
+  @@index([batch])
 }
 
-/// A job that comes back on its owner's day sheet every month (2026-12-26), on the day of
+/// How often a repeating job comes back (owner, 2027-01-01).
+enum JobRepeat {
+  /// Every working day: not on Sundays or public holidays.
+  DAILY
+  /// On the days of the week in `weekdays`.
+  WEEKLY
+  /// On the day of the month of `starts_on`.
+  MONTHLY
+  /// Every `every_days` days, counted from `starts_on`.
+  CUSTOM
+}
+
+/// A job that comes back on its owner's day sheet: every month at first (2026-12-26), and since
+/// 2027-01-01 daily, weekly, monthly or every few days (`repeat`). Monthly is on the day of
 /// `starts_on`; a month too short for that day has it on its last day.
 model MonthlyJob {
   id          Int      @id @default(autoincrement())
@@ -2577,11 +2611,21 @@ model MonthlyJob {
   order_id    Int?
   /// The last day it was put on the sheet, so a month's job is added once.
   last_day    DateTime? @db.Date
+  repeat      JobRepeat @default(MONTHLY)
+  /// WEEKLY: the days of the week, 0 for Sunday to 6 for Saturday.
+  weekdays    Int[]     @default([])
+  /// CUSTOM: how many days from one to the next.
+  every_days  Int?
+  /// As on DaySheetEntry, when the Admin gave it.
+  given_by    Int?
+  giver       User?     @relation("RepeatJobGiver", fields: [given_by], references: [id], onDelete: SetNull)
+  batch       String?
   entries     DaySheetEntry[]
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
 
   @@index([user_id])
+  @@index([batch])
 }
 
 /// What a person writes in the Remarks column of their day sheet, beside work the system lists by
@@ -2592,10 +2636,38 @@ model DaySheetRemark {
   user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
   kind       String
   ref_id     Int
+  /// Blank when only one of the marks below is set.
   remark     String
+  /// Marked completed, or taken off, on this person's sheet alone (owner, 2027-01-01). The order, bill
+  /// or payment itself does not change.
+  done_at    DateTime?
+  hidden_at  DateTime?
   updated_at DateTime @updatedAt
 
   @@unique([user_id, kind, ref_id])
+}
+
+/// An approval sent back to whoever asked, with what to correct (owner, 2027-01-01). The request itself is
+/// closed in its own table as if refused; `source` and `ref_id` name it. It waits on the asker until they
+/// send a corrected one (`resolved_at`) or let it go. Payment requests keep this in their own status.
+model ApprovalReturn {
+  id          Int       @id @default(autoincrement())
+  /// As in utils/approval-kinds.ts.
+  source      String
+  ref_id      Int
+  note        String
+  returned_by Int?
+  returner    User?     @relation("ApprovalReturner", fields: [returned_by], references: [id], onDelete: SetNull)
+  /// Who asked, and corrects it.
+  user_id     Int
+  user        User      @relation("ApprovalReturnedTo", fields: [user_id], references: [id], onDelete: Cascade)
+  returned_at DateTime  @default(now())
+  resolved_at DateTime?
+  /// The corrected request that took its place, in the same table.
+  new_ref_id  Int?
+
+  @@unique([source, ref_id])
+  @@index([user_id, resolved_at])
 }
 
 /// A CSM asks to raise an order for a client that is blocked (an old open order or an old

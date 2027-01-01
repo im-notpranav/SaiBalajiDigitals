@@ -26,7 +26,7 @@ export const isRedoToFit = (i: Line) => i.redo_state === "APPROVED" && !i.instal
 
 /** Both CSM entry points offer the same original lines, including installed ones. */
 export function reprintableLines(order: Order & { is_lump_sum?: boolean; is_general?: boolean }) {
-  if (order.is_lump_sum || order.is_general || order.merged_into_id || order.merged_into_no) return [];
+  if (order.is_lump_sum || order.is_general || order.merged_into_id || order.merged_into_no || order.cancelled_at) return [];
   const lines = order.items ?? [];
   const unavailable = replacedIds(lines);
   for (const i of lines) if (i.redo_state === "PENDING") unavailable.add(i.redo_of_id);

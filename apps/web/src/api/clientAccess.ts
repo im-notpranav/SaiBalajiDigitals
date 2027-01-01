@@ -6,6 +6,8 @@ export type ClientAccessStatus = "PENDING" | "APPROVED" | "REJECTED" | "USED" | 
 
 export interface ClientAccessAsk {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   status: ClientAccessStatus;
   reason: string | null;
   decision_note: string | null;
@@ -36,11 +38,11 @@ export interface BorrowableClient {
 
 export const fetchClientAccess = () => apiFetch<ClientAccessLists>("/client-access");
 export const fetchBorrowableClients = () => apiFetch<BorrowableClient[]>("/client-access/clients");
-export const askClientAccess = (client_id: number, reason?: string) =>
-  apiFetch<ClientAccessAsk>("/client-access", { method: "POST", data: { client_id, reason: reason || undefined } });
+export const askClientAccess = (client_id: number, reason?: string, return_id?: number) =>
+  apiFetch<ClientAccessAsk>("/client-access", { method: "POST", data: { client_id, reason: reason || undefined, return_id } });
 export const approveClientAccess = (id: number) =>
   apiFetch<ClientAccessAsk>(`/client-access/${id}/approve`, { method: "POST", data: {} });
-export const rejectClientAccess = (id: number, note: string) =>
-  apiFetch<ClientAccessAsk>(`/client-access/${id}/reject`, { method: "POST", data: { note } });
+export const rejectClientAccess = (id: number, note: string, send_back = false) =>
+  apiFetch<ClientAccessAsk>(`/client-access/${id}/reject`, { method: "POST", data: { note, send_back } });
 export const cancelClientAccess = (id: number) =>
   apiFetch<{ ok: true }>(`/client-access/${id}/cancel`, { method: "POST" });

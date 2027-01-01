@@ -27,6 +27,7 @@ import {
 } from "@/api/payments";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
 import { LiveBalances } from "./BankBalances";
+import { NumberDiffers } from "./PaymentPages";
 import { PaymentRequestSheet } from "./PaymentRequestSheet";
 
 /**
@@ -278,7 +279,7 @@ function RequestsTable({ list, buttons = [], onList }: { list: ListKey; buttons?
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.order.creator_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupees(r.amount)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 as-typed font-mono text-xs">{r.upi_id ?? (r.qr ? "QR" : "–")}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 as-typed font-mono text-xs">{r.upi_id ?? (r.qr ? "QR" : "–")}<NumberDiffers request={r} /></td>
                         <td className="px-3 py-2.5">{acceptedText(r)}</td>
                         <td className="whitespace-nowrap px-3 py-2.5">{r.bank?.short_name ?? "–"}</td>
                         <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{r.expense.amount == null ? "–" : formatRupees(r.expense.amount)}</td>

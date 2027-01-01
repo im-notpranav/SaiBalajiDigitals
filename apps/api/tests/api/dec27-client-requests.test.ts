@@ -272,7 +272,8 @@ describe("work made from a request", () => {
     expect(seen.quotations).toHaveLength(1);
     expect(seen.orders).toEqual([expect.objectContaining({ order_no: order.body.order_no, stage: expect.any(String) })]);
     expect(seen.visits).toEqual([expect.objectContaining({ done: false })]);
-    expect(JSON.stringify(seen)).not.toContain("777");
+    // Without its times: their milliseconds can be 777 too.
+    expect(JSON.stringify(seen).replace(/"\d{4}-\d\d-\d\dT[^"]*"/g, "")).not.toContain("777");
     expect(seen.history.map((h: { text: string }) => h.text).join("|")).toMatch(/sent.*accepted.*Site visit.*Quotation.*Order/);
   });
 

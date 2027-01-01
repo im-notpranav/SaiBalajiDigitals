@@ -27,8 +27,8 @@ export async function tellOrderClient(order: { id: number; client_id: number | n
 }
 
 /** Every store is up, so the client may rate the work. */
-export const isFinished = (o: { status: string; stores: { installed_at: Date | null }[] }) =>
-  (o.status !== "Active" && o.status !== "Pending") || (o.stores.length > 0 && o.stores.every((s) => s.installed_at));
+export const isFinished = (o: { status: string; cancelled_at: Date | null; stores: { installed_at: Date | null }[] }) =>
+  !o.cancelled_at && ((o.status !== "Active" && o.status !== "Pending") || (o.stores.length > 0 && o.stores.every((s) => s.installed_at)));
 
 /* ------------------------------------------------------------------ photos */
 

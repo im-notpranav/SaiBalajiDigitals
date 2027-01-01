@@ -1,3 +1,4 @@
+import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { NameText } from "@/components/common/NameText";
 import { SumInput } from "@/components/ui/sum-input";
 import { askConfirm } from "@/lib/title-case";
@@ -20,16 +21,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import {
   approveWaitingCard,
@@ -168,7 +159,7 @@ export function WaitingCards({
 /** The calls that decide a card: the Admin's own unless an approver's page passes others. */
 export interface CardDecider {
   approve: (clientId: number, data: Parameters<typeof approveWaitingCard>[1]) => Promise<{ approved: number; left_out: number }>;
-  reject: (clientId: number, note: string) => Promise<unknown>;
+  reject: (clientId: number, note: string, back: boolean) => Promise<unknown>;
 }
 const ADMIN_DECIDER: CardDecider = { approve: approveWaitingCard, reject: rejectWaitingCard };
 
@@ -189,7 +180,7 @@ export function CardReview({
   const [ticked, setTicked] = useState<Set<number>>(() => new Set(card.rates.map((r) => r.id)));
   const [edits, setEdits] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
-  const [rejecting, setRejecting] = useState(false);
+  const [answering, setAnswering] = useState<Answer | null>(null);
   // The buttons stick to the bottom of the screen, so opening a card needs no scrolling.
   const box = useRef<HTMLElement>(null);
   // A refetch that brings new rates for this client resets the ticks to "all".
@@ -366,17 +357,18 @@ export function CardReview({
             className="h-11 min-w-[180px] flex-1 sm:h-10"
             aria-label="Note to the CSM"
           />
-          <div data-actions="" className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
+          <div data-actions="" className="grid grid-cols-2 gap-2 sm:flex">
             <Button
               variant="outline"
               className="h-11 sm:h-10"
-              onClick={() => setRejecting(true)}
+              onClick={() => setAnswering("reject")}
               disabled={approve.isPending}
             >
               <X className="mr-1 h-4 w-4" /> Reject
             </Button>
+            <SendBackButton className="h-11 sm:h-10" onClick={() => setAnswering("back")} disabled={approve.isPending} />
             <Button
-              className="h-11 sm:h-10"
+              className="col-span-2 h-11 sm:h-10"
               onClick={() =>
                 bad ? toast.error("Every changed rate must be more than zero.") : approve.mutate()
               }
@@ -392,77 +384,30 @@ export function CardReview({
           </div>
         </footer>
       )}
-      {rejecting && (
-        <RejectCardDialog card={card} decider={decider} onClose={() => setRejecting(false)} onDone={after} />
+      {answering && (
+        <AnswerCardDialog card={card} how={answering} decider={decider} onClose={() => setAnswering(null)} onDone={after} />
       )}
     </section>
   );
 }
 
-function RejectCardDialog({
-  card,
-  decider,
-  onClose,
-  onDone,
-}: {
-  card: WaitingCard;
-  decider: CardDecider;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const short = useShortClient();
-  const [note, setNote] = useState("");
-  const reject = useMutation({
-    mutationFn: () => decider.reject(card.client.id, note.trim()),
+function AnswerCardDialog({ card, how, decider, onClose, onDone }: { card: WaitingCard; how: Answer; decider: CardDecider; onClose: () => void; onDone: () => void }) {
+  const who = byNames(card) || "The CSM";
+  const send = useMutation({
+    mutationFn: (note: string) => decider.reject(card.client.id, note, how === "back"),
     onSuccess: () => {
-      toast.success(`${short(card.client.name)}: card rejected`, {
-        description: `${byNames(card) || "The CSM"} has been told.`,
-      });
+      toast.success(answered(how, who));
       onClose();
       onDone();
     },
-    onError: (e) => toast.error("Not rejected", { description: friendlyError(e) }),
+    onError: (e) => toast.error("Not saved", { description: friendlyError(e) }),
   });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reject <ClientName name={card.client.name} />&rsquo;s card</DialogTitle>
-          <DialogDescription>
-            All {card.rates.length} rates waiting are rejected.
-            {card.replaces_live ? " The live card stays as it is." : ""}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (note.trim().length < 3) return void toast.error("Say why it is rejected.");
-            reject.mutate();
-          }}
-        >
-          <div className="space-y-1.5">
-            <Label htmlFor="reject-card-note">Why it is rejected *</Label>
-            <Textarea
-              id="reject-card-note"
-              rows={2}
-              maxLength={500}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="destructive" disabled={reject.isPending}>
-              {reject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Reject card
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <AnswerDialog how={how} what="this rate card" who={who} busy={send.isPending} onSend={(note) => send.mutate(note)} onClose={onClose}>
+      <p className="text-sm">
+        <ClientName name={card.client.name} />: all {card.rates.length} waiting rates.{card.replaces_live ? " The live card stays as it is." : ""}
+      </p>
+    </AnswerDialog>
   );
 }
 

@@ -2,10 +2,11 @@ import { useAddLink } from "@/hooks/useLinkParam";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Check, Inbox, Loader2, Pencil, Plus, X } from "lucide-react";
+import { AlertTriangle, Ban, Check, Inbox, Loader2, Pencil, Plus, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useTableTools } from "@/components/common/TableTools";
+import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { ReviewDialog } from "@/components/common/ReviewDialog";
 import { rowOpen } from "@/hooks/useRowLink";
 import { isViewOnly, useAuth } from "@/lib/auth-store";
@@ -85,7 +86,7 @@ function LeavePage() {
   const [showCancelled, setShowCancelled] = useState(false);
   const [editing, setEditing] = useState<{ leave: LeaveRecord | null } | null>(null);
   const [cancelling, setCancelling] = useState<LeaveRecord | null>(null);
-  const [rejecting, setRejecting] = useState<LeaveRecord | null>(null);
+  const [answering, setAnswering] = useState<{ leave: LeaveRecord; how: Answer } | null>(null);
   const [approvingOver, setApprovingOver] = useState<{
     leave: LeaveRecord;
     jobs: LeaveJobClash[];
@@ -212,7 +213,8 @@ function LeavePage() {
                   >
                     <Check className="mr-1.5 h-4 w-4" /> Approve
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => setRejecting(l)}>
+                  <SendBackButton size="sm" onClick={() => setAnswering({ leave: l, how: "back" })} />
+                  <Button size="sm" variant="outline" onClick={() => setAnswering({ leave: l, how: "reject" })}>
                     <X className="mr-1.5 h-4 w-4" /> Reject
                   </Button>
                 </div>
@@ -304,7 +306,7 @@ function LeavePage() {
                   <TableCell className="max-w-[16rem]">
                     <div className="line-clamp-2 text-sm">{l.reason || "—"}</div>
                     {l.reject_reason && (
-                      <div className="text-xs text-destructive">Rejected: {l.reject_reason}</div>
+                      <div className="text-xs text-destructive">{l.sent_back ? SENT_BACK.label : "Rejected"}: {l.reject_reason}</div>
                     )}
                     {l.cancel_reason && (
                       <div className="text-xs text-muted-foreground">
@@ -316,10 +318,10 @@ function LeavePage() {
                     <span
                       className={cn(
                         "inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium",
-                        stateStyles[l.state],
+                        l.sent_back ? SENT_BACK.cls : stateStyles[l.state],
                       )}
                     >
-                      {stateLabels[l.state]}
+                      {l.sent_back ? SENT_BACK.label : stateLabels[l.state]}
                     </span>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
@@ -328,7 +330,7 @@ function LeavePage() {
                     </div>
                     {l.requested && l.decider && (
                       <div className="text-xs">
-                        {l.status === "APPROVED" ? "Approved" : "Rejected"} by {l.decider.name}
+                        {l.status === "APPROVED" ? "Approved" : l.sent_back ? SENT_BACK.label : "Rejected"} by {l.decider.name}
                       </div>
                     )}
                   </TableCell>
@@ -347,8 +349,17 @@ function LeavePage() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={`Send back leave of ${l.user.name}`}
+                          title="Send back"
+                          onClick={() => setAnswering({ leave: l, how: "back" })}
+                        >
+                          <Undo2 className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
                           aria-label={`Reject leave for ${l.user.name}`}
-                          onClick={() => setRejecting(l)}
+                          onClick={() => setAnswering({ leave: l, how: "reject" })}
                         >
                           <X className="h-4 w-4 text-destructive" />
                         </Button>
@@ -400,7 +411,11 @@ function LeavePage() {
           approve.mutate({ leave: reviewing!, acknowledge: false }, { onSettled: () => setReviewing(null) });
         }}
         onReject={() => {
-          setRejecting(reviewing);
+          setAnswering({ leave: reviewing!, how: "reject" });
+          setReviewing(null);
+        }}
+        onSendBack={() => {
+          setAnswering({ leave: reviewing!, how: "back" });
           setReviewing(null);
         }}
         onClose={() => setReviewing(null)}
@@ -412,7 +427,7 @@ function LeavePage() {
         onClose={() => setEditing(null)}
       />
       <CancelLeaveDialog leave={cancelling} onClose={() => setCancelling(null)} />
-      <RejectLeaveDialog leave={rejecting} onClose={() => setRejecting(null)} />
+      {answering && <AnswerLeave {...answering} onClose={() => setAnswering(null)} />}
 
       <Dialog open={!!approvingOver} onOpenChange={(o) => !o && setApprovingOver(null)}>
         <DialogContent>
@@ -455,56 +470,24 @@ function LeavePage() {
   );
 }
 
-function RejectLeaveDialog({ leave, onClose }: { leave: LeaveRecord | null; onClose: () => void }) {
+function AnswerLeave({ leave, how, onClose }: { leave: LeaveRecord; how: Answer; onClose: () => void }) {
   const qc = useQueryClient();
-  const [reason, setReason] = useState("");
-  useEffect(() => setReason(""), [leave]);
   const mutation = useMutation({
-    mutationFn: () => decideLeave(leave!.id, { status: "REJECTED", reason: reason.trim() }),
+    mutationFn: (reason: string) => decideLeave(leave.id, { status: "REJECTED", reason, send_back: how === "back" }),
     onSuccess: (saved) => {
-      toast.success(`Leave rejected for ${saved.user.name}`);
+      toast.success(answered(how, saved.user.name));
       qc.invalidateQueries({ queryKey: ["leave"] });
       onClose();
     },
     onError: (err) => {
-      toast.error(apiErrorMessage(err, "Could not reject the leave"));
+      toast.error(apiErrorMessage(err, "Could not save your answer"));
       qc.invalidateQueries({ queryKey: ["leave"] });
     },
   });
   return (
-    <Dialog open={!!leave} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reject this leave request?</DialogTitle>
-          <DialogDescription>
-            {leave &&
-              `${leave.user.name}, ${formatJobDates(leave.from_date, leave.to_date)}. They are told, with this reason.`}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-2">
-          <Label htmlFor="leave-reject-reason">Reason</Label>
-          <Textarea
-            id="leave-reject-reason"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Big installation that week; please pick other dates"
-          />
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={reason.trim().length < 2 || mutation.isPending}
-            onClick={() => mutation.mutate()}
-          >
-            {mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Reject
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <AnswerDialog how={how} what="this leave request" who={leave.user.name} busy={mutation.isPending} onSend={(reason) => mutation.mutate(reason)} onClose={onClose}>
+      <p className="text-sm">{formatJobDates(leave.from_date, leave.to_date)}</p>
+    </AnswerDialog>
   );
 }
 

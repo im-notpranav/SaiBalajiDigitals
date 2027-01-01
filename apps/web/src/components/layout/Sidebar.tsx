@@ -50,7 +50,6 @@ import {
   FileSpreadsheet,
   Library,
   Map as MapIcon,
-  GitPullRequestArrow,
   Tags,
   Cog,
   Lock,
@@ -76,7 +75,6 @@ import {
   FileMinus2,
 } from "lucide-react";
 import { apiFetch } from "@/api/client";
-import { fetchChangeQueueCount } from "@/api/changeRequests";
 import { fetchRateCardCount } from "@/api/rateCards";
 import { fetchBlockExceptionCount } from "@/api/orderBlocks";
 import { fetchDailyBoard, todayIST } from "@/api/allocation";
@@ -87,7 +85,7 @@ import { useMyApprovals } from "@/api/approvals";
 import { BrandLockup } from "@/components/brand/Logo";
 import { fetchMyNotifications } from "@/api/notifications";
 import { fetchTicketCounts } from "@/api/clientRequests";
-import { useNavPrefs } from "@/api/nav";
+import { useNavPrefs, type NavPrefs } from "@/api/nav";
 import { usePendingCount } from "@/api/pendingTasks";
 import { notificationsPath } from "@/lib/use-order-nav";
 import { matchFeatures, type NavMatch } from "./nav-search";
@@ -221,13 +219,14 @@ const ADMIN_ORDERS = inGroup("Orders", [
   { to: "/admin/drafts", label: "Drafts", icon: FileClock },
 ]);
 const ADMIN_CLIENTS = inGroup("Clients", [
+  { to: "/admin/client-orders", label: "Client Orders", icon: ContactRound },
   { to: "/admin/leads", label: "Leads", icon: Contact },
   { to: "/admin/client-requests", label: "Client Requests", icon: Wrench },
   { to: COMPLAINTS, label: "Client Complaints", icon: MessageSquareWarning },
 ]);
 const ADMIN_ALLOCATION = inGroup(
   "Work Allocation",
-  allocationPages("/admin/grid", "/admin/zones", "/admin/sheet", "/admin/jobs", "/admin/route-plan", "/admin/live-map", "/admin/fuel"),
+  allocationPages("/admin/grid", "/admin/board", "/admin/zones", "/admin/sheet", "/admin/jobs", "/admin/route-plan", "/admin/live-map", "/admin/fuel"),
 );
 const ADMIN_DAY_SHEETS: NavItem = { ...DAY_SHEET, label: "Day Sheets" };
 const ADMIN_TEAM = inGroup("Team", [
@@ -246,11 +245,8 @@ const ADMIN_DASHBOARD: NavItem = { to: "/admin/dashboard", label: "Dashboard", i
 /** The office pages both open every day. */
 const ADMIN_DAILY: NavItem[] = [
   { to: "/admin/orders", label: "Orders", icon: Boxes },
-  { to: "/admin/change-requests", label: "Change Requests", icon: GitPullRequestArrow },
   { to: "/admin/tracker", label: "Production Tracker", icon: Factory },
-  ...allocationPages("/admin/board"),
   { to: "/admin/payments", label: "Payment Requests", icon: Wallet },
-  { to: "/admin/client-orders", label: "Client Orders", icon: ContactRound },
   { to: "/admin/reports", label: "Reports", icon: FileBarChart2 },
 ];
 
@@ -395,8 +391,9 @@ const NAV: Record<UserRole, NavItem[]> = {
   OPERATION_MANAGER: [
     ADMIN_DASHBOARD,
     PENDING_TASKS,
-    // In this order (owner, 2026-12-26). Three of them carry a count.
-    ...allocationPages("/admin/grid", "/admin/board"),
+    // In this order (owner, 2026-12-26). Three of them carry a count. The Daily Board is in its
+    // group below (owner, 2027-01-01).
+    ...allocationPages("/admin/grid"),
     { to: "/admin/free-staff", label: "Free Pasters", icon: UserPlus },
     { to: "/admin/allocated-staff", label: "Allocated Pasters", icon: UserCheck },
     ...allocationPages("/admin/zones"),
@@ -407,7 +404,7 @@ const NAV: Record<UserRole, NavItem[]> = {
       { to: "/admin/orders", label: "Orders", icon: Boxes },
       { to: "/admin/completed", label: "Completed", icon: CheckCircle2 },
     ]),
-    ...inGroup("Work Allocation", allocationPages("/admin/sheet", "/admin/jobs", "/admin/route-plan")),
+    ...inGroup("Work Allocation", allocationPages("/admin/board", "/admin/sheet", "/admin/jobs", "/admin/route-plan")),
     // Attendance since 2026-12-27: this role enters missed logouts too.
     ...inGroup("Team", [...allocationPages("/admin/field-staff", "/admin/leave", "/admin/overtime", "/admin/attendance"), ADMIN_DAY_SHEETS]),
     ...inGroup("More", [
@@ -428,11 +425,9 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/admin/overview", label: "Overview", icon: Eye },
     // Every CSM's orders with their amounts (owner, 2026-12-26).
     { to: "/admin/csm-orders", label: "CSM Orders", icon: Users },
-    ...ADMIN_DAILY.filter((i) => i.to !== "/admin/change-requests" && i.to !== "/admin/payments" && i.to !== "/admin/board"),
-    ...inGroup("Orders", ADMIN_DAILY.filter((i) => i.to === "/admin/change-requests")),
+    ...ADMIN_DAILY.filter((i) => i.to !== "/admin/payments"),
     ...ADMIN_ORDERS,
     ...ADMIN_CLIENTS,
-    ...inGroup("Work Allocation", allocationPages("/admin/board")),
     ...ADMIN_ALLOCATION,
     ...ADMIN_TEAM,
     ...inGroup("Team", [...allocationPages("/admin/field-staff"), { to: "/admin/users", label: "Users", icon: Users }, HOLIDAYS]),
@@ -443,7 +438,7 @@ const NAV: Record<UserRole, NavItem[]> = {
   ADMIN: [
     ADMIN_DASHBOARD,
     PENDING_TASKS,
-    // Every approval in one place, by kind (change list 2026-12-20 E).
+    // Every approval in one place, by kind (change list 2026-12-20 E), change requests too (owner, 2027-01-01).
     { to: "/admin/approvals", label: "Approvals", icon: Inbox },
     ...ADMIN_DAILY,
     ...ADMIN_ORDERS,
@@ -482,6 +477,16 @@ const roleLabels: Record<UserRole, string> = {
   CLIENT: "Client",
 };
 
+/** Change requests are part of Approvals (owner, 2027-01-01): old favourites and open requests belong there. */
+const CHANGE_REQUESTS = "/admin/change-requests";
+const APPROVALS = "/admin/approvals";
+
+/** The person's saved menu, with a favourite page that has moved kept as a favourite. */
+function useMenuPrefs(role: UserRole): NavPrefs | undefined {
+  const { data } = useNavPrefs(role);
+  return useMemo(() => data && { ...data, favourites: [...new Set(data.favourites.map((to) => (to === CHANGE_REQUESTS ? APPROVALS : to)))] }, [data]);
+}
+
 /** The menu this person gets, in its usual order. */
 function useUsualItems(role: UserRole) {
   const { user } = useAuth();
@@ -497,7 +502,7 @@ function useUsualItems(role: UserRole) {
 /** The same in the order the person chose, with their favourites, and every page the search finds. */
 function useNavItems(role: UserRole) {
   const usual = useUsualItems(role);
-  const { data: prefs } = useNavPrefs(role);
+  const prefs = useMenuPrefs(role);
   return useMemo(() => {
     const items = arrange(usual, prefs?.ordered ?? []);
     const starred = new Set(prefs?.favourites);
@@ -509,7 +514,7 @@ function useNavItems(role: UserRole) {
 /** The window to star and move pages, opened from the menu and from the Profile page. */
 export function CustomiseMenu({ role, open, onClose }: { role: UserRole; open: boolean; onClose: () => void }) {
   const pages = useUsualItems(role);
-  const { data: prefs } = useNavPrefs(role);
+  const prefs = useMenuPrefs(role);
   return <CustomiseMenuDialog role={role} pages={pages} prefs={prefs} open={open} onClose={onClose} />;
 }
 
@@ -537,7 +542,9 @@ export function PreloadNavPages({ role }: { role: UserRole }) {
   return null;
 }
 
-const isActive = (pathname: string, to: string) => pathname === to || pathname.startsWith(to + "/");
+const within = (pathname: string, to: string) => pathname === to || pathname.startsWith(to + "/");
+/** A change request opened to compare is still inside Approvals. */
+const isActive = (pathname: string, to: string) => within(pathname, to) || (to === APPROVALS && within(pathname, CHANGE_REQUESTS));
 
 /** Runs of nav items: each module's items together, and the plain items between them. */
 function sectionsOf(items: NavItem[]) {
@@ -586,13 +593,6 @@ function SidebarBody({
   const { items, all, home, favourites } = useNavItems(role);
   const [customising, setCustomising] = useState(false);
   const { data: mine } = useMyApprovals(role);
-  // The admin's waiting change requests, shown as a count on their nav item.
-  const { data: changeCount } = useQuery({
-    queryKey: ["change-requests", "count"],
-    queryFn: fetchChangeQueueCount,
-    enabled: seesAsAdmin(role),
-    refetchInterval: 60_000,
-  });
   const { data: rateCount } = useQuery({
     queryKey: ["rate-card-count"],
     queryFn: fetchRateCardCount,
@@ -605,11 +605,11 @@ function SidebarBody({
     enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
-  // Everything waiting on the admin, for the Approvals item's badge.
+  // Everything waiting on the admin, change requests among it, for the Approvals item's badge.
   const { data: adminWaiting } = useQuery({
     queryKey: ["admin-waiting"],
     queryFn: () => apiFetch<{ waiting: { count: number }[] }>("/dashboard/admin-waiting"),
-    enabled: role === "ADMIN",
+    enabled: seesAsAdmin(role),
     refetchInterval: 60_000,
   });
   const { data: tickets } = useQuery({
@@ -651,9 +651,8 @@ function SidebarBody({
     "/admin/client-requests": tickets?.requests ?? 0,
     [COMPLAINTS]: tickets?.complaints ?? 0,
     "/admin/overdue-tasks": overdue?.count ?? 0,
-    "/admin/approvals": (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
+    [APPROVALS]: (adminWaiting?.waiting ?? []).reduce((n, w) => n + w.count, 0),
     "/admin/order-blocks": blockCount?.pending ?? 0,
-    "/admin/change-requests": changeCount?.pending ?? 0,
     "/admin/rate-cards": rateCount?.pending ?? 0,
   };
 

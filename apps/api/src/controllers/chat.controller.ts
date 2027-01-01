@@ -3,8 +3,9 @@ import { Prisma, Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { clientsOf, contactsOf, mayWrite, mayWriteIds } from "../services/chat-clients";
-import { alertMembers, CHAT_KEEP_DAYS, chatCutoff, findTags, joinByRole, VOICE_MAX_SECONDS, voiceLabel, voiceType } from "../services/chat";
+import { alertAdded, alertMembers, CHAT_KEEP_DAYS, chatCutoff, findTags, joinByRole, VOICE_MAX_SECONDS, voiceLabel, voiceType } from "../services/chat";
 import { notifyUser } from "../services/notifications.service";
+import { recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { objectStore } from "../utils/object-store";
 import { detectFileType } from "../utils/payment-files";
 import { prisma } from "../utils/prisma";
@@ -37,6 +38,7 @@ const handle = (fn: (req: Request, res: Response) => Promise<unknown>) => async 
     await fn(req, res);
   } catch (err) {
     if (err instanceof Refused) return void res.status(err.status).json({ message: err.message });
+    if (returnFailed(res, err)) return;
     next(err);
   }
 };
@@ -219,11 +221,20 @@ interface RoomRow {
   last_sender_id: number | null;
   unread: number;
   tagged: boolean;
+  added: boolean;
   muted_until: Date | null;
 }
 
 // Sent as text, so PostgreSQL does not turn it into its own time zone on the way.
 const asTimestamp = (d: Date) => Prisma.sql`CAST(${d.toISOString().replace("T", " ").replace("Z", "")}::text AS timestamp)`;
+
+/**
+ * Someone else put this person in the group and they have not opened it: the grey line that says so
+ * is unread. Later grey lines do not count. `c` is their seat and `r` the chat.
+ */
+const justAdded = (me: number, c: Prisma.Sql) => Prisma.sql`(r.owner_id IS DISTINCT FROM ${me}::int AND EXISTS (
+  SELECT 1 FROM "ChatMessage" n
+   WHERE n.room_id = r.id AND n.system AND n.id > ${c}.last_read_id AND n.created_at >= ${c}.joined_at AND n.created_at < ${c}.joined_at + interval '1 minute'))`;
 
 /** Everything the list on the left shows, in one query however many chats there are. */
 export const rooms = handle(async (req, res) => {
@@ -246,6 +257,7 @@ export const rooms = handle(async (req, res) => {
                     WHERE m.room_id = r.id AND m.id > me.last_read_id AND m.created_at >= GREATEST(me.joined_at, ${cutoff})
                       AND m.deleted_at IS NULL AND m.sender_id IS DISTINCT FROM ${me}::int
                       AND (m.mention_all OR ${me}::int = ANY(m.mentions))) AS tagged,
+           ${justAdded(me, Prisma.sql`me`)} AS added,
            me.muted_until
       FROM "ChatMember" me
       JOIN "ChatRoom" r ON r.id = me.room_id
@@ -277,6 +289,7 @@ export const rooms = handle(async (req, res) => {
       other: r.kind === "DIRECT" && r.other_id ? { id: r.other_id, name: r.other_name, role: r.other_role, photo_url: r.other_photo, is_active: r.other_active, ...(isClient(req) ? {} : { client: r.other_client }) } : null,
       has_client: r.has_client,
       tagged: r.tagged,
+      added: r.added,
       muted_until: mutedNow(r.muted_until),
       last: r.last_body === null ? null : { body: r.last_body.slice(0, 120), system: r.last_system, mine: r.last_sender_id === me, sender: r.last_sender },
       unread: r.unread,
@@ -284,18 +297,22 @@ export const rooms = handle(async (req, res) => {
   });
 });
 
-/** Chats with something unread, for the badge every page shows. Kept light: it is asked often. */
+/**
+ * Chats with something unread, and those of them that tag this person, for the badge every page
+ * shows. Kept light: it is asked often.
+ */
 export const unread = handle(async (req, res) => {
   const me = req.user!.id;
   await delivered(me); // Every open page asks this, so it also says the app is there.
-  const [row] = await prisma.$queryRaw<{ n: number }[]>`
-    SELECT count(*)::int AS n
+  const waiting = Prisma.sql`m.room_id = c.room_id AND m.id > c.last_read_id AND m.created_at >= GREATEST(c.joined_at, ${asTimestamp(chatCutoff())})
+                      AND NOT m.system AND m.deleted_at IS NULL AND m.sender_id IS DISTINCT FROM ${me}::int`;
+  const [row] = await prisma.$queryRaw<{ n: number; tagged: number }[]>`
+    SELECT count(*)::int AS n,
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "ChatMessage" m WHERE ${waiting} AND (m.mention_all OR ${me}::int = ANY(m.mentions))))::int AS tagged
       FROM "ChatMember" c JOIN "ChatRoom" r ON r.id = c.room_id AND r.status = 'ACTIVE'
      WHERE c.user_id = ${me}::int AND c.left_at IS NULL
-       AND EXISTS (SELECT 1 FROM "ChatMessage" m
-                    WHERE m.room_id = c.room_id AND m.id > c.last_read_id AND m.created_at >= GREATEST(c.joined_at, ${asTimestamp(chatCutoff())})
-                      AND NOT m.system AND m.deleted_at IS NULL AND m.sender_id IS DISTINCT FROM ${me}::int)`;
-  res.json({ chats: row?.n ?? 0 });
+       AND (EXISTS (SELECT 1 FROM "ChatMessage" m WHERE ${waiting}) OR ${justAdded(me, Prisma.sql`c`)})`;
+  res.json({ chats: row?.n ?? 0, tagged: row?.tagged ?? 0 });
 });
 
 /** A chat's heading and people. An Admin may open any group this way, without its messages. */
@@ -578,7 +595,6 @@ export const removeMessage = handle(async (req, res) => {
     await tx.chatReaction.deleteMany({ where: { message_id: m.id } });
     await tx.chatRoom.updateMany({ where: { id: m.room_id, pinned_id: m.id }, data: { pinned_id: null } });
     await tx.chatMessage.update({ where: { id: m.id }, data: { body: "", voice_seconds: null, deleted_at: new Date(), ...noTags() } });
-    if (m.mentions.length || m.mention_all) await tx.notification.deleteMany({ where: { link: `chat/${m.room_id}/${m.id}` } });
   });
   res.json({ message: "Deleted for everyone" });
 });
@@ -663,10 +679,6 @@ export const read = handle(async (req, res) => {
        WHERE room_id = ${roomId}::int AND user_id = ${me}::int AND left_at IS NULL AND last_read_id < ${last_id}::int
       RETURNING room_id, user_id, last_read_id)
     INSERT INTO "ChatRead" (room_id, user_id, up_to_id, at) SELECT room_id, user_id, last_read_id, now() AT TIME ZONE 'UTC' FROM moved`;
-  // A tag that was read here needs no reading in the bell.
-  await prisma.$executeRaw`
-    UPDATE "Notification" SET read = true
-     WHERE user_id = ${me}::int AND NOT read AND link LIKE ${`chat/${roomId}/%`} AND split_part(link, '/', 3)::int <= ${last_id}::int`;
   res.json({ message: "Read" });
 });
 
@@ -736,16 +748,20 @@ export const createGroup = handle(async (req, res) => {
   const clients = others.filter((u) => u.role === "CLIENT").length;
   if (!others.length && !b.auto_roles.length) throw new Refused(400, "Pick at least one person or role.");
   const approved = isAdmin(req);
-  const made = await prisma.chatRoom.create({
-    data: {
-      kind: "GROUP",
-      name: b.name,
-      owner_id: me.id,
-      auto_roles: [...new Set(b.auto_roles)],
-      status: approved ? "ACTIVE" : "PENDING",
-      ...(approved ? { decided_by: me.id, decided_at: new Date() } : {}),
-      members: { create: [me.id, ...others.map((u) => u.id)].map((user_id) => ({ user_id })) },
-    },
+  const made = await prisma.$transaction(async (tx) => {
+    const room = await tx.chatRoom.create({
+      data: {
+        kind: "GROUP",
+        name: b.name,
+        owner_id: me.id,
+        auto_roles: [...new Set(b.auto_roles)],
+        status: approved ? "ACTIVE" : "PENDING",
+        ...(approved ? { decided_by: me.id, decided_at: new Date() } : {}),
+        members: { create: [me.id, ...others.map((u) => u.id)].map((user_id) => ({ user_id })) },
+      },
+    });
+    await resolveReturn(tx, req, "chat_group", room.id);
+    return room;
   });
   if (approved) {
     await opened(made.id, me.id, me.name);
@@ -768,22 +784,23 @@ export const createGroup = handle(async (req, res) => {
 /** A group just came into use: its people are in, and are told. */
 async function opened(roomId: number, byId: number, byName: string) {
   await joinByRole({ room: roomId });
+  // They are in it from now, not from when it was asked for.
+  await prisma.chatMember.updateMany({ where: { room_id: roomId, left_at: null }, data: { joined_at: new Date() } });
   const r = await prisma.chatRoom.findUniqueOrThrow({ where: { id: roomId }, include: { owner: { select: { name: true } }, members: { where: { left_at: null, user: { is_active: true } }, select: { user_id: true } } } });
   await prisma.$transaction((tx) => note(tx, roomId, `${r.owner?.name ?? byName} created this group`));
-  await tellAdded(r, r.members.map((m) => m.user_id).filter((id) => id !== byId && id !== r.owner_id), r.owner?.name ?? byName);
+  tellAdded(r, r.members.map((m) => m.user_id).filter((id) => id !== byId && id !== r.owner_id), r.owner?.name ?? byName);
 }
 
+/** Sent after the answer, so a slow phone service holds up nobody. */
 const tellAdded = (r: { id: number; name: string | null }, ids: number[], by: string) =>
-  ids.length
-    ? prisma.notification.createMany({ data: ids.map((user_id) => ({ user_id, title: `Added to the group ${r.name}`, body: `${by} added you. Open Chat to read and write in it.`, kind: "info", link: `chat/${r.id}` })) })
-    : Promise.resolve();
+  void alertAdded(r, ids, by).catch((err) => console.warn("[chat] alert:", (err as Error).message));
 
 /** Only one decision counts, however many Admins press at once. */
-async function decide(req: Request, data: Prisma.ChatRoomUncheckedUpdateManyInput) {
+async function decide(req: Request, data: Prisma.ChatRoomUncheckedUpdateManyInput, db: Db = prisma) {
   const id = idOf(req.params.id);
-  const { count } = await prisma.chatRoom.updateMany({ where: { id, kind: "GROUP", status: "PENDING" }, data: { ...data, decided_by: req.user!.id, decided_at: new Date() } });
+  const { count } = await db.chatRoom.updateMany({ where: { id, kind: "GROUP", status: "PENDING" }, data: { ...data, decided_by: req.user!.id, decided_at: new Date() } });
   if (!count) throw new Refused(409, "This group was already decided.");
-  return prisma.chatRoom.findUniqueOrThrow({ where: { id } });
+  return db.chatRoom.findUniqueOrThrow({ where: { id } });
 }
 
 export const approve = handle(async (req, res) => {
@@ -795,8 +812,13 @@ export const approve = handle(async (req, res) => {
 
 export const reject = handle(async (req, res) => {
   const { reason } = parse(z.object({ reason: z.string().trim().min(3, "Write the reason.").max(300) }), req.body);
-  const r = await decide(req, { status: "REJECTED", reject_reason: reason });
-  if (r.owner_id) await notifyUser(r.owner_id, `Group rejected: ${r.name}`, `Reason: ${reason}`, "warning", null, `chat/${r.id}`);
+  const { r, back } = await prisma.$transaction(async (tx) => {
+    const r = await decide(req, { status: "REJECTED", reject_reason: reason }, tx);
+    const back = sendsBack(req) ? await recordReturn(tx, { source: "chat_group", ref_id: r.id, note: reason, returned_by: req.user!.id, user_id: r.owner_id }) : null;
+    return { r, back };
+  });
+  if (back) await tellSentBack(back, req.user!, `chat group ${r.name}`);
+  else if (r.owner_id) await notifyUser(r.owner_id, `Group rejected: ${r.name}`, `Reason: ${reason}`, "warning", null, `chat/${r.id}`);
   res.json({ id: r.id, status: r.status });
 });
 
@@ -906,7 +928,7 @@ export const addMembers = handle(async (req, res) => {
     await note(tx, r.id, `${req.user!.name} added ${namesOf(fresh.map(named))}`);
     return fresh;
   });
-  await tellAdded(r, added.map((u) => u.id).filter((id) => id !== req.user!.id), req.user!.name);
+  tellAdded(r, added.map((u) => u.id).filter((id) => id !== req.user!.id), req.user!.name);
   res.json({ added: added.length });
 });
 

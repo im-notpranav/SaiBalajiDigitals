@@ -24,7 +24,16 @@ export interface IndexGroup<K extends string> {
  * The first screen of a page that holds many: every part by name, in groups, with a line that says
  * what it is for (owner, 2026-12-31). Each opens in the same page, at an address of its own.
  */
-export function PageIndex<K extends string>({ groups, searchOf }: { groups: IndexGroup<K>[]; searchOf: (key: K) => object }) {
+export function PageIndex<K extends string>({
+  groups,
+  searchOf,
+  idOf,
+}: {
+  groups: IndexGroup<K>[];
+  searchOf: (key: K) => object;
+  /** An id for each part's box, for a page that puts the focus back on the one that was open. */
+  idOf?: (key: K) => string;
+}) {
   return (
     <div className="grid items-start gap-x-6 gap-y-5 lg:grid-cols-2">
       {groups
@@ -36,6 +45,7 @@ export function PageIndex<K extends string>({ groups, searchOf }: { groups: Inde
               {g.items.map(({ key, label, about, icon: Icon, count, onlyYou }) => (
                 <li key={key}>
                   <Link
+                    id={idOf?.(key)}
                     to="."
                     search={searchOf(key) as never}
                     className="flex min-h-14 items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"

@@ -82,7 +82,7 @@ const DETAIL = {
   events: { orderBy: { id: "asc" }, include: { actor: { select: { name: true } } } },
   recces: { orderBy: { id: "asc" }, select: { id: true, recce_no: true, status: true, store_name: true, submitted_at: true, creator: { select: { name: true } } } },
   quotations: { orderBy: { id: "asc" }, select: { id: true, quote_no: true, revision: true, status: true } },
-  orders: { orderBy: { id: "asc" }, select: { id: true, order_no: true, status: true, stores: { select: { installed_at: true } } } },
+  orders: { orderBy: { id: "asc" }, select: { id: true, order_no: true, status: true, cancelled_at: true, stores: { select: { installed_at: true } } } },
 } satisfies Prisma.ClientTicketInclude;
 type Full = Prisma.ClientTicketGetPayload<{ include: typeof DETAIL }>;
 
@@ -108,7 +108,7 @@ const common = (t: Full) => ({
   closed_at: t.closed_at,
   close_note: t.close_note,
   photos: t.photos.map((p) => p.id),
-  orders: t.orders.map((o) => ({ id: o.id, order_no: o.order_no, stage: orderStage(o.status, o.stores) })),
+  orders: t.orders.map((o) => ({ id: o.id, order_no: o.order_no, stage: orderStage(o) })),
 });
 
 /* ================================================================== the client */

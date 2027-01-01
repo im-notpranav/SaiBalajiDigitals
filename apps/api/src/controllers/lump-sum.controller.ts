@@ -15,6 +15,7 @@ import { serializeDecimals } from "../utils/serialize";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
 import { deciderSays } from "../utils/approval-kinds";
+import { markReturned, recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 
 /**
  * Lump-sum orders (role review D17, 2026-12-11): work already done or agreed as one figure.
@@ -33,6 +34,7 @@ class HttpError extends Error {
   }
 }
 const fail = (res: Response, err: any, what: string) => {
+  if (returnFailed(res, err)) return;
   if (err instanceof OrderBlockedError) return res.status(409).json(err.body);
   if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
   if (err?.code === "P2002") return res.status(409).json({ message: "That order number is already used. Try again." });
@@ -180,6 +182,7 @@ export const askLumpSum = async (req: Request, res: Response) => {
           ...(isAdmin ? { status: "Approved", decision_note: d.reason, decided_by: user.id, decided_at: new Date() } : {}),
         },
       });
+      await resolveReturn(tx, req, "lump_sum", row.id);
       if (!isAdmin) return { row, order: null };
       const order = await makeOrder(tx, row, user.id);
       const linked = await tx.lumpSumRequest.update({ where: { id: row.id }, data: { order_id: order.id } });
@@ -212,7 +215,7 @@ export const listLumpSums = async (req: Request, res: Response) => {
     if (["Requested", "Approved", "Rejected"].includes(status)) where.status = status;
     if (user.role !== "ADMIN") where.OR = [{ csm_user_id: csmFilter(user.id) }, { requested_by: user.id }];
     const requests = await prisma.lumpSumRequest.findMany({ where, include, orderBy: { created_at: "desc" }, take: 200 });
-    return res.json(serializeDecimals({ requests }));
+    return res.json(serializeDecimals({ requests: await markReturned("lump_sum", requests) }));
   } catch (err) {
     return fail(res, err, "listLumpSums");
   }
@@ -244,7 +247,7 @@ export const approveLumpSum = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/lump-sum/:id/reject — needs a note for the CSM. */
+/** POST /api/lump-sum/:id/reject {note, send_back?} — needs a note for the CSM. */
 export const rejectLumpSum = async (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
@@ -252,13 +255,18 @@ export const rejectLumpSum = async (req: Request, res: Response) => {
     const note = parsed.success ? parsed.data.note?.trim() : "";
     if (!note) return res.status(400).json({ message: "Say why, for the CSM." });
     const user = req.user!;
-    const { count } = await prisma.lumpSumRequest.updateMany({
-      where: { id, status: "Requested" },
-      data: { status: "Rejected", decided_by: user.id, decided_at: new Date(), decision_note: note },
+    const { row, back } = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.lumpSumRequest.updateMany({
+        where: { id, status: "Requested" },
+        data: { status: "Rejected", decided_by: user.id, decided_at: new Date(), decision_note: note },
+      });
+      if (count === 0) throw new HttpError(409, "This request is gone or already decided.");
+      const row = await tx.lumpSumRequest.findUniqueOrThrow({ where: { id }, include });
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "lump_sum", ref_id: id, note, returned_by: user.id, user_id: row.requested_by }) : null;
+      return { row, back };
     });
-    if (count === 0) return res.status(409).json({ message: "This request is gone or already decided." });
-    const row = await prisma.lumpSumRequest.findUniqueOrThrow({ where: { id }, include });
-    const told = new Set([row.csm_user_id, row.requested_by].filter((x): x is number => !!x));
+    if (back) await tellSentBack(back, user, `lump-sum order for ${row.client_name}`);
+    const told = new Set(back ? [] : [row.csm_user_id, row.requested_by].filter((x): x is number => !!x));
     for (const uid of told)
       await notifyUser(uid, `Lump-sum order refused: ${row.client_name}`, `${deciderSays(user)} said: ${note}`, "warning", null, `lump-sum/${row.id}`).catch(() => {});
     return res.json(serializeDecimals({ request: row }));

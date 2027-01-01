@@ -32,6 +32,20 @@ describe("the order pipeline on GET /api/dashboard/csm", () => {
     expect(ids(after.body.stage_orders.unassigned)).not.toContain(order.id);
     expect(ids(after.body.stage_orders.production)).toContain(order.id);
   });
+
+  it("says only what is billed and not paid as due, never the work not billed yet", async () => {
+    const { order } = await makeOrder(csm, { installed: true });
+    await prisma.order.update({ where: { id: order.id }, data: { status: "Pending" } });
+    // ₹400 of the ₹1,000 is billed, with ₹72 tax.
+    const bill = await prisma.invoice.create({ data: { order_id: order.id, invoice_no: uniq("INV"), bill_amount: 400, tax_amount: 72, billing_date: new Date() } });
+    const due = async () => (await as(csm).get("/api/dashboard/csm")).body.stage_orders.payment.find((o: { id: number }) => o.id === order.id).due;
+    expect(await due()).toBe(472);
+    await prisma.orderPayment.create({ data: { order_id: order.id, amount: 100, paid_on: new Date() } });
+    expect(await due()).toBe(372);
+    await prisma.orderPayment.create({ data: { order_id: order.id, amount: 372, paid_on: new Date() } });
+    await prisma.invoice.update({ where: { id: bill.id }, data: { amount_received: 472 } });
+    expect(await due()).toBe(0);
+  });
 });
 
 describe("GET /api/payment-requests?paid=month", () => {

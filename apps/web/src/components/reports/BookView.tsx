@@ -19,11 +19,12 @@ import { OrderDetails } from "./registers";
  */
 
 const TAGS: Record<string, Record<string, Tone>> = {
-  billing: { Done: "green", "Part Billed": "orange", Pending: "blue" },
+  billing: { Done: "green", "Part Billed": "orange", Pending: "blue", Cancelled: "grey" },
   status: { Closed: "green", Pending: "orange" },
+  state: { Open: "blue", Closed: "green", Cancelled: "grey" },
   audit: { OK: "green", "Not Audited": "orange" },
   tag: { "Fully Free": "strong", "Part Free": "orange" },
-  closed_as: { "Paid In Full": "green", "Free Of Cost Work": "orange" },
+  closed_as: { "Paid In Full": "green", "Free Of Cost Work": "orange", Cancelled: "grey" },
   decision: { Paid: "green", Eligible: "blue", "Not Decided": "orange", "Not Eligible": "grey", "Below Target": "grey" },
   bracket: { "0–30": "blue", "31–60": "orange", "Above 60": "strong" },
 };

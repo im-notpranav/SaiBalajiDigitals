@@ -7,6 +7,8 @@ export type CreditKind = "REBILL" | "REDUCE";
 export type CreditStatus = "REQUESTED" | "APPROVED" | "ISSUED" | "REJECTED" | "CANCELLED";
 export interface CreditNote {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   kind: CreditKind;
   status: CreditStatus;
   /** Before tax. */
@@ -53,8 +55,8 @@ const BASE = "/billing/credit-notes";
 export const fetchCreditNotes = (view: CreditView) =>
   apiFetch<{ view: CreditView; counts: Record<CreditView, number>; notes: CreditNote[] }>(BASE, { params: { view } });
 export const fetchOrderCredits = (orderId: number) => apiFetch<{ bills: CreditBill[]; can_rebill: boolean }>(`/billing/orders/${orderId}/credit-notes`);
-export const askCreditNote = (data: { invoice_id: number; kind: CreditKind; amount: number; reason: string }) => apiFetch<CreditNote>(BASE, { method: "POST", data });
-export const decideCreditNote = (id: number, how: "approve" | "reject" | "cancel", reason?: string) =>
-  apiFetch<CreditNote>(`${BASE}/${id}/${how}`, { method: "POST", data: how === "approve" ? { note: reason || null } : { reason: reason || null } });
+export const askCreditNote = (data: { invoice_id: number; kind: CreditKind; amount: number; reason: string; return_id?: number }) => apiFetch<CreditNote>(BASE, { method: "POST", data });
+export const decideCreditNote = (id: number, how: "approve" | "reject" | "back" | "cancel", reason?: string) =>
+  apiFetch<CreditNote>(`${BASE}/${id}/${how === "back" ? "reject" : how}`, { method: "POST", data: how === "approve" ? { note: reason || null } : { reason: reason || null, send_back: how === "back" } });
 export const issueCreditNote = (id: number, data: { note_no: string; issued_on: string; tax_amount: number }) => apiFetch<CreditNote>(`${BASE}/${id}/issue`, { method: "POST", data });
 export const saveBillPapers = (invoice_ids: number[], data: Partial<Papers>) => apiFetch<{ count: number }>("/billing/bill-papers", { method: "PUT", data: { invoice_ids, ...data } });

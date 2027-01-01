@@ -67,7 +67,7 @@ export function TopHeader() {
   const install = useInstallApp();
   const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.read).length;
-  const unreadChats = useUnreadChats(user?.role);
+  const { chats: unreadChats, tagged: taggedChats } = useUnreadChats(user?.role);
   const dock = useChatDock(user?.id);
   const roomForDock = useRoomForDock();
   const onChatPage = useLocation().pathname === "/chat";
@@ -185,7 +185,7 @@ export function TopHeader() {
             {/* With room beside the work it opens the small window; on a phone, the page. */}
             <Link
               to="/chat"
-              aria-label={unreadChats ? `Chat, ${unreadChats} unread` : "Chat"}
+              aria-label={unreadChats ? `Chat, ${unreadChats} unread${taggedChats ? `, you are tagged in ${taggedChats}` : ""}` : "Chat"}
               title="Chat"
               data-key="chat"
               onClick={(e) => {
@@ -201,6 +201,8 @@ export function TopHeader() {
                   aria-hidden
                   className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground"
                 >
+                  {/* A tag is not in the bell any more, so it shows here. */}
+                  {taggedChats > 0 && "@"}
                   {unreadChats > 99 ? "99+" : unreadChats}
                 </span>
               )}

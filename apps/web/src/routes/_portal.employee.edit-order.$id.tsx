@@ -1,6 +1,6 @@
 import { uploadSubmitted } from "@/components/uploads/useSheetFix";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -14,6 +14,8 @@ import { RequestChangeButton } from "@/components/orders/RequestChange";
 import { friendlyError } from "@/lib/friendly-error";
 import { personPatch } from "@/lib/cash-customer";
 import { createChangeRequest, type LineEditPayload } from "@/api/changeRequests";
+import { refreshSentBack, useSentBack, type Again } from "@/api/sentBack";
+import { SentBackNote } from "@/components/approvals/SentBackNote";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -102,11 +104,29 @@ function summarise(p: LineEditPayload | null): string {
   return parts.length ? `Changes: ${parts.join(", ")}.` : "";
 }
 
+/** The saved order with the changes that were asked for on it, as the form then showed it. */
+function withAsked(order: any, p: LineEditPayload | null) {
+  if (!p) return order;
+  const gone = new Set(p.remove_item_ids);
+  const lines = new Map((p.items ?? []).filter((i) => i.id).map((i) => [i.id!, i]));
+  const stores = new Map((p.stores ?? []).map((s) => [s.id, s]));
+  const asked = (items: any[] = []) =>
+    items.filter((i) => !gone.has(i.id)).map((i) => {
+      const a = lines.get(i.id);
+      // Its kilometres stand in the quantity.
+      return a ? { ...i, ...a, ...(i.is_transport && { transport_km: a.qty }) } : i;
+    });
+  return { ...order, client_name: p.client_name ?? order.client_name, transport: p.transport, items: asked(order.items), stores: order.stores?.map((s: any) => ({ ...s, ...stores.get(s.id), items: asked(s.items) })) };
+}
+
 export const Route = createFileRoute("/_portal/employee/edit-order/$id")({
   head: () => ({ meta: [{ title: "Edit Order — SBD BMS" }] }),
   // ?addLine=1 comes from an "Add Line Item" shortcut: open with a blank line ready.
-  validateSearch: (search: Record<string, unknown>): { addLine?: boolean } =>
-    search.addLine === true || search.addLine === 1 || search.addLine === "1" || search.addLine === "true" ? { addLine: true } : {},
+  validateSearch: (search: Record<string, unknown>): { addLine?: boolean; return?: number } => ({
+    ...(search.addLine === true || search.addLine === 1 || search.addLine === "1" || search.addLine === "true" ? { addLine: true } : {}),
+    // ?return=12: a change sent back, opened here to correct and send again (owner, 2027-01-01).
+    ...(Number(search.return) > 0 ? { return: Number(search.return) } : {}),
+  }),
   component: EditOrderEmployee,
 });
 
@@ -116,7 +136,10 @@ const LINE_ITEMS_EDITABLE = HEADER_EDITABLE;
 
 function EditOrderEmployee() {
   const { id } = Route.useParams();
-  const { addLine } = Route.useSearch();
+  const { addLine, return: returnId } = Route.useSearch();
+  const sentBack = useSentBack(!!returnId);
+  const found = sentBack.data?.returns.find((r) => r.id === returnId);
+  const back = found?.source === "change" && found.ask?.order_id === Number(id) ? (found as Again<"change">) : undefined;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -137,6 +160,7 @@ function EditOrderEmployee() {
   });
 
   const order = orderData?.order;
+  const draft = useMemo(() => (order && back ? withAsked(order, back.ask.kind === "LINE_EDIT" ? back.ask.payload : null) : undefined), [order, back]);
   const isAdmin = user?.role === "ADMIN";
   const isCreator = order?.created_by === user?.id;
   // Line items stay creator-restricted; header fields do not, so a colleague can enter a
@@ -200,7 +224,7 @@ function EditOrderEmployee() {
     const fresh: Fresh = lineItemsLocked ? { onSaved: [], newStores: [], count: 0, rate_card_updates: [], transport: null } : freshLines(payload);
     const ask = essentialChanges(order, payload, !lineItemsLocked);
     if (Object.keys(ask).length > 0) {
-      setReason("");
+      setReason(back?.ask.reason ?? "");
       setPendingRequest({ ask, headerPatch, storePos, linePos, fresh });
       return;
     }
@@ -226,7 +250,8 @@ function EditOrderEmployee() {
     setSaving(true);
     try {
       // The request first: if it is refused, nothing else has been saved yet.
-      await createChangeRequest(Number(id), { kind: "LINE_EDIT", reason: reason.trim(), payload: pendingRequest.ask });
+      await createChangeRequest(Number(id), { kind: "LINE_EDIT", reason: reason.trim(), payload: pendingRequest.ask, return_id: back?.id });
+      if (back) refreshSentBack(queryClient);
       const { headerPatch, storePos, linePos, fresh } = pendingRequest;
       setPendingRequest(null);
       try {
@@ -314,7 +339,8 @@ function EditOrderEmployee() {
     }
   };
 
-  if (isLoading) {
+  // The form is filled in once, when it opens, so it waits for what was asked.
+  if (isLoading || (returnId && !back && !sentBack.isFetchedAfterMount)) {
     return <div className="p-8 flex justify-center"><Loader2 className="animate-spin text-primary w-8 h-8" /></div>;
   }
 
@@ -359,8 +385,14 @@ function EditOrderEmployee() {
         }
       />
 
+      {returnId && (
+        <div className="mb-4">
+          {back ? <SentBackNote back={back} asked /> : <p role="status" className="rounded-md border bg-muted/40 px-3 py-2 text-sm">That request was already sent again or dropped.</p>}
+        </div>
+      )}
       <OrderForm
         defaultValues={order}
+        draft={draft}
         onSubmit={submit}
         isSubmitting={saving}
         userRole={user?.role}

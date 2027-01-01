@@ -72,9 +72,9 @@ describe("reject", () => {
     expect(checkTransition(req(), "REJECT", ADMIN, "")).toMatchObject({ ok: false, status: 400 });
   });
 
-  it("and accept are all a reviewer is offered (2026-12-23)", () => {
-    expect(availableActions(req(), ADMIN)).toEqual(["APPROVE", "REJECT"]);
-    expect(availableActions(req({ status: "CCM_REVIEW" }), CCM)).toEqual(["APPROVE", "REJECT"]);
+  it("stands beside approve and send back for a reviewer (2027-01-01)", () => {
+    expect(availableActions(req(), ADMIN)).toEqual(["APPROVE", "REJECT", "RETURN"]);
+    expect(availableActions(req({ status: "CCM_REVIEW" }), CCM)).toEqual(["APPROVE", "REJECT", "RETURN"]);
   });
 
   it("keeps the person paid from approving or paying it", () => {
@@ -103,6 +103,51 @@ describe("sending a rejected request again", () => {
     expect(checkTransition(rejected, "RESUBMIT", REQUESTER, null, { billCount: 1, entryStage: "ADMIN_REVIEW" })).toEqual({ ok: true, to: "ADMIN_REVIEW" });
     expect(checkTransition(rejected, "RESUBMIT", REQUESTER, null, { billCount: 0 })).toMatchObject({ ok: false, status: 409 });
     expect(checkTransition(rejected, "RESUBMIT", ADMIN)).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe("send back (2027-01-01)", () => {
+  it("is for whoever may reject it, with what to correct", () => {
+    expect(checkTransition(req(), "RETURN", ADMIN, " ")).toEqual({ ok: false, status: 400, message: "Say what needs to be corrected." });
+    expect(checkTransition(req(), "RETURN", ADMIN, "Wrong amount")).toEqual({ ok: true, to: "INFO_REQUESTED" });
+    expect(checkTransition(req(), "RETURN", CCM, "Wrong amount")).toMatchObject({ ok: false, status: 403 });
+    expect(checkTransition(req(), "RETURN", REQUESTER, "Wrong amount")).toMatchObject({ ok: false, status: 403 });
+    expect(checkTransition(req({ status: "PAYMENT_PENDING" }), "RETURN", CCM, "Wrong number")).toEqual({ ok: true, to: "INFO_REQUESTED" });
+    expect(checkTransition(req({ status: "PAID" }), "RETURN", CCM, "Too late")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  const back = (returned_from: "ADMIN_REVIEW" | "CCM_REVIEW" | "PAYMENT_PENDING") => req({ status: "INFO_REQUESTED", returned_from });
+
+  it("returns to payment when sent back from there", () => {
+    expect(checkTransition(back("PAYMENT_PENDING"), "RESUBMIT", REQUESTER)).toEqual({ ok: true, to: "PAYMENT_PENDING" });
+  });
+
+  it("can still be rejected, by whoever could at the step it left", () => {
+    expect(checkTransition(back("ADMIN_REVIEW"), "REJECT", ADMIN, "Not needed")).toEqual({ ok: true, to: "REJECTED" });
+    expect(checkTransition(back("ADMIN_REVIEW"), "REJECT", CCM, "Not needed")).toMatchObject({ ok: false, status: 403 });
+    for (const step of ["CCM_REVIEW", "PAYMENT_PENDING"] as const) {
+      expect(checkTransition(back(step), "REJECT", CCM, "Not needed")).toEqual({ ok: true, to: "REJECTED" });
+      expect(checkTransition(back(step), "REJECT", CCM)).toMatchObject({ ok: false, status: 400 });
+      expect(checkTransition(back(step), "REJECT", ADMIN, "Not needed")).toMatchObject({ ok: false, status: 403 });
+      expect(checkTransition(back(step), "REJECT", ADMIN, "Not needed", { noActiveCcm: true })).toEqual({ ok: true, to: "REJECTED" });
+      expect(checkTransition(back(step), "REJECT", REQUESTER, "Not needed")).toMatchObject({ ok: false, status: 403 });
+    }
+    expect(availableActions(back("PAYMENT_PENDING"), CCM)).toEqual(["REJECT"]);
+  });
+
+  it("can be withdrawn by the requester, approved before or not, until money is sent", () => {
+    for (const step of ["ADMIN_REVIEW", "CCM_REVIEW", "PAYMENT_PENDING"] as const) {
+      expect(checkTransition(back(step), "CANCEL", REQUESTER, null, { adminApproved: true })).toEqual({ ok: true, to: "CANCELLED" });
+      expect(checkTransition(back(step), "CANCEL", CCM)).toMatchObject({ ok: false, status: 403 });
+    }
+    expect(checkTransition({ ...back("PAYMENT_PENDING"), paid_at: new Date() }, "CANCEL", REQUESTER)).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("a rejected request is not sent again on a cancelled order; one sent back is", () => {
+    const order = { is_general: false, cancelled_at: new Date() };
+    const reason = paymentEligibility({ status: "Completed", cancelled_at: order.cancelled_at, items: [] }).reason;
+    expect(checkTransition(req({ status: "REJECTED", bill_details_required: true, order }), "RESUBMIT", REQUESTER)).toEqual({ ok: false, status: 409, message: reason });
+    expect(checkTransition({ ...back("CCM_REVIEW"), bill_details_required: true, order }, "RESUBMIT", REQUESTER)).toMatchObject({ ok: true });
   });
 });
 

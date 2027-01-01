@@ -24,7 +24,7 @@ afterAll(() => {
 
 /** Opens the line as a browser does, and counts the bells heard on it. */
 function line(u: U) {
-  const heard = { bells: 0, headers: {} as http.IncomingHttpHeaders };
+  const heard = { bells: 0, chats: 0, headers: {} as http.IncomingHttpHeaders };
   const token = jwt.sign({ id: u.id, username: u.username, name: u.name, role: u.role }, process.env.JWT_SECRET!);
   return new Promise<typeof heard>((ready) => {
     const req = http.get(
@@ -34,6 +34,7 @@ function line(u: U) {
         res.on("error", () => {});
         res.on("data", (d) => {
           heard.bells += String(d).split("event: bell").length - 1;
+          heard.chats += String(d).split("event: chat").length - 1;
           ready(heard);
         });
       },
@@ -75,14 +76,16 @@ it("rings only after a transaction is saved, and not when it is undone", async (
   expect(page.bells).toBe(1);
 });
 
-it("rings for someone tagged in a chat, and refuses who is not signed in", async () => {
+it("a chat message, also a tag, rings the chat and not the bell (owner, 2027-01-01); refuses who is not signed in", async () => {
   const [a, b] = [await makeUser("CSM"), await makeUser("DRIVER")];
   const admin = await makeUser("ADMIN");
   const g = (await as(admin).post("/api/chat/groups").send({ name: "Bell group", member_ids: [a.id, b.id] })).body.id;
-  await settle(); // "Added to the group" rings too.
+  await settle(); // Being added rings the chat too.
   const page = await line(b);
   expect((await as(a).post(`/api/chat/rooms/${g}/messages`).send({ body: `@${b.name} come`, key: "bell-key-1234" })).status).toBe(201);
-  await vi.waitFor(() => expect(page.bells).toBe(1), { timeout: 2_000 });
+  await vi.waitFor(() => expect(page.chats).toBe(1), { timeout: 2_000 });
+  await settle();
+  expect(page).toMatchObject({ bells: 0, chats: 1 });
   const res = await fetch(`http://localhost:${(server.address() as AddressInfo).port}/api/notifications/live`);
   expect(res.status).toBe(401);
 });

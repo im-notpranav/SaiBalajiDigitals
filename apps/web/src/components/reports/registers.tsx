@@ -294,7 +294,7 @@ export function ReceivablesView({ data }: { data: Receivables }) {
 
 // ---------------------------------------------------------------------------------------
 
-const HOW_TONE: Record<CloseKind, Tone> = { "Paid in full": "green", "Closed by admin": "orange", "Nothing to bill": "blue", Merged: "grey" };
+const HOW_TONE: Record<CloseKind, Tone> = { "Paid in full": "green", "Closed by admin": "orange", "Nothing to bill": "blue", Merged: "grey", Cancelled: "strong" };
 
 export function ClosedView({ data }: { data: ClosedRegister }) {
   const [how, setHow] = useState<string | null>(null);

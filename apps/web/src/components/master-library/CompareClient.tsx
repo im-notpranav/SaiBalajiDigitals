@@ -2,6 +2,7 @@ import { NameText } from "@/components/common/NameText";
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
 import type { MasterEntry, NameRequest } from "@/api/masterLibrary";
+import { SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -54,14 +55,14 @@ export function CompareClient({
   busy,
   onSave,
   onDifferent,
-  onReject,
+  onAnswer,
 }: {
   request: NameRequest;
   client: MasterEntry;
   busy: boolean;
   onSave: (take: string[]) => void;
   onDifferent: () => void;
-  onReject: () => void;
+  onAnswer: (how: Answer) => void;
 }) {
   const rows = FIELDS.map(([key, label]) => {
     const now = key === "csm_name" ? textOf(client.csmUser?.name) || textOf(client.csm_name) : textOf((client as unknown as Record<string, unknown>)[key]);
@@ -116,10 +117,11 @@ export function CompareClient({
         </table>
       </div>
       {take.has("name") && <p className="text-xs text-muted-foreground">The new name goes on all of this client&rsquo;s orders.</p>}
-      <DialogFooter className="gap-2">
-        <Button type="button" variant="destructive" onClick={onReject} disabled={busy}>
+      <DialogFooter className="flex-wrap gap-2 sm:space-x-0">
+        <Button type="button" variant="destructive" onClick={() => onAnswer("reject")} disabled={busy}>
           <X className="mr-1 h-4 w-4" aria-hidden /> Reject
         </Button>
+        <SendBackButton onClick={() => onAnswer("back")} disabled={busy} />
         <Button type="button" variant="outline" onClick={onDifferent} disabled={busy} title={sameName ? "Give the new one a different name, as two clients cannot share one" : undefined}>
           It is a different client
         </Button>

@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { redoSelect, storeLines } from "../utils/redo";
 import { withRole } from "../utils/roles";
 import { prisma } from "../utils/prisma";
+import { NOT_CANCELLED } from "../utils/order-status";
 import { computeTotals, LOSS_REMARKS } from "../utils/order-totals";
 import { nameCashCustomers, seesCashContact } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
@@ -216,7 +217,7 @@ const LOSS_LABEL: Record<string, string> = {
 export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built> {
   const inWindow = { gte: r.start, lt: r.end };
   const lossTypes = [...LOSS_REMARKS] as any[];
-  const orderWhere = { ...(f.client ? { client_name: f.client } : {}), ...(f.csm ? { created_by: f.csm } : {}) };
+  const orderWhere = { ...NOT_CANCELLED, ...(f.client ? { client_name: f.client } : {}), ...(f.csm ? { created_by: f.csm } : {}) };
   // A remark set before its date was kept falls back to the order's own date.
   const [lines, orders, short] = await Promise.all([
     prisma.orderItem.findMany({
@@ -451,6 +452,7 @@ export async function delayReport(r: ReportRange, f: ExtraFilters): Promise<Buil
     where: {
       created_at: { gte: r.start, lt: r.end },
       merged_into_id: null,
+      ...NOT_CANCELLED,
       ...(f.csm ? { created_by: f.csm } : {}),
       ...(f.client ? { client_name: f.client } : {}),
     },
@@ -543,7 +545,7 @@ export async function turnoverReport(r: ReportRange, f: ExtraFilters): Promise<B
   const scope = { ...(f.csm ? { created_by: f.csm } : {}), ...(f.client ? { client_name: f.client } : {}) };
   const [raised, billed, received] = await Promise.all([
     prisma.order.findMany({
-      where: { ...scope, created_at: { gte: r.start, lt: r.end }, merged_into_id: null },
+      where: { ...scope, ...NOT_CANCELLED, created_at: { gte: r.start, lt: r.end }, merged_into_id: null },
       select: { created_at: true, created_by: true, creator_name: true, items: true, adjustments: { where: { status: "Approved" } } },
     }),
     prisma.invoice.findMany({

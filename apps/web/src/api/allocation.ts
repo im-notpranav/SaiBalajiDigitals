@@ -473,6 +473,8 @@ export const updateWorkJob = (id: number, data: WorkJobInput) =>
 /** A job no order names (owner, 2026-12-27), asked for by field staff and approved by a manager. */
 export interface CustomJobRequest {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   name: string;
   area: { id: number; name: string; locality: AreaLocality };
   work_details: string | null;
@@ -488,10 +490,10 @@ export interface CustomJobRequest {
 export const fetchCustomJobs = () => apiFetch<{ waiting: CustomJobRequest[]; decided: CustomJobRequest[] }>("/custom-jobs");
 /** As asked, or with the job form's own values. */
 export const approveCustomJob = (id: number, data?: WorkJobInput) => apiFetch<WorkJob>(`/custom-jobs/${id}/approve`, { method: "POST", data: data ?? {} });
-export const rejectCustomJob = (id: number, reason: string) => apiFetch<CustomJobRequest>(`/custom-jobs/${id}/reject`, { method: "POST", data: { reason } });
+export const rejectCustomJob = (id: number, reason: string, send_back = false) => apiFetch<CustomJobRequest>(`/custom-jobs/${id}/reject`, { method: "POST", data: { reason, send_back } });
 export const fetchMyCustomJobs = () => apiFetch<{ requests: CustomJobRequest[] }>("/my/custom-jobs");
 export const fetchMyAreas = () => apiFetch<{ areas: string[] }>("/my/areas");
-export const requestCustomJob = (data: { name: string; area_name: string; work_details: string | null; work_date: string }) =>
+export const requestCustomJob = (data: { name: string; area_name: string; work_details: string | null; work_date: string; return_id?: number }) =>
   apiFetch<CustomJobRequest>("/my/custom-jobs", { method: "POST", data });
 
 export const setWorkJobStatus = (id: number, status: WorkJobStatus, reason?: string) =>
@@ -590,6 +592,8 @@ export type LeaveState = "PENDING" | "REJECTED" | "UPCOMING" | "CURRENT" | "PAST
 
 export interface LeaveRecord {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   user: {
     id: number;
     name: string;
@@ -654,7 +658,7 @@ export const fetchLeave = (filters: {
   );
 export const decideLeave = (
   id: number,
-  data: { status: "APPROVED" | "REJECTED"; reason?: string; acknowledge_jobs?: boolean },
+  data: { status: "APPROVED" | "REJECTED"; reason?: string; acknowledge_jobs?: boolean; send_back?: boolean },
 ) => apiFetch<LeaveRecord>(`/leave/${id}/decision`, { method: "PUT", data });
 export const createLeave = (data: LeaveInput) =>
   apiFetch<LeaveRecord>("/leave", { method: "POST", data });
@@ -667,10 +671,10 @@ export const fetchMyLeave = () =>
     today: string;
     leave: Pick<
       LeaveRecord,
-      "id" | "from_date" | "to_date" | "days" | "reason" | "status" | "state" | "reject_reason"
+      "id" | "from_date" | "to_date" | "days" | "reason" | "status" | "state" | "reject_reason" | "sent_back"
     >[];
   }>("/my/leave");
-export const requestMyLeave = (data: { from_date: string; to_date?: string | null; reason: string }) =>
+export const requestMyLeave = (data: { from_date: string; to_date?: string | null; reason: string; return_id?: number }) =>
   apiFetch<LeaveRecord>("/my/leave", { method: "POST", data });
 export const withdrawMyLeave = (id: number) =>
   apiFetch<LeaveRecord>(`/my/leave/${id}/withdraw`, { method: "PUT" });
@@ -687,6 +691,8 @@ export const OT_STATUS_LABELS: Record<OvertimeStatus, string> = {
 
 export interface OvertimeEntry {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   user: { id: number; name: string; role: FieldRole; emp_code: string | null };
   work_date: string;
   start_time: string;
@@ -720,6 +726,8 @@ export interface OvertimeEntry {
 
 export interface MyOvertimeEntry {
   id: number;
+  /** Rejected to be corrected and sent again. */
+  sent_back?: boolean;
   work_date: string;
   start_time: string;
   end_time: string;
@@ -749,10 +757,10 @@ export const fetchOvertime = (filters: {
 /** The real logout of a missed one, or (Admin) the hours that count. */
 export const editOvertime = (id: number, data: { out_at?: string; minutes?: number; reason: string }) =>
   apiFetch<OvertimeEntry>(`/overtime/${id}`, { method: "PUT", data });
-export const decideOvertime = (ids: number[], status: "APPROVED" | "REJECTED", reason?: string) =>
+export const decideOvertime = (ids: number[], status: "APPROVED" | "REJECTED", reason?: string, send_back = false) =>
   apiFetch<{ entries: OvertimeEntry[] }>("/overtime/decision", {
     method: "PUT",
-    data: { ids, status, reason },
+    data: { ids, status, reason, send_back },
   });
 export const fetchMyOvertime = () =>
   apiFetch<{

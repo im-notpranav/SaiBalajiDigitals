@@ -62,6 +62,12 @@ export interface CsmStageOrder {
   total_qty: number;
   days_in_stage: number;
   stage_since: string;
+  /** In the payment stage only: what is billed and not paid yet, tax included. Work not billed is not in it. */
+  due?: number;
+  /** In the payment stage only: the numbers of its bills. */
+  bills?: string[];
+  /** In the payment stage only: who a cash order is for. */
+  person?: { name: string; phone: string } | null;
 }
 
 export interface CsmCompletedOrder {
@@ -82,7 +88,8 @@ export interface CsmCompletedOrder {
 }
 
 export interface CsmDashboardData {
-  summary: { total_orders: number; total_amount: number; total_qty: number };
+  /** Cancelled orders are in `total_orders` alone: their amount and pieces count nowhere. */
+  summary: { total_orders: number; cancelled_orders: number; total_amount: number; total_qty: number };
   stages: Record<string, CsmStageSummary>;
   stage_orders: {
     /** Active orders nobody has been given any production work on yet. */

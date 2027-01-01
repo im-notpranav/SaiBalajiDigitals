@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { PUSH_ENABLED, VAPID_PUBLIC_KEY } from "../utils/config";
+import { NOT_CHAT_NEWS } from "../services/chat";
 import { isPushEndpoint } from "../services/push.service";
 import { withShortClients } from "../utils/client-short-names";
 
@@ -12,16 +13,16 @@ const MAX_READ = 100;
 
 /**
  * GET /api/notifications — unread first, then read, each newest first (owner, 2026-12-20).
- * Read ones older than 30 days drop off.
+ * Read ones older than 30 days drop off. Chat has its own count (owner, 2027-01-01).
  */
 export const getMyNotifications = async (req: Request, res: Response) => {
   try {
     const userId = req.user!.id;
     const since = new Date(Date.now() - KEEP_READ_DAYS * 24 * 60 * 60 * 1000);
     const [unread, read] = await Promise.all([
-      prisma.notification.findMany({ where: { user_id: userId, read: false }, orderBy: { created_at: "desc" }, take: MAX_UNREAD }),
+      prisma.notification.findMany({ where: { user_id: userId, read: false, ...NOT_CHAT_NEWS }, orderBy: { created_at: "desc" }, take: MAX_UNREAD }),
       prisma.notification.findMany({
-        where: { user_id: userId, read: true, created_at: { gte: since } },
+        where: { user_id: userId, read: true, created_at: { gte: since }, ...NOT_CHAT_NEWS },
         orderBy: { created_at: "desc" },
         take: MAX_READ,
       }),

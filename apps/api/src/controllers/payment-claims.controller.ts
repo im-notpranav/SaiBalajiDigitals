@@ -12,6 +12,7 @@ import { lockFinance } from "../utils/finance-guard";
 import { objectStore } from "../utils/object-store";
 import { billingFigures, billPayable, CREDIT_FIELDS } from "../utils/order-billing";
 import { cleanFileName, contentDisposition, detectFileType } from "../utils/payment-files";
+import { markReturned, recordReturn, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { fail, HttpError, idOf, inr, money, paidOn, PAYMENT_METHODS, paymentProblem, read, round2, setActor, takePayment } from "./accounts.controller";
 
@@ -157,6 +158,8 @@ export const editClaim = async (req: Request, res: Response) => {
         data: { ...fields(c), ...photo, status: "PENDING", decided_by: null, decided_at: null, decision_note: null },
       });
       if (!count) throw new HttpError(409, "Accounts has just decided this payment. Refresh to see it.");
+      // Corrected in place, from wherever it was opened: the payment sent back is this one.
+      await tx.approvalReturn.updateMany({ where: { source: "payment_claim", ref_id: id, user_id: user.id, resolved_at: null }, data: { resolved_at: new Date(), new_ref_id: id } });
       const { order_id } = await tx.clientPaymentClaim.findUniqueOrThrow({ where: { id }, select: { order_id: true } });
       await lockFinance(tx, order_id);
       const problem = paymentProblem(await tx.order.findUniqueOrThrow({ where: { id: order_id }, select: moneySelect }), fields(c));
@@ -241,15 +244,21 @@ export const approveClaim = async (req: Request, res: Response) => {
   }
 };
 
-/** POST /api/billing/claims/:id/reject {seen_at, reason} */
+/** POST /api/billing/claims/:id/reject {seen_at, reason, send_back?} */
 export const rejectClaim = async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const { seen_at, reason } = read(rejectBody, req.body);
-    const claim = await prisma.$transaction((tx) => decide(tx, idOf(req.params.id), seen_at, user, "REJECTED", reason));
-    await tellCsm(claim, user, `Client payment rejected: ${claim.order.order_no}`, `${user.name} rejected ${inr(Number(claim.amount))}: ${reason}. Correct it on the order and send it again.`, "warning");
+    const { claim, back } = await prisma.$transaction(async (tx) => {
+      const claim = await decide(tx, idOf(req.params.id), seen_at, user, "REJECTED", reason);
+      const back = sendsBack(req) ? await recordReturn(tx, { source: "payment_claim", ref_id: claim.id, note: reason, returned_by: user.id, user_id: claim.submitted_by }) : null;
+      return { claim, back };
+    });
+    if (back) await tellSentBack(back, user, `client payment on ${claim.order.order_no}`, claim.order.id);
+    else await tellCsm(claim, user, `Client payment rejected: ${claim.order.order_no}`, `${user.name} rejected ${inr(Number(claim.amount))}: ${reason}. Correct it on the order and send it again.`, "warning");
     return res.json({ ok: true, status: "REJECTED" });
   } catch (err) {
+    if (returnFailed(res, err)) return;
     return fail(res, err, "rejectClaim");
   }
 };
@@ -270,10 +279,10 @@ export const listClaims = async (req: Request, res: Response) => {
     ]);
     const receiptTo = done ? new Map<number, string>() : await receiptAddresses(rows.map((r) => r.order));
     return res.json({
-      claims: rows.map(({ order, ...c }) => {
+      claims: await markReturned("payment_claim", rows.map(({ order, ...c }) => {
         const f = billingFigures(order);
         return { ...claimOut(c, user), order: { id: order.id, order_no: order.order_no, client_name: order.client_name, csm_name: order.creator_name, value: f.value, tax: f.tax, received: f.received, short: f.short, receipt_to: receiptTo.get(order.id) ?? null } };
-      }),
+      })),
       waiting,
     });
   } catch (err) {
@@ -293,7 +302,7 @@ export const listOrderClaims = async (req: Request, res: Response) => {
     const f = billingFigures(order);
     const open = order.status !== "Completed";
     return res.json({
-      claims: claims.map((c) => claimOut(c, user)),
+      claims: await markReturned("payment_claim", claims.map((c) => claimOut(c, user))),
       can_add: user.role === "CSM" && open && f.short >= 0.005,
       received: f.received,
       short: f.short,

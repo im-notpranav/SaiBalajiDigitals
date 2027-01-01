@@ -1,5 +1,5 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
-import { CLOSED_STATUSES } from "./order-status";
+import { CLOSED_STATUSES, NOT_CANCELLED } from "./order-status";
 import { WAITING_PART, isWaitingPart } from "./line-machines";
 import { PRINTABLE, isPrintable, type RedoLine } from "./redo";
 
@@ -12,16 +12,16 @@ import { PRINTABLE, isPrintable, type RedoLine } from "./redo";
 /**
  * Work made again goes on after the order is paid or closed by hand.
  * Read together with PRINTABLE, which holds back a
- * line still waiting for its approval.
+ * line still waiting for its approval. Nothing is made for a cancelled order (owner, 2027-01-01).
  */
 export const OPEN_WORK: Prisma.OrderItemWhereInput = {
   OR: [
     { order: { status: { notIn: CLOSED_STATUSES } } },
-    { redo_state: { not: null } },
+    { redo_state: { not: null }, order: NOT_CANCELLED },
   ],
 };
-export const isOpenWork = (orderStatus: OrderStatus, line: RedoLine) =>
-  !CLOSED_STATUSES.includes(orderStatus) || (!!line.redo_state && isPrintable(line));
+export const isOpenWork = (order: { status: OrderStatus; cancelled_at: Date | null }, line: RedoLine) =>
+  !CLOSED_STATUSES.includes(order.status) || (!order.cancelled_at && !!line.redo_state && isPrintable(line));
 
 /** The lines this operator can complete now, as a query. */
 export const operatorTodo = (userId: number): Prisma.OrderItemWhereInput => {
@@ -60,11 +60,11 @@ export interface TodoLine extends RedoLine {
  */
 export function machinesToFinish(
   line: TodoLine,
-  at: { status: OrderStatus; no_printing: boolean },
+  at: { status: OrderStatus; cancelled_at: Date | null; no_printing: boolean },
   userId: number,
   myMachines: number[],
 ): (number | null)[] {
-  if (line.production_completed || line.installed_at || at.no_printing || !isPrintable(line) || !isOpenWork(at.status, line)) return [];
+  if (line.production_completed || line.installed_at || at.no_printing || !isPrintable(line) || !isOpenWork(at, line)) return [];
   const mine = line.assignments.find((a) => a.user_id === userId);
   if (line.parts.length > 0) {
     const own = line.parts.filter((p) => !p.completed_at && (p.started_by === userId || (isWaitingPart(p) && myMachines.includes(p.machine_id))));

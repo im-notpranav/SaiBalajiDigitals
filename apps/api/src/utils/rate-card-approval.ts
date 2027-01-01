@@ -17,6 +17,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { notifyUser } from "../services/notifications.service";
 import { notifyApprovers } from "../services/approval-alerts";
+import { recordReturn, ReturnError, tellSentBack } from "../services/approval-returns";
 import { deciderSays } from "./approval-kinds";
 import { atLeast } from "./rate-card-compare";
 
@@ -337,24 +338,36 @@ export async function approveClientCard(
   return result;
 }
 
-/** Rejects everything waiting for one client. A note is required. */
-export async function rejectClientCard(clientId: number, admin: { id: number; name: string; acting_role?: string }, note: string) {
-  const waiting = await prisma.rateCard.findMany({
-    where: { client_id: clientId, status: "PENDING" },
-    select: { created_by: true },
+/**
+ * Turns waiting rates down, all in one moment. With `sendBack` each person who asked gets their own
+ * to correct, known by its lowest id, as the list of requests shows them (services/request-log).
+ */
+export const refuseRates = (where: Prisma.RateCardWhereInput, adminId: number, note: string, sendBack: boolean) =>
+  prisma.$transaction(async (tx) => {
+    const waiting = await tx.rateCard.findMany({ where, select: { id: true, created_by: true }, orderBy: { id: "asc" } });
+    const { count } = await tx.rateCard.updateMany({
+      where: { id: { in: waiting.map((w) => w.id) }, status: "PENDING" },
+      data: { status: "REJECTED", decided_by: adminId, decided_at: new Date(), decision_note: note },
+    });
+    // Another decision came first: whichever were left are decided here, or none.
+    if (count !== waiting.length) throw new ReturnError(409, "Someone else has just decided these rates. Reload to see them.");
+    const back: Awaited<ReturnType<typeof recordReturn>>[] = [];
+    if (sendBack)
+      for (const uid of new Set(waiting.map((w) => w.created_by)))
+        back.push(await recordReturn(tx, { source: "rate_card", ref_id: waiting.find((w) => w.created_by === uid)!.id, note, returned_by: adminId, user_id: uid }));
+    return { count, back, askers: waiting.map((w) => w.created_by) };
   });
-  if (!waiting.length) throw new CardError("Nothing is waiting for this client any more.", 409);
-  await prisma.rateCard.updateMany({
-    where: { client_id: clientId, status: "PENDING" },
-    data: { status: "REJECTED", decided_by: admin.id, decided_at: new Date(), decision_note: note },
-  });
+
+/** Rejects everything waiting for one client, or sends it back. A note is required. */
+export async function rejectClientCard(clientId: number, admin: { id: number; name: string; role: string; acting_role?: string }, note: string, sendBack = false) {
+  const { count, back, askers } = await refuseRates({ client_id: clientId, status: "PENDING" }, admin.id, note, sendBack);
+  if (!count) throw new CardError("Nothing is waiting for this client any more.", 409);
   const client = await prisma.client.findUnique({
     where: { id: clientId },
     select: { name: true },
   });
-  for (const uid of new Set(
-    waiting.map((w) => w.created_by).filter((x): x is number => x != null),
-  )) {
+  for (const b of back) await tellSentBack(b, admin, `rate card of ${client?.name ?? "the client"}`);
+  for (const uid of back.length ? [] : new Set(askers.filter((x): x is number => x != null))) {
     if (uid === admin.id) continue;
     await notifyUser(
       uid,
@@ -365,7 +378,7 @@ export async function rejectClientCard(clientId: number, admin: { id: number; na
       client ? cardLink(client.name) : "rates/card",
     ).catch(() => {});
   }
-  return { rejected: waiting.length };
+  return { rejected: count };
 }
 
 export interface LiveChange {

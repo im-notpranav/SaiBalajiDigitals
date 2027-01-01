@@ -1,7 +1,7 @@
 import { ClientName } from "@/components/common/ClientName";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Loader2, Lock, Minus, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Copy, Loader2, Lock, Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -58,6 +58,7 @@ import {
 } from "@/api/payments";
 import { formatJobDates } from "@/api/allocation";
 import { useAuth } from "@/lib/auth-store";
+import { mobileDigits, mobileProblem, spacedMobile } from "@/lib/upi";
 import { QrPickButton, QrPicture, qrWhen, useFileSrc, useSaveQr } from "./PayQr";
 
 /** Shared pieces of the payment-request pages: status badge, request form, new-request dialog. */
@@ -94,19 +95,9 @@ export function PaymentStatusBadge({
   );
 }
 
-/** The same check as the API (normaliseUpi in utils/validators.ts). */
-const UPI_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 const NONE = "__none__";
 const SELF = "__self__";
 const OTHER = "__other__";
-
-/** "+91 98765 43210", "098765-43210" → "9876543210". */
-const mobileDigits = (raw: string) =>
-  raw.replace(/[\s()-]/g, "").replace(/^(\+91|91|0)(?=\d{10}$)/, "");
-
-/** What is wrong with this mobile number, or null when it is fine. */
-const mobileProblem = (raw: string): string | null =>
-  UPI_MOBILE_PATTERN.test(mobileDigits(raw)) ? null : "Enter the 10-digit mobile number linked to UPI, e.g. 98765 43210.";
 
 /** "98765 43210", "UPI QR", or the "name@bank" of an older request. */
 export const payeeText = (p: { upi_method: UpiMethod; upi_id: string | null }) =>
@@ -114,9 +105,30 @@ export const payeeText = (p: { upi_method: UpiMethod; upi_id: string | null }) =
     ? "UPI QR"
     : !p.upi_id
       ? "Number not given yet"
-      : p.upi_method === "MOBILE" && p.upi_id.length === 10
-        ? `${p.upi_id.slice(0, 5)} ${p.upi_id.slice(5)}`
+      : p.upi_method === "MOBILE"
+        ? spacedMobile(p.upi_id)
         : p.upi_id;
+
+/** Orange: the request goes back to be corrected, or something on it waits. */
+export const SEND_BACK = "border-orange-500/60 text-orange-700 hover:bg-orange-500/10 dark:text-orange-400";
+
+/** Copies a number beside it, e.g. "UPI mobile number". */
+export function CopyButton({ value, what }: { value: string; what: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${what}`}
+      title={`Copy ${what}`}
+      className="rounded p-1 text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => {
+        void navigator.clipboard?.writeText(value);
+        toast.success(`${what} copied`);
+      }}
+    >
+      <Copy className="h-4 w-4" aria-hidden />
+    </button>
+  );
+}
 
 export const UPI_METHOD_LABELS: Record<UpiMethod, string> = {
   UPI_ID: "UPI ID",
@@ -203,7 +215,7 @@ export function readDraft(d: RequestDraft, qr: QrChoice | undefined, numberOptio
     return { error: "Use at most 2 decimals in the amount." };
   const payTo = readPayTo(d, qr, numberOptional);
   if ("error" in payTo) return payTo;
-  if (d.category === "OTHER" && d.purpose.trim().length < 3) return { error: "Enter the remarks for Others." };
+  if (d.category === "OTHER" && d.purpose.trim().length < 3) return { error: "Say what it is for." };
   return {
     input: {
       amount,
@@ -222,15 +234,36 @@ export const qrOfDraft = async (d: RequestDraft, qr: QrChoice | undefined) =>
 const QUICK_AMOUNTS = [1000, 2000, 3000, 5000];
 const AMOUNT_STEP = 100;
 
+/** One line of a form: its name on the left and the box on the right, one under the other on a phone. */
+function FormRow({ label, htmlFor, optional, children }: { label: string; htmlFor?: string; optional?: boolean; children: ReactNode }) {
+  return (
+    <div className="grid gap-1.5 sm:grid-cols-[8.5rem_minmax(0,1fr)] sm:gap-3">
+      <Label htmlFor={htmlFor} className="sm:pt-2.5">
+        {label}
+        {optional && <span className="font-normal text-muted-foreground"> (Optional)</span>}
+      </Label>
+      <div className="grid min-w-0 content-start gap-1.5">{children}</div>
+    </div>
+  );
+}
+
 /** A UPI-linked mobile number. */
-export function MobileField({ value, onChange, optional }: { value: string; onChange: (v: string) => void; optional?: boolean }) {
+export function MobileField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="grid content-start gap-1.5">
+      <Label htmlFor="pr-upi">Phone Pay Number</Label>
+      <MobileInput value={value} onChange={onChange} />
+    </div>
+  );
+}
+
+function MobileInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [touched, setTouched] = useState(false);
   const problem = touched && value.trim() ? mobileProblem(value) : null;
   return (
     <div className="grid content-start gap-1.5">
-      <Label htmlFor="pr-upi">UPI Mobile Number{optional && <span className="font-normal text-muted-foreground"> (Optional)</span>}</Label>
       <div className="flex items-center gap-2">
-        <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">+91</span>
+        <span className="shrink-0 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-sm text-muted-foreground">+91</span>
         <Input
           id="pr-upi"
           type="tel"
@@ -250,13 +283,13 @@ export function MobileField({ value, onChange, optional }: { value: string; onCh
 }
 
 /** A mobile number or a QR, with a switch between the two when there can be a QR. */
-function PayToField({ draft, onChange, optional, qr }: { draft: RequestDraft; onChange: (patch: Partial<RequestDraft>) => void; optional?: boolean; qr?: QrChoice }) {
+function PayToField({ draft, onChange, qr }: { draft: RequestDraft; onChange: (patch: Partial<RequestDraft>) => void; qr?: QrChoice }) {
   const byQr = !!qr && draft.upi_method === "QR";
   return (
-    <div className="grid content-start gap-1.5">
-      {byQr ? <QrField qr={qr} file={draft.qr_file} onFile={(qr_file) => onChange({ qr_file })} /> : <MobileField value={draft.upi_mobile} onChange={(upi_mobile) => onChange({ upi_mobile })} optional={optional} />}
+    <div className="grid content-start gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+      {byQr ? <QrField qr={qr} file={draft.qr_file} onFile={(qr_file) => onChange({ qr_file })} /> : <MobileInput value={draft.upi_mobile} onChange={(upi_mobile) => onChange({ upi_mobile })} />}
       {qr && (
-        <div role="radiogroup" aria-label="Pay on" className="grid grid-cols-2 gap-1.5">
+        <div role="radiogroup" aria-label="Pay on" className="grid grid-cols-2 content-start gap-1.5">
           {(["MOBILE", "QR"] as const).map((m) => (
             <button
               key={m}
@@ -265,11 +298,11 @@ function PayToField({ draft, onChange, optional, qr }: { draft: RequestDraft; on
               aria-checked={draft.upi_method === m}
               onClick={() => onChange({ upi_method: m })}
               className={cn(
-                "min-h-8 rounded-lg border px-2 text-xs font-medium transition-colors",
+                "min-h-9 rounded-lg border px-3 text-xs font-medium transition-colors",
                 draft.upi_method === m ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted/60",
               )}
             >
-              {m === "QR" ? "QR" : "Mobile Number"}
+              {m === "QR" ? "QR" : "Mobile"}
             </button>
           ))}
         </div>
@@ -285,29 +318,26 @@ function QrField({ qr, file, onFile }: { qr: QrChoice; file: File | null; onFile
   const src = picked ?? (shown ? fileUrl(shown.url) : null);
   const canPick = qr.kind === "photo" || !!qr.own;
   return (
-    <div className="grid gap-1.5">
-      <Label>UPI QR</Label>
-      <div className="flex items-center gap-3">
-        {src && <QrPicture src={src} name={qr.name} className="h-20 w-20" />}
-        <div className="grid min-w-0 gap-1.5">
-          {!picked && shown && <p className="text-xs text-muted-foreground">{qrWhen(shown)}</p>}
-          {!src && (
-            <p className="text-xs text-orange-600 dark:text-orange-400" role="status">
-              {canPick ? "Add a clear photo or screenshot of the QR." : `${qr.name} has no QR saved yet. They or the Admin can add it.`}
-            </p>
-          )}
-          {canPick && (
-            <div>
-              <QrPickButton label={src ? "Update QR" : "Add QR"} primary={!src} busy={save.isPending} onPick={(f) => (qr.kind === "photo" ? onFile(f) : save.mutate(f))} />
-            </div>
-          )}
-        </div>
+    <div className="flex items-center gap-3">
+      {src && <QrPicture src={src} name={qr.name} className="h-20 w-20" />}
+      <div className="grid min-w-0 gap-1.5">
+        {!picked && shown && <p className="text-xs text-muted-foreground">{qrWhen(shown)}</p>}
+        {!src && (
+          <p className="text-xs text-orange-600 dark:text-orange-400" role="status">
+            {canPick ? "Add a clear photo or screenshot of the QR." : `${qr.name} has no QR saved yet. They or the Admin can add it.`}
+          </p>
+        )}
+        {canPick && (
+          <div>
+            <QrPickButton label={src ? "Update QR" : "Add QR"} primary={!src} busy={save.isPending} onPick={(f) => (qr.kind === "photo" ? onFile(f) : save.mutate(f))} />
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-/** Amount, where to pay, what it is for, notes: used to raise and to correct a request. */
+/** What it is for, the amount, where to pay and remarks, in the order the request shows them (owner, 2027-01-01). */
 export function RequestFields({
   draft,
   onChange,
@@ -327,62 +357,10 @@ export function RequestFields({
     set({ amount: next ? String(next) : "" });
   };
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="grid content-start gap-1.5">
-        <Label htmlFor="pr-amount">Amount Requested (₹)</Label>
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="shrink-0"
-            aria-label={`Take ${AMOUNT_STEP} off`}
-            disabled={amount <= 0}
-            onClick={() => step(-AMOUNT_STEP)}
-          >
-            <Minus className="h-4 w-4" />
-          </Button>
-          <Input
-            id="pr-amount"
-            inputMode="decimal"
-            className="text-center font-semibold tabular-nums"
-            value={draft.amount}
-            onChange={(e) => set({ amount: e.target.value.replace(/[^\d.]/g, "") })}
-            placeholder="0"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="shrink-0"
-            aria-label={`Add ${AMOUNT_STEP}`}
-            onClick={() => step(AMOUNT_STEP)}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-        </div>
-        <div className="grid grid-cols-4 gap-1.5">
-          {QUICK_AMOUNTS.map((a) => (
-            <button
-              key={a}
-              type="button"
-              aria-pressed={amount === a}
-              onClick={() => set({ amount: String(a) })}
-              className={cn(
-                "min-h-8 rounded-lg border text-xs font-medium tabular-nums transition-colors",
-                amount === a ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted/60",
-              )}
-            >
-              {a.toLocaleString("en-IN")}
-            </button>
-          ))}
-        </div>
-      </div>
-      <PayToField draft={draft} onChange={set} optional={numberOptional} qr={qr} />
-      <div className="grid content-start gap-1.5">
-        <Label>Details for Expenses</Label>
+    <div className="grid gap-3">
+      <FormRow label="Purpose">
         <Select value={draft.category} onValueChange={(v) => set({ category: v as PaymentCategory })}>
-          <SelectTrigger aria-label="Details for Expenses">
+          <SelectTrigger aria-label="Purpose">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -396,16 +374,69 @@ export function RequestFields({
         {draft.category === "OTHER" && (
           <Input
             id="pr-purpose"
-            aria-label="Remarks"
+            aria-label="What it is for"
             value={draft.purpose}
             maxLength={300}
             onChange={(e) => set({ purpose: e.target.value })}
-            placeholder="Remarks *"
+            placeholder="What is it for?"
           />
         )}
-      </div>
-      <div className="grid content-start gap-1.5">
-        <Label htmlFor="pr-remarks">Notes (Optional)</Label>
+      </FormRow>
+      <FormRow label="Amount (₹)" htmlFor="pr-amount">
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              aria-label={`Take ${AMOUNT_STEP} off`}
+              disabled={amount <= 0}
+              onClick={() => step(-AMOUNT_STEP)}
+            >
+              <Minus className="h-4 w-4" />
+            </Button>
+            <Input
+              id="pr-amount"
+              inputMode="decimal"
+              className="text-center font-semibold tabular-nums"
+              value={draft.amount}
+              onChange={(e) => set({ amount: e.target.value.replace(/[^\d.]/g, "") })}
+              placeholder="0"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              aria-label={`Add ${AMOUNT_STEP}`}
+              onClick={() => step(AMOUNT_STEP)}
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {QUICK_AMOUNTS.map((a) => (
+              <button
+                key={a}
+                type="button"
+                aria-pressed={amount === a}
+                onClick={() => set({ amount: String(a) })}
+                className={cn(
+                  "min-h-9 rounded-lg border text-xs font-medium tabular-nums transition-colors",
+                  amount === a ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted/60",
+                )}
+              >
+                {a.toLocaleString("en-IN")}
+              </button>
+            ))}
+          </div>
+        </div>
+      </FormRow>
+      <FormRow label="Phone Pay" htmlFor={draft.upi_method === "QR" && qr ? undefined : "pr-upi"} optional={numberOptional}>
+        <PayToField draft={draft} onChange={set} qr={qr} />
+      </FormRow>
+      <FormRow label="Remarks" htmlFor="pr-remarks" optional>
         <Textarea
           id="pr-remarks"
           rows={1}
@@ -414,7 +445,7 @@ export function RequestFields({
           value={draft.remarks}
           onChange={(e) => set({ remarks: e.target.value })}
         />
-      </div>
+      </FormRow>
     </div>
   );
 }
@@ -431,7 +462,7 @@ export function NewPaymentRequestDialog({
   const me = useAuth().user;
   const isCsm = me?.role === "CSM";
   /** Who is paid: someone on the order's team, the one asking, or a name typed in. Empty until picked. */
-  const [person, setPerson] = useState(SELF);
+  const [person, setPerson] = useState(isCsm ? "" : SELF);
   const [otherName, setOtherName] = useState("");
   // The form's first order list also says what number this person is paid on.
   const { data: options } = useQuery({
@@ -460,9 +491,10 @@ export function NewPaymentRequestDialog({
     setUploading(null);
     setOrder(null);
     setJobId(NONE);
-    setPerson(SELF);
+    // A CSM says who the money is for, so it is never sent to them by default (owner, 2026-12-24).
+    setPerson(isCsm ? "" : SELF);
     setOtherName("");
-    setDraft({ ...draftFrom(null), ...payToDraft(myPayTo, myQr) });
+    setDraft({ ...draftFrom(null), ...(isCsm ? {} : payToDraft(myPayTo, myQr)) });
     setBill(true);
     setError(null);
     // One key per form: a double click or a retry after a timeout cannot create two.
@@ -478,11 +510,23 @@ export function NewPaymentRequestDialog({
   /** The order's team first, then everyone else in the field (owner, 2026-12-24). */
   const othersFor = (o: PaymentOrderOption | null) => (options?.field_people ?? []).filter((p) => !o?.people.some((x) => x.id === p.id));
   const peopleFor = (o: PaymentOrderOption | null) => [...(o?.people ?? []), ...othersFor(o)];
-  const pickPerson = (value: string, from = order) => {
+  const jobOf = (value: string, from: PaymentOrderOption | null) => {
+    const p = from?.people.find((x) => String(x.id) === value);
+    return p && from?.jobs.some((j) => j.id === p.work_job_id) ? String(p.work_job_id) : null;
+  };
+  const pickPerson = (value: string) => {
     setPerson(value);
-    const p = peopleFor(from).find((x) => String(x.id) === value);
+    const p = peopleFor(order).find((x) => String(x.id) === value);
     setDraft((d) => ({ ...d, ...(value === SELF ? payToDraft(myPayTo, myQr) : payToDraft(p?.pay_to, p?.qr)) }));
-    if (p && from?.jobs.some((j) => j.id === p.work_job_id)) setJobId(String(p.work_job_id));
+    const job = jobOf(value, order);
+    if (job) setJobId(job);
+  };
+  const pickOrder = (o: PaymentOrderOption) => {
+    const changed = !!order && order.id !== o.id;
+    setOrder(o);
+    setJobId((!changed && jobOf(person, o)) || (o.jobs.length === 1 ? String(o.jobs[0].id) : NONE));
+    // Someone picked for another order does not carry over to this one.
+    if (isCsm && changed && person !== OTHER) pickPerson("");
   };
 
   const picked = peopleFor(order).find((p) => String(p.id) === person);
@@ -555,64 +599,24 @@ export function NewPaymentRequestDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[96dvh] gap-3 overflow-y-auto p-4 sm:max-w-2xl sm:p-6">
+      <DialogContent className="max-h-[96dvh] gap-3 overflow-y-auto p-4 sm:max-w-xl sm:p-5">
         <DialogHeader>
           <DialogTitle>New Payment Request</DialogTitle>
           <DialogDescription className="sr-only">Ask for money spent on one of your orders.</DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-3">
-          <div className="grid gap-1.5">
-            <Label>Order</Label>
-            <PaymentOrderPicker
-              value={order}
-              onChange={(o) => {
-                setOrder(o);
-                setJobId(o.jobs.length === 1 ? String(o.jobs[0].id) : NONE);
-                // A CSM says who the money is for, so it is never sent to them by
-                // default (owner, 2026-12-24). Someone from another order's team does not carry over.
-                if (person !== OTHER) pickPerson(isCsm ? "" : SELF, o);
-              }}
-            />
-            {order && !order.eligibility.eligible && (
-              <p className="flex items-start gap-1.5 text-xs text-destructive">
-                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {order.eligibility.reason}
-              </p>
-            )}
-          </div>
-
-          {order && order.jobs.length > 1 && (
-            <div className="grid gap-1.5">
-              <Label>Field Job (Optional)</Label>
-              <Select value={jobId} onValueChange={setJobId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Not for a particular job</SelectItem>
-                  {order.jobs.map((j) => (
-                    <SelectItem key={j.id} value={String(j.id)}>
-                      {formatJobDates(j.start_date, j.start_date)}
-                      {j.work_details ? ` · ${j.work_details.slice(0, 40)}` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {isCsm && order && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid content-start gap-1.5">
-                <Label>Pay To</Label>
-                <Select value={person} onValueChange={(v) => pickPerson(v)}>
-                  <SelectTrigger aria-label="Pay to">
+          <FormRow label="Person">
+            {isCsm ? (
+              <>
+                <Select value={person} onValueChange={pickPerson}>
+                  <SelectTrigger aria-label="Person to pay">
                     <SelectValue placeholder="Choose the person to pay" />
                   </SelectTrigger>
                   <SelectContent>
                     {[
-                      { label: "Assigned to this order", list: order.people },
-                      { label: "Other field staff", list: othersFor(order) },
+                      { label: "Assigned to this order", list: order?.people ?? [] },
+                      { label: order ? "Other field staff" : "Field staff", list: othersFor(order) },
                     ].map((g) => g.list.length > 0 && (
                       <SelectGroup key={g.label}>
                         <SelectLabel>{g.label}</SelectLabel>
@@ -630,21 +634,50 @@ export function NewPaymentRequestDialog({
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                {order.people.length === 0 && !general && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
+                {order?.people.length === 0 && !general && !person && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
                 {picked && (
                   <p className={cn("text-xs", picked.pay_to || picked.qr ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
                     {picked.pay_to ? `${picked.name}'s number is filled in below.` : picked.qr ? `${picked.name}'s saved QR is used below.` : `No number or QR is saved for ${picked.name}. Enter the number below.`}
                   </p>
                 )}
-              </div>
-              {person === OTHER && (
-                <div className="grid content-start gap-1.5">
-                  <Label htmlFor="pr-other">Person's Name</Label>
-                  <Input id="pr-other" value={otherName} maxLength={100} onChange={(e) => setOtherName(e.target.value)} />
-                  <p className="text-xs text-muted-foreground">Add their QR, or leave the number blank for Cost Control to enter when paying.</p>
-                </div>
-              )}
-            </div>
+                {person === OTHER && (
+                  <>
+                    <Input aria-label="Person's name" placeholder="Person's name" value={otherName} maxLength={100} onChange={(e) => setOtherName(e.target.value)} />
+                    <p className="text-xs text-muted-foreground">Add their QR, or leave the number blank for Cost Control to enter when paying.</p>
+                  </>
+                )}
+              </>
+            ) : (
+              <p className="text-sm font-medium sm:pt-2">{me?.name}</p>
+            )}
+          </FormRow>
+
+          <FormRow label="Order No">
+            <PaymentOrderPicker value={order} onChange={pickOrder} />
+            {order && !order.eligibility.eligible && (
+              <p className="flex items-start gap-1.5 text-xs text-destructive">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {order.eligibility.reason}
+              </p>
+            )}
+          </FormRow>
+
+          {order && order.jobs.length > 1 && (
+            <FormRow label="Work" optional>
+              <Select value={jobId} onValueChange={setJobId}>
+                <SelectTrigger aria-label="Field job">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Not for a particular job</SelectItem>
+                  {order.jobs.map((j) => (
+                    <SelectItem key={j.id} value={String(j.id)}>
+                      {formatJobDates(j.start_date, j.start_date)}
+                      {j.work_details ? ` · ${j.work_details.slice(0, 40)}` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormRow>
           )}
 
           <RequestFields draft={draft} onChange={setDraft} numberOptional={person === OTHER} qr={qr} />
@@ -654,55 +687,48 @@ export function NewPaymentRequestDialog({
               General expense: no bill needed. The Admin or the Production Manager approves it, then Cost Control pays.
             </p>
           ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid content-start gap-1.5">
-              <Label>Bill Details</Label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  { v: true, label: "Need to submit details" },
-                  { v: false, label: "No need to submit details" },
-                ].map((o) => (
-                  <button
-                    key={String(o.v)}
-                    type="button"
-                    onClick={() => setBill(o.v)}
-                    className={cn(
-                      "min-h-11 rounded-lg border px-2 py-1 text-sm font-medium leading-tight transition-colors",
-                      bill === o.v ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted/60",
-                    )}
-                    aria-pressed={bill === o.v}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {bill ? "Give the bill and what was spent after it is paid." : "Add the bill photo now. It goes to the Admin, then Cost Control."}
-              </p>
-            </div>
-            <div
-              className={cn(
-                "grid content-start gap-1.5",
-                !bill && !billFile && "rounded-xl border border-orange-400/60 bg-orange-500/10 p-2",
-              )}
-            >
-              <Label>{bill ? "Attach (Optional)" : "Bill Photo (Required)"}</Label>
-              <div className="flex flex-wrap gap-1.5">
-                <FilePickButton
-                  label="Add Bill"
-                  kind="BILL"
-                  primary={!bill && !billFile}
-                  onPick={(f) => setFiles((x) => [...x, ...f])}
-                />
-                <FilePickButton
-                  label="Add Photos"
-                  kind="PHOTO"
-                  multiple
-                  onPick={(f) => setFiles((x) => [...x, ...f])}
-                />
-              </div>
-            </div>
-          </div>
+            <>
+              <FormRow label="Bill Details">
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Bill details">
+                  {[
+                    { v: true, label: "Need to submit details" },
+                    { v: false, label: "No need to submit details" },
+                  ].map((o) => (
+                    <button
+                      key={String(o.v)}
+                      type="button"
+                      onClick={() => setBill(o.v)}
+                      className={cn(
+                        "min-h-9 rounded-lg border px-2 py-1 text-sm font-medium leading-tight transition-colors",
+                        bill === o.v ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted/60",
+                      )}
+                      aria-pressed={bill === o.v}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {bill ? "Give the bill and what was spent after it is paid." : "Add the bill photo now. It goes to the Admin, then Cost Control."}
+                </p>
+              </FormRow>
+              <FormRow label={bill ? "Files" : "Bill Photo"} optional={bill}>
+                <div className={cn("flex flex-wrap gap-1.5", !bill && !billFile && "rounded-xl border border-orange-400/60 bg-orange-500/10 p-2")}>
+                  <FilePickButton
+                    label="Add Bill"
+                    kind="BILL"
+                    primary={!bill && !billFile}
+                    onPick={(f) => setFiles((x) => [...x, ...f])}
+                  />
+                  <FilePickButton
+                    label="Add Photos"
+                    kind="PHOTO"
+                    multiple
+                    onPick={(f) => setFiles((x) => [...x, ...f])}
+                  />
+                </div>
+              </FormRow>
+            </>
           )}
             {!general && files.length > 0 && (
               <ul className="grid gap-1 text-xs">
