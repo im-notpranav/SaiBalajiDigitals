@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Lock, type LucideIcon } from "lucide-react";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 
 export interface IndexItem<K extends string> {
   key: K;
@@ -9,7 +10,7 @@ export interface IndexItem<K extends string> {
   /** One line that says what is inside, in plain words. */
   about: string;
   icon: LucideIcon;
-  /** How many wait there. Nothing is shown for none. */
+  /** How many wait there. Nothing is shown for none, unless the page asks for it (showZero). */
   count?: number;
   /** Only the super admin sees it. */
   onlyYou?: boolean;
@@ -28,18 +29,24 @@ export function PageIndex<K extends string>({
   groups,
   searchOf,
   idOf,
+  showZero,
+  packed,
 }: {
   groups: IndexGroup<K>[];
   searchOf: (key: K) => object;
   /** An id for each part's box, for a page that puts the focus back on the one that was open. */
   idOf?: (key: K) => string;
+  /** Says 0 where nothing waits, in grey. */
+  showZero?: boolean;
+  /** Groups fill one column, then the next, so a short one leaves no gap beside a long one. */
+  packed?: boolean;
 }) {
   return (
-    <div className="grid items-start gap-x-6 gap-y-5 lg:grid-cols-2">
+    <div className={packed ? "-mb-5 gap-x-6 lg:columns-2" : "grid items-start gap-x-6 gap-y-5 lg:grid-cols-2"}>
       {groups
         .filter((g) => g.items.length > 0)
         .map((g) => (
-          <section key={g.label} aria-label={g.label}>
+          <section key={g.label} aria-label={g.label} className={cn(packed && "break-inside-avoid pb-5")}>
             <h2 className="mb-2 text-sm font-semibold">{g.label}</h2>
             <ul className="divide-y overflow-hidden rounded-xl border bg-card">
               {g.items.map(({ key, label, about, icon: Icon, count, onlyYou }) => (
@@ -58,8 +65,13 @@ export function PageIndex<K extends string>({
                       </span>
                       <span className="block text-pretty text-xs text-muted-foreground">{about}</span>
                     </span>
-                    {!!count && (
-                      <span className="rounded-full bg-[#ff7a00] px-2 text-xs font-semibold leading-5 tabular-nums text-white">
+                    {(!!count || (showZero && count === 0)) && (
+                      <span
+                        className={cn(
+                          "rounded-full px-2 text-xs font-semibold leading-5 tabular-nums",
+                          count ? "bg-[#ff7a00] text-white" : "bg-muted text-muted-foreground",
+                        )}
+                      >
                         {count}
                         <span className="sr-only"> waiting</span>
                       </span>

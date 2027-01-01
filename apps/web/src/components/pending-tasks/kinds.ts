@@ -117,9 +117,9 @@ function placeOf(g: PendingGroup): [Heading, LucideIcon] {
   );
 }
 
-/** The kinds under their headings, for the first screen and for the dropdown. Those with no tasks are left out. */
+/** The kinds under their headings, for the first screen and for the dropdown. Those with no tasks are there too (owner, 2027-01-01). */
 export function taskIndex(groups: PendingGroup[]): IndexGroup<string>[] {
-  const placed = groups.filter((g) => g.count > 0).map((g) => ({ g, place: placeOf(g) }));
+  const placed = groups.map((g) => ({ g, place: placeOf(g) }));
   return HEADINGS.map((label) => ({
     label,
     items: placed

@@ -46,8 +46,8 @@ const Count = ({ n }: { n: number }) => (
 
 /**
  * What this person has to do (owner, 2026-12-29 and 2026-12-30): every kind of work in a box under
- * its heading, as the parts of Master Library are (owner, 2027-01-01). A click opens its tasks. It
- * never alerts anyone, and it empties as the work is done.
+ * its heading, as the parts of Master Library are, also those where nothing waits (owner, 2027-01-01).
+ * A click opens its tasks. It never alerts anyone, and it empties as the work is done.
  */
 function PendingTasksPage() {
   const role = useAuth().user?.role;
@@ -68,7 +68,6 @@ function PendingTasksPage() {
   }, [kind]);
   if (!role) return null;
 
-  // A kind whose last task is done is no longer there, so the page goes back to all of them.
   const groups = taskIndex(data?.groups ?? []);
   const open = kind ? data?.groups.find((g) => g.key === kind) : undefined;
   if (open) {
@@ -78,7 +77,7 @@ function PendingTasksPage() {
           title={open.label}
           description={open.todo}
           crumbs={[{ label: "Pending Tasks", to: "/pending-tasks" }, { label: open.label }]}
-          help={<Count n={open.count} />}
+          help={open.count ? <Count n={open.count} /> : undefined}
           actions={
             data!.groups.length > 1 && (
               <PageSwitch
@@ -90,18 +89,24 @@ function PendingTasksPage() {
             )
           }
         />
-        <TaskList group={open} role={role} />
+        {open.count ? (
+          <TaskList group={open} role={role} />
+        ) : (
+          <NothingWaits group={open} />
+        )}
       </>
     );
   }
 
-  const only = data?.groups.length === 1 ? data.groups[0] : undefined;
   return (
     <>
       <PageHeader
         title="Pending Tasks"
         description={
-          data?.total ? "Everything that waits for you. Open one to see its tasks." : undefined
+          data &&
+          (data.total
+            ? "Everything that waits for you. Open one to see its tasks."
+            : "All done. Nothing waits for you now.")
         }
         crumbs={[{ label: "Pending Tasks" }]}
         help={data?.total ? <Count n={data.total} /> : undefined}
@@ -110,24 +115,33 @@ function PendingTasksPage() {
         <LoadingState />
       ) : error && !data ? (
         <ErrorState error={error} onRetry={() => refetch()} />
-      ) : !data.groups.length ? (
-        <EmptyState icon={CheckCircle2} title="All done" description="You have no pending tasks." />
-      ) : only ? (
-        // With one kind only there is nothing to choose, so its tasks show at once.
-        <section aria-labelledby="only-kind">
-          <h2 id="only-kind" className="mb-2 text-sm font-semibold">
-            {only.label}
-          </h2>
-          <TaskList group={only} role={role} />
-        </section>
       ) : (
         <PageIndex
           groups={groups}
           searchOf={(key) => ({ kind: key })}
           idOf={(key) => `kind-${key}`}
+          showZero
+          packed
         />
       )}
     </>
+  );
+}
+
+/** A kind with no tasks: it stays open, and its own page is one click away. */
+function NothingWaits({ group: g }: { group: PendingGroup }) {
+  const linkTo = useLinkTo();
+  return (
+    <EmptyState
+      icon={CheckCircle2}
+      title="Nothing waits here"
+      description="New ones show here by themselves."
+      action={
+        <Button asChild variant="outline" size="sm">
+          <Link {...linkTo(g.to)}>Open the page</Link>
+        </Button>
+      }
+    />
   );
 }
 
