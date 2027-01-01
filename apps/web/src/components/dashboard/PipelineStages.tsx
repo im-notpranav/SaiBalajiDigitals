@@ -87,18 +87,22 @@ export function PipelineStages({
   routes,
   expanded,
   onExpand,
+  description,
 }: {
   data: CsmDashboardData;
   viewMode: ViewMode;
   routes: OrderRoutes;
   expanded: StageKey | null;
   onExpand: (key: StageKey | null) => void;
+  /** Which orders these are, where the dates are not right above. */
+  description?: string;
 }) {
   return (
     <section aria-labelledby="pipeline-heading" id="pipeline" className="scroll-mt-20">
       <SectionHeading
         id="pipeline-heading"
         title="Where orders are"
+        description={description}
       />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {STAGES.map((stage) => {

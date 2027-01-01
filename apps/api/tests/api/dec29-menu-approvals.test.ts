@@ -36,6 +36,8 @@ const tasks = async (u: U): Promise<Group[]> => {
   return body.groups;
 };
 const group = async (u: U, key: string) => (await tasks(u)).find((g) => g.key === key);
+/** Every kind is listed, also those with nothing in them; these are the ones with tasks. */
+const withTasks = async (u: U) => (await tasks(u)).filter((g) => g.count > 0);
 
 describe("each person's menu", () => {
   it("keeps favourites and order, and puts them back on Reset", async () => {
@@ -270,25 +272,25 @@ describe("pending tasks", () => {
     const inv = await makeOrder(u);
     await prisma.invoice.create({ data: { order_id: inv.order.id, invoice_no: uniq("INV"), bill_amount: 100, billing_date: new Date(Date.now() - 200 * 86_400_000) } });
     await prisma.lead.create({ data: { lead_no: uniq("L"), company_name: "New Co", contact_name: "A", mobile: "9000000000", area_name: "X", source: "Call", requirements: "Boards", created_by: telecaller.id, csm_user_id: u.id, status: "ASSIGNED", assigned_at: new Date() } });
-    const keys = Object.fromEntries((await tasks(u)).map((g) => [g.key, g.count]));
+    const keys = Object.fromEntries((await withTasks(u)).map((g) => [g.key, g.count]));
     expect(keys).toEqual({ payments_back: 1, bill_to_ask: 1, bills_overdue: 1, leads: 1 });
     // A refusal is an answer: it stays under My Requests.
     expect((await mine(u, "?status=REJECTED")).map((r) => r.kind).sort()).toEqual(["ORDER_CHANGE", "PAYMENT_CLAIM"]);
     // Each kind says what to do.
     expect((await tasks(u)).every((g) => g.todo.length > 10)).toBe(true);
-    expect(await tasks(await makeUser("CSM"))).toEqual([]);
+    expect(await withTasks(await makeUser("CSM"))).toEqual([]);
   });
 
   it("Operator and Production Executive: a line goes from one to the other when given a machine", async () => {
     const { order } = await makeOrder(csm);
     const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
     const before = (await group(executive, "to_assign"))!.count;
-    expect(await tasks(operator)).toEqual([]);
+    expect(await withTasks(operator)).toEqual([]);
     const machine = await prisma.machine.create({ data: { name: uniq("M ") } });
     await prisma.operatorMachine.create({ data: { user_id: operator.id, machine_id: machine.id } });
     await prisma.orderItem.update({ where: { id: item.id }, data: { machine_id: machine.id, machine_assigned_at: new Date() } });
     expect((await group(executive, "to_assign"))?.count ?? 0).toBe(before - 1);
-    expect(await tasks(operator)).toMatchObject([{ key: "my_lines", count: 1, tasks: [{ title: order.order_no }] }]);
+    expect(await withTasks(operator)).toMatchObject([{ key: "my_lines", count: 1, tasks: [{ title: order.order_no }] }]);
   });
 
   it("Production Manager: a store ready with no team, until one is booked", async () => {
@@ -308,7 +310,7 @@ describe("pending tasks", () => {
     await prisma.billRequest.create({ data: { order_id: order.id, asked_by: csm.id } });
     await prisma.clientPaymentClaim.create({ data: { order_id: order.id, kind: "ADVANCE", amount: 500, paid_on: new Date(), remarks: "Paid", photo_name: "p.jpg", photo_mime: "image/jpeg", photo_size: 1, submitted_by: csm.id } });
     await prisma.lead.create({ data: { lead_no: uniq("L"), company_name: "Co", contact_name: "A", mobile: "9000000000", area_name: "X", source: "Call", requirements: "Boards", created_by: telecaller.id } });
-    const keys = async (u: U) => (await tasks(u)).map((g) => g.key);
+    const keys = async (u: U) => (await withTasks(u)).map((g) => g.key);
     expect(await keys(accounts)).toEqual(expect.arrayContaining(["bill_requests", "payment_claims", "to_collect"]));
     expect((await group(accounts, "payment_claims"))!.to).toBe("/accountant/payments?view=claims");
     // Days to put right and advances to pay come from what other tests leave behind.
@@ -318,6 +320,21 @@ describe("pending tasks", () => {
     expect(await keys(designer)).toEqual(["designs"]);
     expect(await group(telecaller, "leads")).toMatchObject({ count: 1 });
     expect(await tasks(admin)).not.toEqual([]);
+  });
+
+  it("shows every kind of the role, also with no tasks (owner, 2027-01-01)", async () => {
+    const fresh = async (role: Parameters<typeof makeUser>[0]) => tasks(await makeUser(role));
+    const csmKinds = await fresh("CSM");
+    expect(csmKinds.map((g) => g.key)).toEqual([
+      "sent_back", "payments_back", "photos", "bill_to_ask", "bills_overdue", "recces", "leave_cover", "leave_refused", "leads", "client_requests", "client_access",
+    ]);
+    for (const g of csmKinds) expect(g, g.key).toMatchObject({ count: 0, tasks: [], label: expect.stringMatching(/./), todo: expect.stringMatching(/./), to: expect.stringMatching(/^\//) });
+    expect((await fresh("PRODUCTION")).map((g) => g.key)).toEqual(["sent_back", "my_lines"]);
+    expect((await fresh("DRIVER")).map((g) => g.key)).toEqual(["sent_back", "jobs", "bills", "payments_back"]);
+    // An approver sees each kind they may approve, whether or not one waits.
+    const allowed = (await ok(head, "/api/approvals/mine")).kinds.map((k: { key: string }) => `approve_${k.key}`);
+    expect(allowed.length).toBeGreaterThan(0);
+    expect((await tasks(head)).map((g) => g.key)).toEqual([...allowed, "sent_back"]);
   });
 
   it("lists the oldest first", async () => {
@@ -331,7 +348,7 @@ describe("pending tasks", () => {
     const { order } = await makeOrder(csm);
     await prisma.orderItem.updateMany({ where: { order_id: order.id }, data: { remarks: "Sample", remarks_set_by: csm.id, remarks_set_at: new Date() } });
     expect((await group(head, "approve_SAMPLE"))!.count).toBeGreaterThan(0);
-    expect((await tasks(head)).every((g) => g.key.startsWith("approve_"))).toBe(true);
+    expect((await withTasks(head)).every((g) => g.key.startsWith("approve_"))).toBe(true);
   });
 
   it("line items with no rate are the Super Admin's alone, one task each", async () => {

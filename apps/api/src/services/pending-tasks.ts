@@ -148,11 +148,10 @@ async function approvals(user: AuthUser): Promise<{ count: () => Promise<number>
       const r = await invokeHandler(approvalQueue, user, {});
       if (r.status !== 200) throw new Error("The approvals could not be read.");
       const open = (r.body.requests as ApprovalRow[]).filter((x) => !x.mine);
-      return (r.body.kinds as { key: string; label: string }[]).flatMap((k) => {
+      return (r.body.kinds as { key: string; label: string }[]).map((k) => {
         const rows = open.filter((x) => x.kind === k.key);
-        if (!rows.length) return [];
         const tasks = rows.map((x): Task => ({ id: `${x.source}${x.id}`, title: x.title, client: x.client === x.title ? null : x.client, detail: words(x.requester?.name, x.source === "payment" ? null : x.summary), since: x.created_at, link: `approvals/${x.source}/${x.id}` }));
-        return [{ key: `approve_${k.key}`, label: `To approve: ${k.label}`, todo: DECIDE, to: `/my-approvals?kind=${k.key}`, count: rows.length, tasks: oldestFirst(tasks).slice(0, take) }];
+        return { key: `approve_${k.key}`, label: `To approve: ${k.label}`, todo: DECIDE, to: `/my-approvals?kind=${k.key}`, count: rows.length, tasks: oldestFirst(tasks).slice(0, take) };
       });
     },
   };
@@ -585,7 +584,7 @@ export async function countTasks(user: AuthUser): Promise<number> {
   return counts.reduce((sum, n) => sum + n, 0);
 }
 
-/** The tasks by kind, each kind's oldest first, leaving out kinds with none. */
+/** The tasks by kind, each kind's oldest first. A kind with none is there too, so the page always shows all of them (owner, 2027-01-01). */
 export async function listTasks(user: AuthUser): Promise<TaskGroup[]> {
   const [toApprove, own] = await Promise.all([
     approverToo(user) ? approvals(user).then((a) => a.groups()) : [],
@@ -596,5 +595,5 @@ export async function listTasks(user: AuthUser): Promise<TaskGroup[]> {
       }),
     ),
   ]);
-  return [...toApprove, ...own].filter((g) => g.count > 0);
+  return [...toApprove, ...own];
 }

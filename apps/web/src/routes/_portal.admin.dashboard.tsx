@@ -201,14 +201,14 @@ function AdminDashboardBody() {
         help={
           <DashboardGuide>
             <p>
-              <strong>Orders, pending first:</strong> every open order, whatever its date. Simple is one line for each
-              CSM; click it to see the orders. Detailed lists every order, with search, filters and its next step.
-            </p>
-            <p>
               <strong>All orders:</strong> covers orders dated in the range you choose. Every order sits in one of six
               stages. “Not assigned” means nobody has been given any of its production work yet; Accounts can bill those
               straight away. Click a stage to see its orders, then click an order to open it. Amount / Quantity switches
               these figures between rupees and pieces. It changes no data.
+            </p>
+            <p>
+              <strong>Pending orders:</strong> every open order, whatever its date. Simple is one line for each
+              CSM; click it to see the orders. Detailed lists every order, with search, filters and its next step.
             </p>
             <p>
               <strong>Client payments pending:</strong> the clients who are late to pay, the oldest first, for orders in
@@ -245,92 +245,96 @@ function AdminDashboardBody() {
 
       {tab === "orders" && (
         <div className="grid gap-6">
-          <OmPendingBoard />
           {isLoading ? (
             <LoadingState label="Loading all orders…" />
           ) : !dash ? (
             <ErrorState title="Couldn't load all orders" error={error} onRetry={() => refetch()} />
           ) : (
-            <>
-              <section aria-labelledby="all-orders-heading">
-                <SectionHeading
-                  id="all-orders-heading"
-                  title="All orders"
-                  description={`Orders dated ${dates}.`}
-                  action={
-                    <div className="flex flex-wrap items-center gap-2">
-                      <FiguresSwitch value={viewMode} onChange={setViewMode} />
-                      <DateRangeControl range={range} onChange={setRange} />
-                    </div>
-                  }
-                />
-                <div className="grid gap-6">
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    <KpiCard
-                      label="Total Orders"
-                      value={dash.summary.total_orders}
-                      icon={Factory}
-                      accent="primary"
-                      hint={dash.summary.cancelled_orders ? `Dated in this range, ${dash.summary.cancelled_orders} cancelled` : "Dated in this range"}
-                      cta="Open the list"
-                      to="/admin/orders"
-                      search={{ section: "all", from, to }}
-                    />
-                    <KpiCard
-                      label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
-                      value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
-                      icon={viewMode === "amount" ? IndianRupee : Hash}
-                      accent="success"
-                      hint={viewMode === "amount" ? "Order value, without cancelled orders" : "Pieces, without cancelled orders"}
-                      cta="Open reports"
-                      to="/admin/reports"
-                    />
-                    <KpiCard
-                      label="Open Orders"
-                      value={dash.summary.total_orders - dash.summary.cancelled_orders - (dash.stages.completed?.count ?? 0)}
-                      icon={Clock}
-                      accent="warning"
-                      hint="Not yet paid or closed"
-                      cta="Open the list"
-                      to="/admin/orders"
-                      search={{ section: "active", from, to }}
-                    />
-                    <KpiCard
-                      label="Avg cycle time"
-                      value={
-                        adminDash?.avg_cycle_days == null
-                          ? "—"
-                          : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
-                      }
-                      icon={TrendingUp}
-                      accent="orange"
-                      hint="Working days to close"
-                      cta="See by stage"
-                      onClick={() => openStage("completed")}
-                    />
+            <section aria-labelledby="all-orders-heading">
+              <SectionHeading
+                id="all-orders-heading"
+                title="All orders"
+                description={`Orders dated ${dates}.`}
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FiguresSwitch value={viewMode} onChange={setViewMode} />
+                    <DateRangeControl range={range} onChange={setRange} />
                   </div>
-                  {dash.summary.total_orders === 0 ? (
-                    <EmptyState
-                      icon={CalendarIcon}
-                      title="No orders dated in this range"
-                      description={`Showing ${format(range.from, "dd MMM yyyy")} to ${format(range.to, "dd MMM yyyy")}. Counted by order date.`}
-                      action={
-                        <Button variant="outline" size="sm" onClick={widen}>
-                          Widen to the last 12 months
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <PipelineStages
-                      data={dash}
-                      viewMode={viewMode}
-                      routes={routes}
-                      expanded={expanded}
-                      onExpand={setExpanded}
-                    />
-                  )}
+                }
+              />
+              <div className="grid gap-6">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <KpiCard
+                    label="Total Orders"
+                    value={dash.summary.total_orders}
+                    icon={Factory}
+                    accent="primary"
+                    hint={dash.summary.cancelled_orders ? `Dated in this range, ${dash.summary.cancelled_orders} cancelled` : "Dated in this range"}
+                    cta="Open the list"
+                    to="/admin/orders"
+                    search={{ section: "all", from, to }}
+                  />
+                  <KpiCard
+                    label={viewMode === "amount" ? "Total Amount" : "Total Quantity"}
+                    value={viewMode === "amount" ? formatCurrency(dash.summary.total_amount) : dash.summary.total_qty}
+                    icon={viewMode === "amount" ? IndianRupee : Hash}
+                    accent="success"
+                    hint={viewMode === "amount" ? "Order value, without cancelled orders" : "Pieces, without cancelled orders"}
+                    cta="Open reports"
+                    to="/admin/reports"
+                  />
+                  <KpiCard
+                    label="Open Orders"
+                    value={dash.summary.total_orders - dash.summary.cancelled_orders - (dash.stages.completed?.count ?? 0)}
+                    icon={Clock}
+                    accent="warning"
+                    hint="Not yet paid or closed"
+                    cta="Open the list"
+                    to="/admin/orders"
+                    search={{ section: "active", from, to }}
+                  />
+                  <KpiCard
+                    label="Avg cycle time"
+                    value={
+                      adminDash?.avg_cycle_days == null
+                        ? "—"
+                        : `${adminDash.avg_cycle_days} ${adminDash.avg_cycle_days === 1 ? "day" : "days"}`
+                    }
+                    icon={TrendingUp}
+                    accent="orange"
+                    hint="Working days to close"
+                    cta="See by stage"
+                    onClick={() => openStage("completed")}
+                  />
                 </div>
-              </section>
+                {dash.summary.total_orders === 0 && (
+                  <EmptyState
+                    icon={CalendarIcon}
+                    title="No orders dated in this range"
+                    description={`Showing ${format(range.from, "dd MMM yyyy")} to ${format(range.to, "dd MMM yyyy")}. Counted by order date.`}
+                    action={
+                      <Button variant="outline" size="sm" onClick={widen}>
+                        Widen to the last 12 months
+                      </Button>
+                    }
+                  />
+                )}
+              </div>
+            </section>
+          )}
+          <OmPendingBoard />
+          {dash && (
+            <>
+              {dash.summary.total_orders > 0 && (
+                <PipelineStages
+                  data={dash}
+                  viewMode={viewMode}
+                  routes={routes}
+                  expanded={expanded}
+                  onExpand={setExpanded}
+                  description={`Orders dated ${dates}.`}
+                />
+              )}
               <section aria-labelledby="payments-pending-heading">
                 <SectionHeading
                   id="payments-pending-heading"
