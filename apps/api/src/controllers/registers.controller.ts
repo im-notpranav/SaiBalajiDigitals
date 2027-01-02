@@ -15,7 +15,7 @@ import { whoIs } from "./client-orders.controller";
 
 /**
  * GET /api/reports/register/:name and its /export (owner, 2026-12-28). The admins see every
- * register; the Operations Head, who reads as an Admin with `view_only`, sees all but attendance.
+ * register; the Operations Head, who reads as an Admin with `view_only`, sees all but attendance, and a Branch Manager all of the branch.
  * Seven of them are the owner's own Excel formats (2026-12-30, books.ts): ?view=simple or detailed
  * gives the page that view, and the Excel file always has both.
  * Profit & Loss has its own route behind requireSuperAdmin.
@@ -51,7 +51,7 @@ async function build(name: Name, req: Request, forExcel: boolean): Promise<Made>
   if (!isBook(name) || !(forExcel || req.query.view || OWN.includes(name))) return made;
   const f = scopeOf(name, req);
   // What the free work cost to make is the Super Admin's alone, on the page and in the file.
-  // The banks are the whole company's, so a Branch Head does not get them.
+  // The banks are the whole company's, so a Branch Manager does not get them.
   const sees = { cost: seesCost(req), banks: req.user!.branch_id === null };
   const book = await buildBook(name, made, made.range, f, { id: req.user!.id, role: req.user!.role }, sees, made.month);
   return { ...made, book };
@@ -92,7 +92,7 @@ const KEPT: Partial<Record<string, Record<string, string>>> = {
   closed: { "Closed orders": "Payments And Write Offs", "By month": "By Month" },
 };
 
-const isOpenTo = (req: Request, name: Name) => (OWN.includes(name) && req.user!.role === "CSM") || req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.view_only);
+const isOpenTo = (req: Request, name: Name) => (OWN.includes(name) && req.user!.role === "CSM") || req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.overseer === "OPERATIONS_HEAD");
 
 /** The Excel file of a register. */
 async function fileOf(name: Name, made: Made, req: Request): Promise<{ data: Buffer; filename: string }> {

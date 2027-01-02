@@ -445,6 +445,33 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...ADMIN_MONEY,
     ...inGroup("More", [MY_ATTENDANCE, MY_PAY, AUDIT]),
   ],
+  // One branch and everything in it, to look at (owner, 2027-01-02). They approve nothing.
+  BRANCH_MANAGER: [
+    { to: "/admin/overview", label: "Branch Overview", icon: Eye },
+    ADMIN_DASHBOARD,
+    PENDING_TASKS,
+    { to: "/admin/csm-orders", label: "CSM Orders", icon: Users },
+    ...ADMIN_DAILY.filter((i) => i.to !== "/admin/payments"),
+    ...ADMIN_ORDERS,
+    ...ADMIN_CLIENTS,
+    ...ADMIN_ALLOCATION,
+    ...ADMIN_TEAM,
+    ...inGroup("Team", [...allocationPages("/admin/field-staff"), HOLIDAYS]),
+    ...inGroup("Money", ADMIN_DAILY.filter((i) => i.to === "/admin/payments")),
+    ...ADMIN_MONEY,
+    ...inGroup("More", [MY_ATTENDANCE, MY_PAY]),
+  ],
+  // The pages of the two roles below are in routes/_portal.petty.* and _portal.inventory.*.
+  PETTY_CASH_EXECUTIVE: [
+    { to: "/petty/dashboard", label: "Petty Cash", icon: Wallet },
+    PENDING_TASKS,
+    ...officeDesk(),
+  ],
+  INVENTORY_EXECUTIVE: [
+    { to: "/inventory/dashboard", label: "Stock", icon: Boxes },
+    PENDING_TASKS,
+    ...officeDesk(),
+  ],
   ADMIN: [
     ADMIN_DASHBOARD,
     PENDING_TASKS,
@@ -479,6 +506,9 @@ const roleLabels: Record<UserRole, string> = {
   ADMIN: "Administrator",
   OPERATION_MANAGER: "Production Manager",
   OPERATIONS_HEAD: "Operations Head",
+  BRANCH_MANAGER: "Branch Manager",
+  PETTY_CASH_EXECUTIVE: "Petty Cash Executive",
+  INVENTORY_EXECUTIVE: "Inventory Executive",
   PRODUCTION_MANAGER: "Production Executive",
   COST_CONTROL_MANAGER: "Cost Control",
   DESIGNER: "Designer",
@@ -503,11 +533,9 @@ function useMenuPrefs(role: UserRole): NavPrefs | undefined {
 function useUsualItems(role: UserRole) {
   const { user } = useAuth();
   const isSuper = !!user?.is_super_admin;
-  // The audit log is about the whole company, so a Branch Head has no page for it.
-  const branchHead = role === "OPERATIONS_HEAD" && !!user?.branch;
   return useMemo(
-    () => [...NAV[role], ...(role === "CLIENT" ? [] : inGroup("My Desk", [{ to: "/notes", label: "Notes", icon: NotebookPen }]))].filter((i) => (i.to !== COMPLAINTS || isSuper) && (i.to !== AUDIT.to || !branchHead)),
-    [role, isSuper, branchHead],
+    () => [...NAV[role], ...(role === "CLIENT" ? [] : inGroup("My Desk", [{ to: "/notes", label: "Notes", icon: NotebookPen }]))].filter((i) => (i.to !== COMPLAINTS || isSuper)),
+    [role, isSuper],
   );
 }
 
@@ -928,7 +956,7 @@ function SidebarBody({
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{user?.name}</div>
           <div className="truncate text-[11px] text-muted-foreground">
-            {role === "OPERATIONS_HEAD" && user?.branch ? "Branch Head" : roleLabels[role]}
+            {roleLabels[role]}
           </div>
         </div>
         <button

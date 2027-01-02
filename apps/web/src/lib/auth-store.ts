@@ -5,10 +5,12 @@ import { forgetPushOnSignOut } from "./push";
 import { forgetPickedFy } from "./fy";
 import { forgetPickedBranch } from "./branch";
 
-export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER" | "TELECALLER";
+export type UserRole = "CSM" | "PRODUCTION" | "ACCOUNTS" | "ADMIN" | "OPERATION_MANAGER" | "PRODUCTION_MANAGER" | "COST_CONTROL_MANAGER" | "OPERATIONS_HEAD" | "PASTER" | "HELPER" | "DRIVER" | "CLIENT" | "DESIGNER" | "TELECALLER" | "BRANCH_MANAGER" | "PETTY_CASH_EXECUTIVE" | "INVENTORY_EXECUTIVE";
 
 /** Pasters, Helpers and Drivers share one mobile-first portal. */
 export const FIELD_ROLES: UserRole[] = ["PASTER", "HELPER", "DRIVER"];
+/** They see every admin page and change nothing: the whole company, or one branch (owner, 2027-01-02). */
+export const isOverseer = (role?: string | null) => role === "OPERATIONS_HEAD" || role === "BRANCH_MANAGER";
 
 /** Operation Manager sees everything an admin sees but may not change orders or billing.
  *  The work-allocation pages (field staff, masters) are the exception: they write there. */
@@ -101,6 +103,9 @@ export const roleHome: Record<UserRole, string> = {
   COST_CONTROL_MANAGER: "/cost-control/dashboard",
   DESIGNER: "/designer/dashboard",
   TELECALLER: "/telecaller/dashboard",
+  BRANCH_MANAGER: "/admin/overview",
+  PETTY_CASH_EXECUTIVE: "/petty/dashboard",
+  INVENTORY_EXECUTIVE: "/inventory/dashboard",
   // View only (change list 2026-12-12 C): starts on their own overview.
   OPERATIONS_HEAD: "/admin/overview",
   PASTER: "/field/dashboard",

@@ -699,7 +699,7 @@ export async function addMessage(req: Request, res: Response) {
     });
     if (!lead) return fail(res, 404, "Lead not found.");
     await prisma.leadMessage.create({
-      data: { lead_id: id, author_id: me.id, author_name: me.name, author_role: (me.view_only ? "OPERATIONS_HEAD" : me.role) as any, body: parsed.data.body },
+      data: { lead_id: id, author_id: me.id, author_name: me.name, author_role: (me.overseer ?? me.role) as any, body: parsed.data.body },
     });
     const short = parsed.data.body.length > 120 ? `${parsed.data.body.slice(0, 117)}…` : parsed.data.body;
     // The CSM, the Telecaller, and any Admin or Operations Head already in the chat. A CSM the

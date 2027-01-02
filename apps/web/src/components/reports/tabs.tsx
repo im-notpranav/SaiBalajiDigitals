@@ -548,7 +548,7 @@ interface ReportRequest {
 }
 
 /** Those who may open a payment request from the report. */
-const OPENS_REQUESTS = ["ADMIN", "OPERATIONS_HEAD", "COST_CONTROL_MANAGER"];
+const OPENS_REQUESTS = ["ADMIN", "OPERATIONS_HEAD", "BRANCH_MANAGER", "COST_CONTROL_MANAGER"];
 
 /** Every figure opens the requests behind it (owner, 2026-12-25). */
 export function PaymentsTab({ data, orderLink }: TabProps) {

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { LumpSumPage } from "@/components/orders/LumpSum";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/lump-sum")({
   head: () => ({ meta: [{ title: "Lump-Sum Orders — SBD BMS" }] }),
@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_portal/admin/lump-sum")({
 function AdminLumpSum() {
   const { user } = useAuth();
   // The Operations Head sees every request, with no Approve or New buttons (change list 2026-12-12 C).
-  if (user?.role === "OPERATIONS_HEAD") return <LumpSumPage admin viewOnly />;
+  if (isOverseer(user?.role)) return <LumpSumPage admin viewOnly />;
   if (user?.role !== "ADMIN") {
     return <PageHeader title="Lump-Sum Orders" description="Approved by the Admin." crumbs={[{ label: "Orders" }, { label: "Lump sum" }]} />;
   }

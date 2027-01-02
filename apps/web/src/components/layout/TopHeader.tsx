@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
+import { FIELD_ROLES, isOverseer, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { markAllNotificationsRead } from "@/api/notifications";
 import { useUnreadChats } from "@/api/chat";
@@ -122,7 +122,7 @@ export function TopHeader() {
       if (
         user?.role === "ADMIN" ||
         user?.role === "OPERATION_MANAGER" ||
-        user?.role === "OPERATIONS_HEAD"
+        isOverseer(user?.role)
       ) {
         navigate({ to: "/admin/orders", search: { q } as any });
       } else if (user?.role === "ACCOUNTS") {
@@ -152,7 +152,7 @@ export function TopHeader() {
       {/* Order search: only roles whose portal has an orders list to land on. */}
       {(user?.role === "ADMIN" ||
         user?.role === "OPERATION_MANAGER" ||
-        user?.role === "OPERATIONS_HEAD" ||
+        isOverseer(user?.role) ||
         user?.role === "ACCOUNTS" ||
         user?.role === "DESIGNER" ||
         user?.role === "CSM") && (
@@ -333,7 +333,7 @@ export function TopHeader() {
               </Avatar>
               <div className="hidden text-left leading-tight sm:block">
                 <div className="text-xs font-semibold">{user?.name}</div>
-                <div className="text-[10px] text-muted-foreground">{user?.role === "OPERATIONS_HEAD" && user.branch ? "Branch Head" : roleLabel(user?.role)}</div>
+                <div className="text-[10px] text-muted-foreground">{roleLabel(user?.role)}</div>
               </div>
               <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
             </button>

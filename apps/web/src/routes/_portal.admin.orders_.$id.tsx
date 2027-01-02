@@ -16,7 +16,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { CloseRemarkFields, EMPTY_CLOSE_REMARK, closeRemarkReady, type CloseRemark } from "@/components/orders/CloseRemarkFields";
 import { friendlyError } from "@/lib/friendly-error";
-import { useAuth, isReadOnlyRole } from "@/lib/auth-store";
+import { isOverseer, useAuth, isReadOnlyRole } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal/admin/orders_/$id")({
   head: () => ({ meta: [{ title: "Order Details — SBD BMS" }] }),
@@ -147,7 +147,7 @@ function OrderDetailAdmin() {
             <OrderLinkedWork
               orderId={data.order.id}
               orderNo={data.order.order_no}
-              showPayments={user?.role === "ADMIN" || user?.role === "OPERATIONS_HEAD"}
+              showPayments={user?.role === "ADMIN" || isOverseer(user?.role)}
             />
           </>
         }

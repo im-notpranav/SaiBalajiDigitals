@@ -33,7 +33,9 @@ export const acrossBranches = <T>(run: () => Promise<T>): Promise<T> => inBranch
 let home: number | undefined;
 export const setHomeBranch = (id: number) => (home = id);
 /** The roles of a branch; the web and the database hold the same list (utils/branches.ts). */
-export const BRANCH_ROLES = ["CSM", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER"] as const;
+export const BRANCH_ROLES = ["CSM", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER", "BRANCH_MANAGER"] as const;
+/** Head office roles that may be put in one branch; without one they work for every branch (owner, 2027-01-02). */
+export const MAY_HAVE_BRANCH = ["PETTY_CASH_EXECUTIVE", "INVENTORY_EXECUTIVE"] as const;
 
 type Where = Record<string, unknown>;
 type Rule = (b: number) => Where;
@@ -93,6 +95,15 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   JobPhoto: via("order", order),
   Invoice: via("order", order),
   CreditNote: via("invoice", bill),
+  CreditNoteLine: via("creditNote", via("invoice", bill)),
+  CreditNoteFile: via("creditNote", via("invoice", bill)),
+  PettyEntry: own,
+  PettyMove: own,
+  PettyFile: via("entry", own),
+  PurchaseBill: own,
+  PurchaseLine: via("purchase", own),
+  PurchaseFile: via("purchase", own),
+  StockMove: own,
   PaymentFollowUp: via("order", order),
   ChangeRequest: via("order", order),
   CloseRequest: via("order", order),

@@ -6,7 +6,7 @@ import { fetchToFix, type ToFix as Fixes } from "@/api/attendance";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Panel } from "@/components/reports/parts";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { roleLabel } from "@/lib/constants";
 import type { UserRole } from "@sb-oms/shared-types";
 import { dayName } from "./Attendance";
@@ -14,7 +14,7 @@ import { CorrectionDialog, SettleDays, useWaitingAttendance, WaitingAttendance }
 import { clock } from "./Report";
 
 /** Corrections and leave are for the Admin and Cost Control; the Production Manager sees the rest. */
-const seesRequests = (role?: string) => role === "ADMIN" || role === "COST_CONTROL_MANAGER" || role === "OPERATIONS_HEAD";
+const seesRequests = (role?: string) => role === "ADMIN" || role === "COST_CONTROL_MANAGER" || isOverseer(role);
 const useFixes = () => useQuery({ queryKey: ["attendance", "to-fix"], queryFn: fetchToFix, refetchInterval: 120_000 });
 
 /** How much is on the tab, for its number. */

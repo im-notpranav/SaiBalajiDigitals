@@ -52,6 +52,13 @@ const ROLE_WORDS: Record<string, string> = {
   "production executive": "PRODUCTION_MANAGER",
   "prod executive": "PRODUCTION_MANAGER",
   telecaller: "TELECALLER",
+  "branch manager": "BRANCH_MANAGER",
+  "branch head": "BRANCH_MANAGER",
+  "petty cash executive": "PETTY_CASH_EXECUTIVE",
+  "petty cash executor": "PETTY_CASH_EXECUTIVE",
+  "petty cash": "PETTY_CASH_EXECUTIVE",
+  "inventory executive": "INVENTORY_EXECUTIVE",
+  inventory: "INVENTORY_EXECUTIVE",
   "tele caller": "TELECALLER",
   "tele-caller": "TELECALLER",
 };

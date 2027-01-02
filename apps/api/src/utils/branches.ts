@@ -1,5 +1,5 @@
 import { ROLE_LABEL } from "./roles";
-import { BRANCH_ROLES, setHomeBranch } from "./branch-scope";
+import { BRANCH_ROLES, MAY_HAVE_BRANCH, setHomeBranch } from "./branch-scope";
 import { manyBranches } from "./branch-tags";
 import { prisma } from "./prisma";
 
@@ -14,12 +14,13 @@ export { BRANCH_ROLES };
  */
 export const worksInBranch = (role: string) => (BRANCH_ROLES as readonly string[]).includes(role);
 
+const mayHaveBranch = (role: string) => (MAY_HAVE_BRANCH as readonly string[]).includes(role);
+
 /**
  * The branch a person is held to while acting in a role, or null for all of them. Someone who
- * switches to a head office role they also hold sees every branch while in it. An Operations Head
- * with a branch is a Branch Head.
+ * switches to a head office role they also hold sees every branch while in it.
  */
-export const branchScopeOf = (role: string, branchId: number | null) => (worksInBranch(role) || role === "OPERATIONS_HEAD" ? branchId : null);
+export const branchScopeOf = (role: string, branchId: number | null) => (worksInBranch(role) || mayHaveBranch(role) ? branchId : null);
 
 let standard: number | undefined;
 /** The default branch's id: Hyderabad. It never changes, so it is read once. */
@@ -58,9 +59,8 @@ export const csmBranch = async (db: Pick<typeof prisma, "branch" | "user">, user
  * branch they are in now, which they may keep even when it is not open.
  */
 export function branchProblemOf(role: string, branch: { id: number; name: string; is_active: boolean } | null, current?: number | null): string | null {
-  // An Operations Head with a branch is its Branch Head.
-  if (role === "OPERATIONS_HEAD" && !branch) return null;
-  if (!worksInBranch(role) && role !== "OPERATIONS_HEAD") return branch ? `${ROLE_LABEL[role] ?? role} is a head office role and has no branch.` : null;
+  if (mayHaveBranch(role) && !branch) return null;
+  if (!worksInBranch(role) && !mayHaveBranch(role)) return branch ? `${ROLE_LABEL[role] ?? role} is a head office role and has no branch.` : null;
   if (!branch) return "Pick the branch they work in.";
   return branch.is_active || branch.id === current ? null : `${branch.name} is not open yet.`;
 }

@@ -38,7 +38,7 @@ export async function notBilledNames(db: Db = prisma): Promise<Set<string>> {
 }
 
 /** Office staff who see a cash customer's phone on the order. Never field staff, operators or designers. */
-const CONTACT_ROLES = new Set(["ADMIN", "CSM", "ACCOUNTS", "OPERATIONS_HEAD", "OPERATION_MANAGER", "COST_CONTROL_MANAGER"]);
+const CONTACT_ROLES = new Set(["ADMIN", "CSM", "ACCOUNTS", "OPERATIONS_HEAD", "BRANCH_MANAGER", "OPERATION_MANAGER", "COST_CONTROL_MANAGER"]);
 export const seesCashContact = (role: string | undefined) => !!role && CONTACT_ROLES.has(role);
 
 export interface CashContact {

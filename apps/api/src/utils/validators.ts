@@ -408,6 +408,9 @@ export const roleEnum = z.enum([
   "HELPER",
   "DRIVER",
   "TELECALLER",
+  "BRANCH_MANAGER",
+  "PETTY_CASH_EXECUTIVE",
+  "INVENTORY_EXECUTIVE",
 ]);
 
 /** The roles an Operation Manager may hand out: field staff only. */

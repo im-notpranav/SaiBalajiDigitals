@@ -12,7 +12,7 @@ import { copyOf, dayWindow, GIVEN_MARK, holidaysFrom, istDay, monthlyDue, monthl
  */
 
 /** Roles that keep no day sheet of their own to tick: clients, and the view-only Operations Head. */
-const NO_SHEET: Role[] = ["CLIENT", "OPERATIONS_HEAD"];
+const NO_SHEET: Role[] = ["CLIENT", "OPERATIONS_HEAD", "BRANCH_MANAGER"];
 
 /**
  * Who may be given a job. In one branch, only the people who work there: the same rule their day

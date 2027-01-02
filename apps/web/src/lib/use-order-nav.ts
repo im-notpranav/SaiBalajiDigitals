@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Notification } from "@sb-oms/shared-types";
 import { fetchMyNotifications, markNotificationRead } from "@/api/notifications";
-import { FIELD_ROLES, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
+import { FIELD_ROLES, isOverseer, roleHome, useAuth, type UserRole } from "@/lib/auth-store";
 
 /** This person's page listing all their notifications. Every role's sits beside their home page. */
 export const notificationsPath = (role: UserRole) =>
@@ -11,7 +11,7 @@ export const notificationsPath = (role: UserRole) =>
 /** The order page each role can open, if any. */
 export function orderPage(role: UserRole, orderId: string): string | null {
   if (role === "CSM") return `/employee/orders/${orderId}`;
-  if (role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD")
+  if (role === "ADMIN" || role === "OPERATION_MANAGER" || isOverseer(role))
     return `/admin/orders/${orderId}`;
   if (role === "DESIGNER") return `/designer/orders/${orderId}`;
   if (role === "PRODUCTION") return `/production/orders/${orderId}`;
@@ -25,7 +25,7 @@ export function orderPage(role: UserRole, orderId: string): string | null {
 export function paymentsPage(role: UserRole): string | null {
   if (role === "CSM") return "/employee/payments";
   if (FIELD_ROLES.includes(role)) return "/field/payments";
-  if (role === "ADMIN" || role === "OPERATIONS_HEAD") return "/admin/payments";
+  if (role === "ADMIN" || isOverseer(role)) return "/admin/payments";
   if (role === "COST_CONTROL_MANAGER") return "/cost-control/dashboard";
   // The Production Manager approves general expenses only.
   if (role === "OPERATION_MANAGER") return "/admin/general-expenses";
@@ -49,8 +49,8 @@ export function destinationFor(role: UserRole, link: string): string {
   const id = (s?: string) => (s && /^\d+$/.test(s) ? s : null);
   const focus = (v?: string, join = "?") => (id(v) ? `${join}focus=${v}` : "");
   const isField = FIELD_ROLES.includes(role);
-  const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || role === "OPERATIONS_HEAD";
-  const isAdminView = role === "ADMIN" || role === "OPERATIONS_HEAD";
+  const isManager = role === "ADMIN" || role === "OPERATION_MANAGER" || isOverseer(role);
+  const isAdminView = role === "ADMIN" || isOverseer(role);
 
   // A request for someone who may approve it (owner, 2026-12-27): their own page. An Admin who is
   // also an approver gets the Admin's screen for it.
@@ -167,7 +167,7 @@ export function destinationFor(role: UserRole, link: string): string {
   if (kind === "recces") {
     if (role === "PASTER" || role === "HELPER") return `/field/recce${focus(a)}`;
     if (role === "CSM") return `/employee/recces${focus(a)}`;
-    if (role === "ADMIN" || role === "OPERATIONS_HEAD") return `/admin/recces${focus(a)}`;
+    if (role === "ADMIN" || isOverseer(role)) return `/admin/recces${focus(a)}`;
   }
   // An installation on a recce (owner, 2026-12-27): its own page in the field, opened in the office list.
   if (kind === "installs") {
@@ -253,7 +253,7 @@ const safeDecode = (s: string) => {
 /** A page path stored by older notifications: opened when it is in this person's portal. */
 function pathFor(role: UserRole, path: string): string {
   const [pathname] = path.split("?");
-  if (pathname === "/admin/rate-cards" && (role === "ADMIN" || role === "OPERATIONS_HEAD"))
+  if (pathname === "/admin/rate-cards" && (role === "ADMIN" || isOverseer(role)))
     return "/admin/rate-cards?view=waiting";
   if (pathname === "/employee/rate-cards" && role === "CSM")
     return "/employee/rate-cards?view=current";

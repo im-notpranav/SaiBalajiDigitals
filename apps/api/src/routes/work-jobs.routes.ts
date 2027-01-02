@@ -40,7 +40,7 @@ router.post("/:id/remarks", async (req,res,next) => {
     if (!Number.isSafeInteger(job_id) || !body || body.length>1000) return res.status(400).json({message:"Enter a remark of up to 1,000 characters."});
     if(!await prisma.workJob.findUnique({where:{id:job_id},select:{id:true}})) return res.sendStatus(404);
     res.status(201).json(await prisma.jobRemark.create({data:{job_id,body,author_id:user.id,author_name:user.name,
-      author_role:user.view_only?"OPERATIONS_HEAD":user.role==="OPERATION_MANAGER"?"OPERATION_MANAGER":"ADMIN"}}));
+      author_role:user.overseer?(user.overseer as "OPERATIONS_HEAD"):user.role==="OPERATION_MANAGER"?"OPERATION_MANAGER":"ADMIN"}}));
   } catch(error){next(error);}
 });
 

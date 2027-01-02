@@ -26,7 +26,7 @@ import { AdminClientAccess } from "@/components/client-access/ClientAccess";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/api/client";
 import { listCloseRequests, type CloseRequest } from "@/api/billing";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -174,7 +174,7 @@ function ApprovalsPage() {
   useEffect(() => {
     activeChip.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [shownTab, isLoading]);
-  if (user?.role === "OPERATIONS_HEAD") return <OversightInbox />;
+  if (isOverseer(user?.role)) return <OversightInbox />;
   if (!isAdmin)
     return (
       <PageHeader

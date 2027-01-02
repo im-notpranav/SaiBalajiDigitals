@@ -4,7 +4,7 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "../utils/prisma";
 import { JWT_SECRET } from "../utils/config";
-import { rolesOf } from "../utils/roles";
+import { isOverseer, rolesOf } from "../utils/roles";
 import { inBranch } from "../utils/branch-scope";
 import { scopeFor } from "../utils/branches";
 import { tagBranchesIn } from "../utils/branch-tags";
@@ -30,6 +30,8 @@ export interface AuthUser {
    * "ADMIN" for that one decision, and this is the role the person really acts in.
    */
   acting_role?: string;
+  /** The real role of someone whose reads act as the Admin's (`view_only`). */
+  overseer?: string;
 }
 
 declare global {
@@ -85,7 +87,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     // A CSM also works on the clients and orders of whoever they cover today.
     const covered = role === "CSM" ? await coveredBy(dbUser.id) : [];
     const go = () => withCover(dbUser.id, covered, () => inBranch(req.user!.branch_id ?? pick, next, pick !== null));
-    if (role === OPERATIONS_HEAD) return opsHeadGate(req, res, go);
+    if (isOverseer(role)) return opsHeadGate(req, res, go);
     if (role === "CLIENT" && !CLIENT_ALLOWED.test(req.originalUrl.split("?")[0])) {
       return res.status(403).json({ message: "This page is not part of the client dashboard." });
     }
@@ -168,11 +170,14 @@ async function pickedBranch(req: Request): Promise<number | null> {
   return (await prisma.branch.findUnique({ where: { id }, select: { id: true } }))?.id ?? null;
 }
 
-/** Pages about the whole company, closed to a Branch Head: the banks and their balances, and the audit log. */
+/** Pages about the whole company, closed to a Branch Manager: the banks and their balances, and the audit log. */
 const WHOLE_COMPANY = /^\/api\/(banks|admin\/audit-log)(\/|$)/i;
 
 /** Routes about the person themself, answered in their real role; their approvals and chats are among them. */
 const OWN_ACCOUNT = /^\/api\/(auth|users\/me|notifications|approvals|my-requests|my-pay|pending-tasks|nav|notes|chat)(\/|$)/;
+
+/** What a Branch Manager may not do of the list above: they approve nothing and give no lead (owner, 2027-01-02). */
+const NOT_BRANCH_MANAGER = /^\/api\/(approvals|leads)\//;
 
 export const OPS_HEAD_DENIED = "Operations Head access is view-only here. Requests you may approve are on your Approvals page.";
 
@@ -182,10 +187,12 @@ function opsHeadGate(req: Request, res: Response, next: NextFunction) {
   // Setup and other people's photos are closed to them; their own photo is not.
   if (read && path !== `/api/users/${req.user!.id}/photo` && !/^\/api\/master-library\/requests\/?$/i.test(path) && /^\/api\/(users\/(check|production-staff|\d+\/photo)|whatsapp|master-library|masters|fuel-cards|branches|machines\/setup|client-portal|admin\/(payment-settings|approval-alerts|delay-limits|order-sequence)|recces\/settings|quotations\/settings|leads\/settings|client-requests\/settings)(\/|$)/i.test(path)) return res.status(403).json({message: OPS_HEAD_DENIED});
   if (req.user!.branch_id !== null && WHOLE_COMPANY.test(path)) return res.status(403).json({ message: "This page is about the whole company. Head office sees it." });
-  if (!read && !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path))) {
+  const manager = req.user!.role === "BRANCH_MANAGER";
+  if (!read && ((manager && NOT_BRANCH_MANAGER.test(path)) || !OPS_HEAD_WRITES.some(([m, re]) => m === req.method && re.test(path)))) {
+    if (manager) return res.status(403).json({ message: "A Branch Manager can see everything of the branch, but changes and approvals are made by head office." });
     return res.status(403).json({ message: OPS_HEAD_DENIED });
   }
-  if (!OWN_ACCOUNT.test(path)) req.user = { ...req.user!, role: "ADMIN", view_only: true };
+  if (!OWN_ACCOUNT.test(path)) req.user = { ...req.user!, role: "ADMIN", view_only: true, overseer: req.user!.role };
   next();
 }
 

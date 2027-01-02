@@ -51,7 +51,7 @@ async function needsOf(id: number): Promise<string[]> {
   ]);
   const has = (role: Role) => roles.some((u) => u.role === role || u.extra_roles.includes(role));
   return [
-    !has("OPERATIONS_HEAD") && "Branch Head",
+    !has("BRANCH_MANAGER") && "Branch Manager",
     !has("OPERATION_MANAGER") && "Production Manager",
     !has("PRODUCTION_MANAGER") && "Production Executive",
     !has("CSM") && "CSM",

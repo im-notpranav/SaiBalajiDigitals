@@ -16,7 +16,7 @@ import { KeyboardHelp } from "@/components/layout/KeyboardHelp";
 import { watchTables } from "@/lib/fit-tables";
 import { ChatDock } from "@/components/chat/ChatDock";
 import { rememberWork, useRoomForDock } from "@/lib/chat-dock";
-import { useAuth, type UserRole, roleHome } from "@/lib/auth-store";
+import { isOverseer, useAuth, type UserRole, roleHome } from "@/lib/auth-store";
 
 export const Route = createFileRoute("/_portal")({
   component: PortalLayout,
@@ -55,6 +55,9 @@ const PRODUCTION_MANAGER_BLOCKED = new Set([
 /** Admin set-up pages the Operations Head is sent away from (C6), and the order editor. */
 const OPS_HEAD_BLOCKED = new Set(["settings", "import", "master-library", "machines", "whatsapp", "masters", "edit-order", "complaints"]);
 
+/** About the whole company, or for approving, so not a Branch Manager's. */
+const BRANCH_MANAGER_BLOCKED = new Set(["audit", "approvals", "users"]);
+
 function PortalLayout() {
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
@@ -88,7 +91,12 @@ function PortalLayout() {
       employee: ["CSM"],
       production: ["PRODUCTION"],
       accountant: ["ACCOUNTS"],
-      admin: ["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"],
+      admin: ["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD", "BRANCH_MANAGER"],
+      petty: ["PETTY_CASH_EXECUTIVE"],
+      inventory: ["INVENTORY_EXECUTIVE"],
+      // The books of those two, to look at (owner, 2027-01-02).
+      "petty-cash": ["ADMIN", "COST_CONTROL_MANAGER", "ACCOUNTS"],
+      stock: ["ADMIN", "COST_CONTROL_MANAGER", "ACCOUNTS"],
       "prod-manager": ["PRODUCTION_MANAGER"],
       "cost-control": ["COST_CONTROL_MANAGER"],
       designer: ["DESIGNER"],
@@ -112,9 +120,9 @@ function PortalLayout() {
       if (!page || PRODUCTION_MANAGER_BLOCKED.has(page)) navigate({ to: roleHome[user.role], replace: true });
     }
     // The Operations Head sees every admin page except set-up, where only the users list is theirs (C6).
-    if (seg === "admin" && user.role === "OPERATIONS_HEAD") {
+    if (seg === "admin" && isOverseer(user.role)) {
       const page = location.pathname.split("/")[2] ?? "";
-      if (!page || OPS_HEAD_BLOCKED.has(page) || (page === "audit" && user.branch)) navigate({ to: roleHome[user.role], replace: true });
+      if (!page || OPS_HEAD_BLOCKED.has(page) || (user.role === "BRANCH_MANAGER" && BRANCH_MANAGER_BLOCKED.has(page))) navigate({ to: roleHome[user.role], replace: true });
     }
   }, [user, isLoading, location.pathname, location.href, navigate]);
 

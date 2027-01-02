@@ -85,7 +85,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     return { ...rest, label: approvalLabel(r.kind), mine: [r.requester?.id, ...(parties ?? [])].includes(user.id) };
   };
   const none = Promise.resolve([] as never[]);
-  // These two hang on no order, so a Branch Head's are told by who asked.
+  // These two hang on no order, so a branch's are told by who asked.
   const branch = currentBranch();
   const askedHere = branch === null ? {} : { requester: peopleOf(branch) };
   const keepHere = async <T extends { requested_by: number | null }>(xs: T[]) => {

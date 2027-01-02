@@ -26,7 +26,7 @@ import {
   type PaymentRequest,
   type PaymentRequestDetail,
 } from "@/api/payments";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { leftToPay } from "@/lib/payment-due";
 import { spacedMobile } from "@/lib/upi";
 import { cn } from "@/lib/utils";
@@ -319,7 +319,7 @@ function billText(r: PaymentRequest): string {
 
 function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: PaymentRequestDetail["payee_bank"]; onPeek: () => void }) {
   const role = useAuth().user?.role;
-  const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || role === "OPERATIONS_HEAD";
+  const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || isOverseer(role);
   const person = r.payee ?? r.requester;
   const money = r.order_money;
   const left = leftToPay(r);

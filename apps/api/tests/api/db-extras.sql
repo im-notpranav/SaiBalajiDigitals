@@ -556,3 +556,31 @@ CREATE TRIGGER trg_salary_advance_audit AFTER UPDATE OR DELETE ON "SalaryAdvance
 CREATE TRIGGER trg_loan_entry_audit AFTER UPDATE OR DELETE ON "LoanEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_pay_adjustment_audit AFTER UPDATE OR DELETE ON "PayAdjustment" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_payslip_audit AFTER UPDATE OR DELETE ON "Payslip" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+
+-- From migration 20270225000100_jan2_changes.
+-- Money and stock move in amounts above zero, except a stock count that corrects.
+ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_amount" CHECK (amount > 0 OR is_opening);
+ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_entry" CHECK ((kind = 'RECEIVED') = (entry_id IS NULL));
+ALTER TABLE "StockMove" ADD CONSTRAINT "stock_move_total" CHECK (kind = 'ADJUST' OR total > 0);
+ALTER TABLE "PurchaseBill" ADD CONSTRAINT "purchase_amount" CHECK (amount > 0);
+ALTER TABLE "User" ADD CONSTRAINT "user_shift" CHECK ((shift_in IS NULL) = (shift_out IS NULL));
+CREATE TRIGGER trg_credit_note_line_audit AFTER UPDATE OR DELETE ON "CreditNoteLine" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_petty_entry_audit AFTER UPDATE OR DELETE ON "PettyEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_petty_move_audit AFTER UPDATE OR DELETE ON "PettyMove" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_petty_day_close_audit AFTER UPDATE OR DELETE ON "PettyDayClose" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_stock_item_audit AFTER UPDATE OR DELETE ON "StockItem" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_stock_move_audit AFTER UPDATE OR DELETE ON "StockMove" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_purchase_bill_audit AFTER UPDATE OR DELETE ON "PurchaseBill" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_purchase_line_audit AFTER UPDATE OR DELETE ON "PurchaseLine" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE TRIGGER trg_supplier_audit AFTER UPDATE OR DELETE ON "Supplier" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
+CREATE OR REPLACE FUNCTION user_branch() RETURNS trigger AS $$
+BEGIN
+  IF NEW.role::text IN ('CSM', 'OPERATION_MANAGER', 'PRODUCTION_MANAGER', 'PRODUCTION', 'DESIGNER', 'PASTER', 'HELPER', 'DRIVER', 'BRANCH_MANAGER') THEN
+    NEW.branch_id := COALESCE(NEW.branch_id, (SELECT id FROM "Branch" WHERE is_default));
+  ELSIF NEW.role::text NOT IN ('PETTY_CASH_EXECUTIVE', 'INVENTORY_EXECUTIVE') THEN
+    NEW.branch_id := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+UPDATE "Machine" SET is_outward = true WHERE lower(trim(name)) = 'outward';

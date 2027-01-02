@@ -25,7 +25,7 @@ export const Route = createFileRoute("/_portal/day-sheet")({
   component: DaySheetPage,
 });
 
-const VIEW_ALL = new Set(["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD"]);
+const VIEW_ALL = new Set(["ADMIN", "OPERATION_MANAGER", "OPERATIONS_HEAD", "BRANCH_MANAGER"]);
 
 /**
  * One person's day, for every employee (owner, 2026-12-25): the work given to them that day, what

@@ -86,7 +86,7 @@ export function BalancesPanel({ banks, canEdit, action }: { banks: Bank[]; canEd
 
 /** The same panel where the page has not loaded the banks itself. Silent until there are some. */
 export function LiveBalances({ canEdit, action }: { canEdit: boolean; action?: ReactNode }) {
-  // The banks are head office's: a Branch Head is refused them.
+  // The banks are head office's: a Branch Manager is refused them.
   const { user } = useAuth();
   const { data } = useQuery({ ...banksQuery, refetchInterval: 60_000, enabled: !user?.branch });
   return data ? <BalancesPanel banks={data} canEdit={canEdit} action={action} /> : null;

@@ -20,17 +20,20 @@ export const OMS_ROLES = [
 export const ROLE_LABEL: Record<string, string> = {
   ACCOUNTS: "Accountant",
   ADMIN: "Administrator",
+  BRANCH_MANAGER: "Branch Manager",
   CSM: "Client Service Manager",
   COST_CONTROL_MANAGER: "Cost Control Manager",
   DESIGNER: "Designer",
   DRIVER: "Driver",
   HELPER: "Helper",
+  INVENTORY_EXECUTIVE: "Inventory Executive",
   // Renamed 2026-12-11: OPERATION_MANAGER is shown as "Production Manager" and
   // PRODUCTION_MANAGER as "Production Executive". The enum keys did not change.
   OPERATION_MANAGER: "Production Manager",
   OPERATIONS_HEAD: "Operations Head",
   PRODUCTION: "Operator",
   PASTER: "Paster",
+  PETTY_CASH_EXECUTIVE: "Petty Cash Executive",
   PRODUCTION_MANAGER: "Production Executive",
   TELECALLER: "Telecaller",
 };
@@ -48,6 +51,16 @@ export function fieldPerson<T extends { role: string; extra_roles?: readonly str
   const field_roles = Array.from(new Set([role, ...(extra_roles ?? [])].filter(isFieldRole)));
   return { ...person, role: field_roles[0], field_roles, primary_field: isFieldRole(role) };
 }
+
+/**
+ * They see everything and change nothing: the Operations Head the whole company, a Branch Manager
+ * one branch (owner, 2027-01-02). Their reads act as the Admin's (middlewares/auth.middleware.ts).
+ */
+export const OVERSEER_ROLES = ["OPERATIONS_HEAD", "BRANCH_MANAGER"] as const;
+export const isOverseer = (role: string | null | undefined) => (OVERSEER_ROLES as readonly string[]).includes(role ?? "");
+
+/** Who may read the petty cash book and the stock beside the person who keeps them (owner, 2027-01-02). */
+export const BOOK_VIEWERS = ["ADMIN", "COST_CONTROL_MANAGER", "ACCOUNTS"] as const;
 
 /** Who runs the work-allocation portal: staff, masters, and (from Phase C) jobs. */
 export const ALLOCATION_MANAGER_ROLES = ["ADMIN", "OPERATION_MANAGER"] as const;

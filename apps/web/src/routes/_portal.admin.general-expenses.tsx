@@ -25,7 +25,7 @@ import {
   type GeneralExpense,
 } from "@/api/payments";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { useOpenFromUrl } from "@/lib/use-open-from-url";
 
@@ -45,7 +45,7 @@ const TH = "px-4 py-2.5 text-left font-medium text-muted-foreground";
 function GeneralExpenses() {
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
-  const namesTab = isAdmin || user?.role === "OPERATIONS_HEAD";
+  const namesTab = isAdmin || isOverseer(user?.role);
   const [view, setView] = useState<View>("waiting");
   const [openId, setOpenId] = useOpenFromUrl();
   const { data, isLoading, error, refetch } = useQuery({

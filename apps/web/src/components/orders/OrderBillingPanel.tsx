@@ -1,4 +1,4 @@
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -34,7 +34,7 @@ import { friendlyError } from "@/lib/friendly-error";
  * to approve (owner, 2026-12-29), which the order's CSM sees too.
  */
 export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: string }) {
-  const office = userRole === "ADMIN" || userRole === "ACCOUNTS" || userRole === "OPERATIONS_HEAD";
+  const office = userRole === "ADMIN" || userRole === "ACCOUNTS" || isOverseer(userRole);
   if (!order.billing || !(office || userRole === "CSM")) return null;
   return (
     <>

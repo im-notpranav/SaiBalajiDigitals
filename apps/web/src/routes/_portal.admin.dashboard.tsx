@@ -31,7 +31,7 @@ import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { fetchAdminDashboard, fetchCsmDashboard, fetchOverdueReport } from "@/api/dashboard";
 import { fetchWaitingOrderCount } from "@/api/orders";
 import { inr } from "@/lib/format";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { PaymentOverviewCard } from "@/components/payments/PaymentDashboard";
 import { AllocationOverviewCard } from "@/components/allocation/AllocationOverview";
 import { TopClientsPanel } from "@/components/csm/TopClients";
@@ -94,7 +94,7 @@ function AdminDashboard() {
     );
   }
   // This page's figures are the Admin's alone, and the API refuses them to anyone else.
-  if (user && user.role !== "ADMIN" && user.role !== "OPERATIONS_HEAD") {
+  if (user && user.role !== "ADMIN" && !isOverseer(user.role)) {
     return (
       <PageHeader
         title="Dashboard"
@@ -197,7 +197,7 @@ function AdminDashboardBody() {
   return (
     <>
       <PageHeader
-        title={user?.role === "OPERATIONS_HEAD" ? "Dashboard" : "Admin Dashboard"}
+        title={isOverseer(user?.role) ? "Dashboard" : "Admin Dashboard"}
         help={
           <DashboardGuide>
             <p>

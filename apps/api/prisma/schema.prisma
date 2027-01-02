@@ -33,6 +33,13 @@ enum Role {
   /// Takes enquiries by phone (2026-12-27): adds leads, gives them to a CSM and reopens the ones
   /// lost. Sees only their own leads, and no orders or money.
   TELECALLER
+  /// Sees everything of one branch, money included, and changes and approves nothing (owner, 2027-01-02).
+  /// Replaces the Branch Head. No profit and no production cost.
+  BRANCH_MANAGER
+  /// Keeps an own petty cash box: money received, given out, spent and returned (owner, 2027-01-02).
+  PETTY_CASH_EXECUTIVE
+  /// Keeps the stock and the purchase bills, and gives material to orders (owner, 2027-01-02).
+  INVENTORY_EXECUTIVE
 }
 
 /// What a code in the old work-allocation sheets stands for. Codes arrive from the
@@ -147,6 +154,10 @@ model Branch {
   office_lng      Float?
   office_radius_m Int     @default(300)
   bioMachines     BioMachine[]
+  pettyEntries    PettyEntry[]
+  pettyMoves      PettyMove[]
+  purchases       PurchaseBill[]
+  stockMoves      StockMove[]
 }
 
 model User {
@@ -346,6 +357,29 @@ model User {
   attendanceRequests        AttendanceRequest[]   @relation("AttendanceRequestPerson")
   attendanceRequestsAsked   AttendanceRequest[]   @relation("AttendanceRequestAsker")
   attendanceRequestsDecided AttendanceRequest[]   @relation("AttendanceRequestDecider")
+  /// This person's own office timing, HH:MM (owner, 2027-01-02). Empty: the timing of their role in Settings.
+  shift_in                  String?
+  shift_out                 String?
+  /// The WhatsApp group this person sends the day sheet to, as an invite link (owner, 2027-01-02).
+  whatsapp_group_link       String?
+  whatsapp_group_name       String?
+  attendanceShares          AttendanceShare[]
+  reccesClosed              Recce[]               @relation("RecceCloser")
+  creditNoteFiles           CreditNoteFile[]
+  pettyEntries              PettyEntry[]          @relation("PettyBox")
+  pettyEntriesFor           PettyEntry[]          @relation("PettyPerson")
+  pettyEntriesPaidBy        PettyEntry[]          @relation("PettyAdmin")
+  pettyMoves                PettyMove[]           @relation("PettyMoveBox")
+  pettyMovesFrom            PettyMove[]           @relation("PettyMoveFrom")
+  pettyCloses               PettyDayClose[]       @relation("PettyCloseBox")
+  pettyClosesMade           PettyDayClose[]       @relation("PettyCloseBy")
+  pettyFiles                PettyFile[]
+  purchasesMade             PurchaseBill[]        @relation("PurchaseCreator")
+  purchasesBought           PurchaseBill[]        @relation("PurchaseBuyer")
+  purchasesPaid             PurchaseBill[]        @relation("PurchasePayer")
+  purchaseFiles             PurchaseFile[]
+  stockMoves                StockMove[]           @relation("StockMoveCreator")
+  stockTaken                StockMove[]           @relation("StockMoveTaker")
 
   @@index([client_id])
   @@index([branch_id])
@@ -544,6 +578,10 @@ model Order {
   feedback             OrderFeedback?
   stageAlerts          ClientStageAlert[]
   jobPhotos            JobPhoto[]
+  pettyEntries         PettyEntry[]
+  pettyMoves           PettyMove[]
+  purchases            PurchaseBill[]
+  stockMoves           StockMove[]
 
   @@index([client_id])
   @@index([client_name])
@@ -759,6 +797,7 @@ model OrderItem {
   is_transport            Boolean               @default(false)
   /// Up and down kilometres for every store, typed by the CSM.
   transport_km            Decimal?              @db.Decimal(10, 2)
+  creditNoteLines         CreditNoteLine[]
 
   @@index([order_id])
   @@index([order_store_id])
@@ -890,6 +929,11 @@ model Invoice {
   grn_no               String?
   grn_received_on      DateTime?    @db.Date
   creditNotes          CreditNote[]
+  /// The promotion the bill is for, for the Tax Invoice report (owner, 2027-01-02). Empty: the order's work details.
+  promo_name           String?
+  /// Who made the bill. Empty on bills from before 2027-01-02.
+  made_by              Int?
+  made_by_name         String?
   @@unique([order_id, invoice_no])
   @@index([order_id])
   @@index([billing_date])
@@ -1241,6 +1285,8 @@ model Machine {
   sort_order Int         @default(0)
   /// Work given to others (2026-12-25): a line on it is marked installed at once and production never sees it.
   no_production Boolean  @default(false)
+  /// Material given out from stock (owner, 2027-01-02): CSMs never see its line items in a pick-list.
+  is_outward    Boolean  @default(false)
   created_at DateTime    @default(now())
   updated_at DateTime    @default(now()) @updatedAt
   media      Media[]     @relation("MediaDefaultMachine")
@@ -1462,6 +1508,9 @@ model FuelFill {
   amount      Decimal  @db.Decimal(10, 2)
   /// A part fill's litres count toward the next full fill's mileage.
   full_tank   Boolean  @default(true)
+  /// On the paper the pump gave; both optional (owner, 2027-01-02).
+  bill_no     String?
+  voucher_no  String?
   notes       String?
   created_by  Int?
   enteredBy   User?    @relation("FuelFillEnteredBy", fields: [created_by], references: [id], onDelete: SetNull)
@@ -2851,6 +2900,11 @@ model Recce {
   install       RecceInstall?
   /// When the CSM let the client see this Recce's photos on their order (owner, 2026-12-30).
   client_shown_at DateTime?
+  /// Closed without an order, such as "Client not interested" (owner, 2027-01-02). It then waits on nobody.
+  closed_at       DateTime?
+  closed_by       Int?
+  closer          User?       @relation("RecceCloser", fields: [closed_by], references: [id], onDelete: SetNull)
+  close_reason    String?
 
   @@index([created_by])
   @@index([status])
@@ -3466,11 +3520,57 @@ model CreditNote {
   issued_by     Int?
   issuer        User?            @relation("CreditNoteIssuer", fields: [issued_by], references: [id], onDelete: SetNull)
   issued_at     DateTime?
+  /// The line items it is for. None: a lump sum on the bill (owner, 2027-01-02).
+  lines         CreditNoteLine[]
+  files         CreditNoteFile[]
   created_at    DateTime         @default(now())
   updated_at    DateTime         @updatedAt
 
   @@index([invoice_id])
   @@index([status])
+}
+
+/// One line item of a credit note and what is taken off it, before tax.
+model CreditNoteLine {
+  id             Int        @id @default(autoincrement())
+  credit_note_id Int
+  creditNote     CreditNote @relation(fields: [credit_note_id], references: [id], onDelete: Cascade)
+  order_item_id  Int?
+  orderItem      OrderItem? @relation(fields: [order_item_id], references: [id], onDelete: SetNull)
+  /// The line's name at the time, so the note reads right if the line changes.
+  media          String
+  amount         Decimal    @db.Decimal(10, 2)
+
+  @@index([credit_note_id])
+  @@index([order_item_id])
+}
+
+/// A paper attached to a credit note.
+model CreditNoteFile {
+  id             Int        @id @default(autoincrement())
+  credit_note_id Int
+  creditNote     CreditNote @relation(fields: [credit_note_id], references: [id], onDelete: Cascade)
+  file_name      String
+  mime           String
+  size_bytes     Int
+  storage        String     @default("db")
+  storage_key    String?
+  data           Bytes?
+  uploaded_by    Int?
+  uploader       User?      @relation(fields: [uploaded_by], references: [id], onDelete: SetNull)
+  created_at     DateTime   @default(now())
+
+  @@index([credit_note_id])
+}
+
+/// How a CSM's target is set (owner, 2027-01-02).
+enum TargetBasis {
+  /// Monthly salary times the multiplier.
+  SALARY
+  /// Typed in rupees.
+  AMOUNT
+  /// A number of orders made in the month. `target` keeps the rupees the incentive slabs work from.
+  ORDERS
 }
 
 /// A CSM's monthly target from a month on, until a later row replaces it. The salary and the
@@ -3484,6 +3584,9 @@ model CsmTarget {
   salary     Decimal  @db.Decimal(12, 2)
   multiplier Decimal  @default(75) @db.Decimal(6, 2)
   target     Decimal  @db.Decimal(14, 2)
+  basis        TargetBasis @default(SALARY)
+  /// ORDERS only.
+  order_target Int?
   set_by     Int?
   setter     User?    @relation("CsmTargetSetter", fields: [set_by], references: [id], onDelete: SetNull)
   created_at DateTime @default(now())
@@ -3502,6 +3605,10 @@ model CsmIncentive {
   reason       String?
   target       Decimal       @db.Decimal(14, 2)
   achieved     Decimal       @db.Decimal(14, 2)
+  basis        TargetBasis   @default(SALARY)
+  /// ORDERS only: the target and the orders made, as they stood at the decision.
+  order_target Int?
+  orders_done  Int?
   /// The slabs used, so a later change in Settings leaves this month alone.
   slabs        Json
   calculated   Decimal       @db.Decimal(12, 2)
@@ -3636,6 +3743,9 @@ enum AttendanceRequestKind {
   FULL_DAY
   /// Leave of office staff. Field staff and CSMs have their own (LeaveRecord, CsmLeave).
   LEAVE
+  /// Permission to come late, or to leave early (owner, 2027-01-02). Approved, that day counts as no late.
+  LATE
+  EARLY
 }
 
 enum AttendanceRequestStatus {
@@ -4036,4 +4146,291 @@ model Payslip {
 
   @@unique([month, user_id])
   @@index([user_id])
+}
+
+// ----------------------------------------------------------------------------------------
+// The owner's list of 2027-01-02 (docs/planning/JAN2_CHANGES.md)
+// ----------------------------------------------------------------------------------------
+
+/// The day's attendance report was shared, so Cost Control is not reminded again that day.
+model AttendanceShare {
+  id        Int      @id @default(autoincrement())
+  day       DateTime @unique @db.Date
+  shared_by Int?
+  sharer    User?    @relation(fields: [shared_by], references: [id], onDelete: SetNull)
+  shared_at DateTime @default(now())
+}
+
+enum PettyMode {
+  CASH
+  UPI
+  BANK
+}
+
+/// Every movement of a petty cash box. Balance of a mode = RECEIVED + RETURNED - GIVEN - EXTRA.
+enum PettyMoveKind {
+  /// Money put in the box; the first one is the opening balance.
+  RECEIVED
+  /// Money handed to someone for an expense.
+  GIVEN
+  /// What they brought back.
+  RETURNED
+  /// What they spent above what they were given, paid to them later.
+  EXTRA
+}
+
+/// One expense in a petty cash book. What it cost = its GIVEN + EXTRA - RETURNED moves.
+model PettyEntry {
+  id             Int         @id @default(autoincrement())
+  /// Whose box it is.
+  user_id        Int
+  box            User        @relation("PettyBox", fields: [user_id], references: [id], onDelete: Restrict)
+  branch_id      Int?
+  branch         Branch?     @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  day            DateTime    @db.Date
+  person_name    String
+  person_user_id Int?
+  person         User?       @relation("PettyPerson", fields: [person_user_id], references: [id], onDelete: SetNull)
+  /// How many more people it is for, such as lunch for two.
+  extra_people   Int         @default(0)
+  order_id       Int?
+  order          Order?      @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  /// Lunch, Tea, Travel, Courier and so on.
+  category       String
+  details        String
+  /// The admin who paid or allowed it; the "NSD" column of the owner's Excel file.
+  paid_by_id     Int?
+  paidBy         User?       @relation("PettyAdmin", fields: [paid_by_id], references: [id], onDelete: SetNull)
+  remarks        String?
+  /// Set once what was spent is known. Open entries wait on the executive.
+  closed_at      DateTime?
+  moves          PettyMove[]
+  files          PettyFile[]
+  created_at     DateTime    @default(now())
+  updated_at     DateTime    @updatedAt
+
+  @@index([user_id, day])
+  @@index([order_id])
+  @@index([branch_id])
+}
+
+model PettyMove {
+  id           Int           @id @default(autoincrement())
+  user_id      Int
+  box          User          @relation("PettyMoveBox", fields: [user_id], references: [id], onDelete: Restrict)
+  branch_id    Int?
+  branch       Branch?       @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  kind         PettyMoveKind
+  mode         PettyMode
+  amount       Decimal       @db.Decimal(12, 2)
+  day          DateTime      @db.Date
+  /// Empty for RECEIVED.
+  entry_id     Int?
+  entry        PettyEntry?   @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+  /// RECEIVED only: who gave it, the person here if they have an account, and the order if any.
+  from_name    String?
+  from_user_id Int?
+  from         User?         @relation("PettyMoveFrom", fields: [from_user_id], references: [id], onDelete: SetNull)
+  order_id     Int?
+  order        Order?        @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  /// UPI reference, or the bank account it came through.
+  reference    String?
+  note         String?
+  is_opening   Boolean       @default(false)
+  created_at   DateTime      @default(now())
+  updated_at   DateTime      @updatedAt
+
+  @@index([user_id, day])
+  @@index([entry_id])
+  @@index([order_id])
+}
+
+/// The executive counted the box at the end of a day. Nothing up to that day changes after it,
+/// except by the Admin.
+model PettyDayClose {
+  id            Int      @id @default(autoincrement())
+  user_id       Int
+  box           User     @relation("PettyCloseBox", fields: [user_id], references: [id], onDelete: Restrict)
+  day           DateTime @db.Date
+  cash_expected Decimal  @db.Decimal(12, 2)
+  cash_counted  Decimal  @db.Decimal(12, 2)
+  /// UPI and bank together.
+  bank_expected Decimal  @db.Decimal(12, 2)
+  note          String?
+  closed_by     Int?
+  closer        User?    @relation("PettyCloseBy", fields: [closed_by], references: [id], onDelete: SetNull)
+  closed_at     DateTime @default(now())
+
+  @@unique([user_id, day])
+}
+
+/// A photo of the bill of a petty cash expense.
+model PettyFile {
+  id          Int        @id @default(autoincrement())
+  entry_id    Int
+  entry       PettyEntry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+  file_name   String
+  mime        String
+  size_bytes  Int
+  storage     String     @default("db")
+  storage_key String?
+  data        Bytes?
+  uploaded_by Int?
+  uploader    User?      @relation(fields: [uploaded_by], references: [id], onDelete: SetNull)
+  created_at  DateTime   @default(now())
+
+  @@index([entry_id])
+}
+
+enum StockUnit {
+  PIECE
+  METER
+  SFT
+}
+
+/// Something kept in stock. The cost is for the Admin; the Inventory Executive never gets it.
+model StockItem {
+  id         Int            @id @default(autoincrement())
+  name       String         @unique
+  unit       StockUnit      @default(PIECE)
+  /// What one unit costs, counted on the order it is given to.
+  cost_rate  Decimal?       @db.Decimal(10, 2)
+  /// Below this the item shows as low.
+  low_at     Decimal?       @db.Decimal(12, 2)
+  is_active  Boolean        @default(true)
+  moves      StockMove[]
+  lines      PurchaseLine[]
+  created_at DateTime       @default(now())
+  updated_at DateTime       @default(now()) @updatedAt
+}
+
+enum StockMoveKind {
+  /// Bought or otherwise come in.
+  IN
+  /// Given out, usually to an order.
+  OUT
+  /// Brought back unused; names the order it was given to.
+  RETURN
+  /// A count that differed, or the opening stock. `total` may be below zero.
+  ADJUST
+}
+
+/// One movement of stock. In stock = IN + RETURN + ADJUST - OUT, by `total`.
+model StockMove {
+  id               Int           @id @default(autoincrement())
+  item_id          Int
+  item             StockItem     @relation(fields: [item_id], references: [id], onDelete: Restrict)
+  branch_id        Int?
+  branch           Branch?       @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  kind             StockMoveKind
+  day              DateTime      @db.Date
+  /// Pieces, rolls or sheets, and the size of each in the item's unit (1 for a piece).
+  qty              Decimal       @db.Decimal(12, 2)
+  size             Decimal       @default(1) @db.Decimal(12, 2)
+  /// qty x size.
+  total            Decimal       @db.Decimal(14, 2)
+  /// The item's cost at that moment, so a later change leaves the order's cost alone.
+  cost_rate        Decimal?      @db.Decimal(10, 2)
+  order_id         Int?
+  order            Order?        @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  taken_by_id      Int?
+  takenBy          User?         @relation("StockMoveTaker", fields: [taken_by_id], references: [id], onDelete: SetNull)
+  taken_by_name    String?
+  purchase_line_id Int?
+  purchaseLine     PurchaseLine? @relation(fields: [purchase_line_id], references: [id], onDelete: Cascade)
+  note             String?
+  created_by       Int?
+  creator          User?         @relation("StockMoveCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @default(now()) @updatedAt
+
+  @@index([item_id])
+  @@index([order_id])
+  @@index([day])
+  @@index([purchase_line_id])
+}
+
+model Supplier {
+  id         Int            @id @default(autoincrement())
+  name       String         @unique
+  phone      String?
+  gstin      String?
+  is_active  Boolean        @default(true)
+  bills      PurchaseBill[]
+  created_at DateTime       @default(now())
+}
+
+/// A supplier's bill. On a real order it is that order's expense and its material skips the stock;
+/// on a general number, or with no order, its material goes into stock.
+model PurchaseBill {
+  id             Int            @id @default(autoincrement())
+  bill_date      DateTime       @db.Date
+  supplier_id    Int
+  supplier       Supplier       @relation(fields: [supplier_id], references: [id], onDelete: Restrict)
+  /// The supplier's number. The same one may stand on several rows: one bill for several orders.
+  bill_no        String
+  /// The office's inward number, "IW No".
+  inward_no      String?
+  order_id       Int?
+  order          Order?         @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  branch_id      Int?
+  branch         Branch?        @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  /// The whole bill, tax included.
+  amount         Decimal        @db.Decimal(12, 2)
+  /// Who ordered it, the "Admin" column. The name is kept for people without an account.
+  bought_by_id   Int?
+  boughtBy       User?          @relation("PurchaseBuyer", fields: [bought_by_id], references: [id], onDelete: SetNull)
+  bought_by_name String?
+  /// Empty while unpaid.
+  paid_on        DateTime?      @db.Date
+  paid_mode      String?
+  paid_ref       String?
+  paid_by_id     Int?
+  paidBy         User?          @relation("PurchasePayer", fields: [paid_by_id], references: [id], onDelete: SetNull)
+  paid_by_name   String?
+  /// Seen in GSTR-2B, the "GST2" column.
+  gst2b_ok       Boolean        @default(false)
+  remarks        String?
+  created_by     Int?
+  creator        User?          @relation("PurchaseCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  lines          PurchaseLine[]
+  files          PurchaseFile[]
+  created_at     DateTime       @default(now())
+  updated_at     DateTime       @updatedAt
+
+  @@index([bill_date])
+  @@index([supplier_id, bill_no])
+  @@index([order_id])
+}
+
+/// The material on a purchase bill.
+model PurchaseLine {
+  id          Int          @id @default(autoincrement())
+  purchase_id Int
+  purchase    PurchaseBill @relation(fields: [purchase_id], references: [id], onDelete: Cascade)
+  item_id     Int
+  item        StockItem    @relation(fields: [item_id], references: [id], onDelete: Restrict)
+  qty         Decimal      @db.Decimal(12, 2)
+  size        Decimal      @default(1) @db.Decimal(12, 2)
+  total       Decimal      @db.Decimal(14, 2)
+  moves       StockMove[]
+
+  @@index([purchase_id])
+}
+
+model PurchaseFile {
+  id          Int          @id @default(autoincrement())
+  purchase_id Int
+  purchase    PurchaseBill @relation(fields: [purchase_id], references: [id], onDelete: Cascade)
+  file_name   String
+  mime        String
+  size_bytes  Int
+  storage     String       @default("db")
+  storage_key String?
+  data        Bytes?
+  uploaded_by Int?
+  uploader    User?        @relation(fields: [uploaded_by], references: [id], onDelete: SetNull)
+  created_at  DateTime     @default(now())
+
+  @@index([purchase_id])
 }

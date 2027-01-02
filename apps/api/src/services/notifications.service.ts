@@ -50,7 +50,7 @@ export const branchOfOrder = async (orderId?: number | null, db: Pick<typeof pri
  * Only the branch it is about is told, with head office: the order's branch, or `branch` when there
  * is no order. Inside a branch person's request it keeps to their branch by itself.
  */
-export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "OPERATION_MANAGER" | "COST_CONTROL_MANAGER", title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null, branch?: number | null) => {
+export const notifyRole = async (role: "ADMIN" | "CSM" | "ACCOUNTS" | "PRODUCTION" | "PRODUCTION_MANAGER" | "OPERATION_MANAGER" | "COST_CONTROL_MANAGER" | "PETTY_CASH_EXECUTIVE" | "INVENTORY_EXECUTIVE", title: string, body: string, kind: string = "info", orderId?: number | null, link?: string | null, branch?: number | null) => {
   const who = role === "ADMIN" ? withAnyRole(["ADMIN", "OPERATIONS_HEAD"]) : withRole(role);
   const of = branch ?? (await branchOfOrder(orderId));
   const users = await prisma.user.findMany({ where: { ...who, ...peopleOf(of), is_active: true }, select: { id: true } });

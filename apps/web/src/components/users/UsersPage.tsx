@@ -49,15 +49,15 @@ import {
   removeUserPhoto,
   type UserRow,
 } from "@/api/users";
-import { branchesQuery, useOpenBranches, worksInBranch } from "@/api/branches";
+import { branchesQuery, mayHaveBranch, useOpenBranches, worksInBranch } from "@/api/branches";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth-store";
+import { isOverseer, useAuth } from "@/lib/auth-store";
 import { rowOpen } from "@/hooks/useRowLink";
 import { ROLES, roleLabel } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 
-const isHead = (u: { role: string }) => u.role === "OPERATIONS_HEAD";
-/** Null for an Operations Head of every branch; left out for the other head office roles. */
+const isHead = (u: { role: string }) => mayHaveBranch(u.role);
+/** Null for a Petty Cash or Inventory Executive of every branch; left out for the other head office roles. */
 const branchToSave = (u: { role: string; branch_id?: number | null }) => (worksInBranch(u.role) ? (u.branch_id ?? undefined) : isHead(u) ? (u.branch_id ?? null) : undefined);
 
 const blankUser = {
@@ -100,7 +100,7 @@ function ExtraRolesPicker({ main, value, onChange }: { main: string; value: stri
 
 /**
  * Where someone in a branch role works. Only open branches are offered, and the one they are in now.
- * An Operations Head sees every branch, or is the Branch Head of one.
+ * A Petty Cash or Inventory Executive works for every branch, or for one.
  */
 function BranchField({ value, onChange, head, movingFrom }: { value?: number | null; onChange: (id: number | null) => void; head: boolean; /** The branch a CSM is in now. */ movingFrom?: number }) {
   const { data } = useQuery(branchesQuery);
@@ -112,9 +112,9 @@ function BranchField({ value, onChange, head, movingFrom }: { value?: number | n
       <Select value={chosen ? String(chosen) : ""} onValueChange={(v) => v && onChange(v === "all" ? null : Number(v))}>
         <SelectTrigger aria-label="Branch"><SelectValue placeholder="Pick a branch" /></SelectTrigger>
         <SelectContent>
-          {head && <SelectItem value="all">All branches (Operations Head)</SelectItem>}
+          {head && <SelectItem value="all">All branches</SelectItem>}
           {branches.filter((b) => b.is_active || b.id === value).map((b) => (
-            <SelectItem key={b.id} value={String(b.id)}>{b.name}{head && " (Branch Head)"}</SelectItem>
+            <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -276,7 +276,7 @@ export function UsersPage() {
 
   const severalOpen = useOpenBranches().length > 1;
   const users = usersData?.users || [];
-  if (currentUser?.role === "OPERATIONS_HEAD") return <>
+  if (isOverseer(currentUser?.role)) return <>
     <PageHeader title="Staff roles" description="Names and assigned roles" />
     {isLoading ? <p>Loading staff…</p> : error ? <button onClick={()=>refetch()}>Retry</button> :
     <div className="surface-panel divide-y">{users.map(u=><div className="flex justify-between gap-3 p-3" key={u.id}>
@@ -654,7 +654,7 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Badge variant="outline">{isHead(u) && u.branch ? "Branch Head" : roleLabel(u.role)}</Badge>
+                      <Badge variant="outline">{roleLabel(u.role)}</Badge>
                       {u.branch && severalOpen && <span className="text-xs text-muted-foreground">{u.branch.name}</span>}
                       {(u.extra_roles ?? []).map((r) => (
                         <Badge key={r} variant="outline" className="border-dashed text-muted-foreground" title="Also works as">+ {roleLabel(r)}</Badge>

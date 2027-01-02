@@ -43,5 +43,7 @@ export const saveBranch = (id: number, data: Partial<Pick<Branch, "name" | "addr
   apiFetch<{ branch: Branch }>(`/branches/${id}`, { method: "PATCH", data });
 
 /** People in these roles work in a branch; everyone else is head office. The API's copy is in utils/branches.ts. */
-const BRANCH_ROLES = ["CSM", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER"];
+const BRANCH_ROLES = ["CSM", "OPERATION_MANAGER", "PRODUCTION_MANAGER", "PRODUCTION", "DESIGNER", "PASTER", "HELPER", "DRIVER", "BRANCH_MANAGER"];
+/** Head office roles that may be put in one branch; without one they work for every branch. */
+export const mayHaveBranch = (role: string) => role === "PETTY_CASH_EXECUTIVE" || role === "INVENTORY_EXECUTIVE";
 export const worksInBranch = (role: string) => BRANCH_ROLES.includes(role);
